@@ -144,8 +144,9 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// `USIR_SECURITY_MNEMONIC_CHECKSUM` when the text is not 12 words, with
   /// `USIR_AUTH_KEY_NOT_REGISTERED` when the server has no such account,
   /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
-  /// key, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a key identity
-  /// that is not registered waits on this phone.
+  /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
+  /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
+  /// while a key identity that is not registered waits on this phone.
   Future<void> logInWithMnemonic({
     required String server,
     required String mnemonic,

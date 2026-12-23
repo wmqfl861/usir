@@ -35,7 +35,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
    - 房间换成另一条规则时，下一条消息用新的房间密钥。对方换了密钥之后，它的设备没有变，SDK 不会自己换；旧的房间密钥可能在对方旧的密钥备份里，旧的恢复密钥还解得开（WP5 指出）。换的过程里房间没有规则，什么也不发：不然新规则放行的消息可能还用着旧的房间密钥（审核线程指出）。
    - 设成 `Direct` 的房间不能再换成别的规则，答 `InvalidInput`：服务器把一段私聊列进社群时，社群的引擎不能把它的密钥放宽到整个社群，也不能让它发成原文。反过来可以：规则只在内存里，启动后可能是社群的引擎先设了规则，私聊的引擎要能设回来，而且只会让收件人变少（WP6 和审核线程商定）。
    - 以上被拒的情况都什么也不发出。
-   - 同步时报告规则防住的情况，`SyncItem::KeyRuleAlert`：创建者有带加密密钥的设备（`CreatorDevice`，同时作废这个房间当前的房间密钥）；频道里有个账号已经 10 分钟不在空间里（`OutsideCommunity`，每 5 分钟比一次；对账器把退出的人移出频道要几分钟）；私聊里有第三个账号被邀请或已加入（`ExtraMember`）；私聊的对方的主密钥变了（`PeerKeyChanged`）。每种情况每个客户端只报一次，重新设定房间的规则后再报。私聊里第三个账号的时间线事件不交给调用方。
+   - 同步时报告规则防住的情况，`SyncItem::KeyRuleAlert`：创建者有带加密密钥的设备（`CreatorDevice`，同时作废这个房间当前的房间密钥）；频道里有个账号已经 10 分钟不在空间里（`OutsideCommunity`，每个频道每 5 分钟和空间比一次，一次同步最多比 8 个，等得最久的先比；对账器把退出的人移出频道要几分钟）；私聊里有第三个账号被邀请或已加入（`ExtraMember`）；私聊的对方的主密钥变了（`PeerKeyChanged`）。每种情况每个客户端只报一次，重新设定房间的规则后再报。私聊里第三个账号的时间线事件不交给调用方。
    - `MatrixGateway::members` 读的是成员事件，不按规则收窄，App 能看到房间里真实的成员。`complete_members` 先向服务器补齐再给，就是挑收件人用的那一份。
 2. 执行（`core/usir-matrix`）：建客户端时自己打开 SDK 的四个 SQLite 存储，用 `ClientBuilder::store_config` 传进去，其中两个包一层：
    - `KeyRuleStateStore` 包住状态存储，只改 `get_user_ids`：社群的频道只留空间里的人，去掉创建者；私聊只留自己和对方；没有规则的房间只留自己。SDK 挑收件人时就只看到这些账号。
@@ -69,7 +69,7 @@ matrix-sdk 0.20.0 没有现成的挂钩。在加密房间里发消息（`Room::s
 
   | 去掉或改掉 | 失败的用例 |
   | --- | --- |
-  | 有人离开空间后换房间密钥 | `leaving_the_space_ends_the_room_keys` |
+  | 有人离开空间后，各频道换房间密钥 | `leaving_the_space_ends_the_room_keys` |
   | 不给之前再问一次服务器 | `only_members_of_the_space_get_room_keys` |
   | 交历史之前看他在不在空间里 | `history_goes_only_to_members_of_the_space` |
   | `room_creator` 照服务器说的给 | `the_ids_of_rooms_prove_their_creation`、`false_creations_are_found_out` |

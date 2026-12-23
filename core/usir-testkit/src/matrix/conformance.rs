@@ -65,7 +65,7 @@ use usir_types::error::codes::{
 };
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES,
-    PLAIN_TO_DEVICE_TYPES, RoomEvent, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
+    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
 };
 use usir_types::{
     CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, SecretBytes, Timestamp, UserId,
@@ -142,6 +142,10 @@ pub trait MatrixHarness: Send + Sync {
     /// The server changes the global account data `event_type` of
     /// `account`, as a dishonest one could.
     async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value);
+
+    /// `account` takes the name `name` in its global profile
+    /// (`PUT /profile/{user}/displayname`).
+    async fn set_global_name(&self, account: &TestAccount, name: &str);
 
     /// Another app of `account` writes `text` as secret `name` under the
     /// secret storage key `key_id`, which `recovery` opens, next to the
@@ -329,6 +333,9 @@ macro_rules! matrix_conformance_tests {
             kicks_and_bans,
             accounts_learn_of_their_own_bans,
             room_state_lists_every_state_event,
+            accounts_show_as_they_like_in_each_room,
+            a_new_global_name_covers_the_ones_set_in_rooms,
+            accounts_outside_a_room_set_nothing_there,
             profile_fields_are_public,
             profile_fields_have_limits,
             events_by_id,
@@ -2217,6 +2224,157 @@ pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
         assert_eq!(event.encryption, EventEncryption::Plain);
         assert!(!event.event_id.as_str().is_empty());
     }
+}
+
+/// The member event of `user` in `room` as the server has it now.
+async fn own_look(reader: &TestAccount, room: &RoomId, user: &UserId) -> RoomEvent {
+    let state = reader.matrix.room_state(room).await.expect("room state");
+    let of_user = |e: &RoomEvent| e.event_type == "m.room.member" && e.state_key.as_deref() == Some(user.as_str());
+    state.into_iter().find(of_user).expect("a member event")
+}
+
+fn named(name: &str) -> RoomProfile {
+    RoomProfile {
+        displayname: Some(name.to_owned()),
+        avatar_url: None,
+    }
+}
+
+/// An account shows in each room as it likes, also in one that it came into
+/// by a restricted join rule. What it does not set there is what its global
+/// profile says, and the same again makes no new event.
+pub async fn accounts_show_as_they_like_in_each_room(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    harness.set_global_name(&bob, "小鲍").await;
+    let space = plain_room(&alice, Vec::new()).await;
+    let rule = json!({
+        "join_rule": "restricted",
+        "allow": [{ "type": "m.room_membership", "room_id": space }],
+    });
+    let channel = plain_room(&alice, vec![StateEvent::new("m.room.join_rules", rule)]).await;
+    invite_and_join(harness, &alice, &bob, &space).await;
+    let via = [server_of(&alice.user_id)];
+    bob.matrix.join_via(&channel, &via).await.expect("join by the rule");
+    for room in [&space, &channel] {
+        let shown = own_look(&alice, room, &bob.user_id).await;
+        assert_eq!(shown.content["displayname"], "小鲍", "the name of the profile");
+    }
+
+    let another = RoomProfile {
+        displayname: Some("书虫".to_owned()),
+        avatar_url: Some("mxc://usir.test/worm".to_owned()),
+    };
+    let set = bob.matrix.set_own_room_profile(&channel, &another).await;
+    set.expect("another name and picture in the channel");
+    let shown = own_look(&alice, &channel, &bob.user_id).await;
+    let content = json!({ "membership": "join", "displayname": "书虫", "avatar_url": "mxc://usir.test/worm" });
+    assert_eq!(shown.content, content);
+    assert_eq!(shown.sender, bob.user_id);
+    let elsewhere = own_look(&alice, &space, &bob.user_id).await;
+    assert_eq!(elsewhere.content["displayname"], "小鲍", "only there");
+    sync_until(harness, &bob, "the new name", |item| {
+        member_event(item, &channel, &bob.user_id, "join").filter(|event| event.event_id == shown.event_id)
+    })
+    .await;
+    let own = bob.matrix.state(&channel, "m.room.member", bob.user_id.as_str()).await;
+    assert_eq!(own.expect("own member event"), Some(content));
+
+    let again = bob.matrix.set_own_room_profile(&channel, &another).await;
+    again.expect("the same again");
+    let unchanged = own_look(&alice, &channel, &bob.user_id).await;
+    assert_eq!(unchanged.event_id, shown.event_id);
+
+    let only_named = bob.matrix.set_own_room_profile(&channel, &named("书虫")).await;
+    only_named.expect("without a picture");
+    let shown = own_look(&alice, &channel, &bob.user_id).await;
+    assert_eq!(shown.content, json!({ "membership": "join", "displayname": "书虫" }));
+    let back = bob.matrix.set_own_room_profile(&channel, &RoomProfile::default()).await;
+    back.expect("back to the profile");
+    let shown = own_look(&alice, &channel, &bob.user_id).await;
+    assert_eq!(shown.content, json!({ "membership": "join", "displayname": "小鲍" }));
+}
+
+/// When an account takes another name in its global profile, the server
+/// writes that over the names set in single rooms, and the account can set
+/// them again.
+pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    harness.set_global_name(&alice, "爱丽丝").await;
+    let one = plain_room(&alice, Vec::new()).await;
+    let other = plain_room(&alice, Vec::new()).await;
+    sync_until(harness, &alice, "the rooms", |item| {
+        membership_event(item, &other, &alice.user_id, "join")
+    })
+    .await;
+    alice
+        .matrix
+        .set_own_room_profile(&one, &named("书虫"))
+        .await
+        .expect("set");
+    sync_until(harness, &alice, "the name set in the room", |item| {
+        member_event(item, &one, &alice.user_id, "join").filter(|event| event.content["displayname"] == "书虫")
+    })
+    .await;
+
+    harness.set_global_name(&alice, "爱丽丝二").await;
+    let mut covered = BTreeSet::new();
+    for _ in 0..harness.max_syncs() {
+        let items = alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+        let member = |room| {
+            let new = |item| member_event(item, room, &alice.user_id, "join");
+            items
+                .iter()
+                .filter_map(new)
+                .any(|event| event.content["displayname"] == "爱丽丝二")
+        };
+        covered.extend([&one, &other].into_iter().filter(|room| member(room)).cloned());
+        if covered.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(covered.len(), 2, "the server writes it in every room");
+
+    alice
+        .matrix
+        .set_own_room_profile(&one, &named("书虫"))
+        .await
+        .expect("set again");
+    for (room, name) in [(&one, "书虫"), (&other, "爱丽丝二")] {
+        let shown = own_look(&alice, room, &alice.user_id).await;
+        assert_eq!(shown.content["displayname"], name);
+    }
+}
+
+/// Setting a name in a room lets nobody in, though the member event with it
+/// is the same as that of a join: not one who left, not one who is invited,
+/// and not a stranger, also where anybody may join.
+pub async fn accounts_outside_a_room_set_nothing_there(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let dave = harness.new_account().await;
+    let open = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+    let room = plain_room(&alice, vec![open]).await;
+    let via = [server_of(&alice.user_id)];
+    bob.matrix.join_via(&room, &via).await.expect("join");
+    sync_until(harness, &bob, "the join", |item| {
+        membership_event(item, &room, &bob.user_id, "join")
+    })
+    .await;
+    // On this device the account is still in the room.
+    alice.matrix.kick(&room, &bob.user_id, None).await.expect("kick");
+    alice.matrix.invite(&room, &carol.user_id).await.expect("invite");
+    sync_until(harness, &carol, "the invite", |item| invited(item, &room)).await;
+
+    for (who, account) in [("removed", &bob), ("invited", &carol), ("a stranger", &dave)] {
+        let refused = account.matrix.set_own_room_profile(&room, &named("书虫")).await;
+        assert_eq!(refused.expect_err(who).kind, ErrorKind::Forbidden, "{who}");
+    }
+    let state = alice.matrix.room_state(&room).await.expect("room state");
+    let joined = |event: &&RoomEvent| event.event_type == "m.room.member" && event.content["membership"] == "join";
+    let inside: Vec<_> = state.iter().filter(joined).map(|event| &event.sender).collect();
+    assert_eq!(inside, [&alice.user_id]);
 }
 
 /// An account writes its own profile fields and anyone reads them; a field

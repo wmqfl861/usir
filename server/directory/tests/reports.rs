@@ -41,7 +41,12 @@ async fn setup(config: &str) -> (FakeHomeserver, FakeHomeserver, TestDirectory, 
 }
 
 async fn queue(dir: &TestDirectory) -> Vec<ReportRow> {
-    dir.store.list_reports(None, 50, 0).await.expect("queue")
+    let page = dir.store.list_reports(None, 50, i64::MAX, 0).await;
+    page.expect("queue").0
+}
+
+fn details(row: &ReportRow) -> Value {
+    serde_json::from_str(row.report.get()).expect("JSON")
 }
 
 fn kept(taken: &[Taken]) -> usize {
@@ -71,7 +76,7 @@ async fn reports_of_listed_communities_go_into_the_queue() {
         (row.server_name.as_str(), row.space_id.as_str()),
         (HS2, listed.id.as_str())
     );
-    assert_eq!(row.report, copy["report"]);
+    assert_eq!(details(&row), copy["report"]);
     assert_eq!(
         (row.state.as_str(), row.received_ts, row.note),
         ("open", START_MS, None)
@@ -181,10 +186,10 @@ async fn the_queue_keeps_no_message_key_and_no_reporter() {
     assert_eq!(kept(&dir.pick_up().await), 1);
     let [row] = queue(&dir).await.try_into().expect("one report");
     assert_eq!(
-        row.report,
+        details(&row),
         handed_over(&report_id(9), HS1, &listed, BOB)["report"]
     );
-    let stored = row.report.to_string();
+    let stored = row.report.get();
     assert!(!stored.contains(MESSAGE_KEY) && !stored.contains("@alice"));
     dir.finish().await;
 }
@@ -214,7 +219,8 @@ async fn long_and_odd_messages_reach_the_queue() {
             .iter()
             .find(|r| r.source_report_id == report_id(seed))
             .expect("in the queue");
-        let evidence = row.report["evidence"].as_array().expect("evidence");
+        let details = details(row);
+        let evidence = details["evidence"].as_array().expect("evidence");
         assert_eq!(evidence.len(), 20);
         for item in evidence {
             assert_eq!(item["content"]["body"], json!(kept_text), "{seed}");
@@ -329,7 +335,7 @@ async fn announcements_are_checked() {
 }
 
 /// The queue of waiting pickups is bounded, and each server has its own hourly
-/// limit.
+/// limit. What one caller has of them is in `limits.rs`.
 #[tokio::test]
 async fn announcements_are_limited() {
     let (_hs1, _hs2, dir, _listed) =
@@ -354,6 +360,45 @@ async fn announcements_are_limited() {
     dir.pick_up().await;
     dir.clock.advance(HOUR_MS);
     assert_eq!(dir.announce(HS1, &report_id(24), &token(24)).await.0, 202);
+    dir.finish().await;
+}
+
+/// The directory takes nothing from a server that it refuses, reports included. That
+/// also stops one that floods the queue.
+#[tokio::test]
+async fn refused_servers_cannot_announce() {
+    let (hs1, _hs2, dir, listed) = setup("").await;
+    for seed in [1, 2] {
+        let copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Json(copy));
+    }
+    // One waits already when its server is refused.
+    assert_eq!(dir.announce(HS1, &report_id(1), &token(1)).await.0, 202);
+    dir.store
+        .set_rejected_servers(&["*.usir.test".to_owned()], by_operator())
+        .await
+        .expect("refuse");
+    let (status, answer) = dir.announce(HS1, &report_id(2), &token(2)).await;
+    assert_eq!(
+        (
+            status,
+            answer["errcode"].as_str(),
+            answer["reason"].as_str()
+        ),
+        (
+            403,
+            Some("USIR_DIRECTORY_REJECTED"),
+            Some("server_rejected")
+        )
+    );
+    assert_eq!(dir.pick_up().await, [Taken::Dropped("server_rejected")]);
+    assert!(queue(&dir).await.is_empty());
+    dir.store
+        .set_rejected_servers(&[], by_operator())
+        .await
+        .expect("let in");
+    assert_eq!(dir.announce(HS1, &report_id(2), &token(2)).await.0, 202);
+    assert_eq!(kept(&dir.pick_up().await), 1);
     dir.finish().await;
 }
 

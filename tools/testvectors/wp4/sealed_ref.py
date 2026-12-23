@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Reference implementation of encrypted records, usir-sealed-v1.
+"""Reference implementation of encrypted records, usir-sealed-v1, and of the record key.
 
 contracts/formats/sealed-record.md: an encryption key and a key ID derived from the
 32-byte record key with HKDF-SHA256, XChaCha20-Poly1305 (libsodium's IETF
 construction, through PyNaCl) under the encryption key, with the canonical JSON
 {ctx, room_id, user_id} as additional data. open_record() returns the record or the
 reason code of the first check that fails, in the order of the format; open_text() reads
-the envelope from JSON text first, strictly.
+the envelope from JSON text first, strictly. read_record_key_secret() and
+read_record_key_message() read the record key with the master key it belongs to, from the
+secret org.usir.record_key and from the message org.usir.device.record_key.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 from typing import Any
@@ -33,6 +36,8 @@ NONCE_BYTES = 24
 TAG_BYTES = 16
 FIELDS = {"v", "format", "kid", "nonce", "ciphertext"}
 DM_PEER_CTX = "usir:dm-peer:v1"
+MASTER_KEY_BYTES = 32
+SECRET_FIELDS = {"v", "master_key", "record_key"}
 
 
 def hkdf_sha256(ikm: bytes, info: bytes, length: int) -> bytes:
@@ -165,3 +170,75 @@ def open_text(key: bytes, ctx: str, user_id: str, room_id: str, text: str) -> di
     except ref.CanonicalJsonError:
         return "malformed"
     return open_record(key, ctx, user_id, room_id, sealed)
+
+
+# ---------------------------------------------------------------------------
+# The record key with the master key it belongs to: the secret and the message
+
+
+def master_key_text(master_key: bytes) -> str:
+    """As Matrix writes public keys: standard base64 without padding."""
+    return base64.b64encode(master_key).decode("ascii").rstrip("=")
+
+
+def _master_key(text: str) -> bytes | None:
+    """Only what master_key_text() writes, or None."""
+    if len(text) % 4 == 1:
+        return None
+    try:
+        data = base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
+    except ValueError:
+        return None
+    return data if len(data) == MASTER_KEY_BYTES and master_key_text(data) == text else None
+
+
+def _record_key(text: str) -> bytes | None:
+    data = _strict_b64url(text)
+    return data if data is not None and len(data) == RECORD_KEY_BYTES else None
+
+
+def record_key_message(record_key: bytes, master_key: bytes) -> dict[str, Any]:
+    """The content of org.usir.device.record_key; the secret holds the same fields."""
+    return {"v": 1, "master_key": master_key_text(master_key), "record_key": ref.b64url(record_key)}
+
+
+def record_key_secret(record_key: bytes, master_key: bytes) -> str:
+    """The value of the secret org.usir.record_key."""
+    return ref.canonical_json(record_key_message(record_key, master_key)).decode("utf-8")
+
+
+def read_record_key_secret(text: str) -> tuple[bytes, bytes] | str:
+    """The record key and the master key, or the reason code of the first check that fails."""
+    # 1. An object, read strictly, within the limits of canonical JSON.
+    try:
+        secret = ref.parse_json(text)
+    except ref.CanonicalJsonError:
+        return "malformed"
+    if not isinstance(secret, dict) or not _within_limits(secret):
+        return "malformed"
+    # 2. A later version: neither used nor rewritten.
+    v = secret.get("v")
+    if _is_int(v) and v > 1:
+        return "unsupported_version"
+    # 3. The fields of this version.
+    if set(secret) != SECRET_FIELDS or not _is_int(v) or v != 1:
+        return "malformed"
+    if not isinstance(secret["master_key"], str) or not isinstance(secret["record_key"], str):
+        return "malformed"
+    # 4. Their encodings.
+    record_key, master_key = _record_key(secret["record_key"]), _master_key(secret["master_key"])
+    if record_key is None or master_key is None:
+        return "bad_encoding"
+    return record_key, master_key
+
+
+def read_record_key_message(content: Any) -> tuple[bytes, bytes] | None:
+    """The record key and the master key, or None: the message is ignored. Fields that the
+    reader does not know do not matter, as in every event."""
+    if not isinstance(content, dict) or not _is_int(content.get("v")) or content["v"] != 1:
+        return None
+    record_key, master_key = content.get("record_key"), content.get("master_key")
+    if not isinstance(record_key, str) or not isinstance(master_key, str):
+        return None
+    keys = _record_key(record_key), _master_key(master_key)
+    return None if keys[0] is None or keys[1] is None else (keys[0], keys[1])

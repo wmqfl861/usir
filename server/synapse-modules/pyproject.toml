@@ -27,8 +27,9 @@ include = ["usir_synapse", "usir_synapse.*"]
 
 [tool.setuptools.package-data]
 # The upgrade scripts of every sub-package (usir_synapse/<sub>/migrations/*.sql), and
-# the texts the server itself sends, such as the email with a code (*/texts/*.txt).
-usir_synapse = ["*/migrations/*.sql", "*/texts/*.txt"]
+# the texts the server itself sends, such as the email with a code (*/texts/*.txt), and
+# the number of this release (auth/updates.py).
+usir_synapse = ["*/migrations/*.sql", "*/texts/*.txt", "release.json"]
 
 [tool.ruff]
 line-length = 100

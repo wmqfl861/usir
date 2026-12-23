@@ -86,7 +86,7 @@ pub(crate) enum Recipients {
 
 impl Recipients {
     /// The space of the community whose channel this is.
-    fn space(&self) -> Option<&RoomId> {
+    pub(crate) fn space(&self) -> Option<&RoomId> {
         match self {
             Self::Community { space, .. } => Some(space),
             Self::Peer { .. } => None,
@@ -743,7 +743,8 @@ mod tests {
         let state = all_members().await;
         let bobs = (bob(), "BOBDEVICE", Some(some_key()));
         let with_carol = session(&[bobs.clone(), (carol(), "CAROLDEVICE", Some(some_key()))]);
-        assert_eq!(check(&rules, &session(&[bobs.clone()]), &*store, &*state).await, None);
+        let without_her = session(std::slice::from_ref(&bobs));
+        assert_eq!(check(&rules, &without_her, &*store, &*state).await, None);
         let refused = check(&rules, &with_carol, &*store, &*state).await;
         assert_eq!(refused, Some(Refusal::OutsideSpace));
 

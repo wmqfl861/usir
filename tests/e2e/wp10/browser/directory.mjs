@@ -10,13 +10,13 @@
 // backend reaches the directory at directory_console_url (http://127.0.0.1:8092). An
 // operator of hs2 signs in with a one-time link and works through the directory's
 // pages: the communities, the review queue, the reports, refused servers, keywords and
-// categories. A keyword made for this run is added in the page and removed again, so
-// nothing else changes. Checks that the browser calls the directory itself, with the
-// assertion as a bearer token and without cookies or a referrer, that nothing lands in
-// web storage, and that the content security policy allows the directory and is never
-// violated. hs1 has a key too, but the directory answers hs2's backend only: the
-// browser stops hs1's calls, its backend says it cannot reach the directory, and
-// the directory's log shows that none of hs1's assertions arrived.
+// categories. A keyword and a refused server made for this run are added in the page and
+// removed again, so nothing else changes. Checks that the browser calls the directory
+// itself, with the assertion as a bearer token and without cookies or a referrer, that
+// nothing lands in web storage, and that the content security policy allows the
+// directory and is never violated. hs1 has a key too, but the directory answers hs2's
+// backend only: the browser stops hs1's calls, its backend says it cannot reach the
+// directory, and the directory's log shows that none of hs1's assertions arrived.
 // Neither links nor assertions are printed. USIR_E2E_CHROMIUM names a Chromium to use
 // instead of Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end.
 
@@ -147,34 +147,31 @@ try {
   await open(page, "目录的举报");
   check("the directory's reports are read", await quiet(page));
 
-  await open(page, "拒收的服务器");
-  check("the refused servers are read", await quiet(page));
-
   await open(page, "分类");
   await page.getByText(/^当前版本 \d+$/).waitFor({ timeout: WAIT_MS });
   check("the categories are read, with their version", await quiet(page));
 
-  // A keyword of this run: added in the page, then removed again.
+  // Entries of this run: added in the page, then removed again.
   const word = uniqueWord();
-  await open(page, "关键词");
-  await page.locator("form.add input").waitFor({ timeout: WAIT_MS });
-  await page.locator("form.add input").fill(word);
-  await page.getByRole("button", { name: "加入", exact: true }).click();
-  await page.getByText("已保存。").waitFor({ timeout: WAIT_MS });
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await page.locator("ul.items li", { hasText: word }).waitFor({ timeout: WAIT_MS });
-  check("a keyword added in the page is in the directory's list", await quiet(page));
-  await page
-    .locator("ul.items li", { hasText: word })
-    .getByRole("button", { name: "删除" })
-    .click();
-  await page.getByText("已保存。").waitFor({ timeout: WAIT_MS });
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await page.waitForLoadState("networkidle");
-  check(
-    "and is gone again once removed",
-    (await page.locator("ul.items li", { hasText: word }).count()) === 0 && (await quiet(page)),
-  );
+  for (const [title, entry, what] of [
+    ["关键词", word, "a keyword"],
+    ["拒收的服务器", `*.${word}.example`, "a refused server"],
+  ]) {
+    const row = page.locator("ul.items li", { hasText: entry });
+    await open(page, title);
+    await page.locator("form.add input").waitFor({ timeout: WAIT_MS });
+    await page.locator("form.add input").fill(entry);
+    await page.getByRole("button", { name: "加入", exact: true }).click();
+    await page.getByText("已保存。").waitFor({ timeout: WAIT_MS });
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await row.waitFor({ timeout: WAIT_MS });
+    check(`${what} added in the page is in the directory's list`, await quiet(page));
+    await row.getByRole("button", { name: "删除" }).click();
+    await page.getByText("已保存。").waitFor({ timeout: WAIT_MS });
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await page.waitForLoadState("networkidle");
+    check("and is gone again once removed", (await row.count()) === 0 && (await quiet(page)));
+  }
 
   const toDirectory = requests.filter((r) => r.origin === DIRECTORY && r.method !== "OPTIONS");
   check(

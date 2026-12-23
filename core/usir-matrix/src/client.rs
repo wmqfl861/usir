@@ -26,7 +26,7 @@ use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::api::client::message::get_message_events;
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
-use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events};
+use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events, send_state_event};
 use matrix_sdk::ruma::events::room::encryption::{
     PossiblyRedactedRoomEncryptionEventContent, RoomEncryptionEventContent,
 };
@@ -63,8 +63,8 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport, check_encryptable,
-    codes as matrix_codes, rooms_left, target_account,
+    Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap, ToDeviceReport,
+    check_encryptable, codes as matrix_codes, rooms_left, target_account,
 };
 use usir_types::room_creation;
 use usir_types::{
@@ -721,6 +721,12 @@ impl MatrixClient {
         Ok(outside.map(|user| UserId::new(user.as_str())).collect())
     }
 
+    /// `space`, if this account is in it.
+    fn joined_space(&self, space: &MatrixRoomId) -> Option<Room> {
+        let space = self.client.get_room(space);
+        space.filter(|space| space.state() == RoomState::Joined)
+    }
+
     /// Brings the lists up to date that decide who gets the room keys of
     /// `channel`: its own members, and those of `space`. An account that is
     /// in the channel alone may have come to the space a moment ago, for
@@ -732,8 +738,7 @@ impl MatrixClient {
         space: &MatrixRoomId,
         creators: &BTreeSet<OwnedUserId>,
     ) -> Result<()> {
-        let space = self.client.get_room(space);
-        let Some(space) = space.filter(|space| space.state() == RoomState::Joined) else {
+        let Some(space) = self.joined_space(space) else {
             return Err(outside_community("this account is not in the space of the community"));
         };
         sync_members(&space).await?;
@@ -899,15 +904,26 @@ impl MatrixClient {
     /// key for that room.
     async fn key_rule_alerts(&self, own_user: &OwnedUserId) -> Result<Vec<SyncItem>> {
         let encryption = self.client.encryption();
+        let rooms = self.rules.all();
+        let channels = rooms.iter().filter(|(_, recipients)| {
+            let space = recipients.space();
+            space.is_some_and(|space| self.joined_space(space).is_some())
+        });
+        let channels = channels.map(|(channel, _)| RoomId::new(channel.as_str()));
+        let to_compare = self.outsiders().due(channels, self.now());
         let mut found = Vec::new();
-        for (room_id, recipients) in self.rules.all() {
+        for (room_id, recipients) in rooms {
             let Some(room) = self.client.get_room(&room_id) else {
                 continue;
             };
             let room_ref = RoomId::new(room_id.as_str());
             match recipients {
                 Recipients::Community { space, creators } => {
-                    found.extend(self.outside_alerts(&room, &space, &creators).await?);
+                    if to_compare.contains(&room_ref)
+                        && let Some(space) = self.joined_space(&space)
+                    {
+                        found.extend(self.outside_alerts(&room, &space, &creators).await?);
+                    }
                     for creator in creators {
                         let devices = encryption
                             .get_user_devices(&creator)
@@ -968,25 +984,17 @@ impl MatrixClient {
         Ok(new.into_iter().map(SyncItem::KeyRuleAlert).collect())
     }
 
-    /// The alerts of `channel` about accounts that have not been in `space`
-    /// for a while, when it is time to compare the two.
+    /// Compares the members of `channel` with those of `space`: the alerts
+    /// about accounts that have not been in `space` for a while.
     async fn outside_alerts(
         &self,
         channel: &Room,
-        space: &MatrixRoomId,
+        space: &Room,
         creators: &BTreeSet<OwnedUserId>,
     ) -> Result<Vec<KeyRuleAlert>> {
         let room_id = RoomId::new(channel.room_id().as_str());
-        let now = self.now();
-        let space = self.client.get_room(space);
-        let Some(space) = space.filter(|space| space.state() == RoomState::Joined) else {
-            return Ok(Vec::new());
-        };
-        if !self.outsiders().is_due(&room_id, now) {
-            return Ok(Vec::new());
-        }
         let outside = self.outside(channel.room_id(), space.room_id(), creators).await?;
-        let mut settled = self.outsiders().compared(&room_id, &outside, now);
+        let mut settled = self.outsiders().compared(&room_id, &outside, self.now());
         if self.new_outsiders(channel, &settled).await?.is_empty() {
             return Ok(Vec::new());
         }
@@ -995,7 +1003,7 @@ impl MatrixClient {
         // asks again.
         space.mark_members_missing();
         channel.mark_members_missing();
-        if sync_members(&space).await.is_err() || sync_members(channel).await.is_err() {
+        if sync_members(space).await.is_err() || sync_members(channel).await.is_err() {
             return Ok(Vec::new());
         }
         let outside = self.outside(channel.room_id(), space.room_id(), creators).await?;
@@ -1848,6 +1856,46 @@ impl MatrixGateway for MatrixClient {
             .send(request)
             .await
             .map_err(|e| http_error("write account data", &e))?;
+        Ok(())
+    }
+
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        const STEP: &str = "set the profile in a room";
+        let own_user = self.own_user()?;
+        let room_id = parse_room(room)?;
+        // Asked of the server: this device may not have heard yet that the
+        // account is out, and what is written here is a join then.
+        let member = get_state_event_for_key::v3::Request::new(
+            room_id.clone(),
+            StateEventType::RoomMember,
+            own_user.to_string(),
+        );
+        let member = self.client.send(member).await.map_err(|e| http_error(STEP, &e))?;
+        let member: Value = member
+            .into_content()
+            .deserialize_as_unchecked()
+            .map_err(|_| UsirError::internal(format!("{STEP}: the server sent a member event that cannot be read")))?;
+        if member["membership"] != "join" {
+            return Err(UsirError::new(
+                ErrorKind::Forbidden,
+                codes::M_FORBIDDEN,
+                format!("{STEP}: the account is not in it"),
+            ));
+        }
+        // Synapse fills in what is missing from the global profile.
+        let mut content = json!({ "membership": "join" });
+        if let Some(name) = &profile.displayname {
+            content["displayname"] = json!(name);
+        }
+        if let Some(picture) = &profile.avatar_url {
+            content["avatar_url"] = json!(picture);
+        }
+        let content = Raw::new(&content)
+            .map_err(|e| UsirError::invalid_input(format!("{STEP}: {e}")))?
+            .cast_unchecked();
+        let request =
+            send_state_event::v3::Request::new_raw(room_id, StateEventType::RoomMember, own_user.to_string(), content);
+        self.client.send(request).await.map_err(|e| http_error(STEP, &e))?;
         Ok(())
     }
 

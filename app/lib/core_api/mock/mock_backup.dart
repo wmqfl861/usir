@@ -296,7 +296,7 @@ class MockBackupFile with MockOpaque implements BackupFile {
       createdAtMs: file.createdAtMs,
       keyFile: file.keyFile,
       origin: phone.originOf(file),
-      canLogIn: file.key != null && phone.session.value.userId == null,
+      canLogIn: file.key != null && phone.canSignIn(file.userId),
     );
   }
 

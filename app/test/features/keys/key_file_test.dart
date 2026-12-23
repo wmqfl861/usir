@@ -6,9 +6,7 @@
 library;
 
 import 'package:clock/clock.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
@@ -17,6 +15,7 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/backup/made_up_secret.dart';
 import 'package:usir_app/features/keys/key_file_check_page.dart';
 import 'package:usir_app/features/keys/key_file_log_in_page.dart';
 import 'package:usir_app/features/keys/key_file_page.dart';
@@ -191,21 +190,8 @@ void main() {
 
     testWidgets('has a password that the app makes up', (tester) async {
       final (core, system) = await start(tester);
-      final copied = <String>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            final data = call.arguments as Map<Object?, Object?>;
-            copied.add(data['text']! as String);
-          }
-          return null;
-        },
-      );
-      String shown() => tester
-          .widget<Text>(key('newPassword.madeUp'))
-          .textSpan!
-          .toPlainText();
+      String shown() =>
+          tester.widget<MadeUpSecret>(key('newPassword.madeUp')).secret;
 
       await typeInto(tester, key('newPassword.typed'), 'short');
       await tapOn(tester, key('newPassword.generate'));
@@ -215,9 +201,9 @@ void main() {
       expect(password, isNot(first));
 
       // Only the user puts it on the clipboard.
-      expect(copied, isEmpty);
-      await tapOn(tester, key('newPassword.copy'));
-      expect(copied, [password]);
+      expect(system.copiedSecret, isNull);
+      await tapOn(tester, key('madeUp.copy'));
+      expect(system.copiedSecret, password);
 
       await tapOn(tester, key('keyFile.save'));
       expect(system.kept.values.single.password, password);

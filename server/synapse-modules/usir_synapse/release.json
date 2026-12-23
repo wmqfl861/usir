@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "release": 1,
+  "security": 1,
+  "date": "2026-12-23",
+  "components": {
+    "synapse": "1.167.1",
+    "postgres": "18.7",
+    "caddy": "2.11.9",
+    "coturn": "4.19.2",
+    "valkey": "9.2.2",
+    "sygnal": "0.17.0"
+  }
+}

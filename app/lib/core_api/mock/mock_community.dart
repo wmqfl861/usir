@@ -29,8 +29,7 @@ abstract final class MockCommunityErrors {
     message: 'no such community (mock core)',
   );
 
-  /// The community was dissolved. Its kind is open
-  /// (`core/usir-ffi/src/api/communities.rs`): the app goes by the code.
+  /// The community was dissolved.
   static const dissolved = UsirError(
     kind: ErrorKind.notFound,
     code: UsirErrorCodes.communityDissolved,
@@ -44,12 +43,20 @@ abstract final class MockCommunityErrors {
     message: "the community's server cannot be reached (mock core)",
   );
 
-  /// Over a limit of the server, such as the communities one account may
-  /// own.
+  /// Over a limit of the server, which does not say more; [overLimit] does.
   static const limitExceeded = UsirError(
     kind: ErrorKind.forbidden,
     code: UsirErrorCodes.communityLimitExceeded,
     message: 'over a limit of the server (mock core)',
+  );
+
+  /// Over the server's limit called [limit] ([ErrorParams.limit]), of which
+  /// there can be [max].
+  static UsirError overLimit(String limit, int max) => UsirError(
+    kind: limitExceeded.kind,
+    code: limitExceeded.code,
+    message: limitExceeded.message,
+    params: ErrorParams(limit: limit, max: max),
   );
 
   /// The server does not take such a change, for example an encrypted
@@ -358,7 +365,7 @@ class MockCommunity with MockOpaque implements Community {
     List<WaitingMember> waiting = const [],
     List<BannedAccount> banned = const [],
     int Function()? clock,
-  }) : _view = MockValue(view),
+  }) : _view = MockValue(_withMute(view)),
        _clock = clock ?? _wallClock,
        _applications = MockDiffList(
          applications,
@@ -460,8 +467,9 @@ class MockCommunity with MockOpaque implements Community {
   /// The tasks started so far, the latest last.
   final List<MockInviteTask> inviteTasks = [];
 
-  /// What a server refuses the next changes, removals and bans with, for
-  /// example [MockCommunityErrors.limitExceeded]; `null` takes them.
+  /// What a server refuses the next changes, removals, bans and nicknames
+  /// with, for example [MockCommunityErrors.limitExceeded]; `null` takes
+  /// them.
   UsirError? changeError;
 
   /// Whether the community's server confirms changes. While it does not,
@@ -504,6 +512,10 @@ class MockCommunity with MockOpaque implements Community {
   int _lastHandle = 0;
   int _lastChannel = 0;
 
+  /// What the member list calls the user without a nickname: the name of
+  /// the global profile.
+  String? _globalName;
+
   static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
 
   /// The community.
@@ -513,8 +525,13 @@ class MockCommunity with MockOpaque implements Community {
   /// shows or hides the lists that only the owner and admins see.
   CommunityView get current => _view.value;
   set current(CommunityView view) {
-    _view.value = view;
+    _view.value = _withMute(view);
     _showLists();
+    if (current.mute case final mute?) {
+      for (final channel in channels.values) {
+        if (channel.current.mute != mute) channel.showMute(mute);
+      }
+    }
     onViewChanged?.call(this);
   }
 
@@ -844,6 +861,21 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   @override
+  Future<void> setNickname({String? nickname}) async {
+    final name = nickname?.trim();
+    if (name != null && !_fits(name, 1, maxNameLength)) {
+      throw MockErrors.invalidInput;
+    }
+    _need(CommunityAction.setCommunityProfile);
+    if (changeError case final error?) throw error;
+    final entry = _entry(userId);
+    if (current.nickname == null) _globalName = entry?.displayName;
+    current = copyView(current, nickname: () => name);
+    if (entry == null) return;
+    updateMember(copyMember(entry, displayName: () => name ?? _globalName));
+  }
+
+  @override
   Future<void> removeMember({required String userId, String? reason}) async {
     _needOn(MemberAction.remove, userId);
     _checkReason(reason);
@@ -958,11 +990,14 @@ class MockCommunity with MockOpaque implements Community {
         }
       case CommunityChange_Retention(:final days):
         if (days < retentionDays.min || days > retentionDays.max) {
-          throw MockCommunityErrors.limitExceeded;
+          throw MockCommunityErrors.overLimit(
+            'retention_days',
+            retentionDays.max,
+          );
         }
       case CommunityChange_AddChannel():
         if (current.channels.length >= maxChannels) {
-          throw MockCommunityErrors.limitExceeded;
+          throw MockCommunityErrors.overLimit('channels', maxChannels);
         }
       case CommunityChange_RenameChannel(:final key) ||
           CommunityChange_MoveChannel(:final key):
@@ -1333,7 +1368,54 @@ class MockCommunity with MockOpaque implements Community {
     );
     if (!created) throw MockErrors.notFound;
     final room = current.channels.firstWhere((c) => c.key == key).roomId!;
-    return channels.putIfAbsent(key, () => MockConversation(room));
+    return channels.putIfAbsent(key, () => _conversation(room));
+  }
+
+  /// The conversation of a channel. Its notifications are those of the
+  /// community, wherever the user sets them.
+  MockConversation _conversation(String room) {
+    final conversation = MockConversation(room);
+    if (current.mute case final mute?) conversation.showMute(mute);
+    conversation.state().listen((_) {
+      final mute = conversation.current.mute;
+      if (current.mute == null || current.mute == mute) return;
+      current = copyView(current, mute: () => mute);
+    });
+    return conversation;
+  }
+
+  @override
+  Future<void> setMuted({required bool muted}) async {
+    final mentions = _notifications.mentions;
+    final mute = MuteState(muted: muted, mentions: mentions);
+    current = copyView(current, mute: () => mute);
+  }
+
+  @override
+  Future<void> setMentionAlerts({required bool enabled}) async {
+    final now = _notifications;
+    if (now.mentions == null) throw MockErrors.unsupported;
+    final mute = MuteState(muted: now.muted, mentions: enabled);
+    current = copyView(current, mute: () => mute);
+  }
+
+  MuteState get _notifications =>
+      current.mute ?? (throw MockCommunityErrors.forbidden);
+
+  /// [view] with the notifications that it has by its kind: none where the
+  /// user is not a member, and a choice about mentions only in an open
+  /// community, where they come through until the user turns them off.
+  static CommunityView _withMute(CommunityView view) {
+    final before = view.mute;
+    final open = view.joinMode == JoinMode.open;
+    final mute = MuteState(
+      muted: before?.muted ?? false,
+      mentions: open ? before?.mentions ?? true : null,
+    );
+    return copyView(
+      view,
+      mute: () => view.state is CommunityState_Member ? mute : null,
+    );
   }
 
   /// An account joins: its entry goes into the member list by role and
@@ -1654,6 +1736,7 @@ class MockCommunity with MockOpaque implements Community {
   /// [member] with the fields given changed.
   static MemberEntry copyMember(
     MemberEntry member, {
+    String? Function()? displayName,
     CommunityRole? role,
     int? Function()? mutedUntilMs,
     List<MemberAction>? actions,
@@ -1662,7 +1745,7 @@ class MockCommunity with MockOpaque implements Community {
     userId: member.userId,
     isMe: member.isMe,
     invited: member.invited,
-    displayName: member.displayName,
+    displayName: displayName == null ? member.displayName : displayName(),
     avatar: member.avatar,
     role: role ?? member.role,
     mutedUntilMs: mutedUntilMs == null ? member.mutedUntilMs : mutedUntilMs(),
@@ -1673,15 +1756,18 @@ class MockCommunity with MockOpaque implements Community {
   static CommunityView copyView(
     CommunityView view, {
     String? name,
+    String? Function()? avatar,
     String? Function()? description,
     CommunityState? state,
     int? Function()? sinceMs,
     String? Function()? reason,
     CommunityRole? role,
+    String? Function()? nickname,
     JoinMode? joinMode,
     CommunitySettings? settings,
     List<ChannelView>? channels,
     int? unread,
+    MuteState? Function()? mute,
     List<CommunityAction>? actions,
     int? applications,
     List<CommunityHint>? hints,
@@ -1689,16 +1775,18 @@ class MockCommunity with MockOpaque implements Community {
     communityId: view.communityId,
     serverName: view.serverName,
     name: name ?? view.name,
-    avatar: view.avatar,
+    avatar: avatar == null ? view.avatar : avatar(),
     description: description == null ? view.description : description(),
     state: state ?? view.state,
     sinceMs: sinceMs == null ? view.sinceMs : sinceMs(),
     reason: reason == null ? view.reason : reason(),
     role: role ?? view.role,
+    nickname: nickname == null ? view.nickname : nickname(),
     joinMode: joinMode ?? view.joinMode,
     settings: settings ?? view.settings,
     channels: channels ?? view.channels,
     unread: unread ?? view.unread,
+    mute: mute == null ? view.mute : mute(),
     actions: actions ?? view.actions,
     applications: applications ?? view.applications,
     hints: hints ?? view.hints,

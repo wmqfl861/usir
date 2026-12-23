@@ -360,6 +360,19 @@ impl MatrixHarness for SynapseHarness {
             .expect("write account data");
     }
 
+    async fn set_global_name(&self, account: &TestAccount, name: &str) {
+        let token = account.matrix.session().expect("session").access_token;
+        let path = format!(
+            "/_matrix/client/v3/profile/{}/displayname",
+            encode(account.user_id.as_str())
+        );
+        let body = json!({ "displayname": name });
+        self.server
+            .put_json(&path, &token, &body)
+            .await
+            .expect("set the name of the profile");
+    }
+
     async fn write_secret(
         &self,
         account: &TestAccount,

@@ -11,9 +11,9 @@ enum AvatarKind {
   community,
 }
 
-/// The picture of a person or a community. Without one it shows the first
-/// letter of the name on a colour that belongs to the [id], so that two of
-/// the same name do not look the same.
+/// The picture of a person or a community. Without one, or until it is
+/// there, it shows the first letter of the name on a colour that belongs to
+/// the [id], so that two of the same name do not look the same.
 ///
 /// Screen readers skip it: the name stands next to it.
 class Avatar extends StatelessWidget {
@@ -70,7 +70,30 @@ class Avatar extends StatelessWidget {
       null || '' => null,
       final name => name.characters.first.toUpperCase(),
     };
-    final image = this.image;
+    final without = ColoredBox(
+      color: inkOf(id),
+      child: Center(
+        child: letter == null
+            ? Icon(
+                switch (kind) {
+                  AvatarKind.person => Icons.person,
+                  AvatarKind.community => Icons.groups,
+                },
+                size: size * 0.6,
+                color: Colors.white,
+              )
+            : Text(
+                letter,
+                // The size of the picture, not of the text.
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontSize: size * 0.45,
+                  height: 1,
+                  color: Colors.white,
+                ),
+              ),
+      ),
+    );
     return ExcludeSemantics(
       child: SizedBox.square(
         dimension: size,
@@ -79,32 +102,16 @@ class Avatar extends StatelessWidget {
             AvatarKind.person => size / 2,
             AvatarKind.community => size / 5,
           }),
-          child: ColoredBox(
-            color: inkOf(id),
-            child: image != null
-                ? Image(image: image, fit: BoxFit.cover)
-                : Center(
-                    child: letter == null
-                        ? Icon(
-                            switch (kind) {
-                              AvatarKind.person => Icons.person,
-                              AvatarKind.community => Icons.groups,
-                            },
-                            size: size * 0.6,
-                            color: Colors.white,
-                          )
-                        : Text(
-                            letter,
-                            // The size of the picture, not of the text.
-                            textScaler: TextScaler.noScaling,
-                            style: TextStyle(
-                              fontSize: size * 0.45,
-                              height: 1,
-                              color: Colors.white,
-                            ),
-                          ),
-                  ),
-          ),
+          child: switch (image) {
+            null => without,
+            final image => Image(
+              image: image,
+              fit: BoxFit.cover,
+              frameBuilder: (context, picture, frame, _) =>
+                  frame == null ? without : picture,
+              errorBuilder: (context, _, _) => without,
+            ),
+          },
         ),
       ),
     );

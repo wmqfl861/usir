@@ -69,7 +69,7 @@ Rust 的测试在 `core/usir-security`（`src/links.rs` 的单元测试和 `test
 | T16 | 链接里的账号和空间被官网和内容分发网络看到，或者别的路径也被交给 App | H | 标识都在井号后面，跳转页不发出去；系统按整段路径交给 App，不按前缀 | `prefix-path`、`longer-path`、`trailing-slash`、`query-on-web-link` |
 | T17 | 当面核对时，服务器摆出拿旧密钥签的、绑定对方真实主公钥的分叉声明，扫码的人把分叉链当作当面核对过的接受下来，从此本人的声明对他反而是分叉（#294 复核的重要 1） | A、D | 密钥身份的用户二维码带当前密钥，当面核对只接受 `current_key` 就是它的声明的链，旧密钥签不出这样的声明；更换做到一半、主密钥的私钥还在旧种子手里时也成立。声明另加主密钥的签名（#294 的后续 PR） | `user-key-identity-web`、`user-key-identity-rotated-app`、`user-key-identity-without-current-key`、`user-regular-with-current-key`、`user-key-identity-33-characters`；Rust `links_read_back`、`links_are_written_only_when_they_read_back`；`verify_in_person` 多收当前密钥和替身的测试随 #294 的后续 PR |
 | T18 | 隔着网络的“当面核对”：服务器或者冒充的人发来一张二维码的图片，说“扫这个核对我”，用户在当面核对的页面里从相册选它，服务器给常规账号换上的主公钥、“没有绑定”的密钥身份就都放行了；迁移的页面同样（#601 的评审，重要 1 乙） | A、E | 当面核对和迁移的页面只用相机，不提供相册；从图片里认出来的二维码按通用扫码处理，不改变核对状态，不进入迁移 | 页面里没有相册的入口、图片走 `LinkEntry.scan` 由 WP7 测；通用扫码不起核对的作用有 Mock 的测试，核心库的随 `open_link` 的实现补 |
-| T19 | 借真人的二维码给冒充的人作保：冒充 Alice 的人和用户私聊，用户从这个私聊里点当面核对，扫了真的 Alice 的二维码，App 说“已当面核对 Alice”（#601 的评审，重要 1 甲） | E | `InPersonScan` 带上用户从谁的页面进来；扫到别的账号时谁也不标，结果是 `AnotherAccount`，App 说面前的人用的是另一个账号；不是从谁的页面进来的，除了名字还显示账号 ID | Mock 的 `the code of another account verifies nobody`；核心库的随 `open_link` 的实现补；界面由 WP7 和 WP8 测 |
+| T19 | 借真人的二维码给冒充的人作保：冒充 Alice 的人和用户私聊，用户从这个私聊里点当面核对，扫了真的 Alice 的二维码，App 说“已当面核对 Alice”（#601 的评审，重要 1 甲） | E | `InPersonScan` 带上用户从谁的页面进来；扫到别的账号时谁也不标，结果是 `AnotherAccount`，App 说面前的人用的是另一个账号，请用户当面问刚才那个是不是他的；不是从谁的页面进来的，除了名字还显示账号 ID | Mock 的 `the code of another account verifies nobody`；核心库的随 `open_link` 的实现补；界面由 WP7 和 WP8 测 |
 
 ## 接受的剩余风险
 

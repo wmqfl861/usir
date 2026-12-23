@@ -56,8 +56,22 @@ pub const MAX_ROTATIONS: u32 = 64;
 pub mod codes {
     /// This device holds no key identity (`NotFound`).
     pub const NO_KEY_IDENTITY: &str = "USIR_SECURITY_NO_KEY_IDENTITY";
-    /// This device already holds another key identity (`Conflict`).
+    /// This device already holds another key identity, or one that can be
+    /// read (`Conflict`).
     pub const KEY_IDENTITY_EXISTS: &str = "USIR_SECURITY_KEY_IDENTITY_EXISTS";
+    /// What this device's secure storage holds as its key identity cannot
+    /// be read. It does not count as none, so nothing is written over it.
+    /// The user can restore the key identity from the mnemonic, a key file
+    /// or a backup once they agreed to remove it
+    /// ([`IdentityProvider::discard_unreadable_key_identity`])
+    /// (`Internal`).
+    ///
+    /// [`IdentityProvider::discard_unreadable_key_identity`]: super::IdentityProvider::discard_unreadable_key_identity
+    pub const KEY_IDENTITY_UNREADABLE: &str = "USIR_SECURITY_KEY_IDENTITY_UNREADABLE";
+    /// A later version of the app stored this device's key identity: this
+    /// one cannot read it, and never removes it. Ask the user to update
+    /// the app (`Unsupported`).
+    pub const KEY_IDENTITY_NEWER: &str = "USIR_SECURITY_KEY_IDENTITY_NEWER";
     /// The key identity is the one of the logged-in account, so removing it
     /// could remove the only copy of its seed: log out first (`Conflict`).
     pub const KEY_IDENTITY_IN_USE: &str = "USIR_SECURITY_KEY_IDENTITY_IN_USE";
@@ -111,13 +125,19 @@ pub mod codes {
     /// with another key than the current key scanned (`Conflict`).
     pub const IN_PERSON_MISMATCH: &str = "USIR_SECURITY_IN_PERSON_MISMATCH";
     /// The account has a record key, but this device has not received it
-    /// yet and cannot open the secret storage: it comes with the recovery
-    /// key, the recovery password or the identity backup, or from the old
-    /// device after verification. Wait for it; do not fall back
+    /// yet and cannot open the secret storage, or does not hold the private
+    /// keys of the account's identity, without which it cannot tell whether
+    /// a record key is the account's. It comes with the recovery key, the
+    /// recovery password or the identity backup, or from the old device
+    /// after verification. Wait for it
+    /// ([`IdentityEvent::RecordKeyChanged`]); do not fall back
     /// (`NotFound`).
+    ///
+    /// [`IdentityEvent::RecordKeyChanged`]: super::IdentityEvent::RecordKeyChanged
     pub const RECORD_KEY_PENDING: &str = "USIR_SECURITY_RECORD_KEY_PENDING";
     /// The account has no record key at all: none was set up
-    /// ([`IdentityProvider::set_up_record_key`]) (`NotFound`).
+    /// ([`IdentityProvider::set_up_record_key`]), or none since it reset its
+    /// cryptographic identity or rotated its key (`NotFound`).
     ///
     /// [`IdentityProvider::set_up_record_key`]: super::IdentityProvider::set_up_record_key
     pub const NO_RECORD_KEY: &str = "USIR_SECURITY_NO_RECORD_KEY";
@@ -590,9 +610,12 @@ pub struct IdentityCheck {
     /// The logged-in account verified this master key: in person on this
     /// device ([`IdentityProvider::verify_in_person`]), or with the SDK's
     /// user verification, which may compare emoji at a distance. Lost when
-    /// the account's master key changes. While this device makes a key
-    /// rotation and has not reset cross-signing yet, only the first counts:
-    /// the key that signs the other is in the old seed's secret storage too.
+    /// the account's master key changes. The second counts only while this
+    /// device holds the private keys of the identity that verified it, also
+    /// in an earlier check read again: not after the logged-in account reset
+    /// its own. And not while this device makes a key rotation and has not
+    /// reset cross-signing yet: the key that signs it is in the old seed's
+    /// secret storage too.
     pub verified: bool,
     /// The user verified this master key in person on this device, by
     /// scanning the contact's user QR code. Lost when the account's master
@@ -610,6 +633,13 @@ pub struct IdentityCheck {
     /// whose declaration is compared with what was accepted
     /// ([`MasterKeyBinding`]).
     pub accepted: Option<MasterKey>,
+    /// The user verified in person, on this device, what this check compares
+    /// the account with: the master key accepted last or, for a key
+    /// identity, what was accepted of its declaration. Stays when the
+    /// account uses another one, unlike `verified_in_person`: then
+    /// ([`IdentityVerdict::Changed`]) the app asks the user to meet the
+    /// contact again rather than only to confirm.
+    pub accepted_in_person: bool,
     /// Only for a key identity (`AccountKind::Key`); `None` for every other
     /// account.
     pub key_identity: Option<KeyIdentityCheck>,
@@ -751,11 +781,12 @@ pub enum Unsealed {
     /// on another device of the account. Treat it like no record, but never
     /// rewrite it.
     NewerFormat,
-    /// Sealed with another record key than the one this device kept, while
+    /// Sealed with another record key than the one this device keeps, while
     /// it cannot open the account's current secret storage: its key may be
     /// out of date, for example after a rotation or a reset of secret
     /// storage on another device. Treat it like no record, but never
-    /// rewrite it with this device's key.
+    /// rewrite it with this device's key, except where
+    /// [`IdentityEvent::RecordKeyChanged`] says to write every record again.
     OtherRecordKey,
 }
 
@@ -794,17 +825,32 @@ pub enum IdentityEvent {
         /// The account.
         user_id: UserId,
     },
-    /// A newer version of the app wrote a secret of this key identity that
-    /// this version cannot read. It goes on without it and leaves it as it
-    /// is (`identity.md`, "自己的链从哪里读、怎么核对"). Ask the user to update
-    /// the app.
+    /// This device seals with another record key from now on, or has one now
+    /// after [`codes::RECORD_KEY_PENDING`] or [`codes::NO_RECORD_KEY`]: one
+    /// made after a rotation or after the account reset its cryptographic
+    /// identity, or one that another device of the account made. Whoever
+    /// keeps sealed records reads the ones it waited for, and writes every
+    /// record again from what this device knows itself, never from what the
+    /// account data holds: the ones sealed before do not open any more
+    /// (`sealed-record.md`, "记录密钥"). Only a notice, which a late
+    /// subscriber misses: what [`IdentityProvider::seal`] makes has another
+    /// `kid` then.
+    RecordKeyChanged,
+    /// A newer version of the app wrote a secret of the account that this
+    /// version cannot read. It goes on without it and leaves it as it is
+    /// (`identity.md`, "自己的链从哪里读、怎么核对"; `sealed-record.md`,
+    /// "记录密钥"). Ask the user to update the app.
     UpdateNeeded,
 }
 
 /// Key identities, the identities of contacts, and encrypted records.
 ///
 /// Every method that needs the logged-in account fails with `Unauthorized`
-/// (`USIR_CLIENT_NO_SESSION`) before login.
+/// (`USIR_CLIENT_NO_SESSION`) before login. Every method that needs this
+/// device's key identity, or for the account of one to know whether it is
+/// here, fails with `Internal` ([`codes::KEY_IDENTITY_UNREADABLE`]) or
+/// `Unsupported` ([`codes::KEY_IDENTITY_NEWER`]) when the secure storage
+/// holds one that cannot be read.
 #[async_trait]
 pub trait IdentityProvider: Send + Sync {
     /// Creates a key identity for a registration on `server_name`, the name
@@ -853,13 +899,31 @@ pub trait IdentityProvider: Send + Sync {
     async fn recovery_secret(&self) -> Result<RecoverySecret>;
 
     /// Removes the key identity from this device, after a registration that
-    /// did not complete or after logging out with nothing kept. Its seed may
-    /// be the only copy: the app removes it only once the user confirmed the
-    /// backup or chose to lose the account. Does nothing when there is none.
+    /// did not complete or after logging out, whether or not the messages
+    /// stay. Its seed may be the only copy: the app removes it only once the
+    /// user confirmed the backup or chose to lose the account. Does nothing
+    /// when there is none.
     ///
     /// Fails with `Conflict` ([`codes::KEY_IDENTITY_IN_USE`]) while logged
     /// in to its account.
     async fn forget_key_identity(&self) -> Result<()>;
+
+    /// Removes what the secure storage holds as this device's key identity
+    /// when it cannot be read ([`codes::KEY_IDENTITY_UNREADABLE`]). Then the
+    /// key identity can be restored, or another one created. Works while
+    /// logged in too: until it is restored, the account goes on without it.
+    /// Does nothing when there is none.
+    ///
+    /// The app asks the user first, and says what it takes to get the
+    /// account back: the mnemonic, a key file or a backup.
+    ///
+    /// Never removes one that some version of the app can read. Fails with
+    /// `Conflict` ([`codes::KEY_IDENTITY_EXISTS`]) when this one can
+    /// ([`forget_key_identity`](IdentityProvider::forget_key_identity)
+    /// removes it), with `Unsupported` ([`codes::KEY_IDENTITY_NEWER`]) when
+    /// a later version stored it, and with the error of the secure storage
+    /// when that does not answer.
+    async fn discard_unreadable_key_identity(&self) -> Result<()>;
 
     /// The key-login signature (`identity.md`, "密钥登录的签名") over
     /// `challenge`, signed with the current key for the server in the key
@@ -1044,34 +1108,47 @@ pub trait IdentityProvider: Send + Sync {
     /// the base64url of 32 bytes.
     async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome>;
 
-    /// Writes the record key into the account's secret storage when it has
-    /// none: the one this device kept, when it belongs to the account's
-    /// current key, else a new one. Only here: call it where secret storage
-    /// is set up (the key backup after registration, a reset of secret
-    /// storage, or step 5 of a key rotation); nothing else creates a record
-    /// key, so that two devices never make two. When the account has one
-    /// already, this device keeps that one. A key stored here is sent to
-    /// the account's other devices that its identity signed, when this
-    /// device holds the private keys of that identity.
+    /// Writes the record key into the account's secret storage when that has
+    /// none of the account's current identity: the one this device keeps,
+    /// when it belongs to that identity, else a new one. Call it where
+    /// secret storage is set up (the key backup after registration, a reset
+    /// of secret storage or of the account's cryptographic identity, or step
+    /// 5 of a key rotation), and after a recovery where
+    /// [`receive_record_key`](IdentityProvider::receive_record_key) finds
+    /// none. Nothing else makes a record key, so that two devices never make
+    /// two. When secret storage has one already, this device keeps that one.
+    /// A key stored here is sent to the account's other devices that its
+    /// identity signed.
+    ///
+    /// A record key belongs to the account's master key at the time it was
+    /// made, which is written next to it wherever it goes, and on a key
+    /// identity's device also to its current key (`sealed-record.md`). Once
+    /// the account has another one, after a reset of its cryptographic
+    /// identity or a rotation, the record key counts as none, here and in
+    /// [`seal`](IdentityProvider::seal) and
+    /// [`unseal`](IdentityProvider::unseal), and it never goes back into
+    /// secret storage: whoever took a phone away has it. After this call
+    /// made another one, [`IdentityEvent::RecordKeyChanged`] follows.
     ///
     /// `recovery` is the recovery key or password that opens the secret
     /// storage of a regular account. A key identity's device opens it with
     /// its own seed: `None` there, and ignored otherwise.
     ///
-    /// A record key this device keeps belongs to the current key the
-    /// identity had then (`sealed-record.md`): after a rotation it counts as
-    /// none, here and in [`seal`](IdentityProvider::seal) and
-    /// [`unseal`](IdentityProvider::unseal), and never goes back into secret
-    /// storage.
-    ///
     /// Fails with `InvalidInput` without `recovery` when the logged-in
     /// account is not this device's key identity; like
     /// [`CryptoGateway::secret`](crate::CryptoGateway::secret) when secret
-    /// storage cannot be opened, since what is in it is not known then; and
-    /// with `Conflict` ([`codes::CROSS_SIGNING_NOT_RESET`]) after a rotation
-    /// until cross-signing is reset: until then the devices signed with the
-    /// old keys count as the account's, and would be sent the new record
-    /// key.
+    /// storage cannot be opened, since what is in it is not known then; like
+    /// [`CryptoGateway::set_secret`](crate::CryptoGateway::set_secret) when
+    /// the seed or `recovery` was replaced on another device and opens only
+    /// what is left from before: this device keeps no new key then; with
+    /// `Conflict` ([`codes::CROSS_SIGNING_NOT_HELD`]) while this device does
+    /// not hold the private keys of the account's master key: set up,
+    /// recover or reset cross-signing first; with `NotFound`
+    /// ([`codes::RECORD_KEY_PENDING`]) when a newer version of the app wrote
+    /// the one there ([`IdentityEvent::UpdateNeeded`]); and with `Conflict`
+    /// ([`codes::CROSS_SIGNING_NOT_RESET`]) after a rotation until
+    /// cross-signing is reset: until then the devices signed with the old
+    /// keys count as the account's, and would be sent the new record key.
     async fn set_up_record_key(&self, recovery: Option<&RecoverySecret>) -> Result<()>;
 
     /// Takes the record key from the secret storage that `recovery` opens
@@ -1081,8 +1158,9 @@ pub trait IdentityProvider: Send + Sync {
     /// identity's device reads it on its own when it needs it.
     ///
     /// Fails with `NotFound` ([`codes::NO_RECORD_KEY`]) when secret storage
-    /// holds none, and like
-    /// [`CryptoGateway::secret`](crate::CryptoGateway::secret).
+    /// holds none, or one of another master key than the account's: call
+    /// [`set_up_record_key`](IdentityProvider::set_up_record_key) with the
+    /// same `recovery` then. Otherwise fails like that method.
     async fn receive_record_key(&self, recovery: &RecoverySecret) -> Result<()>;
 
     /// Seals `record` in the `usir-sealed-v1` format (`sealed-record.md`) for
@@ -1090,11 +1168,13 @@ pub trait IdentityProvider: Send + Sync {
     /// `usir:dm-peer:v1`). The result is the content to store.
     ///
     /// Uses the record key in the account's current secret storage when
-    /// this device can open it, else the one it kept, when that belongs to
-    /// the account's current key. `record` must be a JSON object whose
+    /// this device can open it, else the one it keeps, and either only when
+    /// it belongs to the account's current identity
+    /// ([`set_up_record_key`](IdentityProvider::set_up_record_key)), whose
+    /// private keys this device holds. `record` must be a JSON object whose
     /// `room_id` is `room`, within the limits of canonical JSON, else
     /// `InvalidInput`. Fails with `NotFound`:
-    /// [`codes::RECORD_KEY_PENDING`] while this device has neither,
+    /// [`codes::RECORD_KEY_PENDING`] while this device has none to use,
     /// [`codes::NO_RECORD_KEY`] when the account has none, as after a
     /// rotation until the new one is made.
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value>;
@@ -1135,6 +1215,7 @@ mod tests {
             verified: false,
             verified_in_person: false,
             accepted: None,
+            accepted_in_person: false,
             key_identity: Some(KeyIdentityCheck {
                 declaration,
                 remembered,
@@ -1151,6 +1232,8 @@ mod tests {
         let all = [
             codes::NO_KEY_IDENTITY,
             codes::KEY_IDENTITY_EXISTS,
+            codes::KEY_IDENTITY_UNREADABLE,
+            codes::KEY_IDENTITY_NEWER,
             codes::KEY_IDENTITY_IN_USE,
             codes::MNEMONIC_WORD_COUNT,
             codes::MNEMONIC_UNKNOWN_WORD,
@@ -1316,6 +1399,7 @@ mod tests {
                 verified: false,
                 verified_in_person: false,
                 accepted: None,
+                accepted_in_person: false,
                 key_identity: None,
             };
             assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
@@ -1376,6 +1460,7 @@ mod tests {
             verified: false,
             verified_in_person: false,
             accepted: None,
+            accepted_in_person: false,
             key_identity: None,
         };
         assert_eq!(without.shown(), None);

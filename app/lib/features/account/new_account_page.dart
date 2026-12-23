@@ -9,10 +9,10 @@ import 'l10n/account_localizations.dart';
 /// Says that the login has made a new account. Whoever expected their old
 /// one learns here that they used another address or server this time.
 class NewAccountPage extends StatelessWidget {
-  const NewAccountPage({super.key, required this.onDone});
+  const NewAccountPage({super.key, required this.onNext});
 
-  /// Goes on to the app.
-  final VoidCallback onDone;
+  /// Goes on to what comes next.
+  final VoidCallback onNext;
 
   @override
   Widget build(BuildContext context) {
@@ -22,9 +22,9 @@ class NewAccountPage extends StatelessWidget {
       intro: texts.accountNewIntro,
       actions: [
         UsirButton(
-          key: const Key('newAccount.go'),
-          label: texts.accountNewGo,
-          onPressed: onDone,
+          key: const Key('newAccount.next'),
+          label: CommonLocalizations.of(context).commonNext,
+          onPressed: onNext,
         ),
       ],
       children: [NoticeCard(text: texts.accountNewUnexpected)],

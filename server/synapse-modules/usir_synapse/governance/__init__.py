@@ -73,9 +73,10 @@ from urllib.parse import urlsplit
 
 from synapse.api.errors import HttpResponseException
 
+from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Group
 from usir_synapse.common.server_info import module_version
-from usir_synapse.common.service import SynapseHttpSender
+from usir_synapse.governance import federation as fed
 from usir_synapse.governance.accounts import Accounts, AccountsAdmin, Sanctions
 from usir_synapse.governance.accounts import define_tunables as define_account_tunables
 from usir_synapse.governance.actions import ActionLog, ActionsAdmin
@@ -97,7 +98,9 @@ from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.files import Files
 from usir_synapse.governance.guard import ServerGuard, creator_of
+from usir_synapse.governance.handover import ANNOUNCE_MAX_BYTES as REPORT_ANNOUNCE_MAX_BYTES
 from usir_synapse.governance.handover import ANNOUNCE_ROUTE as REPORT_ANNOUNCE_ROUTE
+from usir_synapse.governance.handover import ANNOUNCE_TIMEOUT_MS as REPORT_ANNOUNCE_TIMEOUT_MS
 from usir_synapse.governance.handover import PICKUP_ROUTE as REPORT_PICKUP_ROUTE
 from usir_synapse.governance.handover import TASK as HANDOVER_TASK
 from usir_synapse.governance.handover import TASK_INTERVAL_MS as HANDOVER_INTERVAL_MS
@@ -162,10 +165,13 @@ def federation_version_fetcher(api: Any) -> VersionFetcher:
     """
 
     async def fetch(server_name: str) -> Any:
-        client = api._hs.get_federation_http_client()
         try:
-            return await client.get_json(
-                server_name, VERSION_PATH, timeout=PROBE_TIMEOUT_MS, ignore_backoff=True
+            return await fed.get(
+                api,
+                server_name,
+                VERSION_PATH,
+                timeout_ms=PROBE_TIMEOUT_MS,
+                max_bytes=fed.SMALL_ANSWER_BYTES,
             )
         except HttpResponseException as e:
             if 400 <= e.code < 500 and e.code != 429:
@@ -186,8 +192,13 @@ def federation_waker(api: Any) -> Callable[[str], Awaitable[None]]:
     """
 
     async def wake(server_name: str) -> None:
-        client = api._hs.get_federation_http_client()
-        await client.get_json(server_name, WAKE_PATH, timeout=PROBE_TIMEOUT_MS, ignore_backoff=True)
+        await fed.get(
+            api,
+            server_name,
+            WAKE_PATH,
+            timeout_ms=PROBE_TIMEOUT_MS,
+            max_bytes=fed.SMALL_ANSWER_BYTES,
+        )
 
     return wake
 
@@ -348,7 +359,14 @@ class Governance:
             HandoverStore(ctx.api),
             self.reports,
             federation,
-            DirectoryAnnouncer(SynapseHttpSender(ctx.api), directory)
+            DirectoryAnnouncer(
+                TimedHttpSender(
+                    ctx.api,
+                    timeout_ms=REPORT_ANNOUNCE_TIMEOUT_MS,
+                    max_bytes=REPORT_ANNOUNCE_MAX_BYTES,
+                ),
+                directory,
+            )
             if directory is not None and directory_host(ctx) is not None
             else None,
             allowed=self.servers.allowed,

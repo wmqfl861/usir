@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/auth.dart';
@@ -52,6 +53,13 @@ abstract interface class SystemServices {
   /// effect; never fails. Pages use [SecretScreen] for this, which keeps
   /// count of them.
   Future<void> hideScreen({required bool hide});
+
+  /// Puts [text], a password or a key that the user wants in their password
+  /// manager, on the clipboard in the way that the system has for secrets:
+  /// Android does not show it while it is copied, iOS keeps it from the
+  /// user's other devices, and it goes away after a while where the system
+  /// can see to that. Never fails.
+  Future<void> copySecret(String text);
 
   /// A path in the app's cache where there is no file yet, for the core
   /// library to write one or [pickFile] to put one. The page deletes it
@@ -149,6 +157,10 @@ class NoSystemServices implements SystemServices {
 
   @override
   Future<void> hideScreen({required bool hide}) async {}
+
+  @override
+  Future<void> copySecret(String text) =>
+      Clipboard.setData(ClipboardData(text: text));
 
   static const _noDialogs = UsirError(
     kind: ErrorKind.unsupported,

@@ -12,9 +12,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 const _me = '@me:usir.test';
@@ -314,6 +316,71 @@ void main() {
     await seen.cancel();
     await rebuilt.cancel();
     await admin.cancel();
+  });
+
+  test('a nickname takes the place of the global name until it goes', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.member),
+      members: _members,
+    );
+    final views = _Seen(community.view());
+    final local = <MemberEntry>[];
+    final rebuilt = community.members().listen((b) => _applyMembers(local, b));
+    await pumpEventQueue();
+    expect(views.events.single.nickname, isNull);
+
+    for (final (given, nickname, shown) in [
+      (' 小雨 ', '小雨', '小雨'),
+      ('小雪', '小雪', '小雪'),
+      (null, null, 'Me'),
+    ]) {
+      await community.setNickname(nickname: given);
+      await pumpEventQueue();
+      expect(views.events.last.nickname, nickname, reason: '$given');
+      expect(local.singleWhere((m) => m.isMe).displayName, shown);
+      expect(
+        [
+          for (final m in local)
+            if (!m.isMe) m.displayName,
+        ],
+        ['Owner', 'Ann', 'Zed'],
+      );
+    }
+    await views.cancel();
+    await rebuilt.cancel();
+  });
+
+  test('a nickname has bounds and is for members', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.member),
+      members: _members,
+    );
+    // Characters count, not the units they are made of.
+    final longest = '😀' * MockCommunity.maxNameLength;
+    await community.setNickname(nickname: longest);
+    final isInvalid = _throwsUsir(
+      'USIR_CLIENT_INVALID_INPUT',
+      ErrorKind.invalidInput,
+    );
+    for (final bad in ['', ' ', '$longest!']) {
+      await expectLater(community.setNickname(nickname: bad), isInvalid);
+    }
+    community.changeError = MockCommunityErrors.limitExceeded;
+    await expectLater(
+      community.setNickname(),
+      _throwsUsir('USIR_COMMUNITY_LIMIT_EXCEEDED', ErrorKind.forbidden),
+    );
+    community.changeError = null;
+    community.out(const CommunityState.left());
+    await expectLater(
+      community.setNickname(),
+      _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden),
+    );
+    expect(community.current.nickname, longest);
+    expect(
+      community.memberList.singleWhere((m) => m.userId == _me).displayName,
+      longest,
+    );
   });
 
   test('those invited come after the members until they join', () async {
@@ -951,6 +1018,96 @@ void main() {
         ),
         actions,
       );
+    }
+  });
+
+  test('the channels share the notifications of the community', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.member, mode: JoinMode.open),
+    );
+    Future<MockConversation> open(String key) async =>
+        await community.openChannel(key: key) as MockConversation;
+    // Everything notifies until the user changes that.
+    expect(
+      community.current.mute,
+      const MuteState(muted: false, mentions: true),
+    );
+    final general = await open('general');
+    final views = _Seen(community.view());
+    await community.setMuted(muted: true);
+    final files = await open('files');
+    // What the user sets in a channel goes for the others as well.
+    await files.setMentionAlerts(enabled: false);
+    await pumpEventQueue();
+    List<MuteState?> all() => [
+      community.current.mute,
+      general.current.mute,
+      files.current.mute,
+    ];
+    expect(all(), everyElement(const MuteState(muted: true, mentions: false)));
+    expect(views.events.last.mute, community.current.mute);
+
+    // The last change stands, however soon it follows the one before.
+    final changes = [
+      general.setMuted(muted: false),
+      community.setMentionAlerts(enabled: true),
+      community.setMuted(muted: true),
+    ];
+    await Future.wait(changes);
+    await pumpEventQueue();
+    expect(all(), everyElement(const MuteState(muted: true, mentions: true)));
+
+    // Each of the two leaves the other as it is.
+    await community.setMentionAlerts(enabled: false);
+    expect(all(), everyElement(const MuteState(muted: true, mentions: false)));
+    await community.setMuted(muted: false);
+    expect(all(), everyElement(const MuteState(muted: false, mentions: false)));
+
+    // Who has a channel open does not hear of what does not concern it.
+    final states = _Seen(general.state());
+    community.current = MockCommunity.copyView(community.current, unread: 3);
+    await pumpEventQueue();
+    expect(states.events, hasLength(1));
+    await states.cancel();
+    await views.cancel();
+  });
+
+  test('in an encrypted community mentions are no choice', () async {
+    final community = MockCommunity(_view(CommunityRole.member));
+    final isForbidden = _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden);
+    expect(community.current.mute, const MuteState(muted: false));
+    await community.setMuted(muted: true);
+    expect(community.current.mute, const MuteState(muted: true));
+    await expectLater(
+      community.setMentionAlerts(enabled: true),
+      _throwsUsir('USIR_CLIENT_UNSUPPORTED', ErrorKind.unsupported),
+    );
+    final general = await community.openChannel(key: 'general');
+    community.out(const CommunityState.left());
+    expect(community.current.mute, isNull);
+    final views = _Seen(community.view());
+    await expectLater(community.setMuted(muted: false), isForbidden);
+    await expectLater(community.setMentionAlerts(enabled: true), isForbidden);
+    // Not a member, so nothing a channel says counts either.
+    await general.setMuted(muted: false);
+    await pumpEventQueue();
+    expect(community.current.mute, isNull);
+    expect(views.events, hasLength(1));
+    await views.cancel();
+  });
+
+  test('an open community that becomes encrypted asks no more', () async {
+    final community = MockCommunity(
+      _view(CommunityRole.owner, mode: JoinMode.open),
+    );
+    final general =
+        await community.openChannel(key: 'general') as MockConversation;
+    await community.setMuted(muted: true);
+    await community.change(
+      change: const CommunityChange.joinMode(joinMode: JoinMode.approval),
+    );
+    for (final mute in [community.current.mute, general.current.mute]) {
+      expect(mute, const MuteState(muted: true));
     }
   });
 

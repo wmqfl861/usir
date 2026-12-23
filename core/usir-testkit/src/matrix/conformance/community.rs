@@ -222,32 +222,35 @@ pub async fn leaving_the_space_ends_the_room_keys(harness: &dyn MatrixHarness) {
     let (space, channel) = community(harness, &operator, &[&bob, &carol]).await;
     let other = channel_of(harness, &operator, &space, &[&bob, &carol]).await;
     let session = async |room: &RoomId, event: &EventId| harness.session_of(&carol, room, event).await;
+    invite_and_join(harness, &bob, &dave, &space).await;
+    sees_member(harness, &carol, &space, &dave, "join").await;
 
-    let invited = bob.matrix.invite(&space, &dave.user_id).await;
-    invited.expect("invite to the space");
-    dave.matrix.join(&space).await.expect("join the space");
     let mut handed_over = Vec::new();
     for room in [&channel, &other] {
         let first = send_text(&carol, room, "first").await;
-        let since = sees(harness, &bob, &first).await.origin_server_ts;
+        sees(harness, &carol, &first).await;
+        let last = send_text(&carol, room, "last").await;
+        let key = session(room, &last).await;
+        assert_eq!(session(room, &first).await, key, "a sync alone ends no room key");
+
+        let since = sees(harness, &bob, &last).await.origin_server_ts;
         let invite = bob.matrix.invite_with_history(room, &dave.user_id, since, None);
         invite.await.expect("invite with history");
         join_after_invite(harness, &dave, room).await;
-        fetches(&dave, room, &first, "first").await;
-        handed_over.push(session(room, &first).await);
+        fetches(&dave, room, &last, "last").await;
+        handed_over.push(key);
     }
-    sees_member(harness, &carol, &space, &dave, "join").await;
 
+    // Carol never gave Dave a room key, so the SDK does not see a reason to
+    // start a new one.
     dave.matrix.leave(&space).await.expect("leave the space");
     sees_member(harness, &carol, &space, &dave, "leave").await;
-    // For the first of the two the server is asked who is in the space, which
-    // alone makes the SDK start a new room key. For the second it is not.
     let mut later = Vec::new();
     for (room, handed_over) in [&channel, &other].into_iter().zip(handed_over) {
-        let second = send_text(&carol, room, "second").await;
-        assert_ne!(session(room, &second).await, handed_over, "in {room}");
-        reads(harness, &bob, &second, "second").await;
-        later.push(second);
+        let next = send_text(&carol, room, "next").await;
+        assert_ne!(session(room, &next).await, handed_over, "in {room}");
+        reads(harness, &bob, &next, "next").await;
+        later.push(next);
     }
     cannot_read(harness, &dave, &[&later[0], &later[1]]).await;
 

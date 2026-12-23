@@ -893,11 +893,12 @@ async fn a_backup_takes_along_the_communities_but_not_what_is_at_hand() {
     assert!(!waiting[0].continued_here);
     assert_eq!(phone.engine.next_deadline(), None);
 
-    // Nothing at hand any more, no record of it.
+    // Nothing of it at hand any more, no record either.
     owner.engine.tick().await.unwrap();
     c.clock.advance(RETRY_AFTER);
     owner.engine.tick().await.unwrap();
     assert_eq!(knobs.history_invites(), 4);
     let left = owner.archive.records(ARCHIVE_MODULE, "device/").await.unwrap();
-    assert!(left.is_empty());
+    let left = String::from_utf8(left[0].1.clone()).unwrap();
+    assert!(!left.contains(dave.id.as_str()), "{left}");
 }

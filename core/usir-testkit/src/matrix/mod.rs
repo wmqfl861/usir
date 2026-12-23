@@ -68,8 +68,10 @@
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 //!
 //! Each account has a profile of the fields written with
-//! `set_profile_field`, with Synapse's limits; `displayname` and
-//! `avatar_url` are not simulated.
+//! `set_profile_field`, with Synapse's limits. Of the two fields that show
+//! in rooms, [`FakeMatrix::set_global_name`] sets the name, which the fake
+//! server writes into the member events as Synapse does; there is no global
+//! picture.
 //!
 //! Secret storage keeps the real client's account data and steps, with
 //! made-up cryptography (`secrets.rs`): a device holds the private
@@ -121,8 +123,9 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, Member, Membership,
-    Outsiders, ReplacedState, RoomEvent, RoomListCheck, Session, StateEvent, SyncItem, TimelineGap, ToDeviceEvent,
-    ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type, rooms_left, target_account,
+    Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
+    ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type, rooms_left,
+    target_account,
 };
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
@@ -266,6 +269,8 @@ struct Account {
     key_backups: secrets::KeyBackups,
     /// The profile fields written with `set_profile_field`.
     profile: BTreeMap<String, Value>,
+    /// The name of the global profile ([`FakeMatrix::set_global_name`]).
+    name: Option<String>,
 }
 
 struct Identity {
@@ -977,6 +982,11 @@ impl Server {
         outsiders: &mut Outsiders,
     ) -> Vec<KeyRuleAlert> {
         let now = self.clock.now();
+        let channels = rules.iter().filter(|(_, rule)| match rule {
+            KeyRule::Community { space } => self.has_membership(space, me, Membership::Join),
+            _ => false,
+        });
+        let to_compare = outsiders.due(channels.map(|(channel, _)| channel.clone()), now);
         let mut found = Vec::new();
         for (room_id, rule) in rules {
             let Some(room) = self.rooms.get(room_id) else {
@@ -986,7 +996,7 @@ impl Server {
                 KeyRule::Unencrypted => {}
                 KeyRule::Community { space } => {
                     let creators = self.creators(room_id);
-                    if self.has_membership(space, me, Membership::Join) && outsiders.is_due(room_id, now) {
+                    if to_compare.contains(room_id) {
                         let mut outside = room.members.clone();
                         outside.retain(|user, membership| {
                             membership.is_active() && !self.is_active(space, user) && !creators.contains(user)
@@ -1622,7 +1632,7 @@ impl Server {
         reason: Option<&str>,
     ) -> Result<()> {
         let was = self.room_mut(room)?.members.insert(user.clone(), membership);
-        let mut content = json!({ "membership": membership.as_str() });
+        let mut content = self.member_content(user, membership, &RoomProfile::default());
         if membership == Membership::Invite && self.room(room)?.direct {
             content["is_direct"] = json!(true);
         }
@@ -1654,6 +1664,40 @@ impl Server {
             Membership::Knock => self.push_to_account(user, &SyncItem::Knocked { room_id }),
             _ => {}
         }
+        Ok(())
+    }
+
+    /// The content of a member event of `user`. What `profile` does not say
+    /// comes from the global profile, and only for those who are to be in
+    /// the room, as on Synapse.
+    fn member_content(&self, user: &UserId, membership: Membership, profile: &RoomProfile) -> Value {
+        let mut content = json!({ "membership": membership.as_str() });
+        if matches!(membership, Membership::Leave | Membership::Ban) {
+            return content;
+        }
+        let global = self.accounts.get(user).and_then(|account| account.name.as_ref());
+        if let Some(name) = profile.displayname.as_ref().or(global) {
+            content["displayname"] = json!(name);
+        }
+        if let Some(picture) = &profile.avatar_url {
+            content["avatar_url"] = json!(picture);
+        }
+        content
+    }
+
+    /// Writes the member event of `user`, who is in `room`, anew. The same
+    /// content again makes no event, as on Synapse.
+    fn show_member(&mut self, room: &RoomId, user: &UserId, profile: &RoomProfile) -> Result<()> {
+        let content = self.member_content(user, Membership::Join, profile);
+        if self.state_content(room, "m.room.member", user.as_str()) == Some(&content) {
+            return Ok(());
+        }
+        let outgoing = Outgoing {
+            event_type: "m.room.member",
+            state_key: Some(user.as_str()),
+            content,
+        };
+        self.send_event(room, user, None, outgoing, None)?;
         Ok(())
     }
 
@@ -1891,6 +1935,23 @@ impl FakeMatrix {
     ) -> Result<()> {
         self.lock()
             .set_account_data(user, room, event_type, content.unwrap_or_else(|| json!({})))
+    }
+
+    /// Test control: `user` takes another name in its global profile, or
+    /// none (`PUT /profile/{user}/displayname`). The server writes that over
+    /// the account's member events in all rooms it is in, also where
+    /// [`MatrixGateway::set_own_room_profile`] set another name.
+    pub fn set_global_name(&self, user: &UserId, name: Option<&str>) -> Result<()> {
+        let mut server = self.lock();
+        server.account(user)?;
+        server.accounts.entry(user.clone()).or_default().name = name.map(ToOwned::to_owned);
+        let rooms = server.rooms.iter();
+        let is_in = rooms.filter(|(_, room)| room.members.get(user) == Some(&Membership::Join));
+        let rooms: Vec<RoomId> = is_in.map(|(room, _)| room.clone()).collect();
+        for room in rooms {
+            server.show_member(&room, user, &RoomProfile::default())?;
+        }
+        Ok(())
     }
 
     /// Global account data `event_type` of `user` as the server keeps it:
@@ -2269,9 +2330,10 @@ impl MatrixGateway for FakeMatrixClient {
         let members = BTreeMap::from([(user.clone(), Membership::Join)]);
         let room = Room::new(created, request.is_direct, members);
         server.rooms.insert(room_id.clone(), room);
+        let creator = server.member_content(&user, Membership::Join, &RoomProfile::default());
         let mut initial = vec![
             StateEvent::new("m.room.create", creation),
-            StateEvent::with_key("m.room.member", user.as_str(), json!({ "membership": "join" })),
+            StateEvent::with_key("m.room.member", user.as_str(), creator),
         ];
         if request.encrypted {
             initial.push(StateEvent::new("m.room.encryption", json!({ "algorithm": MEGOLM })));
@@ -2788,6 +2850,17 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(content.filter(|c| c.as_object().is_none_or(|o| !o.is_empty())))
     }
 
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        if server.room(room).is_err() {
+            // The server says no more of a room to an account outside it.
+            return Err(forbidden(format!("{me} is not in {room}")));
+        }
+        server.require_joined(room, &me)?;
+        server.show_member(room, &me, profile)
+    }
+
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
         let mut server = self.server.lock();
         let (me, _) = self.me(&server)?;
@@ -3292,6 +3365,12 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
     async fn put_account_data(&self, account: &conformance::TestAccount, event_type: &str, content: Value) {
         self.server
             .set_account_data(&account.user_id, event_type, Some(content))
+            .expect("the account exists");
+    }
+
+    async fn set_global_name(&self, account: &conformance::TestAccount, name: &str) {
+        self.server
+            .set_global_name(&account.user_id, Some(name))
             .expect("the account exists");
     }
 

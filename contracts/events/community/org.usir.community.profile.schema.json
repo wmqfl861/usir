@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.usir.community.profile",
+  "description": "How an account wants to show in one community, in the account data of the community's space. Only the account's own devices receive it. What the others see is the account's m.room.member event in the space and in every channel, which one of its devices writes with these fields: the server fills the global profile in when the account joins a room and writes it over the member events of all its rooms when the global profile changes, and a device that sees a room show something else writes these fields there again. The record outlives leaving the community, so that the account shows the same when it returns. It says nothing that the member events do not say, and is not encrypted for that reason. A field that is missing shows what the global profile says. An app that changes one field keeps the others, also those it does not know.",
+  "x-usir": {
+    "owner": "wp6",
+    "kind": "room-account-data",
+    "room": "space",
+    "encrypted": false,
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "displayname": {
+      "description": "The nickname in this community, in characters without the white space around it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "avatar_url": {
+      "description": "The picture in this community. No app sets it yet: that needs a kind of media claim of its own (C3). Every app that writes the member events writes it along.",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^mxc://[^/]+/[^/]+$"
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "displayname": "书虫"
+    },
+    {
+      "v": 1,
+      "displayname": "书虫",
+      "avatar_url": "mxc://hs1.usir.test/GCmhgzMPRjqgpODLsNQzVuHZ"
+    },
+    {
+      "v": 1
+    }
+  ]
+}

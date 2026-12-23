@@ -11,9 +11,11 @@
 //! computes from the community's space, the reconciler's results and the
 //! account's own memberships. The functions are what the engine does now:
 //! the view, the member list, reviewing applications, inviting accounts,
-//! completing the channel invitations of the reconciler's waiting list and
-//! managing the community; and each channel's conversation. The community's
-//! picture, nicknames, files, pinned announcements and reports come later.
+//! completing the channel invitations of the reconciler's waiting list,
+//! managing the community and the user's nickname in it; and each channel's
+//! conversation, with which the community shares its notifications. The
+//! community's picture, that of the user in it, files, pinned announcements
+//! and reports come later.
 //!
 //! The member list gives every member an opaque handle and shows account
 //! IDs only to the owner and admins, so that the list does not hand out
@@ -108,7 +110,7 @@ use std::sync::{Arc, Mutex};
 use flutter_rust_bridge::frb;
 use usir_types::UsirError;
 
-use crate::api::conversation::Conversation;
+use crate::api::conversation::{Conversation, MuteState};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
@@ -204,7 +206,8 @@ pub enum CommunityAction {
     UploadFile,
     /// Post in chat channels.
     PostInChat,
-    /// Set one's nickname and picture in this community.
+    /// Set one's nickname in this community ([`Community::set_nickname`]),
+    /// and later one's picture.
     SetCommunityProfile,
     /// Report a member or a message to the owner and admins.
     Report,
@@ -498,8 +501,10 @@ pub struct CommunitySettings {
 /// in, the server name, the name, the picture, the description and the
 /// settings are what came along with that. Nobody signed it: the servers it
 /// passed through, among them that of whoever sent the invitation, can have
-/// made it up. The app says so where the user decides about an invitation.
-/// Once the user is in, the community itself says what it is.
+/// made it up. The app says so where the user decides about an invitation,
+/// and gets no picture with one: the server that has it would learn that
+/// somebody looks at it. Once the user is in, the community itself says
+/// what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommunityView {
     /// The community; opaque, stable.
@@ -508,7 +513,8 @@ pub struct CommunityView {
     pub server_name: String,
     /// Its name.
     pub name: String,
-    /// Its picture, an `mxc://` URI.
+    /// Its picture, an `mxc://` URI; `None` without one, and for a community
+    /// that the user is invited to and was never in.
     pub avatar: Option<String>,
     /// Its description.
     pub description: Option<String>,
@@ -526,6 +532,10 @@ pub struct CommunityView {
     pub reason: Option<String>,
     /// The current user's role.
     pub role: CommunityRole,
+    /// The nickname the current user set for this community, which its
+    /// members see instead of the name in the user's global profile; `None`
+    /// without one, and until the device knows.
+    pub nickname: Option<String>,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
     /// The other settings; `None` until they are known.
@@ -534,6 +544,9 @@ pub struct CommunityView {
     pub channels: Vec<ChannelView>,
     /// Unread messages over the channels the user is in.
     pub unread: u32,
+    /// The notifications of the community, all its channels together; `None`
+    /// for somebody who is not a member.
+    pub mute: Option<MuteState>,
     /// What the user may do now; empty unless a member.
     pub actions: Vec<CommunityAction>,
     /// For the owner and admins: applications waiting for review.
@@ -1109,6 +1122,27 @@ impl Community {
         Err(self.not_yet())
     }
 
+    /// Gives the user a nickname in this community, 1 to 64 characters, or
+    /// takes it away for `None`: they then show with the name of their
+    /// global profile again. That profile and the other communities stay as
+    /// they are.
+    ///
+    /// Returns once the server keeps it, with the account: the other devices
+    /// of the account know it as well, and it is back when the user leaves
+    /// the community and returns. The view and the member list have it by
+    /// then, unless the network failed in between; the channels follow
+    /// within seconds, one after the other. When the user changes the name
+    /// in the global profile or gets into a channel, that name shows there
+    /// first, for some seconds.
+    ///
+    /// Fails with `USIR_CLIENT_INVALID_INPUT` for a nickname that is blank
+    /// or too long, and with `M_FORBIDDEN` for somebody who is not a member;
+    /// see [`CommunityAction::SetCommunityProfile`].
+    pub async fn set_nickname(&self, nickname: Option<String>) -> Result<(), UsirError> {
+        let _ = nickname;
+        Err(self.not_yet())
+    }
+
     /// Removes a member from the community, with `reason` for them, at most
     /// 500 characters; or takes the invitation back of one who has not
     /// joined yet. They may come back as the join mode allows, an admin as
@@ -1144,6 +1178,24 @@ impl Community {
     pub fn banned(&self, sink: StreamSink<Vec<BannedListDiff>>) -> Result<(), UsirError> {
         let _ = sink;
         Ok(())
+    }
+
+    /// Turns the notifications of the community off or on. It is one setting
+    /// for all its channels, the same that [`Conversation::set_muted`] of any
+    /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
+    /// member.
+    pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        let _ = muted;
+        Err(self.not_yet())
+    }
+
+    /// Sets [`MuteState::mentions`], as [`Conversation::set_mention_alerts`]
+    /// of any channel does. Fails with `USIR_CLIENT_UNSUPPORTED` in an
+    /// encrypted community, where there is no such choice, and with
+    /// `M_FORBIDDEN` for somebody who is not a member.
+    pub async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
+        let _ = enabled;
+        Err(self.not_yet())
     }
 
     /// The conversation of a channel, by its key. Fails with

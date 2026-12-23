@@ -132,7 +132,8 @@ async fn an_invitation_lists_the_community_with_what_came_along() {
         assert_eq!(view.state, CommunityState::Invited);
         assert_eq!(view.name, "读书会");
         assert_eq!(view.description.as_deref(), Some("每周一本"));
-        assert_eq!(view.avatar.as_deref(), Some(picture));
+        // The server that has it would learn that somebody looks at it.
+        assert_eq!(view.avatar, None);
         assert_eq!(view.join_mode, Some(JoinMode::Approval));
         assert_eq!(view.community, c.here());
         assert_eq!(view.since, None);
@@ -147,6 +148,7 @@ async fn an_invitation_lists_the_community_with_what_came_along() {
     restarted.engine.join(community).await.unwrap();
     let view = restarted.view(&c);
     assert_eq!((view.state, view.channels.len()), (CommunityState::Member, 4));
+    assert_eq!(view.avatar.as_deref(), Some(picture));
 }
 
 /// The invitations to the channels came before the user accepted the one to
@@ -367,6 +369,9 @@ async fn made_up_settings_do_not_count_once_the_user_is_in() {
 #[tokio::test]
 async fn an_application_shows_on_every_device() {
     let c = Community::new("approval").await;
+    let picture = "mxc://usir.test/book";
+    let avatar = StateEvent::new("m.room.avatar", json!({ "url": picture }));
+    c.owner.send_state(&c.space, avatar).await.unwrap();
     let owner = c.owner_app().await;
     let phone = c.cross_signed_member("dave").await;
     let tablet = c.member("dave").await;
@@ -375,6 +380,7 @@ async fn an_application_shows_on_every_device() {
         device.settle().await;
         let view = device.view(&c);
         assert_eq!((view.state, view.name.as_str()), (CommunityState::Applied, "读书会"));
+        assert_eq!(view.avatar.as_deref(), Some(picture));
         assert!(device.shown_encrypted(&c));
     }
     owner.settle().await;
@@ -764,7 +770,6 @@ async fn a_new_phone_knows_when_the_user_joined_the_channels() {
             phone.engine.handle(item).await.unwrap();
             // The user changed their name since, which is no other join.
             if let SyncItem::State(event) = item
-                && channels_first
                 && !of_space(item)
             {
                 let mut renamed = event.clone();

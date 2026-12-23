@@ -31,8 +31,8 @@
   "accountServerInvite": "New accounts",
   "accountServerInviteNeeded": "Need an invite code",
   "accountServerInviteFree": "Need no invite code",
-  "accountServerPrivateDays": "Private messages stay on the server for",
-  "accountServerCommunityDays": "Community messages stay on the server for",
+  "accountServerPrivateDays": "Private messages",
+  "accountServerCommunityDays": "Community messages",
   "accountServerCommunityDaysHint": "By default. The owner can choose {min} to {max} days",
   "accountDays": "{count, plural, one{1 day} other{{count} days}}",
   "accountServerRelay": "Hide IP",
@@ -102,7 +102,6 @@
   "accountNewHeading": "Your new account is ready",
   "accountNewIntro": "Nothing about your email address or phone number is in the account. Others can’t see what you signed up with.",
   "accountNewUnexpected": "Did you want to get into an account you had? Then you used another email address, phone number, Google or Apple account, or another server last time. You can log out under “Me” and log in again with the right one.",
-  "accountNewGo": "Start",
   "accountWithKey": "Continue with a key identity",
   "accountServiceGoogle": "Google",
   "accountServiceApple": "Apple",
@@ -119,5 +118,7 @@
   "accountErrorServiceAnswer": "The server didn’t accept {service}’s answer. Log in there once more. If that doesn’t help, go back and choose another way.",
   "accountErrorServiceExpired": "That took too long, and the login has expired. Please start again.",
   "accountErrorServiceInvite": "There is no account with this {service} account on this server yet. A new one needs an invite code: enter it and go on.",
-  "accountServiceOtherWay": "Use another way"
+  "accountServiceOtherWay": "Use another way",
+  "accountServerKeeps": "How long the server keeps messages",
+  "accountServerKeepsText": "After that, this server deletes its copy. What is on your phone stays. When the other person is on another server, that server deletes its copy in its own time."
 }

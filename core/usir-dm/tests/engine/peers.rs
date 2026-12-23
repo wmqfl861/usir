@@ -14,12 +14,11 @@ use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{KeyRule, MatrixGateway};
 use usir_types::{ConversationId, ErrorKind, MasterKey, UserId, UsirError};
 
-use crate::network::{Call, Fault};
+use crate::network::{Call, Fault, Network};
 use crate::world::{Phone, World, room_of, start, start_with};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
-const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How often the engine asked the server about an identity since the last
@@ -667,8 +666,66 @@ fn the_peer_record_waits_for_the_record_key() {
     let alice = world.phone_without_record_key(device);
     let chat = world.chat(&alice, &bob);
     world.pass(DAY);
+    assert_eq!(world.server_record(&alice, &chat), None);
     world.give_record_key(&alice);
-    assert_eq!(world.peer_record(&alice, &chat), None);
-    world.pass(HOUR + HOUR);
     assert!(world.peer_record(&alice, &chat).is_some());
+}
+
+#[test]
+fn the_peer_records_are_written_again_under_another_record_key() {
+    let mut world = World::new();
+    let (mut alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let chat = world.chat(&alice, &bob);
+    let asked = world.start(&alice, start(&carol.user)).unwrap();
+    let dave = world.phone("dave");
+    let unanswered = world.request(&dave, &alice);
+    let written = |world: &mut World, phone: &Phone| {
+        [&chat, &asked, &unanswered].map(|chat| world.server_record(phone, chat).map(|sealed| sealed["kid"].clone()))
+    };
+    let before = written(&mut world, &alice);
+    assert!(before[0].is_some());
+    assert_eq!(before[0], before[1]);
+    // A request that waits for an answer is nobody's record yet.
+    assert_eq!(before[2], None);
+
+    world.start_over(&alice);
+    let after = written(&mut world, &alice);
+    assert_ne!(after[0], before[0]);
+    assert_eq!([&after[1], &after[2]], [&after[0], &None]);
+    for (chat, peer) in [(&chat, &bob), (&asked, &carol)] {
+        let record = world.peer_record(&alice, chat).unwrap();
+        assert_eq!(record["peer"], json!(peer.user));
+    }
+
+    // Offline, it still knows what it owes after a restart.
+    alice
+        .network
+        .fault(Call::WriteRecord, Fault::Refused(UsirError::network("down")));
+    alice
+        .network
+        .fault(Call::WriteRecord, Fault::Refused(UsirError::network("down")));
+    world.start_over(&alice);
+    assert_eq!(written(&mut world, &alice), after);
+    world.restart(&mut alice);
+    world.pass(MINUTE);
+    let last = written(&mut world, &alice);
+    assert_ne!(last[0], after[0]);
+    assert_eq!([&last[1], &last[2]], [&last[0], &None]);
+}
+
+#[test]
+fn a_record_that_was_sealed_before_the_key_changed_is_written_again() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    // Sealed and on its way, or on the server while the answer takes its
+    // time.
+    for held in [Network::hold, Network::hold_answer] {
+        let gate = held(&alice.network, Call::WriteRecord);
+        let chat = world.start(&alice, start(&bob.user)).unwrap();
+        world.start_over(&alice);
+        gate.open();
+        world.run();
+        assert!(world.peer_record(&alice, &chat).is_some());
+        world.delete(&alice, &chat).unwrap();
+    }
 }

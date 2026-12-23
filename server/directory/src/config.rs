@@ -41,6 +41,8 @@ pub struct ServerConfig {
     /// address used for rate limiting is the last entry of X-Forwarded-For.
     /// The address is only used in memory and never logged or stored.
     pub trusted_proxy_hops: usize,
+    /// How long the body of a request may take to arrive.
+    pub body_timeout_ms: u64,
     /// A submission is pulled right away; the caller waits this long for the
     /// result, so that a refused community gets its 403 at once. Pulls that
     /// take longer finish in the background and the caller gets 202.
@@ -52,6 +54,7 @@ impl Default for ServerConfig {
         ServerConfig {
             listen: SocketAddr::from(([127, 0, 0, 1], 8090)),
             trusted_proxy_hops: 0,
+            body_timeout_ms: 10_000,
             submit_wait_ms: 15_000,
         }
     }
@@ -121,8 +124,14 @@ pub struct RecheckConfig {
     pub pending_retry_ms: i64,
     /// How often the worker looks for due fetches.
     pub tick_ms: u64,
-    /// Fetches running at the same time.
+    /// Communities that were listed before, pulled at the same time.
     pub concurrency: usize,
+    /// New submissions pulled at the same time by the worker. Apart from
+    /// `concurrency`, so that no flood of submissions holds up the daily pulls.
+    pub pending_concurrency: usize,
+    /// Upper bound of one pull with everything it takes: finding the server, asking
+    /// for its version, and the listing.
+    pub pull_timeout_ms: i64,
     /// A claimed fetch that is not finished after this long is retried.
     pub lease_ms: i64,
 }
@@ -138,6 +147,8 @@ impl Default for RecheckConfig {
             pending_retry_ms: 10 * 60 * 1000,
             tick_ms: 2_000,
             concurrency: 8,
+            pending_concurrency: 8,
+            pull_timeout_ms: 30_000,
             lease_ms: 5 * 60 * 1000,
         }
     }
@@ -146,17 +157,25 @@ impl Default for RecheckConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LimitsConfig {
-    /// Submissions accepted per server name per hour.
-    pub submit_per_server_per_hour: u32,
-    /// Requests per caller address per minute, over all public endpoints.
+    /// Requests per caller address per minute, over all endpoints.
     pub requests_per_caller_per_minute: u32,
+    /// Submissions accepted per caller address per hour.
+    pub submit_per_caller_per_hour: u32,
+    /// Submissions accepted for one server name per hour, whoever sends them: much
+    /// more than one caller may send, or anyone could use it up for that server.
+    pub submit_per_server_per_hour: u32,
+    /// Submissions pulled right away at the same time, so that the caller hears a
+    /// refusal; the others wait for the worker.
+    pub immediate_pulls: usize,
+    /// How many of these one caller address may have.
+    pub immediate_pulls_per_caller: usize,
     /// Communities of one server waiting for their first fetch.
     pub pending_per_server: i64,
     /// Search results per page.
     pub page_size: i64,
     /// Results beyond this offset are not served.
     pub max_offset: i64,
-    /// Caller addresses without the per-caller limit, such as the official
+    /// Caller addresses without the per-caller limits, such as the official
     /// server, whose module forwards the searches of all its users.
     pub unlimited_callers: Vec<IpAddr>,
 }
@@ -164,8 +183,11 @@ pub struct LimitsConfig {
 impl Default for LimitsConfig {
     fn default() -> Self {
         LimitsConfig {
-            submit_per_server_per_hour: 120,
             requests_per_caller_per_minute: 600,
+            submit_per_caller_per_hour: 240,
+            submit_per_server_per_hour: 2_400,
+            immediate_pulls: 32,
+            immediate_pulls_per_caller: 4,
             pending_per_server: 200,
             page_size: 20,
             max_offset: 1_000,
@@ -178,14 +200,24 @@ impl Default for LimitsConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ReportsConfig {
-    /// Announcements accepted per reporting server per hour; 0 disables the
-    /// limit.
+    /// Announcements accepted per caller address per day; 0 disables the limit.
+    pub per_caller_per_day: u32,
+    /// Announcements accepted in the name of one server per hour, whoever sends
+    /// them: much more than one caller may send, or anyone could use it up for that
+    /// server. 0 disables the limit.
     pub per_server_per_hour: u32,
+    /// Size of the reports kept per caller address per day. The last one may go
+    /// beyond it. 0 disables the limit.
+    pub bytes_per_caller_per_day: u64,
     /// Announcements waiting for their pickup; more are answered 429. The
     /// pickup tokens are kept in memory only, until the pickup.
     pub waiting_max: usize,
+    /// How many of these one caller address may have.
+    pub waiting_per_caller: usize,
     /// Pickups running at the same time.
     pub concurrency: usize,
+    /// Upper bound of one pickup with finding the server.
+    pub pickup_timeout_ms: u64,
     /// Largest answer of a pickup. A report has up to 20 evidence entries, each
     /// with the content of a message of up to 64 KiB, and Synapse writes
     /// characters other than ASCII as `\u` escapes: up to six bytes for one.
@@ -198,9 +230,13 @@ pub struct ReportsConfig {
 impl Default for ReportsConfig {
     fn default() -> Self {
         ReportsConfig {
-            per_server_per_hour: 100,
-            waiting_max: 100,
-            concurrency: 4,
+            per_caller_per_day: 300,
+            per_server_per_hour: 2_000,
+            bytes_per_caller_per_day: 64 * 1024 * 1024,
+            waiting_max: 1_000,
+            waiting_per_caller: 10,
+            concurrency: 8,
+            pickup_timeout_ms: 30_000,
             max_copy_bytes: 6 * 1024 * 1024,
             resolved_keep_days: 90,
         }
@@ -310,6 +346,11 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
+        if self.server.body_timeout_ms == 0 {
+            return Err(ConfigError::Invalid(
+                "server.body_timeout_ms must be positive".into(),
+            ));
+        }
         if !self.fetch.static_hosts.is_empty() && !self.fetch.allow_private_addresses {
             return Err(ConfigError::Invalid(
                 "fetch.static_hosts is only for development and requires \
@@ -332,10 +373,12 @@ impl Config {
             r.outage_retry_ms,
             r.unreachable_delist_after_ms,
             r.pending_retry_ms,
+            r.pull_timeout_ms,
             r.lease_ms,
         ];
         if positive.iter().any(|v| *v <= 0)
             || r.concurrency == 0
+            || r.pending_concurrency == 0
             || r.tick_ms == 0
             || r.pending_attempts <= 0
         {
@@ -346,6 +389,11 @@ impl Config {
         if r.unreachable_retry_for_ms < r.unreachable_delist_after_ms {
             return Err(ConfigError::Invalid(
                 "recheck.unreachable_retry_for_ms must not be shorter than unreachable_delist_after_ms".into(),
+            ));
+        }
+        if r.pull_timeout_ms >= r.lease_ms {
+            return Err(ConfigError::Invalid(
+                "recheck.pull_timeout_ms must be shorter than lease_ms".into(),
             ));
         }
         if self.fetch.timeout_ms == 0
@@ -359,9 +407,16 @@ impl Config {
                 "limits.page_size must be 1 to 100".into(),
             ));
         }
+        if self.limits.immediate_pulls == 0 || self.limits.immediate_pulls_per_caller == 0 {
+            return Err(ConfigError::Invalid(
+                "limits.immediate_pulls and immediate_pulls_per_caller must be positive".into(),
+            ));
+        }
         let reports = &self.reports;
         if reports.waiting_max == 0
+            || reports.waiting_per_caller == 0
             || reports.concurrency == 0
+            || reports.pickup_timeout_ms == 0
             || reports.max_copy_bytes == 0
             || reports.resolved_keep_days <= 0
         {
@@ -399,13 +454,34 @@ mod tests {
     }
 
     #[test]
-    fn report_limits_must_be_positive() {
+    fn limits_must_be_positive() {
         let c = Config::from_toml("[database]\nurl = \"postgres://x\"\n").expect("valid");
-        assert_eq!(c.reports.waiting_max, 100);
-        assert!(
-            Config::from_toml("[database]\nurl = \"postgres://x\"\n[reports]\nconcurrency = 0\n")
-                .is_err()
-        );
+        assert_eq!(c.reports.waiting_max, 1_000);
+        for bad in [
+            "[server]\nbody_timeout_ms = 0",
+            "[reports]\nconcurrency = 0",
+            "[reports]\nwaiting_per_caller = 0",
+            "[reports]\npickup_timeout_ms = 0",
+            "[limits]\nimmediate_pulls = 0",
+            "[limits]\nimmediate_pulls_per_caller = 0",
+            "[recheck]\npending_concurrency = 0",
+            "[recheck]\npull_timeout_ms = 300000",
+        ] {
+            let text = format!("[database]\nurl = \"postgres://x\"\n{bad}\n");
+            assert!(Config::from_toml(&text).is_err(), "{bad}");
+        }
+    }
+
+    /// A limit that all callers share for one name must leave room next to any one
+    /// caller, also one with a whole /48.
+    #[test]
+    fn no_caller_can_use_up_what_a_server_name_has() {
+        let c = Config::from_toml("[database]\nurl = \"postgres://x\"\n").expect("valid");
+        let site = crate::ratelimit::CALLERS_PER_SITE;
+        assert!(c.limits.submit_per_caller_per_hour * site < c.limits.submit_per_server_per_hour);
+        assert!(c.reports.per_caller_per_day * site < c.reports.per_server_per_hour);
+        assert!(c.limits.immediate_pulls_per_caller * (site as usize) < c.limits.immediate_pulls);
+        assert!(c.reports.waiting_per_caller * (site as usize) < c.reports.waiting_max);
     }
 
     const KEY: &str = "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo";

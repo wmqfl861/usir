@@ -28,8 +28,15 @@
 //! [`SecurityApi::replace_key`], `AuthApi::unregistered_key_identity`,
 //! `BackupApi::export_backup` and `BackupApi::send_to_new_phone`: with each
 //! of them, whoever has the unlocked phone in their hands takes the account
-//! along, or the key that it will have next. Without an app lock the app
-//! asks for what unlocks the phone, where the phone has that.
+//! along, or the key that it will have next. It also asks before
+//! `AuthApi::delete_account` for a key identity, where no second
+//! verification would stop them. Without an app lock the app asks for what
+//! unlocks the phone, where the phone has that.
+//!
+//! It does not ask when [`SecurityApi::set_recovery`] comes directly after
+//! signing up, before the user has left the pages for that: they have just
+//! proved who they are, and there is nothing in the account yet. It asks when
+//! they set recovery up later.
 //!
 //! # Secrets on the screen
 //!
@@ -204,8 +211,11 @@ pub enum SecurityAlert {
     /// go on. If they did not, the phone that has the new identity is not
     /// theirs, and they must not verify this one with it: they look at
     /// [`SecurityApi::devices`], remove those they do not know, check the
-    /// ways to log in to the account, and then start over with
-    /// [`SecurityApi::reset_identity`].
+    /// ways to log in to the account, and then start over: a regular account
+    /// with [`SecurityApi::reset_identity`], a key identity by replacing its
+    /// key ([`SecurityApi::prepare_key_replacement`]). Unless the server is
+    /// not honest, whoever did this to a key identity holds its key, and
+    /// that would open a new identity just as well.
     IdentityReplaced,
     /// This phone started over with a new encryption identity on its own: the
     /// key of this key identity was replaced before, and the server did not

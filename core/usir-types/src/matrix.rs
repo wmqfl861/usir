@@ -364,6 +364,18 @@ pub struct Member {
     pub display_name: Option<String>,
 }
 
+/// How an account shows in one room, in place of its global profile
+/// ([`MatrixGateway::set_own_room_profile`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomProfile {
+    /// The name; `None`: the one of the global profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displayname: Option<String>,
+    /// The picture, an `mxc://` URI; `None`: the one of the global profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+}
+
 /// A logged-in device. The caller keeps it in the [`crate::SecretStore`]
 /// and passes it to [`MatrixGateway::restore_session`] after a restart.
 /// `Debug` hides the tokens.
@@ -704,12 +716,23 @@ impl Outsiders {
     /// How long after a comparison the next sync compares a channel again.
     const INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-    /// Whether the time has come to compare the members of `channel` with
-    /// those of its space.
-    pub fn is_due(&self, channel: &RoomId, now: Timestamp) -> bool {
-        self.channels
-            .get(channel)
-            .is_none_or(|(compared, _)| has_passed(Self::INTERVAL, *compared, now))
+    /// How many channels a sync compares at most. Each takes two lists of
+    /// members, long ones in a large community; without a limit the first
+    /// sync after a start would do that for every channel.
+    const AT_ONCE: usize = 8;
+
+    /// Those of `channels` whose members a sync now compares with the ones of
+    /// their spaces, which the account is in: where the last comparison is
+    /// too long ago, the ones that waited longest first.
+    pub fn due(&self, channels: impl IntoIterator<Item = RoomId>, now: Timestamp) -> BTreeSet<RoomId> {
+        let compared = |channel: &RoomId| self.channels.get(channel).map(|(compared, _)| *compared);
+        let channels = channels.into_iter().map(|channel| (compared(&channel), channel));
+        let mut due: Vec<(Option<Timestamp>, RoomId)> = channels
+            .filter(|(compared, _)| compared.is_none_or(|compared| has_passed(Self::INTERVAL, compared, now)))
+            .collect();
+        due.sort();
+        due.truncate(Self::AT_ONCE);
+        due.into_iter().map(|(_, channel)| channel).collect()
     }
 
     /// Notes that `outside` are all the accounts in `channel` that are not
@@ -1286,6 +1309,25 @@ pub trait MatrixGateway: Send + Sync {
     /// Sets room account data of the logged-in account.
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()>;
 
+    /// Shows the logged-in account in `room` as `profile` says: writes its
+    /// member event there anew, for which the server fills in what `profile`
+    /// leaves to the global profile. When the room shows it so already, no
+    /// new event comes of it.
+    ///
+    /// It does not last: when the global profile changes, the server writes
+    /// that over the member events of all rooms of the account, whatever this
+    /// set. The sync brings the new event, and the caller sets it again.
+    ///
+    /// Fails with `Forbidden` and writes nothing when the server has the
+    /// account not in the room (any more). Between that look and the write
+    /// the account can still be taken out. The write then is a join, which
+    /// the join rule of the room may let through: Matrix has one event for
+    /// both.
+    async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
+        let _ = (room, profile);
+        Err(UsirError::unsupported("set_own_room_profile"))
+    }
+
     /// The value of `field` in the profile of `user`, asked of the server
     /// each time; for an account of another server, the server asks that
     /// one. `None` when the field is not set, and also when there is no such
@@ -1483,12 +1525,12 @@ mod tests {
         let at = |minutes: i64| Timestamp::from_millis(minutes * 60_000);
         let users = |names: &[&str]| names.iter().map(|name| UserId::new(*name)).collect::<BTreeSet<_>>();
         let channel = RoomId::new("!channel");
+        let is_due = |outsiders: &Outsiders, now| !outsiders.due([channel.clone()], now).is_empty();
         let mut outsiders = Outsiders::default();
-        assert!(outsiders.is_due(&channel, at(100)), "never compared");
+        assert!(is_due(&outsiders, at(100)), "never compared");
         assert_eq!(outsiders.compared(&channel, &users(&["@a:s"]), at(100)), users(&[]));
-        assert!(!outsiders.is_due(&channel, at(104)));
-        assert!(outsiders.is_due(&channel, at(105)));
-        assert!(outsiders.is_due(&RoomId::new("!other"), at(100)));
+        assert!(!is_due(&outsiders, at(104)));
+        assert!(is_due(&outsiders, at(105)));
 
         assert_eq!(
             outsiders.compared(&channel, &users(&["@a:s", "@b:s"]), at(105)),
@@ -1508,7 +1550,7 @@ mod tests {
             users(&["@b:s"])
         );
         // The clock was set back: nobody has been there for long.
-        assert!(outsiders.is_due(&channel, at(50)));
+        assert!(is_due(&outsiders, at(50)));
         assert_eq!(
             outsiders.compared(&channel, &users(&["@a:s", "@b:s"]), at(50)),
             users(&[])
@@ -1519,8 +1561,28 @@ mod tests {
         );
 
         outsiders.forget(&channel);
-        assert!(outsiders.is_due(&channel, at(60)));
+        assert!(is_due(&outsiders, at(60)));
         assert_eq!(outsiders.compared(&channel, &users(&["@a:s"]), at(60)), users(&[]));
+    }
+
+    #[test]
+    fn a_sync_compares_a_few_channels_and_every_one_gets_its_turn() {
+        let at = |seconds: i64| Timestamp::from_millis(seconds * 1000);
+        let channels: Vec<RoomId> = (0..200).map(|n| RoomId::new(format!("!{n}"))).collect();
+        let mut outsiders = Outsiders::default();
+        let mut last: BTreeMap<RoomId, i64> = BTreeMap::new();
+        // Two hours of syncs that nothing ends before the 30 seconds.
+        for now in (0..7200).step_by(30) {
+            let due = outsiders.due(channels.clone(), at(now));
+            assert!(due.len() <= Outsiders::AT_ONCE, "{} at once", due.len());
+            for channel in due {
+                outsiders.compared(&channel, &BTreeSet::new(), at(now));
+                last.insert(channel, now);
+            }
+        }
+        // 200 channels, 8 with each sync: every one is compared once in 25.
+        assert_eq!(last.len(), channels.len());
+        assert!(last.values().all(|last| 7200 - last <= 25 * 30), "{last:?}");
     }
 
     #[test]
