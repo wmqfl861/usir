@@ -22,7 +22,12 @@ impl Inner {
         let now = self.state.borrow().clone();
         let taking_over = now.phase == Phase::TakeoverPending;
         let keep = match now.phase {
-            Phase::SignedOut => return Ok(()),
+            // Once more what an earlier one could not delete.
+            Phase::SignedOut => {
+                let forgotten = self.forget_key(&mut held).await;
+                let Some(file) = &*held else { return forgotten };
+                return self.places.sweep(file).await.and(forgotten);
+            }
             // There is nothing to read, and nothing is to be deleted.
             Phase::ArchiveUnavailable if keep_messages => return Ok(()),
             // What has come over so far stays only with what was here.

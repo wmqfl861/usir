@@ -7,7 +7,7 @@
 //!
 //! A phone has one account at a time. `places` says where its data lies and
 //! why the app can be stopped at any moment; `file` says which account it is.
-//! `docs/adr/0023-account-on-the-phone.md` has the reasons.
+//! `docs/adr/0025-account-on-the-phone.md` has the reasons.
 //!
 //! What the user does deletes data. What a server says deletes none: its word
 //! only ends the login, and the messages stay, to read, until the user
@@ -38,6 +38,7 @@ use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{LoginResult, ServerAddress};
 use usir_types::{Archive, Clock, DeviceId, Result, Rng, SecretStore, ServerApi, Servers, UserId, UsirError};
 
+pub use self::device::{KeptLogin, kept_login};
 use self::file::AccountFile;
 use self::places::{Kind, Place, Places};
 
@@ -384,7 +385,8 @@ impl Account {
     /// in each state). Does not wait for the server.
     ///
     /// An error after the state has changed is about what could not be
-    /// deleted yet; that is tried again when the app starts.
+    /// deleted yet; that is tried again when this is called once more, and
+    /// when the app starts.
     pub async fn log_out(&self, keep_messages: bool) -> Result<()> {
         self.run(Arc::clone(&self.inner).log_out(keep_messages)).await?
     }

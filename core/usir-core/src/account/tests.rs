@@ -60,7 +60,7 @@ async fn a_new_phone_logs_in_and_stays_logged_in() {
     assert_eq!(state.account, Some(known.clone()));
     let login = state.login.unwrap();
     assert_eq!(login.device_id, granted.device_id);
-    assert_eq!(devices_of(&login).await, [granted.device_id.clone()]);
+    assert_eq!(devices_of(&login).await, std::slice::from_ref(&granted.device_id));
     assert_eq!(login.server.takeover().await.unwrap(), None);
     take_note(&account).await;
     drop(login);
@@ -84,6 +84,45 @@ async fn a_new_phone_logs_in_and_stays_logged_in() {
         assert_eq!(refused.kind, ErrorKind::InvalidInput);
     }
     assert_eq!(phone.places(), (1, 1, 2));
+}
+
+#[tokio::test]
+async fn what_the_phone_is_logged_in_with_is_found_beside_the_app() {
+    let world = World::new();
+    let phone = Phone::new(&world);
+    let secrets: Arc<dyn SecretStore> = phone.edge.clone();
+    let kept = async || kept_login(phone.dir.path(), &secrets).await.unwrap();
+    assert!(kept().await.is_none());
+    let account = phone.open().await;
+    assert!(kept().await.is_none());
+
+    world.log_in(&account, ALICE).await.unwrap();
+    let found = kept().await.unwrap();
+    let state = account.state();
+    assert_eq!(Some(found.account), state.account);
+    let login = state.login.unwrap();
+    assert_eq!(found.session.device_id, login.device_id);
+    assert_eq!(found.store_dir, phone.place("matrix").0);
+    // The same stores open with it, and the server knows the token.
+    let url = world.address().url;
+    let device = Devices::open(&*phone.edge, &url, &found.store_dir, &found.store_key).await;
+    let device = device.unwrap();
+    device.matrix.restore_session(found.session).await.unwrap();
+    assert_eq!(device.matrix.logged_in_devices().await.unwrap().len(), 1);
+
+    // A phone that is taking the account over is logged in as well.
+    let new_phone = Phone::new(&world);
+    let new_account = new_phone.open().await;
+    world.log_in(&new_account, ALICE).await.unwrap();
+    assert_eq!(stands(&new_account).0, Phase::TakeoverPending);
+    let new_secrets: Arc<dyn SecretStore> = new_phone.edge.clone();
+    let found = kept_login(new_phone.dir.path(), &new_secrets).await.unwrap();
+    assert!(found.is_some());
+
+    account.log_out(true).await.unwrap();
+    assert!(kept().await.is_none());
+    fs::write(phone.file(), "{").unwrap();
+    assert!(kept_login(phone.dir.path(), &secrets).await.is_err());
 }
 
 #[tokio::test]
@@ -498,6 +537,24 @@ async fn the_key_of_a_key_identity_leaves_the_phone_with_the_login() {
 }
 
 #[tokio::test]
+async fn logging_out_once_more_deletes_what_was_left() {
+    for keep in [false, true] {
+        for stuck in ["delete identity.key", "delete matrix."] {
+            let (phone, account) = keys_phone(&World::new()).await;
+            phone.fail_at(stuck);
+            for _ in 0..2 {
+                account.log_out(keep).await.unwrap_err();
+            }
+            phone.drop_hook();
+            account.log_out(keep).await.unwrap();
+            let archives = usize::from(keep);
+            let left = (phone.key().await, phone.places());
+            assert_eq!(left, (None, (archives, 0, archives)), "{stuck}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_login_that_is_over_can_still_be_logged_out() {
     let world = World::new();
     let (phone, account) = keys_phone(&world).await;
@@ -697,7 +754,8 @@ async fn an_archive_that_cannot_be_read_now_opens_when_its_key_is_right_again() 
 
 #[tokio::test]
 async fn a_damaged_device_only_has_the_user_log_in_again() {
-    let damages: [(&str, fn(&Phone)); 4] = [
+    type Damage = fn(&Phone);
+    let damages: [(&str, Damage); 4] = [
         ("its secret is gone", |phone| lose_secret(phone, "matrix")),
         ("its secret is damaged", |phone| {
             let (_, name) = phone.place("matrix");

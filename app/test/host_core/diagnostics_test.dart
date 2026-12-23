@@ -118,14 +118,21 @@ void main() {
     }
   });
 
-  test('a computer has nowhere to keep the key of an archive', () async {
-    for (final call in [
-      api.archiveMeasurement,
-      () => api.fillArchive(messages: 1000),
-      api.measureArchive,
-      api.discardArchive,
-    ]) {
-      await expectLater(call(), _fails(ErrorKind.unsupported));
-    }
+  test('an archive is measured only after the app has started again', () async {
+    expect(await api.archiveMeasurement(), ArchiveMeasurement.none);
+    await expectLater(api.measureArchive(), _fails(ErrorKind.notFound));
+
+    final task = await api.fillArchive(messages: 1000);
+    final progress = task.progress().toList();
+    await task.wait().timeout(_wait);
+    expect((await progress.timeout(_wait)).last.done, BigInt.from(1000));
+    expect(await api.archiveMeasurement(), ArchiveMeasurement.restartNeeded);
+    await expectLater(
+      api.measureArchive(),
+      _fails(ErrorKind.conflict, 'USIR_DIAGNOSTICS_RESTART_NEEDED'),
+    );
+
+    await api.discardArchive();
+    expect(await api.archiveMeasurement(), ArchiveMeasurement.none);
   });
 }
