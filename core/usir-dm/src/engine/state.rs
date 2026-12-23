@@ -265,6 +265,8 @@ impl Core {
             self.later.insert(later.key(), later);
         }
         self.read_settings().await?;
+        // Another phone or a backup may have left it otherwise.
+        self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             if matches!(self.chats[&id].state, ChatState::Active | ChatState::PeerLeft) {
@@ -497,6 +499,7 @@ impl Core {
             matrix: self.deps.matrix.clone(),
             identity: self.deps.identity.clone(),
             signaling: self.deps.signaling.clone(),
+            push_rules: self.deps.push_rules.clone(),
         }
     }
 
@@ -697,6 +700,7 @@ impl Core {
                 let chat = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming)?;
                 remote.fetch(chat.room_id.clone(), event.clone()).boxed()
             }
+            Task::KeepNudgeRule => remote.keep_nudge_rule(self.settings.nudges).boxed(),
         })
     }
 
@@ -704,12 +708,14 @@ impl Core {
         let check = match &done {
             Done::Opened(_, outcome) => &outcome.check,
             Done::Task(_, outcome) => &outcome.check,
+            Done::Nudged(..) => &None,
         };
         if let Some(check) = check {
             self.checked(&check.user_id).await;
         }
         match done {
             Done::Opened(start, outcome) => self.opened(start, outcome).await,
+            Done::Nudged(nudge, result) => self.nudged(nudge, result),
             Done::Task(run, Outcome { check, result }) => match result {
                 Ok(Finding::Page(page)) => self.on_page(&run, page).await,
                 Ok(Finding::Message(event)) if self.is_sealed(&event).await => {
@@ -795,6 +801,7 @@ impl Core {
                 }
             }
             (Task::Fetch(..), Finding::Message(event)) => self.on_message(&event).await,
+            (Task::KeepNudgeRule, Finding::NudgeRule) => {}
             _ => debug_assert!(false, "every task has its own finding"),
         }
     }
@@ -933,7 +940,10 @@ fn record<T: Serialize>(prefix: &str, name: impl std::fmt::Display, value: Optio
 
 /// Whether what a task is for stays owed when it was given up.
 fn stays_owed(task: &Task) -> bool {
-    let others = matches!(task, Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_));
+    let others = matches!(
+        task,
+        Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_) | Task::KeepNudgeRule
+    );
     others || task.sends_in().is_some()
 }
 

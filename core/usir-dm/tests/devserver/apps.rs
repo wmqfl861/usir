@@ -13,6 +13,8 @@
 //! - What one side takes back is gone from both servers, and the other phone
 //!   shows that it was taken back, also when it never went through a server
 //!   and the phone was away then (item 15).
+//! - A nudge has the server wake the phone of a peer who wants that, and no
+//!   other (item 16).
 //! - When the operator of one side's server puts a third account into the
 //!   room, both conversations say so and take in none of its messages (item
 //!   18).
@@ -27,19 +29,22 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 use usir_core::HttpServers;
 use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
-use usir_dm::engine::{ChatAlert, ChatChange, ChatState, ChatView, Deps, Engine, LinkConfig, Progress, StartChat};
+use usir_dm::engine::{
+    ACCEPT_NUDGES, ChatAlert, ChatChange, ChatState, ChatView, Deps, Engine, LinkConfig, Progress, StartChat,
+};
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
-use usir_types::archive::{MessageRecord, Window};
+use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
-use usir_types::matrix::DeviceTarget;
+use usir_types::matrix::{DeviceTarget, NUDGE};
+use usir_types::push::PushRuleKind;
 use usir_types::server_api::ServerAddress;
 use usir_types::signaling::SignalingConfig;
-use usir_types::{Archive, LifecycleState, Servers};
+use usir_types::{Archive, LifecycleState, PushRules, Servers};
 
 use super::*;
 
@@ -200,6 +205,29 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
 }
 
 #[test]
+fn a_nudge_wakes_only_who_wants_it() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
+        let chat = start_chat(&alice, &bob, false).await;
+        alice.wants_nudges(true).await;
+        bob.wants_nudges(false).await;
+
+        for (app, peer) in [(&alice, &bob), (&bob, &alice)] {
+            let before = app.events(&chat).await;
+            app.engine.nudge(&chat).await.expect("the server takes the nudge");
+            let after = app.events(&chat).await;
+            assert_eq!(after.difference(&before).count(), 1);
+            peer.has_events(&chat, &after).await;
+        }
+        let sound = json!({ "set_tweak": "sound", "value": "default" });
+        assert_eq!(alice.woken_by(NUDGE).await, [json!(["notify", sound])]);
+        assert_eq!(bob.woken_by(NUDGE).await, Vec::<Value>::new());
+    });
+}
+
+#[test]
 fn both_conversations_tell_of_a_third_account() {
     let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
     usir_testkit::block_on(async {
@@ -311,6 +339,7 @@ impl App {
         );
         let lifecycle = Arc::new(ManualLifecycle::new(LifecycleState::Background));
         let (engine, runner) = Engine::new(Deps {
+            push_rules: matrix.clone(),
             matrix,
             identity: identity.clone(),
             archive: archive.clone(),
@@ -401,6 +430,36 @@ impl App {
     async fn takes_back(&self, chat: &ConversationId, id: &MessageId) {
         let taken_back = self.engine.recall(chat, id).await;
         taken_back.expect("the engine takes the message back");
+    }
+
+    /// The user says whether peers may ask for this phone, and its server
+    /// hears of it.
+    async fn wants_nudges(&self, wanted: bool) {
+        let setting = Mutation::SetSetting {
+            key: ACCEPT_NUDGES.to_owned(),
+            value: Some(json!(wanted)),
+        };
+        self.archive.commit(vec![setting]).await.expect("the archive");
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let rule = self.phone.matrix.push_rule(PushRuleKind::Underride, NUDGE).await;
+            if rule.expect("the push rules").is_some() == wanted {
+                return;
+            }
+            assert!(DevClock.now() < deadline, "{} waited {STEP:?}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// For each event of a type that this side's server wakes the phone for,
+    /// what the phone does then.
+    async fn woken_by(&self, event_type: &str) -> Vec<Value> {
+        let path = "/_matrix/client/v3/notifications?limit=100";
+        let list = self.phone.server.get_json(path, &self.phone.token()).await;
+        let list = list.expect("the notifications");
+        let events = list["notifications"].as_array().expect("a list");
+        let of_type = events.iter().filter(|entry| entry["event"]["type"] == event_type);
+        of_type.map(|entry| entry["actions"].clone()).collect()
     }
 
     /// How far a message of this phone is.

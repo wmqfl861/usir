@@ -853,6 +853,79 @@ void main() {
     await kept.cancel();
   });
 
+  test('a nudge goes to the peer of a chat, three times an hour', () async {
+    var now = _now;
+    final api = MockChatsApi(
+      chats: [_active('a', _alice), _active('b', _bob), _active('c', _alice)],
+      clock: () => now,
+    );
+    await api.nudge(chatId: 'a');
+    now += 10 * Duration.millisecondsPerMinute;
+    // Both chats are with Alice.
+    await api.nudge(chatId: 'c');
+    await api.nudge(chatId: 'a');
+    await expectLater(
+      api.nudge(chatId: 'c'),
+      throwsA(
+        MockChatErrors.nudgeLimitExceeded(
+          retryAfterMs: 50 * Duration.millisecondsPerMinute,
+        ),
+      ),
+    );
+    await api.nudge(chatId: 'b');
+    expect(api.nudges.map((nudge) => nudge.$1), [_alice, _alice, _alice, _bob]);
+
+    now += 50 * Duration.millisecondsPerMinute;
+    await api.nudge(chatId: 'a');
+    await expectLater(
+      api.nudge(chatId: 'a'),
+      _throwsUsir('USIR_DM_NUDGE_LIMIT_EXCEEDED', ErrorKind.rateLimited),
+    );
+
+    // A new account gets fewer from its server.
+    now += Duration.millisecondsPerHour;
+    api.nudgesPerHour = 1;
+    await api.nudge(chatId: 'a');
+    await expectLater(
+      api.nudge(chatId: 'a'),
+      throwsA(MockChatErrors.nudgeLimitExceeded()),
+    );
+  });
+
+  test('only the peer of an active chat can be nudged', () async {
+    final api = MockChatsApi(
+      chats: [
+        _active('blocked', _alice),
+        _active('third', _bob, alerts: [ChatAlert.extraAccount]),
+        for (final alert in ChatAlert.values)
+          if (alert != ChatAlert.extraAccount)
+            _active(alert.name, '@${alert.name}:usir.test', alerts: [alert]),
+      ],
+      clock: () => _now,
+    );
+    await api.blockPeer(chatId: 'blocked');
+    final asked = api.receiveRequest(from: '@carol:usir.test')!;
+    final codes = {
+      'nowhere': 'USIR_CLIENT_NOT_FOUND',
+      'blocked': 'USIR_CHAT_PEER_BLOCKED',
+      asked: 'USIR_CHAT_WRONG_STATE',
+      'identityChanged': 'USIR_CHAT_IDENTITY_UNCONFIRMED',
+      'peerChoiceNeeded': 'USIR_CHAT_IDENTITY_UNCONFIRMED',
+      'peerUnconfirmed': 'USIR_CHAT_IDENTITY_UNCONFIRMED',
+      'identityUpdating': 'USIR_CHAT_IDENTITY_UPDATING',
+      'identityRefused': 'USIR_CHAT_IDENTITY_REFUSED',
+    };
+    for (final MapEntry(key: chat, value: code) in codes.entries) {
+      await expectLater(
+        api.nudge(chatId: chat),
+        throwsA(isA<UsirError>().having((e) => e.code, chat, code)),
+      );
+    }
+    expect(api.nudges, isEmpty);
+    await api.nudge(chatId: 'third');
+    expect(api.nudges, [(_bob, _now)]);
+  });
+
   test('the batches rebuild the list in order', () async {
     final api = MockChatsApi(
       chats: [_active('a', _alice), _active('b', _bob)],

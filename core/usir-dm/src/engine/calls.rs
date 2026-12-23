@@ -73,6 +73,7 @@ impl Core {
                 // The same.
                 let _ = reply.send(self.take_back(&id, &message).await);
             }
+            Command::Nudge(id, reply) => self.nudge(id, reply),
             Command::SetNeverServer(id, choice, reply) => {
                 let result = self.set_never_server(&id, choice);
                 self.answers.push(Answer::Unit(reply, result));

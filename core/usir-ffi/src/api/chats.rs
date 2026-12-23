@@ -45,6 +45,7 @@
 //! (`RateLimited`) comes when the account sent as many requests today as
 //! its server allows; `retry_after_ms` says when the next one can go. The
 //! core library never sends a request again on its own.
+//! `USIR_DM_NUDGE_LIMIT_EXCEEDED` is the same for [`ChatsApi::nudge`].
 //!
 //! The functions with a stream never fail; what ends each stream is in its
 //! documentation.
@@ -448,6 +449,28 @@ impl ChatsApi {
         // the stream ends when the sink is dropped.
         let _ = (chat_id, sink);
         Ok(())
+    }
+
+    /// Asks the peer of an active chat to open the app: its phone rings
+    /// and shows who asks. For a peer that is offline while something waits
+    /// for it. Nobody learns whether the peer was reached, or whether it
+    /// wants no such reminders ([`Settings::accept_nudges`]), so the app says
+    /// that it asked and no more.
+    ///
+    /// The reminder has no content and goes through the server and the push
+    /// service of the peer's phone, also with "never through the server". A
+    /// peer can be asked three times an hour. After that, or earlier when the
+    /// server allows fewer, this fails with `USIR_DM_NUDGE_LIMIT_EXCEEDED`,
+    /// and `retry_after_ms` says when it goes again. Fails with
+    /// `USIR_CHAT_WRONG_STATE` for a chat that is not active, with
+    /// `USIR_CHAT_PEER_BLOCKED`, with the `USIR_CHAT_IDENTITY_*` codes while
+    /// a [`ChatAlert`] about the peer's identity holds sending, and with
+    /// `Network` without a network. It is never sent again on its own.
+    ///
+    /// [`Settings::accept_nudges`]: crate::api::settings::Settings::accept_nudges
+    pub async fn nudge(&self, chat_id: String) -> Result<(), UsirError> {
+        let _ = chat_id;
+        Err(self.not_yet())
     }
 
     /// Sets the chat's own "never through the server", or with `None`
