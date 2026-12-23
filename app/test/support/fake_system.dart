@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,11 +85,24 @@ class FakeSystem implements SystemServices {
   /// default they take the one that they kept last.
   String? choice;
 
+  /// The file of the picture that the user takes in the next picker for
+  /// pictures; without one they close it.
+  Uint8List? picture;
+
+  /// What the app has written into its cache, by path.
+  final Map<String, Uint8List> written = {};
+
   /// Whether the user closes the dialog instead of keeping a file.
   bool closesDialog = false;
 
   /// What the next functions about files fail with.
   UsirError? fileError;
+
+  static const _tooLarge = UsirError(
+    kind: ErrorKind.invalidInput,
+    code: SystemErrorCodes.fileTooLarge,
+    message: 'the file is too large (fake system)',
+  );
 
   int _newFiles = 0;
 
@@ -159,7 +173,26 @@ class FakeSystem implements SystemServices {
   Future<String> newFile() async => '/cache/${++_newFiles}';
 
   @override
-  Future<void> deleteFile(String path) async => files.remove(path);
+  Future<void> deleteFile(String path) async {
+    files.remove(path);
+    written.remove(path);
+  }
+
+  @override
+  Future<Uint8List?> pickPicture({required int limit}) async {
+    _throwFileError();
+    final file = picture;
+    if (file != null && file.length > limit) throw _tooLarge;
+    return file;
+  }
+
+  @override
+  Future<String> writeFile(Uint8List bytes) async {
+    _throwFileError();
+    final path = await newFile();
+    written[path] = bytes;
+    return path;
+  }
 
   @override
   Future<String?> pickFile({required String to, int? limit}) async {
@@ -167,13 +200,7 @@ class FakeSystem implements SystemServices {
     final name = choice ?? kept.keys.lastOrNull;
     final file = kept[name];
     if (file == null) return null;
-    if (limit != null && (sizes[name] ?? 0) > limit) {
-      throw const UsirError(
-        kind: ErrorKind.invalidInput,
-        code: SystemErrorCodes.fileTooLarge,
-        message: 'the file is too large (fake system)',
-      );
-    }
+    if (limit != null && (sizes[name] ?? 0) > limit) throw _tooLarge;
     files[to] = file;
     return name;
   }

@@ -581,7 +581,7 @@ class MovingLocalizationsZh extends MovingLocalizations {
   String movingSendAskText(String kind) {
     String _temp0 = intl.Intl.selectLogic(kind, {
       'key': '全部聊天记录、加密密钥和账号的密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能登录你的账号。',
-      'other': '全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息。',
+      'other': '全部聊天记录和加密密钥都会传过去。哪台手机拿到它们，就能看你的全部消息，也能冒充你发消息。',
     });
     return '$_temp0';
   }

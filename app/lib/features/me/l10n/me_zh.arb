@@ -68,13 +68,13 @@
   "@meName": {
     "description": "Label of the name of the account"
   },
-  "meNameWho": "知道你账号的人都看得到这个名字。在每个社群里可以另外用别的名字。",
+  "meNameWho": "知道你账号的人都看得到名字和头像。在每个社群里可以另外用别的名字。",
   "@meNameWho": {
-    "description": "Who sees the name of the account"
+    "description": "Under the name and the picture of the account: who sees them"
   },
-  "meNameKeyIdentity": "密钥身份一开始没有名字。起了名字，知道你账号的人就都看得到。在每个社群里可以另外用别的名字。",
+  "meNameKeyIdentity": "密钥身份一开始没有名字和头像。填了名字、放了头像，知道你账号的人就都看得到。在每个社群里可以另外用别的名字。",
   "@meNameKeyIdentity": {
-    "description": "The same for a key identity, which has no name at first"
+    "description": "The same as meNameWho, for a key identity, which has neither at first"
   },
   "meNameHeading": "你的名字",
   "@meNameHeading": {
@@ -407,5 +407,29 @@
   "meCleared": "清理好了",
   "@meCleared": {
     "description": "Shown for a moment once they are deleted"
+  },
+  "mePicture": "头像",
+  "@mePicture": {
+    "description": "Row for the picture of the account"
+  },
+  "meNoPicture": "没有",
+  "@meNoPicture": {
+    "description": "Value of mePicture"
+  },
+  "mePictureNew": "换一张",
+  "@mePictureNew": {
+    "description": "Choice after mePicture: another picture"
+  },
+  "mePictureRemove": "去掉头像",
+  "@mePictureRemove": {
+    "description": "Choice after mePicture: no picture any more"
+  },
+  "mePictureQuota": "账号在服务器上的文件空间用完了，头像传不上去。",
+  "@mePictureQuota": {
+    "description": "Why the picture was not set: the account has no space left for files on its server"
+  },
+  "mePictureUnsupported": "这张图片用不了，换一张试试。",
+  "@mePictureUnsupported": {
+    "description": "Why the picture was not set: the server, or the app itself, cannot use this one"
   }
 }

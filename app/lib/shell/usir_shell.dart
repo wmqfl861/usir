@@ -16,6 +16,7 @@ import '../features/me/l10n/me_localizations.dart';
 import '../features/measure/l10n/measure_localizations.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/moving/l10n/moving_localizations.dart';
+import '../features/pictures/l10n/pictures_localizations.dart';
 import '../features/recovery/l10n/recovery_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import '../features/security/l10n/security_localizations.dart';
@@ -156,6 +157,7 @@ class UsirFrame extends StatelessWidget {
     MeasureLocalizations.delegate,
     SecurityLocalizations.delegate,
     MovingLocalizations.delegate,
+    PicturesLocalizations.delegate,
   ];
 
   static final _light = usirTheme(Brightness.light);
