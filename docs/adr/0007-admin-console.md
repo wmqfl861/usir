@@ -43,7 +43,7 @@
    - `web/admin/Dockerfile` 在 `web/` 下构建（要用 `web/shared/` 里生成的常量），构建镜像和 `.nvmrc` 的 Node 版本不一致时失败，结果放在 busybox 镜像的 `/dist`，两个基础镜像都按摘要固定。构建只访问 npm 的源；在内存上限 512 MB 的容器里能构建完。
    - 开发环境（WP0）：一次性的 `admin-ui` 服务把 `/dist` 拷进一个命名卷，hs1 和 hs2 只读挂在 `/usir/admin-ui`，`admin_ui_dir` 指向它。
    - 安装出的服务器（WP1）：`install.sh` 先构建这个镜像，作为命名的构建上下文交给 Synapse 镜像，`COPY --from=admin-ui /dist /usr/local/share/usir/admin-ui`，`server.yaml` 的 `governance` 加 `admin_ui_dir`。以后发布流水线出预构建的镜像。
-   - 入口代理把 `/admin/` 转给 Synapse，和 App、别的服务器用到的地址一样写在放行的名单里（2026-12-23 改，原来是兜底的转发）。后台和这台服务器的别的地址同源，Synapse 自带的网页（`/_matrix/static/`、`/_synapse/client/`）哪一页有漏洞，就能以正在用后台的运营者的名义做事，而 App 一页都不用，所以名单里没有它们。客户端接口里也有几页，所以 `/_matrix/` 下的应答都由入口代理加上 `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`：脚本不运行，也不算同源。用别的代理的部署方要照着配。
+   - 入口代理把 `/admin/` 转给 Synapse，和 App、别的服务器用到的地址一样写在放行的名单里（2026-12-23 改，原来是兜底的转发）。后台和这台服务器的别的地址同源，Synapse 自带的网页（`/_matrix/static/`、`/_synapse/client/`）哪一页有漏洞，就能以正在用后台的运营者的名义做事，而 App 一页都不用，所以名单里没有它们。客户端接口里也有几页，别人发来的文件也从同一个地址取，所以除了 `/admin/`，放行的应答都由入口代理加上 `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`：当网页打开时脚本不运行，也不算同源。用别的代理的部署方要照着配。
 5. CI（WP0 的 `web.yml`）：`npm ci`、`npm run check`（tsc 和 Biome）、`npm test`、`npm run build`、`npm run licenses`。许可检查（`tools/check-licenses.ts`）读 `package-lock.json`，所有平台的包、构建工具也算，只许 Apache-2.0、BSD-2-Clause、BSD-3-Clause、ISC、MIT 和按文件生效的 MPL-2.0，按 SPDX 表达式判断（OR 一边满足即可，AND 两边都要，带 WITH 例外的不许）。
 6. 目录的页面只在官方服务器的后台里有（R03-15：项目方管理官方服务器和目录）：
    - 网页登录后取一次 `POST /directory_assertion`。答 404 的不是官方服务器，不显示目录；答 200 时显示，按答复里的 `directory_url` 在浏览器里直接调目录的 `/admin/v1`，断言放在 `Authorization` 头里，不带 Cookie。

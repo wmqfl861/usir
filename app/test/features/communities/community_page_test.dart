@@ -290,7 +290,7 @@ void main() {
     );
     await pumpPage(tester, signedIn(communities), page);
     expect(
-      find.text('由服务器运营者执行\n理由：违反了服务器的规则。\n以前收到的内容还在这部手机上。'),
+      find.text('由服务器运营者执行\n理由：违反了服务器的规则。\n以前收到的内容还在这台手机上。'),
       findsOneWidget,
     );
     expect(key('outside.again'), findsOneWidget);
@@ -324,7 +324,7 @@ void main() {
         find.text(
           '由服务器运营者执行\n$reason\n'
           '社群里没有人移出你。取消屏蔽以后，才能再加入。\n'
-          '以前收到的内容还在这部手机上。',
+          '以前收到的内容还在这台手机上。',
         ),
         findsOneWidget,
       );

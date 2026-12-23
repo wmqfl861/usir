@@ -132,7 +132,7 @@ abstract class MessagesLocalizations {
   /// A line at the top of a page while the account can be read but not used, for example after a login on another phone.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机现在只能查看，不能发送。'**
+  /// **'这台手机现在只能查看，不能发送。'**
   String get messagesReadOnly;
 
   /// Stands for the name of somebody whose name and account ID the app does not know.
@@ -360,7 +360,7 @@ abstract class MessagesLocalizations {
   /// Explains messagesIpTitle.
   ///
   /// In zh, this message translates to:
-  /// **'两部手机直接相连时，双方看得到彼此的 IP 地址。'**
+  /// **'两台手机直接相连时，双方看得到彼此的 IP 地址。'**
   String get messagesIpText;
 
   /// Title of the hint on the page of an incoming request, while the switch below it is on.
@@ -594,7 +594,7 @@ abstract class MessagesLocalizations {
   /// At the bottom of the page of a chat that the peer left.
   ///
   /// In zh, this message translates to:
-  /// **'对方退出了这段私聊，你发的消息对方收不到。记录还在这部手机上。'**
+  /// **'对方退出了这段私聊，你发的消息对方收不到。记录还在这台手机上。'**
   String get messagesPeerLeftPanel;
 
   /// At the bottom of the page of a chat whose peer the user blocked.
@@ -750,13 +750,13 @@ abstract class MessagesLocalizations {
   /// What deleting an active chat does.
   ///
   /// In zh, this message translates to:
-  /// **'聊天记录会从这部手机上删掉，找不回来。对方会看到你退出了。'**
+  /// **'聊天记录会从这台手机上删掉，找不回来。对方会看到你退出了。'**
   String get messagesDeleteText;
 
   /// What deleting a chat does that the peer has left already.
   ///
   /// In zh, this message translates to:
-  /// **'聊天记录会从这部手机上删掉，找不回来。'**
+  /// **'聊天记录会从这台手机上删掉，找不回来。'**
   String get messagesDeleteLeftText;
 
   /// What stays on the phone after a chat was deleted; follows one of the other texts about deleting.
@@ -786,7 +786,7 @@ abstract class MessagesLocalizations {
   /// What withdrawing a request does.
   ///
   /// In zh, this message translates to:
-  /// **'对方不会再看到这个请求，附言也从这部手机上删掉。'**
+  /// **'对方不会再看到这个请求，附言也从这台手机上删掉。'**
   String get messagesWithdrawText;
 
   /// Button that confirms messagesWithdraw.
@@ -930,13 +930,13 @@ abstract class MessagesLocalizations {
   /// On the page of messagesContact: a warning after the chats were restored from the server only.
   ///
   /// In zh, this message translates to:
-  /// **'没有在这部手机上确认过'**
+  /// **'没有在这台手机上确认过'**
   String get messagesContactUnconfirmed;
 
   /// Explains messagesContactUnconfirmed.
   ///
   /// In zh, this message translates to:
-  /// **'这部手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。'**
+  /// **'这台手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。'**
   String get messagesContactUnconfirmedText;
 
   /// Advice below messagesContactUnconfirmedText.
@@ -1092,7 +1092,7 @@ abstract class MessagesLocalizations {
   /// Error on the page of messagesContact.
   ///
   /// In zh, this message translates to:
-  /// **'查不到这个账号，或者这部手机还没有核对过对方。'**
+  /// **'查不到这个账号，或者这台手机还没有核对过对方。'**
   String get messagesContactGone;
 
   /// Error on the page of messagesContact. The placeholder says why.

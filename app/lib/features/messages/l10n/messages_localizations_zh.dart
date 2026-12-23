@@ -27,7 +27,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesStart => '发起私聊';
 
   @override
-  String get messagesReadOnly => '这部手机现在只能查看，不能发送。';
+  String get messagesReadOnly => '这台手机现在只能查看，不能发送。';
 
   @override
   String get messagesNameless => '没有名字的账号';
@@ -159,7 +159,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesIpTitle => '接受以后，对方可能看到你的 IP 地址';
 
   @override
-  String get messagesIpText => '两部手机直接相连时，双方看得到彼此的 IP 地址。';
+  String get messagesIpText => '两台手机直接相连时，双方看得到彼此的 IP 地址。';
 
   @override
   String get messagesIpHiddenTitle => '对方看不到你的 IP 地址';
@@ -285,7 +285,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesDeclinedPanel => '对方没有接受请求。';
 
   @override
-  String get messagesPeerLeftPanel => '对方退出了这段私聊，你发的消息对方收不到。记录还在这部手机上。';
+  String get messagesPeerLeftPanel => '对方退出了这段私聊，你发的消息对方收不到。记录还在这台手机上。';
 
   @override
   String get messagesBlockedPanel => '你拉黑了对方，收不到对方的消息，也不能发送。';
@@ -367,10 +367,10 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesDelete => '删除私聊';
 
   @override
-  String get messagesDeleteText => '聊天记录会从这部手机上删掉，找不回来。对方会看到你退出了。';
+  String get messagesDeleteText => '聊天记录会从这台手机上删掉，找不回来。对方会看到你退出了。';
 
   @override
-  String get messagesDeleteLeftText => '聊天记录会从这部手机上删掉，找不回来。';
+  String get messagesDeleteLeftText => '聊天记录会从这台手机上删掉，找不回来。';
 
   @override
   String get messagesDeleteKept =>
@@ -386,7 +386,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesWithdraw => '撤回请求';
 
   @override
-  String get messagesWithdrawText => '对方不会再看到这个请求，附言也从这部手机上删掉。';
+  String get messagesWithdrawText => '对方不会再看到这个请求，附言也从这台手机上删掉。';
 
   @override
   String get messagesWithdrawConfirm => '撤回';
@@ -467,11 +467,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
       '先当面或者打电话问一问，不要在聊天里问：在那里回答你的，就是拿着新身份的人。确认之前，什么都不会发给对方。';
 
   @override
-  String get messagesContactUnconfirmed => '没有在这部手机上确认过';
+  String get messagesContactUnconfirmed => '没有在这台手机上确认过';
 
   @override
   String get messagesContactUnconfirmedText =>
-      '这部手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。';
+      '这台手机上的聊天是从服务器恢复的，不记得对方以前的身份。对方是谁，现在只能听服务器的。';
 
   @override
   String get messagesContactUnconfirmedAsk =>
@@ -560,7 +560,7 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesContactNotConfirmable => '这个身份不能直接确认，要当面扫码核对。';
 
   @override
-  String get messagesContactGone => '查不到这个账号，或者这部手机还没有核对过对方。';
+  String get messagesContactGone => '查不到这个账号，或者这台手机还没有核对过对方。';
 
   @override
   String messagesContactUnknown(String reason) {

@@ -24,7 +24,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesEmptyHint => '可以在上面找公开的社群，也可以打开别人发来的社群链接，或者扫社群的二维码。';
 
   @override
-  String get communitiesReadOnly => '这部手机现在只能查看，不能加入社群，也不能发送。';
+  String get communitiesReadOnly => '这台手机现在只能查看，不能加入社群，也不能发送。';
 
   @override
   String get communitiesInvitations => '邀请';
@@ -239,7 +239,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesBlockedText => '社群里没有人移出你。取消屏蔽以后，才能再加入。';
 
   @override
-  String get communitiesKept => '以前收到的内容还在这部手机上。';
+  String get communitiesKept => '以前收到的内容还在这台手机上。';
 
   @override
   String get communitiesGone => '这个社群不在你的列表里了';
@@ -489,11 +489,11 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   }
 
   @override
-  String get communitiesLeaveOpenText => '以前收到的内容留在这部手机上，以后的消息不再收到。你随时可以再加入。';
+  String get communitiesLeaveOpenText => '以前收到的内容留在这台手机上，以后的消息不再收到。你随时可以再加入。';
 
   @override
   String get communitiesLeaveText =>
-      '以前收到的内容留在这部手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。';
+      '以前收到的内容留在这台手机上，以后的消息不再收到。想回来，要重新申请或者等人邀请。';
 
   @override
   String get communitiesLeaveNow => '退出';
@@ -582,7 +582,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesOlderFailed => '没有取到更早的文件，点这里再试';
 
   @override
-  String get communitiesFilesHandedOver => '下面的文件在这部手机来到这里之前就有了，App 核实不了是谁上传的。';
+  String get communitiesFilesHandedOver => '下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。';
 
   @override
   String get communitiesFilesOldBackup => '来自更换密钥之前的备份，核实不了是谁上传的';

@@ -15,6 +15,8 @@
 //!   and its record key back;
 //! - the record key reaches another device of the account, encrypted, and only
 //!   one that the account's identity signed;
+//! - an account comes back from the server alone, with its recovery key, its
+//!   recovery password or its mnemonic ([`from_server`]);
 //! - an account moves to another phone face to face ([`moving`]).
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
@@ -24,6 +26,8 @@
 //! servers keep their data. Key identities register over C3 directly until
 //! WP3's `ServerApi` has the calls.
 
+mod chat;
+mod from_server;
 mod moving;
 
 use std::sync::Arc;
@@ -297,15 +301,18 @@ impl World {
 
     /// Another device of the account that `phone` is logged in to.
     async fn another_device(&self, phone: &Phone) -> Phone {
-        let user = phone.id();
+        self.device_of(&phone.server, &phone.id()).await
+    }
+
+    /// Another device of the account `user`, which is on `server`.
+    async fn device_of(&self, server: &DevServer, user: &UserId) -> Phone {
         let localpart = user.as_str().trim_start_matches('@').split(':').next();
-        let login = phone
-            .server
+        let login = server
             .login_as(localpart.expect("a local part"))
             .await
             .expect("development login");
-        assert_eq!(login.user_id, user);
-        let device = self.phone(&phone.server).await;
+        assert_eq!(login.user_id, *user);
+        let device = self.phone(server).await;
         let session = device
             .matrix
             .login_with_token(&login.login_token, &login.device_id)

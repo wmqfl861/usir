@@ -11,11 +11,13 @@
 // keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request
 // carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is refused (the malformed one
 // without a request), that logging out ends the session, that the page cannot be
-// framed, that the content security policy is never violated and that it keeps a script
-// from turning text into markup, and how the files are served. USIR_E2E_CHROMIUM names a
+// framed, that a page under a sibling name cannot use the session, that the content
+// security policy is never violated and that it keeps a script from turning text into
+// markup, and how the files are served. USIR_E2E_CHROMIUM names a
 // Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
+import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { devServer, newLink, openLink } from "./server.mjs";
 
@@ -49,6 +51,12 @@ function watchTokens(page) {
   });
   return carried;
 }
+
+/** An empty page of another origin; the browser counts every port of one host as one site. */
+const siblingSite = createServer((_, response) => {
+  response.writeHead(200, { "Content-Type": "text/html" });
+  response.end("<!doctype html><title>sibling</title>");
+});
 
 const browser = await chromium.launch(
   process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
@@ -173,6 +181,42 @@ try {
   );
   await framing.close();
 
+  // Nor can a page under a sibling name (another origin of the same site, here another port)
+  // use the session: the browser sends the SameSite cookie along, so the answers must stay
+  // unreadable and the server must refuse the changes.
+  const sibling = await context.newPage();
+  await new Promise((done) => siblingSite.listen(0, "127.0.0.1", done));
+  await sibling.goto(`http://127.0.0.1:${siblingSite.address().port}/`);
+  // From the browser itself: Playwright leaves the cookie out of requests like these.
+  const wire = await context.newCDPSession(sibling);
+  await wire.send("Network.enable");
+  const cookiesSent = [];
+  const answers = [];
+  wire.on("Network.requestWillBeSentExtraInfo", (e) => cookiesSent.push(e.headers.Cookie ?? ""));
+  wire.on("Network.responseReceivedExtraInfo", (e) => answers.push(e.statusCode));
+  const read = await sibling.evaluate(
+    (url) =>
+      fetch(url, { credentials: "include" }).then(
+        (answer) => answer.text(),
+        () => "",
+      ),
+    `${HS1}${API}session`,
+  );
+  await sibling.evaluate(
+    (url) =>
+      fetch(url, { method: "POST", mode: "no-cors", credentials: "include", body: '{"v":1}' }),
+    `${HS1}${API}directory_assertion`,
+  );
+  for (let i = 0; i < 50 && answers.length < 2; i++) await sibling.waitForTimeout(100);
+  check(
+    "a page under a sibling name cannot read the API or change anything, though the cookie goes along",
+    cookiesSent.length === 2 &&
+      cookiesSent.every((cookie) => cookie.includes(`${SESSION_COOKIE}=`)) &&
+      answers.join() === "200,403" &&
+      read === "",
+  );
+  await sibling.close();
+
   // Logging out.
   await page.getByRole("button", { name: "退出登录" }).click();
   await page.getByText("已经退出登录。").waitFor({ timeout: WAIT_MS });
@@ -223,6 +267,7 @@ try {
   );
 } finally {
   await browser.close();
+  siblingSite.close();
 }
 
 const ok = results.length > 0 && results.every(Boolean);

@@ -405,6 +405,48 @@ async fn an_answer_that_is_lost_changes_nothing_for_good() {
     states.wait_for(|state| state.phase == Phase::SignedIn).await.unwrap();
 }
 
+/// The server ends a takeover first, and then logs out the other phone. In
+/// between, the new one hears that it is not taking the account over, and
+/// both are there.
+#[tokio::test]
+async fn a_takeover_that_is_just_being_completed_has_not_failed() {
+    let world = World::new();
+    let _old = alices_phone(&world).await;
+    for user_waits in [false, true] {
+        let phone = Phone::new(&world);
+        let account = phone.open().await;
+        world.log_in(&account, ALICE).await.unwrap();
+        all_wait(&world, 1).await;
+        world.server.set_slow_to_log_out(true);
+        world.server.lose_next_answer();
+        account.complete_takeover().await.unwrap_err();
+
+        // The phone asks for more time just then.
+        account.wake();
+        let again = world.clock.now() + Duration::from_secs(15);
+        eventually(|| world.clock.next_deadline() == Some(again)).await;
+        assert_eq!(stands(&account), (Phase::TakeoverPending, None));
+        let completing = user_waits.then(|| {
+            let account = account.clone();
+            tokio::spawn(async move { account.complete_takeover().await })
+        });
+        all_wait(&world, 1 + usize::from(user_waits)).await;
+
+        world.server.set_slow_to_log_out(false);
+        world
+            .clock
+            .advance(Duration::from_secs(if user_waits { 1 } else { 15 }));
+        if let Some(completing) = completing {
+            completing.await.unwrap().unwrap();
+        }
+        let mut states = account.states();
+        states.wait_for(|state| state.phase == Phase::SignedIn).await.unwrap();
+        let login = account.state().login.unwrap();
+        assert_eq!(devices_of(&login).await, std::slice::from_ref(&login.device_id));
+        all_wait(&world, 0).await;
+    }
+}
+
 #[tokio::test]
 async fn an_earlier_login_of_this_phone_is_nobody_to_take_over_from() {
     let world = World::new();
