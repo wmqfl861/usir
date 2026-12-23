@@ -385,10 +385,12 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<void> logOut({required bool keepMessages}) async {
-    if (keepMessages && phone.session.value.userId != null) {
-      phone
-        ..key = null
-        ..endSession(SessionReason.loggedOut);
+    final now = phone.session.value;
+    phone.key = null;
+    if (now.phase == SessionPhase.takeoverPending) {
+      phone.endSession(SessionReason.takeoverEnded, keepMessages: keepMessages);
+    } else if (keepMessages && now.userId != null) {
+      phone.endSession(SessionReason.loggedOut);
     } else {
       phone.removeAccount();
     }

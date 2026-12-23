@@ -449,16 +449,56 @@ void main() {
       );
     });
 
-    test('or over before that', () async {
-      final core = await takeOver();
-      core.phone.endSession(SessionReason.takeoverEnded);
-      expect(
-        core.session.value,
-        const SessionState(
-          phase: SessionPhase.signedOut,
-          reason: SessionReason.takeoverEnded,
-        ),
+    test('or over before that, here or on the old phone', () async {
+      for (final end in <Future<void> Function(MockUsirApp core)>[
+        (core) async => core.phone.endSession(SessionReason.takeoverEnded),
+        (core) => core.auth().logOut(keepMessages: true),
+        (core) => core.auth().logOut(keepMessages: false),
+      ]) {
+        final core = await takeOver();
+        await end(core);
+        // This phone had no messages of the account, and has none again.
+        expect(
+          core.session.value,
+          const SessionState(
+            phase: SessionPhase.signedOut,
+            reason: SessionReason.takeoverEnded,
+          ),
+        );
+        expect(await core.auth().loginIdentity(), isNull);
+      }
+    });
+
+    test('messages that were here before outlive it', () async {
+      final phone = MockPhone.regular();
+      final core = MockUsirApp(phone: phone);
+      final userId = phone.session.value.userId!;
+      Future<void> logInAgain() async {
+        await core.auth().sendLoginCode(server: _server, to: _me);
+        await core.auth().logInWithCode(code: MockCodeCheck.code);
+        expect(core.session.value.phase, SessionPhase.takeoverPending);
+      }
+
+      phone
+        ..inUseElsewhere.add(userId)
+        ..endSession(SessionReason.deviceGone);
+      final readOnly = SessionState(
+        phase: SessionPhase.readOnly,
+        userId: userId,
+        reason: SessionReason.takeoverEnded,
       );
+      await logInAgain();
+      phone.endSession(SessionReason.takeoverEnded);
+      expect(core.session.value, readOnly);
+      await logInAgain();
+      await core.auth().logOut(keepMessages: true);
+      expect(core.session.value, readOnly);
+      expect(await core.auth().loginIdentity(), MockPhone.defaultIdentity);
+
+      // Unless the user wants them gone.
+      await logInAgain();
+      await core.auth().logOut(keepMessages: false);
+      expect(core.session.value.phase, SessionPhase.signedOut);
       expect(await core.auth().loginIdentity(), isNull);
     });
   });

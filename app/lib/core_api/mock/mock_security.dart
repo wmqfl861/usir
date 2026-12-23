@@ -477,6 +477,10 @@ class MockPhone {
   /// one ends in [SessionPhase.takeoverPending].
   final Set<String> inUseElsewhere = {};
 
+  /// Whether the messages of the account were on this phone before the
+  /// login that is under way, so that giving it up keeps them.
+  bool _hadMessages = false;
+
   /// The backup files and key files on this phone, by path.
   final Map<String, MockBackup> files;
 
@@ -528,6 +532,7 @@ class MockPhone {
   }) {
     final before = session.value.userId;
     if (before != null && before != userId) throw MockLoginErrors.otherAccount;
+    _hadMessages = before != null;
     this.key = key;
     loginIdentity = key == null ? identity : const LoginIdentity.key();
     session.value = SessionState(
@@ -554,15 +559,20 @@ class MockPhone {
   }
 
   /// The account cannot be used on this phone any more, or not as it was,
-  /// for [reason]. Its messages stay, unless it was never here.
-  void endSession(SessionReason reason) {
+  /// for [reason]. Its messages stay, unless nobody can read them, or the
+  /// login that is over was the first one here or was not to keep them
+  /// ([keepMessages]).
+  void endSession(SessionReason reason, {bool keepMessages = true}) {
     final phase = switch (reason) {
       SessionReason.loggedOut ||
       SessionReason.logInAgain ||
       SessionReason.deviceGone ||
       SessionReason.accountDeleted ||
       SessionReason.accountSuspended => SessionPhase.readOnly,
-      SessionReason.takeoverEnded => SessionPhase.signedOut,
+      SessionReason.takeoverEnded =>
+        _hadMessages && keepMessages
+            ? SessionPhase.readOnly
+            : SessionPhase.signedOut,
       SessionReason.archiveKeyMissing ||
       SessionReason.archiveDamaged ||
       SessionReason.archiveTooNew => SessionPhase.archiveUnavailable,

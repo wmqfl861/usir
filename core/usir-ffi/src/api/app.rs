@@ -87,10 +87,12 @@ pub enum SessionReason {
     /// The user logged out here and kept the messages.
     /// [`SessionPhase::ReadOnly`].
     LoggedOut,
-    /// The operator of the server made every phone log in again, for example
-    /// after a break-in. The app asks the user to log in the way they did
-    /// before (`AuthApi::login_identity`), and not to delete the app: the
-    /// messages stay here and go on afterwards. [`SessionPhase::ReadOnly`].
+    /// The user has to log in once more: the operator of the server made
+    /// every phone do that, for example after a break-in, or what this phone
+    /// was logged in with is damaged, though its messages are not. The app
+    /// names both. It asks the user to log in the way they did before
+    /// (`AuthApi::login_identity`), and not to delete the app: the messages
+    /// stay here and go on afterwards. [`SessionPhase::ReadOnly`].
     LogInAgain,
     /// The server does not know this phone any more. It does not say why:
     /// another phone took the account over, which is the usual reason, or
@@ -106,10 +108,15 @@ pub enum SessionReason {
     /// long that is possible, and not to delete the account meanwhile.
     /// Logging in again does not help. [`SessionPhase::ReadOnly`].
     AccountSuspended,
-    /// On a new phone: the takeover ended before it was completed, because
-    /// the app was closed for too long or the user stopped the login on the
-    /// old phone, where the account still is. What had come over is deleted
-    /// here. Until the next login. [`SessionPhase::SignedOut`].
+    /// The takeover ended before it was completed, because the app was
+    /// closed for too long, or the user stopped the login on the old phone or
+    /// gave it up here (`AuthApi::log_out`). The account still is on the old
+    /// phone. Until the next login.
+    ///
+    /// A phone that had no messages of the account has none again: what had
+    /// come over is deleted, [`SessionPhase::SignedOut`]. One that had them,
+    /// where the user was logging in again, keeps them together with what
+    /// had come over: [`SessionPhase::ReadOnly`].
     TakeoverEnded,
     /// The key of the archive is gone from this phone's secure storage, as
     /// after the system brought the app's files to another phone. Nobody
@@ -249,7 +256,7 @@ pub enum LinkKind {
 }
 
 /// What a link or QR code points to, and so what the app opens next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LinkTarget {
     /// A user's link or QR code: the app opens the profile. It passes the
     /// link along to `SecurityApi::contact_identity`, which compares what it
@@ -338,7 +345,13 @@ pub struct UsirApp {
 
 impl UsirApp {
     /// Opens the core library. Fails if the data directory does not exist.
-    /// An archive that cannot be opened is no failure of this
+    ///
+    /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
+    /// process holds the archive, and with `USIR_ARCHIVE_STORAGE_FULL`
+    /// (`Conflict`) when the phone has no space left. Nothing is wrong
+    /// with the archive then: the app says why, tries again when the user
+    /// asks, and never offers to start over. An archive that cannot be
+    /// opened at all is no failure of this
     /// ([`SessionPhase::ArchiveUnavailable`]).
     pub async fn open(config: AppConfig, host: HostServices) -> Result<UsirApp, UsirError> {
         if !Path::new(&host.data_dir).is_dir() {

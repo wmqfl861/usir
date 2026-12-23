@@ -9,9 +9,11 @@
 //!
 //! On this phone only. No server learns them, except where it has to do its
 //! part: whether others may ask this account to come online is a push rule,
-//! too. In the archive their names begin with `privacy.` when a backup file
-//! or a new phone gets them, and with `device.` when they stay on this
-//! phone:
+//! too. Those of the account are in its archive, where their names begin
+//! with `privacy.` when a backup file or a new phone gets them, and with
+//! `device.` when they stay on this phone. The language and the app lock
+//! belong to the phone: they are in a small file of their own, as there is
+//! no archive without an account, and logging out keeps them.
 //!
 //! | Setting | Name |
 //! | --- | --- |
@@ -20,13 +22,10 @@
 //! | [`Settings::accept_nudges`] | `privacy.accept_nudges` |
 //! | [`Settings::requests_from_communities`] | `privacy.requests_from_communities` |
 //! | [`Settings::notification_content`] | `privacy.notification_content` |
-//! | [`Settings::language`] | `device.language` |
-//! | [`Settings::app_lock`] | `device.app_lock` |
 //! | `AuthApi::login_identity` | `device.login_identity` |
 //! | `Announcement::unread` | `device.read_announcements` |
-//!
-//! The last two of [`Settings`] belong to the phone and not to the account:
-//! they are there without an account, and logging out keeps them.
+//! | [`Settings::language`] | not in the archive |
+//! | [`Settings::app_lock`] | not in the archive |
 //!
 //! Settings that other modules define are functions of theirs, such as
 //! those of one private chat in [`crate::api::chats`], blocked accounts

@@ -17879,11 +17879,11 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
       RustLib.instance.api.crateApiAuthAuthApiDiscardKeyIdentity(that: this);
 
   /// Logs in again to the key identity whose messages are on this phone,
-  /// with the key that is still here: only after the server's operator
-  /// made every phone log in again (`SessionReason::LogInAgain`), so that
-  /// nobody has to look for their 12 words because of that. A phone that
-  /// lost the account in another way does not get it back without the
-  /// backup. Fails with `USIR_SECURITY_NO_KEY_IDENTITY` then, and with
+  /// with the key that is still here: only when the user just has to log
+  /// in once more (`SessionReason::LogInAgain`), so that nobody has to
+  /// look for their 12 words because of that. A phone that lost the
+  /// account in another way does not get it back without the backup. Fails
+  /// with `USIR_SECURITY_NO_KEY_IDENTITY` then, and with
   /// `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this key.
   Future<void> logInAgainWithKey() =>
       RustLib.instance.api.crateApiAuthAuthApiLogInAgainWithKey(that: this);
@@ -17969,6 +17969,12 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   /// backup file nobody can read what the server keeps of a regular
   /// account; and private messages that went from phone to phone are
   /// nowhere else.
+  ///
+  /// While a takeover is pending (`SessionPhase::TakeoverPending`), this
+  /// gives it up, and the account stays on the old phone. A phone that had
+  /// no messages of the account before has none again, whatever
+  /// `keep_messages` says; one that had them keeps them with it, and what
+  /// has come over (`SessionReason::TakeoverEnded`).
   ///
   /// Also for an account that cannot be used any more, to delete what is
   /// left of it on this phone. Does not wait for the server: when it
