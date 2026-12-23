@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import 'tokens.dart';
+
+/// A text on a coloured panel between the other content of a page: a hint, a
+/// warning, or why something did not work.
+class NoticeCard extends StatelessWidget {
+  const NoticeCard({
+    super.key,
+    this.tone = Tone.info,
+    this.title,
+    required this.text,
+    this.actions = const [],
+    this.announce = false,
+  });
+
+  /// What it says, which decides its colour and icon.
+  final Tone tone;
+
+  /// The point of the text, in a few words.
+  final String? title;
+
+  /// The text.
+  final String text;
+
+  /// What the user can do about it: buttons that do not fill the width.
+  final List<Widget> actions;
+
+  /// Whether screen readers read it out when it appears, as they should for
+  /// an error that a tap brought up.
+  final bool announce;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    final texts = Theme.of(context).textTheme;
+    return Semantics(
+      container: true,
+      liveRegion: announce,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tone.panel(colors),
+          borderRadius: BorderRadius.circular(Corners.medium),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(Gaps.m),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: Gaps.s,
+            children: [
+              Icon(tone.icon, size: 20, color: tone.ink(colors)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (title case final title?)
+                      Text(title, style: texts.titleSmall),
+                    Text(text, style: texts.bodyMedium),
+                    if (actions.isNotEmpty) _Actions(children: actions),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Buttons under a text, where the labels of plain ones start in line with
+/// it.
+class _Actions extends StatelessWidget {
+  const _Actions({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => TextButtonTheme(
+    data: TextButtonThemeData(
+      style: Theme.of(context).textButtonTheme.style!.copyWith(
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        minimumSize: const WidgetStatePropertyAll(
+          Size(minTapHeight, minTapHeight),
+        ),
+      ),
+    ),
+    child: Wrap(spacing: Gaps.l, runSpacing: Gaps.s, children: children),
+  );
+}
+
+/// A line under the title bar about the state of the whole app, such as "no
+/// network" or "read only".
+class StatusBanner extends StatelessWidget {
+  const StatusBanner({
+    super.key,
+    this.tone = Tone.warning,
+    required this.text,
+    this.onTap,
+  });
+
+  /// What it says, which decides its colour and icon.
+  final Tone tone;
+
+  /// The state.
+  final String text;
+
+  /// Opens more about it.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: onTap == null ? 36 : minTapHeight),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Gaps.l,
+          vertical: Gaps.s,
+        ),
+        child: Row(
+          spacing: Gaps.s,
+          children: [
+            Icon(tone.icon, size: 18, color: tone.ink(colors)),
+            Expanded(
+              child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
+            ),
+            if (onTap != null) Icon(Icons.chevron_right, color: colors.muted),
+          ],
+        ),
+      ),
+    );
+    return Material(
+      color: tone.panel(colors),
+      child: MergeSemantics(
+        child: Semantics(
+          liveRegion: true,
+          button: onTap != null,
+          child: onTap == null
+              ? content
+              : InkWell(onTap: onTap, child: content),
+        ),
+      ),
+    );
+  }
+}

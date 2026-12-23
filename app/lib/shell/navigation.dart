@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+/// Opens [page] on top of the current one; completes with what [closePage]
+/// gave when it closes. [modal] pages come up from below and close with a
+/// cross: something to finish or to leave, such as the scanner.
+///
+/// Pages are opened by their class, with what they need in the constructor.
+/// There are no names or paths for them: links and notifications go through
+/// `UsirApp.openLink`, never to a page directly.
+Future<T?> openPage<T>(
+  BuildContext context,
+  Widget page, {
+  bool modal = false,
+}) => Navigator.of(context).push<T>(
+  MaterialPageRoute<T>(builder: (context) => page, fullscreenDialog: modal),
+);
+
+/// Opens [page] in place of the current one.
+Future<T?> replacePage<T>(BuildContext context, Widget page) => Navigator.of(
+  context,
+).pushReplacement<T, void>(MaterialPageRoute<T>(builder: (context) => page));
+
+/// Closes the current page, or the dialog on top of it, with [result].
+void closePage<T>(BuildContext context, [T? result]) =>
+    Navigator.of(context).pop<T>(result);
+
+/// Closes every page above the tabs.
+void backToTabs(BuildContext context) =>
+    Navigator.of(context).popUntil((route) => route.isFirst);

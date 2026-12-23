@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import 'tokens.dart';
+
+/// A page below the tabs: a title bar and a list of sections, notices and
+/// buttons, with the same distances on every page.
+class UsirPage extends StatelessWidget {
+  const UsirPage({
+    super.key,
+    required this.title,
+    this.actions = const [],
+    this.banner,
+    required List<Widget> this.children,
+  }) : body = null;
+
+  /// A page with a [body] of its own, such as a list that loads as it
+  /// scrolls or a placeholder.
+  const UsirPage.custom({
+    super.key,
+    required this.title,
+    this.actions = const [],
+    this.banner,
+    required Widget this.body,
+  }) : children = null;
+
+  /// The title in the bar.
+  final String title;
+
+  /// Icon buttons at the end of the bar.
+  final List<Widget> actions;
+
+  /// A line under the bar about the state of the app.
+  final Widget? banner;
+
+  /// The content, one below the other.
+  final List<Widget>? children;
+
+  /// The content of [UsirPage.custom].
+  final Widget? body;
+
+  @override
+  Widget build(BuildContext context) {
+    final children = this.children;
+    return Scaffold(
+      appBar: AppBar(title: Text(title), actions: actions),
+      body: Column(
+        children: [
+          ?banner,
+          Expanded(
+            child:
+                body ??
+                ContentWidth(
+                  child: ListView.separated(
+                    padding: EdgeInsets.fromLTRB(
+                      Gaps.l,
+                      Gaps.s,
+                      Gaps.l,
+                      Gaps.xl + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    itemCount: children!.length,
+                    itemBuilder: (context, index) => children[index],
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(height: Gaps.xl),
+                  ),
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Which step of how many: a row of dots, the past ones and the current one
+/// filled.
+class StepDots extends StatelessWidget {
+  const StepDots({
+    super.key,
+    required this.step,
+    required this.count,
+    required this.semanticLabel,
+  }) : assert(step >= 1 && step <= count);
+
+  /// The current step, from 1.
+  final int step;
+
+  /// How many there are.
+  final int count;
+
+  /// What screen readers say.
+  final String semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    return Semantics(
+      label: semanticLabel,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: Gaps.s,
+        children: [
+          for (var i = 1; i <= count; i++)
+            Container(
+              width: i == step ? 20 : 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: i <= step ? colors.accent : null,
+                border: i <= step ? null : Border.all(color: colors.outline),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Keeps [child] readable on wide screens: at most [maxContentWidth] wide,
+/// in the middle.
+class ContentWidth extends StatelessWidget {
+  const ContentWidth({super.key, required this.child});
+
+  /// The content.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topCenter,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: maxContentWidth),
+      child: child,
+    ),
+  );
+}
