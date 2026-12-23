@@ -404,7 +404,7 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityNewPhoneYou => '是你自己？';
 
   @override
-  String get securityNewPhoneYouText => '去那台手机上接着做就行，这里什么都不用点。';
+  String get securityNewPhoneYouText => '去那台手机上接着做就行。要在这里做什么，它会告诉你。';
 
   @override
   String get securityNewPhoneNotYou => '不是你？';
@@ -512,18 +512,6 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityAlertReplacedMe => '是我自己设置的';
-
-  @override
-  String get securityAlertReplacedMeTitle => '把新的加密密钥带过来';
-
-  @override
-  String securityAlertReplacedMeText(String kind) {
-    String _temp0 = intl.Intl.selectLogic(kind, {
-      'key': '从设置它的那台手机上传过来，这台手机就能接着收发加密的消息。',
-      'other': '从设置它的那台手机上传过来，或者输入那一次设的恢复密钥，这台手机就能接着收发加密的消息。',
-    });
-    return '$_temp0';
-  }
 
   @override
   String get securityAlertRebuilt => 'App 重新设置过加密';

@@ -323,26 +323,6 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountErrorOtherAccount => '这次登录的是另一个账号，手机上的内容没有变。请用原来的账号登录。';
 
   @override
-  String get accountTakeoverHeading => '账号还在另一台手机上';
-
-  @override
-  String get accountTakeoverIntro =>
-      '一个账号同一时间只在一台手机上用。在这台手机上开始使用以后，那台手机会退出登录，它上面的聊天记录就不能再带过来了。';
-
-  @override
-  String get accountTakeoverGo => '不带聊天记录，直接开始用';
-
-  @override
-  String get accountTakeoverGoTitle => '不带聊天记录？';
-
-  @override
-  String get accountTakeoverGoText =>
-      '那台手机会马上退出登录。它上面的聊天记录留在那里，还能看、能导出，但是不能再直接带到这台手机上。';
-
-  @override
-  String get accountTakeoverStop => '取消登录';
-
-  @override
   String get accountArchiveHeading => '打不开手机上的聊天记录';
 
   @override
@@ -642,4 +622,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountNoticeKeyReplacement => '密钥换到一半，发不了加密的消息';
+
+  @override
+  String get accountNoticeNotHeld => '这台手机还读不了加密的消息';
 }
