@@ -858,9 +858,10 @@ paths:
                       and over TCP on port 443, for networks that let out nothing but the web. For
                       example turn:hs1.example.org:3478?transport=udp,
                       turn:hs1.example.org:3478?transport=tcp and
-                      turn:hs1.example.org:443?transport=tcp. Stop at the first that works: each
-                      address in use holds an allocation until the connection ends, and an account
-                      and a server have only so many of them.
+                      turn:hs1.example.org:443?transport=tcp. Use the first that works, and only
+                      that one: each address in use holds an allocation until the connection ends,
+                      and an account and a server have only so many of them. To find it, send every
+                      address a STUN Binding request; all of them answer it without credentials.
                     items: {type: string, pattern: '^turns?:'}
                   max_file_bytes:
                     type: integer

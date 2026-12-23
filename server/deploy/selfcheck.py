@@ -850,16 +850,24 @@ class Tcp:
         self.sock.close()
 
 
-def stun_check() -> None:
-    udp = Udp((RELAY_IP, TURN_PORT))
+def stun_check(name: str, connect: Callable[[], Udp | Tcp]) -> None:
+    """An address request without credentials. The app sends one to every address of the
+    relay to find the first that works: unlike an allocation it takes no relay port."""
     try:
-        answer = udp.exchange(encode(BINDING, [], None))
-        mapped = xor_address(answer.attributes[XOR_MAPPED_ADDRESS])
-        report(answer.kind == BINDING | SUCCESS, f"地址探测（STUN）有应答，看到的是 {mapped[0]}")
-    except (OSError, KeyError, ValueError) as e:
-        report(False, f"地址探测（STUN）没有应答：{type(e).__name__}: {e}")
+        link = connect()
+    except OSError as e:
+        report(False, f"中继（{name}）连不上：{e}")
+        return
+    try:
+        answer = link.exchange(encode(BINDING, [], None))
+        report(
+            answer.kind == BINDING | SUCCESS and XOR_MAPPED_ADDRESS in answer.attributes,
+            f"中继（{name}）回答不带凭据的地址探测（STUN）",
+        )
+    except (OSError, ValueError) as e:
+        report(False, f"中继（{name}）不回答地址探测（STUN）：{type(e).__name__}: {e}")
     finally:
-        udp.close()
+        link.close()
 
 
 def turn_credentials(label: str = "selfcheck") -> tuple[str, str]:
@@ -927,6 +935,18 @@ def turn_check(name: str, connect: Callable[[], Udp | Tcp], check_peers: bool) -
         report(False, f"中继（{name}）的应答不对：{type(e).__name__}: {e}")
     finally:
         link.close()
+
+
+def relay_checks() -> None:
+    """The three addresses that the module gives to the apps, in the same order."""
+    links: tuple[tuple[str, Callable[[], Udp | Tcp]], ...] = (
+        ("UDP", lambda: Udp((RELAY_IP, TURN_PORT))),
+        ("TCP", lambda: Tcp((RELAY_IP, TURN_PORT))),
+        (f"TCP {SHARED_PORT}", lambda: Tcp((RELAY_IP, SHARED_PORT))),
+    )
+    for name, connect in links:
+        stun_check(name, connect)
+        turn_check(name, connect, check_peers=name == "UDP")
 
 
 # ---- services on 127.0.0.1 only, the relay's traffic cap ----------------------------
@@ -1110,10 +1130,7 @@ def main(argv: list[str]) -> int:
     settings = module_settings()
     outside_checks(settings)
     release_check(settings)
-    stun_check()
-    turn_check("UDP", lambda: Udp((RELAY_IP, TURN_PORT)), check_peers=True)
-    turn_check("TCP", lambda: Tcp((RELAY_IP, TURN_PORT)), check_peers=False)
-    turn_check("TCP 443", lambda: Tcp((RELAY_IP, SHARED_PORT)), check_peers=False)
+    relay_checks()
     traffic_check()
     relay = _address(RELAY_IP)
     others = other_addresses(host_addresses() | ({relay} if relay is not None else set()))
