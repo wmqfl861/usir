@@ -55,10 +55,13 @@ sudo systemctl restart systemd-resolved
 printf 'nameserver %s\noptions edns0 trust-ad\n' "$OUTSIDE" | sudo tee /etc/resolv.conf.usir >/dev/null
 sudo mv /etc/resolv.conf.usir /etc/resolv.conf
 
-# containerd starts the containers, so those with host networking are where it is.
+# containerd starts the containers, so those with host networking are where it
+# is. Not with systemd's NetworkNamespacePath=: that gives each unit its own view
+# of the mounts too, and containerd finds nothing where Docker mounted an image.
 for unit in containerd docker; do
+  start=$(systemctl cat "$unit.service" | sed -n 's/^ExecStart=//p')
   sudo mkdir -p "/etc/systemd/system/$unit.service.d"
-  printf '[Service]\nNetworkNamespacePath=/run/netns/%s\n' "$NAME" |
+  printf '[Service]\nExecStart=\nExecStart=/usr/bin/nsenter --net=/run/netns/%s %s\n' "$NAME" "$start" |
     sudo tee "/etc/systemd/system/$unit.service.d/usir.conf" >/dev/null
 done
 sudo systemctl daemon-reload
