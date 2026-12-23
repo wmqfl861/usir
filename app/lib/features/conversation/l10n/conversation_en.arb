@@ -158,6 +158,7 @@
   "conversationPeer": "They",
   "conversationCopy": "Copy",
   "conversationQuote": "Quote",
+  "conversationForward": "Forward",
   "conversationRecall": "Recall",
   "conversationRecallTitle": "Recall this message?",
   "conversationRecallText": "The official app removes it from everybody’s phone. Whoever has seen it may remember it or have kept it.",

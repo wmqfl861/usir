@@ -13,6 +13,7 @@ import 'attachments.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
 import 'message_files.dart';
+import 'message_menu.dart';
 import 'thumbnail.dart';
 
 /// The image of a message on a page of its own, dark whatever the app is. It
@@ -134,6 +135,15 @@ class _MessageImagePageState extends State<MessageImagePage> {
         context,
         DateTime.fromMillisecondsSinceEpoch(_message.sentAtMs),
       ),
+      actions: [
+        if (widget.host.onForward case final forward? when mayForward(_message))
+          IconButton(
+            key: const Key('image.forward'),
+            tooltip: ConversationLocalizations.of(context).conversationForward,
+            icon: const Icon(Icons.shortcut),
+            onPressed: () => forward(context, _message),
+          ),
+      ],
       body: Builder(
         builder: (context) => switch (_message.content) {
           MessageContent_Image(:final file) => _shown(

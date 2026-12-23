@@ -8,6 +8,7 @@ import '../../design/design.dart';
 import '../../shell/core_picture.dart';
 import '../common/common.dart';
 import 'community_texts.dart';
+import 'find_field.dart';
 import 'l10n/communities_localizations.dart';
 
 /// The picture of a member, in the same colour as beside their messages.
@@ -185,7 +186,7 @@ class _MemberFinderState extends State<MemberFinder> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _find,
     builder: (context, _) {
-      final words = _find.text.trim().toLowerCase();
+      final words = FindField.words(_find);
       return widget.builder(
         context,
         _field(context),
@@ -199,27 +200,12 @@ class _MemberFinderState extends State<MemberFinder> {
 
   Widget _field(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.s),
-      child: TextField(
-        key: const Key('members.find'),
-        controller: _find,
-        textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          hintText: widget.byAccount
-              ? texts.communitiesFindMemberOrId
-              : texts.communitiesFindMember,
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: _find.text.isEmpty
-              ? null
-              : IconButton(
-                  key: const Key('members.clear'),
-                  tooltip: texts.communitiesFindClear,
-                  icon: const Icon(Icons.close),
-                  onPressed: _find.clear,
-                ),
-        ),
-      ),
+    return FindField(
+      name: 'members',
+      controller: _find,
+      hint: widget.byAccount
+          ? texts.communitiesFindMemberOrId
+          : texts.communitiesFindMember,
     );
   }
 }

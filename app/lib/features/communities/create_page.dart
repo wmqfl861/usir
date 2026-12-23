@@ -325,14 +325,15 @@ class _RetentionPageState extends State<_RetentionPage> {
     );
   }
 
-  /// Why it did not work. Without an answer the community may exist all the
-  /// same, and trying again would make another one.
+  /// Why it did not work. When the server gave no proper answer, the community
+  /// may exist all the same: trying again goes on with that one, as long as
+  /// nothing about it is different.
   String _errorText(BuildContext context, UsirError error) {
     final text = communityErrorText(context, error);
-    final unsure =
-        error.kind == ErrorKind.network || error.code == CoreErrorCodes.timeout;
-    return unsure
-        ? '$text\n${CommunitiesLocalizations.of(context).communitiesCreateUnsure}'
-        : text;
+    return switch (error.kind) {
+      ErrorKind.network || ErrorKind.unavailable || ErrorKind.rateLimited =>
+        '$text\n${CommunitiesLocalizations.of(context).communitiesCreateUnsure}',
+      _ => text,
+    };
   }
 }

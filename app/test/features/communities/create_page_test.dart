@@ -213,12 +213,12 @@ void main() {
     expect(find.byType(CommunityPage), findsNothing);
   });
 
-  testWidgets('warns that it may exist when nothing came back', (tester) async {
+  testWidgets('says how to try again when nothing came back', (tester) async {
     final communities = TestCommunities()..createError = offline;
     await pumpPage(tester, signedIn(communities), page);
     await toEnd(tester);
     await tapOn(tester, create);
-    expect(find.textContaining('也可能已经建好了'), findsOneWidget);
+    expect(find.textContaining('再试一次，不会多建一个'), findsOneWidget);
     communities.createError = null;
     await tapOn(tester, create);
     expect(find.byType(CommunityPage), findsOneWidget);

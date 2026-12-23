@@ -1047,6 +1047,12 @@ abstract class ConversationLocalizations {
   /// **'引用'**
   String get conversationQuote;
 
+  /// What the user can do with a message: send its content on to another private chat or channel. Also the title of the page where they choose where to, and the button that sends it.
+  ///
+  /// In zh, this message translates to:
+  /// **'转发'**
+  String get conversationForward;
+
   /// Entry of the menu of an own message, and the button that confirms it.
   ///
   /// In zh, this message translates to:

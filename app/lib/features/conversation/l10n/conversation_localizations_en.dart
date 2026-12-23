@@ -676,6 +676,9 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationQuote => 'Quote';
 
   @override
+  String get conversationForward => 'Forward';
+
+  @override
   String get conversationRecall => 'Recall';
 
   @override

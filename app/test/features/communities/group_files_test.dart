@@ -569,8 +569,8 @@ void main() {
       ownFile('list', '装备清单.xlsx'),
     ]);
     await open(tester, now.core);
-    expect(await menuOf(tester, 'map'), ['下载', '小本 的资料']);
-    expect(await menuOf(tester, 'list'), ['另存到手机', '删除']);
+    expect(await menuOf(tester, 'map'), ['下载', '转发', '小本 的资料']);
+    expect(await menuOf(tester, 'list'), ['另存到手机', '转发', '删除']);
     await tapOn(tester, row('list'));
     await tapOn(tester, find.text('删除'));
     await tapOn(tester, agree);
@@ -613,13 +613,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('sends a file on, also within the same community', (
+    tester,
+  ) async {
+    final now = withFiles([
+      fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
+    ]);
+    await open(tester, now.core);
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('转发'));
+    await tapOn(tester, key('forward.community.$hiking'));
+    await tapOn(tester, key('forward.channel.general'));
+    expect(find.text('北线路线图.pdf'), findsOneWidget);
+    await tapOn(tester, key('forward.send'));
+    expect(now.files.forwarded, [
+      (
+        messageId: 'map',
+        to: const ForwardTarget.channel(communityId: hiking, key: 'general'),
+      ),
+    ]);
+    expect(row('map'), findsOneWidget);
+  });
+
   testWidgets('leads to who uploaded a file', (tester) async {
     final now = withFiles([
       fileOf('map', '北线路线图.pdf'),
       fileOf('note', '说明.txt', sender: null),
     ]);
     await open(tester, now.core);
-    expect(await menuOf(tester, 'note'), ['下载']);
+    expect(await menuOf(tester, 'note'), ['下载', '转发']);
     await tapOn(tester, row('map'));
     await tapOn(tester, find.text('小本 的资料'));
     expect(find.byType(MemberPage), findsOneWidget);
