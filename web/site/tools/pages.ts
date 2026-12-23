@@ -105,6 +105,9 @@ ${script === undefined ? "" : html`<script>${raw(script)}</script>\n`}</body>
 // ---------------------------------------------------------------------------
 // The ordinary pages, one copy per language: Chinese at the root, English under /en/.
 
+/** The source code, and with it the descriptions of the protocols (docs/protocol/). */
+export const SOURCE = "https://github.com/wmqfl861/usir";
+
 export type Language = "zh" | "en";
 
 export const LANGUAGES: readonly Language[] = ["zh", "en"];
@@ -113,6 +116,7 @@ interface Site {
   lang: Page["lang"];
   prefix: string;
   download: string;
+  source: string;
   /** The link to the same page in the other language. */
   other: { lang: Page["lang"]; name: string };
   /** The note on a page whose text is not final, and the name of a list of sections. */
@@ -125,6 +129,7 @@ const SITE: Readonly<Record<Language, Site>> = {
     lang: "zh-CN",
     prefix: "",
     download: "下载",
+    source: "源代码",
     other: { lang: "en", name: "English" },
     draft: "草稿：这一页还没有定稿。",
     contents: "这一页的内容",
@@ -133,6 +138,7 @@ const SITE: Readonly<Record<Language, Site>> = {
     lang: "en",
     prefix: "/en",
     download: "Download",
+    source: "Source code",
     other: { lang: "zh-CN", name: "中文" },
     draft: "Draft: this page is not final yet.",
     contents: "On this page",
@@ -150,7 +156,7 @@ export function counterpart(language: Language, path: string): string {
 /**
  * The text pages, each written in content/<language>/<name>.md (tools/markdown.ts says
  * how) and served at /<name> and /en/<name>. The footer of every ordinary page lists
- * them in this order, by their titles.
+ * them in this order, by their titles, then the deletion page and the source code.
  */
 export const TEXT_PAGES = ["announcements", "rules", "privacy", "appeals", "self-host"] as const;
 
@@ -209,7 +215,7 @@ function frame(language: Language, path: string, content: Html): Html {
 <main>
 ${content}
 </main>
-<footer class="foot"><nav>${links}${deletion}</nav><p>U社</p></footer>`;
+<footer class="foot"><nav>${links}${deletion}<a href="${SOURCE}">${site.source}</a></nav><p>U社</p></footer>`;
 }
 
 /** A list of the sections, on a page with this many of them or more. */
