@@ -672,6 +672,22 @@ pub(crate) fn base64_unpadded(bytes: &[u8]) -> String {
     out
 }
 
+/// The state that comes along with an invite or a knock, besides the
+/// account's own member event: Synapse's defaults, and what
+/// `room_prejoin_state` in `server/deploy/dev/synapse/baseline.yaml` adds.
+const STRIPPED_STATE: [&str; 10] = [
+    "m.room.create",
+    "m.room.join_rules",
+    "m.room.canonical_alias",
+    "m.room.avatar",
+    "m.room.encryption",
+    "m.room.name",
+    "m.room.topic",
+    "org.usir.community",
+    "org.usir.channel",
+    "org.usir.dm",
+];
+
 /// One current state event of a room.
 struct StateEntry {
     sender: UserId,
@@ -1291,6 +1307,13 @@ impl Server {
         self.rooms.get(room).and_then(|room| room.members.get(user)) == Some(&membership)
     }
 
+    /// Whether `device` of `user` knows `room`; see [`Device::known_rooms`].
+    fn knows_room(&self, room: &RoomId, user: &UserId, device: &DeviceId) -> bool {
+        let devices = self.accounts.get(user).map(|account| &account.devices);
+        let device = devices.and_then(|devices| devices.get(device));
+        device.is_some_and(|device| device.known_rooms.contains(room))
+    }
+
     /// `device` knows `room` from now on, as the real client does after
     /// creating, joining or knocking on it.
     fn know_room(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
@@ -1469,7 +1492,12 @@ impl Server {
         // An account sees its own leave or ban as the last event of the
         // room, also when it ends an invite or a knock.
         let removed = matches!(membership, Membership::Leave | Membership::Ban);
-        let unseen = was == Some(Membership::Knock) && sender != user && self.remote_applicants.contains(user);
+        let untold = match was {
+            Some(Membership::Knock) => true,
+            Some(Membership::Invite) => membership == Membership::Ban,
+            _ => false,
+        };
+        let unseen = untold && sender != user && self.remote_applicants.contains(user);
         let also = (removed && !unseen).then_some(user);
         let outgoing = Outgoing {
             event_type: "m.room.member",
@@ -1614,8 +1642,10 @@ impl FakeMatrix {
     }
 
     /// Test control: `user` is like an account of another server that has
-    /// nobody in the rooms `user` knocks on: that server does not see the
-    /// answer to a knock, so no sync tells `user` when one is refused.
+    /// nobody in the rooms `user` knocks on or is invited to: that server
+    /// does not see the answer to a knock, so no sync tells `user` when one
+    /// is refused. It hears when an invitation is taken back, but not when
+    /// somebody invited is banned.
     pub fn make_remote_applicant(&self, user: &UserId) {
         self.lock().remote_applicants.insert(user.clone());
     }
@@ -2321,8 +2351,19 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        server.require_joined(room, &me)?;
+        let (me, device) = self.me(&server)?;
+        if let Some(Membership::Invite | Membership::Knock) = server.membership(room, &me)? {
+            if !server.knows_room(room, &me, &device) {
+                return Err(not_found(format!("no sync brought {room} yet")));
+            }
+            let own = event_type == "m.room.member" && state_key == me.as_str();
+            let comes_along = state_key.is_empty() && STRIPPED_STATE.contains(&event_type);
+            if !own && !comes_along {
+                return Ok(None);
+            }
+        } else {
+            server.require_joined(room, &me)?;
+        }
         let key = (event_type.to_owned(), state_key.to_owned());
         Ok(server.room(room)?.state.get(&key).map(|entry| entry.content.clone()))
     }

@@ -3,8 +3,9 @@
 // The mock of CommunitiesApi behaves as core/usir-ffi/src/api/communities.rs
 // documents: the list starts with the whole list, members' communities
 // first; creating, previewing, joining, applying and leaving, with the
-// server's codes and repeated calls that do nothing; and a join that the
-// server undid.
+// server's codes and repeated calls that do nothing; a join that the server
+// undid; and invitations, which leave nothing behind of a community that the
+// account was never in.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
@@ -606,6 +607,81 @@ void main() {
     expect(api.communities.single.state, const CommunityState.applied());
   });
 
+  test('an invitation that ends takes the community off the list', () async {
+    final api = MockCommunitiesApi(
+      previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
+    );
+    final local = <CommunityView>[];
+    final subscription = api.communityList().listen((b) => _apply(local, b));
+    for (final declined in [true, false]) {
+      api.receiveInvitation('hike');
+      await pumpEventQueue();
+      final view = local.single;
+      expect(view.state, const CommunityState.invited());
+      expect((view.name, view.joinMode), ('登山', JoinMode.approval));
+      expect(view.serverName, 'hs2.usir.test');
+      expect(view.sinceMs, isNull);
+      expect(view.channels, isEmpty);
+      expect(view.actions, isEmpty);
+
+      // Who has the community open sees it end.
+      final opened = await api.openCommunity(communityId: 'hike');
+      final states = <CommunityState>[];
+      final views = opened.view().listen((v) => states.add(v.state));
+      if (declined) {
+        await api.leaveCommunity(communityId: 'hike');
+      } else {
+        api.endInvitation('hike');
+      }
+      await pumpEventQueue();
+      expect(local, isEmpty);
+      expect(states, const [CommunityState.invited(), CommunityState.left()]);
+      await expectLater(
+        api.openCommunity(communityId: 'hike'),
+        _throwsUsir('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+      );
+      await views.cancel();
+    }
+    expect(() => api.endInvitation('hike'), throwsStateError);
+    expect(() => api.receiveInvitation('nope'), throwsStateError);
+    await subscription.cancel();
+  });
+
+  test('accepting an invitation brings the channels', () async {
+    final api = MockCommunitiesApi(
+      previews: {'hike': _preview('hike', '登山', JoinMode.approval)},
+    );
+    api.receiveInvitation('hike');
+    await api.joinCommunity(communityId: 'hike');
+    final view = api.communities.single;
+    expect(view.state, const CommunityState.member());
+    expect(view.channels, hasLength(3));
+    for (final channel in view.channels) {
+      expect(channel.access, isA<ChannelAccess_Joined>());
+    }
+    expect(() => api.receiveInvitation('hike'), throwsStateError);
+  });
+
+  test('a former member keeps the community when an invitation ends', () async {
+    final community = MockCommunity(
+      _view('a', 'A 登山', const CommunityState.member()),
+    );
+    final api = MockCommunitiesApi(communities: [community]);
+    await api.leaveCommunity(communityId: 'a');
+    expect(community.current.sinceMs, isNotNull);
+    community.current = MockCommunity.copyView(
+      community.current,
+      reason: () => '名额满了',
+    );
+    api.receiveInvitation('a');
+    final view = api.communities.single;
+    expect(view.state, const CommunityState.invited());
+    expect((view.sinceMs, view.reason), (null, null));
+    await api.leaveCommunity(communityId: 'a');
+    expect(api.communities.single.state, const CommunityState.left());
+    expect(api.communities.single.channels, hasLength(1));
+  });
+
   test('a dissolved community stays in the list as it was', () async {
     final dissolved = MockCommunity(
       _view('old', '旧社群', const CommunityState.dissolved(atMs: 1000)),
@@ -620,6 +696,7 @@ void main() {
       _throwsCode('USIR_COMMUNITY_DISSOLVED'),
     );
     await api.leaveCommunity(communityId: 'old');
+    expect(() => api.receiveInvitation('old'), throwsStateError);
     expect(
       api.communities.single.state,
       const CommunityState.dissolved(atMs: 1000),
