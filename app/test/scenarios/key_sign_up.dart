@@ -6,6 +6,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/design/design.dart';
 
 import '../support/core_harness.dart';
 import 'first_start.dart';
@@ -30,7 +31,7 @@ Future<void> keySignUp(WidgetTester tester, UsirApp core) async {
   await pumpUntilFound(tester, find.byKey(const Key('keys.place.1')));
   final words = [
     for (var place = 1; place <= 12; place++)
-      tester.widget<Text>(find.byKey(Key('keys.place.$place'))).data!,
+      tester.widget<WholeText>(find.byKey(Key('keys.place.$place'))).text,
   ];
   await tap('keys.written');
 
@@ -38,7 +39,11 @@ Future<void> keySignUp(WidgetTester tester, UsirApp core) async {
   await tester.pumpAndSettle();
   for (var index = 0; index < 3; index++) {
     final field = find.byKey(Key('keys.word.$index'));
-    final label = tester.widget<TextField>(field).decoration!.labelText!;
+    final label = tester
+        .widget<LabeledField>(
+          find.ancestor(of: field, matching: find.byType(LabeledField)),
+        )
+        .label;
     final place = int.parse(RegExp(r'\d+').firstMatch(label)!.group(0)!);
     await tester.enterText(field, words[place - 1]);
     await tester.pump();

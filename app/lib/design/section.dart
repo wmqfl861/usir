@@ -2,7 +2,9 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'text_size.dart';
 import 'tokens.dart';
+import 'whole_text.dart';
 
 /// Rows that belong together, on one card: the building block of settings
 /// and detail pages.
@@ -107,34 +109,25 @@ class SectionRow extends StatelessWidget {
         if (opens ?? (onTap != null && !danger))
           Icon(Icons.chevron_right, color: colors.outline),
       ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      // On one line while both fit; the value goes below otherwise.
+      title: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: Gaps.m,
         children: [
-          // On one line while both fit; the value goes below otherwise.
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: Gaps.m,
-            children: [
-              Text(
-                title,
-                style: texts.bodyLarge!.copyWith(
-                  color: danger ? colors.danger : null,
-                ),
-              ),
-              if (value case final value?)
-                Text(
-                  value,
-                  style: texts.bodyLarge!.copyWith(color: colors.muted),
-                ),
-            ],
+          WholeText(
+            title,
+            style: texts.bodyLarge!.copyWith(
+              color: danger ? colors.danger : null,
+            ),
           ),
-          if (subtitle case final subtitle?)
-            Text(
-              subtitle,
-              style: texts.bodyMedium!.copyWith(color: colors.muted),
+          if (value case final value?)
+            WholeText(
+              value,
+              style: texts.bodyLarge!.copyWith(color: colors.muted),
             ),
         ],
       ),
+      subtitle: subtitle,
     );
     if (onTap == null) return MergeSemantics(child: row);
     return MergeSemantics(
@@ -181,7 +174,8 @@ class SwitchRow extends StatelessWidget {
         child: _RowFrame(
           leading: leading,
           trailing: [Switch(value: value, onChanged: onChanged)],
-          child: _TitleAndSubtitle(title: title, subtitle: subtitle),
+          title: _Title(title),
+          subtitle: subtitle,
         ),
       ),
     );
@@ -234,7 +228,8 @@ class ChoiceRow extends StatelessWidget {
                 color: selected ? colors.accent : Colors.transparent,
               ),
             ],
-            child: _TitleAndSubtitle(title: title, subtitle: subtitle),
+            title: _Title(title),
+            subtitle: subtitle,
           ),
         ),
       ),
@@ -279,27 +274,40 @@ class CheckRow extends StatelessWidget {
                 : (ticked) => onChanged(ticked ?? false),
           ),
           trailing: const [],
-          child: _TitleAndSubtitle(title: title, subtitle: subtitle),
+          title: _Title(title),
+          subtitle: subtitle,
         ),
       ),
     );
   }
 }
 
-/// The layout that every row shares.
+/// The layout that every row shares. With large text only the title has
+/// something next to it: what comes before it goes above, and the subtitle
+/// has the whole width.
 class _RowFrame extends StatelessWidget {
   const _RowFrame({
     required this.leading,
+    required this.title,
+    required this.subtitle,
     required this.trailing,
-    required this.child,
   });
 
   final Widget? leading;
+  final Widget title;
+  final String? subtitle;
   final List<Widget> trailing;
-  final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    final about = switch (subtitle) {
+      null => null,
+      final subtitle => Text(
+        subtitle,
+        style: Theme.of(context).textTheme.bodyMedium!
+            .copyWith(color: UsirColors.of(context).muted),
+      ),
+    };
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 56),
       child: Padding(
@@ -307,40 +315,50 @@ class _RowFrame extends StatelessWidget {
           horizontal: Gaps.l,
           vertical: Gaps.m,
         ),
-        child: Row(
-          spacing: Gaps.m,
-          children: [
-            ?leading,
-            Expanded(child: child),
-            ...trailing,
-          ],
-        ),
+        child: TextSizes.areLarge(context)
+            ? Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (leading case final leading?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Gaps.s),
+                      child: leading,
+                    ),
+                  Row(
+                    spacing: Gaps.m,
+                    children: [
+                      Expanded(child: title),
+                      ...trailing,
+                    ],
+                  ),
+                  ?about,
+                ],
+              )
+            : Row(
+                spacing: Gaps.m,
+                children: [
+                  ?leading,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [title, ?about],
+                    ),
+                  ),
+                  ...trailing,
+                ],
+              ),
       ),
     );
   }
 }
 
-class _TitleAndSubtitle extends StatelessWidget {
-  const _TitleAndSubtitle({required this.title, required this.subtitle});
+class _Title extends StatelessWidget {
+  const _Title(this.title);
 
   final String title;
-  final String? subtitle;
 
   @override
-  Widget build(BuildContext context) {
-    final texts = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: texts.bodyLarge),
-        if (subtitle case final subtitle?)
-          Text(
-            subtitle,
-            style: texts.bodyMedium!.copyWith(
-              color: UsirColors.of(context).muted,
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) =>
+      WholeText(title, style: Theme.of(context).textTheme.bodyLarge);
 }

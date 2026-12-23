@@ -114,7 +114,7 @@ void main() {
           ],
         ),
         const UsirButton(label: '不能点 Off', onPressed: null),
-        Row(
+        Wrap(
           spacing: Gaps.s,
           children: [
             UsirButton(

@@ -102,23 +102,25 @@ class _ServerPageState extends State<ServerPage> {
             ],
           ),
           if (_own)
-            TextField(
-              key: const Key('server.name'),
-              controller: _name,
-              enabled: !_lookUp.running,
-              autocorrect: false,
-              enableSuggestions: false,
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.go,
-              decoration: InputDecoration(
-                labelText: texts.accountServerName,
-                helperText: texts.accountServerNameHelper,
-                helperMaxLines: 3,
+            LabeledField(
+              label: texts.accountServerName,
+              field: (label) => TextField(
+                key: const Key('server.name'),
+                controller: _name,
+                enabled: !_lookUp.running,
+                autocorrect: false,
+                enableSuggestions: false,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.go,
+                decoration: InputDecoration(
+                  label: label,
+                  helperText: texts.accountServerNameHelper,
+                ),
+                onChanged: (_) => _lookUp.clear(),
+                onSubmitted: (name) {
+                  if (name.trim().isNotEmpty) _go();
+                },
               ),
-              onChanged: (_) => _lookUp.clear(),
-              onSubmitted: (name) {
-                if (name.trim().isNotEmpty) _go();
-              },
             ),
           if (_lookUp.error case final error?)
             ErrorNotice(

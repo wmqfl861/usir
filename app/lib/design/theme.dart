@@ -68,6 +68,10 @@ const _textTheme = TextTheme(
   ),
 );
 
+/// More lines than the texts below a field have with the largest text. With
+/// null they would have only one.
+const _allLines = 100;
+
 /// The theme of the app for [brightness].
 ThemeData usirTheme(Brightness brightness) {
   final colors = switch (brightness) {
@@ -205,8 +209,8 @@ ThemeData usirTheme(Brightness brightness) {
       hintStyle: TextStyle(color: colors.muted),
       helperStyle: texts.bodyMedium!.copyWith(color: colors.muted),
       errorStyle: texts.bodyMedium!.copyWith(color: colors.danger),
-      helperMaxLines: 6,
-      errorMaxLines: 6,
+      helperMaxLines: _allLines,
+      errorMaxLines: _allLines,
       border: fieldBorder(colors.outline),
       enabledBorder: fieldBorder(colors.outline),
       disabledBorder: fieldBorder(colors.line),

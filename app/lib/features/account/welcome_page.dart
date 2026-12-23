@@ -253,7 +253,7 @@ class _Name extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
         ),
-        Text(
+        WholeText(
           AccountLocalizations.of(context).accountSlogan,
           style: texts.bodyLarge!.copyWith(color: UsirColors.of(context).muted),
           textAlign: TextAlign.center,

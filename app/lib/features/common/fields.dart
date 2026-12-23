@@ -3,6 +3,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../design/design.dart';
 import 'l10n/common_localizations.dart';
 
 /// A field for a password, passphrase or key: hidden until the user asks to
@@ -62,29 +63,35 @@ class _SecretFieldState extends State<SecretField> {
   @override
   Widget build(BuildContext context) {
     final texts = CommonLocalizations.of(context);
-    return TextField(
-      controller: widget.controller,
-      enabled: widget.enabled,
-      autofocus: widget.autofocus,
-      obscureText: !_shown,
-      autocorrect: false,
-      enableSuggestions: false,
-      enableIMEPersonalizedLearning: false,
-      keyboardType: TextInputType.visiblePassword,
-      autofillHints: widget.autofillHints,
-      textInputAction: widget.textInputAction,
-      onChanged: widget.onChanged,
-      onSubmitted: widget.onSubmitted,
-      decoration: InputDecoration(
-        labelText: widget.label,
-        helperText: widget.helper,
-        errorText: widget.error,
-        suffixIcon: IconButton(
-          tooltip: _shown ? texts.commonHideSecret : texts.commonShowSecret,
-          icon: Icon(
-            _shown ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+    return LabeledField(
+      label: widget.label,
+      hasIcon: true,
+      field: (label) => TextField(
+        controller: widget.controller,
+        enabled: widget.enabled,
+        autofocus: widget.autofocus,
+        obscureText: !_shown,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        keyboardType: TextInputType.visiblePassword,
+        autofillHints: widget.autofillHints,
+        textInputAction: widget.textInputAction,
+        onChanged: widget.onChanged,
+        onSubmitted: widget.onSubmitted,
+        decoration: InputDecoration(
+          label: label,
+          helperText: widget.helper,
+          errorText: widget.error,
+          suffixIcon: IconButton(
+            tooltip: _shown ? texts.commonHideSecret : texts.commonShowSecret,
+            icon: Icon(
+              _shown
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+            ),
+            onPressed: () => setState(() => _shown = !_shown),
           ),
-          onPressed: () => setState(() => _shown = !_shown),
         ),
       ),
     );
@@ -130,22 +137,26 @@ class CodeField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      enabled: enabled,
-      autofocus: true,
-      autofillHints: isFromMessage ? const [AutofillHints.oneTimeCode] : null,
-      keyboardType: TextInputType.number,
-      inputFormatters: [
-        FilteringTextInputFormatter.digitsOnly,
-        LengthLimitingTextInputFormatter(length),
-      ],
-      style: Theme.of(context).textTheme.headlineSmall!
-          .copyWith(letterSpacing: 8),
-      decoration: InputDecoration(labelText: label, errorText: error),
-      onChanged: (code) {
-        if (code.length == length) onCompleted?.call(code);
-      },
+    return LabeledField(
+      label: label,
+      field: (label) => TextField(
+        controller: controller,
+        enabled: enabled,
+        autofocus: true,
+        autofillHints: isFromMessage ? const [AutofillHints.oneTimeCode] : null,
+        keyboardType: TextInputType.number,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(length),
+        ],
+        style: Theme.of(context).textTheme.headlineSmall!
+            // Large digits need the room themselves.
+            .copyWith(letterSpacing: TextSizes.areLarge(context) ? 1 : 8),
+        decoration: InputDecoration(label: label, errorText: error),
+        onChanged: (code) {
+          if (code.length == length) onCompleted?.call(code);
+        },
+      ),
     );
   }
 }
