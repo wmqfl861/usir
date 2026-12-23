@@ -483,10 +483,11 @@ pub enum AccountKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IdentityVerdict {
     /// Nothing in the check objects: a regular or other account, for which
-    /// only the server vouches, or a key identity whose valid declaration
-    /// has the accepted chain and binds the accepted master key on an
-    /// account its root ID is known from (or is the first sight of it). Not
-    /// a permission to send by itself.
+    /// only the server vouches, unless the user accepted another master key
+    /// for it ([`IdentityCheck::accepted`]); or a key identity whose valid
+    /// declaration has the accepted chain and binds the accepted master key
+    /// on an account its root ID is known from (or is the first sight of
+    /// it). Not a permission to send by itself.
     NoObjection,
     /// A key identity without a declaration and with nothing remembered for
     /// its root ID: its master key is bound to nothing, so only the server
@@ -499,8 +500,11 @@ pub enum IdentityVerdict {
     Unbound,
     /// The declaration is valid but asks the user: it extends the chain (the
     /// contact rotated its key), binds another master key (it reset its
-    /// encryption identity), or shows a known root ID on another account.
-    /// Until the user confirms, treat it like a changed identity.
+    /// encryption identity), or shows a known root ID on another account. Or
+    /// a regular or other account uses another master key than the one the
+    /// user confirmed or verified in person ([`IdentityCheck::accepted`]):
+    /// it reset its encryption identity, or the server put in its own. Until
+    /// the user confirms, treat it like a changed identity.
     Changed,
     /// Warn the user and do not treat the key identity as the account's: the
     /// declaration fails, its chain is shorter or forked, its chain is
@@ -595,16 +599,33 @@ pub struct IdentityCheck {
     /// key changes. Only this lets an `Unbound` key identity through; the
     /// SDK's user verification does not.
     pub verified_in_person: bool,
+    /// For an account that is no key identity, the master key that the user
+    /// accepted for it last on this device: confirmed
+    /// ([`IdentityProvider::confirm_contact`]) or verified in person. It
+    /// stays when the account uses another one: only the servers say so,
+    /// and the user is asked ([`IdentityVerdict::Changed`]) until they
+    /// accept that one or the account uses this one again. `None` when the
+    /// user did neither: one that was only seen is not remembered, and
+    /// nobody is asked about it here. Always `None` for a key identity,
+    /// whose declaration is compared with what was accepted
+    /// ([`MasterKeyBinding`]).
+    pub accepted: Option<MasterKey>,
     /// Only for a key identity (`AccountKind::Key`); `None` for every other
     /// account.
     pub key_identity: Option<KeyIdentityCheck>,
 }
 
 impl IdentityCheck {
-    /// The verdict, from the key-identity part.
+    /// The verdict, from the key-identity part, or for any other account
+    /// from the master key that the user accepted.
     pub fn verdict(&self) -> IdentityVerdict {
         let Some(check) = &self.key_identity else {
-            return IdentityVerdict::NoObjection;
+            let replaced = self.accepted.is_some() && self.accepted != self.master_key;
+            return if replaced {
+                IdentityVerdict::Changed
+            } else {
+                IdentityVerdict::NoObjection
+            };
         };
         match &check.declaration {
             DeclarationStatus::Missing if check.remembered.is_none() => IdentityVerdict::Unbound,
@@ -965,10 +986,11 @@ pub trait IdentityProvider: Send + Sync {
 
     /// The user confirms `user`'s identity as `shown` (from
     /// [`IdentityCheck::shown`] of the check the user saw): its master key
-    /// becomes the one accepted for the account and, for a key identity, its
-    /// chain the one accepted for the root ID, and the account one the root
-    /// ID is known from. Sends [`IdentityEvent::ContactConfirmed`] and
-    /// returns the last check as it reads now.
+    /// becomes the one accepted for the account ([`IdentityCheck::accepted`])
+    /// and, for a key identity, its chain the one accepted for the root ID,
+    /// and the account one the root ID is known from. Sends
+    /// [`IdentityEvent::ContactConfirmed`] and returns the last check as it
+    /// reads now.
     ///
     /// Fails with `NotFound` when `user` was not checked; with `Conflict`:
     /// [`codes::CHECK_CHANGED`] when the last check found another master
@@ -981,8 +1003,8 @@ pub trait IdentityProvider: Send + Sync {
 
     /// The user scanned `user`'s user QR code on the contact's own phone,
     /// which carries `scanned`. Checks the account again; when it uses that
-    /// master key, the master key is verified in person (checks show
-    /// `verified` and `verified_in_person` while the account uses it).
+    /// master key, the master key is accepted and verified in person (checks
+    /// show `verified` and `verified_in_person` while the account uses it).
     ///
     /// For a key identity the QR code also carries the current key, and the
     /// chain counts only when the declaration ends with it: then what is
@@ -1112,6 +1134,7 @@ mod tests {
             master_key: Some(MasterKey::new("master")),
             verified: false,
             verified_in_person: false,
+            accepted: None,
             key_identity: Some(KeyIdentityCheck {
                 declaration,
                 remembered,
@@ -1292,6 +1315,7 @@ mod tests {
                 master_key: Some(MasterKey::new("master")),
                 verified: false,
                 verified_in_person: false,
+                accepted: None,
                 key_identity: None,
             };
             assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
@@ -1317,6 +1341,31 @@ mod tests {
                     declaration: None
                 })
             );
+            // The one the user accepted changes nothing; another one asks,
+            // whatever a direct chat registered.
+            for (accepted, verdict) in [
+                ("master", IdentityVerdict::NoObjection),
+                ("other", IdentityVerdict::Changed),
+            ] {
+                let accepting = IdentityCheck {
+                    accepted: Some(MasterKey::new(accepted)),
+                    ..check.clone()
+                };
+                assert_eq!(accepting.verdict(), verdict);
+                let (master, other) = (MasterKey::new("master"), MasterKey::new("other"));
+                for registered in [
+                    Registration::None,
+                    Registration::Key(&master),
+                    Registration::Key(&other),
+                    Registration::Lost,
+                ] {
+                    let action = match verdict {
+                        IdentityVerdict::Changed => ContactAction::Ask,
+                        _ => check.action(registered),
+                    };
+                    assert_eq!(accepting.action(registered), action, "{accepted} {registered:?}");
+                }
+            }
         }
         // Without a master key nothing could be registered: no direct chat,
         // whatever the rest says.
@@ -1326,12 +1375,19 @@ mod tests {
             master_key: None,
             verified: false,
             verified_in_person: false,
+            accepted: None,
             key_identity: None,
         };
         assert_eq!(without.shown(), None);
         let master = MasterKey::new("master");
+        let gone = IdentityCheck {
+            accepted: Some(master.clone()),
+            ..without.clone()
+        };
+        assert_eq!(gone.verdict(), IdentityVerdict::Changed);
         for registered in [Registration::None, Registration::Key(&master), Registration::Lost] {
             assert_eq!(without.action(registered), ContactAction::Refuse);
+            assert_eq!(gone.action(registered), ContactAction::Refuse);
         }
         let unbound_without = IdentityCheck {
             master_key: None,
