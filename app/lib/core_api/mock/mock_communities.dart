@@ -197,6 +197,8 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         return;
       case CommunityState_Dissolved():
         throw MockCommunityErrors.dissolved;
+      case CommunityState_Blocked(:final block):
+        throw MockCommunityErrors.blocked(block);
       case CommunityState_Invited():
         break;
       case CommunityState_Left() ||
@@ -259,6 +261,8 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         return;
       case CommunityState_Dissolved():
         throw MockCommunityErrors.dissolved;
+      case CommunityState_Blocked(:final block):
+        throw MockCommunityErrors.blocked(block);
       // A removed account may knock again; only a ban stops it.
       case CommunityState_Left() ||
           CommunityState_JoinUndone() ||
@@ -302,6 +306,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
           CommunityState_Rejected() ||
           CommunityState_Removed() ||
           CommunityState_Banned() ||
+          CommunityState_Blocked() ||
           CommunityState_Dissolved():
         return;
     }
@@ -325,14 +330,25 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     community!.out(CommunityState.joinUndone(limit: limit, max: max));
   }
 
+  /// An operator decides that one server no longer deals with community
+  /// [id] or with the other server: the account is out of it, and cannot
+  /// join again.
+  void block(String id, CommunityBlock block) {
+    final community = _communities[id];
+    if (community?.current.state is! CommunityState_Member) {
+      throw StateError('not a member of $id');
+    }
+    community!.out(CommunityState.blocked(block: block));
+  }
+
   /// Somebody invites the account to community [id], one of [previews] or
-  /// one it is out of.
-  void receiveInvitation(String id) {
+  /// one it is out of: [by], where the device knows it.
+  void receiveInvitation(String id, {CommunityInviter? by}) {
     final community = _communities[id];
     if (community == null) {
       final preview = previews[id];
       if (preview == null) throw StateError('no community $id');
-      _follow(_found(preview, const CommunityState.invited()));
+      _follow(_found(preview, const CommunityState.invited(), by: by));
       return;
     }
     final view = community.current;
@@ -344,6 +360,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       view,
       avatar: view.channels.isEmpty ? () => null : null,
       state: const CommunityState.invited(),
+      invitedBy: () => by,
       sinceMs: () => null,
       reason: () => null,
     );
@@ -396,7 +413,11 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   /// their history; anyone else knows no channels, as the preview has none,
   /// and nothing says when the invitation went out. A test that wants the
   /// waiting states of an encrypted community sets the view.
-  MockCommunity _found(CommunityPreview preview, CommunityState state) {
+  MockCommunity _found(
+    CommunityPreview preview,
+    CommunityState state, {
+    CommunityInviter? by,
+  }) {
     final member = state is CommunityState_Member;
     return MockCommunity(
       CommunityView(
@@ -407,6 +428,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         // learn that somebody looks at it.
         avatar: state is CommunityState_Invited ? null : preview.avatar,
         state: state,
+        invitedBy: by,
         sinceMs: state is CommunityState_Applied ? _clock() : null,
         role: CommunityRole.member,
         joinMode: preview.joinMode,

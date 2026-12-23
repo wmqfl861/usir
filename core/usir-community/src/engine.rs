@@ -271,6 +271,9 @@ struct DeviceRecord {
     /// See [`Followed::left`].
     #[serde(default)]
     left: bool,
+    /// See [`Followed::waits`].
+    #[serde(default)]
+    waits: bool,
     /// See [`Followed::profile`].
     #[serde(default, skip_serializing_if = "OwnProfile::is_empty")]
     profile: OwnProfile,
@@ -279,7 +282,8 @@ struct DeviceRecord {
 impl DeviceRecord {
     /// The record as the archive keeps it: none when nothing is at hand.
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
-        let nothing = self.invitations.is_empty() && self.inviting.is_empty() && !self.left && self.profile.is_empty();
+        let lists_empty = self.invitations.is_empty() && self.inviting.is_empty() && self.profile.is_empty();
+        let nothing = lists_empty && !self.left && !self.waits;
         (!nothing).then(|| to_record(self)).transpose()
     }
 }
@@ -382,6 +386,10 @@ struct Followed {
     /// applied again, and no sync item tells of the newer application: see
     /// [`Engine::is_outdated`].
     left: bool,
+    /// The application or the invitation that waits is one that this device
+    /// made or heard of from the server. Otherwise a backup brought it, and
+    /// it may be over.
+    waits: bool,
     /// What this device changed in the community, until the reconciler said
     /// what became of it ([`Engine::change`]).
     changes: Changes,
@@ -405,6 +413,7 @@ impl Followed {
             inviting: BTreeMap::new(),
             closed: None,
             left: false,
+            waits: false,
             changes: Changes::default(),
             refused: BTreeMap::new(),
             profile: OwnProfile::default(),
@@ -859,6 +868,7 @@ impl Engine {
                 if let Some(followed) = space.and_then(|space| inner.followed.get_mut(&space)) {
                     followed.inviting = record.inviting;
                     followed.left = record.left;
+                    followed.waits = record.waits;
                     followed.profile = record.profile;
                     inner.invitations.extend(record.invitations);
                 }
@@ -937,6 +947,9 @@ impl Engine {
         .await?;
         self.follow(community);
         self.set_own_space_membership(&space, Membership::Knock);
+        if let Some(f) = self.lock().followed.get_mut(&space) {
+            f.waits = true;
+        }
         self.persist(&space).await?;
         Ok(vec![Update::Changed(space)])
     }
@@ -1130,9 +1143,9 @@ impl Engine {
 
     /// Takes in one sync item: state changes of followed spaces, the
     /// member's own memberships in their channels, invitations, the
-    /// account's applications, key rule alerts, and the notice that an
-    /// application ended. May wait out rate limits while it accepts
-    /// invitations or joins channels.
+    /// account's applications, key rule alerts, the notice that an
+    /// application ended, and that the server deleted a room. May wait out
+    /// rate limits while it accepts invitations or joins channels.
     pub async fn handle(&self, item: &SyncItem) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let updates = match item {
@@ -1148,7 +1161,8 @@ impl Engine {
                 event_type,
                 content,
             } => self.on_account_data(room_id, event_type, content).await?,
-            SyncItem::Gap { .. } | SyncItem::Gone { .. } => Vec::new(),
+            SyncItem::Gone { room_id } => self.on_gone(room_id).await?,
+            SyncItem::Gap { .. } => Vec::new(),
         };
         self.finish(updates).await
     }
@@ -1254,16 +1268,24 @@ impl Engine {
 
     /// The views of every community the engine follows, by space.
     pub fn communities(&self) -> Vec<CommunityView> {
-        let now = self.clock.now();
-        let inner = self.lock();
-        inner.followed.values().map(|f| inner.view(f, &self.me, now)).collect()
+        let mut inner = self.lock();
+        let spaces: Vec<RoomId> = inner.followed.keys().cloned().collect();
+        let views = spaces.iter().map(|space| self.view_with_handle(&mut inner, space));
+        views.flatten().collect()
     }
 
     /// The view of one community.
     pub fn view(&self, space: &RoomId) -> Option<CommunityView> {
-        let now = self.clock.now();
-        let inner = self.lock();
-        inner.followed.get(space).map(|f| inner.view(f, &self.me, now))
+        self.view_with_handle(&mut self.lock(), space)
+    }
+
+    fn view_with_handle(&self, inner: &mut Inner, space: &RoomId) -> Option<CommunityView> {
+        let f = inner.followed.get(space)?;
+        let mut view = inner.view(f, &self.me, self.clock.now());
+        if let Some(by) = &mut view.invited_by {
+            by.handle = self.handle_for(inner, space, &by.user_id);
+        }
+        Some(view)
     }
 
     /// The member list of one community as the member may see it: those
@@ -1283,12 +1305,7 @@ impl Engine {
             .map(|(user, _)| user.clone())
             .collect();
         for user in users {
-            let key = (space.clone(), user);
-            if !inner.handle_of.contains_key(&key) {
-                let handle = self.new_handle();
-                inner.handles.insert(handle.clone(), key.clone());
-                inner.handle_of.insert(key, handle);
-            }
+            self.handle_for(&mut inner, space, &user);
         }
         let f = inner.followed.get(space)?;
         let handle = |user: &UserId| {
@@ -1301,8 +1318,20 @@ impl Engine {
         Some(view::members(&f.space, &self.me, &f.community.server_name, now, handle))
     }
 
-    /// The account behind a handle of [`Engine::members`], for actions on
-    /// that member.
+    /// The handle of `user` in `space`, a new one if there is none.
+    fn handle_for(&self, inner: &mut Inner, space: &RoomId, user: &UserId) -> String {
+        let key = (space.clone(), user.clone());
+        if let Some(handle) = inner.handle_of.get(&key) {
+            return handle.clone();
+        }
+        let handle = self.new_handle();
+        inner.handles.insert(handle.clone(), key.clone());
+        inner.handle_of.insert(key, handle.clone());
+        handle
+    }
+
+    /// The account behind a handle of [`Engine::members`] or of who sent an
+    /// invitation, for actions on it. One of an invitation goes with that.
     pub fn member(&self, space: &RoomId, handle: &str) -> Option<UserId> {
         let inner = self.lock();
         inner
@@ -1377,27 +1406,52 @@ impl Engine {
     /// (`reload`: read its space again) or once a retry is due: accept the
     /// approval if it is still open, otherwise catch up in a joined space.
     async fn catch_up(&self, space: &RoomId, reload: bool) -> Result<Vec<Update>> {
-        let (joined, approval) = {
+        let (own, waits, invitation) = {
             let inner = self.lock();
-            let applied = inner
-                .followed
-                .get(space)
-                .is_some_and(|f| f.space.membership_of(&self.me) == Some(Membership::Knock));
-            (
-                inner.joined(space, &self.me),
-                applied && inner.invitations.contains_key(space),
-            )
+            let followed = inner.followed.get(space);
+            let own = followed.and_then(|f| f.space.membership_of(&self.me));
+            let waits = followed.is_some_and(|f| f.waits);
+            (own, waits, inner.invitations.contains_key(space))
         };
-        if approval {
-            return self.accept_space(space).await;
+        match own {
+            Some(Membership::Join) => {}
+            Some(Membership::Knock) if invitation => return self.accept_space(space).await,
+            // One that still stands comes with the first sync.
+            Some(Membership::Invite | Membership::Knock) if reload && !waits => {
+                return self.ended_unseen(space).await;
+            }
+            _ => return Ok(Vec::new()),
         }
-        if !joined {
-            return Ok(Vec::new());
-        }
-        if reload && self.load_space(space).await.is_ok() {
-            self.persist(space).await?;
+        if reload {
+            match self.load_space(space).await {
+                Ok(()) => self.persist(space).await?,
+                Err(e) => {
+                    let refused = matches!(e.kind, ErrorKind::Forbidden | ErrorKind::NotFound);
+                    if refused && self.never_saw(space).await {
+                        return self.ended_unseen(space).await;
+                    }
+                }
+            }
         }
         self.follow_up(space).await
+    }
+
+    /// Whether no sync ever brought `space` to this phone, which then has
+    /// the community from a backup.
+    async fn never_saw(&self, space: &RoomId) -> bool {
+        matches!(self.matrix.room_creator(space).await, Ok(None))
+    }
+
+    /// A backup says that the account is in `space`, invited to it or an
+    /// applicant. The server does not let it in, or whether it still waits
+    /// nobody has said: shows it as left. The first sync brings back what
+    /// stands, and tells when others removed or banned the account.
+    async fn ended_unseen(&self, space: &RoomId) -> Result<Vec<Update>> {
+        if let Some(f) = self.lock().followed.get_mut(space) {
+            f.space.out(&self.me);
+        }
+        self.persist(space).await?;
+        Ok(vec![Update::Changed(space.clone())])
     }
 
     /// Accepts an invitation; false if it did not work.
@@ -1596,6 +1650,32 @@ impl Engine {
         }
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    /// The account's server has deleted `room`, the space of a community or
+    /// a channel, while the member was in it as far as this device knew
+    /// ([`SpaceState::gone`]).
+    async fn on_gone(&self, room: &RoomId) -> Result<Vec<Update>> {
+        let space = {
+            let mut inner = self.lock();
+            inner.joined_at.remove(room);
+            let of = |(space, f): (&RoomId, &Followed)| f.channels.contains_key(room).then(|| space.clone());
+            let channel_of = inner.followed.iter().find_map(of);
+            if let Some(f) = inner.followed.get_mut(room) {
+                f.space.gone(&self.me);
+                f.left = false;
+                room.clone()
+            } else if let Some(space) = channel_of {
+                space
+            } else {
+                return Ok(Vec::new());
+            }
+        };
+        if space != *room {
+            self.set_channel_membership(&space, room, Membership::Leave, None);
+        }
+        self.persist(&space).await?;
+        Ok(vec![Update::Changed(space)])
     }
 
     async fn on_to_device(&self, event: &ToDeviceEvent) -> Result<Vec<Update>> {
@@ -2698,11 +2778,13 @@ impl Engine {
             display_name: None,
             avatar: None,
             sender: me.clone(),
+            sender_name: None,
             cause: None,
             since: Some(now),
             reason: None,
             previous: None,
             undone: None,
+            gone: false,
         });
         if membership != Membership::Invite {
             inner.invitations.remove(space);
@@ -2710,10 +2792,12 @@ impl Engine {
         member.previous = before;
         member.membership = membership;
         member.sender = me;
+        member.sender_name = None;
         member.cause = None;
         member.since = Some(now);
         member.reason = None;
         member.undone = None;
+        member.gone = false;
         if membership == Membership::Join {
             inner.own_joins_put_off.remove(space);
             Self::new_membership_period(f, &mut inner.gave_up);
@@ -2821,11 +2905,13 @@ impl Engine {
                 channels: f.channels.clone(),
                 closed: f.closed.clone(),
             };
+            let own = f.space.membership_of(&self.me);
             let at_hand = DeviceRecord {
                 v: RECORD_VERSION,
                 invitations,
                 inviting: f.inviting.clone(),
                 left: f.left,
+                waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
                 profile: f.profile.clone(),
             };
             (to_record(&record)?, at_hand.bytes()?)

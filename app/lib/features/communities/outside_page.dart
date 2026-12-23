@@ -166,7 +166,9 @@ class OutsidePage extends StatelessWidget {
               : texts.communitiesJoinAgain,
         ),
       ],
-      CommunityState_Removed() => [again(texts.communitiesJoinAgain)],
+      // While a server blocks it, the page for joining says which one does.
+      CommunityState_Removed() ||
+      CommunityState_Blocked() => [again(texts.communitiesJoinAgain)],
       CommunityState_Banned() ||
       CommunityState_Dissolved() ||
       CommunityState_Member() => const [],
@@ -234,6 +236,7 @@ class CommunityStanding extends StatelessWidget {
           if (wasIn) texts.communitiesKept,
         ],
       ),
+      CommunityState_Blocked() => (Tone.warning, [texts.communitiesKept]),
       CommunityState_Dissolved() => (
         Tone.info,
         [texts.communitiesDissolvedText, if (wasIn) texts.communitiesKept],

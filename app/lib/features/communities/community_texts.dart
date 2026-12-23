@@ -78,7 +78,8 @@ String? stateText(BuildContext context, CommunityView community) {
       community.channels.isEmpty
           ? texts.communitiesNotJoined
           : texts.communitiesLeft,
-    CommunityState_Removed() => texts.communitiesRemoved,
+    CommunityState_Removed() ||
+    CommunityState_Blocked() => texts.communitiesRemoved,
     CommunityState_Banned() => texts.communitiesBanned,
     CommunityState_Dissolved() => texts.communitiesDissolved,
   };

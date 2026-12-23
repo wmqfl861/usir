@@ -234,10 +234,13 @@ pub async fn deleted_rooms_are_gone(harness: &dyn MatrixHarness) {
     harness.delete_room(&alice, deleted).await;
     alice.matrix.kick(removed, &bob.user_id, None).await.expect("kick bob");
     let bob = harness.restart(bob).await;
+    let creator = async || bob.matrix.room_creator(deleted).await.expect("the creator");
+    assert_eq!(creator().await.as_ref(), Some(&alice.user_id), "before the first sync");
     let mut syncs = Vec::new();
     for _ in 0..3 {
         syncs.push(bob.matrix.sync_once(harness.sync_timeout()).await.expect("sync"));
     }
+    assert_eq!(creator().await.as_ref(), Some(&alice.user_id), "of a room that is gone");
     let kicked = |item: &SyncItem| membership_event(item, removed, &bob.user_id, "leave").is_some();
     assert!(syncs[0].iter().any(kicked), "{:?}", syncs[0]);
     let gone: Vec<Vec<&RoomId>> = syncs

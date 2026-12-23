@@ -47,6 +47,7 @@ use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevLogin, DevServer, FAKES_ENV};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
+use usir_types::archive::{Archive, Mutation};
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
@@ -131,6 +132,21 @@ impl World {
         let login = device.server.login_as(localpart).await;
         self.new_device(&device.server, login.expect("log in on another device"))
             .await
+    }
+
+    /// Another device of the account of `device` that starts with what a
+    /// backup had of its communities ([`Device::backup`]).
+    async fn new_phone(&self, device: &Device, backup: Vec<(String, Vec<u8>)>) -> Device {
+        let phone = self.another_device(device).await;
+        let records = backup.into_iter().map(|(key, value)| Mutation::SetRecord {
+            module: "community".to_owned(),
+            key,
+            value: Some(value),
+        });
+        let import = phone.stores.archive.commit(records.collect()).await;
+        import.expect("import the backup");
+        phone.engine.start().await.expect("start from the backup");
+        phone
     }
 
     async fn new_device(&self, server: &DevServer, login: DevLogin) -> Device {
@@ -420,6 +436,10 @@ struct NoChats;
 impl DirectContacts for NoChats {
     async fn registered(&self, _user: &UserId) -> usir_types::Result<Registered> {
         Ok(Registered::Nothing)
+    }
+
+    async fn blocked(&self, _user: &UserId) -> usir_types::Result<bool> {
+        Ok(false)
     }
 }
 
@@ -841,6 +861,121 @@ fn a_member_who_was_away_catches_up_with_the_space() {
             .until(&space, "the last name", |v| v.name == "第 15 个名字")
             .await;
         assert_eq!(view.description.as_deref(), Some("新的简介"));
+    });
+}
+
+impl Device {
+    /// The rooms that this device's server has the account in.
+    async fn joined_rooms(&self) -> Vec<RoomId> {
+        let token = self.matrix.session().expect("logged in").access_token;
+        let list = self.server.get_json("/_matrix/client/v3/joined_rooms", &token).await;
+        let list = list.expect("the account's rooms")["joined_rooms"].take();
+        serde_json::from_value(list).expect("room IDs")
+    }
+
+    /// What a backup of this device has of its communities.
+    async fn backup(&self) -> Vec<(String, Vec<u8>)> {
+        let records = self.stores.archive.records("community", "space/").await;
+        records.expect("the archive")
+    }
+
+    /// This device's server deletes `rooms`, as it does by itself with those
+    /// of a dissolved community: the channels after minutes, the space after
+    /// days.
+    async fn server_deletes(&self, rooms: &[RoomId]) {
+        let token = self.matrix.session().expect("logged in").access_token;
+        for room in rooms {
+            let deleted = self.server.delete_room(room, &token).await;
+            deleted.expect("delete the room");
+        }
+    }
+
+    /// The phone was off and comes on again. The view once its state is
+    /// `state` and it is in no channel any more.
+    async fn comes_back(self, space: &RoomId, state: CommunityState) -> CommunityView {
+        let device = self.restart().await;
+        device.engine.start().await.expect("start from the archive");
+        let out = |view: &CommunityView| {
+            let mut channels = view.channels.iter();
+            channels.all(|c| c.access == ChannelAccess::NotJoined)
+        };
+        device
+            .until(space, "the end of the community", |v| v.state == state && out(v))
+            .await
+    }
+}
+
+/// A phone that was off when the community was dissolved shows it as
+/// dissolved, on both servers (#526): for some days by what the space says,
+/// and later, when the servers have deleted that as well, because it is gone.
+/// A phone that starts then with a backup from before never saw the rooms:
+/// it shows the community as left.
+#[test]
+fn a_phone_that_was_off_learns_that_the_community_was_dissolved() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let community = world.create_community(&owner, "要解散的社群", "open").await;
+        let space = community.space_id.clone();
+        owner.engine.adopt(community.clone()).await.expect("follow");
+        let view = owner.until(&space, "the default channels", settled(&owner)).await;
+        let everything: Vec<RoomId> = rooms(&view).into_iter().chain([space.clone()]).collect();
+        let (channels, the_space) = everything.split_at(everything.len() - 1);
+        let mut phones = Vec::new();
+        for server in [&world.first, &world.second, &world.first, &world.second] {
+            let member = world.device(server).await;
+            member.engine.join(community.clone()).await.expect("join");
+            member.until(&space, "the channels", settled(&member)).await;
+            member.until_known(&everything).await;
+            phones.push(member);
+        }
+
+        let backup = phones[2].backup().await;
+        let before = world.clock.now();
+        owner.changes(&space, Change::Dissolve).await;
+        let at = match owner.view(&space).state {
+            CommunityState::Dissolved { at: Some(at) } => at,
+            state => panic!("{state:?}"),
+        };
+        assert!(before <= at && at <= world.clock.now());
+        // The community's server takes everyone out of the space, and tells
+        // the other one. In the channels they stay until the room goes.
+        owner
+            .until_true("everyone to be out", async || {
+                let mut out = true;
+                for phone in &phones {
+                    out &= !phone.joined_rooms().await.contains(&space);
+                }
+                out
+            })
+            .await;
+
+        let elsewhere = world.device(&world.second).await;
+        for server in [&owner, &elsewhere] {
+            server.server_deletes(channels).await;
+        }
+        let late = phones.split_off(2);
+        for (early, on) in phones.into_iter().zip(["the community's server", "the other one"]) {
+            let dissolved = CommunityState::Dissolved { at: Some(at) };
+            let view = early.comes_back(&space, dissolved).await;
+            assert_eq!(view.name, "要解散的社群", "{on}");
+        }
+        for server in [&owner, &elsewhere] {
+            server.server_deletes(the_space).await;
+        }
+        let phone = world.new_phone(&late[0], backup).await;
+        phone.step().await;
+        let view = phone.view(&space);
+        assert_eq!((view.state, view.since), (CommunityState::Left, None));
+        assert_eq!(
+            (view.name.as_str(), view.channels.len()),
+            ("要解散的社群", channels.len())
+        );
+        for phone in late {
+            let dissolved = CommunityState::Dissolved { at: None };
+            let view = phone.comes_back(&space, dissolved).await;
+            assert_eq!((view.name.as_str(), view.actions.len()), ("要解散的社群", 0));
+        }
     });
 }
 
@@ -1542,12 +1677,15 @@ fn applications_are_turned_down_and_may_be_made_again() {
 /// phone that logs in later and starts with nothing finds the communities
 /// of the account and what still stands: no application that was turned
 /// down, though only the community's server told the applicant's devices so.
+/// One that starts with a backup from when the account was in shows how
+/// that ended, or at least that it did.
 #[test]
 fn every_device_shows_where_the_account_stands() {
     usir_testkit::block_on(async {
         let world = World::new();
         let owner = world.device(&world.first).await;
         owner.cross_sign().await;
+        owner.takes_global_name("老王").await;
         let name = "几台设备都看得到的社群";
         let (community, _) = approval_community(&world, &owner, name).await;
         let space = community.space_id.clone();
@@ -1567,6 +1705,9 @@ fn every_device_shows_where_the_account_stands() {
             for device in [&phone, &tablet, &later] {
                 let view = device.until(&space, "the invitation", invited).await;
                 shows(&view, CommunityState::Invited);
+                let by = view.invited_by.expect("who sent it");
+                assert_eq!((&by.user_id, by.display_name.as_deref()), (&owner.id, Some("老王")));
+                assert_eq!(device.engine.member(&space, &by.handle), Some(owner.id.clone()));
             }
             tablet.engine.leave(&space).await.expect("decline");
             for device in [&phone, &tablet, &later] {
@@ -1630,6 +1771,48 @@ fn every_device_shows_where_the_account_stands() {
         }
         let later = world.another_device(&phone).await;
         later.until(&space, "the channels", settled(&later)).await;
+
+        // Out of it since the backup. The server still shows the space to
+        // who was removed, but not to who is banned: that comes with the
+        // first sync.
+        let is_in = async |member: &UserId| {
+            let members = owner.engine.members(&space).expect("followed");
+            members.iter().any(|m| m.user_id.as_ref() == Some(member) && !m.invited)
+        };
+        let backup = phone.backup().await;
+        let reason = Some("很久没来");
+        let removed = CommunityState::Removed { by_operator: false };
+        owner
+            .until_true("the new member", async || is_in(&phone.id).await)
+            .await;
+        owner.engine.remove(&space, &phone.id, reason).await.expect("remove");
+        phone.until(&space, "the removal", |v| v.state == removed).await;
+        let new = world.new_phone(&phone, backup).await;
+        for _ in 0..2 {
+            let view = new.view(&space);
+            assert_eq!((view.state, view.reason.as_deref()), (removed, reason));
+            new.step().await;
+        }
+
+        let phone = world.device(&world.second).await;
+        phone.cross_sign().await;
+        approve(&owner, &phone, &community, "也想一起读书").await;
+        let backup = phone.backup().await;
+        owner
+            .until_true("the new member", async || is_in(&phone.id).await)
+            .await;
+        let reason = Some("发广告");
+        owner.engine.ban(&space, &phone.id, reason).await.expect("ban");
+        let banned = CommunityState::Banned { by_operator: false };
+        let there = phone.until(&space, "the ban", |v| v.state == banned).await;
+        let new = world.new_phone(&phone, backup).await;
+        let view = new.view(&space);
+        assert_eq!((view.state, view.since), (CommunityState::Left, None));
+        assert_eq!(view.channels.len(), 3);
+        new.step().await;
+        let view = new.view(&space);
+        assert_eq!((view.state, view.reason.as_deref()), (banned, reason));
+        assert_eq!(view.since, there.since);
     });
 }
 
