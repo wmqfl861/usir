@@ -36,6 +36,8 @@ impl Core {
                 session: SessionState {
                     phase: SessionPhase::SignedOut,
                     user_id: None,
+                    reason: None,
+                    new_phone: None,
                 },
                 session_sinks: Vec::new(),
                 notices: Vec::new(),

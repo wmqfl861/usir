@@ -51,6 +51,7 @@ class MePage extends StatelessWidget {
       SessionPhase.signedIn => texts.meSignedIn(state.userId ?? ''),
       SessionPhase.takeoverPending => texts.meTakeoverPending,
       SessionPhase.readOnly => texts.meReadOnly,
+      SessionPhase.archiveUnavailable => texts.meArchiveUnavailable,
     };
   }
 }

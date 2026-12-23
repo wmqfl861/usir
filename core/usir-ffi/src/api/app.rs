@@ -26,7 +26,9 @@ use crate::frb_generated::StreamSink;
 pub struct AppConfig {
     /// The app's version, as shown to users.
     pub app_version: String,
-    /// The user interface language, a BCP 47 tag such as `zh-Hans` or `en`.
+    /// The language of the phone as far as the app speaks it, a BCP 47 tag:
+    /// `zh-Hans` or `en`. The app is in this one unless the user has chosen
+    /// another (`Settings::language`).
     pub locale: String,
 }
 
@@ -72,6 +74,63 @@ pub enum SessionPhase {
     /// The account is readable but cannot send, for example after it was
     /// logged in on another device.
     ReadOnly,
+    /// There is an account on this device, and its archive cannot be opened;
+    /// [`SessionState::reason`] says why. Nothing else works. The app shows
+    /// that instead of the pages, and offers to start over, which deletes
+    /// what is left (`AuthApi::log_out`), where nothing else helps.
+    ArchiveUnavailable,
+}
+
+/// Why the account cannot be used on this phone, or not as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionReason {
+    /// The user logged out here and kept the messages.
+    /// [`SessionPhase::ReadOnly`].
+    LoggedOut,
+    /// The operator of the server made every phone log in again, for example
+    /// after a break-in. The app asks the user to log in the way they did
+    /// before (`AuthApi::login_identity`), and not to delete the app: the
+    /// messages stay here and go on afterwards. [`SessionPhase::ReadOnly`].
+    LogInAgain,
+    /// The server does not know this phone any more. It does not say why:
+    /// another phone took the account over, which is the usual reason, or
+    /// somebody removed this phone, replaced the key on another one or
+    /// deleted the account. The app names all of these. The user can log in
+    /// again. [`SessionPhase::ReadOnly`].
+    DeviceGone,
+    /// The account was deleted: on this phone, or the server said so when
+    /// the user logged in again. [`SessionPhase::ReadOnly`].
+    AccountDeleted,
+    /// The operator suspended the account: it still gets messages, and can
+    /// send nothing and join nothing. The app says how to appeal, for how
+    /// long that is possible, and not to delete the account meanwhile.
+    /// Logging in again does not help. [`SessionPhase::ReadOnly`].
+    AccountSuspended,
+    /// On a new phone: the takeover ended before it was completed, because
+    /// the app was closed for too long or the user stopped the login on the
+    /// old phone, where the account still is. What had come over is deleted
+    /// here. Until the next login. [`SessionPhase::SignedOut`].
+    TakeoverEnded,
+    /// The key of the archive is gone from this phone's secure storage, as
+    /// after the system brought the app's files to another phone. Nobody
+    /// can read the archive any more. [`SessionPhase::ArchiveUnavailable`].
+    ArchiveKeyMissing,
+    /// The archive is damaged. [`SessionPhase::ArchiveUnavailable`].
+    ArchiveDamaged,
+    /// A newer version of the app wrote the archive: the user updates it, and
+    /// nothing is deleted. [`SessionPhase::ArchiveUnavailable`].
+    ArchiveTooNew,
+}
+
+/// Another phone of the account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewPhone {
+    /// Its identifier, which it shows as well (`MigrationQrCode::device_id`)
+    /// and with which `SecurityApi::remove_device` logs it out.
+    pub device_id: String,
+    /// The name it gave itself, such as its model, if any. It proves
+    /// nothing.
+    pub name: Option<String>,
 }
 
 /// The session as the app shows it.
@@ -81,6 +140,35 @@ pub struct SessionState {
     pub phase: SessionPhase,
     /// The account, once logged in.
     pub user_id: Option<String>,
+    /// What the app explains to the user about [`Self::phase`]; `None` while
+    /// there is nothing to explain.
+    pub reason: Option<SessionReason>,
+    /// The phone that is taking the account over from this one right now,
+    /// only with [`SessionPhase::SignedIn`]. The app says on every page that
+    /// another phone is logging in. If that is the user, they go on there
+    /// and scan its QR code here; if not, they stop it here: with a login
+    /// passphrase (`AuthApi::set_login_guard`), a new key
+    /// (`SecurityApi::prepare_key_replacement`), or by logging the phone out
+    /// (`SecurityApi::remove_device`).
+    pub new_phone: Option<NewPhone>,
+}
+
+/// Whether this phone reaches the account's server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    /// It need not: there is no account on this phone, or its login has
+    /// ended.
+    Idle,
+    /// It is at it: at the start, when the app comes back, or on another
+    /// network. What came in meanwhile is not all here yet.
+    Connecting,
+    /// Connected, and everything up to now is here.
+    Connected,
+    /// The phone has no network.
+    NoNetwork,
+    /// The phone has a network, and the server does not answer. The core
+    /// library keeps trying.
+    ServerUnreachable,
 }
 
 /// What a notice is about.
@@ -212,9 +300,15 @@ pub enum LinkTarget {
         device_id: String,
     },
     /// [`LinkEntry::Opened`] only: the answer of the login service that the
-    /// user is logging in with right now. The core library has it; the app
-    /// returns to the login page, which goes on with it.
-    LoginCallback,
+    /// user is logging in or verifying with right now. The core library
+    /// keeps it. The app returns to the page that waits for it, which shows
+    /// whose answer it is and goes on when the user agrees
+    /// (`AuthApi::log_in_with_service`, `Reauth::verify_with_service`).
+    LoginCallback {
+        /// The email address of the Google or Apple account it is for, if it
+        /// has one: Apple gives none this way.
+        email: Option<String>,
+    },
     /// The address of a page that is not ours, `http` or `https`. The app
     /// shows the whole of it, with `host` standing out, and opens it in the
     /// browser when the user says so.
@@ -244,6 +338,8 @@ pub struct UsirApp {
 
 impl UsirApp {
     /// Opens the core library. Fails if the data directory does not exist.
+    /// An archive that cannot be opened is no failure of this
+    /// ([`SessionPhase::ArchiveUnavailable`]).
     pub async fn open(config: AppConfig, host: HostServices) -> Result<UsirApp, UsirError> {
         if !Path::new(&host.data_dir).is_dir() {
             return Err(UsirError::invalid_input("the data directory does not exist"));
@@ -265,11 +361,31 @@ impl UsirApp {
         Ok(())
     }
 
+    /// Whether this phone reaches the account's server: how it is now
+    /// first, then every change.
+    pub fn connection(&self, sink: StreamSink<Connection>) -> Result<(), UsirError> {
+        // Until the sessions are wired in there is no account: the state,
+        // then the stream ends early, when the sink is dropped.
+        let _ = sink.add(Connection::Idle);
+        Ok(())
+    }
+
     /// The notices waiting for the user: the whole list first and on
     /// every change.
     pub fn notices(&self, sink: StreamSink<Vec<Notice>>) -> Result<(), UsirError> {
         self.core.subscribe_notices(sink);
         Ok(())
+    }
+
+    /// The picture behind `uri`, an `mxc://` URI such as
+    /// `CommunitySummary::avatar` or `OwnProfile::avatar`: the bytes of an
+    /// image file, at least `size` pixels wide and high where the original
+    /// is. From this phone where it is here already, else from the account's
+    /// server. Fails with `USIR_CLIENT_NOT_FOUND` when there is none (any
+    /// more): the app shows what it shows without a picture.
+    pub async fn picture(&self, uri: String, size: u32) -> Result<Vec<u8>, UsirError> {
+        let _ = (uri, size);
+        Err(UsirError::unsupported("pictures are not supported yet"))
     }
 
     /// Where a link or QR code points to; the single entry for both. The app
@@ -289,9 +405,11 @@ impl UsirApp {
     /// Fails with `USIR_LINK_MALFORMED` (`InvalidInput`) for a link of ours
     /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
     /// (`Unsupported`) for the QR code of a new phone whose app is newer or
-    /// older: the app asks the user to update both; and with
+    /// older: the app asks the user to update both; with
     /// `USIR_CLIENT_NOT_FOUND` when the chat or member that the user came
-    /// from is gone.
+    /// from is gone; and with `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`)
+    /// when the login service that the user is logging in with right now
+    /// sent them back without an answer.
     pub async fn open_link(&self, link: String, entry: LinkEntry) -> Result<LinkTarget, UsirError> {
         let _ = (link, entry);
         Err(UsirError::unsupported("links are not supported yet"))

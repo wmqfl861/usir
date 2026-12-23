@@ -62,6 +62,13 @@ abstract final class MockErrors {
     message: 'cancelled by the app (mock core)',
   );
 
+  /// There is no account on this phone that can be used.
+  static const noSession = UsirError(
+    kind: ErrorKind.unauthorized,
+    code: 'USIR_CLIENT_NO_SESSION',
+    message: 'not logged in (mock core)',
+  );
+
   /// The thing asked for does not exist.
   static const notFound = UsirError(
     kind: ErrorKind.notFound,

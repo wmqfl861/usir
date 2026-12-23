@@ -7,5 +7,6 @@
   "meSignedIn": "Signed in as {userId}",
   "meTakeoverPending": "Taking over, waiting for the old device",
   "meReadOnly": "Read-only: this device can no longer send",
+  "meArchiveUnavailable": "The messages on this phone cannot be opened",
   "meCoreVersion": "Core library {version}"
 }
