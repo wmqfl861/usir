@@ -4,6 +4,7 @@
 //! before this device approves, invites or completes it, and the keys go
 //! only to devices of that identity, whatever the servers say later.
 
+use futures::FutureExt;
 use usir_testkit::identity::FakeDeclaration;
 use usir_types::identity::{MnemonicLanguage, ScannedIdentity};
 
@@ -456,6 +457,110 @@ async fn a_key_identity_with_new_keys_midway_is_confirmed_once() {
     let users = std::slice::from_ref(&kim.id);
     let sent = owner.engine.complete_invites(&c.space, users, &()).await.unwrap();
     assert_eq!((sent[0].1.invited.len(), &sent[0].1.stopped), (3, &None));
+}
+
+/// The keys change while the invitations go out. The call that notices asks
+/// the user, and once is enough here too.
+#[tokio::test]
+async fn new_keys_in_the_middle_of_a_batch_are_confirmed_once() {
+    for key_identity in [false, true] {
+        let c = Community::new("approval").await;
+        let owner = c.owner_app().await;
+        let member = if key_identity {
+            c.key_identity(1).await
+        } else {
+            c.cross_signed_member("dave").await
+        };
+        c.applied(&member, &owner).await;
+        let changes = Midway::new(|| {
+            if key_identity {
+                c.renews(&member.id).now_or_never().expect("the fake waits for nothing");
+            } else {
+                c.server.replace_identity(&member.id).unwrap();
+            }
+        });
+        let sent = owner.engine.approve(&c.space, &member.id, &changes).await.unwrap();
+        assert_eq!(sent.invited, ["announcements"]);
+        let (key, error) = sent.stopped.unwrap();
+        assert_eq!((key.as_str(), error.code.as_str()), ("files", IDENTITY_CHANGED));
+
+        owner.engine.confirm_identity(&member.id).await.unwrap();
+        member.settle().await;
+        c.write_status(&[(&member.id, c.clock.now(), &["files", "general", "talk"])])
+            .await;
+        owner.settle().await;
+        assert!(owner.engine.waiting(&c.space).unwrap()[0].identity_changed);
+        let users = std::slice::from_ref(&member.id);
+        let sent = owner.engine.complete_invites(&c.space, users, &()).await.unwrap();
+        assert_eq!((sent[0].1.invited.len(), &sent[0].1.stopped), (3, &None));
+    }
+}
+
+/// What the check says then is what the call ends with. A key identity that
+/// has not declared its new keys yet cannot be confirmed: this device goes
+/// on by itself, and asks once the declaration is there.
+#[tokio::test]
+async fn new_keys_that_are_not_declared_yet_are_waited_for() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let kim = c.key_identity(1).await;
+    c.applied(&kim, &owner).await;
+    let changes = Midway::new(|| {
+        c.server.replace_identity(&kim.id).unwrap();
+    });
+    let sent = owner.engine.approve(&c.space, &kim.id, &changes).await.unwrap();
+    let (key, error) = sent.stopped.unwrap();
+    assert_eq!(
+        (key.as_str(), error.kind, error.code.as_str()),
+        ("files", ErrorKind::Unavailable, IDENTITY_UPDATING)
+    );
+    kim.settle().await;
+    c.write_status(&[(&kim.id, c.clock.now(), &["files", "general", "talk"])])
+        .await;
+    owner.settle().await;
+    let marks = || {
+        let waiting = owner.engine.waiting(&c.space).unwrap();
+        (waiting[0].continued_here, waiting[0].identity_changed)
+    };
+    assert_eq!(marks(), (true, false));
+
+    c.renews(&kim.id).await;
+    c.clock.advance(RETRY_AFTER);
+    owner.engine.tick().await.unwrap();
+    assert_eq!(knobs.history_invites(), 1);
+    assert_eq!(marks(), (false, true));
+}
+
+/// Nobody is asked about an account that passes when this device looks
+/// again: because the user just met them, or because the server took back
+/// what it said. The batch goes on, for the keys that passed. A server that
+/// goes on contradicting itself stops it.
+#[tokio::test]
+async fn a_batch_goes_on_for_whoever_passes_the_second_look() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    let dave = c.cross_signed_member("dave").await;
+    c.applied(&dave, &owner).await;
+    let changes = Midway::new(|| {
+        c.server.replace_identity(&dave.id).unwrap();
+        let met = meets(&owner, &dave.id);
+        met.now_or_never().expect("the fake waits for nothing");
+    });
+    let sent = owner.engine.approve(&c.space, &dave.id, &changes).await.unwrap();
+    assert_eq!((sent.invited.len(), sent.stopped), (4, None));
+
+    for (name, times, invited) in [("erin", 1, 4), ("frank", 2, 0)] {
+        let member = c.cross_signed_member(name).await;
+        c.applied(&member, &owner).await;
+        knobs.other_keys.store(times, Ordering::SeqCst);
+        let sent = owner.engine.approve(&c.space, &member.id, &()).await.unwrap();
+        assert_eq!(sent.invited.len(), invited, "{name}");
+        let stopped = sent.stopped.map(|(key, error)| (key, error.code));
+        let expected = (invited == 0).then(|| ("announcements".to_owned(), IDENTITY_CHANGED.to_owned()));
+        assert_eq!(stopped, expected, "{name}");
+        assert_eq!(knobs.other_keys.load(Ordering::SeqCst), 0);
+    }
+    assert_eq!(knobs.history_invites(), 8);
 }
 
 /// Whoever took the member's place halfway can ask the admin for a direct

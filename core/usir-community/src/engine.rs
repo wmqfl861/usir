@@ -1581,7 +1581,7 @@ impl Engine {
             (joined, load, gone)
         };
         if own {
-            self.check_shown(space, space, &event.content);
+            self.check_shown(space, space, &event.content, event.replaces.as_ref());
         }
         if load {
             let _ = self.load_space(space).await;
@@ -1640,7 +1640,7 @@ impl Engine {
             return Ok(Vec::new());
         };
         self.set_channel_membership(space, room, m, Some(event.origin_server_ts));
-        self.check_shown(space, room, &event.content);
+        self.check_shown(space, room, &event.content, event.replaces.as_ref());
         if m == Membership::Join {
             self.ensure_key_rule(room).await;
         }
@@ -2044,7 +2044,7 @@ impl Engine {
                     inner.joined_at.get(room).copied()
                 };
                 self.set_channel_membership(space, room, m, at);
-                self.check_shown(space, room, &content);
+                self.check_shown(space, room, &content, None);
                 true
             }
             // Not in the room: no membership to see.
@@ -2359,9 +2359,10 @@ impl Engine {
         Ok(Ok(()))
     }
 
-    /// Looks again who `user` is before this device goes on by itself with
-    /// their channel invitations in `space`: by now the user may have met
-    /// them, or a direct chat registered them. The invitations go on for the
+    /// Looks again who `user` is before this device goes on with their
+    /// channel invitations in `space`, by itself or after the gateway found
+    /// other keys than the ones checked: by now the user may have met them,
+    /// or a direct chat registered them. The invitations go on for the
     /// master key that passes.
     async fn check_again(&self, space: &RoomId, user: &UserId) -> Result<()> {
         let master_key = self.checked_key(space, user).await?;
@@ -2525,11 +2526,14 @@ impl Engine {
     /// Sends planned channel invitations to `user`: with the keys of every
     /// earlier message in announcements and group files, of the retention
     /// period in chat channels, or plain where the plan hands over nothing.
-    /// Stops once `user` is out of the space ([`gone`]) or uses another
-    /// master key than the one checked, and at a room that this device does
-    /// not know for a channel of the community, of the kind planned
-    /// ([`Self::own_channel`]): the member would get in there, or get more
-    /// of its history than is for them.
+    /// Stops once `user` is out of the space ([`gone`]), and at a room that
+    /// this device does not know for a channel of the community, of the kind
+    /// planned ([`Self::own_channel`]): the member would get in there, or get
+    /// more of its history than is for them.
+    ///
+    /// When `user` uses another master key than the one checked, it checks
+    /// once more. Mostly that stops the batch, and has the question ready
+    /// that the user answers ([`Self::confirm_identity`]).
     async fn send_planned(
         &self,
         space: &RoomId,
@@ -2541,7 +2545,6 @@ impl Engine {
         let retention = Duration::from_secs(u64::from(retention_days) * 24 * 60 * 60);
         let chat_since = self.clock.now().saturating_sub(retention);
         flows::send_invites(batch, planned, |p| {
-            let signed_by = self.sees_through(space, user);
             let ListedChannel { room, kind, .. } = p.channel.clone();
             let share = p.share_history;
             let since = match kind {
@@ -2549,7 +2552,8 @@ impl Engine {
                 ChannelKind::Announcement | ChannelKind::Files => Timestamp::from_millis(0),
             };
             async move {
-                let signed_by = signed_by.ok_or_else(gone)?;
+                let signed_by = || self.sees_through(space, user).ok_or_else(gone);
+                signed_by()?;
                 if self.own_channel(space, &room).await?.kind != kind {
                     return Err(UsirError::not_found("the room is another kind of channel"));
                 }
@@ -2557,17 +2561,19 @@ impl Engine {
                     return self.matrix.invite(&room, user).await;
                 }
                 self.ensure_key_rule(&room).await;
-                let invited = self
-                    .matrix
-                    .invite_with_history(&room, user, since, Some(&signed_by))
-                    .await;
-                invited.map_err(|e| {
-                    if e.code == PEER_KEY_CHANGED {
-                        identity_changed()
-                    } else {
-                        e
-                    }
-                })
+                let invite = async || {
+                    let signed_by = signed_by()?;
+                    self.matrix
+                        .invite_with_history(&room, user, since, Some(&signed_by))
+                        .await
+                };
+                let other_keys = |e: &UsirError| e.code == PEER_KEY_CHANGED;
+                let mut invited = invite().await;
+                if invited.as_ref().is_err_and(other_keys) {
+                    self.check_again(space, user).await?;
+                    invited = invite().await;
+                }
+                invited.map_err(|e| if other_keys(&e) { identity_changed() } else { e })
             }
         })
         .await

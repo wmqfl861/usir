@@ -13,7 +13,9 @@
 //!
 //! So a device looks over the rooms of a community when it hears of one that
 //! shows something else, and after every start, and writes what is not as
-//! it should be ([`Engine::tick`]). The device that set the nickname, or
+//! it should be ([`Engine::tick`]). What overwrote the nickname in one room
+//! mostly did so in the others, and the device may not have heard of all of
+//! them: then it writes them all. The device that set the nickname, or
 //! joined a room, does so at once; in a channel that it joined without an
 //! invitation, right after the next sync, which brings what shows whose
 //! channel it is. The others wait a few seconds, each its own time, so that
@@ -21,6 +23,8 @@
 //! event. A device that has to correct the same community again and again
 //! waits longer each time: a server that never shows what it was told would
 //! otherwise get no rest.
+
+use usir_types::matrix::ReplacedState;
 
 use super::manage::{Permission, text};
 use super::*;
@@ -57,10 +61,15 @@ pub(super) struct OwnProfile {
     #[serde(default)]
     former: RoomProfile,
     /// The space and the channels that this device writes whatever its last
-    /// sync says about them: all of them when it changed `wanted`, and those
-    /// it joined itself.
+    /// sync says about them: all of them when it changed `wanted` or they
+    /// are `in_doubt`, and those it joined itself.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     to_write: BTreeSet<RoomId>,
+    /// Something else changed how the account shows in a room that it was
+    /// in already. That mostly changes its other rooms as well, and this
+    /// device may not have heard of all of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_doubt: bool,
 }
 
 impl OwnProfile {
@@ -240,8 +249,8 @@ impl Engine {
     }
 
     /// The account's own member event in `room`, the space or a channel of
-    /// it, says `content`.
-    pub(super) fn check_shown(&self, space: &RoomId, room: &RoomId, content: &Value) {
+    /// it, says `content`, in the place of `replaced`.
+    pub(super) fn check_shown(&self, space: &RoomId, room: &RoomId, content: &Value, replaced: Option<&ReplacedState>) {
         {
             let now = self.clock.now();
             let mut inner = self.lock();
@@ -256,6 +265,8 @@ impl Engine {
                 f.look.by(now);
                 return;
             }
+            let before = replaced.and_then(|r| membership(r.content.as_ref()?));
+            f.profile.in_doubt |= before == Some(Membership::Join);
         }
         self.look_soon(space);
     }
@@ -338,7 +349,7 @@ impl Engine {
     /// many, and neither the sync nor the user should wait for all of them.
     async fn look_over(&self, space: &RoomId) -> Result<bool> {
         let mut news = false;
-        let rooms = {
+        let (rooms, mut corrected) = {
             let _op = self.ops.lock().await;
             if let Some(f) = self.lock().followed.get_mut(space) {
                 f.look.at = None;
@@ -357,9 +368,9 @@ impl Engine {
                     }
                 }
             }
-            rooms
+            let everywhere = self.settle_doubt(space, &rooms).await;
+            (rooms, everywhere)
         };
-        let mut corrected = false;
         let mut stopped = false;
         for room in rooms {
             let_others_go().await;
@@ -413,6 +424,24 @@ impl Engine {
             }
         }
         false
+    }
+
+    /// Has all of `rooms` written if they are in doubt
+    /// ([`OwnProfile::in_doubt`]), unless another device of the account saw
+    /// to them by now. If the account wants nothing of its own there,
+    /// another name can stay. Whether they are to be written.
+    async fn settle_doubt(&self, space: &RoomId, rooms: &[RoomId]) -> bool {
+        let off = self.anything_off(space, rooms).await;
+        let mut inner = self.lock();
+        let Some(profile) = inner.followed.get_mut(space).map(|f| &mut f.profile) else {
+            return false;
+        };
+        let in_doubt = std::mem::take(&mut profile.in_doubt);
+        let everywhere = in_doubt && off && profile.wanted != RoomProfile::default();
+        if everywhere {
+            profile.to_write.extend(rooms.iter().cloned());
+        }
+        everywhere
     }
 
     /// Whether `room` does not show the account as it wants to, by the last

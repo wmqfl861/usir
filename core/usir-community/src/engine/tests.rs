@@ -33,6 +33,7 @@ use usir_types::{CryptoGateway, DeviceId, EventId, MasterKey, MatrixGateway, Roo
 
 use super::*;
 use crate::events::{ChannelKind, JoinLimit};
+use crate::flows::Progress;
 use crate::flows::tests::Recorder;
 use crate::invites::CHAT_FALLBACK_AFTER;
 use crate::roles::Role;
@@ -101,6 +102,14 @@ fn settings(mode: &str) -> StateEvent {
             "history_visible": true, "file_uploaders": "members",
         }),
     )
+}
+
+/// The same for a community that asks for approval, whose new members do not
+/// see the earlier messages of the chat channels.
+fn settings_without_history() -> StateEvent {
+    let mut settings = settings("approval");
+    settings.content["history_visible"] = json!(false);
+    settings
 }
 
 impl Community {
@@ -678,6 +687,9 @@ struct Knobs {
     /// History invites that still go out before the device loses the
     /// network, counting down; `u32::MAX`: it keeps it.
     history_until_offline: Arc<AtomicU32>,
+    /// History invites for which the server names another master key than
+    /// for a check of who the account is, counting down.
+    other_keys: Arc<AtomicU32>,
     /// History invites tried.
     history_tries: Arc<AtomicU32>,
     /// History invites that went out.
@@ -704,6 +716,9 @@ struct Knobs {
     names_until_offline: Arc<AtomicU32>,
     /// The device has no network for account data.
     account_data_offline: Arc<AtomicBool>,
+    /// Rooms of which no sync brings the member events any more, and what
+    /// the device has for the account's own.
+    missed: Arc<std::sync::Mutex<BTreeMap<RoomId, Value>>>,
     /// Rooms in which the device tried to set a name, in order.
     names_set: Arc<std::sync::Mutex<Vec<RoomId>>>,
     /// Requests for account data.
@@ -728,6 +743,7 @@ impl Default for Knobs {
             bundles_to_fail: Arc::new(AtomicU32::new(0)),
             limited: Arc::new(AtomicU32::new(0)),
             history_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
+            other_keys: Arc::default(),
             history_tries: Arc::new(AtomicU32::new(0)),
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
@@ -738,6 +754,7 @@ impl Default for Knobs {
             encryption_unreadable: Arc::default(),
             names_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             account_data_offline: Arc::default(),
+            missed: Arc::default(),
             names_set: Arc::default(),
             account_data_read: Arc::default(),
         }
@@ -853,6 +870,14 @@ impl MatrixGateway for Flaky {
         if self.knobs.state_unreadable.load(Ordering::SeqCst) {
             items.retain(|item| !matches!(item, SyncItem::State(_)));
         }
+        let missed = self.knobs.missed.lock().unwrap();
+        items.retain(|item| match item {
+            SyncItem::State(e) | SyncItem::Timeline(e) => {
+                e.event_type != "m.room.member" || !missed.contains_key(&e.room_id)
+            }
+            _ => true,
+        });
+        drop(missed);
         Ok(items)
     }
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
@@ -889,6 +914,13 @@ impl MatrixGateway for Flaky {
                 usir_types::ErrorKind::InvalidInput,
                 "M_TOO_LARGE",
                 "upload: the daily budget of system files is spent",
+            ));
+        }
+        if count_down(&self.knobs.other_keys) {
+            return Err(usir_types::UsirError::new(
+                usir_types::ErrorKind::Conflict,
+                usir_types::matrix::codes::PEER_KEY_CHANGED,
+                "the account does not have the checked master key",
             ));
         }
         self.inner.invite_with_history(room, user, since, signed_by).await?;
@@ -950,6 +982,9 @@ impl MatrixGateway for Flaky {
             event_type == "m.room.member" && Some(state_key) == self.session().as_ref().map(|s| s.user_id.as_str());
         if own && self.knobs.behind.load(Ordering::SeqCst) {
             return Ok(Some(json!({ "membership": "leave" })));
+        }
+        if own && let Some(content) = self.knobs.missed.lock().unwrap().get(room) {
+            return Ok(Some(content.clone()));
         }
         if let Some(content) = self.knobs.held.lock().unwrap().get(event_type) {
             return Ok(Some(content.clone()));
@@ -1095,6 +1130,34 @@ async fn one_message_each(c: &Community, sender: &Member, body: &str) -> Vec<(St
         out.push((key.to_owned(), send_text(sender, c.room(key), body).await));
     }
     out
+}
+
+/// A reporter that does something, once, when the announcements are out.
+struct Midway<F>(std::sync::Mutex<Option<F>>);
+
+impl<F: FnOnce() + Send> Midway<F> {
+    fn new(act: F) -> Self {
+        Self(std::sync::Mutex::new(Some(act)))
+    }
+}
+
+#[async_trait]
+impl<F: FnOnce() + Send> Reporter for Midway<F> {
+    fn progress(&self, progress: Progress) {
+        if (progress.step, progress.done) == (Step::Channels, 2)
+            && let Some(act) = self.0.lock().unwrap().take()
+        {
+            act();
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+
+    async fn cancelled(&self) {
+        std::future::pending().await
+    }
 }
 
 #[tokio::test]
@@ -2457,19 +2520,7 @@ async fn with_history_off_chat_channels_hand_over_nothing() {
     let c = Community::new("approval").await;
     let owner = c.owner_app().await;
     let earlier = one_message_each(&c, &owner, "关掉之前").await;
-    c.owner
-        .send_state(
-            &c.space,
-            StateEvent::new(
-                events::SETTINGS,
-                json!({
-                    "v": 1, "owner": user("owner"), "join_mode": "approval", "retention_days": 90,
-                    "history_visible": false, "file_uploaders": "members",
-                }),
-            ),
-        )
-        .await
-        .unwrap();
+    c.show_settings(settings_without_history()).await;
     owner.settle().await;
     let carol = c.approved(&owner, "carol").await;
     for (key, event) in &earlier {
@@ -3075,6 +3126,32 @@ async fn an_approval_stops_for_a_member_who_is_gone() {
         assert!(!owner.engine.waiting(&c.space).unwrap()[0].continued_here, "{how}");
         assert_eq!(owner.engine.next_deadline(), None, "{how}");
     }
+}
+
+/// Also where they would not get the messages.
+#[tokio::test]
+async fn a_member_who_is_gone_gets_no_plain_invitation_either() {
+    let c = Community::new("approval").await;
+    let (owner, knobs) = c.owner_app_flaky().await;
+    c.show_settings(settings_without_history()).await;
+    let dave = c.cross_signed_member("dave").await;
+    dave.engine.apply(c.here(), None).await.unwrap();
+    owner.settle().await;
+    // In the space, and the approval waits at the first chat channel.
+    let limited = Midway::new(|| knobs.invites_limited.store(1, Ordering::SeqCst));
+    let mut approval = Box::pin(owner.engine.approve(&c.space, &dave.id, &limited));
+    assert!(futures::poll!(approval.as_mut()).is_pending());
+    dave.settle().await;
+    dave.engine.leave(&c.space).await.unwrap();
+    owner.settle().await;
+
+    c.clock.advance(LIMIT);
+    let sent = approval.await.unwrap();
+    assert_eq!(sent.invited, ["announcements", "files"]);
+    let (key, error) = sent.stopped.expect("stopped");
+    assert_eq!((key.as_str(), error.kind), ("general", ErrorKind::NotFound));
+    let invited = membership_in(&c.owner, c.room("general"), &dave.id).await;
+    assert_ne!(invited, Some(Membership::Invite));
 }
 
 #[tokio::test]
