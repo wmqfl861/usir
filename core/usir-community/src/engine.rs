@@ -124,6 +124,11 @@
 //! is no longer accepted on its own. The applicant's server goes on taking
 //! the application for a waiting one, so the engine takes it back there.
 //!
+//! The nickname of the account in a community ([`Engine::set_nickname`]) is
+//! kept in the account data of its space; the engine writes it into the
+//! account's member events in the space and its channels, and again when the
+//! server put the global name there.
+//!
 //! Still to come: creating and previewing communities (WP3's `ServerApi`),
 //! and the unread counts of the channels (WP3's channel conversations).
 
@@ -132,6 +137,7 @@ use std::fmt::Write as _;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
 use std::time::Duration;
 
 use futures::future::{Either, select};
@@ -143,7 +149,7 @@ use usir_types::archive::{ConversationKind, Mutation};
 use usir_types::error::codes;
 use usir_types::identity::{IdentityProvider, ShownIdentity};
 use usir_types::matrix::codes::{PEER_KEY_CHANGED, RESTRICTED_JOIN_DENIED};
-use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, SyncItem, ToDeviceEvent};
+use usir_types::matrix::{KeyRule, KeyRuleAlert, RoomEvent, RoomProfile, SyncItem, ToDeviceEvent};
 use usir_types::{
     Archive, Clock, ErrorKind, EventId, MasterKey, MatrixGateway, Result, Rng, RoomId, Timestamp, UserId, UsirError,
 };
@@ -157,16 +163,18 @@ use crate::retry::{RetryPolicy, with_retries};
 use crate::roles::Action;
 use crate::view::{
     self, Application, BannedAccount, ChannelAccess, ChannelState, CommunityRef, CommunityView, Context, Hint,
-    JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember,
+    JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember, earlier,
 };
 
 mod identity;
 mod manage;
 mod outside;
+mod profile;
 
 use identity::identity_changed;
 pub use identity::{DirectContacts, Registered};
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
+use profile::{Look, OwnProfile};
 
 /// The archive module of the engine's records. Each community has one keyed
 /// `space/` and the room ID of its space, with what the account knows of the
@@ -262,12 +270,15 @@ struct DeviceRecord {
     /// See [`Followed::left`].
     #[serde(default)]
     left: bool,
+    /// See [`Followed::profile`].
+    #[serde(default, skip_serializing_if = "OwnProfile::is_empty")]
+    profile: OwnProfile,
 }
 
 impl DeviceRecord {
     /// The record as the archive keeps it: none when nothing is at hand.
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
-        let nothing = self.invitations.is_empty() && self.inviting.is_empty() && !self.left;
+        let nothing = self.invitations.is_empty() && self.inviting.is_empty() && !self.left && self.profile.is_empty();
         (!nothing).then(|| to_record(self)).transpose()
     }
 }
@@ -377,6 +388,10 @@ struct Followed {
     /// [`Engine::change`] had stopped waiting: event type to reason, until
     /// this device writes that event again.
     refused: BTreeMap<String, RejectReason>,
+    /// How the account wants to show in the community.
+    profile: OwnProfile,
+    /// When this device sees to it that the account does.
+    look: Look,
 }
 
 impl Followed {
@@ -391,6 +406,8 @@ impl Followed {
             left: false,
             changes: Changes::default(),
             refused: BTreeMap::new(),
+            profile: OwnProfile::default(),
+            look: Look::default(),
         }
     }
 
@@ -595,6 +612,7 @@ impl Inner {
             reason: *reason,
         });
         view.hints.extend(refused);
+        view.nickname = f.profile.wanted.displayname.clone();
         view
     }
 }
@@ -840,6 +858,7 @@ impl Engine {
                 if let Some(followed) = space.and_then(|space| inner.followed.get_mut(&space)) {
                     followed.inviting = record.inviting;
                     followed.left = record.left;
+                    followed.profile = record.profile;
                     inner.invitations.extend(record.invitations);
                 }
             }
@@ -867,6 +886,7 @@ impl Engine {
         let mut updates: Vec<Update> = spaces.iter().cloned().map(Update::Changed).collect();
         for space in &spaces {
             updates.extend(self.catch_up(space, true).await?);
+            self.look_after_start(space);
         }
         self.finish(updates).await
     }
@@ -1122,14 +1142,20 @@ impl Engine {
             SyncItem::Timeline(event) | SyncItem::State(event) => self.on_event(event).await?,
             SyncItem::KeyRuleAlert(alert) => self.on_alert(alert),
             SyncItem::ToDevice(event) => self.on_to_device(event).await?,
-            SyncItem::RoomAccountData { .. } | SyncItem::Gap { .. } | SyncItem::Gone { .. } => Vec::new(),
+            SyncItem::RoomAccountData {
+                room_id,
+                event_type,
+                content,
+            } => self.on_account_data(room_id, event_type, content).await?,
+            SyncItem::Gap { .. } | SyncItem::Gone { .. } => Vec::new(),
         };
         self.finish(updates).await
     }
 
     /// Joins the chat channels whose 24-hour fallback is due, without their
     /// history, tries again the invitations and joins that failed for a
-    /// passing reason, and goes on with the channel invitations this device
+    /// passing reason, shows the account with its nickname where it does not
+    /// show so, and goes on with the channel invitations this device
     /// started for members the waiting list still names, after another look
     /// at who they are: after a restart straight away, a minute after the
     /// network or the rate limits stopped them, after midnight UTC when the
@@ -1141,6 +1167,7 @@ impl Engine {
     pub async fn tick(&self) -> Result<Vec<Update>> {
         let now = self.clock.now();
         let mut updates = self.catch_up_all(now).await?;
+        updates.extend(self.look_over_profiles(now).await?);
         updates.extend(self.go_on_inviting(now).await?);
         self.finish(updates).await
     }
@@ -1176,9 +1203,11 @@ impl Engine {
     }
 
     /// When [`Engine::tick`] has something to do next: the earliest 24-hour
-    /// fallback, retry or invitation to go on with, still ahead or due. It
-    /// changes with every call of the engine and once a batch of invitations
-    /// ends, during which the invitations to go on with do not count.
+    /// fallback, retry, nickname to show or invitation to go on with, still
+    /// ahead or due. It changes with every call of the engine and once a
+    /// batch of invitations ends, during which the invitations to go on with
+    /// do not count: another call of `tick` may then run beside the one that
+    /// sends them.
     pub fn next_deadline(&self) -> Option<Timestamp> {
         let now = self.clock.now();
         let idle = self.batches.try_lock().is_some();
@@ -1194,6 +1223,7 @@ impl Engine {
             .flat_map(|space| inner.own_joins(space, &self.me, now))
             .map(|(at, _)| at)
             .chain(inner.retry_at)
+            .chain(inner.followed.values().filter_map(|f| f.look.at))
             .chain(inviting.into_iter().map(|d| d.at))
             .chain(inner.closings.values().map(|p| p.received.saturating_add(RETRY_AFTER)))
             .min()
@@ -1499,6 +1529,9 @@ impl Engine {
             }
             (joined, load, gone)
         };
+        if own {
+            self.check_shown(space, &event.content);
+        }
         if load {
             let _ = self.load_space(space).await;
         }
@@ -1556,6 +1589,7 @@ impl Engine {
             return Ok(Vec::new());
         };
         self.set_channel_membership(space, room, m, Some(event.origin_server_ts));
+        self.check_shown(space, &event.content);
         if m == Membership::Join {
             self.ensure_key_rule(room).await;
         }
@@ -1860,6 +1894,7 @@ impl Engine {
         for room in probe {
             changed |= self.probe(space, &room).await;
         }
+        changed |= self.learn_profile(space).await?;
 
         let now = self.clock.now();
         let (accept, join, server) = {
@@ -1915,7 +1950,8 @@ impl Engine {
     async fn probe(&self, space: &RoomId, room: &RoomId) -> bool {
         match self.matrix.state(room, "m.room.member", self.me.as_str()).await {
             Ok(content) => {
-                let Some(m) = content.as_ref().and_then(membership) else {
+                let content = content.unwrap_or_default();
+                let Some(m) = membership(&content) else {
                     self.lock().probed.insert(room.clone());
                     return false;
                 };
@@ -1930,6 +1966,7 @@ impl Engine {
                     inner.joined_at.get(room).copied()
                 };
                 self.set_channel_membership(space, room, m, at);
+                self.check_shown(space, &content);
                 true
             }
             // Not in the room: no membership to see.
@@ -2674,6 +2711,7 @@ impl Engine {
         if membership == Membership::Join {
             inner.own_joins_put_off.remove(space);
             Self::new_membership_period(f, &mut inner.gave_up);
+            f.show_after_join(space, now);
         }
     }
 
@@ -2681,9 +2719,10 @@ impl Engine {
     /// before no longer counts, as for the reconciler (ADR 0002), nor that
     /// the app could not join them. That they were its channels does
     /// ([`Followed::has_channel`]). Nor do the settings count that an
-    /// invitation came with.
+    /// invitation came with. How the account wants to show is read again.
     fn new_membership_period(f: &mut Followed, gave_up: &mut BTreeSet<RoomId>) {
         f.space.enter();
+        f.profile.joined_again();
         gave_up.retain(|room| !f.has_channel(room));
         for state in f.channels.values_mut() {
             if matches!(state.membership, Some(Membership::Leave | Membership::Ban)) {
@@ -2712,12 +2751,14 @@ impl Engine {
                     unread: 0,
                 },
             );
+            f.show_after_join(room, now);
         }
     }
 
     /// The member's membership in a channel as an event or the server says;
     /// `at`: the time of the event. A join the engine did not make itself
-    /// was made by the reconciler.
+    /// was made by the reconciler. One of a channel the member is in is about
+    /// another name or picture, and does not change since when they are.
     fn set_channel_membership(&self, space: &RoomId, room: &RoomId, membership: Membership, at: Option<Timestamp>) {
         let mut inner = self.lock();
         if membership != Membership::Invite {
@@ -2728,10 +2769,12 @@ impl Engine {
         };
         let state = f.channels.entry(room.clone()).or_insert(UNKNOWN_CHANNEL);
         if membership == Membership::Join {
-            if state.membership != Some(Membership::Join) {
+            state.joined_at = if state.membership == Some(Membership::Join) {
+                earlier(at, state.joined_at)
+            } else {
                 state.joined_via = JoinedVia::Reconciler;
-            }
-            state.joined_at = at.or(state.joined_at);
+                at.or(state.joined_at)
+            };
         }
         state.membership = Some(membership);
     }
@@ -2777,6 +2820,7 @@ impl Engine {
                 invitations,
                 inviting: f.inviting.clone(),
                 left: f.left,
+                profile: f.profile.clone(),
             };
             (to_record(&record)?, at_hand.bytes()?)
         };

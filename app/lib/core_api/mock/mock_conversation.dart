@@ -341,14 +341,14 @@ class MockConversation with MockOpaque implements Conversation {
   @override
   Future<void> setMuted({required bool muted}) async {
     _checkWriting();
-    _mute(MuteState(muted: muted, mentions: current.mute.mentions));
+    showMute(MuteState(muted: muted, mentions: current.mute.mentions));
   }
 
   @override
   Future<void> setMentionAlerts({required bool enabled}) async {
     _checkWriting();
     if (current.mute.mentions == null) throw MockErrors.unsupported;
-    _mute(MuteState(muted: current.mute.muted, mentions: enabled));
+    showMute(MuteState(muted: current.mute.muted, mentions: enabled));
   }
 
   @override
@@ -635,7 +635,9 @@ class MockConversation with MockOpaque implements Conversation {
         otherAccounts: current.otherAccounts,
       );
 
-  void _mute(MuteState mute) => current = ConversationState(
+  /// The notifications are as [mute] says from now on: a channel has those
+  /// of its community, which the user can set on the community's page too.
+  void showMute(MuteState mute) => current = ConversationState(
     noSend: current.noSend,
     unread: current.unread,
     unreadMentions: current.unreadMentions,

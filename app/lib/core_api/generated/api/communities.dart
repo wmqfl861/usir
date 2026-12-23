@@ -7,6 +7,7 @@
 
 import '../frb_generated.dart';
 import 'community.dart';
+import 'conversation.dart';
 import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';

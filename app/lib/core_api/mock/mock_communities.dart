@@ -131,7 +131,9 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       (v) =>
           v.role == CommunityRole.owner && v.state is! CommunityState_Dissolved,
     );
-    if (owned.length >= ownedLimit) throw MockCommunityErrors.limitExceeded;
+    if (owned.length >= ownedLimit) {
+      throw MockCommunityErrors.overLimit('owned_communities', ownedLimit);
+    }
 
     final id = 'mock-community-${++_lastId}';
     final view = CommunityView(
@@ -209,6 +211,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     }
     community.current = MockCommunity.copyView(
       view,
+      avatar: () => view.avatar ?? previews[communityId]?.avatar,
       state: const CommunityState.member(),
       sinceMs: () => null,
       reason: () => null,
@@ -339,6 +342,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     }
     community.current = MockCommunity.copyView(
       view,
+      avatar: view.channels.isEmpty ? () => null : null,
       state: const CommunityState.invited(),
       sinceMs: () => null,
       reason: () => null,
@@ -399,7 +403,9 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         communityId: preview.communityId,
         serverName: preview.serverName,
         name: preview.name,
-        avatar: preview.avatar,
+        // An invitation gives no picture: the server that has it would
+        // learn that somebody looks at it.
+        avatar: state is CommunityState_Invited ? null : preview.avatar,
         state: state,
         sinceMs: state is CommunityState_Applied ? _clock() : null,
         role: CommunityRole.member,

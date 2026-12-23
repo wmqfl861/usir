@@ -11,8 +11,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
+use usir_types::matrix::RoomProfile;
 use usir_types::{EventId, RoomId, Timestamp, UserId};
 
 /// `org.usir.community`: the owner's settings.
@@ -46,9 +47,13 @@ pub const CAUSE_FIELD: &str = "org.usir.cause";
 /// encrypted, from the service account of the community's server to an
 /// applicant whose application ended without letting them in.
 pub const APPLICATION_CLOSED: &str = "org.usir.community.application_closed";
+/// `org.usir.community.profile`: room account data of the space, how the
+/// account wants to show in the community. WP6 defines this one.
+pub const PROFILE: &str = "org.usir.community.profile";
 /// The longest reason `application_closed` carries, in characters.
 pub const MAX_CLOSING_REASON: usize = 500;
-/// The longest name of a community and of a channel, in characters.
+/// The longest name of a community, of a channel and of a member in a
+/// community, in characters.
 pub const MAX_NAME: usize = 64;
 /// The longest description of a community, in characters, as when one is
 /// created (C3).
@@ -475,6 +480,33 @@ pub fn parse_channel_marker(content: &Value) -> Option<ChannelMarker> {
     })
 }
 
+/// Parses `org.usir.community.profile`. What it does not say, or not as the
+/// contract has it, shows as in the account's global profile.
+pub fn parse_profile(content: &Value) -> RoomProfile {
+    if !version_ok(content) {
+        return RoomProfile::default();
+    }
+    let name_ok = |name: &String| !name.trim().is_empty() && name.chars().count() <= MAX_NAME;
+    RoomProfile {
+        displayname: string(content, "displayname").filter(name_ok),
+        avatar_url: string(content, "avatar_url").filter(|url| url.starts_with("mxc://")),
+    }
+}
+
+/// `org.usir.community.profile` as it is now, `None` if there is none, with
+/// `nickname` in place of the one it has. The rest stays, also what this
+/// version does not know.
+pub fn with_nickname(content: Option<Value>, nickname: Option<&str>) -> Value {
+    let mut content = content.filter(version_ok).unwrap_or_else(|| json!({ "v": 1 }));
+    if let Some(fields) = content.as_object_mut() {
+        match nickname {
+            Some(name) => fields.insert("displayname".to_owned(), json!(name)),
+            None => fields.remove("displayname"),
+        };
+    }
+    content
+}
+
 /// Parses `org.usir.community.application_closed`. A reason longer than
 /// the contract allows is cut to [`MAX_CLOSING_REASON`] characters.
 pub fn parse_application_closed(content: &Value) -> Option<ApplicationClosed> {
@@ -581,6 +613,46 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn a_profile_shows_what_the_contract_allows() {
+        let both = json!({ "v": 2, "displayname": "书虫", "avatar_url": "mxc://usir.test/worm", "later": 1 });
+        let profile = parse_profile(&both);
+        assert_eq!(profile.displayname.as_deref(), Some("书虫"));
+        assert_eq!(profile.avatar_url.as_deref(), Some("mxc://usir.test/worm"));
+        let longest = "字".repeat(MAX_NAME);
+        let name = |name: &str| parse_profile(&json!({ "v": 1, "displayname": name })).displayname;
+        assert_eq!(name(&longest), Some(longest.clone()));
+        for bad in ["", " \n", &format!("{longest}字")] {
+            assert_eq!(name(bad), None, "{bad:?}");
+        }
+        let picture = json!({ "v": 1, "avatar_url": "https://usir.test/worm" });
+        for nothing in [
+            json!({}),
+            json!({ "displayname": "书虫" }),
+            json!({ "v": 0, "displayname": "书虫" }),
+            json!({ "v": 1, "displayname": 7 }),
+            picture,
+        ] {
+            assert_eq!(parse_profile(&nothing), RoomProfile::default(), "{nothing}");
+        }
+    }
+
+    #[test]
+    fn a_nickname_leaves_the_rest_of_the_profile() {
+        let v1 = |name: &str| json!({ "v": 1, "displayname": name });
+        assert_eq!(with_nickname(None, Some("书虫")), v1("书虫"));
+        assert_eq!(with_nickname(None, None), json!({ "v": 1 }));
+        let later = json!({ "v": 2, "displayname": "书虫", "avatar_url": "mxc://usir.test/worm", "later": 1 });
+        let mut expected = later.clone();
+        expected["displayname"] = json!("书生");
+        assert_eq!(with_nickname(Some(later.clone()), Some("书生")), expected);
+        expected.as_object_mut().unwrap().remove("displayname");
+        assert_eq!(with_nickname(Some(later), None), expected);
+        // What nobody can read is not worth keeping.
+        let broken = json!({ "displayname": "书虫", "avatar_url": "mxc://usir.test/worm" });
+        assert_eq!(with_nickname(Some(broken), Some("书生")), v1("书生"));
     }
 
     #[test]
