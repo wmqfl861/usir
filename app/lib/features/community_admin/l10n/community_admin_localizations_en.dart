@@ -87,7 +87,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminRejectText =>
-      'They learn that it was turned down, and may apply again.';
+      'They learn that it was turned down. Unless you ban them, they may apply again.';
 
   @override
   String get adminReason => 'Reason (optional)';
@@ -344,4 +344,562 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   @override
   String get adminFilesOfNoneText =>
       'The space goes to files in announcements, or to images, voice messages and files in the chat channels. Those in the chat channels go by themselves when they expire.';
+
+  @override
+  String adminMembersRowText(String role) {
+    String _temp0 = intl.Intl.selectLogic(role, {
+      'owner': 'Admins, muting, removing and banning',
+      'other': 'Muting, removing and banning',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminMemberManage => 'Manage';
+
+  @override
+  String get adminMakeAdmin => 'Make an admin';
+
+  @override
+  String adminMakeAdminSure(String name) {
+    return 'Make $name an admin?';
+  }
+
+  @override
+  String get adminMakeAdminText =>
+      'Admins review applications and invite people. They mute, remove and ban members, post announcements, and delete messages and group files. Only you can change the community’s settings.';
+
+  @override
+  String adminMadeAdmin(String name) {
+    return '$name is an admin now';
+  }
+
+  @override
+  String get adminRevoke => 'Take the admin role away';
+
+  @override
+  String adminRevokeSure(String name) {
+    return 'Take the admin role away from $name?';
+  }
+
+  @override
+  String get adminRevokeText =>
+      'They stay in the community, but can no longer manage it.';
+
+  @override
+  String adminRevoked(String name) {
+    return '$name is an ordinary member now';
+  }
+
+  @override
+  String get adminRemove => 'Remove from the community';
+
+  @override
+  String get adminRemoveRowText => 'You can ban them at the same time';
+
+  @override
+  String adminRemoveHeading(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String get adminRemoveText =>
+      'They get no more messages or files, and what they have stays on their phone. Unless you ban them, they can join again the way people join this community.';
+
+  @override
+  String get adminRemoveNow => 'Remove';
+
+  @override
+  String adminRemoved(String name) {
+    return '$name is out of the community';
+  }
+
+  @override
+  String get adminAlsoBan => 'Ban them as well';
+
+  @override
+  String get adminAlsoBanText =>
+      'Until the ban is lifted, they cannot join, apply or be invited.';
+
+  @override
+  String get adminRemoveAndBan => 'Remove and ban';
+
+  @override
+  String get adminRejectAndBan => 'Turn down and ban';
+
+  @override
+  String adminBanned(String name) {
+    return '$name is out of the community and banned';
+  }
+
+  @override
+  String get adminRejectedAndBanned => 'Turned down and banned.';
+
+  @override
+  String get adminTakeBack => 'Take the invitation back';
+
+  @override
+  String adminTakeBackSure(String name) {
+    return 'Take back the invitation of $name?';
+  }
+
+  @override
+  String get adminTakeBackText =>
+      'They can no longer use it to join. You can invite them again later.';
+
+  @override
+  String get adminTakenBack => 'The invitation is taken back';
+
+  @override
+  String get adminMute => 'Mute';
+
+  @override
+  String get adminMuteRowText => 'Mute everyone, and see who is muted';
+
+  @override
+  String adminMuteHowLong(String name) {
+    return 'How long do you want to mute $name? Until then they cannot write in any channel or upload group files.';
+  }
+
+  @override
+  String get adminMuteAgain => 'Change how long';
+
+  @override
+  String get adminUnmute => 'Unmute';
+
+  @override
+  String get adminUnmuted => 'Unmuted';
+
+  @override
+  String get adminMuteAll => 'Mute everyone';
+
+  @override
+  String get adminMuteAllText =>
+      'Only the owner and the admins can write and upload group files.';
+
+  @override
+  String get adminMuteAllOn => 'Everyone is muted';
+
+  @override
+  String adminMutedCount(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return 'Muted members ($countString)';
+  }
+
+  @override
+  String get adminMutedNone =>
+      'No single member is muted. To mute somebody, open them in the list of members.';
+
+  @override
+  String get adminBans => 'Banned accounts';
+
+  @override
+  String get adminBansRowText => 'Who cannot come back to this community';
+
+  @override
+  String get adminBansNone => 'Nobody is banned';
+
+  @override
+  String get adminBansText =>
+      'Lifting a ban brings nobody back by itself: they have to join again the way people join this community.';
+
+  @override
+  String get adminBanReason => 'Reason';
+
+  @override
+  String get adminBannedBy => 'Banned by';
+
+  @override
+  String get adminUnban => 'Lift the ban';
+
+  @override
+  String get adminUnbanned => 'The ban is lifted.';
+
+  @override
+  String get adminUnbannedElsewhere =>
+      'No longer banned. Another admin may have lifted it.';
+
+  @override
+  String get adminSettings => 'Community settings';
+
+  @override
+  String get adminSaved => 'Saved';
+
+  @override
+  String get adminProfile => 'Name and description';
+
+  @override
+  String get adminProfileText =>
+      'Neither is encrypted. Everybody who has the community’s link can see the name, and once the community is listed, everybody can see both in the public directory.';
+
+  @override
+  String get adminModeOneWay =>
+      'Either of the last two starts end-to-end encryption. After that it can never become a community that anyone can join again.';
+
+  @override
+  String get adminModeStays =>
+      'The community is end-to-end encrypted, so it can never become one that anyone can join.';
+
+  @override
+  String adminModeSure(String mode) {
+    return 'Change how people join to “$mode”?';
+  }
+
+  @override
+  String get adminModeEncrypts =>
+      'Every channel starts to be end-to-end encrypted, and that cannot be turned off again. Earlier messages stay unencrypted, and the servers can still read them.';
+
+  @override
+  String get adminModeUnlists =>
+      'The community also leaves the public directory, and people no longer find it there.';
+
+  @override
+  String adminModeApplications(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countString applications are still waiting',
+      one: '1 application is still waiting',
+    );
+    return '$_temp0, and after this you can no longer review them. To let somebody in, do that first.';
+  }
+
+  @override
+  String get adminModeChange => 'Change';
+
+  @override
+  String get adminQuestion => 'Question for applicants';
+
+  @override
+  String get adminQuestionNone => 'None';
+
+  @override
+  String get adminQuestionText =>
+      'People see this question when they apply, and their answer comes with the application. Neither the question nor the answer is encrypted.';
+
+  @override
+  String get adminQuestionField => 'Question (leave it empty to ask nothing)';
+
+  @override
+  String get adminRetention => 'How long messages are kept';
+
+  @override
+  String get adminRetentionText =>
+      'Chat messages that are older are deleted from the server, with the images, voice messages and files in them. What the members have on their phones stays. Announcements and group files stay until the owner deletes them.';
+
+  @override
+  String adminRetentionSure(int days) {
+    final intl.NumberFormat daysNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String daysString = daysNumberFormat.format(days);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$daysString days',
+      one: '1 day',
+    );
+    return 'Keep chat messages for only $_temp0?';
+  }
+
+  @override
+  String get adminRetentionSureText =>
+      'Older ones are soon deleted from the server, and choosing a longer time later does not bring them back.';
+
+  @override
+  String get adminRetentionShorter => 'Shorten';
+
+  @override
+  String get adminRetentionUnknown =>
+      'How long your server allows is not known yet. There is more to choose from once the phone reaches it.';
+
+  @override
+  String adminHistoryText(String mode) {
+    String _temp0 = intl.Intl.selectLogic(mode, {
+      'open': 'Those that have not expired. They always see the announcements and the group files. What was sent before you turn this off, the server still lets new members read, but U社 does not show it.',
+      'other': 'Those that have not expired. They always see the announcements and the group files.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminUploads => 'Members can upload group files';
+
+  @override
+  String get adminUploadsText =>
+      'When this is off, only the owner and the admins can.';
+
+  @override
+  String get adminChannels => 'Channels';
+
+  @override
+  String get adminChannelsRowText => 'Add, rename, sort and delete them';
+
+  @override
+  String get adminChannelsText =>
+      'Tap a channel to rename or delete it. Drag it by the handle on the right to move it: the order is the same for all members.';
+
+  @override
+  String get adminChannelAdd => 'Add a channel';
+
+  @override
+  String get adminChannelAddText =>
+      'Every member joins it by itself. The name of a channel is not encrypted.';
+
+  @override
+  String get adminChannelAddNow => 'Add';
+
+  @override
+  String get adminChannelAdded => 'Channel added';
+
+  @override
+  String adminLimitChannels(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return 'There are $maxString channels, which is the most that the server allows.';
+  }
+
+  @override
+  String get adminChannel => 'Channel settings';
+
+  @override
+  String get adminChannelField => 'Name of the channel';
+
+  @override
+  String get adminChannelTwice => 'There is already a channel with this name';
+
+  @override
+  String adminChannelStays(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'announcement':
+          'The announcements cannot be deleted, only renamed and moved.',
+      'other': 'The group files cannot be deleted, only renamed and moved.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminChannelDelete => 'Delete the channel';
+
+  @override
+  String adminChannelDeleteSure(String name) {
+    return 'Delete the channel “$name”?';
+  }
+
+  @override
+  String get adminChannelDeleteText =>
+      'Its messages are deleted from the server with it and cannot be brought back, and no member can see them any more.';
+
+  @override
+  String get adminChannelDeleteNow => 'Delete';
+
+  @override
+  String get adminChannelDeleted => 'Channel deleted';
+
+  @override
+  String get adminChannelGone => 'This channel is gone';
+
+  @override
+  String get adminListing => 'Public directory';
+
+  @override
+  String get adminListingOn => 'Listed';
+
+  @override
+  String get adminListingOff => 'Not listed';
+
+  @override
+  String get adminListingText =>
+      'Once it is listed, anybody can find it on the Communities page and see its name, description, interest and tags. None of that is encrypted.';
+
+  @override
+  String get adminListingSlow =>
+      'The directory takes a while to update, and its operator reviews some entries first.';
+
+  @override
+  String get adminListingCategory => 'Interest';
+
+  @override
+  String get adminListingCategoryNone =>
+      'The interests have not been loaded yet. They show up here by themselves once the phone is online.';
+
+  @override
+  String get adminListingTags => 'Tags (1 to 5)';
+
+  @override
+  String get adminListingTagField => 'Add a tag';
+
+  @override
+  String get adminListingTagAdd => 'Add';
+
+  @override
+  String get adminListingTagOff => 'Remove this tag';
+
+  @override
+  String get adminListingTagTwice => 'This tag is there already';
+
+  @override
+  String get adminListingLang => 'Main language';
+
+  @override
+  String adminLanguage(String tag) {
+    String _temp0 = intl.Intl.selectLogic(tag, {
+      'zhHans': 'Chinese (simplified)',
+      'zhHant': 'Chinese (traditional)',
+      'en': 'English',
+      'ja': 'Japanese',
+      'ko': 'Korean',
+      'es': 'Spanish',
+      'fr': 'French',
+      'de': 'German',
+      'pt': 'Portuguese',
+      'ru': 'Russian',
+      'ar': 'Arabic',
+      'vi': 'Vietnamese',
+      'th': 'Thai',
+      'id': 'Indonesian',
+      'other': '$tag',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminList => 'List it';
+
+  @override
+  String get adminListed => 'Listed. People find it in a while';
+
+  @override
+  String get adminUnlist => 'Take it out of the directory';
+
+  @override
+  String get adminUnlistSure => 'Take the community out of the directory?';
+
+  @override
+  String get adminUnlistText =>
+      'People no longer find it there. Those who have its link or QR code still can.';
+
+  @override
+  String get adminUnlisted => 'Taken out of the directory';
+
+  @override
+  String get adminTransfer => 'Hand the community over';
+
+  @override
+  String get adminTransferRowText => 'Make another member the owner';
+
+  @override
+  String get adminTransferText =>
+      'Afterwards you are an ordinary member. You can no longer manage the community or take it back: only the new owner can hand it to you again.';
+
+  @override
+  String adminTransferWho(String server) {
+    return 'Tap a member to hand it to them. That works only for accounts on $server, because a community stays with the server of its owner.';
+  }
+
+  @override
+  String get adminTransferNone => 'There is nobody to hand it to';
+
+  @override
+  String adminTransferNoneText(String server) {
+    return 'That works only for members with an account on $server, because a community stays with the server of its owner.';
+  }
+
+  @override
+  String adminTransferSure(String name) {
+    return 'Hand the community to $name?';
+  }
+
+  @override
+  String get adminTransferNow => 'Hand it over';
+
+  @override
+  String adminTransferred(String name) {
+    return '$name is the owner now';
+  }
+
+  @override
+  String get adminDissolve => 'Dissolve the community';
+
+  @override
+  String get adminDissolveOver => 'This cannot be undone';
+
+  @override
+  String get adminDissolveText =>
+      'Everybody is taken out, the channels are closed, and the messages and group files on the server are deleted. If the community is in the directory, it leaves it. What the members have on their phones stays.';
+
+  @override
+  String get adminDissolveKnow => 'I know that this cannot be undone';
+
+  @override
+  String get adminUnconfirmed =>
+      'The change is on its way, but the community’s server has not confirmed it, so it is not in effect yet. This page updates by itself once it is. You do not have to wait here.';
+
+  @override
+  String adminNotChanged(String part) {
+    String _temp0 = intl.Intl.selectLogic(part, {
+      'settings': 'The settings did not change',
+      'admins': 'The change of an admin did not take effect',
+      'channels': 'The change of the channels did not take effect',
+      'mute': 'The change of a mute did not take effect',
+      'muteAll': 'Muting everyone did not change',
+      'listing': 'The entry in the directory did not change',
+      'joinQuestion': 'The join question did not change',
+      'other': 'The community was not dissolved',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String adminNotChangedWhy(String reason) {
+    String _temp0 = intl.Intl.selectLogic(reason, {
+      'insufficientPower':
+          'You no longer had the right to when the server got to it.',
+      'invalidMuteTarget':
+          'They are the owner or an admin, who cannot be muted.',
+      'limitExceeded': 'It is over a limit of the server.',
+      'unsupportedChange': 'The server does not allow this change.',
+      'invalidFormat': 'The server does not understand the change. The app may need an update.',
+      'other': 'The server did not say why.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get adminErrorUnsupported => 'The server does not allow this change.';
+
+  @override
+  String get adminErrorMuteTarget =>
+      'They are the owner or an admin now, who cannot be muted.';
+
+  @override
+  String get adminErrorRefused => 'The server did not take this change.';
+
+  @override
+  String adminLimitMuted(int max) {
+    final intl.NumberFormat maxNumberFormat = intl.NumberFormat.decimalPattern(
+      localeName,
+    );
+    final String maxString = maxNumberFormat.format(max);
+
+    return '$maxString members are muted, which is the most there can be. Unmute some first, or mute everyone.';
+  }
+
+  @override
+  String get adminOff => 'You cannot manage this community now';
+
+  @override
+  String get adminOffText =>
+      'Only the owner and the admins can. Your role may have just changed.';
 }

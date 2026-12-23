@@ -201,6 +201,11 @@ impl FakeMatrix {
         })
     }
 
+    /// The takeover is over, and every device is still there.
+    pub(crate) fn end_takeover(&self, user: &UserId) {
+        self.lock().takeovers.remove(user);
+    }
+
     /// Leaves the account to `device` alone, which ends every takeover.
     pub(crate) fn leave_account_to(&self, user: &UserId, device: &DeviceId) {
         let mut server = self.lock();

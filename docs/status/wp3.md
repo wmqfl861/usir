@@ -17,7 +17,7 @@
 
 - `usir_core::Account`（`core/usir-core/src/account/`）：手机上是哪个账号，处在哪种状态（C1 `SessionPhase`），登录、完成接管、退出、登录失效。数据目录里的 `account.json` 说了算；每个存档、每台设备各有一个目录和一个秘密，写全了才换过去，停在哪一步都不会留下半个登录。服务器说的话只让登录结束，不删消息；用户退出时，密钥身份的钥匙一定离开手机（WP4 的 `usir_security::stored_key`）。做法和理由见 [ADR 0026](../adr/0026-account-on-the-phone.md)。
 - `usir_core::Logins`（`core/usir-core/src/login/`）：找服务器，提前解难题，发验证码，用验证码登录。地址和号码容得下空格、横线和全角的数字；同一个地址要过几次验证码，还有效的都能用；登录口令要过以后，同一个验证码接着用；手机这一边出错或者服务器的回答丢了，用原来的验证码再试一次就接着往下走，最多再要一个新的。
-- 换手机：等待接管时每 150 秒告诉服务器一次还在，App 关掉重开接着等；服务器说没有这回事时，凭设备名单分清是已经完成还是没有成。
+- 换手机：等待接管时每 150 秒告诉服务器一次还在，App 关掉重开接着等；服务器说没有这回事时，凭设备名单分清是已经完成、没有成，还是服务器还没有退出其中一边（#805）。
 - C2 多了退出登录、已登录设备的名单、打开一台设备（`Devices`），错误里能分清登录失效的两种。C1 的 `AuthApi` 对应的函数接上了，签名不变（`core/usir-ffi/src/{core,session}.rs`）。电脑上没有系统的安全存储，秘密放在数据目录里只有本人读得到的文件，手机上的版本不编译它。
 - 通知要用的登录信息由 `usir_core::account::kept_login` 读出来，不打开 App 的数据库（WP9 用）。
 - 测试：`core/usir-core/src/account/tests.rs`（登录和退出的每一步断一次电，回答丢了，写不进，各种损坏）、`core/usir-core/src/login/tests.rs`、`core/usir-ffi/src/session.rs` 经 C1 走一遍；对着本地的开发服务器，注册、重启、换手机、放弃接管（`core/usir-core/tests/devserver/account.rs`）。

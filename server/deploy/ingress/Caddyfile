@@ -180,10 +180,11 @@ http://{$USIR_DOMAIN} {
 	# Synapse has web pages of its own. Nobody asks for them here, but they would have the
 	# same origin as the back end at /admin/, so that a hole in one of them would be a way
 	# into an operator's session. What is passed on is only what the apps, other servers
-	# and the back end ask for. Among it are still some pages, for a login in a browser:
-	# they run no script and have no origin.
-	@matrix path /_matrix/*
-	header @matrix >Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+	# and the back end ask for. Among it are still some pages, for a login in a browser, and
+	# the files that people send. Whatever is opened as a page, the back end itself aside,
+	# runs no script and has no origin.
+	@sandboxed path /_matrix/* /_usir/* /.well-known/matrix/*
+	header @sandboxed >Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
 	@served path /_matrix/client/* /_matrix/media/* /_matrix/key/* /_usir/* /admin /admin/* /.well-known/matrix/*
 	handle @served {
 		import synapse

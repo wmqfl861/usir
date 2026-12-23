@@ -65,6 +65,11 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
     closePage(context);
   }
 
+  /// The page below says what is left.
+  void _onDissolved() {
+    if (mounted) closePageOf<void>(context);
+  }
+
   @override
   Widget build(BuildContext context) => PageOfCommunity(
     communityId: widget.communityId,
@@ -109,7 +114,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
         Section(
           children: [
             if (community.role != CommunityRole.member)
-              ManageRow(community: community),
+              ManageRow(community: community, onDissolved: _onDissolved),
             SectionRow(
               key: const Key('profile.members'),
               title: texts.communitiesMembers,

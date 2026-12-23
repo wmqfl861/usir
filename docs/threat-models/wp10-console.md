@@ -1,0 +1,92 @@
+# WP10 威胁模型：网页后台
+
+- 负责方：wp10。登录链接和会话、邀请码、可调数值的接口归 wp1，见 [wp1-login](wp1-login.md) 的 T20 和 T57，这里不重复
+- 范围：每台服务器的网页后台：`/admin/` 的网页，`/_usir/admin/v1` 下治理的接口，治理日志，运营者看举报的内容和文件；官方服务器的后台调目录管理接口的那一段。举报、封停和屏蔽的规则本身见 [wp10-governance](wp10-governance.md)，目录见 [wp10-directory](wp10-directory.md)
+- 依据：需求 R03-15、R10-05、R10-06；技术方案“治理后台”；[ADR 0003](../adr/0003-report-evidence-decryption.md)、[0007](../adr/0007-admin-console.md)、[0025](../adr/0025-official-website.md)；`contracts/http/admin-auth.yaml`、`admin-governance.yaml`
+- 日期：2026-12-23
+
+## 要保护的资产
+
+| 编号 | 资产 | 为什么要紧 |
+| --- | --- | --- |
+| C1 | 运营者的权限 | 能停用账号、关闭社群、屏蔽服务器、改可调数值，官方服务器的还能管目录。停用和关闭不能撤销 |
+| C2 | 举报的内容和文件，还有举报人是谁 | 内容是别人私聊和社群里的话；举报人暴露了，会遭到报复 |
+| C3 | 治理日志 | 几个运营者共用一个后台，靠它查得出谁做了什么、看过什么 |
+| C4 | 登录链接和后台会话 | 拿到一个，在它到期以前就是运营者 |
+| C5 | 给目录签断言的密钥（只有官方服务器有） | 有了它就能管整个目录 |
+| C6 | 运营者的浏览器和电脑 | 他的工作就是打开陌生人发来的内容和文件，其中有的正是用来害人的 |
+
+## 参与方和信任边界
+
+```text
+运营者的浏览器 ──HTTPS──> 入口代理 ──> Synapse 里的模块（/admin/ 的网页，/_usir/admin/v1 的接口）──> 数据库、媒体库
+      │                                                          └──运营者点了才去──> 文件所在的服务器
+      └──HTTPS，带模块签的断言，只有官方服务器──> 目录的 /admin/v1
+```
+
+- 运营者：可信，几个人的权限一样大。看得到举报的内容，每看一次、每改一次都留下记录。
+- 有服务器 shell 的人：完全可信（[wp1-login](wp1-login.md) 的 R5）。登录链接由他签发，链接上写谁的名字，日志里就是谁。
+- 运营者的浏览器：可信，用来隔开图片和视频里的恶意数据；页面里显示的外来文字和文件一律不可信。
+- 普通用户、别的服务器和它们的运营者、目录里的社群：不可信，后台显示的大多是他们写的。
+
+## 攻击者和他们的能力
+
+| 编号 | 攻击者 | 能做什么 | 假设做不到的 |
+| --- | --- | --- | --- |
+| W | 互联网上的任何人，也包括别的网站 | 往后台的地址发任何请求；让运营者打开他做的网页 | 拿到运营者的 Cookie 和登录链接 |
+| R | 写后台里显示的东西的人：用户、别的服务器的运营者 | 名字、消息、说明的文字和文件的每个字节都由他定；他的服务器可以随时换掉一个文件 | 改后台的代码 |
+| N | 网络上的人 | 看流量的大小和时间，拦下和改掉连接 | 伪造证书 |
+| O | 一个有坏心的运营者，或者拿着他的会话的人 | 后台里能做的一切 | 进服务器的 shell |
+| E | 读得到日志、备份或磁盘上一般文件的人 | 读，不能改；备份是加密的（[wp1-login](wp1-login.md) 的攻击者 E） | 读只有模块读得到的密钥文件 |
+| D | 网页用到的第三方包的作者，或者偷到他账号的人 | 发布一个带恶意代码的新版本 | 改仓库里的锁文件 |
+
+## 威胁、应对和测试
+
+测试的路径相对于 `server/synapse-modules/tests/`，`*.test.ts`、`*.test.tsx` 在 `web/admin/test/`，“真浏览器”是 `tests/e2e/wp10/browser/console.mjs`（Chromium，对开发服务器）。
+
+| 编号 | 威胁 | 攻击者 | 应对 | 测试 |
+| --- | --- | --- | --- | --- |
+| T1 | 没有登录就调后台的接口 | W | 会话由路由统一核对，接口自己漏不掉；用户的访问令牌不算 | `governance/test_contracts.py::test_no_route_of_the_backend_answers_without_a_session`（逐个调每一个登记的接口，以后加的也管得到）；`common/test_router.py::test_admin_user_tokens_do_not_count` |
+| T2 | 别的网站借运营者的浏览器做事，或者把他的浏览器登录进别人的会话 | W | Cookie 是 `SameSite=Strict`，只发往 `/_usir/admin/`；写操作只收 JSON，并核对 `Origin` 和 `Sec-Fetch-Site`，换会话的那个接口也一样。同一个主域名下的别的网页，浏览器会替它带上 Cookie，但是读的接口什么都不改，应答也不许别的来源带着 Cookie 读 | `common/test_router.py::test_state_changes_from_other_sites_are_refused`、`test_state_changes_must_be_json`；`auth/test_admin.py::test_other_sites_cannot_log_a_browser_in`；真浏览器“a page under a sibling name cannot read the API or change anything, though the cookie goes along” |
+| T3 | 把后台嵌进别的网页，骗运营者点 | W | `frame-ancestors 'none'` 和 `X-Frame-Options: DENY` | `governance/test_console.py::test_the_page_answers_with_strict_headers_and_is_never_cached`；真浏览器“another page cannot frame the console” |
+| T4 | 名字、消息、说明里的文字被浏览器当成网页或脚本 | R | 一律按文本显示，不渲染消息里的 HTML；内容安全策略不许内联脚本，再加 Trusted Types，浏览器自己拒绝把文字当网页写进去 | `report-pages.test.tsx`“render what reporters and senders wrote as text”、`announcement-pages.test.tsx`“shows titles and bodies as text, never as markup”；`governance/test_console.py::test_no_script_of_the_page_can_turn_text_into_markup`；真浏览器“the browser refuses to turn text into markup in the console” |
+| T5 | 后台所在的地址上，别的网页有漏洞：Synapse 自带的网页、别人发来的文件、官网 | W、R | 同一个地址上的网页是同源的，能以运营者的名义做事。入口代理只放行用到的几组地址，Synapse 自带的网页从外面打不开；除了 `/admin/`，放行的都关进沙盒，客户端接口里剩下的几页和别人发来的文件当网页打开时，脚本不运行，也不算同源。官网和后台同名时，每一页只放行构建时写进去的那份脚本（[0025](../adr/0025-official-website.md)） | `deploy/test_deploy_files.py::test_nothing_else_of_synapse_is_passed_on`、`test_no_page_but_the_back_end_runs_a_script`；`tests/e2e/wp10/media.py` 经入口代理取一个真的文件；冒烟的入口一项；`tests/e2e/wp1/two_servers.sh` 从外面换着写法去要 |
+| T6 | 名字里夹着看不见的字符、改变方向的字符，或者长得像的字母，让运营者认错人 | R | 夹在页面自己的话中间的外来文字各在自己的元素里，这些字符写成编号；账号和地址里不是 ASCII 的也写成编号 | `foreign.test.tsx`、`evidence.test.tsx`“cannot turn, hide or imitate anything” |
+| T7 | 骗运营者停用、关闭错了对象，或者他自己点错 | R，失误 | 不能撤销的操作先写明后果。停用账号、关闭社群要把 ID 再输入一遍，停用还要等申诉期过了；删除文件、屏蔽服务器要再点一次 | `account-pages.test.tsx`“needs the account ID typed again, and cannot be undone”、`community-pages.test.tsx`“closes a community of this server only once the space ID is typed again”；`governance/test_accounts.py::test_deactivation_must_repeat_the_account_id`、`test_deactivation_waits_for_the_end_of_the_appeal_period` |
+| T8 | 被举报的文件一打开就害人：网页、脚本、程序，或者冒充成图片 | R | 模块给出的只是字节，写明是附件、不许当网页打开。网页按字节认类型，只在内存里显示认得的图片、声音和视频；别的只能保存，名字固定以 `.bin` 结尾，双击不会运行 | `governance/test_media.py::test_the_operator_gets_the_bytes_and_nothing_that_says_what_they_are`；`governance/test_console.py::test_a_reported_file_can_be_shown_from_memory_and_never_run`；`file-entry.test.tsx`“of no kind the page knows can only be saved, under a name that runs nothing” |
+| T9 | 让被举报的人知道有人在查他：运营者一看，他的服务器就收到请求 | R | 本服务器没有的文件不自动去取，先说明对方会知道，再点一次才取。消息里的网址不是链接，网页的内容安全策略也只许连本站，所以运营者的浏览器哪里都不去 | `governance/test_media.py::test_another_server_is_asked_only_when_the_operator_says_so`；`file-entry.test.tsx`“is asked for there only when the operator says so”；`evidence.test.tsx`“are no link when the address is another's: the operator's browser goes nowhere” |
+| T10 | 给运营者看的和当初发的不是同一个：换掉文件，编造证据 | R | 证据的核对结果如实写出，没有核对的写明只是线索（[0003](../adr/0003-report-evidence-decryption.md)）。收到举报时在本服务器上的文件当时就留下一份；加密的文件由网页核对 SHA-256，对不上的不显示；没有加密、又不是留下的，写明核对不了 | `file-entry.test.tsx`“is said to be another one when it is not what the message was sent with”；`governance/test_kept.py::test_the_file_kept_for_the_report_comes_first`；`report-pages.test.tsx`“say in words why a check failed” |
+| T11 | 运营者翻看别人的私聊，不留痕迹 | O | 举报的详情里没有内容。内容和文件都要点了、确认了才给，每次都记进治理日志，记不下来就不给 | `governance/test_reports_admin.py::test_a_report_shows_the_check_results_without_content`、`test_decrypting_shows_the_content_and_is_recorded`；`governance/test_media.py::test_nothing_is_shown_that_is_not_in_the_log` |
+| T12 | 做了事不认账 | O | 每次改动都写进治理日志：时间、谁、对什么、做了什么、备注。接口里没有改和删，日志一直保留 | `governance/test_actions.py::test_the_log_says_who_did_what_and_when_newest_first`、`test_the_contract_names_every_action_of_governance`；`auth/test_admin.py::test_changes_go_into_the_governance_log` |
+| T13 | 会话落到别人手里：电脑丢了，人离开了，用的是公用的电脑 | O | 会话 8 小时到期，不延长；点“退出”马上结束；`bin/logout-all` 结束所有的会话，换掉链接密钥能让没用过的链接作废（[wp1-login](wp1-login.md) 的 T57） | `auth/test_admin.py::test_sessions_end`、`test_logging_out`；`session.test.ts`；真浏览器“logging out ends the session” |
+| T14 | 从浏览器里读到能登录的东西 | R、W | Cookie 是 `HttpOnly`，网页拿不到；链接里的令牌一打开就从地址栏和历史里去掉，才发出去；网页什么都不存，本身也不缓存，不把自己的地址告诉别的网站 | `app.test.tsx`“takes the token out of the address before it sends it, then shows who is logged in”；真浏览器“scripts cannot read the session cookie”“nothing is kept in web storage”“going back and forth finds no link in the history” |
+| T15 | 从日志、数据库或备份里读到会话、链接或者举报的内容 | E | 数据库只存会话的散列；链接的令牌在 `#` 后面，不进任何日志；举报的内容用单独的密钥封存；日志里只有编号和条数，没有内容和备注 | `auth/test_admin.py::test_the_database_holds_no_cookie`；`governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_kept.py::test_the_log_names_no_file` |
+| T16 | 网页里带进第三方的脚本、统计或字体，把看到的发出去 | D | 网页只连本站（官方服务器的另加目录），什么第三方服务都不用；运行时只有 Preact 一个依赖。依赖写死版本和完整性散列，构建时不运行它们的安装脚本，基础镜像按摘要固定 | `governance/test_console.py::test_other_origins_are_only_ever_added_to_connect_src`；`licenses.test.ts`；真浏览器“the page calls nothing but the admin API: …” |
+| T17 | 把运营者引到不加密的 HTTP 上，读走会话 | N | 80 端口只跳转到 HTTPS；Cookie 是 `Secure`；`Strict-Transport-Security` 让来过的浏览器一年内只用 HTTPS，证书不对时点不过去 | `governance/test_console.py::test_plain_http_is_over_where_the_server_has_https` |
+| T18 | 管官方的目录：拿别的服务器的断言，用偷来的断言，在别的网页上借运营者的断言 | W、N | 断言由模块用 Ed25519 签，写明由谁签、给谁、什么时候到期，5 分钟，不超过会话的到期时间；只有配了密钥的服务器有。它只在网页的内存里，不带 Cookie；目录只让后台所在的来源读它的应答 | `governance/test_assertions.py::test_the_directory_accepts_what_the_module_signs`、`test_assertions_never_outlive_the_backend_session`、`test_servers_without_the_key_have_no_such_route`；`server/directory/tests/admin.rs` 的 `only_assertions_of_the_official_server_open_the_admin_api`、`only_the_backend_origin_reads_the_answers`；`directory.test.ts`“calls the directory with the module's assertion, and without cookies or referrer” |
+| T19 | 从目录那边查出是哪个运营者 | E | 断言里只有会话编号的散列，没有名字；目录的日志和记录里也只有它 | `governance/test_assertions.py::test_session_ids_name_backend_sessions_not_people` |
+| T20 | 很大、很怪的内容让举报的队列打不开，坏人的举报就没有人处理 | R | 一条举报最多 20 条证据，每条有长度和层数的上限；过长的名字截断；一页的大小有上限，放不下就少放几条 | `governance/test_handover.py::test_twenty_of_the_longest_messages_are_handed_over`；`server/directory/tests/admin.rs` 的 `a_page_of_large_reports_has_fewer_of_them`；`evidence.test.tsx`“have a name that cannot flood the page, nor turn the words around it” |
+| T21 | 借网页的地址读服务器上别的文件 | W | 构建出来的文件在启动时读进内存，只认构建会产生的类型，跳过隐藏文件和符号链接；请求时不碰磁盘 | `governance/test_console.py::test_only_the_files_of_the_build_are_loaded` |
+| T22 | 用错的链接一直试：猜中一个，或者让运营者自己也登录不了 | W | 令牌带 HMAC-SHA-256，猜不出来；只有错的才计数，对的从不被挡 | `auth/test_admin.py::test_tampered_links_fail`、`test_only_refusals_are_rate_limited` |
+| T23 | 两个运营者同时处理同一件事，后一个盖掉前一个 | 失误 | 处理过的举报、改过状态的社群答“已经有人处理”，页面照实说，再读一次 | `report-pages.test.tsx`“says when another operator got there first”、`directory-pages.test.tsx`“say when another operator got there first” |
+
+## 接受的剩余风险
+
+- R1 运营者的权限都一样大，没有“只能看举报”这样的分级。首版的服务器多半只有一两个运营者，分级要到有人需要时再做。名字由签发链接的人写，所以日志分得清谁是谁，靠的是各用各的链接（部署说明写明）。
+- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，停用和关闭不能撤销，看过的内容也收不回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。发现以后运行 `bin/logout-all`，它也会让所有用户重新登录；只结束后台会话的命令见“后续工作”。
+- R3 登录链接谁先打开谁登录。被别人先用掉的，运营者自己打不开，看得出来，部署说明写了这时怎么办。
+- R4 模块先做改动，再写治理日志。中间数据库正好出错，就会有一次改动没有记录，后台会报错。看内容和文件的顺序相反：先记，再给。目录在同一个事务里做这两件事。
+- R5 治理日志防的是经后台和命令行做事的人。有 shell 的人能直接改数据库，日志挡不住他。
+- R6 浏览器自己的图片、视频解码可能有漏洞。解码放在浏览器里，是因为它本来就关在沙箱里，模块的进程没有这一层（[0007](../adr/0007-admin-console.md) 的“理由”）。运营者的浏览器要保持最新。
+- R7 不用我们的入口代理、自己搭代理的部署方，要自己照着放行名单和沙盒的规则配（T5）。安装脚本装出来的都有。
+- R8 网页在服务器上构建，用到约一百个 npm 包。锁文件保证装的是我们见过的那一份，挡不住我们在更新依赖时没看出来的坏版本（D）。更新依赖时逐个看改了什么。锁住的版本后来被查出漏洞，现在也没有人知道，见“后续工作”。
+- R9 备注由运营者自己写，治理日志又一直保留：写进去的姓名、号码删不掉。写备注的地方和部署说明都提醒不要写。
+- R10 有的内容本来就不该被任何人看到，运营者处理举报时却要看。是否看、怎么保护看的人，由运营者自己安排；页面不自动显示任何内容，这是能做到的。
+- R11 后台从互联网上任何地方都连得到，没有按来源地址限制，守住它的是 T1、T2 和 T22。运营者的地址固定时，可以自己在前面的防火墙或者代理上再限制 `/admin/` 和 `/_usir/admin/`。
+
+## 后续工作
+
+- WP1：只结束后台会话的命令和接口（`usir-admin logout-operators`），概况页加一个按钮。做好以后改 T13 和 R2。
+- 签名的升级命令（[0022](../adr/0022-signed-server-releases.md)）合并以后，后台里提示的升级命令跟着换。
+- 每天查漏洞公告的流水线（`.github/workflows/advisories.yml`）只查 Rust 的依赖和服务器的各个组件，不查网页的 npm 包，也不查 Synapse 镜像里的 Python 包，提给集成值守（wp0）加上。2026-12-23 手工查过一遍：npm 的三份锁文件里没有已知的漏洞；镜像里 82 个 Python 包，有公告的三个，出问题的那一部分这里都用不到。
+- 登录和退出现在只在 Synapse 的日志里，不在治理日志里。几个人共用时可以加一个“正在登录的”列表，等有人需要再做。

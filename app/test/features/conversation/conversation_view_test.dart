@@ -799,7 +799,7 @@ void main() {
         '你被禁言了，2026年7月2日 14:30 之后可以发言',
       ),
       ('not in it', const NoSendReason.notInChannel(), '你不在这个频道里，不能发言'),
-      ('read-only', const NoSendReason.accountReadOnly(), '这部手机现在只能查看，不能发送。'),
+      ('read-only', const NoSendReason.accountReadOnly(), '这台手机现在只能查看，不能发送。'),
       ('a backup', const NoSendReason.archive(), '这是备份文件里的会话，只能查看。'),
       ('not active', const NoSendReason.chatNotActive(), '现在不能在这里发消息。'),
     ]) {

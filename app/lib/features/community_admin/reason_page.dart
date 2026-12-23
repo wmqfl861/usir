@@ -9,11 +9,13 @@ import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
-import '../communities/l10n/communities_localizations.dart';
+import '../communities/community_texts.dart';
+import '../communities/community_value.dart';
 import 'l10n/community_admin_localizations.dart';
 
 /// Does something to somebody that the user may give a reason for, such as
-/// turning down an application. It closes with true once that went through.
+/// turning down an application. Once that went through it closes with whether
+/// the user chose the [further] action in its place.
 class ReasonPage extends StatefulWidget {
   const ReasonPage({
     super.key,
@@ -21,6 +23,7 @@ class ReasonPage extends StatefulWidget {
     required this.intro,
     required this.action,
     required this.onSend,
+    this.further,
     required this.describe,
   });
 
@@ -36,6 +39,9 @@ class ReasonPage extends StatefulWidget {
   /// Does it, for the reason that the user gave, if any.
   final Future<void> Function(UsirApp core, String? reason) onSend;
 
+  /// What the user can do in its place, which goes further.
+  final FurtherAction? further;
+
   /// Why it did not work.
   final String Function(BuildContext context, UsirError error) describe;
 
@@ -47,9 +53,51 @@ class ReasonPage extends StatefulWidget {
   State<ReasonPage> createState() => _ReasonPageState();
 }
 
+/// Something that goes further than the action of a [ReasonPage] and takes
+/// its place once the user ticks it, such as banning somebody and not only
+/// turning them down.
+class FurtherAction {
+  const FurtherAction({
+    required this.title,
+    required this.text,
+    required this.action,
+    required this.onSend,
+  });
+
+  /// Bans the account [userId] from the community [communityId]. [action] is
+  /// the name of the button.
+  FurtherAction.ban(
+    BuildContext context, {
+    required String communityId,
+    required String userId,
+    required this.action,
+  }) : title = CommunityAdminLocalizations.of(context).adminAlsoBan,
+       text = CommunityAdminLocalizations.of(context).adminAlsoBanText,
+       onSend = ((core, reason) => withCommunity(
+         core,
+         communityId,
+         (community) => community.ban(userId: userId, reason: reason),
+       ));
+
+  /// What the tick stands for.
+  final String title;
+
+  /// What comes of it.
+  final String text;
+
+  /// The name of the button while it is ticked.
+  final String action;
+
+  /// Does it, for the reason that the user gave, if any.
+  final Future<void> Function(UsirApp core, String? reason) onSend;
+}
+
 class _ReasonPageState extends State<ReasonPage> {
   final _reason = TextEditingController();
   final _send = UserAction();
+  bool _goesFurther = false;
+
+  FurtherAction? get _further => _goesFurther ? widget.further : null;
 
   @override
   void dispose() {
@@ -60,15 +108,17 @@ class _ReasonPageState extends State<ReasonPage> {
 
   String get _text => _reason.text.trim();
 
-  bool get _isTooLong => _text.runes.length > ReasonPage.maxLength;
-
   Future<void> _onSend() async {
     final core = CoreScope.of(context);
     final reason = _text;
+    final further = _further;
     final sent = await _send.run(
-      () => widget.onSend(core, reason.isEmpty ? null : reason),
+      () => (further?.onSend ?? widget.onSend)(
+        core,
+        reason.isEmpty ? null : reason,
+      ),
     );
-    if (sent && mounted) closePageOf(context, true);
+    if (sent && mounted) closePageOf(context, further != null);
   }
 
   @override
@@ -82,10 +132,10 @@ class _ReasonPageState extends State<ReasonPage> {
         actions: [
           UsirButton(
             key: const Key('reason.send'),
-            label: widget.action,
+            label: _further?.action ?? widget.action,
             danger: true,
             busy: _send.running,
-            onPressed: _isTooLong ? null : _onSend,
+            onPressed: isTooLong(_text, ReasonPage.maxLength) ? null : _onSend,
           ),
         ],
         children: [
@@ -100,13 +150,28 @@ class _ReasonPageState extends State<ReasonPage> {
               alignLabelWithHint: true,
               helperText: texts.adminReasonSeen,
               helperMaxLines: 3,
-              errorText: _isTooLong
-                  ? CommunitiesLocalizations.of(context)
-                        .communitiesTooLong(ReasonPage.maxLength)
-                  : null,
+              errorText: tooLongText(
+                context,
+                _reason.text,
+                ReasonPage.maxLength,
+              ),
             ),
             onChanged: (_) => _send.clear(),
           ),
+          if (widget.further case final further?)
+            Section(
+              children: [
+                CheckRow(
+                  key: const Key('reason.further'),
+                  title: further.title,
+                  subtitle: further.text,
+                  value: _goesFurther,
+                  onChanged: _send.running
+                      ? null
+                      : (further) => setState(() => _goesFurther = further),
+                ),
+              ],
+            ),
           if (_send.error case final error?)
             ErrorNotice(error: error, text: widget.describe(context, error)),
         ],
