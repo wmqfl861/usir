@@ -41,7 +41,9 @@ final class NotificationService: UNNotificationServiceExtension {
     do {
       return try Notice.read(room: room, event: event, within: limit).outcome
     } catch {
-      return "failed, \(error.localizedDescription)"
+      // Not in the system's own words: they can name files.
+      let error = error as NSError
+      return "failed, \(error.domain) \(error.code)"
     }
   }
 }
