@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -27,6 +29,23 @@ from usir_synapse.common.testing import resolve
 URL = "https://files.example.org/release.json"
 OPERATOR = "operator@example.org"
 OWN = Release(5, 4, "2027-01-10")
+
+_MANIFESTS = json.loads(
+    (
+        Path(__file__).resolve().parents[4]
+        / "contracts"
+        / "testvectors"
+        / "server-release"
+        / "manifest.json"
+    ).read_text(encoding="utf-8")
+)
+_READ = {case["id"]: case for case in _MANIFESTS["read"]}
+
+
+def manifest(case_id: str) -> tuple[bytes, tuple[str, ...]]:
+    """A signed-manifest ``read`` vector: its bytes and the keys to trust."""
+    case = _READ[case_id]
+    return case["text"].encode(), tuple(case["trusted"])
 
 
 def release_json(release: int, security: int, date: str = "2027-02-01", **more: Any) -> bytes:
@@ -75,6 +94,7 @@ def start(
     files: FileServer | None = None,
     restart_of: Server | None = None,
     looks: bool = True,
+    trusted: Sequence[str] = (),
 ) -> Setup:
     auth: dict[str, Any] = {"admin_link_key": IDENTITY_KEY}
     if looks:
@@ -87,6 +107,7 @@ def start(
     files = files or FileServer()
     server.auth.updates.sender = files
     server.auth.updates.installed = OWN
+    server.auth.updates._trusted = tuple(trusted)
     return Setup(server, files)
 
 
@@ -166,6 +187,35 @@ def test_bad_settings(raw: Any, message: str) -> None:
 def test_writing_to_the_operator_needs_a_mail_server() -> None:
     with pytest.raises(ValueError, match=r"needs auth\.email"):
         parse_config({"updates": {"url": URL, "email": OPERATOR}})
+
+
+# -- the signed manifest, once the project has release keys -------------------------------
+
+
+def test_with_release_keys_the_signed_manifest_is_read() -> None:
+    body, trusted = manifest("signed")  # release 7, security 5
+    setup = start(trusted=trusted, files=FileServer(body=body))
+    setup.tick()
+    answer = setup.updates()
+    assert answer["newer"]["release"] == 7
+    assert answer["newer"]["date"] == "2027-01-10"
+    assert setup.files.requests  # it did ask
+
+
+def test_a_manifest_that_does_not_check_out_is_ignored(caplog: pytest.LogCaptureFixture) -> None:
+    body, trusted = manifest("changed-release")  # the release was changed after signing
+    setup = start(trusted=trusted, files=FileServer(body=body))
+    with caplog.at_level(logging.WARNING):
+        setup.tick()
+    assert "newer" not in setup.updates()
+    assert ("WARNING", "the manifest of newer versions is refused: bad_signature") in lines(caplog)
+
+
+def test_with_release_keys_an_unsigned_file_is_not_taken() -> None:
+    _body, trusted = manifest("signed")
+    setup = start(trusted=trusted, files=FileServer(body=release_json(9, 8)))
+    setup.tick()
+    assert "newer" not in setup.updates()  # a plain release.json is not a signed manifest
 
 
 def test_plain_http_is_for_development_servers_only() -> None:
