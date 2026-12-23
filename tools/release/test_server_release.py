@@ -285,7 +285,9 @@ def test_from_a_new_number_to_a_signed_release(repo: Repo) -> None:
     assert "当天签完" not in repo.issues[-1]["body"]
     said = server_release.check(repo.root, 3, "HEAD")
     assert said.startswith(f"release 3, 2027-01-10, no security update, commit {later}\n")
-    assert f"git diff {commit} {later} -- LICENSE server/deploy/ " in said and " tools/release/" in said
+    (look,) = [line for line in said.splitlines() if "git diff" in line]
+    assert look.startswith(f"    git diff {commit} {later} -- LICENSE ")
+    assert {"server/deploy/", "tools/release/", "contracts/constants.yaml"} <= set(look.split())
     repo.sign(repo.check(3), "a1")
     assert repo.verify().startswith("release 3 is signed")
     with pytest.raises(ReleaseError, match="release 3 is signed already"):

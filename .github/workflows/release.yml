@@ -66,7 +66,7 @@ jobs:
           PYTHONUTF8: "1"
 
   elsewhere:
-    name: signing page (${{ matrix.browser }} on ${{ matrix.os }})
+    name: signing page on Windows and macOS
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false

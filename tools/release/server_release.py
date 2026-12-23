@@ -50,9 +50,9 @@ CONSTANTS = "contracts/constants.yaml"
 NOTES = "server/deploy/RELEASES.md"
 #: Many times a package. What is larger is not one.
 MAX_BYTES = 64 * 1024 * 1024
-#: What is looked through before a release is signed: what is in the package, and what this
-#: check itself runs on.
-REVIEWED = (*package.CONTENTS, "tools/release/", "tools/testvectors/")
+#: What is looked through before a release is signed: what is in the package, what this check
+#: itself runs on, and the keys that it goes by.
+REVIEWED = (*package.CONTENTS, "tools/release/", "tools/testvectors/", CONSTANTS)
 
 
 class ReleaseError(Exception):

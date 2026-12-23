@@ -47,7 +47,7 @@
 1. **加一版。** 哪个 PR 要加、改哪两处，见 [RELEASES.md](../../server/deploy/RELEASES.md) 的“什么时候加一版”。合并以后，工作流 `server-release` 把那个提交的代码包和 `install.sh` 放进 GitHub 的 Release `server-v<编号>`，建一条 issue“服务器第 N 版等签名”。这时服务器还装不到它。修漏洞的 PR 合并之前，先和项目方约好签名的时间，当天走完下面几步；过了一天还没有签，issue 里每天提醒一次。
 2. **集成值守核对**：`git fetch origin main && python3 tools/release/server_release.py check <编号>`。它自己从那个提交再打一遍包，和 Release 里的逐字节比，然后给出核对码和要签的一行。把这一行发给项目方。
 3. **安全评审核对**，在自己的线程里，不抄集成值守的结果：
-   - 跑同一条命令。它还给出一条 `git diff`，列出从上一次签过的提交到这一次，代码包和这些脚本里改了什么。全部看完。签名只说明是项目方签的，混进来的恶意改动只有这一步拦得住。
+   - 跑同一条命令。它还给出一条 `git diff`，列出从上一次签过的提交到这一次，代码包、这些脚本和公钥改了什么。全部看完。签名只说明是项目方签的，混进来的恶意改动只有这一步拦得住。
    - 没有问题，就写下它给出的核对码（check code），告诉项目方可以签了。
 4. **项目方签名**，照上面“每次发布：签名”。
 5. **集成值守放进主干**：把签好的一行存成文件，`python3 tools/release/server_release.py accept <文件>` 核对以后写进 `server/deploy/signed-release.json`，开 PR。CI 再核对一遍，合并就是发布。关掉那条 issue。
@@ -55,6 +55,8 @@
 `check`、`accept` 和 CI 不通过的，都不要绕过去：先弄清楚为什么。签之前又加了一版的，直接签新的那一版。
 
 ### 第一次
+
+先给 `main` 开分支保护（[进度页](../../docs/status/wp0.md)的“正在等什么”）：工作流 `server-release` 放代码包要有写仓库的权限，没有保护，它被人改掉以后还能改 `main`。
 
 项目方照上面“第一次：做好密钥”做好两把，把两个公钥发到项目里。它们写进 `contracts/constants.yaml` 的 `server_release_keys`，安装脚本和模块里的那两份一起改（WP1），同一个 PR 里加一版：在公钥之前加的版本，包里的 `install.sh` 不认得公钥，工作流不会打包。
 
