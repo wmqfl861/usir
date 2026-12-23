@@ -12,6 +12,7 @@ them, which the community's own server must ignore, record and undo.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -27,6 +28,7 @@ from harness import (
     SETTINGS,
     Homeserver,
     User,
+    invitations,
     now_ms,
     q,
     wait_for,
@@ -144,6 +146,33 @@ def test_an_invited_member_of_the_other_server_joins_without_the_first_servers_h
         lambda: memberships(owner, channels, ruth.user_id) == {"join"},
         SETTLE_S,
     )
+
+
+def test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """The invitations to the channels and rita's own joins of them are on their way at the
+    same time. If they crossed, hs2 would miss a part of the history, refuse the removal
+    because of it, and keep her in the channel for good."""
+    owner, space_id, _ = community(hs1, stamp)
+    listing = owner.content(space_id, CHANNELS)
+    listing["channels"] += [
+        {"key": f"c{n}", "name": f"频道{n}", "kind": "chat", "order": 3 + n} for n in range(5)
+    ]
+    status, body = owner.put_state(space_id, CHANNELS, "", listing)
+    assert status == 200, body
+    channels = owner.channels(space_id, count=8, timeout_s=SETTLE_S)
+    rita = hs2.login(f"rita{stamp}")
+    assert rita.join(space_id, hs1.name)[0] == 200
+    wait_for("her first invitation", lambda: invitations(rita) or None, SETTLE_S)
+    with ThreadPoolExecutor(len(channels)) as pool:
+        joins = [pool.submit(rita.join, room_id, hs1.name) for room_id in channels.values()]
+        for join in joins:
+            status, body = join.result()
+            assert status == 200, body
+    assert owner.act(space_id, "kick", rita.user_id)[0] == 200
+    wait_for("rita out of everything on hs2", lambda: not rita.joined_rooms(), SETTLE_S)
+    assert memberships(owner, channels, rita.user_id) == {"leave"}
 
 
 def test_an_admin_mutes_a_member_of_the_other_server_until_the_mute_ends(

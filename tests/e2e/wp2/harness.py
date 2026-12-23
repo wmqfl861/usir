@@ -388,6 +388,13 @@ def sql(server: Homeserver, statement: str) -> str:
     return done.stdout.strip()
 
 
+def invitations(user: User) -> set[str]:
+    """The rooms the user is invited to, on their own server. Not asked by ``sync``: for two
+    minutes Synapse answers the same request with what it answered before."""
+    query = "SELECT room_id FROM local_current_membership WHERE membership = 'invite'"
+    return set(sql(user.server, f"{query} AND user_id = '{user.user_id}'").splitlines())
+
+
 def set_tunable(server: Homeserver, key: str, value: Any) -> None:
     """Store a tunable and restart the server so that it reads it (no admin API yet)."""
     set_tunables(server, {key: value})
