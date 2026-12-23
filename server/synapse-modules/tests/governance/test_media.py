@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from synapse.api.errors import Codes, LimitExceededError, SynapseError
 from synapse.media._base import ConsumerRequestedStopError, FileInfo, Responder
+from wp10_media_fakes import Browser
 
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
@@ -87,34 +88,6 @@ class Repository:
         if isinstance(there, SynapseError):
             raise there
         self.keep_copy(server_name, media_id, there)
-
-
-class Browser(FakeRequest):
-    """A request that keeps an answer the handler writes itself."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.code: int | None = None
-        self.headers: dict[bytes, bytes] = {}
-        self.body = b""
-        self.finished = False
-        self.producer: object | None = None
-        self._disconnected = False
-
-    def setResponseCode(self, code: int) -> None:
-        self.code = code
-
-    def setHeader(self, name: bytes, value: bytes) -> None:
-        self.headers[name] = value
-
-    def write(self, data: bytes) -> None:
-        self.body += data
-
-    def unregisterProducer(self) -> None:
-        self.producer = None
-
-    def finish(self) -> None:
-        self.finished = True
 
 
 class Sessions:

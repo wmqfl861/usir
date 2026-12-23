@@ -21,6 +21,8 @@ const FILE = "/_usir/admin/v1/media/hs2.usir.test/AbCdEfGh0123";
 const VIEW = `${FILE}/view`;
 const TARGET = { serverName: "hs2.usir.test", mediaId: "AbCdEfGh0123" };
 const NOT_HELD = { errcode: "USIR_GOVERNANCE_MEDIA_NOT_HELD", error: "for developers only" };
+const REPORT_ID = "r_7Kq2VxZ1aB3cD4eF5gH6jw";
+const OTHER_REPORT_ID = "r_0a1b2c3d4e5f6g7h8i9jAw";
 
 const ascii = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
 const GIF = ascii("GIF89a\x01\x00\x01\x00\x80\x00\x00");
@@ -55,22 +57,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function show(
-  fetcher: Fetch,
-  { keys = null, ended = () => {} }: { keys?: Attachment["keys"]; ended?: () => void } = {},
-) {
-  const api = new AdminApi(fetcher);
+interface Shown {
+  keys?: Attachment["keys"];
+  ended?: () => void;
+  reportId?: string | null | undefined;
+}
+
+function show(fetcher: Fetch, { keys = null, ended = () => {}, reportId }: Shown = {}) {
   render(
-    <FileActions api={api} onSessionEnded={ended} target={TARGET} keys={keys} quarantined={null} />,
+    <FileActions
+      api={new AdminApi(fetcher)}
+      onSessionEnded={ended}
+      target={TARGET}
+      reportId={reportId}
+      keys={keys}
+      quarantined={null}
+    />,
     root,
   );
 }
 
 /** A server that gives these bytes, and the page after the operator asked for them. */
-async function opened(stored: Uint8Array, keys: Attachment["keys"] = null): Promise<FakeServer> {
+async function opened(
+  stored: Uint8Array,
+  { keptFor, ...shown }: Shown & { keptFor?: string | undefined } = {},
+): Promise<FakeServer> {
   const server = new FakeServer();
-  server.answer("POST", VIEW, 200, stored);
-  show(server.fetch, { keys });
+  const headers = keptFor === undefined ? {} : { "Usir-Kept-For-Report": keptFor };
+  server.answer("POST", VIEW, 200, stored, headers);
+  show(server.fetch, shown);
   page.click(page.button(F.show));
   await page.shows(F.close);
   return server;
@@ -111,7 +126,7 @@ describe("a file", () => {
     expect(link?.getAttribute("download")).toBe("AbCdEfGh0123.gif");
     expect(link?.textContent).toBe(F.save("AbCdEfGh0123.gif"));
     expect(root.textContent).toContain(formatSize(GIF.length));
-    expect(root.textContent).not.toContain(F.fetched(TARGET.serverName));
+    expect(root.textContent).not.toContain(F.unchecked);
     expect(root.textContent).not.toContain(F.saveHint);
     expect(server.calls).toHaveLength(1);
   });
@@ -151,15 +166,17 @@ describe("a file", () => {
 describe("an encrypted file", () => {
   it("is opened in the page: the server gets no key", async () => {
     const { stored, keys } = await encrypted(GIF);
-    const server = await opened(stored, keys);
-    expect(server.calls.map((call) => call.init.body)).toEqual(['{"v":1}']);
+    const server = await opened(stored, { keys, reportId: REPORT_ID });
+    expect(server.calls.map((call) => call.init.body)).toEqual([
+      `{"v":1,"report_id":"${REPORT_ID}"}`,
+    ]);
     expect(await bytesOf([...made.values()][0])).toEqual(GIF);
     expect(root.querySelector("img")).not.toBeNull();
   });
 
   it("is said to be another one when it is not what the message was sent with", async () => {
     const { keys } = await encrypted(GIF);
-    await opened(GIF, keys);
+    await opened(GIF, { keys });
     expect(root.textContent).toContain(F.other);
     expect(made.size).toBe(0);
     expect(root.querySelector("a, img")).toBeNull();
@@ -169,7 +186,7 @@ describe("an encrypted file", () => {
 
   it("of no kind the page knows is not taken for a mere ciphertext", async () => {
     const { stored, keys } = await encrypted(PAGE);
-    await opened(stored, keys);
+    await opened(stored, { keys });
     expect(root.textContent).toContain(F.unknown);
     expect(root.textContent).not.toContain(F.unknownOrEncrypted);
   });
@@ -193,7 +210,7 @@ describe("a file of another server that this one holds no copy of", () => {
 
     page.click(page.button(F.fetch(TARGET.serverName)));
     expect(await called(server, "POST", VIEW, 2)).toEqual({ v: 1, fetch: true });
-    await page.shows(F.fetched(TARGET.serverName)); // nothing vouches for these bytes
+    await page.shows(F.unchecked); // nothing vouches for these bytes
     expect(root.querySelector("img")).not.toBeNull();
   });
 
@@ -207,7 +224,7 @@ describe("a file of another server that this one holds no copy of", () => {
     page.click(page.button(F.fetch(TARGET.serverName)));
     await page.shows(F.close);
     expect(root.querySelector("img")).not.toBeNull();
-    expect(root.textContent).not.toContain(F.fetched(TARGET.serverName));
+    expect(root.textContent).not.toContain(F.unchecked);
   });
 
   it("can be left there", async () => {
@@ -219,6 +236,50 @@ describe("a file of another server that this one holds no copy of", () => {
     page.click(page.button(C.cancel));
     expect(page.buttons()).toContain(F.show);
     expect(server.calls).toHaveLength(1);
+  });
+});
+
+describe("where a file comes from", () => {
+  /** What the page says about it, and whether that is a warning. */
+  function note(): [string | null | undefined, boolean] {
+    const [warning, hint] = [root.querySelector("p.confirm"), root.querySelector("p.hint")];
+    return [(warning ?? hint)?.textContent, warning !== null];
+  }
+
+  it.each([
+    ["kept for this report", REPORT_ID, REPORT_ID, F.kept, false],
+    ["not kept for this report", REPORT_ID, undefined, `${F.notKept}${F.unchecked}`, true],
+    [
+      "kept only for another report",
+      REPORT_ID,
+      OTHER_REPORT_ID,
+      `${F.keptForOther(OTHER_REPORT_ID)}${F.unchecked}`,
+      true,
+    ],
+    ["of a report of the directory", null, undefined, F.unchecked, true],
+    [
+      "of a report of the directory, kept for one of this server",
+      null,
+      OTHER_REPORT_ID,
+      `${F.keptForOther(OTHER_REPORT_ID)}${F.unchecked}`,
+      true,
+    ],
+    ["found by its address", undefined, OTHER_REPORT_ID, F.keptForOther(OTHER_REPORT_ID), false],
+  ])("is said of one %s", async (_which, reportId, keptFor, text, warns) => {
+    await opened(GIF, { reportId, keptFor });
+    expect(root.querySelector("img")).not.toBeNull();
+    expect(note()).toEqual([text, warns]);
+  });
+
+  it.each([
+    ["kept for this report", REPORT_ID, F.kept],
+    ["not kept", undefined, F.notKept],
+    ["kept only for another report", OTHER_REPORT_ID, F.keptForOther(OTHER_REPORT_ID)],
+  ])("needs no warning when it is encrypted: %s", async (_which, keptFor, text) => {
+    const { stored, keys } = await encrypted(GIF);
+    await opened(stored, { keys, reportId: REPORT_ID, keptFor });
+    expect(root.querySelector("img")).not.toBeNull();
+    expect(note()).toEqual([text, false]);
   });
 });
 

@@ -29,13 +29,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from synapse.module_api import make_deferred_yieldable
 from synapse.module_api.errors import Codes, SynapseError
 from twisted.internet.defer import DeferredLock
 
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER, actor, check_version, invalid
 from usir_synapse.governance.texts import can_store
+from usir_synapse.governance.turns import turn
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -117,11 +117,8 @@ class Announcements:
         self._writing = DeferredLock()
 
     async def _one_at_a_time(self, change: Callable[[], Awaitable[T]]) -> T:
-        await make_deferred_yieldable(self._writing.acquire())
-        try:
+        async with turn(self._writing):
             return await change()
-        finally:
-            self._writing.release()
 
     def published(self) -> list[dict[str, Any]]:
         """The provider of ``server_info.announcements``: from memory, new objects."""

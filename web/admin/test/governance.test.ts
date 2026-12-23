@@ -85,7 +85,7 @@ describe("entries of the list of blocked servers", () => {
 
 describe("mxc addresses", () => {
   it("give the server name and the media ID", () => {
-    expect(parseMxc(" mxc://hs1.usir.test:8448/AbC_-9 ")).toEqual({
+    expect(parseMxc("mxc://hs1.usir.test:8448/AbC_-9")).toEqual({
       serverName: "hs1.usir.test:8448",
       mediaId: "AbC_-9",
     });
@@ -111,6 +111,8 @@ describe("mxc addresses", () => {
   });
 
   it.each([
+    " mxc://hs1.usir.test/abc",
+    "mxc://hs1.usir.test/abc\n",
     "MXC://hs1.usir.test/abc",
     "mxc://hs1.usir.test/",
     "mxc://hs1.usir.test/a/b",

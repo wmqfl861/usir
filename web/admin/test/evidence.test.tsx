@@ -10,6 +10,7 @@ import { called, dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
 
 const API = "/_usir/admin/v1";
+const REPORT_ID = "r_7Kq2VxZ1aB3cD4eF5gH6jw";
 const KEY = {
   key: { kty: "oct", alg: "A256CTR", ext: true, k: "B".repeat(43), key_ops: ["decrypt"] },
   iv: "i0DovxYdJEcAAAAAAAAAAA",
@@ -46,10 +47,21 @@ afterEach(() => {
 });
 
 /** The page with one reported message; its files are what the test looks at. */
-function show(content: Record<string, unknown>, about: Partial<EvidenceItem> = {}) {
+function show(
+  content: Record<string, unknown>,
+  { reportId = null, ...about }: Partial<EvidenceItem> & { reportId?: string | null } = {},
+) {
   const item: EvidenceItem = { type: "megolm", status: "verified", content, ...about };
-  const api = new AdminApi(server.fetch);
-  render(<EvidenceList evidence={[item]} open api={api} onSessionEnded={() => {}} />, root);
+  render(
+    <EvidenceList
+      evidence={[item]}
+      open
+      api={new AdminApi(server.fetch)}
+      onSessionEnded={() => {}}
+      reportId={reportId}
+    />,
+    root,
+  );
 }
 
 function files(): HTMLElement[] {
@@ -93,6 +105,16 @@ describe("the files in a reported message", () => {
     await page.shows(M.quarantined);
     expect(server.calls).toHaveLength(2);
     expect(files()[1]?.textContent).not.toContain(M.quarantined);
+  });
+
+  it("are asked for as they were when the report came in, where this server kept them", async () => {
+    show(PICTURE, { reportId: REPORT_ID });
+    expect(root.textContent).toContain(`${F.inMessageHint}${F.keptHint}${F.thumbnailHint}`);
+    page.click(page.button(F.show, files()[1]));
+    expect(await called(server, "POST", `${API}/media/hs2.usir.test/Small/view`)).toEqual({
+      v: 1,
+      report_id: REPORT_ID,
+    });
   });
 
   it("are not there for a message without any", () => {

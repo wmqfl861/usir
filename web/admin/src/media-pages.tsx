@@ -40,7 +40,7 @@ function ByAddress({ api, onSessionEnded }: MediaPageProps) {
   const [target, setTarget] = useState<MediaTarget | null>(null);
 
   const choose = () => {
-    const parsed = parseMxc(draft);
+    const parsed = parseMxc(draft.trim());
     setProblem(parsed === null ? M.badUri : null);
     setTarget(parsed);
   };

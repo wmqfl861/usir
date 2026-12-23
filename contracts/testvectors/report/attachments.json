@@ -1,0 +1,549 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "report/attachments",
+  "spec": "contracts/http/admin-governance.yaml",
+  "description": "The files that a reported message names (viewMedia): the backend's page lists them for the operator, and the server keeps them with the report. content is what the sender wrote: file, url and avatar_url, and thumbnail_file and thumbnail_url in info, each also in m.new_content; an address, or an object with the address in url. files has each file once, in that order.",
+  "messages": [
+    {
+      "id": "text",
+      "content": {
+        "msgtype": "m.text",
+        "body": "测试消息"
+      },
+      "files": []
+    },
+    {
+      "id": "empty",
+      "content": {},
+      "files": []
+    },
+    {
+      "id": "picture",
+      "content": {
+        "msgtype": "m.image",
+        "body": "cat.jpg",
+        "url": "mxc://hs1.usir.test/Picture",
+        "info": {
+          "mimetype": "image/jpeg",
+          "size": 9,
+          "thumbnail_url": "mxc://hs1.usir.test/Small"
+        }
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Picture"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Small"
+        }
+      ]
+    },
+    {
+      "id": "encrypted-picture",
+      "content": {
+        "msgtype": "m.image",
+        "body": "cat.jpg",
+        "file": {
+          "v": "v2",
+          "url": "mxc://hs1.usir.test/Picture",
+          "key": {
+            "kty": "oct",
+            "alg": "A256CTR",
+            "ext": true,
+            "k": "4NXODPcnLVWuvDuob4OSfzVM24bv3ZG1apZO9C2Y_hk",
+            "key_ops": [
+              "encrypt",
+              "decrypt"
+            ]
+          },
+          "iv": "V7lTP5ultCsAAAAAAAAAAA",
+          "hashes": {
+            "sha256": "MK1IKLRb11ECZgEP2WhRv5eccG6pxweruuRnSgqtWRk"
+          }
+        },
+        "info": {
+          "thumbnail_file": {
+            "v": "v2",
+            "url": "mxc://hs1.usir.test/Small",
+            "key": {
+              "kty": "oct",
+              "alg": "A256CTR",
+              "ext": true,
+              "k": "TMxOyFD9sxMuJd9SEgnix3pnWFH7ysvFWES-Ldf4K2E",
+              "key_ops": [
+                "encrypt",
+                "decrypt"
+              ]
+            },
+            "iv": "OKOx6Zf9ewwAAAAAAAAAAA",
+            "hashes": {
+              "sha256": "g4Y7+s2GQUdtifMfJMWwOFk6pIBg7sAoyxODp8FxmBg"
+            }
+          }
+        }
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Picture"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Small"
+        }
+      ]
+    },
+    {
+      "id": "encrypted-and-not",
+      "content": {
+        "msgtype": "m.file",
+        "body": "a",
+        "url": "mxc://hs1.usir.test/Plain",
+        "file": {
+          "v": "v2",
+          "url": "mxc://hs1.usir.test/Encrypted",
+          "key": {
+            "kty": "oct",
+            "alg": "A256CTR",
+            "ext": true,
+            "k": "wRFa2ulJWwiXHfPZHK1aq6sWbFFRtcTptZ_Mpx6Lk7s",
+            "key_ops": [
+              "encrypt",
+              "decrypt"
+            ]
+          },
+          "iv": "Ym/1H+QCUdkAAAAAAAAAAA",
+          "hashes": {
+            "sha256": "mhzy66ufr1WOGCqlum5FsuavftSQFxKp5sgGX8+1I3I"
+          }
+        },
+        "info": {
+          "thumbnail_url": "mxc://hs1.usir.test/PlainSmall",
+          "thumbnail_file": {
+            "v": "v2",
+            "url": "mxc://hs1.usir.test/EncryptedSmall",
+            "key": {
+              "kty": "oct",
+              "alg": "A256CTR",
+              "ext": true,
+              "k": "uuyY-Q94aSfb9fCVhBzGQMTulZfZ6cS2EMNgxnbFylY",
+              "key_ops": [
+                "encrypt",
+                "decrypt"
+              ]
+            },
+            "iv": "fvwfKIcUZ4UAAAAAAAAAAA",
+            "hashes": {
+              "sha256": "KIcgvxjt6BOoCNDXCKqPTEgRCNmR3aCOvJN3O4RI3DQ"
+            }
+          }
+        }
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Encrypted"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Plain"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "EncryptedSmall"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "PlainSmall"
+        }
+      ]
+    },
+    {
+      "id": "edit",
+      "content": {
+        "msgtype": "m.image",
+        "body": "* b",
+        "file": {
+          "v": "v2",
+          "url": "mxc://hs1.usir.test/Old",
+          "key": {
+            "kty": "oct",
+            "alg": "A256CTR",
+            "ext": true,
+            "k": "JXKr4ZOYfEv85N-25jHXZGGidsSf3tjg7kYeb7gweEM",
+            "key_ops": [
+              "encrypt",
+              "decrypt"
+            ]
+          },
+          "iv": "/Jxuckz4n1QAAAAAAAAAAA",
+          "hashes": {
+            "sha256": "HEX52KDjoBxiJct+OI4jtdWlekBJ/5mPalNbsCgo4bM"
+          }
+        },
+        "info": {
+          "thumbnail_file": {
+            "v": "v2",
+            "url": "mxc://hs1.usir.test/Small",
+            "key": {
+              "kty": "oct",
+              "alg": "A256CTR",
+              "ext": true,
+              "k": "TMxOyFD9sxMuJd9SEgnix3pnWFH7ysvFWES-Ldf4K2E",
+              "key_ops": [
+                "encrypt",
+                "decrypt"
+              ]
+            },
+            "iv": "OKOx6Zf9ewwAAAAAAAAAAA",
+            "hashes": {
+              "sha256": "g4Y7+s2GQUdtifMfJMWwOFk6pIBg7sAoyxODp8FxmBg"
+            }
+          }
+        },
+        "m.new_content": {
+          "msgtype": "m.image",
+          "body": "b",
+          "file": {
+            "v": "v2",
+            "url": "mxc://hs1.usir.test/New",
+            "key": {
+              "kty": "oct",
+              "alg": "A256CTR",
+              "ext": true,
+              "k": "vfMqflepzFQUI00Y3mTsJ_wGKXGjmREWKuHT7zsq0Qk",
+              "key_ops": [
+                "encrypt",
+                "decrypt"
+              ]
+            },
+            "iv": "wSf7h0sBaCwAAAAAAAAAAA",
+            "hashes": {
+              "sha256": "TlDtO5rNbFx0mYie04Y1cm+4GhGtRVGJVfYXjFmyXT4"
+            }
+          },
+          "info": {
+            "thumbnail_file": {
+              "v": "v2",
+              "url": "mxc://hs1.usir.test/Small",
+              "key": {
+                "kty": "oct",
+                "alg": "A256CTR",
+                "ext": true,
+                "k": "TMxOyFD9sxMuJd9SEgnix3pnWFH7ysvFWES-Ldf4K2E",
+                "key_ops": [
+                  "encrypt",
+                  "decrypt"
+                ]
+              },
+              "iv": "OKOx6Zf9ewwAAAAAAAAAAA",
+              "hashes": {
+                "sha256": "g4Y7+s2GQUdtifMfJMWwOFk6pIBg7sAoyxODp8FxmBg"
+              }
+            }
+          }
+        },
+        "m.relates_to": {
+          "rel_type": "m.replace",
+          "event_id": "$s5zJ96Fmy3sNtk3z3SfQz5DNngh28dvr5S7nmusq3Mk"
+        }
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Old"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Small"
+        },
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "New"
+        }
+      ]
+    },
+    {
+      "id": "edit-of-an-edit",
+      "content": {
+        "m.new_content": {
+          "m.new_content": {
+            "url": "mxc://hs1.usir.test/Deep"
+          }
+        }
+      },
+      "files": []
+    },
+    {
+      "id": "picture-of-a-room",
+      "content": {
+        "url": "mxc://hs1.usir.test/Room"
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Room"
+        }
+      ]
+    },
+    {
+      "id": "picture-of-a-member",
+      "content": {
+        "membership": "join",
+        "displayname": "a",
+        "avatar_url": "mxc://hs1.usir.test/Face"
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Face"
+        }
+      ]
+    },
+    {
+      "id": "key-missing",
+      "content": {
+        "file": {
+          "url": "mxc://hs1.usir.test/NoKey"
+        }
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "NoKey"
+        }
+      ]
+    },
+    {
+      "id": "address-in-place-of-an-object",
+      "content": {
+        "file": "mxc://hs1.usir.test/Address"
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Address"
+        }
+      ]
+    },
+    {
+      "id": "object-in-place-of-an-address",
+      "content": {
+        "url": {
+          "url": "mxc://hs1.usir.test/Object"
+        }
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test",
+          "media_id": "Object"
+        }
+      ]
+    },
+    {
+      "id": "nothing-of-the-kind",
+      "content": {
+        "url": 5,
+        "file": {
+          "url": [
+            "mxc://hs1.usir.test/InList"
+          ]
+        },
+        "avatar_url": true,
+        "info": [
+          {
+            "thumbnail_url": "mxc://hs1.usir.test/InList"
+          }
+        ],
+        "m.new_content": [
+          {
+            "url": "mxc://hs1.usir.test/InList"
+          }
+        ]
+      },
+      "files": []
+    },
+    {
+      "id": "null",
+      "content": {
+        "url": null,
+        "file": null,
+        "info": null,
+        "m.new_content": null
+      },
+      "files": []
+    },
+    {
+      "id": "in-other-places",
+      "content": {
+        "body": "mxc://hs1.usir.test/Body",
+        "external_url": "mxc://hs1.usir.test/Elsewhere"
+      },
+      "files": []
+    },
+    {
+      "id": "server-with-a-port",
+      "content": {
+        "url": "mxc://hs1.usir.test:8448/a"
+      },
+      "files": [
+        {
+          "server_name": "hs1.usir.test:8448",
+          "media_id": "a"
+        }
+      ]
+    },
+    {
+      "id": "server-by-address",
+      "content": {
+        "url": "mxc://[2001:db8::1]/a"
+      },
+      "files": [
+        {
+          "server_name": "[2001:db8::1]",
+          "media_id": "a"
+        }
+      ]
+    },
+    {
+      "id": "server-in-capitals",
+      "content": {
+        "url": "mxc://Spam.Example/a"
+      },
+      "files": [
+        {
+          "server_name": "Spam.Example",
+          "media_id": "a"
+        }
+      ]
+    },
+    {
+      "id": "longest",
+      "content": {
+        "url": "mxc://a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.example/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "files": [
+        {
+          "server_name": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.example",
+          "media_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "id": "no-address-web",
+      "content": {
+        "url": "https://hs1.usir.test/a.png"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-capitals",
+      "content": {
+        "url": "MXC://hs1.usir.test/a"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-no-server",
+      "content": {
+        "url": "mxc:///a"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-no-file",
+      "content": {
+        "url": "mxc://hs1.usir.test/"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-server-only",
+      "content": {
+        "url": "mxc://hs1.usir.test"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-path",
+      "content": {
+        "url": "mxc://hs1.usir.test/a/b"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-up",
+      "content": {
+        "url": "mxc://hs1.usir.test/.."
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-query",
+      "content": {
+        "url": "mxc://hs1.usir.test/a?b"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-fragment",
+      "content": {
+        "url": "mxc://hs1.usir.test/a#auto"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-escape",
+      "content": {
+        "url": "mxc://hs1.usir.test/a%2Fb"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-space-before",
+      "content": {
+        "url": " mxc://hs1.usir.test/a"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-line-end",
+      "content": {
+        "url": "mxc://hs1.usir.test/a\n"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-no-server-name",
+      "content": {
+        "url": "mxc://hs1_usir/a"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-other-letters",
+      "content": {
+        "url": "mxc://hs1.usir.test/ä"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-server-too-long",
+      "content": {
+        "url": "mxc://a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.examples/a"
+      },
+      "files": []
+    },
+    {
+      "id": "no-address-file-too-long",
+      "content": {
+        "url": "mxc://hs1.usir.test/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "files": []
+    }
+  ]
+}

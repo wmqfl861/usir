@@ -3,8 +3,8 @@
 // The text pages and the home page (content/): each is there in Chinese and in English
 // with the same sections, its links stay on the website and in its language, the
 // self-hosting guide says only what the installer, the backup script and usir-admin can
-// do and asks for the server that the deployment's README asks for, and the page about
-// appeals gives the appeal period of the module.
+// do and asks for the server that the deployment's README asks for, and it and the page
+// about appeals give the module's own numbers.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -222,6 +222,15 @@ describe("the self-hosting guide", () => {
     expect(amounts.length).toBeGreaterThan(2);
     expect([...zh.matchAll(/约[占 ]*([\d.]+ GB)/g)].map((m) => m[1])).toEqual(amounts);
     expect([...en.matchAll(/about ([\d.]+ GB)/gi)].map((m) => m[1])).toEqual(amounts);
+  });
+
+  it("gives the room for the files of reports that the module has by default", () => {
+    const room = /REPORT_FILES_BYTES,\n\s+(?:(\d+) \* )?1024\*\*3,/.exec(sourceOf("governance"));
+    expect(room).not.toBeNull();
+    const amount = `${room?.[1] ?? 1} GB`;
+    const [zh, en] = pages.map((page) => page.body.text);
+    expect(zh).toContain(`每个举报人最多 ${amount}`);
+    expect(en).toContain(`No more than ${amount} for each account that reports`);
   });
 
   it("downloads the installer the way the deployment's README does", () => {

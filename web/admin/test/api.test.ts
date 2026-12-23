@@ -63,7 +63,10 @@ describe("AdminApi", () => {
     server.answer("POST", "/_usir/admin/v1/media/hs1.usir.test/a/view", 200, stored);
     const { signal } = new AbortController();
     const api = new AdminApi(server.fetch);
-    expect(await api.file("/media/hs1.usir.test/a/view", { v: 1 }, signal)).toEqual(stored);
+    expect(await api.file("/media/hs1.usir.test/a/view", { v: 1 }, signal)).toEqual({
+      bytes: stored,
+      keptFor: null,
+    });
     const [call] = server.calls;
     expect(call?.body).toEqual({ v: 1 });
     expect(call?.init).toMatchObject({
@@ -73,6 +76,24 @@ describe("AdminApi", () => {
       headers: { Accept: "*/*", "Content-Type": "application/json" },
     });
     expect(call?.init.signal).toBe(signal);
+  });
+
+  it("says for which report the module kept a file", async () => {
+    const server = new FakeServer();
+    const headers = { "usir-kept-for-report": "r_7Kq2VxZ1aB3cD4eF5gH6jw" };
+    server.answer(
+      "POST",
+      "/_usir/admin/v1/media/hs1.usir.test/a/view",
+      200,
+      Uint8Array.of(1),
+      headers,
+    );
+    const file = await new AdminApi(server.fetch).file(
+      "/media/hs1.usir.test/a/view",
+      { v: 1 },
+      new AbortController().signal,
+    );
+    expect(file).toEqual({ bytes: Uint8Array.of(1), keptFor: "r_7Kq2VxZ1aB3cD4eF5gH6jw" });
   });
 
   it("turns an error in place of a file into ApiError too", async () => {
