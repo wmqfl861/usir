@@ -26,6 +26,8 @@ pub struct MemoryArchive {
 struct Inner {
     data: Data,
     subscribers: Subscribers<Vec<ArchiveChange>>,
+    /// The next commit fails.
+    fails: bool,
 }
 
 #[derive(Clone, Default)]
@@ -52,8 +54,15 @@ impl MemoryArchive {
             inner: Mutex::new(Inner {
                 data: Data::default(),
                 subscribers: Subscribers::new(),
+                fails: false,
             }),
         }
+    }
+
+    /// Test control: the next commit fails, as on a full disk, and changes
+    /// nothing.
+    pub fn fail_next_commit(&self) {
+        self.lock().fails = true;
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -328,6 +337,9 @@ impl Archive for MemoryArchive {
             mutation.check()?;
         }
         let mut inner = self.lock();
+        if std::mem::take(&mut inner.fails) {
+            return Err(UsirError::internal("archive: the disk is full"));
+        }
         let mut data = inner.data.clone();
         let mut changes = Vec::new();
         for mutation in mutations {

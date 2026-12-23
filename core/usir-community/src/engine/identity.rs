@@ -104,7 +104,10 @@ impl Engine {
         let shown = shown.ok_or_else(|| UsirError::not_found("no question about this account"))?;
         match self.identity.confirm_contact(user, &shown).await {
             Ok(_) => {
-                self.lock().asked.remove(user);
+                let now = self.clock.now();
+                let mut inner = self.lock();
+                inner.asked.remove(user);
+                inner.reports.confirmed(user, now);
                 Ok(())
             }
             Err(e) if e.kind == ErrorKind::Conflict => {
@@ -115,16 +118,40 @@ impl Engine {
         }
     }
 
-    /// Checks who `user` is before this device hands them keys in `space`,
-    /// and gives the master key their devices must be signed with. Fails
-    /// with one of [`crate::codes`] when the identity does not hold or the user has
-    /// to confirm it first; with `Network` or `Unavailable` when it cannot
-    /// be checked now.
-    pub(super) async fn checked_key(&self, space: &RoomId, user: &UserId) -> Result<MasterKey> {
+    /// Checks who `user` is before this device hands them keys or sends them
+    /// a report, and gives the master key their devices must be signed with.
+    /// `used` is the one that it did so for before, if it did. Fails with one
+    /// of [`crate::codes`] when the identity does not hold or the user has to
+    /// confirm it first; with `Network` or `Unavailable` when it cannot be
+    /// checked now.
+    pub(super) async fn checked_key(&self, user: &UserId, used: Option<&MasterKey>) -> Result<MasterKey> {
+        let (master_key, question) = self.who_is(user, used).await?;
+        let mut inner = self.lock();
+        match question {
+            Some(shown) => {
+                inner.asked.insert(user.clone(), shown);
+            }
+            None if master_key.is_ok() => {
+                inner.asked.remove(user);
+            }
+            None => {}
+        }
+        master_key
+    }
+
+    /// The master key of `user` if this device can be sure of it, as
+    /// [`Self::checked_key`]; otherwise why not, and what the user would
+    /// confirm. Fails when it cannot be checked now.
+    pub(super) async fn who_is(
+        &self,
+        user: &UserId,
+        used: Option<&MasterKey>,
+    ) -> Result<(Result<MasterKey>, Option<ShownIdentity>)> {
         let check = self.identity.check_contact(user).await?;
         let updating = self.updating(user, &check);
         let Some(master_key) = check.master_key.clone() else {
-            return Err(refused(IDENTITY_NOT_SET_UP, "the account has no master key"));
+            let none = refused(IDENTITY_NOT_SET_UP, "the account has no master key");
+            return Ok((Err(none), None));
         };
         let registered = self.contacts.registered(user).await?;
         let registration = match &registered {
@@ -132,37 +159,30 @@ impl Engine {
             Registered::Key(key) => Registration::Key(key),
             Registered::Lost => Registration::Lost,
         };
-        let replaced = self.replaced(space, &check);
-        match check.action(registration) {
-            ContactAction::Proceed if !replaced => {
-                self.lock().asked.remove(user);
-                Ok(master_key)
-            }
+        let replaced = replaced(&check, used);
+        let refusal = match check.action(registration) {
+            ContactAction::Proceed if !replaced => return Ok((Ok(master_key), None)),
             ContactAction::Proceed | ContactAction::Ask => {
-                if let Some(shown) = check.shown() {
-                    self.lock().asked.insert(user.clone(), shown);
-                }
                 let changed = replaced || check.verdict() == IdentityVerdict::Changed;
-                if registered == Registered::Lost && !changed {
+                let error = if registered == Registered::Lost && !changed {
                     let detail = "who the direct chat with the account was with is lost";
-                    return Err(refused(IDENTITY_NO_RECORD, detail));
-                }
-                Err(identity_changed())
+                    refused(IDENTITY_NO_RECORD, detail)
+                } else {
+                    identity_changed()
+                };
+                return Ok((Err(error), check.shown()));
             }
-            ContactAction::Refuse if check.verdict() == IdentityVerdict::Unbound => Err(refused(
-                IDENTITY_UNPROVEN,
-                "the key identity declared no encryption identity",
-            )),
-            ContactAction::Refuse if updating => Err(UsirError::new(
+            ContactAction::Refuse if check.verdict() == IdentityVerdict::Unbound => {
+                refused(IDENTITY_UNPROVEN, "the key identity declared no encryption identity")
+            }
+            ContactAction::Refuse if updating => UsirError::new(
                 ErrorKind::Unavailable,
                 IDENTITY_UPDATING,
                 "the key identity has not declared its new encryption identity yet",
-            )),
-            ContactAction::Refuse => Err(refused(
-                IDENTITY_WARNING,
-                "the declaration of the key identity does not hold",
-            )),
-        }
+            ),
+            ContactAction::Refuse => refused(IDENTITY_WARNING, "the declaration of the key identity does not hold"),
+        };
+        Ok((Err(refusal), None))
     }
 
     /// Whether the account seems to be renewing its encryption identity: its
@@ -182,14 +202,13 @@ impl Engine {
             }
         }
     }
+}
 
-    /// Whether the account's invitations in `space` that are still going out
-    /// were for another master key than it uses now, and the user has not
-    /// accepted this one. Whatever a direct chat registered since. A key
-    /// identity declares its master key: there the verdict tells.
-    fn replaced(&self, space: &RoomId, check: &IdentityCheck) -> bool {
-        let invited = self.sees_through(space, &check.user_id);
-        let accepted = check.accepted == check.master_key;
-        check.key_identity.is_none() && !accepted && invited.is_some_and(|key| Some(key) != check.master_key)
-    }
+/// Whether the account uses another master key now than `used`, the one that
+/// this device handed it something for before, and the user has not accepted
+/// this one. Whatever a direct chat registered since. A key identity declares
+/// its master key: there the verdict tells.
+fn replaced(check: &IdentityCheck, used: Option<&MasterKey>) -> bool {
+    let accepted = check.accepted == check.master_key;
+    check.key_identity.is_none() && !accepted && used.is_some_and(|key| Some(key) != check.master_key.as_ref())
 }

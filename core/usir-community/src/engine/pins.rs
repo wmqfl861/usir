@@ -132,14 +132,11 @@ impl Engine {
         })
     }
 
-    /// Whether `room` has the message `id`: a server keeps the event of one
-    /// that was taken back or deleted, without its content.
+    /// Whether `room` has the message `id`: not when it was taken back or
+    /// deleted.
     async fn has_message(&self, room: &RoomId, id: &EventId) -> Result<bool> {
         match self.matrix.event(room, id).await {
-            Ok(event) => {
-                let empty = event.content.as_object().is_none_or(serde_json::Map::is_empty);
-                Ok(event.state_key.is_none() && !empty)
-            }
+            Ok(event) => Ok(event.state_key.is_none()),
             Err(e) if e.kind == ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
