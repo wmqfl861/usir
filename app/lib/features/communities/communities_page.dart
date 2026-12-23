@@ -8,6 +8,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../scan/scan_page.dart';
 import 'community_page.dart';
 import 'community_row.dart';
 import 'community_value.dart';
@@ -25,6 +26,7 @@ class CommunitiesPage extends StatelessWidget {
     return ReadOnlyValue(
       builder: (context, readOnly) => UsirPage.custom(
         title: texts.communitiesTitle,
+        actions: [ScanButton(enabled: !readOnly)],
         banner: readOnly ? StatusBanner(text: texts.communitiesReadOnly) : null,
         body: CommunitiesValue(
           builder: (context, communities) {

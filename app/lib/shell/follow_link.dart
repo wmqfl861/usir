@@ -6,6 +6,7 @@ import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/error.dart';
 import '../design/design.dart';
 import '../features/common/common.dart';
+import '../features/communities/preview_page.dart';
 import '../features/messages/person_page.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import 'core_scope.dart';
@@ -25,9 +26,7 @@ abstract final class LinkErrorCodes {
 /// that is not theirs (`askFirst`).
 Widget? pageOfLink(String link, LinkTarget target) => switch (target) {
   LinkTarget_User() => PersonPage(link: link, target: target),
-  // The page with the preview of a community comes with the other pages of
-  // the communities.
-  LinkTarget_Community() ||
+  LinkTarget_Community() => CommunityPreviewPage.ofLink(target),
   LinkTarget_VerifiedInPerson() ||
   LinkTarget_AnotherAccount() ||
   LinkTarget_Migration() ||
@@ -88,12 +87,6 @@ Future<void> followLink(
         confirmLabel: texts.scanWebOpen,
       );
       if (open && context.mounted) await openAddress(context, url);
-    case LinkTarget_Community():
-      await tell(
-        context,
-        title: texts.scanCommunityTitle,
-        text: CommonLocalizations.of(context).commonErrorUnsupported,
-      );
     case LinkTarget_NotHere(kind: LinkKind.migration):
       await tell(
         context,
@@ -108,8 +101,10 @@ Future<void> followLink(
       break;
     case LinkTarget_NotHere() ||
         LinkTarget_LoginCallback() ||
-        // Not from these entries.
+        // They have pages.
         LinkTarget_User() ||
+        LinkTarget_Community() ||
+        // Not from these entries.
         LinkTarget_VerifiedInPerson() ||
         LinkTarget_AnotherAccount() ||
         LinkTarget_Migration():

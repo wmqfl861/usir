@@ -7,6 +7,7 @@ import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../common/common.dart';
+import '../scan/scan_page.dart';
 import 'chat_row.dart';
 import 'l10n/messages_localizations.dart';
 import 'notice_entries.dart';
@@ -30,6 +31,7 @@ class MessagesPage extends StatelessWidget {
         return UsirPage.custom(
           title: texts.messagesTitle,
           actions: [
+            ScanButton(enabled: !readOnly),
             IconButton(
               key: const Key('messages.start'),
               tooltip: texts.messagesStart,

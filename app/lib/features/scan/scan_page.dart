@@ -24,6 +24,23 @@ class ScanPage extends StatefulWidget {
   State<ScanPage> createState() => _ScanPageState();
 }
 
+/// Opens the [ScanPage], from the bar at the top of a tab.
+class ScanButton extends StatelessWidget {
+  const ScanButton({super.key = const Key('scan.open'), required this.enabled});
+
+  /// Whether what a code leads to can be of use now.
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: ScanLocalizations.of(context).scanTitle,
+    icon: const Icon(Icons.qr_code_scanner),
+    onPressed: enabled
+        ? () => openPage<void>(context, const ScanPage(), modal: true)
+        : null,
+  );
+}
+
 class _ScanPageState extends State<ScanPage> {
   /// Whether it is working on a text.
   bool _busy = false;

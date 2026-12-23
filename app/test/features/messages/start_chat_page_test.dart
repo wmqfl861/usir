@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/features/communities/preview_page.dart';
 import 'package:usir_app/features/messages/compose_request_page.dart';
 import 'package:usir_app/features/messages/person_page.dart';
 import 'package:usir_app/features/messages/start_chat_page.dart';
@@ -92,7 +93,6 @@ void main() {
       ('https://example.org/', '认不出这个链接或账号 ID，请核对一遍。'),
       // Only the start of a link of ours.
       ('usir:', '这个链接不完整或者有错，请对方重新复制一次。'),
-      ('link of a community', '这是社群的链接，不是一个人的。请到“社群”页打开它。'),
       (me, '这是你自己的账号。'),
       // The same account, as somebody might type it.
       ('@ume:USIR.Test', '这是你自己的账号。'),
@@ -106,6 +106,12 @@ void main() {
       await settle(tester);
       expect(find.text(problem), findsNothing, reason: input);
     }
+  });
+
+  testWidgets('opens the link of a community as well', (tester) async {
+    await pumpPage(tester, signedIn(MockChatsApi(), links: _links), _page);
+    await _next(tester, 'link of a community');
+    expect(find.byType(CommunityPreviewPage), findsOneWidget);
   });
 
   testWidgets('goes on only once there is something', (tester) async {
