@@ -273,8 +273,8 @@ async fn a_new_global_name_does_not_replace_the_nickname_for_long() {
 }
 
 /// Taking the nickname away gives the rooms back to the global profile:
-/// also when the device that did it was gone before it came to them, and
-/// not where another name shows than the nickname.
+/// also when the device that did it was gone before it came to them, or
+/// another one was still at the nickname. Another name than that stays.
 #[tokio::test]
 async fn without_a_nickname_the_global_name_shows() {
     let c = Community::new("open").await;
@@ -293,14 +293,20 @@ async fn without_a_nickname_the_global_name_shows() {
     };
     let general = c.room("general");
     phone.client.set_own_room_profile(general, &other_name).await.unwrap();
-    phone_knobs.names_set();
     phone.settle().await;
     assert_eq!(phone.nickname(&c), None);
+    let late = RoomProfile {
+        displayname: Some(NICKNAME.to_owned()),
+        ..RoomProfile::default()
+    };
+    phone.client.set_own_room_profile(&c.space, &late).await.unwrap();
+    phone.settle().await;
+    phone_knobs.names_set();
     assert!(soon(phone.at_the_deadline(&c).await));
     let mut shown = everywhere(GLOBAL);
     shown[1] = "别的名字".to_owned();
     assert_eq!(c.names_of(&phone.id).await, shown);
-    assert_eq!(phone_knobs.names_set(), 3);
+    assert_eq!(phone_knobs.names_set(), 4);
     assert_eq!(phone.engine.next_deadline(), None);
 
     // There is none to take away.
@@ -410,7 +416,7 @@ async fn a_nickname_that_could_not_be_read_comes_later() {
 #[tokio::test]
 async fn a_room_alone_is_corrected() {
     let mut c = Community::new("open").await;
-    let (alice, _) = c.named_member("alice").await;
+    let (alice, knobs) = c.named_member("alice").await;
     alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
     alice.at_the_deadline(&c).await;
     alice.settle().await;
@@ -440,9 +446,70 @@ async fn a_room_alone_is_corrected() {
     c.owner.send_state(&c.space, channels).await.unwrap();
     c.write_status(&[]).await;
     alice.settle().await;
+    knobs.names_set();
     alice.at_the_deadline(&c).await;
     let own = alice.client.state(&new, "m.room.member", alice.id.as_str()).await;
     assert_eq!(own.unwrap().unwrap()["displayname"], NICKNAME);
+    // The others are none the worse for a new channel.
+    assert_eq!(knobs.names_set(), 1);
+}
+
+/// What overwrote the nickname did so in more rooms than the device hears of.
+/// One is enough for it to see to all of them, whichever it is: also when
+/// the app closed in between, and when the account came into another channel
+/// since, which says nothing about the others.
+#[tokio::test]
+async fn a_change_that_no_sync_brought_is_corrected_with_the_others() {
+    let mut c = Community::new("open").await;
+    let (mut alice, knobs) = c.named_member("alice").await;
+    alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
+    alice.at_the_deadline(&c).await;
+    let new = c.create_channel("new").await;
+    let mut channels = CHANNELS.to_vec();
+    channels.push(("new", "新的", "chat", 9));
+    let channels = StateEvent::new(events::CHANNELS, channel_list(&channels));
+    c.owner.send_state(&c.space, channels).await.unwrap();
+    c.write_status(&[]).await;
+    alice.settle().await;
+    let (space, talk) = (&c.space, c.room("talk"));
+    for (n, (heard, meanwhile)) in [
+        (space, "joined"),
+        (talk, "nothing"),
+        (talk, "closed"),
+        (space, "offline, closed"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut missed = BTreeMap::new();
+        for room in std::iter::once(space).chain(c.rooms.values()).filter(|r| *r != heard) {
+            // The account is not in the new channel yet, the first time.
+            let own = alice.client.state(room, "m.room.member", alice.id.as_str()).await;
+            missed.extend(own.ok().flatten().map(|own| (room.clone(), own)));
+        }
+        *knobs.missed.lock().unwrap() = missed;
+        let name = format!("爱丽丝{n}");
+        c.global_name(&alice, &name);
+        alice.settle().await;
+        if meanwhile == "joined" {
+            c.server.force_join(&new, &alice.id).unwrap();
+            alice.settle().await;
+        }
+        if meanwhile.contains("offline") {
+            knobs.names_until_offline.store(0, Ordering::SeqCst);
+            alice.at_the_deadline(&c).await;
+            knobs.names_until_offline.store(u32::MAX, Ordering::SeqCst);
+        }
+        if meanwhile.contains("closed") {
+            alice = alice.restart_flaky(&c, &knobs).await;
+            alice.engine.start().await.unwrap();
+        }
+        assert_eq!(c.names_of(&alice.id).await, everywhere(&name));
+        alice.at_the_deadline(&c).await;
+        assert_eq!(c.names_of(&alice.id).await, everywhere(NICKNAME), "{n}, {meanwhile}");
+        knobs.missed.lock().unwrap().clear();
+        assert_eq!(alice.engine.next_deadline(), None);
+    }
 }
 
 /// The channels this device joins on its own, by an invitation or by the

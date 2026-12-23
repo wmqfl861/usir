@@ -69,6 +69,13 @@ class _SlowSecurity extends MockSecurityApi {
   }
 }
 
+/// The storage of the phone is full.
+class _FullSecurity extends MockSecurityApi {
+  @override
+  Future<void> dismissAlert({required SecurityAlert alert}) async =>
+      throw MockErrors.storageFull;
+}
+
 void main() {
   setUpGoldens();
 
@@ -115,6 +122,12 @@ void main() {
   pageGolden(
     'change_recovery_key',
     page: () => const ChangeRecoveryPage(has: RecoveryState.key),
+  );
+
+  pageGolden(
+    'recovery_reminder',
+    page: () =>
+        const ChangeRecoveryPage(has: RecoveryState.missing, isReminder: true),
   );
 
   pageGolden(
@@ -325,6 +338,55 @@ void main() {
       await goBack(tester);
       expect(find.byType(ChangeRecoveryPage), findsOneWidget);
       expect(phone.recoverySecret, 'the old one');
+    });
+  });
+
+  group('a reminder some days later', () {
+    const alert = SecurityAlert.recoveryMissing;
+
+    /// Has the app bring up what is missing, and the user tap on it.
+    Future<MockPhone> start(
+      WidgetTester tester, {
+      bool canPutOff = true,
+    }) async {
+      final phone = MockPhone.regular()..updateSecurity(alerts: [alert]);
+      final security = canPutOff ? MockSecurityApi() : _FullSecurity();
+      await startApp(tester, MockUsirApp(phone: phone, security: security));
+      await tapOn(tester, key('banner.alert'));
+      expect(find.byType(ChangeRecoveryPage), findsOneWidget);
+      return phone;
+    }
+
+    testWidgets('leads to a recovery key', (tester) async {
+      final phone = await start(tester);
+      await tapOn(tester, key('recovery.makeKey'));
+      expect(systemOf(tester).ownerReasons, ['生成恢复密钥']);
+      await _typeEnd(tester);
+      await tapOn(tester, key('recovery.set'));
+      expect(phone.security.value.recovery, RecoveryState.key);
+      expect(find.byType(HomeTabs), findsOneWidget);
+      expect(key('banner.alert'), findsNothing);
+    });
+
+    testWidgets('stays when the user only looks', (tester) async {
+      await start(tester);
+      await goBack(tester);
+      expect(key('banner.alert'), findsOneWidget);
+    });
+
+    testWidgets('can be put off', (tester) async {
+      final phone = await start(tester);
+      await tapOn(tester, key('recovery.later'));
+      expect(find.byType(ChangeRecoveryPage), findsNothing);
+      expect(key('banner.alert'), findsNothing);
+      expect(phone.security.value.recovery, RecoveryState.missing);
+    });
+
+    testWidgets('says why it cannot be put off', (tester) async {
+      await start(tester, canPutOff: false);
+      await tapOn(tester, key('recovery.later'));
+      expect(find.byType(ChangeRecoveryPage), findsOneWidget);
+      expect(find.textContaining('存储空间'), findsOneWidget);
     });
   });
 

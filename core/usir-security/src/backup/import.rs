@@ -28,6 +28,7 @@ use super::origin::Origin;
 use super::rows::from_line;
 use super::{BackupError, codes};
 use crate::declaration::DeclarationError;
+use crate::migration::Recognized;
 use crate::provider::{self, DeviceIdentity, KeysTaken};
 
 /// How many rows are written at a time.
@@ -111,6 +112,9 @@ struct Account {
     direct_chats: Arc<dyn ModuleImport>,
     from: ImportSource,
     origin: Origin,
+    /// The backup comes from the old phone of the account, which this phone
+    /// has recognized.
+    of_old_phone: bool,
     /// When the backup was written.
     created: Timestamp,
     /// What it remembers about contacts, by key: put together with what this
@@ -146,6 +150,8 @@ pub struct Import {
     /// The rest of the backup cannot be read, and the user wants what is
     /// before it.
     stopped: bool,
+    /// The first line of the archive has come.
+    in_archive: bool,
     batch: Batch,
     /// The conversation of the last message that was written.
     last: Option<ConversationId>,
@@ -181,10 +187,27 @@ impl Import {
             direct_chats,
             from,
             origin,
+            of_old_phone: false,
             created: Timestamp::UNIX_EPOCH,
             contacts: Vec::new(),
         };
         Self::new(reader, archive, Some(account), accept_damaged)
+    }
+
+    /// Takes everything that the old phone of the account sends face to face,
+    /// once [`crate::migration`] has recognized it; otherwise like
+    /// [`Self::into_account`] with [`Origin::Own`].
+    pub(crate) fn from_old_phone(
+        identity: Arc<DeviceIdentity>,
+        direct_chats: Arc<dyn ModuleImport>,
+        _: Recognized,
+    ) -> Self {
+        let (from, origin) = (ImportSource::OldPhone, Origin::Own);
+        let mut import = Self::into_account(BackupReader::from_body(), identity, direct_chats, from, origin, false);
+        if let Some(account) = &mut import.account {
+            account.of_old_phone = true;
+        }
+        import
     }
 
     /// Takes what can be read of the backup of `reader`, whosever it is, into
@@ -201,10 +224,16 @@ impl Import {
             account,
             accept_damaged,
             stopped: false,
+            in_archive: false,
             batch: Batch::default(),
             last: None,
             imported: Imported::default(),
         }
+    }
+
+    /// Whether everything before the archive is taken in.
+    pub(crate) fn has_keys(&self) -> bool {
+        self.in_archive
     }
 
     /// The next bytes of the backup. `false` when the rest of it is not
@@ -263,7 +292,12 @@ impl Import {
         };
         // Found out again: the key may have been replaced since the user was
         // asked.
-        if account.origin == Origin::Unknown || account.identity.backup_origin(front).await? != account.origin {
+        let origin = if account.of_old_phone {
+            account.identity.origin_from_old_phone(front).await?
+        } else {
+            account.identity.backup_origin(front).await?
+        };
+        if origin == Origin::Unknown || origin != account.origin {
             return Err(UsirError::new(
                 ErrorKind::Forbidden,
                 codes::NOT_OWN,
@@ -287,6 +321,7 @@ impl Import {
     }
 
     async fn line(&mut self, kind: LineKind, line: JsonObject) -> Result<()> {
+        self.in_archive = true;
         let Some(row) = from_line(kind, line) else {
             self.imported.left_out += 1;
             return Ok(());

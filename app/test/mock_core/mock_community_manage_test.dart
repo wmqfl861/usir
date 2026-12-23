@@ -236,6 +236,26 @@ void main() {
     await expectLater(community.change(change: list), _isForbidden);
   });
 
+  test('applications count only while the community takes them', () async {
+    final community = await _mine(JoinMode.approval)
+      ..receiveApplication(_carolApplies);
+    final lists = _Lists(community);
+    await pumpEventQueue();
+    expect((community.current.applications, lists.applications), (1, 1));
+    // The applicant still waits when the owner changes it back.
+    for (final (mode, count) in [
+      (JoinMode.invite, 0),
+      (JoinMode.approval, 1),
+    ]) {
+      await _apply(community, CommunityChange.joinMode(joinMode: mode));
+      await pumpEventQueue();
+      expect(
+        (community.current.applications, lists.applications),
+        (count, count),
+      );
+    }
+  });
+
   test('asking for approval encrypts, for good', () async {
     final community = await _mine();
     final lists = _Lists(community);

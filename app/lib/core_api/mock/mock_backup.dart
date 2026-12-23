@@ -97,6 +97,13 @@ abstract final class MockBackupErrors {
     message: 'the other phone was refused (mock core)',
   );
 
+  /// The two phones lost each other on the way.
+  static const migrationInterrupted = UsirError(
+    kind: ErrorKind.network,
+    code: 'USIR_BACKUP_MIGRATION_INTERRUPTED',
+    message: 'the other phone is gone (mock core)',
+  );
+
   /// The account has set up neither a recovery key nor a password.
   static const recoveryDisabled = UsirError(
     kind: ErrorKind.conflict,

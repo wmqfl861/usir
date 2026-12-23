@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use common::{cases, hex, id, load, text, to_hex};
+use common::{bytes_of, cases, hex, id, load, text, to_hex};
 use serde_json::{Value as Json, json};
 use sha2::{Digest as _, Sha256};
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front, LineKind};
@@ -24,23 +24,6 @@ use usir_types::{Rng, UserId};
 use zeroize::Zeroizing;
 
 mod common;
-
-/// The bytes that a list of pieces stands for.
-fn bytes_of(pieces: &Json, base: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for piece in pieces.as_array().unwrap() {
-        if let Some(text) = piece["text"].as_str() {
-            out.extend_from_slice(text.as_bytes());
-        } else if let Some(digits) = piece["hex"].as_str() {
-            let times = piece["times"].as_u64().unwrap_or(1) as usize;
-            out.extend_from_slice(&hex(digits).repeat(times));
-        } else {
-            let [from, to] = [0, 1].map(|i| piece["base"][i].as_u64().unwrap() as usize);
-            out.extend_from_slice(&base[from..to]);
-        }
-    }
-    out
-}
 
 fn sha256(bytes: &[u8]) -> String {
     to_hex(&Sha256::digest(bytes))

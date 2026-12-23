@@ -115,6 +115,9 @@ String limitText(BuildContext context, JoinLimit limit, int? max) {
   };
 }
 
+/// How many announcements can be pinned (`Community.pinnedAnnouncements`).
+const _mostPinned = 10;
+
 /// Why something with a community did not work.
 String communityErrorText(BuildContext context, UsirError error) {
   final texts = CommunitiesLocalizations.of(context);
@@ -139,8 +142,11 @@ String communityErrorText(BuildContext context, UsirError error) {
       },
       _ => texts.communitiesLimitUnknown,
     },
+    'USIR_COMMUNITY_TOO_MANY_PINNED' => texts.communitiesErrorTooManyPinned(
+      _mostPinned,
+    ),
     'M_FORBIDDEN' => texts.communitiesErrorForbidden,
-    _ => errorText(context, error),
+    _ => fileErrorText(context, error),
   };
 }
 

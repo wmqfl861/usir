@@ -1,31 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The C7 test vectors of `contracts/testvectors/`: account IDs, canonical
-//! JSON, signatures, OIDC nonces, and WP4's identity formats, links and
-//! encrypted records. Every case of every file these formats cover runs
+//! JSON, signatures, OIDC nonces, and WP4's identity formats, links,
+//! encrypted records and what two phones say face to face. Every case of every file these formats cover runs
 //! here, so Rust gives the same answers as the Python reference
 //! implementation, the server modules and the website.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
-use common::{cases, hex, id, load, text, to_hex};
+use common::{bytes_of, cases, hex, id, load, text, to_hex};
 use hkdf::Hkdf;
 use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
 use usir_security::account_id::{self, AccountKind};
+use usir_security::backup::import::Imported;
 use usir_security::canonical_json::{self, Value};
 use usir_security::declaration::{self, ChainComparison};
 use usir_security::key_reauth::{self, ReauthPurpose};
 use usir_security::links::{Link, MigrationCode, OidcOutcome, Site};
+use usir_security::migration::frame::{Frame, StopReason};
+use usir_security::migration::hello::{Expected, ExpectedDevice, Hello, Role};
+use usir_security::migration::{digits, hello};
 use usir_security::mnemonic::{self, Language};
 use usir_security::own_chain::{self, OwnChain};
 use usir_security::record_key::BoundRecordKey;
 use usir_security::sealed::{self, RecordKey};
 use usir_security::seed::IdentitySeed;
 use usir_security::{b64, key_login, oidc_nonce, rotation_proof, signing};
-use usir_types::Rng;
 use usir_types::time::Timestamp;
+use usir_types::{DeviceId, Rng, UserId};
 
 mod common;
 
@@ -987,5 +991,143 @@ fn record_keys_with_their_master_key() {
         let keys = BoundRecordKey::from_content(&case["content"]);
         let expected = (text(case, "result") == "valid").then(|| expected_keys(case));
         assert_eq!(keys.as_ref().map(keys_in_hex), expected, "{}", id(case));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// migration/
+
+fn role(name: &str) -> Role {
+    match name {
+        "old" => Role::Old,
+        "new" => Role::New,
+        _ => panic!("no such phone: {name}"),
+    }
+}
+
+#[test]
+fn hellos_are_written_as_the_vectors_show() {
+    let data = load("migration/hello.json");
+    let keys = signing_keys(&data);
+    for case in cases(&data, "made") {
+        let made = Hello {
+            role: role(text(case, "role")),
+            user_id: UserId::new(text(case, "user_id")),
+            handshake: key32(text(case, "handshake")),
+            device_id: case["device_id"].as_str().map(DeviceId::new),
+            commit: case["commit"].as_str().map(key32),
+        };
+        let (_, key) = keys.iter().find(|(name, _)| name == text(case, "key")).unwrap();
+        let mut object = made.to_object();
+        signing::sign(&mut object, key).unwrap();
+        let made = Value::Object(object).to_canonical().unwrap();
+        assert_eq!(made, text(case, "text"), "{}", id(case));
+    }
+}
+
+#[test]
+fn hellos_read_as_the_vectors_show() {
+    let data = load("migration/hello.json");
+    let mut valid = 0;
+    for case in cases(&data, "read") {
+        let (user_id, handshake) = (UserId::new(text(case, "user_id")), key32(text(case, "handshake")));
+        let device = |field: &str| case["device"][field].as_str().map(DeviceId::new);
+        let (this, not_this) = (device("is"), device("is_not"));
+        let expected = Expected {
+            role: role(text(case, "role")),
+            user_id: &user_id,
+            handshake: &handshake,
+            device: match (&this, &not_this) {
+                (Some(device), None) => ExpectedDevice::This(device),
+                (None, Some(own)) => ExpectedDevice::NotThis(own),
+                _ => ExpectedDevice::NoDevice,
+            },
+        };
+        let public_key = key32(text(case, "public_key"));
+        let read = hello::read(text(case, "text"), &expected).and_then(|hello| hello.verify(&public_key));
+        assert_eq!(result_of(read, |e| e.code()), text(case, "result"), "{}", id(case));
+        if let Ok(commit) = read {
+            assert_eq!(commit, case["commit"].as_str().map(key32), "{}", id(case));
+            valid += 1;
+        }
+    }
+    assert_eq!(valid, 5);
+}
+
+#[test]
+fn digits_of_a_migration() {
+    let data = load("migration/digits.json");
+    for case in cases(&data, "cases") {
+        let [handshake, old, new] = ["handshake", "old", "new"].map(|field| key32(text(case, field)));
+        let commit = digits::commitment(&handshake, &old);
+        assert_eq!(b64::encode(&commit), text(case, "commit"), "{}", id(case));
+        assert_eq!(
+            digits::digits(&handshake, &old, &new),
+            text(case, "digits"),
+            "{}",
+            id(case)
+        );
+    }
+    for case in cases(&data, "typed") {
+        let digits = digits::typed(text(case, "text"));
+        assert_eq!(digits.as_deref(), case["digits"].as_str(), "{}", id(case));
+    }
+}
+
+/// A frame of the vectors.
+fn frame_of(case: &Json) -> Frame {
+    let frame = &case["frame"];
+    let count = |field: &str| {
+        frame[field]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{}: no {field}", id(case)))
+    };
+    let bytes = || bytes_of(&frame["bytes"], b"");
+    match frame["type"].as_str().unwrap() {
+        "hello" => Frame::Hello(frame["text"].as_str().unwrap().to_owned()),
+        "nonce" => Frame::Nonce(bytes().try_into().unwrap()),
+        "ready" => Frame::Ready,
+        "start" => Frame::Start {
+            about_bytes: count("about_bytes"),
+        },
+        "data" => Frame::Data(bytes().into()),
+        "end" => Frame::End {
+            left_out: count("left_out"),
+        },
+        "taken" => Frame::Taken(count("bytes_taken")),
+        "done" => Frame::Done(Imported {
+            conversations: count("conversations"),
+            messages: count("messages"),
+            room_keys: count("room_keys"),
+            left_out: count("left_out"),
+            needs_update: frame["needs_update"].as_bool().unwrap(),
+            unsent: count("unsent"),
+        }),
+        "alive" => Frame::Alive,
+        "stop" => Frame::Stop(match frame["reason"].as_str().unwrap() {
+            "cancelled" => StopReason::Cancelled,
+            "not_own" => StopReason::NotOwn,
+            "wrong_digits" => StopReason::WrongDigits,
+            "failed" => StopReason::Failed,
+            other => panic!("{}: no such reason {other}", id(case)),
+        }),
+        other => panic!("{}: no such frame {other}", id(case)),
+    }
+}
+
+#[test]
+fn frames_of_a_migration() {
+    let data = load("migration/frames.json");
+    let sent = |case: &Json| bytes_of(&case["sent"], b"");
+    for case in cases(&data, "frames") {
+        let frame = frame_of(case);
+        assert_eq!(frame.encode(), Some(sent(case)), "{}", id(case));
+        assert_eq!(Frame::decode(sent(case)), Some(frame), "{}", id(case));
+    }
+    for case in cases(&data, "read") {
+        assert_eq!(Frame::decode(sent(case)), Some(frame_of(case)), "{}", id(case));
+    }
+    for case in cases(&data, "refused") {
+        assert_eq!(Frame::decode(sent(case)), None, "{}", id(case));
     }
 }

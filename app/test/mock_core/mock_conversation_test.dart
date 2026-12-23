@@ -496,6 +496,27 @@ void main() {
       expect(mention.target, member);
     });
 
+    test('gives a picture the name that the app gives it, if any', () async {
+      final conversation = MockConversation('c');
+      Future<String?> nameOf(String? name) async {
+        final id = await conversation.send(
+          message: NewMessage(
+            content: NewContent.image(
+              path: '/cache/20260701_143000.jpg',
+              original: true,
+              name: name,
+            ),
+          ),
+        );
+        final content = conversation.message(id)!.content;
+        return (content as MessageContent_Image).file.name;
+      }
+
+      expect(await nameOf('路线图.jpg'), '路线图.jpg');
+      // The name of the copy is nobody's business.
+      expect(await nameOf(null), isNull);
+    });
+
     test('takes nothing in when the phone cannot', () async {
       final conversation = MockConversation('c')..refusal = MockErrors.offline;
       const message = NewMessage(

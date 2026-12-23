@@ -334,5 +334,53 @@
         "format": "decimalPattern"
       }
     }
+  },
+  "adminFileUsage": "文件空间",
+  "@adminFileUsage": {
+    "description": "Row on the page adminManage, and title of the page that it opens: how much space the files of each member take."
+  },
+  "adminFileUsageRowText": "每名成员占用多少，删除群文件",
+  "@adminFileUsageRowText": {
+    "description": "Explains adminFileUsage in the row."
+  },
+  "adminFileUsageText": "只统计账号在 {server} 的成员，占用最多的在最前面。除了群文件，群公告里的文件，还有聊天频道里没有到期的图片、语音和文件，也算在内。点一名成员，可以看这名成员上传的群文件。",
+  "@adminFileUsageText": {
+    "description": "Above the members on the page adminFileUsage. The server is that of the user’s own account.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
+  },
+  "adminFileUsageNone": "还没有成员占用文件空间",
+  "@adminFileUsageNone": {
+    "description": "On the page adminFileUsage when no member has files."
+  },
+  "adminFileUsageOff": "现在不能查看文件空间",
+  "@adminFileUsageOff": {
+    "description": "On the page adminFileUsage for somebody who is no longer an admin."
+  },
+  "adminFileUsageOffText": "只有群主和管理员能查看。",
+  "@adminFileUsageOffText": {
+    "description": "Below adminFileUsageOff."
+  },
+  "adminFilesOf": "{name} 的群文件",
+  "@adminFilesOf": {
+    "description": "Title of the page with the group files that one member uploaded.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "小雨"
+      }
+    }
+  },
+  "adminFilesOfNone": "没有这名成员上传的群文件",
+  "@adminFilesOfNone": {
+    "description": "On the page adminFilesOf."
+  },
+  "adminFilesOfNoneText": "占用的空间来自群公告里的文件，或者聊天频道里的图片、语音和文件。聊天频道里的到期以后自动清除。",
+  "@adminFilesOfNoneText": {
+    "description": "Explains adminFilesOfNone."
   }
 }
