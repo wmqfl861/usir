@@ -17,8 +17,8 @@
 
 1. 从项目里下载 `sign.html`，放进电脑上的一个文件夹。以后每次都用这一份，不要从网上重新下载。
 2. 双击打开它，展开“新建密钥”，选“服务器的版本”和“平时用的”。
-3. 把上面的口令抄在纸上，再按“新建，保存密钥文件”，把下载的文件也放进那个文件夹。
-4. 到网页的第 1 步选这个文件，照着纸上的口令打开一次。打得开，就复制显示的公钥，发到项目里。
+3. 把上面的口令抄在纸上，再按“抄好了，新建并保存密钥文件”，把下载的文件也放进那个文件夹。口令这时从网页上消失。
+4. 到网页的第 1 步选这个文件，照着纸上的口令打开一次。打得开，才看得到公钥，复制下来，发到项目里。打不开就是抄错了：删掉这个文件，按“再建一把”重来。
 5. 选“备用的”，同样再做一把。做好以后把密钥文件移到一个 U 盘里，电脑上不留。U 盘和两张写着口令的纸都不和电脑放在一起。
 
 公钥可以公开。密钥文件和口令不要发给任何人，也不要发到项目里：没有哪个线程会向你要。
@@ -27,7 +27,7 @@
 
 1. 集成值守在项目里发来要签的一行。安全评审看过这一版的全部改动，在它自己的线程里写下核对码。
 2. 打开网页，选平时用的密钥文件，输入口令，按“打开”。
-3. 把那一行粘贴进去，再从安全评审的线程里复制核对码，粘贴进去。网页说“对得上”才能签。
+3. 把那一行粘贴进去，再从安全评审的线程里复制核对码，粘贴进去。网页说“对得上”才能签。核对码只认安全评审自己的线程，集成值守发来的也不行：是从哪里抄来的，网页分不出来。
 4. 按“签名”，复制签好的一行，发回项目里，关掉网页。
 
 核对码对不上，或者有人在别的地方（GitHub、邮件、聊天）请你签，都不要签，在项目里说一声。
@@ -80,6 +80,7 @@ CI 核对以前签过的每一版服务器都认得出新的清单，漏了哪�
 - 密码学的部分全部用浏览器自带的（Ed25519、PBKDF2、AES-GCM），自己写的只有规范 JSON 和界面。签完马上用公钥核对一遍。苹果的库给签名加随机数，所以 Safari 对同一份内容每次签出来的不一样，都有效。
 - 不联网。网页的安全策略只准运行文件里的那一段脚本，不准它发请求；从服务器上打开时它什么也不做。
 - 挡不住的：电脑上有恶意软件，或者浏览器装了能读本机文件的扩展。能改掉这个网页的人也拿得到密钥，所以一直用存下来的那一份。
+- 密钥文件单独被人拿走，挡着他的就只有口令。所以口令由网页给，不能自己定：16 个随机的字母和数字（79 位），猜不出来。
 
 没有用现成的签名工具（minisign、OpenSSL、ssh-keygen）：它们要安装或者敲命令，签之前也看不到签的是什么。
 
@@ -92,14 +93,14 @@ CI 核对以前签过的每一版服务器都认得出新的清单，漏了哪�
 | `format` | `usir-signing-key-v1` |
 | `purpose`、`spare`、`created` | 签什么（`server` 或 `android`），是不是备用的，哪天做的 |
 | `public_key` | 公钥，32 字节 |
-| `kdf`、`rounds`、`salt` | 从口令得出加密密钥的办法：PBKDF2-HMAC-SHA256，200 万轮，盐 16 字节。口令先去掉两头的空白，再规范成 Unicode 的 NFC |
+| `kdf`、`rounds`、`salt` | 从口令得出加密密钥的办法：PBKDF2-HMAC-SHA256，200 万轮，盐 16 字节。口令先去掉空白和连字符，变成小写 |
 | `cipher`、`nonce` | AES-256-GCM，nonce 12 字节。附加数据是其余各项的规范 JSON，所以改了哪一项都打不开 |
 | `private_key` | 加密的私钥（PKCS #8），连同 16 字节的认证标签 |
 
 二进制的值都是不带填充的 base64url。哪天没有浏览器能用这个网页了，密钥还打得开（Python，要 `cryptography`）：
 
 ```python
-import base64, json, unicodedata
+import base64, json
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -115,7 +116,7 @@ def open_key(path, passphrase):
         file = json.load(f)
     sealed = b64url(file.pop("private_key"))
     kdf = PBKDF2HMAC(hashes.SHA256(), 32, b64url(file["salt"]), file["rounds"])
-    secret = kdf.derive(unicodedata.normalize("NFC", passphrase.strip()).encode())
+    secret = kdf.derive("".join(passphrase.split()).replace("-", "").lower().encode())
     others = json.dumps(file, sort_keys=True, separators=(",", ":")).encode()
     return serialization.load_der_private_key(AESGCM(secret).decrypt(b64url(file["nonce"]), sealed, others), None)
 ```
