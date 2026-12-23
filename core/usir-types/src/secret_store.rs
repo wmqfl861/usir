@@ -2,15 +2,16 @@
 
 //! Keys kept by the platform's secure hardware.
 //!
-//! The native implementations (Keychain on iOS, Keystore on Android) belong
-//! to WP9 and are called by the core library directly, not through Dart;
-//! the app and the notification extension share them. WP3 provides a Linux
-//! version for the command-line client and tests. Fake:
-//! `usir_testkit::platform::MemorySecretStore`.
+//! The native implementations (Keychain on iOS, Keystore on Android) are
+//! `usir_platform::secret_store` (WP9) and are called by the core library
+//! directly, not through Dart; the app and the notification extension share
+//! them. WP3 provides a Linux version for the command-line client and tests.
+//! Fake: `usir_testkit::platform::MemorySecretStore`.
 //!
-//! Still to add by WP9: access classes (for example "after first unlock" so
-//! the notification extension can read the archive key) and sharing between
-//! the app and its extensions.
+//! On both phones every secret can be read from the first unlock after a
+//! restart on, also while the phone is locked, never leaves the phone, and is
+//! gone with the app (docs/adr/0018). A secret that cannot be read is an
+//! error, not `None`.
 
 use std::fmt;
 
@@ -61,7 +62,8 @@ impl fmt::Debug for SecretBytes {
 /// Named secrets in the platform's secure storage.
 #[async_trait]
 pub trait SecretStore: Send + Sync {
-    /// The secret called `name`, or `None` if there is none.
+    /// The secret called `name`, or `None` if there is none. One that is
+    /// there and cannot be read is an error.
     async fn get(&self, name: &str) -> Result<Option<SecretBytes>>;
 
     /// Stores `secret` under `name`, replacing any earlier one.

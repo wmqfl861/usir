@@ -95,6 +95,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | C2 `SecretStore` | `core/usir-types/src/secret_store.rs`，只改说明，签名不变。手机上的实现是 `core/usir-platform` 的 `secret_store()`，Android 用 Keystore，iOS 用钥匙串，做法见 `docs/adr/0018-on-device-storage.md`。写明三点：手机重启后从第一次解锁起读得到，再锁上也读得到；不随系统的备份和换机走，卸载 App 就没有了；有而读不出来时答错误，不答 `None`，调用方不能当成没有、另造一把 | WP3、WP4 | #PR |
 
 ## WP10
 

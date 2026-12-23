@@ -13,7 +13,9 @@ use usir_types::{Result, SecretBytes, SecretStore, UsirError};
 /// `app/ios/Runner/Runner.entitlements`.
 const GROUP: &str = "group.org.usir.app";
 
-/// The name the items have in common.
+/// The name the items have in common. iOS keeps them when the app is deleted;
+/// `SharedStorage.swift` in `app/rust_builder/` deletes them by this name when
+/// it is installed again.
 const SERVICE: &str = "org.usir.core";
 
 /// `errSecItemNotFound`.

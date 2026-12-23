@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import Foundation
+import Security
 
-/// The files that the app and its notification extension share. They are two
-/// processes with a sandbox each, and only the container of the app group is
-/// in both (`app/ios/Runner/Runner.entitlements`).
+/// What the app and its notification extension share. They are two processes
+/// with a sandbox each, and only the app group is in both
+/// (`app/ios/Runner/Runner.entitlements`).
 enum SharedStorage {
   static let group = "group.org.usir.app"
 
@@ -18,7 +19,15 @@ enum SharedStorage {
       throw StorageError(description: "no container for \(group)")
     }
     var directory = container.appendingPathComponent("core", isDirectory: true)
-    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    if try make(directory) {
+      do {
+        try forgetSecrets()
+      } catch {
+        // The next start is to try again.
+        try? files.removeItem(at: directory)
+        throw error
+      }
+    }
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try directory.setResourceValues(values)
@@ -30,6 +39,34 @@ enum SharedStorage {
       throw StorageError(description: "the data directory is not kept out of backups")
     }
     return directory
+  }
+
+  /// Makes the directory; false if it is there. Does not look first whether it
+  /// is: a wrong "no" would cost the keys of an archive.
+  private static func make(_ directory: URL) throws -> Bool {
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+      return true
+    } catch CocoaError.fileWriteFileExists {
+      return false
+    }
+  }
+
+  /// Deletes the core library's secrets (`core/usir-platform/src/ios.rs`) that
+  /// an earlier installation left behind. iOS deletes the files of an app
+  /// together with the app, but keeps its keychain items for the next
+  /// installation. The app says that nothing is left (R04-14), and the key
+  /// identity of the phone's last owner must not turn up in a new one.
+  private static func forgetSecrets() throws {
+    let all: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: "org.usir.core",
+      kSecAttrAccessGroup: group,
+    ]
+    let status = SecItemDelete(all as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw StorageError(description: "the secrets of an earlier installation: \(status)")
+    }
   }
 }
 
