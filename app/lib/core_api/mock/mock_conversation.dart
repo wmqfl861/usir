@@ -366,8 +366,14 @@ class MockConversation with MockOpaque implements Conversation {
 
   @override
   Future<Uint8List> media({required String messageId}) async {
-    final file = _attachment(messageId);
-    if (file.state is! AttachmentState_Local) throw MockErrors.notFound;
+    final isHere =
+        _attachment(messageId).state is AttachmentState_Local ||
+        // The user sends it, and it has not left yet.
+        switch (message(messageId)!.sending) {
+          null || SendState_Sent() || SendState_Delivered() => false,
+          _ => true,
+        };
+    if (!isHere) throw MockErrors.notFound;
     return mediaBytes[messageId] ?? (throw MockErrors.notFound);
   }
 
@@ -741,9 +747,11 @@ class MockConversation with MockOpaque implements Conversation {
         _ => null,
       };
 
-  AttachmentInfo _attachment(String messageId) =>
-      _attachmentOf(_messageAt(_indexOf(messageId))!.content) ??
-      (throw MockErrors.invalidInput);
+  AttachmentInfo _attachment(String messageId) {
+    final content = _messageAt(_indexOf(messageId))!.content;
+    if (content is MessageContent_Recalled) throw MockErrors.notFound;
+    return _attachmentOf(content) ?? (throw MockErrors.invalidInput);
+  }
 
   void _setAttachment(String messageId, AttachmentState state) =>
       changeMessage(messageId, (message) {

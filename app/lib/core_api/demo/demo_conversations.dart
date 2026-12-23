@@ -152,7 +152,7 @@ MessageContent demoImage() => MessageContent.image(
 MessageContent demoVoice({required int seconds}) => MessageContent.voice(
   file: AttachmentInfo(
     size: BigInt.from(4000 * seconds),
-    mediaType: 'audio/ogg',
+    mediaType: 'audio/mp4',
     state: const AttachmentState.local(),
   ),
   durationMs: seconds * 1000,
@@ -161,6 +161,40 @@ MessageContent demoVoice({required int seconds}) => MessageContent.voice(
       (30 + 25 * sin(bar / 3) + 30 * sin(bar * bar / 7).abs()).round(),
   ]),
 );
+
+/// A hum of [milliseconds], as the bytes of a WAV file. [loudness] says how
+/// loud it is, from 0 to 100, in stretches of the same length.
+Uint8List demoHum(int milliseconds, List<int> loudness) {
+  const samplesPerSecond = 8000;
+  const header = 44;
+  final samples = samplesPerSecond * milliseconds ~/ 1000;
+  final file = ByteData(header + samples);
+  void write(int offset, String text) =>
+      file.buffer.asUint8List().setAll(offset, ascii.encode(text));
+  write(0, 'RIFF');
+  file.setUint32(4, header - 8 + samples, Endian.little);
+  write(8, 'WAVEfmt ');
+  file
+    ..setUint32(16, 16, Endian.little)
+    // Samples as they are, for one loudspeaker.
+    ..setUint16(20, 1, Endian.little)
+    ..setUint16(22, 1, Endian.little)
+    ..setUint32(24, samplesPerSecond, Endian.little)
+    ..setUint32(28, samplesPerSecond, Endian.little)
+    // Each has one byte of eight bits.
+    ..setUint16(32, 1, Endian.little)
+    ..setUint16(34, 8, Endian.little);
+  write(36, 'data');
+  file.setUint32(40, samples, Endian.little);
+  for (var sample = 0; sample < samples; sample++) {
+    final loud = loudness.isEmpty
+        ? 50
+        : loudness[sample * loudness.length ~/ samples];
+    final wave = sin(sample * 2 * pi * 220 / samplesPerSecond);
+    file.setUint8(header + sample, 128 + (wave * loud).round());
+  }
+  return file.buffer.asUint8List();
+}
 
 /// The content of a message with a file, which is not on this phone yet
 /// unless it is [here].
@@ -215,6 +249,18 @@ class DemoConversation extends MockConversation {
       thumbnailBytes[messageId] = mediaBytes[messageId] = demoPicture;
     }
     return messageId;
+  }
+
+  /// A voice message is a hum as loud as its bars are high.
+  @override
+  Future<Uint8List> media({required String messageId}) async {
+    if (message(messageId)?.content case MessageContent_Voice(
+      :final durationMs?,
+      :final waveform,
+    )) {
+      mediaBytes[messageId] ??= demoHum(durationMs, waveform);
+    }
+    return super.media(messageId: messageId);
   }
 
   @override

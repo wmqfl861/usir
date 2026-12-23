@@ -297,6 +297,18 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
+  String get conversationVoicePlay => 'play';
+
+  @override
+  String get conversationVoicePause => 'pause';
+
+  @override
+  String get conversationVoiceGone => 'The voice message is gone';
+
+  @override
+  String get conversationVoiceBroken => 'This voice message cannot be played';
+
+  @override
   String get conversationFileNameless => 'File without a name';
 
   @override
@@ -378,6 +390,61 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationKeyboard => 'Keyboard';
+
+  @override
+  String get conversationSpeak => 'Voice message';
+
+  @override
+  String get conversationVoiceHold => 'Hold to talk';
+
+  @override
+  String get conversationVoiceRecord => 'Record a voice message';
+
+  @override
+  String get conversationVoiceReleaseSend =>
+      'Let go to send, slide up to cancel';
+
+  @override
+  String get conversationVoiceReleaseDiscard => 'Let go to cancel';
+
+  @override
+  String get conversationVoiceRecording => 'Recording';
+
+  @override
+  String conversationVoiceLeft(int seconds) {
+    String _temp0 = intl.Intl.pluralLogic(
+      seconds,
+      locale: localeName,
+      other: '$seconds seconds',
+      one: 'One second',
+    );
+    return '$_temp0 left';
+  }
+
+  @override
+  String conversationVoiceFull(int seconds) {
+    return 'That is the full $seconds seconds';
+  }
+
+  @override
+  String get conversationVoiceBrokenOff =>
+      'The recording broke off. What came before is still here';
+
+  @override
+  String get conversationMicrophoneNotAllowed =>
+      'U社 cannot use the microphone yet';
+
+  @override
+  String get conversationMicrophoneNotAllowedText =>
+      'Recording needs the microphone. Allow it in the phone’s settings. What you record stays on this phone until you send it.';
+
+  @override
+  String get conversationMicrophoneMissing =>
+      'This phone has no working microphone';
+
+  @override
+  String get conversationMicrophoneBusy =>
+      'The microphone did not start. Another app may be using it, for a call for example. Try again when it is done.';
 
   @override
   String get conversationAttach => 'Pictures and files';
