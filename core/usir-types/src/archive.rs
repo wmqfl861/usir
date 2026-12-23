@@ -7,22 +7,26 @@
 //! `usir-store`; the fake is `usir_testkit::archive::MemoryArchive`. Both run
 //! the conformance suite in `usir_testkit::archive::conformance`.
 //!
-//! This minimal version by 0B has conversations, messages kept once per
-//! message ID, windows of a timeline, unread counts, settings and
-//! module-private records. Writes are grouped into one transaction with
-//! [`Archive::commit`]; after a commit every subscriber gets its changes.
+//! It has conversations, messages kept once per message ID, windows of a
+//! timeline, unread counts, settings and module-private records. Writes are
+//! grouped into one transaction with [`Archive::commit`]; after a commit
+//! every subscriber gets its changes.
+//!
+//! [`RECORD_KINDS`] and [`SETTING_KINDS`] name everything that modules may
+//! keep as a record or a setting, and whether a backup file (C7 `backup.md`)
+//! takes it along. [`Archive::export`] gives the rows for such a file and
+//! [`Archive::import`] takes them.
 //!
 //! Still to add by WP3: attachments and their keys, drafts, caches of
-//! communities and members, tables per module with their own upgrade
-//! scripts run by the migrator, export and import for backups, opening an
-//! archive read-only, and the size statistics.
+//! communities and members, opening an archive read-only, and the size
+//! statistics.
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{ConversationId, EventId, MessageId, Result, RoomId, Timestamp, UserId};
+use crate::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
 /// Error codes of the SQLCipher archive. Client codes, never sent by a
 /// server.
@@ -41,9 +45,108 @@ pub mod codes {
     /// Another process kept the archive locked for too long; nothing was
     /// written. Trying again can succeed.
     pub const BUSY: &str = "USIR_ARCHIVE_BUSY";
+    /// The content of a message, the data of a conversation or a setting
+    /// would not come back from the archive as it is, for one because it is
+    /// nested too deeply; nothing was written. Whoever takes in a message
+    /// from somebody else keeps in its place that it cannot be shown.
+    pub const NOT_STORABLE: &str = "USIR_ARCHIVE_NOT_STORABLE";
 
     /// Every code of this module.
-    pub const ALL: &[&str] = &[KEY_MISSING, UNREADABLE, TOO_NEW, STORAGE_FULL, BUSY];
+    pub const ALL: &[&str] = &[KEY_MISSING, UNREADABLE, TOO_NEW, STORAGE_FULL, BUSY, NOT_STORABLE];
+}
+
+/// A kind of records that a module keeps with [`Mutation::SetRecord`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordKind {
+    /// The module that owns the records, for example `dm`.
+    pub module: &'static str,
+    /// What their keys start with; the whole key when there is only one.
+    pub prefix: &'static str,
+    /// Whether a backup file takes them along. It does not for what this
+    /// phone is in the middle of, and for what it can get again.
+    pub carried: bool,
+}
+
+const fn record(module: &'static str, prefix: &'static str, carried: bool) -> RecordKind {
+    RecordKind {
+        module,
+        prefix,
+        carried,
+    }
+}
+
+/// Every kind of records. A module adds its row here together with the code
+/// that writes the first one: an archive refuses a record that no row names.
+pub const RECORD_KINDS: &[RecordKind] = &[
+    // The key identity (WP4).
+    record("identity", "accepted/", true),
+    record("identity", "check/", false),
+    record("identity", "declaration", false),
+    record("identity", "in_person/", true),
+    record("identity", "record_key/", false),
+    record("identity", "root/", true),
+    record("identity", "scan/", true),
+    // The direct chats (WP5).
+    record("dm", "block/", true),
+    record("dm", "delivery/", true),
+    record("dm", "in/", true),
+    record("dm", "invite/", true),
+    record("dm", "known/", true),
+    record("dm", "later/", true),
+    record("dm", "leaving/", true),
+    record("dm", "out/", true),
+    record("dm", "request/", true),
+    // The communities (WP6).
+    record("community", "device/", false),
+    record("community", "report/", true),
+    record("community", "space/", true),
+];
+
+/// The row of [`RECORD_KINDS`] for the record `key` of `module`.
+pub fn record_kind(module: &str, key: &str) -> Option<&'static RecordKind> {
+    RECORD_KINDS
+        .iter()
+        .find(|kind| kind.module == module && key.starts_with(kind.prefix))
+}
+
+/// A kind of settings, set with [`Mutation::SetSetting`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingKind {
+    /// What their keys start with.
+    pub prefix: &'static str,
+    /// Whether a backup file takes them along.
+    pub carried: bool,
+}
+
+/// Every kind of settings. An archive refuses a setting that no row names.
+pub const SETTING_KINDS: &[SettingKind] = &[
+    // What goes for this phone alone.
+    SettingKind {
+        prefix: "device.",
+        carried: false,
+    },
+    // The defaults of the direct chats (WP5).
+    SettingKind {
+        prefix: "dm.",
+        carried: true,
+    },
+    SettingKind {
+        prefix: "privacy.",
+        carried: true,
+    },
+];
+
+/// The row of [`SETTING_KINDS`] for the setting `key`.
+pub fn setting_kind(key: &str) -> Option<&'static SettingKind> {
+    SETTING_KINDS.iter().find(|kind| key.starts_with(kind.prefix))
+}
+
+/// Whether `value` is the same after it was written as text and read again.
+/// `serde_json` reads no more than 127 levels, and takes an object whose
+/// first key is its own mark of raw JSON for what the text in it says; so
+/// somebody can send a value that goes in and never comes out.
+fn comes_back(value: &Value) -> bool {
+    serde_json::from_str::<Value>(&value.to_string()).is_ok_and(|read| read == *value)
 }
 
 /// The kind of a conversation.
@@ -159,6 +262,102 @@ pub enum Mutation {
     },
 }
 
+impl Mutation {
+    /// What every archive checks before it writes.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` when a setting or a record is of no kind that
+    /// [`SETTING_KINDS`] or [`RECORD_KINDS`] names (removing one is fine), and
+    /// with [`codes::NOT_STORABLE`] when a value would not come back as it is.
+    pub fn check(&self) -> Result<()> {
+        let value = match self {
+            Self::PutConversation(record) => Some(&record.data),
+            Self::InsertMessage(record) | Self::PutMessage(record) => Some(&record.content),
+            Self::SetSetting { key, value } => {
+                if value.is_some() && setting_kind(key).is_none() {
+                    return Err(UsirError::invalid_input("a setting that SETTING_KINDS does not name"));
+                }
+                value.as_ref()
+            }
+            Self::SetRecord { module, key, value } => {
+                if value.is_some() && record_kind(module, key).is_none() {
+                    let text = format!("a record of {module} that RECORD_KINDS does not name");
+                    return Err(UsirError::invalid_input(text));
+                }
+                None
+            }
+            Self::DeleteConversation(_) | Self::DeleteMessage { .. } | Self::SetUnread { .. } => None,
+        };
+        if value.is_some_and(|value| !comes_back(value)) {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                codes::NOT_STORABLE,
+                "a value that would not come back from the archive as it is",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// One row of an archive in a backup file: a line of `archive/` in C7
+/// `backup.md`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArchiveRow {
+    /// A setting.
+    Setting {
+        /// The setting.
+        key: String,
+        /// Its value.
+        value: Value,
+    },
+    /// A record of a module.
+    Record {
+        /// The module that owns it.
+        module: String,
+        /// The key within the module.
+        key: String,
+        /// Its value.
+        value: Vec<u8>,
+    },
+    /// A conversation.
+    Conversation(ConversationRecord),
+    /// The unread count of a conversation, when it is not 0.
+    Unread {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The count.
+        count: u32,
+    },
+    /// A message.
+    Message(MessageRecord),
+}
+
+impl ArchiveRow {
+    /// Whether a backup file has such a row: a setting or a record that the
+    /// tables carry, with values that an archive can keep.
+    pub fn is_carried(&self) -> bool {
+        match self {
+            Self::Setting { key, value } => setting_kind(key).is_some_and(|kind| kind.carried) && comes_back(value),
+            Self::Record { module, key, .. } => record_kind(module, key).is_some_and(|kind| kind.carried),
+            Self::Conversation(record) => comes_back(&record.data),
+            Self::Unread { .. } => true,
+            Self::Message(record) => comes_back(&record.content),
+        }
+    }
+}
+
+/// What [`Archive::import`] did with the rows. The others were there
+/// already.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Imported {
+    /// The rows that the archive did not have.
+    pub added: u64,
+    /// The rows that it does not take: not [`ArchiveRow::is_carried`], or of
+    /// a conversation that it does not have.
+    pub skipped: u64,
+}
+
 /// What a commit changed. Subscribers read the new values from the archive.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -221,8 +420,8 @@ pub trait Archive: Send + Sync {
     /// Applies all `mutations` in order as one transaction: all of them or
     /// none. Fails with `NotFound` when a message, a deletion of a message
     /// or an unread count refers to a conversation that does not exist at
-    /// that point. Returns the changes, in order, without no-ops; every
-    /// subscriber then gets the same list.
+    /// that point, and as [`Mutation::check`] says. Returns the changes, in
+    /// order, without no-ops; every subscriber then gets the same list.
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>>;
 
     /// One conversation.
@@ -255,4 +454,82 @@ pub trait Archive: Send + Sync {
 
     /// The changes of every later commit, one list per commit.
     fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>>;
+
+    /// The rows for a backup file that come after `after`, at most `limit`;
+    /// from the start for `None`. No rows: that was all.
+    ///
+    /// First the settings by key, then the records by module and key, both
+    /// as far as they are carried; then every conversation by ID, each
+    /// followed by its unread count, unless that is 0, and by its messages in
+    /// the order of the timeline.
+    ///
+    /// Each call reads what is there at that moment, and nothing is locked
+    /// in between. `after` need not be there any more.
+    async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {
+        let _ = (after, limit);
+        Err(UsirError::unsupported("export"))
+    }
+
+    /// Adds those of `rows` that the archive does not have, as one
+    /// transaction. What it has stays as it is, so that taking the same
+    /// backup twice is like taking it once. An unread count only goes to a
+    /// conversation without messages, as one from a backup is before its
+    /// messages come. Subscribers get the changes as after a commit.
+    ///
+    /// The caller has found out who wrote the backup, and leaves out what is
+    /// for the modules to take in (C7 `backup.md`, "导入").
+    async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
+        let _ = rows;
+        Err(UsirError::unsupported("import"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Each key is of one kind at most, whatever the order of the rows.
+    #[test]
+    fn kinds_do_not_overlap() {
+        for (n, kind) in RECORD_KINDS.iter().enumerate() {
+            assert!(!kind.prefix.is_empty() && !kind.module.is_empty());
+            for other in RECORD_KINDS[n + 1..].iter().filter(|other| other.module == kind.module) {
+                let overlap = kind.prefix.starts_with(other.prefix) || other.prefix.starts_with(kind.prefix);
+                assert!(!overlap, "{kind:?} and {other:?}");
+            }
+        }
+        for (n, kind) in SETTING_KINDS.iter().enumerate() {
+            assert!(!kind.prefix.is_empty());
+            for other in &SETTING_KINDS[n + 1..] {
+                assert!(!kind.prefix.starts_with(other.prefix) && !other.prefix.starts_with(kind.prefix));
+            }
+        }
+        assert_eq!(record_kind("dm", "out/x").map(|kind| kind.prefix), Some("out/"));
+        assert_eq!(record_kind("community", "out/x"), None);
+        assert_eq!(record_kind("dm", "ou"), None);
+        assert_eq!(setting_kind("privacy"), None);
+    }
+
+    fn nested(levels: usize) -> Value {
+        (0..levels).fold(json!(1.1), |inner, _| json!([inner]))
+    }
+
+    #[test]
+    fn values_come_back_or_are_refused() {
+        for value in [
+            json!(null),
+            json!({ "a": [0.1, -1, u64::MAX, "\u{1f600}"] }),
+            nested(127),
+        ] {
+            assert!(comes_back(&value));
+        }
+        assert!(!comes_back(&nested(128)));
+        // With the feature `raw_value` of serde_json, which another crate of
+        // the app turns on, this is read as `[1]`.
+        let marked = json!({ "$serde_json::private::RawValue": "[1]" });
+        let read: Value = serde_json::from_str(&marked.to_string()).unwrap();
+        assert_eq!(comes_back(&marked), read == marked);
+    }
 }

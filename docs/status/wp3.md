@@ -5,6 +5,14 @@
 
 ## 做到哪一步
 
+存档的登记表、导出和导入（PR #624，WP4 的备份文件用），和 #522 的评审意见。
+
+- 接口（C2，`core/usir-types/src/archive.rs`）：`RECORD_KINDS` 和 `SETTING_KINDS` 登记每种记录和设置，写明随不随备份文件走，没有登记的写不进去；`export(after, limit)` 按 C7 `backup.md` 的顺序一批一批给出要带走的行，从任何一行都能接着往下取，那一行已经没有了也行；`import(rows)` 一批一个事务，只补没有的，跳过不该在备份里的并计数。各模块的记录和会话的 `data` 怎样并进去由各模块决定，不经这个方法。
+- 评审的三条“一般”和补充的一条都改了：iPhone 上每次提交等存储芯片写下去（`fullfsync`）；打开之前先比文件开头的 24 个字节，不一样就不碰它；坏了、丢了密钥以后 App 和用户怎么办，写进了 [ADR 0014](../adr/0014-local-archive.md)；读不回来的值（嵌套超过 127 层，或者带着 serde_json 自己的记号）写入时拒绝（新错误码 `USIR_ARCHIVE_NOT_STORABLE`），万一已经在里面，也只少那一行。
+- 建议也做了：打开时确认用的真是 SQLCipher，报错里没有文件的路径，App 退到后台时用 `SqlArchive::settle` 把日志搬进文件，密钥只留在这台手机上（写给 WP9）。
+- 测试：一致性测试新增 6 个，内存版和 SQLCipher 版都跑；`tests/like_memory.rs` 的随机步骤加上了导入，每一步之后比对整个导出；`tests/damage.rs` 把开头的 24 个字节逐个改错，文件一个字节也没有动。
+- 100 万条消息（开发容器，发布构建，每批 1000 行）：导出 7 秒，装进一个空的存档 14 秒，见[验证报告](../verification/08-local-archive.md)。备份文件的编码和加密在 WP4 那边。
+
 更换密钥的方法重做（PR #560，WP4 的 #474 和 #539 是步骤，C7 `identity.md`）。
 
 - 原来的三个分步方法把每个旧的秘密先在新密钥下面加一份，违反“旧值一个也不写到新密钥下面”，去掉了。现在旧值只有一处：过渡秘密 `org.usir.key_rotation`，装着更换声明和旧的备份密钥。它的格式和读法在 `core/usir-types/src/key_rotation.rs`，真实客户端和假客户端共用，对照 C7 的 `own-chain.json`；规范 JSON 的读写（WP4 写的）因此移到 `core/usir-types/src/canonical_json.rs`。
@@ -120,13 +128,13 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展和备份文件要用）、导出和导入（WP4 的备份文件要用）、占用空间的统计和归还；Linux 的 SecretStore。
-2. C2 里房间密钥、交叉签名私钥和备份密钥的导出和导入（WP4 的备份文件在等，也给换手机的验证用）；导入走 `recover` 的同一段：三个公钥都对得上才改，先清掉以前的信任。
-3. 举报时每条消息只交一把密钥（#519）；同步的缺口标记和补取（WP5）；核对过的建房信息（WP6）；服务器已经没有的房间（#526）。
-4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-5. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
-6. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
-7. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
+1. 本地存档的其余部分：附件和草稿、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）；Linux 的 SecretStore。
+2. 同步的缺口标记和补取（WP5）；核对过的建房信息（WP6）；服务器已经没有的房间（#526）。
+   `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
+4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
+5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
+6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
 ## 已经达到的验收标准
 
