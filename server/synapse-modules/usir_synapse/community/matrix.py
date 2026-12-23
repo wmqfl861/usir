@@ -104,6 +104,9 @@ class Rooms(Protocol):
     async def joined_users(self, room_id: str) -> frozenset[str]:
         """Everyone joined to the room, the service account included."""
 
+    async def rooms_of(self, user_id: str) -> frozenset[str]:
+        """The rooms that a user of this server is joined to."""
+
     async def members(self, room_id: str, *, without: frozenset[str]) -> dict[str, StateEvent]:
         """The member events of the room by user, except those of ``without``: telling who
         is there takes far less than reading thousands of events."""
@@ -270,6 +273,9 @@ class ModuleRooms:
 
     async def joined_users(self, room_id: str) -> frozenset[str]:
         return frozenset(await self._hs.get_datastores().main.get_users_in_room(room_id))
+
+    async def rooms_of(self, user_id: str) -> frozenset[str]:
+        return frozenset(await self._hs.get_datastores().main.get_rooms_for_user(user_id))
 
     async def members(self, room_id: str, *, without: frozenset[str]) -> dict[str, StateEvent]:
         ids = await self._hs.get_storage_controllers().state.get_current_state_ids(
