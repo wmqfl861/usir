@@ -876,6 +876,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WindowStart dco_decode_box_autoadd_window_start(dynamic raw);
 
   @protected
+  ErrorParams dco_decode_box_error_params(dynamic raw);
+
+  @protected
   CategoryName dco_decode_category_name(dynamic raw);
 
   @protected
@@ -997,6 +1000,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ErrorKind dco_decode_error_kind(dynamic raw);
+
+  @protected
+  ErrorParams dco_decode_error_params(dynamic raw);
 
   @protected
   FileRoute dco_decode_file_route(dynamic raw);
@@ -1381,6 +1387,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UnprovenReason? dco_decode_opt_box_autoadd_unproven_reason(dynamic raw);
+
+  @protected
+  ErrorParams? dco_decode_opt_box_error_params(dynamic raw);
 
   @protected
   OwnLink dco_decode_own_link(dynamic raw);
@@ -2354,6 +2363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WindowStart sse_decode_box_autoadd_window_start(SseDeserializer deserializer);
 
   @protected
+  ErrorParams sse_decode_box_error_params(SseDeserializer deserializer);
+
+  @protected
   CategoryName sse_decode_category_name(SseDeserializer deserializer);
 
   @protected
@@ -2481,6 +2493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ErrorKind sse_decode_error_kind(SseDeserializer deserializer);
+
+  @protected
+  ErrorParams sse_decode_error_params(SseDeserializer deserializer);
 
   @protected
   FileRoute sse_decode_file_route(SseDeserializer deserializer);
@@ -2963,6 +2978,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UnprovenReason? sse_decode_opt_box_autoadd_unproven_reason(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ErrorParams? sse_decode_opt_box_error_params(SseDeserializer deserializer);
 
   @protected
   OwnLink sse_decode_own_link(SseDeserializer deserializer);
@@ -4154,6 +4172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_error_params(ErrorParams self, SseSerializer serializer);
+
+  @protected
   void sse_encode_category_name(CategoryName self, SseSerializer serializer);
 
   @protected
@@ -4320,6 +4341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_error_kind(ErrorKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_error_params(ErrorParams self, SseSerializer serializer);
 
   @protected
   void sse_encode_file_route(FileRoute self, SseSerializer serializer);
@@ -4923,6 +4947,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_unproven_reason(
     UnprovenReason? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_error_params(
+    ErrorParams? self,
     SseSerializer serializer,
   );
 

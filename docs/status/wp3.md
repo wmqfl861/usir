@@ -5,6 +5,13 @@
 
 ## 做到哪一步
 
+错误带着服务器给的参数，410 有了自己的种类（PR #653，#403、#404）。
+
+- `UsirError` 多了 `params`（`core/usir-types/src/error.rs` 的 `ErrorParams`）：登记表里文案用得上的几个，例如验证码还能再试几次、碰到的是哪一条社群上限。C1 照样映射给 Dart。`USIR_` 的码多久以后可以重试（`retry_in_ms`）原来丢了，现在放进 `retry_after_ms`。
+- 服务器的回答变成错误只剩一处 `UsirError::from_answer`，SDK 的请求（`core/usir-matrix/src/error.rs`）和测试用的开发登录都走它，以后的 `/_usir` 接口也走它。410 是 `NotFound`；Synapse 的回调一律答 403，登记成可以稍后再试的码算 `RateLimited`。
+- 服务器写的文字一个也不进 `message`：码和参数只认短的、机器用的词，别的当成没有。
+- 测试：对照 `contracts/testvectors/errors/callback.json`，每个用例都先经 ruma 解析再变成错误，看码和参数一个不少。
+
 备份文件用的密钥，举报只交一条消息的密钥（PR #603，#519）。
 
 - 接口（C2，`core/usir-types/src/crypto.rs`）：`export_private_keys` 给出本机持有的交叉签名的三把私钥和密钥备份的密钥，写法和密钥存储里一样；`import_private_keys` 收下它们，走 `recover` 的后半段：先向服务器问账号现在的身份，三把公钥都对得上才动手，清掉以前的信任，再写进本机、给本机签名。备份密钥只在它就是服务器现在那个版本的密钥时才要，而且要有三把私钥（一起带来的，或者本机本来就有）。更换密钥停着的时候两个都不做。`export_room_keys` 一把一把给出本机的全部房间密钥（Matrix 规范“Key exports”的 `ExportedSessionData`），`import_room_keys` 收下一批，答收下几把、读不出几把。从文件来的房间密钥没有人担保是谁发的，算没有备份过（接着传进密钥备份），带历史的邀请不交出去。文件是谁写的由 WP4 先认，见 C7 `backup.md`。
@@ -153,7 +160,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 2. 核对过的建房信息，`RoomEvent` 带上状态事件换掉的那一条（WP6）。
    `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
 3. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，登出，显示名和头像，忽略名单，推送，媒体。
-4. `ServerApi` 和 `AuthApi`（按 C3 client-auth 0.4.1，WP1 的 #328 和 #351），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围、410 换成 `NotFound`、错误带参数；WP5 要的 `USIR_DM_REQUEST_LIMIT_EXCEEDED` 的种类和 `retry_in_ms`。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
+4. `ServerApi`、`AuthApi` 和 `SettingsApi` 的真正实现（签名是 WP7 的 #632，按 C3 client-auth 0.5.2），第三方登录的随机数对照 C7 的测试向量；WP6 要的社群接口（建立、预览、服务器可达性、目录）、`ServerInfo` 里的保留期范围。带 `wp3` 标签的“接口约定变更” issue 在这一步逐条核对。
 5. `DiagnosticsApi` 和 `usir-core` 的组装（`MatrixConfig` 一定要配上时钟：WP6 实测不配时后加入的管理员交不出历史）。
 6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）；数据流不返回错误的写法写进 `core/usir-ffi/src/api/mod.rs`（WP5、WP6 提的）。接上真实的核心库时把宿主服务的前后台和网络转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 
