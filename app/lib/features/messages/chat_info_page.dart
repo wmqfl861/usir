@@ -11,6 +11,7 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'chat_actions.dart';
 import 'chat_texts.dart';
+import 'contact_page.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
 import 'person_header.dart';
@@ -127,10 +128,19 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
           avatar: ChatAvatar(chat: chat, size: PersonHeader.avatarSize),
           name: chatName(context, chat),
         ),
-        if (chat.peerUserId case final id?)
-          Section(
-            children: [CopyRow(title: texts.messagesAccountId, value: id)],
-          ),
+        Section(
+          children: [
+            if (chat.peerUserId case final id?)
+              CopyRow(title: texts.messagesAccountId, value: id),
+            SectionRow(
+              key: const Key('info.identity'),
+              title: texts.messagesContact,
+              subtitle: texts.messagesContactRow,
+              // It asks the servers.
+              onTap: readOnly ? null : () => openIdentity(context, chat),
+            ),
+          ],
+        ),
         // Nothing comes or goes in any other chat.
         if (chat.state == ChatState.active) ...[
           Column(

@@ -13,6 +13,7 @@ import 'chat_actions.dart';
 import 'chat_info_page.dart';
 import 'chat_texts.dart';
 import 'compose_request_page.dart';
+import 'contact_page.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
 import 'request_page.dart';
@@ -74,7 +75,10 @@ class PrivateChatPage extends StatelessWidget {
     describe: chatErrorText,
     notices: (context, state) => _notices(context, chat, state.otherAccounts),
     panel: (context, reason) => switch (reason) {
-      NoSendReason_ChatAlert(:final alert) => _AlertPanel(alert: alert),
+      NoSendReason_ChatAlert(:final alert) => _AlertPanel(
+        chat: chat,
+        alert: alert,
+      ),
       NoSendReason_PeerBlocked() when chat.blocked => _Panel(chat: chat),
       NoSendReason_ChatNotActive() when chat.state == ChatState.peerLeft =>
         _Panel(chat: chat),
@@ -122,33 +126,36 @@ class _OwnRequest extends StatelessWidget {
   final ChatSummary chat;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Expanded(
-        child: ContentWidth(
-          child: ListView(
-            padding: const EdgeInsets.all(Gaps.l),
-            children: [
-              for (final alert in chat.alerts)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: Gaps.m),
-                  child: _AlertCard(alert: alert),
-                ),
-              if (chat.request?.note?.trim() case final note?
-                  when note.isNotEmpty)
-                _OwnNote(note: note),
-            ],
+  Widget build(BuildContext context) => ReadOnlyValue(
+    builder: (context, readOnly) => Column(
+      children: [
+        Expanded(
+          child: ContentWidth(
+            child: ListView(
+              padding: const EdgeInsets.all(Gaps.l),
+              children: [
+                for (final alert in chat.alerts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Gaps.m),
+                    child: _AlertCard(
+                      chat: chat,
+                      alert: alert,
+                      readOnly: readOnly,
+                    ),
+                  ),
+                if (chat.request?.note?.trim() case final note?
+                    when note.isNotEmpty)
+                  _OwnNote(note: note),
+              ],
+            ),
           ),
         ),
-      ),
-      ReadOnlyValue(
-        builder: (context, readOnly) => readOnly
-            ? ClosedPanel(
-                text: MessagesLocalizations.of(context).messagesReadOnly,
-              )
-            : _Panel(chat: chat),
-      ),
-    ],
+        if (readOnly)
+          ClosedPanel(text: MessagesLocalizations.of(context).messagesReadOnly)
+        else
+          _Panel(chat: chat),
+      ],
+    ),
   );
 }
 
@@ -174,11 +181,20 @@ class _OwnNote extends StatelessWidget {
   );
 }
 
-/// What is wrong with the safety of the chat, and what the user can do.
+/// What is wrong with the safety of the chat, and the way to what the user
+/// can do about it.
 class _AlertCard extends StatelessWidget {
-  const _AlertCard({required this.alert});
+  const _AlertCard({
+    required this.chat,
+    required this.alert,
+    this.readOnly = false,
+  });
 
+  final ChatSummary chat;
   final ChatAlert alert;
+
+  /// Whether the account can only be read: then there is nothing to do.
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) => NoticeCard(
@@ -186,13 +202,24 @@ class _AlertCard extends StatelessWidget {
     tone: alert.tone,
     title: alert.title(context),
     text: alert.explanation(context),
+    actions: [
+      if (alert.wayOut(context) case final label? when !readOnly)
+        UsirButton(
+          key: Key('alert.${alert.name}.open'),
+          label: label,
+          rank: ButtonRank.plain,
+          expand: false,
+          onPressed: () => openIdentity(context, chat),
+        ),
+    ],
   );
 }
 
 /// The alert that nothing can be sent for, in place of the field for writing.
 class _AlertPanel extends StatelessWidget {
-  const _AlertPanel({required this.alert});
+  const _AlertPanel({required this.chat, required this.alert});
 
+  final ChatSummary chat;
   final ChatAlert alert;
 
   @override
@@ -203,7 +230,7 @@ class _AlertPanel extends StatelessWidget {
       child: ContentWidth(
         child: Padding(
           padding: const EdgeInsets.all(Gaps.m),
-          child: _AlertCard(alert: alert),
+          child: _AlertCard(chat: chat, alert: alert),
         ),
       ),
     ),

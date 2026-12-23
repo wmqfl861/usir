@@ -6,18 +6,13 @@ import '../../design/design.dart';
 
 /// Who a page is about: a large picture, the name and a line below it.
 class PersonHeader extends StatelessWidget {
-  const PersonHeader({
-    super.key,
-    required this.avatar,
-    required this.name,
-    this.line,
-  });
+  const PersonHeader({super.key, required this.avatar, this.name, this.line});
 
   /// The picture, [avatarSize] wide.
   final Widget avatar;
 
-  /// The name.
-  final String name;
+  /// The name, if the app knows one.
+  final String? name;
 
   /// Where the person is from, or how they and the user found each other.
   final String? line;
@@ -32,8 +27,15 @@ class PersonHeader extends StatelessWidget {
       child: Column(
         children: [
           avatar,
-          const SizedBox(height: Gaps.m),
-          Text(name, style: styles.headlineSmall, textAlign: TextAlign.center),
+          if (name case final name?)
+            Padding(
+              padding: const EdgeInsets.only(top: Gaps.m),
+              child: Text(
+                name,
+                style: styles.headlineSmall,
+                textAlign: TextAlign.center,
+              ),
+            ),
           if (line case final line?)
             Padding(
               padding: const EdgeInsets.only(top: Gaps.xs),
