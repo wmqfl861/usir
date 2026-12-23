@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports and directory
-  version: 0.5.1
+  version: 0.5.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -193,6 +193,7 @@ paths:
               schema: {$ref: 'directory.yaml#/components/schemas/SearchResult'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
         '429': {$ref: 'common.yaml#/components/responses/TooManyRequests'}
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]

@@ -9150,8 +9150,9 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   /// that a direct connection shows each phone's address to the other;
   /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
   /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
-  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` and `USIR_CHAT_IDENTITY_REFUSED`.
-  /// Accepting an active chat again does nothing.
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED`, `USIR_CHAT_IDENTITY_UPDATING` and
+  /// `USIR_CHAT_IDENTITY_REFUSED`. Accepting an active chat again does
+  /// nothing.
   Future<void> acceptRequest({required String chatId, required bool hideIp}) =>
       RustLib.instance.api.crateApiChatsChatsApiAcceptRequest(
         that: this,
@@ -9211,6 +9212,11 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   /// declined; the peer of an active chat sees that this account left. A
   /// new chat with the peer takes a new request. Doing it again fails
   /// with `USIR_CLIENT_NOT_FOUND`, as the chat is gone.
+  ///
+  /// When the app asks, it also says what stays: this phone, and backups
+  /// of it, keep the account ID of the peer and its identity key, so that
+  /// the user notices when somebody else comes back as this account. It
+  /// keeps neither for a request that was declined.
   Future<void> deleteChat({required String chatId}) => RustLib.instance.api
       .crateApiChatsChatsApiDeleteChat(that: this, chatId: chatId);
 
@@ -9247,8 +9253,8 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
   /// than 500 characters or a request to this account itself. Also fails,
   /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
-  /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED` and
-  /// `USIR_CHAT_IDENTITY_REFUSED`.
+  /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED`,
+  /// `USIR_CHAT_IDENTITY_UPDATING` and `USIR_CHAT_IDENTITY_REFUSED`.
   Future<String> startChat({required NewChat chat}) => RustLib.instance.api
       .crateApiChatsChatsApiStartChat(that: this, chat: chat);
 

@@ -15,6 +15,7 @@ import pytest
 from synapse.api.errors import HttpResponseException, RequestSendFailed
 from synapse.http.matrixfederationclient import MatrixFederationHttpClient
 from synapse.server import HomeServer
+from synapse.util.stringutils import parse_and_validate_server_name
 
 from usir_synapse import UsirModule
 from usir_synapse.common.error_codes import USIR_GOVERNANCE_SERVER_BLOCKED
@@ -186,11 +187,12 @@ def test_blocked_servers_are_refused_whatever_the_tunable() -> None:
 
 @pytest.mark.parametrize(
     "server_name",
-    ["Other.example", "other.example.ORG:8448", "[2001:DB8::1]", "other_name.example", "a b", ""],
+    [
+        *("Other.example", "other.example.ORG:8448", "[2001:DB8::1]"),
+        *("other_name.example", "other..example", "other.example:99999", "a b", ""),
+    ],
 )
-def test_servers_not_named_in_lower_case_are_refused_whatever_the_tunable(
-    server_name: str,
-) -> None:
+def test_names_that_no_server_can_have_are_refused_and_never_asked(server_name: str) -> None:
     for everyone in (False, True):
         answers = {server_name: USIR_ANSWER}
         p, fetcher, _, scheduled = policy(interoperate_with_all=everyone, answers=answers)
@@ -203,6 +205,9 @@ def test_servers_not_named_in_lower_case_are_refused_whatever_the_tunable(
 def test_a_name_in_capitals_does_not_get_around_the_block_list() -> None:
     p, *_ = policy(["spam.example"], interoperate_with_all=True)
     assert p.is_blocked("Spam.Example") and not p.allowed("Spam.Example")
+
+
+PORTS = ("", ":", ":0", ":1", ":8448", ":65535", ":65536", ":99999", ":123456", ":-1")
 
 
 @pytest.mark.parametrize(
@@ -219,6 +224,16 @@ def test_a_name_in_capitals_does_not_get_around_the_block_list() -> None:
         ("hs1.usir.test\n", False),
         ("hs1.usir.test:", False),
         ("hs1.usir.test:123456", False),
+        ("hs1.usir.test:65535", True),
+        ("hs1.usir.test:65536", False),
+        ("hs1.usir.test:0", False),
+        ("hs1..usir.test", False),
+        (".hs1.usir.test", False),
+        ("hs1.usir.test.", False),
+        ("...", False),
+        ("[2001:db8::1::2]", False),
+        ("[1.2.3.4]", False),
+        ("[]", False),
         ("hs1/usir", False),
         ("", False),
         (None, False),
@@ -227,6 +242,30 @@ def test_a_name_in_capitals_does_not_get_around_the_block_list() -> None:
 )
 def test_valid_server_name(value: Any, valid: bool) -> None:
     assert valid_server_name(value) is valid
+
+
+def test_synapse_takes_every_name_that_counts_as_valid() -> None:
+    """Otherwise it would log an error with a traceback for each request to such a name."""
+    parts = (
+        "a",
+        "a-1",
+        "",
+        "-",
+        "1",
+        "1.2",
+        "[::1]",
+        "[::]",
+        "[1::2::3]",
+        "[g]",
+        "[::ffff:1.2.3.4]",
+    )
+    names = {
+        f"{a}{dot}{b}{port}" for a in parts for dot in ("", ".") for b in parts for port in PORTS
+    }
+    valid = {name for name in names if valid_server_name(name)}
+    assert len(valid) > 50
+    for name in valid:
+        parse_and_validate_server_name(name)  # raises for a name it does not take
 
 
 def test_unprobed_servers_pass_and_are_probed_in_the_background() -> None:

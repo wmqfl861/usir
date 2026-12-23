@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.4.2
+  version: 0.4.3
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -63,6 +63,7 @@ paths:
         - $ref: '#/components/parameters/ReportId'
       responses:
         '200': {$ref: '#/components/responses/Report'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
@@ -100,6 +101,7 @@ paths:
                     items:
                       $ref: 'public-governance.yaml#/components/schemas/EvidenceResult'
                       description: Never with message_key.
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
@@ -128,6 +130,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
     delete:
       operationId: reopenReport
@@ -138,6 +141,7 @@ paths:
         - $ref: '#/components/parameters/ReportId'
       responses:
         '200': {$ref: '#/components/responses/Report'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_REPORT_NOT_FOUND]
@@ -180,6 +184,7 @@ paths:
         - $ref: '#/components/parameters/UserId'
       responses:
         '200': {$ref: '#/components/responses/Account'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
@@ -207,6 +212,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_NOT_LOCAL]
     delete:
       operationId: unsuspendAccount
@@ -216,6 +222,7 @@ paths:
         - $ref: '#/components/parameters/UserId'
       responses:
         '200': {$ref: '#/components/responses/Account'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
@@ -253,6 +260,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors:
         - USIR_ADMIN_SESSION_REQUIRED
         - USIR_ADMIN_SESSION_INVALID
@@ -280,6 +288,7 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_COMMUNITY_NOT_FOUND, USIR_GOVERNANCE_NOT_LOCAL]
   /_usir/admin/v1/communities/{space_id}/media:
     get:
@@ -303,6 +312,7 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/MediaFile'}
                   next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_COMMUNITY_NOT_FOUND]
@@ -327,6 +337,7 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/BlockedCommunity'}
                   next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/blocked_communities/{space_id}:
@@ -364,6 +375,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID, USIR_GOVERNANCE_IS_LOCAL]
     delete:
       operationId: unblockCommunity
@@ -372,6 +384,7 @@ paths:
         - $ref: '#/components/parameters/SpaceId'
       responses:
         '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
@@ -395,6 +408,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     delete:
       operationId: unquarantineMedia
@@ -407,6 +421,7 @@ paths:
         - $ref: '#/components/parameters/MediaId'
       responses:
         '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
@@ -425,6 +440,7 @@ paths:
         - $ref: '#/components/parameters/MediaId'
       responses:
         '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
         '409': {$ref: 'common.yaml#/components/responses/Conflict'}
@@ -503,6 +519,7 @@ paths:
                   server: {$ref: '#/components/schemas/BlockedServer'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     delete:
       operationId: unblockServer
@@ -518,6 +535,7 @@ paths:
         - $ref: '#/components/parameters/BlockedServerEntry'
       responses:
         '200': {$ref: '#/components/responses/Ok'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
@@ -653,7 +671,17 @@ paths:
         into the governance log (directory.session, with the session_id as the target),
         so that the directory's record of operator actions can be traced to the operator
         here. The answer also says where the backend's browser reaches the directory
-        (directory_url). The body is empty or {"v": 1}.
+        (directory_url).
+      requestBody:
+        required: false
+        description: Empty or v alone.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
       responses:
         '200':
           description: The assertion.
@@ -692,6 +720,7 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
 components:
   securitySchemes:

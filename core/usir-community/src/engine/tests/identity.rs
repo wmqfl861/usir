@@ -40,7 +40,7 @@ impl Community {
     }
 
     /// `user` as the community's channels have them.
-    async fn channels_of(&self, user: &UserId) -> Vec<Option<Membership>> {
+    pub(super) async fn channels_of(&self, user: &UserId) -> Vec<Option<Membership>> {
         let mut out = Vec::new();
         for (key, ..) in CHANNELS {
             out.push(membership_in(&self.owner, self.room(key), user).await);

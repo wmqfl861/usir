@@ -632,6 +632,7 @@ void main() {
       peerErrors: {
         _alice: MockChatErrors.identityUnconfirmed,
         _bob: MockChatErrors.identityRefused,
+        '@carol:usir.test': MockChatErrors.identityUpdating,
         '@nobody:usir.test': MockChatErrors.peerUnavailable,
       },
       requestsLeft: 5,
@@ -639,6 +640,11 @@ void main() {
     for (final (user, code, kind) in [
       (_alice, 'USIR_CHAT_IDENTITY_UNCONFIRMED', ErrorKind.conflict),
       (_bob, 'USIR_CHAT_IDENTITY_REFUSED', ErrorKind.forbidden),
+      (
+        '@carol:usir.test',
+        'USIR_CHAT_IDENTITY_UPDATING',
+        ErrorKind.unavailable,
+      ),
       ('@nobody:usir.test', 'USIR_CHAT_PEER_UNAVAILABLE', ErrorKind.notFound),
     ]) {
       await expectLater(
