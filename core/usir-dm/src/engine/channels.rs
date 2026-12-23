@@ -118,8 +118,8 @@ enum What {
     /// The peer answered the offer.
     Answered,
     Up(Result<Arc<dyn Transport>>),
-    /// The frames went.
-    Sent(Result<()>),
+    /// The frames went, or the channel closed.
+    Sent,
     Received(Result<Option<Vec<u8>>>),
 }
 
@@ -378,7 +378,14 @@ impl Core {
                         let (transport, frames) = (channel.transport.clone(), std::mem::take(&mut channel.frames));
                         let happened = happened.clone();
                         steps.push(
-                            async move { happened(What::Sent(send_all(transport.as_ref(), frames).await)) }.boxed(),
+                            async move {
+                                for frame in frames {
+                                    // One that is closed says so to its reader too.
+                                    let _ = transport.send(frame).await;
+                                }
+                                happened(What::Sent)
+                            }
+                            .boxed(),
                         );
                     }
                     if !channel.receiving {
@@ -416,8 +423,8 @@ impl Core {
                 connection.offer = None;
             }
             What::Up(Ok(transport)) => self.up(&chat, number, transport),
-            What::Up(Err(_)) | What::Sent(Err(_)) | What::Received(Ok(None) | Err(_)) => self.lost(&chat, number),
-            What::Sent(Ok(())) => {
+            What::Up(Err(_)) | What::Received(Ok(None) | Err(_)) => self.lost(&chat, number),
+            What::Sent => {
                 if let Some(channel) = connection.channel() {
                     channel.sending = false;
                 }
@@ -772,13 +779,6 @@ impl Core {
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
-}
-
-async fn send_all(transport: &dyn Transport, frames: Vec<Vec<u8>>) -> Result<()> {
-    for frame in frames {
-        transport.send(frame).await?;
-    }
-    Ok(())
 }
 
 /// Tells the peer that this phone closes the channel, so that it need not

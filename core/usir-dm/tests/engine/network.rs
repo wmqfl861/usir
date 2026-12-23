@@ -678,11 +678,12 @@ fn unused<T>() -> Result<T> {
     panic!("the engine has no use for this call yet")
 }
 
-/// The archive of one phone, on a disk that may be full.
+/// The archive of one phone, on a disk that may be full, or slow.
 #[derive(Default)]
 pub struct Disk {
     archive: MemoryArchive,
     full: AtomicBool,
+    slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
     /// Everything that was written.
@@ -705,6 +706,13 @@ impl Disk {
         self.full.store(full, Ordering::Relaxed);
     }
 
+    /// What is written from now on takes until the gate opens.
+    pub fn hold(&self) -> Gate {
+        let gate = Gate::default();
+        *lock(&self.slow) = Some(gate.clone());
+        gate
+    }
+
     /// Whether the settings of the app cannot be read.
     pub fn lose_settings(&self, lost: bool) {
         self.settings_lost.store(lost, Ordering::Relaxed);
@@ -716,6 +724,10 @@ impl Archive for Disk {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
         if self.full.load(Ordering::Relaxed) {
             return Err(UsirError::internal("the disk is full"));
+        }
+        let gate = lock(&self.slow).clone();
+        if let Some(gate) = gate {
+            gate.pass().await;
         }
         let changes = self.archive.commit(mutations.clone()).await?;
         lock(&self.commits).push(mutations);

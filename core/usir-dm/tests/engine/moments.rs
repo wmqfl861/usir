@@ -188,8 +188,15 @@ fn a_channel_that_comes_up_just_when_the_user_blocks_the_peer_closes() {
     slow(&world, SECOND);
     let _shown = world.show(&alice, &chat);
     world.sync_all(&[&alice, &bob]);
-    world.clock.set(world.clock.now().saturating_add(SECOND));
-    world.block(&alice, &bob.user).unwrap();
+    // Alice's phone is busy with something else when it comes up.
+    let gate = alice.disk.hold();
+    world.begin(alice.sending(&chat, "Hello"));
+    world.pass(SECOND);
+    assert!(is_connected(&world, &bob));
+    let (engine, user) = (alice.engine(), bob.user.clone());
+    world.begin(async move { engine.block(user, None, true).await });
+    gate.open();
+    world.run();
     assert!(!is_connected(&world, &bob));
 }
 
@@ -232,6 +239,8 @@ fn an_offer_that_crossed_counts_no_more_once_the_peer_answers_or_takes_it_back()
             world.signal(&bob, &alice, &chat, body);
         }
         world.sync(&alice);
+        let sent = signals(&alice);
+        assert!(!sent.contains(&"answer".to_owned()), "{sent:?}");
         clear(&[&alice]);
         // Hers comes to nothing.
         world.change_network(&alice);
