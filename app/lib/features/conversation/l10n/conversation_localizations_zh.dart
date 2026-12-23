@@ -24,6 +24,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationBeginning => '会话从这里开始';
 
   @override
+  String get conversationEmpty => '还没有消息';
+
+  @override
   String get conversationHistoryDeleted => '更早的消息过了保留期，服务器上已经没有了';
 
   @override
@@ -236,6 +239,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationAllow => '允许这一条';
 
   @override
+  String get conversationAllowServer => '允许这一条经服务器';
+
+  @override
   String get conversationKeepWaiting => '继续等';
 
   @override
@@ -301,6 +307,24 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationBackspace => '退格';
 
   @override
+  String get conversationEmojiFaces => '表情和手势';
+
+  @override
+  String get conversationEmojiNature => '动物和自然';
+
+  @override
+  String get conversationEmojiFood => '食物和饮料';
+
+  @override
+  String get conversationEmojiActivity => '活动和出行';
+
+  @override
+  String get conversationEmojiObjects => '物品';
+
+  @override
+  String get conversationEmojiSymbols => '符号';
+
+  @override
   String conversationTooLong(int max, int over) {
     return '最多 $max 个字，现在多了 $over 个。';
   }
@@ -311,10 +335,10 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
-  String get conversationReplyToPeer => '回复对方';
+  String get conversationReplyToSelf => '回复自己';
 
   @override
-  String get conversationReplyToSelf => '回复自己';
+  String get conversationReplyToUnknown => '回复一条消息';
 
   @override
   String get conversationReplyCancel => '不引用';

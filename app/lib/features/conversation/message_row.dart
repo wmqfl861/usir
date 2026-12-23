@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core_api/generated/api/community.dart';
+import '../../core_api/generated/api/conversation.dart';
+import '../../design/design.dart';
+import '../common/common.dart';
+import 'bubble_layout.dart';
+import 'conversation_host.dart';
+import 'l10n/conversation_localizations.dart';
+import 'message_files.dart';
+import 'message_meta.dart';
+import 'message_text.dart';
+import 'message_texts.dart';
+import 'timeline.dart';
+import 'timeline_lines.dart';
+import 'quote_block.dart';
+
+/// An item of a conversation, with the lines that part it from the others.
+class TimelineRowView extends StatelessWidget {
+  const TimelineRowView({
+    super.key,
+    required this.row,
+    required this.host,
+    this.highlighted = false,
+  });
+
+  /// The item.
+  final TimelineRow row;
+
+  /// The page around it.
+  final ConversationHost host;
+
+  /// Whether the user just came here, to this message.
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (row.day case final day?)
+          TimelineDivider(text: dayText(context, day)),
+        if (row.beginsNew)
+          TimelineDivider(
+            key: const Key('timeline.new'),
+            text: texts.conversationNewMessages,
+            strong: true,
+          ),
+        switch (row.item) {
+          TimelineItem_Message(:final message) => AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            color: highlighted
+                ? UsirColors.of(context).infoPanel
+                : UsirColors.of(context).infoPanel.withValues(alpha: 0),
+            child: ContentWidth(
+              child: _Message(row: row, message: message, host: host),
+            ),
+          ),
+          TimelineItem_Note(:final note) => TimelineLine(
+            text: noteText(context, note),
+            icon: note is TimelineNote_Encrypted ? Icons.lock_outline : null,
+          ),
+          TimelineItem_Gap(:final id, :final state) => switch (state) {
+            GapState_Failed() => TimelineLine(
+              key: Key('gap.$id'),
+              text: texts.conversationGapFailed,
+              icon: Icons.refresh,
+              onTap: () => host.fillGap(id),
+            ),
+            GapState_Open() || GapState_Loading() => TimelineLine(
+              text: texts.conversationGap,
+              busy: true,
+            ),
+          },
+        },
+        if (row.endsHandedOver)
+          TimelineLine(text: texts.conversationHandedOver),
+      ],
+    );
+  }
+}
+
+/// A message: a line in place of one that is gone or that nobody vouches
+/// for, a bubble for any other.
+class _Message extends StatelessWidget {
+  const _Message({
+    required this.row,
+    required this.message,
+    required this.host,
+  });
+
+  final TimelineRow row;
+  final MessageView message;
+  final ConversationHost host;
+
+  @override
+  Widget build(BuildContext context) => switch (message.content) {
+    MessageContent_Recalled(:final by) => TimelineLine(
+      text: recalledText(
+        context,
+        by,
+        outgoing: message.outgoing,
+        name: host.showsSenders
+            ? nameOfSender(context, message.sender?.name, inChannel: true)
+            : null,
+      ),
+    ),
+    MessageContent_Unvouched(:final reason, :final text) => _Unvouched(
+      reason: reason,
+      text: text,
+    ),
+    _ when message.outgoing || !host.showsSenders => _Side(
+      row: row,
+      message: message,
+      host: host,
+    ),
+    _ => Padding(
+      padding: const EdgeInsetsDirectional.only(start: Gaps.m),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: Gaps.m),
+            child: SizedBox(
+              width: _avatarSize,
+              child: row.leads
+                  ? Avatar(
+                      id: message.sender?.memberId ?? '',
+                      name: message.sender?.name,
+                      size: _avatarSize,
+                    )
+                  : null,
+            ),
+          ),
+          Expanded(
+            child: _Side(row: row, message: message, host: host),
+          ),
+        ],
+      ),
+    ),
+  };
+
+  static const _avatarSize = 36.0;
+}
+
+/// A bubble on the side of who sent it, with the name above it and what the
+/// user has to know about it below.
+class _Side extends StatelessWidget {
+  const _Side({required this.row, required this.message, required this.host});
+
+  final TimelineRow row;
+  final MessageView message;
+  final ConversationHost host;
+
+  /// The widest that a bubble gets, for lines that are easy to read.
+  static const _widest = 460.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    final own = message.outgoing;
+    final sender = message.sender;
+    final named = host.showsSenders && !own;
+    final who = own
+        ? texts.conversationMe
+        : nameOfSender(context, sender?.name, inChannel: named);
+    return Padding(
+      padding: EdgeInsetsDirectional.only(
+        top: row.leads ? Gaps.s : 0,
+        start: own ? Gaps.xxl : Gaps.s,
+        end: own ? Gaps.m : Gaps.xxl,
+      ),
+      child: Align(
+        alignment: own
+            ? AlignmentDirectional.centerEnd
+            : AlignmentDirectional.centerStart,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _widest),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: own
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              if (named && row.leads) _Name(name: who, role: sender?.role),
+              Semantics(
+                container: true,
+                // The name above is read already.
+                label: named && row.leads ? null : who,
+                child: GestureDetector(
+                  key: Key('bubble.${message.messageId}'),
+                  behavior: HitTestBehavior.opaque,
+                  onLongPress: () {
+                    Feedback.forLongPress(context);
+                    host.openMenu(message);
+                  },
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: minTapHeight,
+                      minWidth: minTapHeight,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: Gaps.xs),
+                      child: _Bubble(row: row, message: message, host: host),
+                    ),
+                  ),
+                ),
+              ),
+              if (message.unproven == UnprovenReason.oldBackup)
+                _Below(
+                  text: texts.conversationOldBackup,
+                  icon: Icons.help_outline,
+                ),
+              if (message.sending case final sending?)
+                _Next(row: row, message: message, sending: sending, host: host),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Who sent a message of a channel, and the role in the community.
+class _Name extends StatelessWidget {
+  const _Name({required this.name, required this.role});
+
+  final String name;
+  final CommunityRole? role;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: Gaps.xs,
+      children: [
+        Flexible(
+          child: Text(
+            oneLine(name),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium!
+                .copyWith(color: UsirColors.of(context).muted),
+          ),
+        ),
+        switch (role) {
+          CommunityRole.owner => Tag(
+            label: texts.conversationOwner,
+            tone: Tone.info,
+          ),
+          CommunityRole.admin => Tag(
+            label: texts.conversationAdmin,
+            tone: Tone.info,
+          ),
+          _ => const SizedBox.shrink(),
+        },
+      ],
+    );
+  }
+}
+
+/// What a message says, on a colour that tells whose it is.
+class _Bubble extends StatelessWidget {
+  const _Bubble({required this.row, required this.message, required this.host});
+
+  final TimelineRow row;
+  final MessageView message;
+  final ConversationHost host;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    final colors = UsirColors.of(context);
+    final content = message.content;
+    final body = switch (content) {
+      MessageContent_Text(:final text, :final mentions) => _text(
+        context,
+        text,
+        mentions,
+      ),
+      MessageContent_Image() => MessageImage(
+        message: message,
+        content: content,
+        host: host,
+      ),
+      MessageContent_Voice() => MessageVoice(content: content),
+      MessageContent_File(:final file) => MessageFile(
+        message: message,
+        file: file,
+        host: host,
+      ),
+      MessageContent_Unreadable(:final reason) => _Instead(
+        icon: Icons.lock_outline,
+        text: switch (reason) {
+          UnreadableReason.keyMissing => texts.conversationKeyMissing,
+          UnreadableReason.damaged => texts.conversationDamaged,
+        },
+      ),
+      _ => _Instead(
+        icon: Icons.system_update_outlined,
+        text: texts.conversationUnknown,
+      ),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: message.outgoing ? colors.ownBubble : colors.peerBubble,
+        borderRadius: BorderRadius.circular(Corners.medium),
+      ),
+      child: Padding(
+        padding: content is MessageContent_Image
+            ? const EdgeInsets.all(Gaps.xs)
+            : const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s),
+        child: BubbleLayout(
+          top: switch (message.quote) {
+            null => null,
+            final quote => _Quoted(quote: quote, host: host),
+          },
+          body: body,
+          meta: Padding(
+            // Beside the edge of an image, not on it.
+            padding: content is MessageContent_Image
+                ? const EdgeInsets.fromLTRB(Gaps.xs, 2, Gaps.xs, 2)
+                : EdgeInsets.zero,
+            child: MessageMeta(message: message, dated: row.dated),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _text(BuildContext context, String text, List<Mention> mentions) {
+    final beginning = beginningOf(text);
+    if (beginning == null) return MessageText(text: text, mentions: mentions);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        MessageText(text: '$beginning…', mentions: mentions),
+        UsirButton(
+          key: const Key('message.wholeText'),
+          label: ConversationLocalizations.of(context).conversationWholeText,
+          rank: ButtonRank.plain,
+          expand: false,
+          onPressed: () => host.openText(message),
+        ),
+      ],
+    );
+  }
+}
+
+/// The message that another one answers, above it.
+class _Quoted extends StatelessWidget {
+  const _Quoted({required this.quote, required this.host});
+
+  final Quote quote;
+  final ConversationHost host;
+
+  @override
+  Widget build(BuildContext context) {
+    final quoted = quote.quoted;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: const Key('message.quote'),
+        onTap: () => host.goTo(quote.messageId),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: minTapHeight),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            heightFactor: 1,
+            child: QuoteBlock(
+              title: switch (quoted) {
+                null => null,
+                QuotedMessage(outgoing: true) => ConversationLocalizations.of(
+                  context,
+                ).conversationMe,
+                QuotedMessage(:final senderName) => oneLine(
+                  nameOfSender(
+                    context,
+                    senderName,
+                    inChannel: host.showsSenders,
+                  ),
+                ),
+              },
+              text: quoted == null
+                  ? ConversationLocalizations.of(context)
+                        .conversationQuoteMissing
+                  : messageOnOneLine(context, quoted.kind, quoted.text),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Why a message does not show, in its place.
+class _Instead extends StatelessWidget {
+  const _Instead({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = UsirColors.of(context).muted;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: Gaps.s,
+      children: [
+        Icon(icon, size: 20, color: muted),
+        Flexible(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodyMedium!
+                .copyWith(color: muted),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A few words below a bubble.
+class _Below extends StatelessWidget {
+  const _Below({required this.text, this.icon, this.tone});
+
+  final String text;
+  final IconData? icon;
+  final Tone? tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = UsirColors.of(context);
+    final ink = tone?.ink(colors) ?? colors.muted;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Gaps.xs),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: Gaps.xs,
+        children: [
+          if (icon != null) Icon(icon, size: 16, color: ink),
+          Flexible(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall!
+                  .copyWith(color: ink),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Why an own message has not arrived, and what the user can do about it.
+class _Next extends StatelessWidget {
+  const _Next({
+    required this.row,
+    required this.message,
+    required this.sending,
+    required this.host,
+  });
+
+  final TimelineRow row;
+  final MessageView message;
+  final SendState sending;
+  final ConversationHost host;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    final asks = sending is SendState_AsksForServer;
+    final actions = message.actions;
+    final text = row.explains
+        ? sending.explanation(context, host.describe)
+        : null;
+    final buttons = [
+      if (actions.contains(MessageAction.allowServer))
+        _button(
+          key: 'message.allow',
+          label: asks ? texts.conversationAllow : texts.conversationAllowServer,
+          onPressed: () => host.answer(message, allow: true),
+        ),
+      if (asks)
+        _button(
+          key: 'message.wait',
+          label: texts.conversationKeepWaiting,
+          onPressed: () => host.answer(message, allow: false),
+        ),
+      if (actions.contains(MessageAction.sendNow))
+        _button(
+          key: 'message.sendNow',
+          label: sending is SendState_Failed
+              ? CommonLocalizations.of(context).commonRetry
+              : texts.conversationSendNow,
+          onPressed: () => host.sendNow(message),
+        ),
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (text != null)
+          _Below(
+            text: text,
+            tone: sending is SendState_Failed ? Tone.danger : null,
+          ),
+        if (buttons.isNotEmpty) Wrap(children: buttons),
+      ],
+    );
+  }
+
+  Widget _button({
+    required String key,
+    required String label,
+    required VoidCallback onPressed,
+  }) => UsirButton(
+    key: Key(key),
+    label: label,
+    rank: ButtonRank.plain,
+    expand: false,
+    onPressed: onPressed,
+  );
+}
+
+/// In place of a message that the server could have made up. Its text shows
+/// only when the user asks for it, with a warning and without a name.
+class _Unvouched extends StatefulWidget {
+  const _Unvouched({required this.reason, required this.text});
+
+  final UnvouchedReason reason;
+  final String? text;
+
+  @override
+  State<_Unvouched> createState() => _UnvouchedState();
+}
+
+class _UnvouchedState extends State<_Unvouched> {
+  bool _shown = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    final text = widget.text;
+    return Column(
+      children: [
+        TimelineLine(
+          text: switch (widget.reason) {
+            UnvouchedReason.notEncrypted => texts.conversationNotEncrypted,
+            UnvouchedReason.unknownDevice => texts.conversationUnknownDevice,
+          },
+          icon: Icons.no_encryption_outlined,
+        ),
+        if (text != null && !_shown)
+          UsirButton(
+            key: const Key('message.showAnyway'),
+            label: texts.conversationShowAnyway,
+            rank: ButtonRank.plain,
+            expand: false,
+            onPressed: () => setState(() => _shown = true),
+          ),
+        if (text != null && _shown)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Gaps.xl, 0, Gaps.xl, Gaps.s),
+            child: NoticeCard(
+              tone: Tone.warning,
+              title: texts.conversationMaybeMadeUp,
+              text: beginningOf(text) ?? text,
+            ),
+          ),
+      ],
+    );
+  }
+}
