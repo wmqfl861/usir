@@ -8,8 +8,11 @@ install.sh need only agree on accept/reject; the exact reason is the module's to
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import subprocess
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,7 @@ import yaml
 from tests.deploy.scripts import ROOT, bash
 from tests.deploy.scripts import constants as sh_constants
 from usir_synapse.common import constants as module_constants
+from usir_synapse.common import signing
 
 VECTORS = json.loads(
     (ROOT / "contracts" / "testvectors" / "server-release" / "manifest.json").read_text(
@@ -244,3 +248,44 @@ def test_usir_admin_runs_upgrade_on_the_host(tmp_path: Path) -> None:
 def test_copy_files_keeps_the_installer_as_bin_upgrade() -> None:
     text = (ROOT / "server" / "deploy" / "install.sh").read_text(encoding="utf-8")
     assert 'install -m 0755 "$here/install.sh" "$HOME_DIR/bin/upgrade"' in text
+
+
+def test_signed_bootstrap_installs_a_verified_local_release(tmp_path: Path) -> None:
+    """End to end from a --from directory: a real signed release (openssl-verified against
+    its key), its package SHA-256 checked, unpacked, and the package's install.sh run with
+    the source revision from the manifest. The signature is made with the module's signer so
+    the two halves of ADR 0022 meet on a release that is not a fixed vector."""
+    seed = bytes(range(32))
+    pub = signing.b64url(signing.public_key_of(seed))
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    pkg = rel / "usir-server-7.tar.gz"
+    payload = b'#!/usr/bin/env bash\necho "PACKAGE-INSTALL rev=$USIR_SOURCE_REVISION args=$*"\n'
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("usir-server-7/server/deploy/install.sh")
+        info.size = len(payload)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(payload))
+    pkg.write_bytes(buf.getvalue())
+    manifest = {
+        "ctx": "usir:server-release:v1",
+        "release": 7,
+        "security": 0,
+        "date": "2026-12-23",
+        "commit": "a" * 40,
+        "archive_sha256": hashlib.sha256(pkg.read_bytes()).hexdigest(),
+        "archive_size": pkg.stat().st_size,
+        "install_sha256": "b" * 64,
+    }
+    text = signing.canonical_json(signing.sign(manifest, seed)).decode("utf-8") + "\n"
+    (rel / "signed-release.json").write_text(text, encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    result = bash(
+        "install.sh",
+        (*_VERIFY, "bootstrap_signed", "release_int", "release_hex"),
+        f'RELEASE_KEYS=(\'{pub}\')\nbootstrap_signed "{rel}" "{home}"\n',
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"PACKAGE-INSTALL rev={'a' * 40}" in result.stdout, result.stdout
