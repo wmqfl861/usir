@@ -57,9 +57,13 @@ class Rooms:
         self.reasons: dict[str, str] = {}
         self.failing: set[str] = set()
         self.deleted: set[str] = set()
+        #: Rooms this server first knew from an invite: Synapse lists them without a creator.
+        self.from_invites: set[str] = set()
 
-    def add(self, room: str, creator: str, *members: str) -> str:
+    def add(self, room: str, creator: str, *members: str, from_invite: bool = False) -> str:
         self.rooms[room] = (creator, set(members))
+        if from_invite:
+            self.from_invites.add(room)
         return room
 
     def members(self, room: str) -> set[str]:
@@ -69,10 +73,17 @@ class Rooms:
         self.pages.append(start)
         ids = sorted(self.rooms)
         rooms = tuple(
-            RoomSummary(r, self.rooms[r][0], sum(m.endswith(":" + HERE) for m in self.members(r)))
+            RoomSummary(
+                r,
+                "" if r in self.from_invites else self.rooms[r][0],
+                sum(m.endswith(":" + HERE) for m in self.members(r)),
+            )
             for r in ids[start : start + limit]
         )
         return RoomPage(rooms, start + limit if start + limit < len(ids) else None)
+
+    async def creator_of(self, room: str) -> str | None:
+        return self.rooms[room][0] or None
 
     async def room_members(self, room: str) -> list[str]:
         self.asked.append(room)
@@ -127,6 +138,7 @@ def sweep(
     blocked.replace(entries)
     s = Sweep(
         rooms,
+        rooms.creator_of,
         rooms.leave,
         lambda user_id: user_id.endswith(":" + HERE),
         lambda server: server != HERE and blocked.blocks(server),
@@ -146,6 +158,24 @@ def test_local_members_leave_rooms_created_on_a_blocked_server() -> None:
     assert rooms.members(space) == {SPAMMER}
     assert rooms.members(dm) == {SPAMMER}
     assert result is not None and (result.rooms, result.left, result.failed) == (2, 3, 0)
+
+
+def test_rooms_first_known_from_an_invite_are_left_too() -> None:
+    """A chat somebody there started and alice accepted; a community she was invited to."""
+    s, rooms, _ = sweep(["spam.example"])
+    chat = rooms.add(room_id(1), SPAMMER, ALICE, SPAMMER, from_invite=True)
+    space = rooms.add(
+        room_id(2), "@usir-service:spam.example", ALICE, SPAMMER, OTHER, from_invite=True
+    )
+    with_friend = rooms.add(room_id(3), OTHER, ALICE, OTHER, from_invite=True)
+    elsewhere = rooms.add(
+        room_id(4), "@usir-service:hs2.usir.test", ALICE, SPAMMER, from_invite=True
+    )
+    result = resolve(s.run())
+    assert rooms.members(chat) == {SPAMMER} and rooms.members(space) == {SPAMMER, OTHER}
+    assert rooms.members(with_friend) == {ALICE, OTHER}
+    assert rooms.members(elsewhere) == {ALICE, SPAMMER}
+    assert result is not None and (result.left, result.failed) == (2, 0)
 
 
 def test_private_chats_started_here_with_a_blocked_user_are_left() -> None:
@@ -215,7 +245,7 @@ def test_rooms_of_other_servers_are_left_alone() -> None:
 def test_rooms_without_local_members_or_creator_are_not_asked_about() -> None:
     s, rooms, _ = sweep(["spam.example"])
     rooms.add(room_id(1), SPAMMER, SPAMMER)
-    rooms.add(room_id(2), "", ALICE)  # only invited: Synapse does not know the creator
+    rooms.add(room_id(2), "", ALICE)  # nobody knows the creator
     result = resolve(s.run())
     assert rooms.asked == [] and rooms.left == []
     assert result is not None and result.rooms == 2
@@ -333,6 +363,7 @@ class Api(FakeModuleApi):
         self.memberships: list[tuple[str, str, str, str]] = []
         self.causes: dict[tuple[str, str], Any] = {}
         self.members: dict[str, set[str]] = {}
+        self.creators: dict[str, str] = {}
 
     async def update_room_membership(
         self,
@@ -351,6 +382,8 @@ class Api(FakeModuleApi):
         self, room_id: str, event_filter: Iterable[tuple[str, str | None]]
     ) -> dict[tuple[str, str], SimpleNamespace]:
         wanted = list(event_filter)
+        if wanted == [("m.room.create", "")]:
+            return {wanted[0]: SimpleNamespace(sender=self.creators[room_id])}
         if wanted == [("m.space.child", None)]:
             children = [room for room in self.members if room != room_id]
             return {("m.space.child", room): SimpleNamespace() for room in children}
@@ -393,26 +426,26 @@ def admin_put(m: UsirModule, entry: str) -> int:
 
 def test_blocking_through_the_admin_api_starts_the_sweep() -> None:
     m, api, http = module()
-    space, dm = room_id(1), room_id(2)
-    api.members = {space: {ALICE, SPAMMER}, dm: {ALICE, SPAMMER}}
+    space, dm, theirs = room_id(1), room_id(2), room_id(3)
+    listed = {space: "@usir-service:spam.example", dm: ALICE, theirs: ""}
+    api.creators = {**listed, theirs: SPAMMER}  # alice accepted an invite to this one
     listing: dict[str, Any] = {
         "offset": 0,
-        "total_rooms": 2,
+        "total_rooms": 3,
         "rooms": [
-            {"room_id": space, "creator": "@usir-service:spam.example", "joined_local_members": 1},
-            {"room_id": dm, "creator": ALICE, "joined_local_members": 1},
+            {"room_id": room, "creator": creator, "joined_local_members": 1}
+            for room, creator in listed.items()
         ],
     }
     http.respond("GET", r"/v1/rooms\?from=0&limit=100", 200, listing)
-    http.respond("GET", f"/v1/rooms/{quote(space)}/members", 200, {"members": [ALICE, SPAMMER]})
-    http.respond("GET", f"/v1/rooms/{quote(dm)}/members", 200, {"members": [ALICE, SPAMMER]})
+    for room in listed:
+        api.members[room] = {ALICE, SPAMMER}
+        http.respond("GET", f"/v1/rooms/{quote(room)}/members", 200, {"members": [ALICE, SPAMMER]})
     assert admin_put(m, "spam.example") == 200
     assert api.memberships == []  # in the background, not in the request
     api.advance(0)
-    assert sorted(api.memberships) == sorted(
-        [(ALICE, ALICE, space, "leave"), (ALICE, ALICE, dm, "leave")]
-    )
-    assert api.causes == {(ALICE, space): BLOCKED, (ALICE, dm): BLOCKED}
+    assert sorted(api.memberships) == [(ALICE, ALICE, room, "leave") for room in sorted(listed)]
+    assert api.causes == {(ALICE, room): BLOCKED for room in listed}
 
 
 def test_blocking_through_the_admin_api_removes_its_users_from_communities_here() -> None:

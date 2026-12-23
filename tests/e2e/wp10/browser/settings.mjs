@@ -60,6 +60,7 @@ const RETENTION_KEYS = [
   "community.retention_default_days",
   "community.retention_min_days",
   "community.retention_max_days",
+  "community.dissolved_days",
   "media.system_days",
   "governance.report_retention_days",
 ];
@@ -262,7 +263,7 @@ try {
   const rows = page.locator("main li.tunable");
   await rows.first().waitFor({ timeout: WAIT_MS });
   check(
-    "the retention page shows the seven retention periods in its order",
+    "the retention page shows the eight retention periods in its order",
     JSON.stringify(await rows.evaluateAll((li) => li.map((r) => r.dataset.key))) ===
       JSON.stringify(RETENTION_KEYS),
   );

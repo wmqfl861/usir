@@ -26,6 +26,14 @@ Before sending, the app's preview of the recipients lists the same servers the r
 went to. (That a pickup token works once is checked by the module's tests,
 tests/governance/test_handover.py, and the directory's,
 server/directory/tests/reports.rs.)
+
+What anybody does to the room afterwards keeps no report away: carol marks another chat
+as a channel of bob's community, lets eve into it, bans alice from it and leaves with
+eve, so that nobody of either server is in it; alice turns down a chat request of
+carol's; bob bans alice, the only one from hs1, from his community; hs2's operator
+closes the other one. alice can report each of them, and both servers check what was
+said against their own copies. What was said in the marked chat does not pass for said
+in bob's community, and a chat alice has nothing to do with is refused as before.
 """
 
 import atexit
@@ -53,6 +61,7 @@ from devenv import (
     need,
     psql,
     put_state,
+    q,
     req,
     send,
     send_encrypted,
@@ -149,6 +158,41 @@ def handed_over(report_id, want, tries=30):
             break
         time.sleep(0.5)
     return seen
+
+
+def act(base, token, room, action, **body):
+    st, res = req(base, "POST", f"/_matrix/client/v3/rooms/{q(room)}/{action}", body, token)
+    need(action, st, res)
+
+
+def chat_with(base, token, user):
+    """A new chat; the user's server has the invite when this returns."""
+    st, res = req(
+        base,
+        "POST",
+        "/_matrix/client/v3/createRoom",
+        {"preset": "private_chat", "is_direct": True, "invite": [user]},
+        token,
+    )
+    need("start a chat", st, res)
+    return res["room_id"]
+
+
+def is_out_of(base, token, *rooms):
+    st, res = req(base, "GET", "/_matrix/client/v3/joined_rooms", token=token)
+    return st == 200 and not set(rooms) & set(res["joined_rooms"])
+
+
+def until(step, seen, tries=120):
+    for _ in range(tries):
+        if seen():
+            return
+        time.sleep(0.5)
+    need(step, 0, {})
+
+
+def checked(evidence):
+    return [(e.get("status"), e.get("verified_by")) for e in evidence or []]
 
 
 def written_oddly(ciphertext):
@@ -493,6 +537,153 @@ check(
     "",
 )
 
+# What anybody does to the room afterwards keeps no report away. The first chat gets all
+# that a channel of bob's community says of itself, eve comes in and alice is banned; then
+# carol and eve leave, so that hs2 has nobody in it either.
+eve, eve_id = login(HS2, f"eve{tag}")
+last_word = f"举报也没有用 {tag}"
+left_chat = chat_with(HS2, carol, alice_id)
+st, res = join(HS1, alice, left_chat, TWO)
+need("alice joins carol's chat", st, res)
+said_there = send(HS2, carol, left_chat, last_word)
+need("carol's message reaches hs1", 200 if arrives(HS1, alice, left_chat, said_there) else 0, {})
+for event_type, state_key, content in (
+    ("org.usir.channel", "", {"v": 1, "space_id": space, "key": "general", "kind": "chat"}),
+    ("m.space.parent", space, {"via": [TWO], "canonical": True}),
+):
+    st, res = put_state(HS2, carol, left_chat, event_type, content, state_key)
+    need("carol marks the chat as a channel", st, res)
+act(HS2, carol, left_chat, "invite", user_id=eve_id)
+st, res = join(HS2, eve, left_chat, TWO)
+need("eve comes into the chat", st, res)
+act(HS2, carol, left_chat, "ban", user_id=alice_id)
+until("alice is out of the chat", lambda: is_out_of(HS1, alice, left_chat))
+for token in (eve, carol):
+    act(HS2, token, left_chat, "leave")
+from_the_chat = [{"type": "room", "room_id": left_chat, "event_ids": [said_there]}]
+st, res = report(
+    {
+        "v": 1,
+        "target": {"kind": "dm", "room_id": left_chat, "user_id": carol_id},
+        "reason": "harassment",
+        "evidence": from_the_chat,
+    },
+    alice,
+)
+check(
+    "carol cannot keep a chat from being reported by letting eve in and banning alice",
+    st == 200 and [e["status"] for e in res["evidence"]] == ["verified"],
+    got(st, res),
+)
+left_copy = handed_to_hs2(res.get("report_id", "")) or {}
+check(
+    "nor by leaving it: hs2 takes the report and finds what she said",
+    checked(left_copy.get("evidence")) == [("verified", TWO)],
+    left_copy.get("evidence"),
+)
+st, res = report(
+    {"v": 1, "target": target, "reason": "scam", "evidence": from_the_chat, "forward": False},
+    alice,
+)
+check(
+    "what was said in it does not pass for said in bob's community",
+    (st, res.get("errcode")) == (400, "USIR_GOVERNANCE_EVIDENCE_INVALID"),
+    got(st, res),
+)
+
+# A chat request alice turns down. Without a message on any server, what she adds is a lead.
+request = chat_with(HS2, carol, alice_id)
+act(HS1, alice, request, "leave")
+note = f"又是我 {tag}"
+wrote = {"from": "reported", "ts": int(time.time() * 1000) - 60_000, "body": note}
+st, res = report(
+    {
+        "v": 1,
+        "target": {"kind": "dm", "room_id": request, "user_id": carol_id},
+        "reason": "harassment",
+        "evidence": [{"type": "direct", "messages": [wrote]}],
+    },
+    alice,
+)
+check("a chat request can be reported after it was turned down", st == 200, got(st, res))
+request_copy = handed_to_hs2(res.get("report_id", "")) or {}
+check(
+    "hs2 takes that one, too",
+    checked(request_copy.get("evidence")) == [("unverified", None)],
+    request_copy.get("evidence"),
+)
+theirs = chat_with(HS2, carol, eve_id)
+st, res = report(
+    {"v": 1, "target": {"kind": "dm", "room_id": theirs, "user_id": carol_id}, "reason": "spam"},
+    alice,
+)
+check(
+    "a chat alice has nothing to do with is refused",
+    (st, res.get("errcode")) == (400, "USIR_GOVERNANCE_TARGET_INVALID"),
+    got(st, res),
+)
+
+# bob bans alice from his community, where she is the only one from hs1.
+act(HS2, bob, space, "ban", user_id=alice_id)
+until("alice is out of the community", lambda: is_out_of(HS1, alice, space, chat))
+st, res = report(
+    {
+        "v": 1,
+        "target": target,
+        "reason": "harassment",
+        "evidence": [
+            {
+                "type": "megolm",
+                "room_id": chat,
+                "events": [{"event_id": encrypted[1], "message_key": keys[1]}],
+            },
+            {"type": "room", "room_id": chat, "event_ids": [plain]},
+        ],
+    },
+    alice,
+)
+check(
+    "somebody a community has banned can report it with what was said there",
+    st == 200 and [e["status"] for e in res["evidence"]] == ["verified"] * 2,
+    got(st, res),
+)
+banned_copy = handed_to_hs2(res.get("report_id", "")) or {}
+check(
+    "hs2 checks that against its own copy",
+    checked(banned_copy.get("evidence")) == [("verified", TWO)] * 2,
+    banned_copy.get("evidence"),
+)
+
+# hs2's operator closes the other community. It answers "no such community" from the
+# moment everybody is out; the space stays for days, the channels for some minutes.
+closure = f"/communities/{q(listed)}/closure"
+st, res = admin(HS2, "POST", closure, {"v": 1})
+need("hs2's operator closes the community", st, res)
+until("the community is over", lambda: admin(HS2, "POST", closure, {"v": 1})[0] == 404)
+until("alice is out of its space", lambda: is_out_of(HS1, alice, listed))
+st, res = report(
+    {
+        "v": 1,
+        "target": listed_target,
+        "reason": "scam",
+        "evidence": [{"type": "room", "room_id": listed_chat, "event_ids": [spam]}],
+    },
+    alice,
+)
+check(
+    "a closed community can still be reported, no longer to the directory",
+    st == 200
+    and [e["status"] for e in res["evidence"]] == ["verified"]
+    and res["recipients"] == [this, there],
+    got(st, res),
+)
+closed_copy = handed_to_hs2(res.get("report_id", "")) or {}
+check(
+    "hs2 takes the report and still finds the message",
+    checked(closed_copy.get("evidence")) == [("verified", TWO)],
+    closed_copy.get("evidence"),
+)
+
 # A forged announcement: hs1 never made this report, so hs2 drops it.
 forged = "r_" + secrets.token_urlsafe(16)[:22]
 st, res = req(
@@ -515,7 +706,9 @@ rows = psql("hs2-db", "synapse", "synapse", "SELECT r::text FROM usir_governance
 check("hs2's database has the reports", report_id in rows and dm_report in rows, "rows missing")
 check(
     "hs2's database has neither alice's account nor the message keys nor the content",
-    not any(s in rows for s in [alice_id, *keys, *bodies, *said, f"你给我等着 {tag}"]),
+    not any(
+        s in rows for s in [alice_id, *keys, *bodies, *said, f"你给我等着 {tag}", last_word, note]
+    ),
     "",
 )
 log2 = logs("hs2", started)
@@ -550,6 +743,8 @@ check(
             f"你给我等着 {tag}",
             *said,
             listed_comment,
+            last_word,
+            note,
         ]
     )
     and alice_id not in log3,

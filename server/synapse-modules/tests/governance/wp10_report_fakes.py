@@ -10,9 +10,12 @@ communities classed as WP2 would (wp10_handover_fakes.py connects the two).
 from __future__ import annotations
 
 import base64
+import itertools
 import json
 import pathlib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from synapse.api.errors import SynapseError
@@ -22,6 +25,7 @@ from usir_synapse import UsirModule
 from usir_synapse.common import constants
 from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.router import ADMIN_SESSION_COOKIE, AdminSession, Group
+from usir_synapse.common.service import DEFAULT_LOCALPART
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse.governance import Governance
 from usir_synapse.governance.megolm import ALGORITHM, MessageKey
@@ -33,7 +37,7 @@ A = FIXTURES["sessions"]["a"]
 B = FIXTURES["sessions"]["b"]
 
 HERE, THERE = "hs1.usir.test", "hs2.usir.test"
-SERVICE_HERE, SERVICE_THERE = f"@usir:{HERE}", f"@usir:{THERE}"
+SERVICE_HERE, SERVICE_THERE = f"@{DEFAULT_LOCALPART}:{HERE}", f"@{DEFAULT_LOCALPART}:{THERE}"
 ALICE, BOB, DAVE = f"@alice:{HERE}", f"@bob:{HERE}", f"@dave:{HERE}"
 CAROL = f"@carol:{THERE}"
 COOKIE = "session-of-ak"
@@ -63,7 +67,7 @@ LOCAL_CHAT = rid("m")
 LOCAL_ROOM = rid("q")  # a space of hs1 that is no community
 DM_BOB = rid("d")  # alice and bob
 DM_CAROL = rid("e")  # alice and carol
-GROUP = rid("g")  # alice, bob and dave
+GROUP = rid("g")  # alice and bob, and then dave as well
 
 
 @dataclass
@@ -73,17 +77,75 @@ class Event:
     state_key: str | None
     content: Any = field(default_factory=dict)
     room_id: str = ""
+    stream_ordering: int = 0
+    outlier: bool = False
+
+    @property
+    def event_id(self) -> str:
+        return f"$state{self.stream_ordering}"
+
+    @property
+    def membership(self) -> str:
+        return str(self.content["membership"])
+
+    @property
+    def internal_metadata(self) -> Event:
+        return self
+
+    def is_outlier(self) -> bool:
+        return self.outlier
 
     def is_state(self) -> bool:
         return self.state_key is not None
 
 
+class HomeServer:
+    """What ``governance.seen`` reads of Synapse besides the module API."""
+
+    def __init__(self, api: Api) -> None:
+        self._api = api
+
+    def get_datastores(self) -> Any:
+        return SimpleNamespace(main=self)
+
+    def get_storage_controllers(self) -> Any:
+        return SimpleNamespace(state=self)
+
+    async def get_membership_event_ids_for_user(self, user_id: str, room_id: str) -> set[str]:
+        return {
+            event.event_id
+            for event in self._api.memberships
+            if (event.state_key, event.room_id) == (user_id, room_id)
+        }
+
+    async def get_events(self, event_ids: Iterable[str]) -> dict[str, Event]:
+        wanted = set(event_ids)
+        return {e.event_id: e for e in self._api.memberships if e.event_id in wanted}
+
+    async def get_state_for_event(self, event_id: str, state_filter: Any) -> dict[Any, Event]:
+        if event_id not in self._api.state_after:
+            raise RuntimeError(f"no state for {event_id}")
+        return dict(state_filter.filter_state(self._api.state_after[event_id]))
+
+
 class Api(FakeModuleApi):
-    """The rooms this server has, as their current state, and the events it stores."""
+    """The rooms this server has, as their current state, and the events it stores. As in
+    Synapse, the state of a room is gone once the last account from here has left it, or
+    was put out; what it was at each membership event is not."""
 
     def __init__(self, server_name: str = HERE) -> None:
         super().__init__(server_name)
         self.state: dict[str, dict[tuple[str, str], Event]] = {}
+        self.memberships: list[Event] = []
+        #: Event ID of a membership event -> the state of its room after it.
+        self.state_after: dict[str, dict[tuple[str, str], Event]] = {}
+        self._orderings = itertools.count(1)
+        self._hs = HomeServer(self)
+
+    def _event(
+        self, sender: str, event_type: str, state_key: str, content: dict[str, Any], room_id: str
+    ) -> Event:
+        return Event(sender, event_type, state_key, freeze(content), room_id, next(self._orderings))
 
     def put(
         self,
@@ -92,15 +154,44 @@ class Api(FakeModuleApi):
         state_key: str,
         content: dict[str, Any],
         sender: str = SERVICE_THERE,
-    ) -> None:
-        event = Event(sender, event_type, state_key, freeze(content), room_id)
+    ) -> Event:
+        event = self._event(sender, event_type, state_key, content, room_id)
         self.state.setdefault(room_id, {})[(event_type, state_key)] = event
+        return event
 
     def create(self, room_id: str, sender: str, *, space: bool = False) -> None:
         self.put(room_id, "m.room.create", "", {"type": "m.space"} if space else {}, sender)
 
-    def member(self, room_id: str, user_id: str, membership: str = "join") -> None:
-        self.put(room_id, "m.room.member", user_id, {"membership": membership}, user_id)
+    def member(
+        self, room_id: str, user_id: str, membership: str = "join", sender: str | None = None
+    ) -> None:
+        """``sender`` is whoever invited or banned them, or put them out."""
+        content = {"membership": membership}
+        event = self.put(room_id, "m.room.member", user_id, content, sender or user_id)
+        self.memberships.append(event)
+        state = self.state[room_id]
+        self.state_after[event.event_id] = dict(state)
+        if self.is_mine(user_id) and not any(
+            key[0] == "m.room.member" and self.is_mine(key[1]) and member.membership == "join"
+            for key, member in state.items()
+        ):
+            del self.state[room_id]
+
+    def invitation(self, room_id: str, user_id: str, *steps: tuple[str, str]) -> None:
+        """An invite to a room elsewhere that nobody from here is in, and how it ended, as
+        (membership, sender) each: this server learns nothing else of the room."""
+        for membership, sender in steps:
+            event = self._event(
+                sender, "m.room.member", user_id, {"membership": membership}, room_id
+            )
+            event.outlier = True
+            self.memberships.append(event)
+
+    def purge(self, room_id: str) -> None:
+        """The room is deleted here, with everything that belongs to it."""
+        self.state.pop(room_id, None)
+        self.memberships = [e for e in self.memberships if e.room_id != room_id]
+        self.events = {k: e for k, e in self.events.items() if e["room_id"] != room_id}
 
     async def get_room_state(self, room_id: str, event_filter: Any = None) -> dict[Any, Any]:
         state = self.state.get(room_id, {})
@@ -177,6 +268,7 @@ def build(api: Api) -> None:
     api.create(LOCAL_SPACE, SERVICE_HERE, space=True)
     api.put(LOCAL_SPACE, "org.usir.community", "", {"v": 1, "join_mode": "invite"})
     api.create(LOCAL_CHAT, SERVICE_HERE)
+    api.put(LOCAL_CHAT, "org.usir.channel", "", marker(LOCAL_SPACE), SERVICE_HERE)
     api.create(LOCAL_ROOM, SERVICE_HERE, space=True)
     api.create(DM_BOB, ALICE)
     api.member(DM_BOB, ALICE)
@@ -270,7 +362,9 @@ class World:
         )
         ctx = self.module.ctx
         ctx.router.install_admin_sessions(Sessions(), owner="test")
+        self.classes = dict(CLASSES[server_name])
         ctx.rooms.register("test", self._classify)
+        ctx.rooms.register("test", self._classify_copy, remote=True)
         assert resolve(self.module.started)
         self.tokens = {
             user_id: self.api.login(user_id)
@@ -280,7 +374,24 @@ class World:
 
     async def _classify(self, room_id: str) -> RoomClass | None:
         # As WP2 answers: only the rooms of this server's communities.
-        return CLASSES[self.server_name].get(room_id)
+        return self.classes.get(room_id)
+
+    async def _classify_copy(self, room_id: str) -> RoomClass | None:
+        # And for rooms of other servers: a channel has a marker by whoever made the room.
+        state = self.api.state.get(room_id, {})
+        create = state.get(("m.room.create", ""))
+        named = state.get(("org.usir.channel", ""))
+        if create is None or named is None or create.sender != named.sender:
+            return None
+        content = named.content
+        return RoomClass(RoomKind.CHAT, space_id=content["space_id"], channel_key=content["key"])
+
+    def dissolve(self, space_id: str) -> None:
+        """A community of this server is over: WP2 classes its space no longer, which
+        stays for some days with the marker in it."""
+        service = self.module.ctx.service.user_id
+        self.api.put(space_id, "org.usir.community.dissolved", "", {"v": 1}, service)
+        del self.classes[space_id]
 
     @property
     def governance(self) -> Governance:

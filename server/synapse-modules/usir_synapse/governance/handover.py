@@ -41,7 +41,7 @@ import logging
 import re
 import secrets
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
 
@@ -55,7 +55,6 @@ from usir_synapse.common.error_codes import (
 )
 from usir_synapse.common.errors import UsirError
 from usir_synapse.common.ratelimit import Limit, RateLimitedError
-from usir_synapse.common.rooms import RoomKind
 from usir_synapse.common.service import HttpSender
 from usir_synapse.common.signing import b64url
 from usir_synapse.governance.admin import check_version, invalid
@@ -69,28 +68,28 @@ from usir_synapse.governance.evidence import (
     UNVERIFIED,
     Checked,
     CitedEvent,
+    DirectSubmission,
     EventReader,
     EventsSubmission,
     Sealed,
+    Submission,
     check_evidence,
     compact,
 )
-from usir_synapse.governance.guard import MEMBER
 from usir_synapse.governance.megolm import MegolmError, MessageKey
 from usir_synapse.governance.reports import (
-    DM_MEMBERSHIPS,
     REASON_RE,
     REPORT_ID_RE,
     CommunityTarget,
     Report,
     Reports,
-    RoomClassifier,
-    StateReader,
     Target,
+    Targets,
     is_comment,
     new_report_id,
     parse_target,
 )
+from usir_synapse.governance.seen import SeenRooms
 from usir_synapse.governance.servers import valid_server_name
 from usir_synapse.governance.texts import is_text
 
@@ -681,6 +680,17 @@ class HandedOver:
     evidence: list[dict[str, Any]]
     keys: list[MessageKey | None]
 
+    def cited(self) -> list[Submission]:
+        """The evidence as a reporter submits it, one entry per result."""
+        return [
+            DirectSubmission(())
+            if item["type"] == "direct"
+            else EventsSubmission(
+                item["type"], item["room_id"], (CitedEvent(item["event_id"], key),)
+            )
+            for item, key in zip(self.evidence, self.keys, strict=True)
+        ]
+
 
 def parse_copy(answer: Any, *, report_id: str, from_server: str) -> HandedOver:
     """fetchReport's answer, checked field by field."""
@@ -808,8 +818,8 @@ class Inbound:
         reports: Reports,
         federation: Federation,
         servers: ServerPolicy,
-        rooms: RoomClassifier,
-        state: StateReader,
+        targets: Targets,
+        seen: SeenRooms,
         events: EventReader,
         *,
         is_mine: Callable[[str], bool],
@@ -821,8 +831,8 @@ class Inbound:
         self._reports = reports
         self.federation = federation
         self._servers = servers
-        self._rooms = rooms
-        self._state = state
+        self._targets = targets
+        self._seen = seen
         self._events = events
         self._is_mine = is_mine
         self._limiter = limiter
@@ -894,7 +904,15 @@ class Inbound:
         if not await self._concerns_this_server(copy.target):
             logger.info("a handed-over report was dropped: it does not concern this server")
             return None
-        checked = await self._check(copy, from_server)
+        cited = copy.cited()
+        try:
+            gone = await self._targets.check_rooms(cited, copy.target, None)
+        except UsirError:
+            logger.info(
+                "a handed-over report was dropped: its evidence is not from what it reports"
+            )
+            return None
+        checked = await self._check(copy, cited, gone, from_server)
         new_id = new_report_id()
         report = Report(
             report_id=new_id,
@@ -927,33 +945,33 @@ class Inbound:
         return report
 
     async def _concerns_this_server(self, target: Target) -> bool:
-        """A community created here, or a private chat with an account here."""
+        """A community created here, or a private chat an account here is or was in."""
         if isinstance(target, CommunityTarget):
-            if target.server_name != self._server_name:
-                return False
-            return (await self._rooms.classify(target.space_id)).kind is RoomKind.SPACE
-        if not self._is_mine(target.user_id):
-            return False
-        state = await self._state.get_room_state(target.room_id, [(MEMBER, target.user_id)])
-        content = getattr(state.get((MEMBER, target.user_id)), "content", None)
-        return isinstance(content, Mapping) and content.get("membership") in DM_MEMBERSHIPS
+            return target.server_name == self._server_name and await self._targets.created_here(
+                target.space_id
+            )
+        return self._is_mine(target.user_id) and await self._seen.was_in(
+            target.user_id, target.room_id
+        )
 
-    async def _check(self, copy: HandedOver, from_server: str) -> list[Checked]:
+    async def _check(
+        self, copy: HandedOver, cited: list[Submission], gone: Container[str], from_server: str
+    ) -> list[Checked]:
         """This server's own check where it can: room evidence, and megolm evidence with
-        a message key. The rest as the reporting server gave it."""
+        a message key, from the rooms it still has. The rest as the reporting server gave
+        it: this one deletes the channels of a dissolved community sooner than the others."""
 
-        def own(item: Mapping[str, Any], key: MessageKey | None) -> bool:
-            return item["type"] == "room" or (item["type"] == "megolm" and key is not None)
+        def own(entry: Submission) -> bool:
+            if isinstance(entry, DirectSubmission) or entry.room_id in gone:
+                return False
+            return entry.kind == "room" or entry.events[0].key is not None
 
-        pairs = list(zip(copy.evidence, copy.keys, strict=True))
-        entries = [
-            EventsSubmission(item["type"], item["room_id"], (CitedEvent(item["event_id"], key),))
-            for item, key in pairs
-            if own(item, key)
-        ]
         checked = iter(
             await check_evidence(
-                entries, self._events, reporter=None, server_name=self._server_name
+                filter(own, cited), self._events, reporter=None, server_name=self._server_name
             )
         )
-        return [next(checked) if own(item, key) else kept(item, from_server) for item, key in pairs]
+        return [
+            next(checked) if own(entry) else kept(item, from_server)
+            for item, entry in zip(copy.evidence, cited, strict=True)
+        ]
