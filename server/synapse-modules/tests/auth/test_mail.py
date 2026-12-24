@@ -20,6 +20,7 @@ from usir_synapse.auth.mail import (
     code_mail,
     parse_email_config,
 )
+from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, SENDER
 from usir_synapse.common.testing import FakeClock, resolve
 
 TO = "alice@example.org"
@@ -158,3 +159,93 @@ def test_an_unreachable_server_fails_cleanly(caplog: pytest.LogCaptureFixture) -
     with caplog.at_level(logging.DEBUG), pytest.raises(DeliveryFailedError):
         resolve(mailer(config).send(code_mail(TO, "042917", minutes=10, server_name="x")))
     assert TO not in caplog.text
+
+
+def send(config: SmtpConfig) -> DeliveryFailedError:
+    """The error of an email that does not go out."""
+    with pytest.raises(DeliveryFailedError) as raised:
+        resolve(mailer(config).send(code_mail(TO, "042917", minutes=10, server_name="x")))
+    return raised.value
+
+
+@pytest.mark.parametrize(
+    ("command", "answer", "step", "detail"),
+    [
+        ("EHLO", "", CONNECT, "SMTPServerDisconnected"),
+        ("AUTH", f"535 5.7.8 not {TO}", LOGIN, "SMTP 535"),
+        ("AUTH", "", LOGIN, "SMTPServerDisconnected"),
+        ("MAIL", f"553 5.7.1 not yours, {TO}", SENDER, "SMTP 553"),
+        ("DATA", "", MESSAGE, "SMTPServerDisconnected"),
+        (".", f"554 5.7.1 no spam for {TO}", MESSAGE, "SMTP 554"),
+        # Most often mistyped, and anybody can make one up: not a step that went wrong.
+        ("RCPT", f"550 5.1.1 no such user {TO}", None, "SMTPRecipientsRefused"),
+        ("RCPT", f"421 4.7.0 too many errors {TO}", None, "SMTPRecipientsRefused"),
+    ],
+)
+def test_the_step_that_fails_is_told_apart(
+    sink: SmtpSink,
+    caplog: pytest.LogCaptureFixture,
+    command: str,
+    answer: str,
+    step: str | None,
+    detail: str,
+) -> None:
+    sink.answers[command] = answer
+    config = SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test", "user", "pw")
+    with caplog.at_level(logging.DEBUG):
+        error = send(config)
+    assert (error.step, error.detail) == (step, detail)
+    at = f" at {step}" if step is not None else ""
+    assert caplog.messages == [f"email delivery failed: {detail}{at}"]
+
+
+def test_a_server_that_greets_nobody_is_not_reached(sink: SmtpSink) -> None:
+    sink.answers.update(EHLO="501 5.5.4 bad name", HELO="501 5.5.4 bad name")
+    error = send(SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test"))
+    assert (error.step, error.detail) == (CONNECT, "SMTP 501")
+
+
+def test_an_address_that_the_mail_server_cannot_write_is_refused(sink: SmtpSink) -> None:
+    config = SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test")
+    with pytest.raises(DeliveryFailedError) as raised:
+        resolve(
+            mailer(config).send(code_mail("爱丽丝@example.org", "1", minutes=1, server_name="x"))
+        )
+    assert (raised.value.step, raised.value.detail) == (None, "SMTPNotSupportedError")
+
+
+@pytest.mark.parametrize("answer", ["250 2.0.0 OK", "500 5.5.1 what?", ""])
+def test_an_email_that_was_taken_has_gone_out_whatever_comes_after_it(
+    sink: SmtpSink, answer: str
+) -> None:
+    sink.answers["QUIT"] = answer
+    config = SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test")
+    resolve(mailer(config).send(code_mail(TO, "042917", minutes=10, server_name="x")))
+    assert len(sink.received) == 1
+
+
+# -- whether the mail server lets this server log in -------------------------------------------
+
+
+def test_the_check_logs_in_and_leaves(sink: SmtpSink) -> None:
+    config = SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test", "user", "pw")
+    resolve(mailer(config).check())
+    assert sink.logins == [("user", "pw")]
+    assert sink.commands == ["EHLO", "AUTH", "QUIT"]
+
+
+def test_the_check_of_a_relay_without_a_login_only_greets_it(sink: SmtpSink) -> None:
+    resolve(mailer(SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test")).check())
+    assert sink.commands == ["EHLO", "QUIT"]
+
+
+def test_a_check_that_fails_says_where_and_tries_once(
+    sink: SmtpSink, caplog: pytest.LogCaptureFixture
+) -> None:
+    sink.answers["AUTH"] = "535 5.7.8 no, codes@example.org"
+    config = SmtpConfig("127.0.0.1", sink.port, "none", "codes@hs1.usir.test", "user", "pw")
+    with caplog.at_level(logging.DEBUG), pytest.raises(DeliveryFailedError) as raised:
+        resolve(mailer(config).check())
+    assert (raised.value.step, raised.value.detail) == (LOGIN, "SMTP 535")
+    assert caplog.messages == ["the mail server does not let this server in: SMTP 535 at login"]
+    assert sink.commands.count("AUTH") == 1

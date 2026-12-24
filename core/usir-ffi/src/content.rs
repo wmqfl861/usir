@@ -3,7 +3,8 @@
 //! What a message says, as C1 shows it ([`usir_core::content`]).
 
 use usir_core::content::Preview;
-pub(crate) use usir_core::content::{file_name, is_image, is_voice};
+pub(crate) use usir_core::content::file_name;
+pub(crate) use usir_media::content::{is_image, is_voice};
 use usir_types::archive::MessageRecord;
 
 use crate::api::chats::PreviewKind;

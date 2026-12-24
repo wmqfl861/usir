@@ -104,15 +104,33 @@ export interface Action {
   note?: string;
 }
 
-/** Only `v` and `needs`, which is empty, from a server that does not watch itself. */
+/** `disk`, `backup` and `certificates` only from a server that install.sh set up. */
 export interface ServerCondition {
   v: 1;
-  /** disk_full, disk_low, certificate_late, backup_late; new values may come. */
+  /**
+   * disk_full, mail_failing, sms_failing, sms_spent, disk_low, certificate_late, backup_late;
+   * new values may come.
+   */
   needs: string[];
+  /** Absent without a mail server. */
+  mail?: Sending;
+  /** Absent without an SMS gateway. `daily_budget` 0: none are sent. */
+  sms?: Sending & { used_today: number; daily_budget: number };
   disk?: { free_bytes: number; total_bytes: number };
   /** `days`: after how many without a new one the server says so; 0: never. */
   backup?: { made_ts?: number; days: number };
   certificates?: { name: string; expires_ts: number; late: boolean }[];
+}
+
+/** How sending codes has gone by email or by SMS since the server last started. */
+export interface Sending {
+  /** When it last worked. */
+  worked_ts?: number;
+  /** Those that failed in a row, and at which step the last one did: connect, login, sender or
+   * message; new values may come. */
+  failure?: { step: string; detail: string; since_ts: number; last_ts: number; count: number };
+  /** How many recipients were refused in a row. */
+  refused: number;
 }
 
 export interface Listed<T> {

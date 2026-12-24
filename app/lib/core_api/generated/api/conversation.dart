@@ -16,8 +16,8 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'conversation.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `files`, `new`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Conversation>>
 abstract class Conversation implements RustOpaqueInterface {
@@ -52,6 +52,11 @@ abstract class Conversation implements RustOpaqueInterface {
   /// server for that identity, so it also fails without a network.
   Future<void> choosePeer({required String userId});
 
+  /// The page that shows it closes; see above. What the app has begun goes
+  /// on: a call that still runs, a file that is coming or a message that is
+  /// on its way.
+  void close();
+
   /// Deletes a message of a channel for everyone, as the owner or an admin
   /// ([`MessageAction::Delete`]). Waits for the server; what
   /// [`Self::recall`] says about who has kept it holds here too.
@@ -59,8 +64,9 @@ abstract class Conversation implements RustOpaqueInterface {
 
   /// Fetches an attachment, or goes on with one that broke off. Returns at
   /// once; [`AttachmentInfo::state`] says how it goes, also when the app
-  /// leaves the conversation meanwhile. Does nothing for one that is here
-  /// or on its way.
+  /// leaves the conversation meanwhile. Without a network the attachment is
+  /// on its way as well, and comes once there is one. Does nothing for one
+  /// that is here or on its way.
   Future<void> download({required String messageId});
 
   /// The text that the user began here and has not sent.
@@ -101,7 +107,8 @@ abstract class Conversation implements RustOpaqueInterface {
   /// is [`AttachmentState::Local`]. Fails with `USIR_CLIENT_NOT_FOUND` when
   /// it is not here, also once the message was taken back or deleted, and
   /// with `USIR_CLIENT_INVALID_INPUT` for any other file, which may be too
-  /// large for the memory: that one the app exports.
+  /// large for the memory, and for an image that is none or that no phone
+  /// can show, whatever its sender says: those the app exports.
   Future<Uint8List> media({required String messageId});
 
   /// Opens a window on the messages. A page has one at a time: to go
@@ -149,8 +156,9 @@ abstract class Conversation implements RustOpaqueInterface {
   /// A small version of an image for the list, at most 800 pixels a side
   /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
   /// server or the peer's phone when it is not here yet, whatever
-  /// [`AttachmentInfo::state`] says about the image itself; fails when it
-  /// cannot come now.
+  /// [`AttachmentInfo::state`] says about the image itself. While nobody
+  /// can be reached this waits; it fails when the image does not come even
+  /// so.
   Future<Uint8List> thumbnail({required String messageId});
 
   /// How far an attachment is on its way to or from this phone: the current

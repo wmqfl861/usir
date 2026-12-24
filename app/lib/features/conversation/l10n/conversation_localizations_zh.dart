@@ -331,6 +331,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationImageFailed => '没有取到图片，点这里再试';
 
   @override
+  String get conversationImageNoPreview => '没有预览，点这里打开图片';
+
+  @override
   String get conversationImageBroken => '这张图片打不开';
 
   @override
@@ -375,6 +378,15 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationDownloadFailed => '没有下载成功';
+
+  @override
+  String get conversationDownloadNoSpace => '没有下载成功，手机的空间不够了';
+
+  @override
+  String get conversationDownloadNotAsSent => '没有下载成功，服务器给的和发送者发的不一样';
+
+  @override
+  String get conversationFileNotAsSent => '服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。';
 
   @override
   String get conversationFileGone => '文件已经不在了';

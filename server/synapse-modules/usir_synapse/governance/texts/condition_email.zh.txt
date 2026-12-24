@@ -10,6 +10,12 @@ ${about}、${more}
 [subject_disk_low]
 磁盘快满了
 
+[subject_sms_failing]
+短信验证码发不出去
+
+[subject_sms_spent]
+短信验证码的条数用完了
+
 [subject_certificate_late]
 证书没有续上
 
@@ -28,6 +34,34 @@ ${server_name} 的磁盘只剩 ${free}，一共 ${total}。满了以后数据库
 sudo du -xh --max-depth=2 /opt/usir | sort -h | tail
 
 backups 里是备份，复制到别的机器上以后，旧的可以删掉。data/synapse 里是用户上传的文件，data/postgres 里是消息：这两样多的，请把服务器的磁盘加大，也可以在后台的“存储额度”页把额度改小，在“保留期”页把保存期改短。
+
+[sms_failing]
+${server_name} 的短信验证码发不出去：从 ${sms_since}（UTC）起，连着 ${sms_tries} 条都没有成。${sms_why}用手机号的人现在登录不了，也注册不了。
+
+[sms_unreachable]
+连不上短信网关（${detail}）。
+
+[sms_refused]
+短信网关没有收下，回答的是 ${detail}。
+
+[sms_failing_help]
+先看短信服务商那里的余额用完了没有，再看网关的地址和令牌对不对。要换的话，把令牌写进一个文件，在服务器上运行：
+
+sudo usir-admin upgrade --sms-url <网址> --sms-token-file <文件>
+
+改好以后，自己用手机号登录一次试试。发得出去了，就不再提醒。
+
+[sms_spent]
+${server_name} 每天最多发 ${sms_budget} 条短信验证码，已经用完了。用手机号的人登录不了，也注册不了，到 0 点（UTC）才重新算起。
+
+[sms_spent_help]
+平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱。运行下面这条，要一条短信就得先多算 4 倍的题，刷的人就慢下来：
+
+usir-admin config set auth.pow_difficulty_phone=7
+
+真的是来的人多，就把每天的条数改大：
+
+usir-admin config set auth.sms_daily_budget=400
 
 [certificate_late]
 下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：

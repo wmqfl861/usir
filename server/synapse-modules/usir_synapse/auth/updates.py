@@ -38,7 +38,7 @@ import datetime
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from importlib import resources
 from typing import Any
@@ -46,7 +46,7 @@ from typing import Any
 from synapse.module_api import ModuleApi
 
 from usir_synapse.auth import server_release
-from usir_synapse.auth.mail import DeliveryFailedError, Mailer, update_mail
+from usir_synapse.auth.mail import DeliveryFailedError, Mail, update_mail
 from usir_synapse.common import constants
 from usir_synapse.common.http import TimedHttpSender
 from usir_synapse.common.router import Access, Call, Group, Router
@@ -153,14 +153,14 @@ class Updates:
         api: ModuleApi,
         clock_ms: Callable[[], int],
         config: UpdatesConfig | None,
-        mailer: Callable[[], Mailer | None],
+        send_mail: Callable[[Mail], Awaitable[None]],
         operator: str | None,
         trusted: Sequence[str] | None = None,
     ) -> None:
         self._api = api
         self._clock_ms = clock_ms
         self._config = config
-        self._mailer = mailer
+        self._send_mail = send_mail
         self._operator = operator
         self._trusted = tuple(trusted) if trusted is not None else trusted_release_keys()
         max_bytes = server_release.MAX_BYTES if self._trusted else MAX_BYTES
@@ -243,11 +243,10 @@ class Updates:
 
     async def _tell(self) -> bool:
         """Whether the operator has been written to. If not, the next day's check tries again."""
-        address, mailer = self._operator, self._mailer()
-        if address is None or mailer is None:
+        if self._operator is None:
             return False
         try:
-            await mailer.send(update_mail(address, server_name=self._api.server_name))
+            await self._send_mail(update_mail(self._operator, server_name=self._api.server_name))
         except DeliveryFailedError:
             return False
         logger.info("wrote to the operator about the security update")

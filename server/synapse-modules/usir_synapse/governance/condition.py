@@ -1,22 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What stops a server some day unless somebody looks after it (R10-11).
 
-Three things that go well for months, and end badly if nobody is told when they do not:
+Four things that go well for months, and end badly if nobody is told when they do not:
 
 - the disk: the uploads and the database grow, and on a full one the database stops, and
   the server with it;
+- the codes: an account with a mail provider that has expired, or an SMS gateway that has
+  used up what was paid for, and nobody can log in by email or phone any more, or register.
+  ``auth`` notes down how sending them goes (``ctx.deliveries``);
 - the backups: one that fails every night, or that was never set up, is missed on the day
   on which it is needed. ``bin/backup`` notes down when it made the last one (``BACKUP``);
 - the certificates: the ingress proxy renews them in good time by itself. When it cannot,
   because a name leads elsewhere by now, say, all apps lose the server, or on the official
   one the community directory or the push gateway, on the day on which one expires.
 
-The server can put none of them right by itself. So the overview of the back end shows all
-three (``GET /_usir/admin/v1/condition``), the log says once a day what needs the operator,
-and where they left an address and there is a mail server (``hooks.write_to_operator``,
-which ``auth`` answers then), the server writes to them as soon as something does, and
-again every week until it is put right. Email is not encrypted, so the letter says no more
-than what is the matter and what to do; it is in Chinese and English (texts/).
+The server can put none of them right by itself. So the overview of the back end shows them
+(``GET /_usir/admin/v1/condition``), the log says once a day what needs the operator, and
+where they left an address and there is a mail server (``hooks.write_to_operator``, which
+``auth`` answers then), the server writes to them as soon as something does, and again every
+week until it is put right. Email is not encrypted, so the letter says no more than what is
+the matter and what to do; it is in Chinese and English (texts/). Of email itself no letter
+can tell: a server whose emails do not go out says so on the overview, in the log and when
+``bin/selfcheck`` runs.
 
 The tunable ``governance.condition_emails`` turns the letters off, and
 ``governance.backup_days`` says for how many days a server may be without a new backup, 0
@@ -25,29 +30,29 @@ that its operator makes them in another way. What they were told is kept in
 which the database cannot take it down: a full disk stops the database first, and no letter
 matters more than that one.
 
-All of this is about a server that install.sh set up, which says so with the option
-``watch_host``, the names that the ingress proxy has certificates for: only there is it known
-that the proxy is on this machine, that the container's own files and the uploads are on its
-disks, and that ``bin/backup`` makes the backups. A database on a disk of its own is not seen
-from here.
+The codes are watched on every server. The rest is about one that install.sh set up, which
+says so with the option ``watch_host``, the names that the ingress proxy has certificates
+for: only there is it known that the proxy is on this machine, that the container's own files
+and the uploads are on its disks, and that ``bin/backup`` makes the backups. A database on a
+disk of its own is not seen from here.
 """
 
 from __future__ import annotations
 
 import datetime
-import functools
 import json
 import logging
 import shutil
 import socket
 import ssl
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cryptography import x509
 
+from usir_synapse.common.deliveries import CONNECT, Deliveries, Sending, SmsDay
 from usir_synapse.common.router import Access, Call, Group
 from usir_synapse.governance.admin import OWNER
 from usir_synapse.governance.letters import LANGUAGES, day_of, parts_of
@@ -90,11 +95,30 @@ LATE_SHARE = 6
 HTTPS_ADDRESS = ("127.0.0.1", 443)
 CERTIFICATE_TIMEOUT_S = 5.0
 
+#: So many codes in a row that did not get out are no accident. The count is of tries, and the
+#: mail server is tried once an hour when nobody wants a code (auth/service.py).
+FAILED_TRIES = 3
+#: After as long without another one that failed, nobody is waiting for a code.
+FAILED_FOR_MS = DAY_MS
+
 #: What needs the operator, the most urgent first.
 DISK_FULL = "disk_full"
+MAIL_FAILING = "mail_failing"
+SMS_FAILING = "sms_failing"
+SMS_SPENT = "sms_spent"
 DISK_LOW = "disk_low"
 CERTIFICATE_LATE = "certificate_late"
 BACKUP_LATE = "backup_late"
+
+NEEDS = (
+    DISK_FULL,
+    MAIL_FAILING,
+    SMS_FAILING,
+    SMS_SPENT,
+    DISK_LOW,
+    CERTIFICATE_LATE,
+    BACKUP_LATE,
+)
 
 #: In ``usir_governance_meta``: the last backup, which ``bin/backup`` writes there
 #: (server/deploy/backup.sh), and what the operator was told.
@@ -107,8 +131,8 @@ def define_tunables(tunables: Tunables) -> None:
         EMAILS,
         True,
         doc=(
-            "磁盘快满了、几天没有做成备份、证书没有续上时，给运营者的邮箱发一封信"
-            "（安装时用 --operator-email 留的那个），没有处理的每周再提醒一次"
+            "磁盘快满了、短信验证码发不出去、几天没有做成备份、证书没有续上时，给运营者的邮箱"
+            "发一封信（安装时用 --operator-email 留的那个），没有处理的每周再提醒一次"
         ),
     )
     tunables.define(
@@ -216,8 +240,9 @@ def eyes(api: ModuleApi, files: Files, names: Sequence[str]) -> Callable[[], Awa
 
 
 @dataclass(frozen=True)
-class State:
-    now: int
+class Machine:
+    """A server that install.sh set up."""
+
     seen: Seen
     #: When ``bin/backup`` made the last one; None if it made none that this server knows of.
     backup_ts: int | None
@@ -228,35 +253,30 @@ class State:
     #: backup as after one.
     since_ts: int
 
-    @property
-    def needs(self) -> tuple[str, ...]:
-        """What the operator has to do something about, the most urgent first."""
-        needs, disk = [], self.seen.disk
+    def needs(self, now: int) -> set[str]:
+        needs, disk = set(), self.seen.disk
         if disk is not None and disk.left(LOW) < 1:
-            needs.append(DISK_FULL if disk.left(FULL) < 1 else DISK_LOW)
-        if self.late():
-            needs.append(CERTIFICATE_LATE)
+            needs.add(DISK_FULL if disk.left(FULL) < 1 else DISK_LOW)
+        if self.late(now):
+            needs.add(CERTIFICATE_LATE)
         last_ts = max(self.backup_ts or 0, self.since_ts)
-        if self.backup_days > 0 and self.now - last_ts > self.backup_days * DAY_MS:
-            needs.append(BACKUP_LATE)
-        return tuple(needs)
+        if self.backup_days > 0 and now - last_ts > self.backup_days * DAY_MS:
+            needs.add(BACKUP_LATE)
+        return needs
 
-    def late(self) -> dict[str, Certificate]:
+    def late(self, now: int) -> dict[str, Certificate]:
         return {
             name: certificate
             for name, certificate in self.seen.certificates.items()
-            if certificate.late(self.now)
+            if certificate.late(now)
         }
 
-    def as_json(self) -> dict[str, Any]:
-        """``ServerCondition`` of admin-governance.yaml."""
+    def as_json(self, now: int) -> dict[str, Any]:
         backup: dict[str, Any] = {"days": self.backup_days}
         if self.backup_ts is not None:
             backup["made_ts"] = self.backup_ts
-        late = self.late()
+        late = self.late(now)
         body: dict[str, Any] = {
-            "v": 1,
-            "needs": list(self.needs),
             "backup": backup,
             "certificates": [
                 {"name": name, "expires_ts": certificate.expires_ts, "late": name in late}
@@ -269,14 +289,77 @@ class State:
         return body
 
 
+@dataclass(frozen=True)
+class State:
+    now: int
+    #: None where nobody said that there is something to watch.
+    machine: Machine | None
+    #: How sending goes, by email and by SMS; None where this server sends none.
+    mail: Sending | None = None
+    sms: Sending | None = None
+    sms_day: SmsDay | None = None
+
+    @property
+    def needs(self) -> tuple[str, ...]:
+        """What the operator has to do something about, the most urgent first."""
+        needs = self.machine.needs(self.now) if self.machine is not None else set()
+        if self._failing(self.mail):
+            needs.add(MAIL_FAILING)
+        if self._failing(self.sms):
+            needs.add(SMS_FAILING)
+        if self.sms_day is not None and _within(DAY_MS, self.sms_day.spent_ts, self.now):
+            needs.add(SMS_SPENT)
+        return tuple(need for need in NEEDS if need in needs)
+
+    def began(self, need: str) -> int:
+        """Since when it has been so, of codes by SMS; 0 of anything else, which nobody knows."""
+        failure = self.sms.failure if self.sms is not None and need == SMS_FAILING else None
+        return failure.since_ts if failure is not None else 0
+
+    def _failing(self, sending: Sending | None) -> bool:
+        failure = sending.failure if sending is not None else None
+        return (
+            failure is not None
+            and failure.count >= FAILED_TRIES
+            and _within(FAILED_FOR_MS, failure.last_ts, self.now)
+        )
+
+    def as_json(self) -> dict[str, Any]:
+        """``ServerCondition`` of admin-governance.yaml."""
+        body: dict[str, Any] = {"v": 1, "needs": list(self.needs)}
+        if self.machine is not None:
+            body.update(self.machine.as_json(self.now))
+        if self.mail is not None:
+            body["mail"] = _sending_json(self.mail)
+        if self.sms is not None and self.sms_day is not None:
+            body["sms"] = {
+                **_sending_json(self.sms),
+                "used_today": self.sms_day.used,
+                "daily_budget": self.sms_day.budget,
+            }
+        return body
+
+
+def _sending_json(sending: Sending) -> dict[str, Any]:
+    body: dict[str, Any] = {"refused": sending.refused}
+    if sending.worked_ts is not None:
+        body["worked_ts"] = sending.worked_ts
+    if sending.failure is not None:
+        body["failure"] = asdict(sending.failure)
+    return body
+
+
 # ---- The letter ----------------------------------------------------------------------------
 
 
 _TEXTS = {language: parts_of("condition_email", language) for language in LANGUAGES}
 
-#: The part of the letter that says what to do about a need.
+#: The part of the letter that says what to do about a need. A letter that says that no email
+#: goes out would not go out either.
 WHAT_TO_DO = {
     DISK_FULL: "disk_help",
+    SMS_FAILING: "sms_failing_help",
+    SMS_SPENT: "sms_spent_help",
     DISK_LOW: "disk_help",
     CERTIFICATE_LATE: "certificate_help",
     BACKUP_LATE: "backup_help",
@@ -284,18 +367,23 @@ WHAT_TO_DO = {
 
 
 def letter(server_name: str, state: State) -> tuple[str, str]:
-    """Subject and text about everything that needs the operator."""
+    """Subject and text about everything that needs the operator and that a letter tells of."""
     values: dict[str, Any] = {"server_name": server_name}
-    if state.seen.disk is not None:
-        values["free"] = size(state.seen.disk.free)
-        values["total"] = size(state.seen.disk.total)
-    if state.backup_ts is not None:
-        values["made"] = day_of(state.backup_ts)
-        values["days"] = (state.now - state.backup_ts) // DAY_MS
-    needs = state.needs
+    machine, failure = state.machine, state.sms.failure if state.sms is not None else None
+    if machine is not None and machine.seen.disk is not None:
+        values["free"] = size(machine.seen.disk.free)
+        values["total"] = size(machine.seen.disk.total)
+    if machine is not None and machine.backup_ts is not None:
+        values["made"] = day_of(machine.backup_ts)
+        values["days"] = (state.now - machine.backup_ts) // DAY_MS
+    if state.sms_day is not None:
+        values["sms_budget"] = state.sms_day.budget
+    if failure is not None:
+        values["sms_since"], values["sms_tries"] = day_of(failure.since_ts), failure.count
+    needs = [need for need in state.needs if need in WHAT_TO_DO]
     names: list[str] = []
     for need in needs:
-        never = need == BACKUP_LATE and state.backup_ts is None
+        never = need == BACKUP_LATE and "made" not in values
         names += ["backup_never" if never else need, WHAT_TO_DO[need]]
     subjects, texts = [], []
     for language in LANGUAGES:
@@ -305,10 +393,14 @@ def letter(server_name: str, state: State) -> tuple[str, str]:
             said = parts[f"subject_{need}"].substitute(values)
             about = parts["subject_more"].substitute(about=about, more=said) if about else said
         subjects.append(parts["subject"].substitute(values, about=about))
-        values["certificates"] = "\n".join(
-            parts["certificate"].substitute(name=name, expires=day_of(late.expires_ts))
-            for name, late in state.late().items()
-        )
+        if machine is not None:
+            values["certificates"] = "\n".join(
+                parts["certificate"].substitute(name=name, expires=day_of(late.expires_ts))
+                for name, late in machine.late(state.now).items()
+            )
+        if failure is not None:
+            why = "sms_unreachable" if failure.step == CONNECT else "sms_refused"
+            values["sms_why"] = parts[why].substitute(detail=failure.detail)
         written = [parts[name].substitute(values) for name in (*names, "closing")]
         texts.append("\n\n".join(written))
     return " / ".join(subjects), "\n\n\n".join(texts) + "\n"
@@ -342,14 +434,16 @@ class Condition:
         tunables: Tunables,
         db: DatabaseRunner,
         see: Callable[[], Awaitable[Seen]] | None,
+        deliveries: Deliveries,
         clock_ms: Callable[[], int],
     ) -> None:
-        """``see``: None where nobody said that there is something to watch (``watch_host``)."""
+        """``see``: None where nobody said that there is a machine to watch (``watch_host``)."""
         self._server_name = server_name
         self._write = write
         self._tunables = tunables
         self._db = db
         self.see = see
+        self._deliveries = deliveries
         self._clock_ms = clock_ms
         #: What the last look found in the database, or put there.
         self._backup_ts: int | None = None
@@ -362,36 +456,49 @@ class Condition:
         router.add(Group.ADMIN, "GET", ROUTE, self.get, access=Access.ADMIN, owner=OWNER)
 
     def start(self, tasks: Tasks) -> None:
-        if self.see is not None:
-            tasks.every(TASK, TICK_MS, functools.partial(self.run, self.see))
+        tasks.every(TASK, TICK_MS, self.run)
 
     async def get(self, call: Call) -> tuple[int, dict[str, Any]]:
-        if self.see is None:
-            return 200, {"v": 1, "needs": []}
         backup_ts, noted = await self._db.run_db_interaction("usir_governance_condition", _get_txn)
         now = self._clock_ms()
         since_ts = noted.since_ts if noted is not None else now
-        return 200, self._state(await self.see(), now, backup_ts, since_ts).as_json()
+        return 200, (await self._look(now, backup_ts, since_ts)).as_json()
 
-    def _state(self, seen: Seen, now: int, backup_ts: int | None, since_ts: int) -> State:
-        # One made later than now: the clock was wrong then, or is now.
-        backup_ts = None if backup_ts is None else min(backup_ts, now)
-        return State(now, seen, backup_ts, self._tunables.get(BACKUP_DAYS), since_ts)
+    async def _look(self, now: int, backup_ts: int | None, since_ts: int) -> State:
+        machine, ways = None, self._deliveries
+        if self.see is not None:
+            # One made later than now: the clock was wrong then, or is now.
+            made_ts = None if backup_ts is None else min(backup_ts, now)
+            days = self._tunables.get(BACKUP_DAYS)
+            machine = Machine(await self.see(), made_ts, days, since_ts)
+        return State(
+            now,
+            machine,
+            ways.mail.now if ways.mail is not None else None,
+            ways.sms.now if ways.sms is not None else None,
+            ways.sms_day() if ways.sms_day is not None else None,
+        )
 
-    async def run(self, see: Callable[[], Awaitable[Seen]]) -> None:
+    async def run(self) -> None:
         """Every hour (``TICK_MS``): write if something needs the operator that they were not
-        told of in the last week."""
+        told of in the last week. Codes that went out again since then and now do not: another
+        day is enough."""
         now = self._clock_ms()
         noted = await self._recall(now)
-        state = self._state(await see(), now, self._backup_ts, noted.since_ts)
+        state = await self._look(now, self._backup_ts, noted.since_ts)
         needs = state.needs
         if not needs:
             return
         if not _within(DAY_MS, self._logged_ts, now):
             self._logged_ts = now
             logger.warning("this server needs its operator: %s", ", ".join(needs))
-        told = {need: ts for need, ts in noted.told.items() if _within(AGAIN_MS, ts, now)}
-        if told.keys() >= set(needs) or _within(RETRY_MS, self._failed_ts, now):
+        told = {
+            need: ts
+            for need, ts in noted.told.items()
+            if _within(DAY_MS if state.began(need) > ts else AGAIN_MS, ts, now)
+        }
+        tell = WHAT_TO_DO.keys() & needs
+        if tell <= told.keys() or _within(RETRY_MS, self._failed_ts, now):
             return
         if not self._write.owners or not self._tunables.get(EMAILS):
             return
@@ -402,7 +509,7 @@ class Condition:
             logger.warning("no letter about the server's condition: %s", type(e).__name__)
             return
         logger.info("wrote to the operator about the server's condition")
-        told |= dict.fromkeys(needs, now)
+        told |= dict.fromkeys(tell, now)
         if DISK_FULL in needs:
             told[DISK_LOW] = now  # no news once there is a little more room
         await self._note(Noted(noted.since_ts, told))

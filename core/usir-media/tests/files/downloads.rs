@@ -19,13 +19,15 @@ use usir_media::{Expected, Media, Parts, Progress, State, codes, here};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
+use usir_testkit::platform::ManualConnectivity;
 use usir_types::archive::{
     ConversationKind, ConversationRecord, FileOwner, FileRole, FileWriter, MessageRecord, Mutation, RecalledBy,
     codes as archive_codes,
 };
 use usir_types::media::MediaUri;
 use usir_types::{
-    Archive, Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, Result, RoomId, UserId, UsirError,
+    Archive, Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, NetworkState, Result, RoomId, UserId,
+    UsirError,
 };
 
 const SMALL_JPEG: &[u8] = include_bytes!("pictures/plain.jpg");
@@ -37,6 +39,7 @@ const SECOND: Duration = Duration::from_secs(1);
 struct Phone {
     pool: LocalPool,
     clock: ManualClock,
+    network: Arc<ManualConnectivity>,
     server: FakeMatrix,
     client: Arc<FakeMatrixClient>,
     archive: Arc<MemoryArchive>,
@@ -51,6 +54,7 @@ struct Phone {
 impl Phone {
     fn new() -> Self {
         let clock = ManualClock::default();
+        let network = Arc::<ManualConnectivity>::default();
         let server = FakeMatrix::with_clock("hs1.usir.test", Arc::new(clock.clone()));
         let mut pool = LocalPool::new();
         let client = Arc::new(pool.run_until(server.logged_in_client("alice")));
@@ -66,10 +70,11 @@ impl Phone {
         let put = archive.commit(vec![Mutation::PutConversation(conversation)]);
         put.now_or_never().unwrap().unwrap();
         let expected = Expected::default();
-        let (media, stop) = begin(&pool, &client, &archive, &clock, &expected);
+        let (media, stop) = begin(&pool, &client, &archive, &clock, &network, &expected);
         Self {
             pool,
             clock,
+            network,
             server,
             client,
             archive,
@@ -85,7 +90,14 @@ impl Phone {
     fn restart(&mut self) {
         self.stop.abort();
         self.settle();
-        (self.media, self.stop) = begin(&self.pool, &self.client, &self.archive, &self.clock, &self.expected);
+        (self.media, self.stop) = begin(
+            &self.pool,
+            &self.client,
+            &self.archive,
+            &self.clock,
+            &self.network,
+            &self.expected,
+        );
     }
 
     /// Lets everything go on until all of it waits for something.
@@ -230,12 +242,14 @@ fn begin(
     client: &Arc<FakeMatrixClient>,
     archive: &Arc<MemoryArchive>,
     clock: &ManualClock,
+    network: &Arc<ManualConnectivity>,
     expected: &Expected,
 ) -> (Media, AbortHandle) {
     let parts = Parts {
         matrix: client.clone() as Arc<dyn MatrixGateway>,
         archive: archive.clone() as Arc<dyn Archive>,
         clock: Arc::new(clock.clone()),
+        connectivity: network.clone(),
     };
     let media = Media::new(parts, expected.clone());
     let (stop, stopped) = AbortHandle::new_pair();
@@ -428,6 +442,78 @@ fn what_does_not_come_is_asked_for_a_few_times() {
     phone.wait(SECOND);
     assert_eq!((phone.asked().len(), phone.state(&file)), (7, None));
     assert_eq!(phone.kept(&file), Some((FileRole::Document, bytes(100))));
+}
+
+#[test]
+fn everything_waits_for_a_network() {
+    let mut phone = Phone::new();
+    let has_network = |phone: &mut Phone, state| {
+        phone.network.set(state);
+        phone.settle();
+    };
+    has_network(&mut phone, NetworkState::Offline);
+    let (file, image) = (phone.hears_of_file("notes", 25_000), phone.hears_of_image("north"));
+    phone.fetch(&file);
+    let mut small = phone.small(&image);
+    phone.wait(600 * SECOND);
+    assert_eq!((phone.state(&file), phone.asked()), (Some(State::Coming), vec![]));
+    assert!(small.now().is_none());
+
+    // One piece of each is all of the small version.
+    phone.server.stop_files_after(Some(1));
+    has_network(&mut phone, NetworkState::Cellular);
+    assert_eq!(small.now(), Some(Ok(SMALL_JPEG.to_vec())));
+    let mut progress = phone.media.progress(&phone.chat, &file);
+    let mut done = |phone: &mut Phone| {
+        phone.wait(SECOND);
+        all(&mut progress).last().unwrap().done
+    };
+    assert_eq!(done(&mut phone), FakeMatrix::PIECE as u64);
+    // Another network is one, too.
+    has_network(&mut phone, NetworkState::Wifi);
+    assert_eq!((phone.asked().len(), phone.left_over()), (2, 1));
+
+    // Without one nothing more comes of it.
+    for tries in [3, 4] {
+        has_network(&mut phone, NetworkState::Offline);
+        assert_eq!((phone.state(&file), phone.left_over()), (Some(State::Coming), 0));
+        assert_eq!(done(&mut phone), 0);
+        if tries == 4 {
+            phone.restart();
+            phone.server.stop_files_after(None);
+        }
+        phone.wait(600 * SECOND);
+        assert_eq!(phone.asked().len(), tries - 1);
+        has_network(&mut phone, NetworkState::Wifi);
+        assert_eq!(phone.asked().len(), tries);
+    }
+    assert_eq!(phone.kept(&file), Some((FileRole::Document, bytes(25_000))));
+    assert_eq!(phone.left_over(), 0);
+}
+
+/// What failed before the phone lost its network does not count any more.
+#[test]
+fn with_a_network_again_all_tries_begin_anew() {
+    let mut phone = Phone::new();
+    let file = phone.hears_of_file("notes", 100);
+    phone.server.fail_files(Some(network()));
+    phone.fetch(&file);
+    for wait in [1, 2, 4] {
+        phone.wait(wait * SECOND);
+    }
+    assert_eq!(phone.asked().len(), 4);
+    phone.network.set(NetworkState::Offline);
+    phone.settle();
+    phone.network.set(NetworkState::Wifi);
+    phone.settle();
+    assert_eq!(phone.asked().len(), 5);
+    for wait in [1, 2, 4] {
+        assert_eq!(phone.state(&file), Some(State::Coming));
+        phone.wait(wait * SECOND);
+    }
+    assert_eq!((phone.asked().len(), phone.state(&file)), (8, Some(State::Coming)));
+    phone.wait(8 * SECOND);
+    assert_eq!((phone.asked().len(), phone.failure(&file)), (9, network()));
 }
 
 #[test]
@@ -640,9 +726,55 @@ fn a_message_that_goes_takes_its_file_along() {
                 (None, None, 0)
             );
             assert_eq!(phone.asked().contains(&name), has_begun);
-            let refused = phone.try_fetch(&file).unwrap_err();
-            assert_eq!(refused.kind, ErrorKind::NotFound);
+            for refused in [phone.try_fetch(&file).err(), phone.small(&file).now().unwrap().err()] {
+                assert_eq!(refused.unwrap().kind, ErrorKind::NotFound);
+            }
         }
+    }
+}
+
+/// Nobody waits until a large file is there that nobody can have any more.
+#[test]
+fn a_message_that_goes_stops_its_file() {
+    let mut phone = Phone::new();
+    let goes: [fn(&Phone, &MessageId) -> Mutation; 3] = [
+        |phone, message| {
+            let mut record = phone.record(message, json!({}));
+            record.recall(RecalledBy::Sender);
+            Mutation::PutMessage(record)
+        },
+        |phone, message| Mutation::DeleteMessage {
+            conversation: phone.chat.clone(),
+            id: message.clone(),
+        },
+        |phone, _| Mutation::DeleteConversation(phone.chat.clone()),
+    ];
+    for (number, goes) in goes.into_iter().enumerate() {
+        phone.server.stop_files_after(Some(0));
+        let file = phone.hears_of_file(&format!("file{number}"), 25_000);
+        let image = phone.hears_of_image(&format!("image{number}"));
+        phone.fetch(&file);
+        let mut small = phone.small(&image);
+        // What does not concern it changes nothing.
+        let other = phone.hears(json!({ "msgtype": "m.text", "body": "hello" }));
+        let text = phone.record(
+            &file,
+            json!({ "msgtype": "m.file", "url": address(&format!("file{number}")) }),
+        );
+        phone.commit(Mutation::PutMessage(text));
+        phone.commit(goes(&phone, &other));
+        phone.settle();
+        // Unless all of them go at once.
+        let stays = number < 2;
+        assert_eq!(phone.state(&file), stays.then_some(State::Coming));
+
+        if stays {
+            phone.commit(goes(&phone, &file));
+            phone.commit(goes(&phone, &image));
+            phone.settle();
+        }
+        assert_eq!((phone.state(&file), phone.left_over()), (None, 0));
+        assert_eq!(small.now().unwrap().unwrap_err().kind, ErrorKind::Cancelled);
     }
 }
 
@@ -881,7 +1013,18 @@ fn a_small_image_is_its_own_small_version() {
     let image = phone.hears(content(json!({ "w": 801 })));
     phone.fetch(&image);
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
-    // Not so when it is large, or its file is.
+    // Not so when it is large, or its file is, or when it moves.
+    let moving = include_bytes!("pictures/plain.gif");
+    let uri = phone.upload("moving", moving);
+    let info = json!({ "size": moving.len(), "w": 33, "h": 21 });
+    let image = phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }));
+    let before = phone.asked().len();
+    for _ in 0..2 {
+        let refused = phone.small(&image).now().unwrap().unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Unsupported);
+        assert_eq!(phone.kept(&image), Some((FileRole::Picture, moving.to_vec())));
+        assert_eq!(phone.asked().len(), before + 1);
+    }
     let long = [SMALL_JPEG, &vec![0; 3 << 20]].concat();
     for (name, file) in [("wide", wide_jpeg()), ("long", long)] {
         let uri = phone.upload(name, &file);
@@ -943,7 +1086,12 @@ fn only_a_small_version_is_one() {
 #[test]
 fn a_small_version_is_asked_for_again() {
     let mut phone = Phone::new();
-    let image = phone.hears_of_image("north");
+    let (uri, small) = (
+        phone.upload("north", SMALL_JPEG),
+        phone.upload("north-small", SMALL_JPEG),
+    );
+    let info = json!({ "size": SMALL_JPEG.len(), "thumbnail_url": small });
+    let image = phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }));
     phone.server.fail_files(Some(network()));
     let mut small = phone.small(&image);
     for wait in [1, 2, 4] {
@@ -952,21 +1100,25 @@ fn a_small_version_is_asked_for_again() {
     }
     phone.wait(8 * SECOND);
     assert_eq!(small.now(), Some(Err(network())));
+    // The image itself would do as well, and does not come either.
+    assert_eq!(phone.asked(), ["north-small"; 5]);
     phone.server.fail_files(None);
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
 
-    // But not when nobody has it.
-    let image = phone.hears_of_image("south");
-    phone
-        .server
-        .lose_file(&MediaUri::parse(&address("south-small")).unwrap());
-    let before = phone.asked().len();
-    for _ in 0..2 {
-        assert_eq!(
-            phone.small(&image).now().unwrap().unwrap_err().kind,
-            ErrorKind::NotFound
-        );
-        assert_eq!(phone.asked().len(), before + 1);
+    // But not when nobody has it, or when the server does not give it.
+    for kind in [ErrorKind::NotFound, ErrorKind::Forbidden] {
+        let image = phone.hears_of_image("south");
+        match kind {
+            ErrorKind::NotFound => phone
+                .server
+                .lose_file(&MediaUri::parse(&address("south-small")).unwrap()),
+            kind => phone.server.fail_files(Some(UsirError::new(kind, "M_FORBIDDEN", "no"))),
+        }
+        let before = phone.asked().len();
+        for _ in 0..2 {
+            assert_eq!(phone.small(&image).now().unwrap().unwrap_err().kind, kind);
+            assert_eq!(phone.asked().len(), before + 1);
+        }
     }
 }
 
@@ -1038,6 +1190,73 @@ fn what_the_user_looks_at_now_comes_first() {
     }
 }
 
+/// Images that need no small version stand in lists as they are.
+#[test]
+fn what_the_user_scrolls_back_to_comes_first() {
+    let mut phone = Phone::new();
+    let images: Vec<_> = (0..68)
+        .map(|number| {
+            let uri = phone.upload(&format!("image{number}"), SMALL_JPEG);
+            let info = json!({ "size": SMALL_JPEG.len(), "w": 40, "h": 30 });
+            phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }))
+        })
+        .collect();
+    phone.server.stop_files_after(Some(0));
+    let mut small: Vec<_> = images[..64].iter().map(|image| phone.small(image)).collect();
+    // The fourth is on its way, and the next ones wait.
+    for number in [3, 4, 6] {
+        small.push(phone.small(&images[number]));
+    }
+    // The user opens the last of these, and keeps looking at it.
+    phone.fetch(&images[6]);
+    small.push(phone.small(&images[6]));
+    // For those that come now the oldest go that only a list waits for.
+    small.extend(images[64..].iter().map(|image| phone.small(image)));
+    for number in [5, 7, 8] {
+        let dropped = small[number].now().unwrap();
+        assert_eq!(dropped.unwrap_err().kind, ErrorKind::Cancelled, "{number}");
+    }
+
+    phone.server.stop_files_after(None);
+    phone.settle();
+    let name = |number: usize| format!("image{number}");
+    let order = [0, 1, 2, 3, 6].into_iter().chain((64..68).rev()).chain([4]);
+    let order: Vec<_> = order.chain((9..64).rev()).map(name).collect();
+    assert_eq!(phone.asked(), order);
+    for (number, small) in small.iter_mut().enumerate() {
+        if ![5, 7, 8].contains(&number) {
+            assert_eq!(small.now(), Some(Ok(SMALL_JPEG.to_vec())), "{number}");
+        }
+    }
+}
+
+/// What the user has scrolled past does not come back as another file, before
+/// what they look at now.
+#[test]
+fn what_made_way_for_others_stays_away() {
+    let mut phone = Phone::new();
+    let images: Vec<_> = (0..65)
+        .map(|number| {
+            let name = format!("image{number}");
+            let small = phone.upload(&format!("{name}-small"), SMALL_JPEG);
+            let uri = phone.upload(&name, SMALL_JPEG);
+            let info = json!({ "size": SMALL_JPEG.len(), "w": 40, "h": 30, "thumbnail_url": small });
+            phone.hears(json!({ "msgtype": "m.image", "url": uri, "info": info }))
+        })
+        .collect();
+    phone.server.stop_files_after(Some(0));
+    let mut small: Vec<_> = images.iter().map(|image| phone.small(image)).collect();
+    // Four are on their way, and sixty may wait.
+    let dropped = small[4].now().unwrap();
+    assert_eq!(dropped.unwrap_err().kind, ErrorKind::Cancelled);
+
+    phone.server.stop_files_after(None);
+    phone.settle();
+    let order = (0..4).chain((5..65).rev());
+    let order: Vec<_> = order.map(|number| format!("image{number}-small")).collect();
+    assert_eq!(phone.asked(), order);
+}
+
 #[test]
 fn a_damaged_file_comes_again() {
     let mut phone = Phone::new();
@@ -1071,6 +1290,21 @@ fn a_damaged_file_comes_again() {
         assert_eq!(read.unwrap_err().code, archive_codes::FILE_DAMAGED);
         assert_eq!(here().is_some(), is_needed);
     }
+}
+
+#[test]
+fn many_messages_are_looked_up_at_once() {
+    let mut phone = Phone::new();
+    let [whole, half, elsewhere] = ["whole", "half", "elsewhere"].map(|name| phone.hears_of_file(name, 25_000));
+    let image = phone.hears_of_image("north");
+    phone.fetch(&whole);
+    phone.small(&image).now().unwrap().unwrap();
+    phone.server.stop_files_after(Some(1));
+    phone.fetch(&half);
+    let all = [&whole, &half, &elsewhere, &image, &MessageId::new("nothing")].map(Clone::clone);
+    let found = here::those_with_files(&*phone.archive, &phone.chat, &all);
+    // The image itself is still on the server.
+    assert_eq!(found.now_or_never().unwrap().unwrap(), [whole].into());
 }
 
 #[test]

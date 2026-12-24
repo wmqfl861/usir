@@ -28,12 +28,14 @@ name for SNI and the certificate check) or to the relay on USIR_CHECK_RELAY_IP (
 host only through its own addresses. It prints one line per check and exits 1 if any
 failed. It prints no secret.
 
-What the server was set up to use elsewhere (Google, Apple, a community directory:
-install.sh) is asked once, the way the module does it. No answer is a note, not a
-failure: this server is not at fault, and what needs the other one works again when it
-is back. The project is asked for its newest release, unless the server is not to look
-for one; an older one here is a note as well, for an operator may be installing it on
-purpose.
+What the server was set up to use elsewhere (Google, Apple, a community directory, a mail
+server: install.sh) is asked once, the way the module does it. The mail server only has to
+let this server log in; nothing is sent. No answer is a note, not a failure: this server is
+not at fault, and what needs the other one works again when it is back. A wrong password for
+the mail server is a note too: install.sh takes a failed check for a failed upgrade, and
+would tell the operator to go back to the version before. The project is asked for its newest
+release, unless the server is not to look for one; an older one here is a note as well, for
+an operator may be installing it on purpose.
 
 The push gateway of the official server (ADR 0012) is asked with notifications that make
 it send nothing. Whether Apple and Google take its keys shows only on a real phone. The
@@ -419,6 +421,26 @@ def outside_checks(settings: dict[str, Any]) -> None:
             report(True, f"连得上{what}")
         else:
             mention(f"现在连不上{what}（{problem}）：{effect}")
+
+
+def mail_check(settings: dict[str, Any]) -> None:
+    """Whether codes can go out by email, as far as that shows without sending one."""
+    from usir_synapse.auth.mail import DeliveryFailedError, SmtpClient, parse_email_config
+    from usir_synapse.common.deliveries import LOGIN
+
+    if "email" not in settings["auth"]:
+        return
+    config = parse_email_config(settings["auth"]["email"])
+    try:
+        SmtpClient(config, DOMAIN).log_in()
+    except DeliveryFailedError as e:
+        if e.step == LOGIN:
+            problem = f"邮件服务器不让这台服务器登录（{e.detail}），多半是用户名或者密码不对"
+        else:
+            problem = f"现在连不上邮件服务器（{e.detail}）"
+        mention(f"{problem}：验证码的邮件发不出去，README.md 的“验证码发不出去”写着怎么办")
+    else:
+        report(True, "连得上邮件服务器" if config.username is None else "邮件服务器让它登录")
 
 
 def release_check(settings: dict[str, Any]) -> None:
@@ -1322,6 +1344,7 @@ def main(argv: list[str]) -> int:
         except (OSError, http.client.HTTPException) as e:
             report(False, f"对官网的请求出错：{type(e).__name__}: {e}")
     outside_checks(settings)
+    mail_check(settings)
     release_check(settings)
     relay_checks()
     traffic_check()

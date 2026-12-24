@@ -6,7 +6,9 @@ sub-packages have to say (``hooks.write_to_operator``).
 The module has its own small SMTP client instead of ``ModuleApi.send_mail``, because
 Synapse logs every recipient address (``Sending email to ...``), and addresses must
 never reach a log. Nothing here logs an address or a code: a failure is logged by its
-exception type and SMTP status only, since smtplib's exceptions carry the recipients.
+exception type and SMTP status only, since smtplib's exceptions carry the recipients. The
+error that it raises says no more than that, too, and at which step it went wrong
+(common/deliveries.py).
 
 Configuration, under ``auth.email`` of the module configuration::
 
@@ -28,6 +30,7 @@ server does not know the reader's language).
 
 from __future__ import annotations
 
+import contextlib
 import email.utils
 import logging
 import re
@@ -40,6 +43,8 @@ from email.message import EmailMessage
 from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol
+
+from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, SENDER
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +70,16 @@ _ADDRESS_RE = re.compile(r"[^\s@<>\"]+@[^\s@<>\"]+")
 
 
 class DeliveryFailedError(Exception):
-    """The mail server did not take the email. Carries no address."""
+    """The mail server did not take the email, or the SMS gateway the SMS. Carries no address.
+
+    ``step`` and ``detail`` are those of a ``Failure`` (common/deliveries.py). Without a step
+    it was only this recipient that was refused.
+    """
+
+    def __init__(self, step: str | None = None, detail: str = "") -> None:
+        super().__init__(step, detail)
+        self.step = step
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -78,6 +92,10 @@ class Mail:
 class Mailer(Protocol):
     async def send(self, mail: Mail) -> None:
         """Deliver ``mail`` or raise ``DeliveryFailedError``."""
+
+    async def check(self) -> None:
+        """Return if the mail server lets this server log in, or raise the same. Sends
+        nothing."""
 
 
 @dataclass(frozen=True)
@@ -217,6 +235,7 @@ class SmtpMailer:
     ) -> None:
         self._config = config
         self._server_name = server_name
+        self._client = SmtpClient(config, server_name)
         self._run_in_thread = run_in_thread
         self._clock_ms = clock_ms
 
@@ -233,47 +252,81 @@ class SmtpMailer:
         return message
 
     async def send(self, mail: Mail) -> None:
-        message = self.message(mail)
-        try:
-            await self._run_in_thread(self._deliver, message)
-        except DeliveryFailedError:
-            raise
-        except Exception as e:  # anything from the thread: refuse without details
-            logger.warning("email delivery failed: %s", type(e).__name__)
-            raise DeliveryFailedError() from None
+        await self._try("email delivery failed", self._client.deliver, self.message(mail))
 
-    def _deliver(self, message: EmailMessage) -> None:
-        """Blocking: one connection per email (codes are rare and must not queue)."""
-        config = self._config
-        context = ssl.create_default_context()
+    async def check(self) -> None:
+        await self._try("the mail server does not let this server in", self._client.log_in)
+
+    async def _try(self, what: str, work: Callable[..., None], *args: Any) -> None:
         try:
-            client: smtplib.SMTP
-            if config.security == "tls":
-                client = smtplib.SMTP_SSL(
-                    config.host,
-                    config.port,
-                    local_hostname=self._server_name,
-                    timeout=TIMEOUT_S,
-                    context=context,
-                )
-            else:
-                client = smtplib.SMTP(
-                    config.host, config.port, local_hostname=self._server_name, timeout=TIMEOUT_S
-                )
-            with client:
-                client.ehlo()
-                if config.security == "starttls":
-                    client.starttls(context=context)
-                    client.ehlo()
-                if config.username is not None:
-                    client.login(config.username, config.password or "")
+            await self._run_in_thread(work, *args)
+        except DeliveryFailedError as e:
+            logger.warning("%s: %s%s", what, e.detail, f" at {e.step}" if e.step else "")
+            raise
+
+
+class SmtpClient:
+    """Blocking, and one connection each time (codes are rare and must not queue). What goes
+    wrong is a ``DeliveryFailedError``."""
+
+    def __init__(self, config: SmtpConfig, server_name: str) -> None:
+        self._config = config
+        self._server_name = server_name
+
+    def deliver(self, message: EmailMessage) -> None:
+        self._talk(message)
+
+    def log_in(self) -> None:
+        """Connects, logs in if there is a user name, and leaves."""
+        self._talk(None)
+
+    def _talk(self, message: EmailMessage | None) -> None:
+        config, step = self._config, CONNECT
+        client: smtplib.SMTP | None = None
+        try:
+            client = self._connect()
+            self._greet(client)
+            if config.username is not None:
+                step = LOGIN
+                client.login(config.username, config.password or "")
+            if message is not None:
+                step = MESSAGE
                 client.send_message(message)
-        except (smtplib.SMTPException, OSError, ssl.SSLError) as e:
+        except Exception as e:
+            # smtplib's exceptions name the recipients: only the type or the status goes on.
             status = getattr(e, "smtp_code", None)
-            # smtplib's exceptions name the recipients: log the type and status only.
-            logger.warning(
-                "email delivery failed: %s%s",
-                type(e).__name__,
-                f" (SMTP {status})" if isinstance(status, int) else "",
+            known = isinstance(status, int) and status > 0
+            detail = f"SMTP {status}" if known else type(e).__name__
+            raise DeliveryFailedError(_failed_at(e, step), detail) from None
+        finally:
+            if client is not None:
+                # What the server says to that changes nothing: it has taken the email.
+                with contextlib.suppress(smtplib.SMTPException, OSError):
+                    client.quit()
+                client.close()
+
+    def _connect(self) -> smtplib.SMTP:
+        host, port, name = self._config.host, self._config.port, self._server_name
+        if self._config.security == "tls":
+            context = ssl.create_default_context()
+            return smtplib.SMTP_SSL(
+                host, port, local_hostname=name, timeout=TIMEOUT_S, context=context
             )
-            raise DeliveryFailedError() from None
+        return smtplib.SMTP(host, port, local_hostname=name, timeout=TIMEOUT_S)
+
+    def _greet(self, client: smtplib.SMTP) -> None:
+        client.ehlo_or_helo_if_needed()
+        if self._config.security == "starttls":
+            client.starttls(context=ssl.create_default_context())
+            client.ehlo_or_helo_if_needed()
+
+
+def _failed_at(error: Exception, step: str) -> str | None:
+    """What the mail server refused or broke off, while this server was at ``step``. None if it
+    was the recipient, or how their address is written."""
+    if step != MESSAGE:
+        return step
+    recipient = (smtplib.SMTPRecipientsRefused, smtplib.SMTPNotSupportedError, ValueError)
+    if isinstance(error, recipient):
+        return None
+    return SENDER if isinstance(error, smtplib.SMTPSenderRefused) else MESSAGE

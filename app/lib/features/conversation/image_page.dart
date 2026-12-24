@@ -52,6 +52,10 @@ class _MessageImagePageState extends State<MessageImagePage> {
   bool _opening = false;
   UsirError? _error;
 
+  /// Whether the file is no image that the app can show. The user can still
+  /// save it.
+  bool get _broken => _error?.kind == ErrorKind.invalidInput;
+
   /// The longest side that the phone decodes: enough to see the details, and
   /// not so much that a photo of a good camera fills the memory.
   static const _longestSide = 4096;
@@ -224,6 +228,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
       image: true,
       label: ConversationLocalizations.of(context).conversationImageLabel,
       child: switch (_image) {
+        null when _broken => const _Broken(),
         null => small,
         final image => Image(
           key: const Key('image.whole'),
@@ -232,11 +237,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
           excludeFromSemantics: true,
           frameBuilder: (context, child, frame, atOnce) =>
               frame == null ? small : child,
-          errorBuilder: (context, error, stack) => PagePlaceholder(
-            icon: Icons.broken_image_outlined,
-            title: ConversationLocalizations.of(context)
-                .conversationImageBroken,
-          ),
+          errorBuilder: (context, error, stack) => const _Broken(),
         ),
       },
     );
@@ -262,7 +263,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
     if (_saving.error case final error?) return problem(error, _onSave);
     final error =
         _fetching.error ??
-        _error ??
+        (_broken ? null : _error) ??
         switch (state) {
           AttachmentState_Failed(:final error) when !_fetching.running => error,
           _ => null,
@@ -276,6 +277,17 @@ class _MessageImagePageState extends State<MessageImagePage> {
       _ => const SizedBox.shrink(),
     };
   }
+}
+
+/// In place of an image that cannot be shown.
+class _Broken extends StatelessWidget {
+  const _Broken();
+
+  @override
+  Widget build(BuildContext context) => PagePlaceholder(
+    icon: Icons.broken_image_outlined,
+    title: ConversationLocalizations.of(context).conversationImageBroken,
+  );
 }
 
 /// Lets the user spread [child] with two fingers, or with two taps where they

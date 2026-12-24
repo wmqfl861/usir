@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Whether the server's disk, backups and certificates need the operator: what the back end
-shows, when a letter goes out and what it says.
+"""Whether the server's codes, disk, backups and certificates need the operator: what the back
+end shows, when a letter goes out and what it says.
 
-That ``bin/backup`` notes down what it made is in tests/deploy/test_backup.py, that install.sh
-turns this on in tests/deploy/test_official.py.
+That ``auth`` notes down how sending the codes goes is in tests/auth/test_deliveries.py, that
+``bin/backup`` notes down what it made in tests/deploy/test_backup.py, that install.sh has the
+module watch the machine in tests/deploy/test_official.py.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from wp10_report_fakes import HERE, World
 
 from tests.restores import forget_the_machine
 from usir_synapse import UsirModule
+from usir_synapse.auth.service import DEFAULT_DIFFICULTY, difficulty_tunable
+from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, Outbox, SmsDay
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, resolve
 from usir_synapse.governance import Governance
 from usir_synapse.governance.condition import (
@@ -42,8 +45,12 @@ from usir_synapse.governance.condition import (
     DISK_FULL,
     DISK_LOW,
     EMAILS,
+    FAILED_TRIES,
     GB,
+    MAIL_FAILING,
     RETRY_MS,
+    SMS_FAILING,
+    SMS_SPENT,
     TASK,
     TICK_MS,
     Certificate,
@@ -76,7 +83,8 @@ class Operator:
 
 
 class Server:
-    """One that install.sh set up, on a machine that a test makes up."""
+    """One that install.sh set up, on a machine that a test makes up. It sends codes by email
+    and SMS, as ``auth`` does."""
 
     def __init__(self, *, address: bool = True) -> None:
         self.world = World()
@@ -90,6 +98,11 @@ class Server:
         self.disk: Disk | None = Disk(60 * GB, 100 * GB)
         self.condition = self.world.governance.condition
         self.condition.see = self.see
+        deliveries = self.ctx.deliveries
+        self.mail = deliveries.mail = Outbox(self.ctx.clock_ms)
+        self.sms = deliveries.sms = Outbox(self.ctx.clock_ms)
+        self.sms_day = SmsDay(used=0, budget=200)
+        deliveries.sms_day = lambda: self.sms_day
 
     async def see(self) -> Seen:
         for name, certificate in self.certificates.items():
@@ -116,12 +129,15 @@ class Server:
     def set(self, key: str, value: Any) -> None:
         resolve(self.ctx.tunables.update({key: value}))
 
+    def fail(self, *outboxes: Outbox, times: int = FAILED_TRIES, detail: str = "HTTP 402") -> None:
+        for outbox in outboxes:
+            for _ in range(times):
+                outbox.failed(MESSAGE, detail)
+
     def look(self) -> int:
         """One hourly look; how many letters it brought."""
         before = len(self.operator.letters)
-        see = self.condition.see
-        assert see is not None
-        resolve(self.condition.run(see))
+        resolve(self.condition.run())
         return len(self.operator.letters) - before
 
     def hours(self, count: int, *, backups: bool = True) -> int:
@@ -142,6 +158,7 @@ class Server:
             self.ctx.tunables,
             self.ctx.api,
             self.see,
+            self.ctx.deliveries,
             self.ctx.clock_ms,
         )
 
@@ -176,6 +193,8 @@ def test_the_back_end_shows_the_disk_the_last_backup_and_the_certificates() -> N
             {"name": HERE, "expires_ts": server.certificates[HERE].expires_ts, "late": False},
             {"name": "directory.example.org", "expires_ts": server.now + LIFETIME, "late": False},
         ],
+        "mail": {"refused": 0},
+        "sms": {"refused": 0, "used_today": 0, "daily_budget": 200},
         "needs": [],
     }
 
@@ -184,6 +203,7 @@ def test_it_shows_no_more_than_the_server_could_read() -> None:
     server = Server()
     server.disk = None
     server.certificates.clear()
+    server.ctx.deliveries.mail = server.ctx.deliveries.sms = None
     assert server.shown() == {"v": 1, "backup": {"days": 3}, "certificates": [], "needs": []}
 
 
@@ -193,7 +213,12 @@ def test_what_needs_the_operator_is_named_the_most_urgent_first() -> None:
     server.look()
     server.wait(80 * DAY_MS)
     server.disk = Disk(4 * GB, 100 * GB)
-    assert server.shown()["needs"] == [DISK_FULL, CERTIFICATE_LATE, BACKUP_LATE]
+    server.fail(server.mail, server.sms)
+    server.sms_day = SmsDay(200, 200, spent_ts=server.now)
+    codes = [MAIL_FAILING, SMS_FAILING, SMS_SPENT]
+    assert server.shown()["needs"] == [DISK_FULL, *codes, CERTIFICATE_LATE, BACKUP_LATE]
+    server.disk = Disk(10 * GB, 100 * GB)  # not that urgent
+    assert server.shown()["needs"] == [*codes, DISK_LOW, CERTIFICATE_LATE, BACKUP_LATE]
 
 
 @pytest.mark.parametrize(
@@ -286,6 +311,65 @@ def test_a_backup_from_a_wrong_clock_does_not_count_for_years() -> None:
     assert server.shown()["backup"]["made_ts"] == server.now
 
 
+def test_codes_that_do_not_get_out_need_the_operator_after_three_in_a_row() -> None:
+    server = Server()
+    for outbox, need in ((server.mail, MAIL_FAILING), (server.sms, SMS_FAILING)):
+        outbox.taken()
+        worked_ts = server.now
+        server.wait(HOUR)
+        since_ts = server.now
+        server.fail(outbox, times=FAILED_TRIES - 1)
+        assert server.shown()["needs"] == []
+        server.wait(HOUR)
+        outbox.failed(CONNECT, "TimeoutError")
+        assert server.shown()["needs"] == [need]
+        shown = server.shown()["mail" if need == MAIL_FAILING else "sms"]
+        assert (shown["worked_ts"], shown["refused"]) == (worked_ts, 0)
+        assert shown["failure"] == {
+            "step": "connect",
+            "detail": "TimeoutError",
+            "since_ts": since_ts,
+            "last_ts": server.now,
+            "count": 3,
+        }
+        outbox.taken()
+        assert server.shown()["needs"] == []
+
+
+def test_codes_that_nobody_has_wanted_for_a_day_need_nobody() -> None:
+    server = Server()
+    server.fail(server.sms)
+    server.wait(DAY_MS - 1)
+    assert server.shown()["needs"] == [SMS_FAILING]
+    server.wait(1)
+    assert server.shown()["needs"] == []
+    assert server.shown()["sms"]["failure"]["count"] == 3  # and still says how it was
+    server.sms.failed(MESSAGE, "HTTP 402")
+    assert server.shown()["needs"] == [SMS_FAILING]
+
+
+def test_recipients_that_are_refused_need_nobody() -> None:
+    """Anybody can enter addresses that do not exist."""
+    server = Server()
+    for _ in range(20):
+        server.mail.refused()
+    assert server.shown()["mail"] == {"refused": 20}
+    assert server.hours(24) == 0
+    assert server.shown()["needs"] == []
+
+
+def test_a_day_whose_sms_are_used_up_needs_the_operator_until_it_is_over() -> None:
+    server = Server()
+    server.sms_day = SmsDay(200, 200)
+    assert server.shown()["needs"] == []  # nobody has gone without a code yet
+    server.sms_day = SmsDay(200, 200, spent_ts=server.now)
+    server.wait(DAY_MS - 1)
+    assert server.shown()["needs"] == [SMS_SPENT]
+    assert server.shown()["sms"] == {"refused": 0, "used_today": 200, "daily_budget": 200}
+    server.wait(1)
+    assert server.shown()["needs"] == []
+
+
 # ---- The letters ---------------------------------------------------------------------------
 
 
@@ -351,6 +435,89 @@ def test_a_server_that_never_had_a_backup_reads_how_to_make_one_every_day() -> N
         (cron,) = re.findall(r"^30 3 .*$", part, re.MULTILINE)
         assert cron in readme
         assert "usir-admin config set governance.backup_days=0" in part
+
+
+def test_codes_by_sms_that_do_not_go_out_bring_a_letter() -> None:
+    server = Server()
+    server.fail(server.sms, times=4)
+    assert server.hours(1) == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：短信验证码发不出去 / Your U社 server needs you: no codes go out by SMS"
+    )
+    chinese, english = text.split("\n\n\n")
+    assert chinese.startswith(
+        f"{HERE} 的短信验证码发不出去：从 2026-01-01（UTC）起，连着 4 条都没有成。"
+        "短信网关没有收下，回答的是 HTTP 402。用手机号的人现在登录不了，也注册不了。\n\n"
+    )
+    assert english.startswith(
+        f"{HERE} cannot send codes by SMS: since 2026-01-01 (UTC), 4 in a row have failed. The"
+        " SMS gateway did not take them and answered HTTP 402. Nobody can log in"
+    )
+    server.sms.failed(CONNECT, "TimeoutError")
+    server.wait(7 * DAY_MS)
+    server.sms.failed(CONNECT, "TimeoutError")
+    assert server.look() == 1
+    chinese, english = server.operator.letters[1][1].split("\n\n\n")
+    assert "连着 6 条都没有成。连不上短信网关（TimeoutError）。用手机号" in chinese
+    assert "The SMS gateway cannot be reached (TimeoutError). Nobody" in english
+
+
+def test_a_day_whose_sms_are_used_up_brings_one_letter_a_week() -> None:
+    server = Server()
+    letters = 0
+    for _ in range(7):
+        server.sms_day = SmsDay(200, 200, spent_ts=server.now)
+        letters += server.hours(24)
+    assert letters == 1
+    subject, text = server.operator.letters[0]
+    assert "短信验证码的条数用完了" in subject and "the codes by SMS are used up" in subject
+    chinese, english = text.split("\n\n\n")
+    assert chinese.startswith(f"{HERE} 每天最多发 200 条短信验证码，已经用完了。")
+    assert english.startswith(f"{HERE} sends at most 200 codes a day by SMS, and they are used up.")
+    for part in (chinese, english):
+        harder = re.search(
+            rf"^usir-admin config set {difficulty_tunable('phone')}=(\d+)$", part, re.M
+        )
+        assert harder is not None
+        # Each one more doubles the work: "4 倍", "four times".
+        assert int(harder[1]) == DEFAULT_DIFFICULTY["phone"] + 2
+    server.sms_day = SmsDay(200, 200, spent_ts=server.now)
+    assert server.hours(1) == 1
+
+
+def test_codes_that_failed_anew_do_not_wait_for_the_week_to_be_over() -> None:
+    server = Server()
+    server.fail(server.sms)
+    assert server.hours(1) == 1
+    server.wait(2 * HOUR)
+    server.sms.taken()  # the operator has paid, but not for long
+    server.fail(server.sms)
+    assert server.hours(21) == 0
+    server.fail(server.sms)
+    assert server.hours(2) == 1
+    # What has not worked in between is told of once a week.
+    for _ in range(6):
+        server.sms.failed(MESSAGE, "HTTP 402")
+        assert server.hours(24) == 0
+
+
+def test_no_letter_says_that_no_email_goes_out(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    server.mail.failed(LOGIN, "SMTP 535")
+    with caplog.at_level(logging.INFO, "usir_synapse.governance.condition"):
+        for _ in range(24):
+            server.mail.failed(LOGIN, "SMTP 535")
+            assert server.hours(1) == 0
+        assert lines(caplog) == [("WARNING", "this server needs its operator: mail_failing")]
+        # Whatever else is the matter is written all the same: it may arrive.
+        server.disk = Disk(1, 100 * GB)
+        assert server.hours(1) == 1
+    subject, text = server.operator.letters[0]
+    assert subject == (
+        "U社 服务器要你处理：磁盘马上就满 / Your U社 server needs you: its disk is almost full"
+    )
+    assert "535" not in text
 
 
 def test_what_is_not_put_right_is_told_again_every_week() -> None:
@@ -459,10 +626,7 @@ def test_a_clock_that_was_ahead_does_not_silence_the_letters() -> None:
     assert server.look() == 1
 
 
-def test_it_looks_every_hour_where_there_is_something_to_look_after() -> None:
-    server = Server()
-    # This one was not told so when it started.
-    assert TASK not in server.ctx.tasks._periodic
+def test_it_looks_every_hour() -> None:
     api = FakeModuleApi()
     config = UsirModule.parse_config(
         {"subpackages": ["governance"], "governance": {"watch_host": [HERE]}}
@@ -479,16 +643,29 @@ def test_it_looks_every_hour_where_there_is_something_to_look_after() -> None:
     module.ctx.hooks.write_to_operator.register("test", operator.write)
     assert governance.condition.see is not None
     governance.condition.see = see
-    module.ctx.tasks._periodic.pop(TASK)
-    governance.condition.start(module.ctx.tasks)
     resolve(module.ctx.tasks.run_now(TASK))
     assert len(operator.letters) == 1
 
 
-def test_a_server_that_nobody_said_it_of_watches_nothing() -> None:
+def test_a_server_that_nobody_said_it_of_watches_its_codes_alone() -> None:
     world = World()
-    assert world.governance.condition.see is None
+    condition, ctx = world.governance.condition, world.module.ctx
+    assert condition.see is None
     assert world.admin("GET", "/condition") == (200, {"v": 1, "needs": []})
+    operator = Operator()
+    ctx.hooks.write_to_operator.register("test", operator.write)
+    for _ in range(10 * 24):  # no backup, which it may well make in another way
+        world.api.clock.advance(HOUR)
+        resolve(ctx.tasks.run_now(TASK))
+    assert operator.letters == []
+    ctx.deliveries.sms = Outbox(ctx.clock_ms)
+    ctx.deliveries.sms_day = lambda: SmsDay(3, 200)
+    for _ in range(FAILED_TRIES):
+        ctx.deliveries.sms.failed(MESSAGE, "HTTP 503")
+    resolve(ctx.tasks.run_now(TASK))
+    assert "短信验证码发不出去" in operator.letters[0][0]
+    _, shown = world.admin("GET", "/condition")
+    assert shown.keys() == {"v", "needs", "sms"} and shown["needs"] == [SMS_FAILING]
 
 
 @pytest.mark.parametrize("value", [True, HERE, None, [""], [HERE, 1]])
@@ -529,7 +706,7 @@ def test_the_console_has_the_same_commands(language: str) -> None:
     """Whoever reads the letter and whoever reads the overview are told the same."""
     texts = [part.template for part in _TEXTS[language].values()]
     given = re.findall(r"^(?:sudo|30 3) .*$", "\n".join(texts), re.M)
-    assert len(given) == 4
+    assert len(given) == 5
     shown = (ROOT / f"web/admin/src/texts/{language}.ts").read_text(encoding="utf-8")
     for command in given:
         assert f'"{command}"' in shown, command

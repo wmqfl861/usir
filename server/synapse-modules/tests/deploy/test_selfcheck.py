@@ -31,6 +31,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from tests.auth.smtp_sink import SmtpSink
 from tests.relay.fakes import CLI_PASSWORD, STATS_PASSWORD, FakeCli, FakeValkey, wait_until
 from usir_synapse.auth import updates
 from usir_synapse.auth.oidc import DEFAULTS
@@ -1091,6 +1092,72 @@ def test_a_server_that_uses_no_other_service_asks_nobody(
 ) -> None:
     monkeypatch.setattr(sc, "outside", lambda *_: pytest.fail("asked"))
     sc.outside_checks({"auth": {"sms": {"provider": "webhook"}}})
+    assert capsys.readouterr().out == ""
+
+
+def mail_settings(port: int, **more: Any) -> dict[str, Any]:
+    here = {"smtp_host": "127.0.0.1", "smtp_port": port, "smtp_security": "none"}
+    return {"auth": {"email": {**here, "from": "codes@example.org", **more}}}
+
+
+NO_MAIL = "：验证码的邮件发不出去，README.md 的“验证码发不出去”写着怎么办"
+USER = {"smtp_user": "codes@example.org", "smtp_password": "made up"}
+
+
+@pytest.mark.parametrize(
+    ("answers", "user", "says"),
+    [
+        ({}, USER, "通过  邮件服务器让它登录"),
+        ({}, {}, "通过  连得上邮件服务器"),
+        (
+            {"AUTH": "535 5.7.8 codes@example.org: no"},
+            USER,
+            "注意  邮件服务器不让这台服务器登录（SMTP 535），多半是用户名或者密码不对" + NO_MAIL,
+        ),
+        (
+            {"EHLO": ""},
+            USER,
+            "注意  现在连不上邮件服务器（SMTPServerDisconnected）" + NO_MAIL,
+        ),
+    ],
+)
+def test_whether_the_mail_server_lets_this_one_in(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    answers: dict[str, str],
+    user: dict[str, str],
+    says: str,
+) -> None:
+    monkeypatch.setattr(sc, "DOMAIN", HERE)
+    with SmtpSink() as sink:
+        sink.answers.update(answers)
+        sc.mail_check(mail_settings(sink.port, **user))
+    # Not in the words of the mail server, which has addresses in them.
+    assert capsys.readouterr().out == says + "\n"
+    assert not {"MAIL", "RCPT", "DATA"} & set(sink.commands)
+    # A failed check would have install.sh advise the operator to go back to the old version.
+    assert failures == []
+
+
+def test_a_mail_server_that_is_down_is_a_note(
+    sc: ModuleType, failures: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        sc.mail_check(mail_settings(unused.getsockname()[1], **USER))
+    said = "注意  现在连不上邮件服务器（ConnectionRefusedError）" + NO_MAIL
+    assert capsys.readouterr().out == said + "\n"
+    assert failures == []
+    readme = (SELFCHECK.parent / "README.md").read_text(encoding="utf-8")
+    assert "\n### 验证码发不出去\n" in readme
+
+
+def test_a_server_without_a_mail_server_has_none_to_ask(
+    sc: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sc.mail_check({"auth": {"sms": {"provider": "webhook"}}})
     assert capsys.readouterr().out == ""
 
 
