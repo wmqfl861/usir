@@ -1086,9 +1086,8 @@ impl Engine {
         let reporter = &event.sender;
         let space = report.community.space_id.clone();
         let key = (space.clone(), reporter.clone(), report.report_id.clone());
-        {
-            let mut inner = self.lock();
-            let inner = &mut *inner;
+        let unread = {
+            let inner = self.lock();
             let Some(f) = inner.followed.get(&space) else {
                 return Ok(());
             };
@@ -1097,9 +1096,17 @@ impl Engine {
             if f.community != report.community || !runs(f, &self.me) || concerns_me {
                 return Ok(());
             }
-            if !f.unread(&self.me) && !may_report(&f.space, reporter, self.clock.now()) {
+            f.unread(&self.me)
+        };
+        if !unread {
+            // Without an answer the tick asks again.
+            let takes = self.takes_from(&space, reporter, self.clock.now());
+            if let Ok(Ok(false)) = timeout(self.clock.as_ref(), MEMBERS_WITHIN, takes).await {
                 return Ok(());
             }
+        }
+        {
+            let mut inner = self.lock();
             let received = &mut inner.reports.received;
             if let Some(known) = received.get_mut(&key) {
                 (known.from, known.failed, known.next) = (Some(from), 0, None);
@@ -1199,14 +1206,9 @@ impl Engine {
     /// What a report shows if this device takes it; `None` if it does not.
     async fn judge(&self, key: &ReceivedKey, incoming: &Incoming) -> Result<Option<Taken>> {
         let (space, reporter, _) = key;
-        {
-            let inner = self.lock();
-            let Some(f) = inner.followed.get(space) else {
-                return Ok(None);
-            };
-            if !runs(f, &self.me) || !may_report(&f.space, reporter, incoming.received) {
-                return Ok(None);
-            }
+        let runs_it = self.lock().followed.get(space).is_some_and(|f| runs(f, &self.me));
+        if !runs_it || !self.takes_from(space, reporter, incoming.received).await? {
+            return Ok(None);
         }
         let named = incoming.report.user_id.clone();
         let shows = |reported, unconfirmed| {
@@ -1225,6 +1227,22 @@ impl Engine {
             Found::Unvouched => shows(None, false),
             Found::Nowhere => shows(named, true),
         })
+    }
+
+    /// Whether the owner and the admins of `space` take a report of `user`
+    /// from the time `at` ([`may_report`]). Somebody whom this device does not
+    /// know there may be one of those that it does not have yet.
+    async fn takes_from(&self, space: &RoomId, user: &UserId, at: Timestamp) -> Result<bool> {
+        let known = {
+            let inner = self.lock();
+            let followed = inner.followed.get(space).map(|f| &f.space);
+            let followed = followed.filter(|space| space.members.contains_key(user));
+            followed.map(|space| may_report(space, user, at))
+        };
+        match known {
+            Some(takes) => Ok(takes),
+            None => Ok(self.find_membership(space, user).await? == Some(Membership::Join)),
+        }
     }
 
     /// Puts a report into the list, unless its reporter has as many there as

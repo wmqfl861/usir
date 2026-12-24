@@ -208,6 +208,19 @@ impl SpaceState {
         space
     }
 
+    /// [`Self::apply`]. Whether `entry` can have changed anything: a member
+    /// event that this device has already does not.
+    pub(crate) fn take_in(&mut self, entry: &StateEntry) -> bool {
+        if entry.event_type != "m.room.member" {
+            self.apply(entry);
+            return true;
+        }
+        let user = UserId::new(entry.state_key.as_str());
+        let before = self.members.get(&user).cloned();
+        self.apply(entry);
+        self.members.get(&user) != before.as_ref()
+    }
+
     /// Takes in one state event of the space, the newest for its type and
     /// state key. Content that does not parse counts as absent, except a
     /// membership event, which then changes nothing.
@@ -390,7 +403,9 @@ impl SpaceState {
     /// knows for good stays, whatever the server shows now: who created the
     /// space, and that the community is encrypted. So does since when the
     /// members are in: the state has only the last event of each, which may
-    /// be about another name.
+    /// be about another name. And so do the members whom `new` does not name:
+    /// a device does not have all of them at once, and a server can keep quiet
+    /// about one who gets the room keys.
     pub fn replace(&mut self, new: Self) {
         let old = std::mem::replace(self, new);
         for (user, member) in &mut self.members {
@@ -402,6 +417,9 @@ impl SpaceState {
         }
         self.service = self.service.take().or(old.service.clone());
         self.seen_encrypted |= old.encrypted();
+        for (user, member) in old.members {
+            self.members.entry(user).or_insert(member);
+        }
     }
 
     /// Whether the status lists `room` as a channel.
@@ -1489,6 +1507,16 @@ mod tests {
         };
         space.apply(&unknown);
         assert_eq!(since(&space), Some(90));
+    }
+
+    /// Neither a device nor a server always names everybody.
+    #[test]
+    fn whoever_is_not_named_stays() {
+        let users = ["bob", "eve"].map(user);
+        let mut space = SpaceState::from_entries(users.iter().map(|user| member(user, user, "join")));
+        space.replace(SpaceState::from_entries([member(&users[0], &users[0], "leave")]));
+        let now = users.map(|user| space.membership_of(&user));
+        assert_eq!(now, [Some(Membership::Leave), Some(Membership::Join)]);
     }
 
     /// Whatever the server shows of the space later, and when it is read anew.

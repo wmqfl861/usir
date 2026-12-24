@@ -31,6 +31,8 @@
 //! One room created encrypted, the space or a channel, makes the community
 //! encrypted for good, whatever the settings say now (R09-11).
 
+use usir_types::clock::timeout;
+
 use super::*;
 
 /// A room that was created as a channel.
@@ -195,8 +197,9 @@ impl Inner {
 }
 
 impl Engine {
-    /// The space `space` as this device has it itself since the last sync;
-    /// `None` unless that shows a community's space with the account in it.
+    /// The space `space` as this device has it itself since the last sync,
+    /// maybe with only some of its members ([`Self::member_events`]); `None`
+    /// unless that shows a community's space with the account in it.
     pub(super) async fn space_here(&self, space: &RoomId) -> Result<Option<SpaceState>> {
         let creation = match self.matrix.room_creation(space).await {
             Ok(creation) => creation.filter(is_of_a_space),
@@ -208,22 +211,51 @@ impl Engine {
         };
         let mut read = SpaceState::default();
         for event_type in SPACE_STATE {
-            let events = self.matrix.state_events(space, event_type).await?;
+            let events = match event_type {
+                "m.room.member" => self.member_events(space).await?,
+                _ => self.matrix.state_events(space, event_type).await?,
+            };
             events
                 .iter()
                 .filter_map(StateEntry::from_event)
                 .for_each(|entry| read.apply(&entry));
         }
         read.created(&creation);
-        Ok((read.membership_of(&self.me) == Some(Membership::Join)).then_some(read))
+        let is_in = match read.membership_of(&self.me) {
+            Some(own) => own == Membership::Join,
+            None => self.is_in_by_now(space).await?,
+        };
+        Ok(is_in.then_some(read))
     }
 
     /// The member events of `space` as this device has them itself, without
     /// the account's own. By those goes who gets the room keys.
     pub(super) async fn members_here(&self, space: &RoomId) -> Result<Vec<StateEntry>> {
-        let events = self.matrix.state_events(space, "m.room.member").await?;
+        let events = self.member_events(space).await?;
         let entries = events.iter().filter_map(StateEntry::from_event);
         Ok(entries.filter(|entry| entry.state_key != self.me.as_str()).collect())
+    }
+
+    /// The member events of `room` as this device has them itself. For those
+    /// that no sync has told of it asks the server, and nothing here waits for
+    /// long: there are none when that takes more than [`MEMBERS_WITHIN`], and
+    /// a [`SyncItem::Members`] says when they have come.
+    async fn member_events(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
+        let read = self.matrix.state_events(room, "m.room.member");
+        let read = timeout(self.clock.as_ref(), MEMBERS_WITHIN, read).await;
+        read.unwrap_or_else(|_| Ok(Vec::new()))
+    }
+
+    /// The membership of `user` in `space`, also when this device does not
+    /// have all members yet: then it asks the server for this one, and fails
+    /// without an answer.
+    pub(super) async fn find_membership(&self, space: &RoomId, user: &UserId) -> Result<Option<Membership>> {
+        let known = self.membership_in(space, user);
+        if known.is_some() {
+            return Ok(known);
+        }
+        let told = self.matrix.state(space, "m.room.member", user.as_str()).await?;
+        Ok(told.as_ref().and_then(membership))
     }
 
     /// Finds out what those of `rooms` are of which this device does not

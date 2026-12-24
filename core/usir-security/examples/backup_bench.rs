@@ -109,7 +109,7 @@ async fn open(dir: &Path) -> Arc<SqlArchive> {
         dir: dir.to_owned(),
         key_name: "archive".to_owned(),
     };
-    let archive = SqlArchive::open(&config, &keys, &SeededRng::new(1)).await;
+    let archive = SqlArchive::open(&config, &keys, Arc::new(SeededRng::new(1))).await;
     Arc::new(archive.expect("open the archive"))
 }
 

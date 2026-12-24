@@ -301,7 +301,10 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
         heard.lock().unwrap().push(progress);
         Ok(())
     };
-    let read = file.read(phone.path(), &SeededRng::new(2), step).await.unwrap();
+    let read = file
+        .read(phone.path(), Arc::new(SeededRng::new(2)), step)
+        .await
+        .unwrap();
     let heard = heard.into_inner().unwrap();
     let progress = |done| Progress {
         stage: Stage::Messages,
@@ -330,7 +333,10 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
         ..key_file()
     };
     assert_eq!(*again.front(), without_keys);
-    let both = again.read(phone.path(), &SeededRng::new(4), |_| Ok(())).await.unwrap();
+    let both = again
+        .read(phone.path(), Arc::new(SeededRng::new(4)), |_| Ok(()))
+        .await
+        .unwrap();
     assert_eq!(names(&phone), ["reading"]);
     assert_eq!(fs::read_dir(phone.path().join("reading")).unwrap().count(), 2);
     assert_eq!(to_be_read(&**both.archive()).await, to_be_read(&*archive).await);
@@ -345,7 +351,10 @@ async fn a_backup_is_written_and_read_piece_by_piece() {
 async fn the_key_of_what_is_read_is_kept_nowhere() {
     let dir = tempfile::tempdir().unwrap();
     let file = open(&write(&dir, &key_file(), 1)).await.unwrap();
-    let read = file.read(dir.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+    let read = file
+        .read(dir.path(), Arc::new(SeededRng::new(2)), |_| Ok(()))
+        .await
+        .unwrap();
     let there = fs::read_dir(dir.path().join("reading"))
         .unwrap()
         .next()
@@ -362,10 +371,14 @@ async fn the_key_of_what_is_read_is_kept_nowhere() {
         key_name: "archive".to_owned(),
     };
     let secrets = MemorySecretStore::new();
-    let refused = SqlArchive::open(&config, &secrets, &SeededRng::new(3)).await;
+    let refused = SqlArchive::open(&config, &secrets, Arc::new(SeededRng::new(3))).await;
     assert_eq!(code(refused), usir_types::archive::codes::KEY_MISSING);
     secrets.put("archive", SecretBytes::new(vec![0; 32])).await.unwrap();
-    assert!(SqlArchive::open(&config, &secrets, &SeededRng::new(3)).await.is_err());
+    assert!(
+        SqlArchive::open(&config, &secrets, Arc::new(SeededRng::new(3)))
+            .await
+            .is_err()
+    );
 }
 
 /// Whoever stops in between, or leaves, has nothing afterwards.
@@ -397,12 +410,12 @@ async fn nothing_stays_of_what_was_stopped() {
             *left = usize::checked_sub(*left, 1).ok_or_else(|| UsirError::closed("enough"))?;
             Ok(())
         };
-        let stopped = file.read(phone.path(), &SeededRng::new(5), step).await;
+        let stopped = file.read(phone.path(), Arc::new(SeededRng::new(5)), step).await;
         assert_eq!(stopped.err().unwrap().message, "enough", "{steps}");
         eventually(is_empty).await;
     }
-    let rng = SeededRng::new(6);
-    let mut left = Box::pin(file.read(phone.path(), &rng, |_| Ok(())));
+    let rng: Arc<dyn Rng> = Arc::new(SeededRng::new(6));
+    let mut left = Box::pin(file.read(phone.path(), rng.clone(), |_| Ok(())));
     while is_empty() {
         assert!(left.as_mut().now_or_never().is_none());
         tokio::task::yield_now().await;
@@ -412,7 +425,7 @@ async fn nothing_stays_of_what_was_stopped() {
 
     // The file has to be there still.
     fs::remove_file(&path).unwrap();
-    let gone = file.read(phone.path(), &rng, |_| Ok(())).await;
+    let gone = file.read(phone.path(), rng.clone(), |_| Ok(())).await;
     assert_eq!(gone.err().unwrap().kind, ErrorKind::NotFound);
     eventually(is_empty).await;
 }
@@ -431,7 +444,10 @@ async fn a_damaged_file_is_read_as_far_as_it_goes() {
     for part in [2, 3, 4] {
         fs::write(&path, &whole[..whole.len() / 4 * part - 10]).unwrap();
         let file = open(&path).await.unwrap();
-        let read = file.read(phone.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+        let read = file
+            .read(phone.path(), Arc::new(SeededRng::new(2)), |_| Ok(()))
+            .await
+            .unwrap();
         let imported = read.imported();
         assert!(imported.damaged, "{part}");
         assert!((before..=2_000).contains(&imported.messages), "{part}: {imported:?}");

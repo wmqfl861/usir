@@ -69,7 +69,7 @@ pub(crate) fn log_in(
         let Some(login) = kept_login(data_dir, secrets).await? else {
             return Err(UsirError::internal("the login is not there"));
         };
-        let archive = SqlArchive::open(&login.archive, &**secrets, &OsRng).await?;
+        let archive = SqlArchive::open(&login.archive, &**secrets, Arc::new(OsRng)).await?;
         let mut kept = vec![chat(json!({}))];
         kept.extend(channel(JoinMode::Open));
         if shows_all {

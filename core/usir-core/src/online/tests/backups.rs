@@ -131,7 +131,10 @@ async fn open(path: PathBuf) -> BackupFile {
 
 /// Whether the message is in the file.
 async fn has_the_message(dir: &TempDir, file: &BackupFile) -> bool {
-    let read = file.read(dir.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+    let read = file
+        .read(dir.path(), Arc::new(SeededRng::new(2)), |_| Ok(()))
+        .await
+        .unwrap();
     let messages = read.archive().messages(&chat(), Window::Latest { limit: 9 }).await;
     messages.unwrap().len() == 1
 }
