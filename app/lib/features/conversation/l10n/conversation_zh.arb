@@ -12,6 +12,14 @@
   "@conversationHandedOver": {
     "description": "A line below the history that somebody else handed over, or whose keys came from a backup."
   },
+  "conversationHandedOverFrom": "从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。",
+  "@conversationHandedOverFrom": {
+    "description": "A line above the first of some messages that somebody else handed over, or whose keys came from a backup. The app could check who wrote those before it."
+  },
+  "conversationHandedOverTo": "从这里开始，App 又能核实消息是谁写的了。",
+  "@conversationHandedOverTo": {
+    "description": "A line below the last of such messages, when there is a line above the first of them, too."
+  },
   "conversationBeginning": "会话从这里开始",
   "@conversationBeginning": {
     "description": "Above the first message of a conversation."

@@ -22,6 +22,14 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'The messages above are from before this phone was here. The app cannot check who wrote them.';
 
   @override
+  String get conversationHandedOverFrom =>
+      'From here on, the app cannot check who wrote the messages, because this phone was not here then.';
+
+  @override
+  String get conversationHandedOverTo =>
+      'From here on, the app can check again who wrote the messages.';
+
+  @override
   String get conversationBeginning => 'The conversation begins here';
 
   @override

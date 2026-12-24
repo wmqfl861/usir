@@ -755,6 +755,30 @@ void main() {
     expect(tester.getCenter(row('b')).dy, greaterThan(at));
   });
 
+  testWidgets('says where the files begin again that it can check', (
+    tester,
+  ) async {
+    final now = withFiles([
+      // From a backup.
+      fileOf('a', 'a.pdf'),
+      fileOf('b', 'b.pdf', unproven: UnprovenReason.handedOver),
+      fileOf('c', 'c.pdf'),
+    ]);
+    await open(tester, now.core);
+    final before = tester.getCenter(find.textContaining('来到这里之前就有了')).dy;
+    final after = tester.getCenter(find.textContaining('又能核实是谁上传的了')).dy;
+    final [a, b, c] = [
+      for (final id in ['a', 'b', 'c']) tester.getCenter(row(id)).dy,
+    ];
+    expect([
+      c,
+      before,
+      b,
+      after,
+      a,
+    ], orderedEquals([c, before, b, after, a]..sort()));
+  });
+
   testWidgets('says that older files are on their way, or did not come', (
     tester,
   ) async {
