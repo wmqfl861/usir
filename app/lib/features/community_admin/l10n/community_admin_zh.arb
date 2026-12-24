@@ -1159,9 +1159,9 @@
   "@adminClosingAppealKeep": {
     "description": "After adminClosingAppealOfficial and adminClosingAppealOwn: what not to do while the owner can still appeal."
   },
-  "adminClosingAppealHow": "看理由和申诉的办法",
-  "@adminClosingAppealHow": {
-    "description": "Button: opens the page about reasons and appeals on the website."
+  "adminAppealHow": "看理由和申诉的办法",
+  "@adminAppealHow": {
+    "description": "Button, where a community is being closed or was taken off the directory: opens the page about reasons and appeals on the website."
   },
   "adminClosingOver": "不再关闭了",
   "@adminClosingOver": {

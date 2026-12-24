@@ -260,7 +260,12 @@ check(
     got(st, res),
 )
 st, res = req(HS1, "GET", "/_matrix/client/v3/account/whoami", token=dave_token)
-check("dave's access token no longer works", st == 401, got(st, res))
+# As on a phone that the account has left: the app tells the two apart by what it knew before.
+check(
+    "dave's phone is logged out for good, and does not hear why: 401 M_UNKNOWN_TOKEN",
+    (st, res.get("errcode"), res.get("soft_logout", False)) == (401, "M_UNKNOWN_TOKEN", False),
+    got(st, res),
+)
 st, res = suspension(dave)
 check("a deactivated account cannot be suspended again: 404", st == 404, got(st, res))
 st, res = restore(dave)

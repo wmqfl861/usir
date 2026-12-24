@@ -180,10 +180,15 @@ void main() {
     expect(find.byType(ReadOnlyPage), findsOneWidget);
     await goBack(tester);
     expect(key('me.remove'), findsOneWidget);
-    phone.endSession(SessionReason.accountDeleted);
-    await settle(tester);
-    expect(key('me.logIn'), findsNothing);
-    expect(key('me.remove'), findsOneWidget);
+    for (final reason in [
+      SessionReason.accountGone,
+      SessionReason.accountDeleted,
+    ]) {
+      phone.endSession(reason);
+      await settle(tester);
+      expect(key('me.logIn'), findsNothing, reason: reason.name);
+      expect(key('me.remove'), findsOneWidget, reason: reason.name);
+    }
   });
 
   testWidgets('a suspended account has everything that its login takes', (

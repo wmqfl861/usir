@@ -1503,11 +1503,11 @@ abstract class CommunityAdminLocalizations {
   /// **'在那以前不要自己解散社群：解散以后，申诉成功也恢复不了。'**
   String get adminClosingAppealKeep;
 
-  /// Button: opens the page about reasons and appeals on the website.
+  /// Button, where a community is being closed or was taken off the directory: opens the page about reasons and appeals on the website.
   ///
   /// In zh, this message translates to:
   /// **'看理由和申诉的办法'**
-  String get adminClosingAppealHow;
+  String get adminAppealHow;
 
   /// On the page adminClosingTitle, once the operator has called it off.
   ///

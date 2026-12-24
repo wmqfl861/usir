@@ -111,11 +111,23 @@ pub enum SessionReason {
     /// The server does not know this phone any more. It does not say why:
     /// another phone took the account over, which is the usual reason, or
     /// somebody removed this phone, replaced the key on another one or
-    /// deleted the account. The app names all of these. The user can log in
-    /// again. [`SessionPhase::ReadOnly`].
+    /// deleted the account, or the operator of the server stopped it. The app
+    /// names all of these. The user can log in again.
+    /// [`SessionPhase::ReadOnly`].
     DeviceGone,
-    /// The account was deleted: on this phone, or the server said so when
-    /// the user logged in again. [`SessionPhase::ReadOnly`].
+    /// The server does not know this phone any more, and most likely because
+    /// its operator stopped the account for good: they had suspended it
+    /// ([`Self::AccountSuspended`]), and the time to appeal was over when the
+    /// phone heard of this. The app says so, as something that is likely:
+    /// the account may be on another phone after all, and logging in again
+    /// shows which it is. [`SessionPhase::ReadOnly`].
+    AccountStopped,
+    /// The server said, when the user logged in again, that the account is no
+    /// more. It does not say why: the user deleted it on another phone, or
+    /// the operator of the server stopped it. The app names both.
+    /// [`SessionPhase::ReadOnly`].
+    AccountGone,
+    /// The user deleted the account on this phone. [`SessionPhase::ReadOnly`].
     ///
     /// The app also gets this when the server's answer to
     /// `AuthApi::delete_account` got lost and the phone finds out later that
@@ -208,9 +220,11 @@ pub struct SessionState {
     /// What the app explains to the user about [`Self::phase`]; `None` while
     /// there is nothing to explain.
     pub reason: Option<SessionReason>,
-    /// What the operator of the server says about the suspension; only, and
-    /// always, with [`SessionReason::AccountSuspended`]. They can still
-    /// change their words.
+    /// What the operator of the server says about the suspension: always with
+    /// [`SessionReason::AccountSuspended`], where they can still change their
+    /// words. With [`SessionReason::AccountStopped`], and as far as this phone
+    /// knew of a suspension with [`SessionReason::AccountGone`], what they had
+    /// said last. Never with anything else.
     pub suspension: Option<AccountSuspension>,
     /// The phone that is taking the account over from this one right now,
     /// only while this one is logged in: with [`SessionPhase::SignedIn`], and

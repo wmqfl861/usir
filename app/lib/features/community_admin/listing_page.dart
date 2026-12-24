@@ -133,6 +133,7 @@ class _ListingPageState extends State<ListingPage> {
           builder: (context, community, {required locked}) => [
             ListingAnswer(
               communityId: community.communityId,
+              serverName: community.serverName,
               listing: community.settings?.listing,
               child: NoticeCard(text: texts.adminListingText),
             ),
