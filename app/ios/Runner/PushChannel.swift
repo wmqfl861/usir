@@ -73,11 +73,12 @@ final class PushChannel: NSObject {
       result(nil)
     case "shown":
       UNUserNotificationCenter.current().getDeliveredNotifications { shown in
-        let rooms = Set(shown.map(\.request.room))
-        DispatchQueue.main.async { result(Array(rooms)) }
+        let rooms = Dictionary(shown.map { ($0.request.identifier, $0.request.room) }) { $1 }
+        DispatchQueue.main.async { result(rooms) }
       }
     case "remove":
-      remove(about: call.arguments as? [String] ?? [])
+      UNUserNotificationCenter.current().removeDeliveredNotifications(
+        withIdentifiers: call.arguments as? [String] ?? [])
       result(nil)
     case "openSettings":
       openSettings()
@@ -93,15 +94,6 @@ final class PushChannel: NSObject {
       UNUserNotificationCenter.current().setBadgeCount(number)
     } else {
       UIApplication.shared.applicationIconBadgeNumber = number
-    }
-  }
-
-  /// Takes away the notifications about `rooms`.
-  private func remove(about rooms: [String]) {
-    let center = UNUserNotificationCenter.current()
-    center.getDeliveredNotifications { shown in
-      let about = shown.map(\.request).filter { rooms.contains($0.room) }
-      center.removeDeliveredNotifications(withIdentifiers: about.map(\.identifier))
     }
   }
 

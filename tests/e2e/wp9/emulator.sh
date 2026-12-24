@@ -18,6 +18,11 @@ script_there() { "$adb" -s "$serial" shell sh -s -- "$@"; }
 emulator() { timeout 60 "$adb" -s "$serial" emu "$@" </dev/null >/dev/null; }
 
 api="$(shell 'getprop ro.build.version.sdk')"
+# What Flutter calls its processor.
+case "$(shell 'getprop ro.product.cpu.abi')" in
+  arm64*) platform=android-arm64 ;;
+  *) platform=android-x64 ;;
+esac
 
 fail() {
   echo "error: $1" >&2

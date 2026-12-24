@@ -122,3 +122,15 @@ async fn what_notifications_told_of_counts_until_it_is_here() {
     eventually(|| matches!(badges.lock().unwrap()[..], [1, .., 1])).await;
     assert_eq!(bob.badge().await, 1);
 }
+
+/// While the app closes nobody knows any more what the user has read.
+#[tokio::test]
+async fn no_notice_goes_because_the_app_closes() {
+    let world = World::new();
+    let app = App::set_up(&world, ALICE).await;
+    let rooms = vec![RoomId::new("!room")];
+    assert_eq!(app.online.unread_among(rooms.clone()).await, []);
+    app.online.open.send_replace(false);
+    eventually(|| app.online.modules.has_changed().is_err()).await;
+    assert_eq!(app.online.unread_among(rooms.clone()).await, rooms);
+}

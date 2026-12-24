@@ -208,14 +208,16 @@ class PhonePush {
     _ways.dispose();
   }
 
-  /// Takes away the notices about conversations without unread messages.
+  /// Takes away the notices about conversations without unread messages. Those
+  /// that come in the meantime stay.
   Future<void> _removeRead() async {
-    final rooms = await _system.invokeListMethod<String>('shown') ?? const [];
-    if (rooms.isEmpty) return;
+    final shown = (await _system.invokeMapMethod<String, String>('shown'))!;
+    if (shown.isEmpty) return;
+    final rooms = shown.values.toSet().toList();
     final unread = await _core.push().unreadAmong(roomIds: rooms);
     await _system.invokeMethod<void>('remove', [
-      for (final room in rooms)
-        if (!unread.contains(room)) room,
+      for (final MapEntry(key: notice, value: room) in shown.entries)
+        if (!unread.contains(room)) notice,
     ]);
   }
 

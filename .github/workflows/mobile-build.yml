@@ -165,9 +165,9 @@ jobs:
         timeout-minutes: 10
         run: tests/e2e/wp9/android_backup.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
       - name: notice test on the emulator
-        # The same package.
-        timeout-minutes: 10
-        run: tests/e2e/wp9/android_notice.sh emulator-5554 app/build/app/outputs/flutter-apk/app-debug.apk
+        # Builds the app itself; the smoke test's package has the test in it.
+        timeout-minutes: 15
+        run: tests/e2e/wp9/android_notice.sh emulator-5554
       - name: measuring app on the emulator
         timeout-minutes: 30
         working-directory: app

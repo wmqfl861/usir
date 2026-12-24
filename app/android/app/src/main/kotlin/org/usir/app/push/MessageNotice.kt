@@ -63,21 +63,23 @@ internal object MessageNotice {
         notice.badge?.let { Badge.set(context, it) }
     }
 
-    /** The rooms that they are about. */
-    fun rooms(context: Context): List<String> = shown(context).map { it.tag }.distinct()
+    /** The room that each of them is about, by what [remove] knows it by. */
+    fun rooms(context: Context): Map<String, String> = shown(context).associate { key(it) to it.tag }
 
-    /** Takes away those about [rooms]. */
+    /** Takes away [notices]. One that has come in the place of one of them since stays. */
     fun remove(
         context: Context,
-        rooms: List<String>,
+        notices: List<String>,
     ) {
         for (notice in shown(context)) {
-            if (notice.tag in rooms) notifications(context).cancel(notice.tag, notice.id)
+            if (key(notice) in notices) notifications(context).cancel(notice.tag, notice.id)
         }
     }
 
     private fun shown(context: Context): List<StatusBarNotification> =
         notifications(context).activeNotifications.filter { it.id == NEW_MESSAGE || it.id == MENTION }
+
+    private fun key(notice: StatusBarNotification): String = "${notice.postTime} ${notice.key}"
 
     /** The room of the notification that the user has tapped, if [intent] comes from one. */
     fun tappedRoom(intent: Intent): String? {

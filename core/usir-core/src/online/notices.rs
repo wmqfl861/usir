@@ -114,17 +114,15 @@ impl Online {
     /// may, for as long as notifications told of some that are not here yet
     /// ([`Announced`]).
     pub async fn unread_among(&self, rooms: Vec<RoomId>) -> Vec<RoomId> {
-        let mut answers = self.follow(move |present| {
-            let rooms = rooms.clone();
-            once(async move {
-                match present.archive() {
-                    // Without an answer the user is better told once too often.
-                    Some(archive) => still_unread(archive, &rooms).await.unwrap_or(rooms),
-                    None => Vec::new(),
-                }
-            })
-        });
-        answers.next().await.unwrap_or_default()
+        let unread = match self.present().await {
+            Ok(present) => match present.archive() {
+                Some(archive) => still_unread(archive, &rooms).await,
+                None => Ok(Vec::new()),
+            },
+            Err(e) => Err(e),
+        };
+        // Without an answer the user is better told once too often.
+        unread.unwrap_or(rooms)
     }
 }
 

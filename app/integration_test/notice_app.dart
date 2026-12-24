@@ -26,7 +26,8 @@ void _note(String what) =>
 Future<void> _noteNotices() async {
   await Future<void>.delayed(const Duration(seconds: 3));
   const system = MethodChannel('org.usir.app/push');
-  _note('notices ${await system.invokeListMethod<String>('shown')}');
+  final shown = await system.invokeMapMethod<String, String>('shown');
+  _note('notices ${shown!.values.toList()}');
 }
 
 void main() {
