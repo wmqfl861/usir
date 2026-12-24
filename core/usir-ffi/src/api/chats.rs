@@ -13,6 +13,10 @@
 //! agreed. A `NoticeKind::DmRequest` notice of [`crate::api::app::UsirApp`]
 //! has the chat's [`ChatSummary::chat_id`] as its `subject_id`.
 //!
+//! The streams show what this phone has of the account, logged in or not.
+//! The other calls need a login, and wait while another phone has the
+//! account (`SessionPhase::TakeoverPending`).
+//!
 //! Error codes of the core library besides those of every module
 //! (`USIR_CLIENT_*`):
 //!
@@ -53,9 +57,11 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_types::UsirError;
+use usir_dm::Engine;
+use usir_types::{ConversationId, UsirError};
 
 use crate::api::conversation::Conversation;
+use crate::chats;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -107,7 +113,9 @@ pub struct ChatSummary {
     /// Where the chat stands.
     pub state: ChatState,
     /// The request that started the chat, while it waits or after it was
-    /// declined; `None` once the chat is active.
+    /// declined; `None` once the chat is active. Its note is the first
+    /// message of the conversation then, on both phones, which can be quoted
+    /// and recalled like any other. Nobody counts it as unread.
     pub request: Option<ChatRequest>,
     /// The latest message, for the preview.
     pub last_message: Option<ChatPreview>,
@@ -208,9 +216,10 @@ pub enum PreviewKind {
 }
 
 /// Something about the safety of a private chat that the user should see.
-/// The conversation shows the details, and the user confirms or chooses
-/// there ([`Conversation`]), not in the list. Where an alert says that
-/// nothing is sent, that includes the chat's delivery settings
+/// The details are in the conversation, not in the list, and from there the
+/// user confirms who the peer is (`SecurityApi`) or chooses it
+/// ([`Conversation::choose_peer`]). Where an alert says that nothing is
+/// sent, that includes the chat's delivery settings
 /// ([`ChatsApi::set_never_server`], [`ChatsApi::set_hide_ip`]), and this
 /// phone does not answer the peer either.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,7 +297,9 @@ pub struct ChatSettings {
     /// This chat's own choice for "never through the server"; `None`
     /// follows the default.
     pub never_server: Option<bool>,
-    /// This chat's own choice for "hide IP"; `None` follows the default.
+    /// This chat's own choice for "hide IP"; `None` follows the default. It
+    /// is about the peer: every chat with the same peer has the same one.
+    /// There are two such chats when both sides asked at the same time.
     pub hide_ip: Option<bool>,
     /// Whether "never through the server" is on in this chat, by its own
     /// choice or by the default.
@@ -330,9 +341,13 @@ impl ChatsApi {
         Self { core }
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("private chats are not implemented yet")
+    /// Has the engine do `what` with a chat.
+    async fn call<F>(&self, chat_id: String, what: impl FnOnce(Engine, ConversationId) -> F) -> Result<(), UsirError>
+    where
+        F: Future<Output = Result<(), UsirError>>,
+    {
+        let chat = ConversationId::new(chat_id);
+        self.core.online.with(|modules| what(modules.chats, chat)).await
     }
 
     /// The private chats: the whole list first, then every change. Never
@@ -340,10 +355,7 @@ impl ChatsApi {
     /// the list is empty. The stream ends only when the core library
     /// closes; nothing comes after the end, and the list stays as it is.
     pub fn chat_list(&self, sink: StreamSink<Vec<ChatListDiff>>) -> Result<(), UsirError> {
-        // Until the private chat engine is wired in there are no chats and
-        // nothing feeds the stream: the empty list, then the stream ends
-        // early, when the sink is dropped.
-        let _ = sink.add(vec![ChatListDiff::Reset { items: Vec::new() }]);
+        self.core.forward(chats::list(&self.core), sink);
         Ok(())
     }
 
@@ -351,27 +363,30 @@ impl ChatsApi {
     /// new chat's ID, or that of the chat with this peer that is already
     /// waiting or active, in which case nothing is sent. Fails with
     /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
-    /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
-    /// than 500 characters or a request to this account itself. Also fails,
-    /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
+    /// confirmation, with `USIR_CLIENT_NOT_FOUND` for a member that the list
+    /// of the community does not have, and with `USIR_CLIENT_INVALID_INPUT`
+    /// for a note longer than 500 characters, a request to this account
+    /// itself, and what is not the ID of an account or a community. Also
+    /// fails, with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
     /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED`,
     /// `USIR_CHAT_IDENTITY_UPDATING` and `USIR_CHAT_IDENTITY_REFUSED`.
     pub async fn start_chat(&self, chat: NewChat) -> Result<String, UsirError> {
-        let _ = chat;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| chats::start(modules, chat)).await
     }
 
     /// Accepts an incoming request. With `hide_ip` the chat's own "hide
-    /// IP" is turned on first, as the app offers when it tells the user
-    /// that a direct connection shows each phone's address to the other;
+    /// IP" is turned on first ([`ChatSettings::hide_ip`]), as the app offers
+    /// when it tells the user that a direct connection shows each phone's
+    /// address to the other;
     /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
     /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
     /// `USIR_CHAT_IDENTITY_UNCONFIRMED`, `USIR_CHAT_IDENTITY_UPDATING` and
     /// `USIR_CHAT_IDENTITY_REFUSED`. Accepting an active chat again does
     /// nothing.
     pub async fn accept_request(&self, chat_id: String, hide_ip: bool) -> Result<(), UsirError> {
-        let _ = (chat_id, hide_ip);
-        Err(self.not_yet())
+        self.call(chat_id, async move |engine, chat| engine.accept(&chat, hide_ip).await)
+            .await
     }
 
     /// Declines an incoming request; the chat leaves the list. The
@@ -379,8 +394,8 @@ impl ChatsApi {
     /// its own. Declining it again fails with `USIR_CLIENT_NOT_FOUND`, as
     /// the chat is gone.
     pub async fn decline_request(&self, chat_id: String) -> Result<(), UsirError> {
-        let _ = chat_id;
-        Err(self.not_yet())
+        self.call(chat_id, async |engine, chat| engine.decline(&chat).await)
+            .await
     }
 
     /// Leaves a chat, in whatever state it is, and deletes it with its
@@ -395,8 +410,8 @@ impl ChatsApi {
     /// the user notices when somebody else comes back as this account. It
     /// keeps neither for a request that was declined.
     pub async fn delete_chat(&self, chat_id: String) -> Result<(), UsirError> {
-        let _ = chat_id;
-        Err(self.not_yet())
+        self.call(chat_id, async |engine, chat| engine.delete(&chat).await)
+            .await
     }
 
     /// Blocks the peer's account: this phone answers none of its requests,
@@ -406,37 +421,38 @@ impl ChatsApi {
     /// the peer, and after they all left the list. The peer is not told.
     /// Doing it again does nothing.
     pub async fn block_peer(&self, chat_id: String) -> Result<(), UsirError> {
-        let _ = chat_id;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| chats::block_peer(modules, chat_id)).await
     }
 
     /// Unblocks the peer's account. Doing it again does nothing.
     pub async fn unblock_peer(&self, chat_id: String) -> Result<(), UsirError> {
-        let _ = chat_id;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| chats::unblock_peer(modules, chat_id)).await
     }
 
     /// Blocks an account that there may be no chat with, such as a member
     /// of a community, as [`ChatsApi::block_peer`] does. Fails with
-    /// `USIR_CLIENT_INVALID_INPUT` for this account itself.
+    /// `USIR_CLIENT_NOT_FOUND` for a member that the list of the community
+    /// does not have, and with `USIR_CLIENT_INVALID_INPUT` for this account
+    /// itself and for what is not the ID of an account or a community.
     pub async fn block_account(&self, target: ChatTarget) -> Result<(), UsirError> {
-        let _ = target;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| chats::block(modules, target)).await
     }
 
     /// Unblocks an account of [`ChatsApi::blocked_accounts`]. Doing it again
     /// does nothing.
     pub async fn unblock_account(&self, block_id: String) -> Result<(), UsirError> {
-        let _ = block_id;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| chats::unblock(modules, block_id)).await
     }
 
     /// The accounts this one blocked, in no set order: the whole list, and
     /// again on every change. Never fails, and ends as
     /// [`ChatsApi::chat_list`] does.
     pub fn blocked_accounts(&self, sink: StreamSink<Vec<BlockedAccount>>) -> Result<(), UsirError> {
-        // As for `chat_list` until the private chat engine is wired in.
-        let _ = sink.add(Vec::new());
+        self.core.forward(chats::blocked(&self.core), sink);
         Ok(())
     }
 
@@ -445,9 +461,7 @@ impl ChatsApi {
     /// that is not in the list the stream ends without a value, and it ends
     /// when the chat leaves the list.
     pub fn chat_settings(&self, chat_id: String, sink: StreamSink<ChatSettings>) -> Result<(), UsirError> {
-        // Until the private chat engine is wired in no chat is in the list:
-        // the stream ends when the sink is dropped.
-        let _ = (chat_id, sink);
+        self.core.forward(chats::settings(&self.core, chat_id), sink);
         Ok(())
     }
 
@@ -469,8 +483,7 @@ impl ChatsApi {
     ///
     /// [`Settings::accept_nudges`]: crate::api::settings::Settings::accept_nudges
     pub async fn nudge(&self, chat_id: String) -> Result<(), UsirError> {
-        let _ = chat_id;
-        Err(self.not_yet())
+        self.call(chat_id, async |engine, chat| engine.nudge(&chat).await).await
     }
 
     /// Sets the chat's own "never through the server", or with `None`
@@ -478,22 +491,26 @@ impl ChatsApi {
     /// once; the peer's app learns the change over encrypted channels only,
     /// once no [`ChatAlert`] holds sending.
     pub async fn set_never_server(&self, chat_id: String, value: Option<bool>) -> Result<(), UsirError> {
-        let _ = (chat_id, value);
-        Err(self.not_yet())
+        self.call(chat_id, async move |engine, chat| {
+            engine.set_never_server(&chat, value).await
+        })
+        .await
     }
 
-    /// Sets the chat's own "hide IP", or with `None` makes it follow the
-    /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
-    /// account's server has no relay. The peer's app learns the change as
-    /// with [`ChatsApi::set_never_server`].
+    /// Sets the chat's own "hide IP" ([`ChatSettings::hide_ip`]), or with
+    /// `None` makes it follow the default. Turning it on fails with
+    /// `USIR_CHAT_NO_RELAY` when the account's server has no relay. The
+    /// peer's app learns the change as with [`ChatsApi::set_never_server`].
     pub async fn set_hide_ip(&self, chat_id: String, value: Option<bool>) -> Result<(), UsirError> {
-        let _ = (chat_id, value);
-        Err(self.not_yet())
+        self.call(chat_id, async move |engine, chat| {
+            engine.set_hide_ip(&chat, value).await
+        })
+        .await
     }
 
     /// The conversation of a private chat.
     pub async fn open_conversation(&self, chat_id: String) -> Result<Conversation, UsirError> {
         let _ = chat_id;
-        Err(self.not_yet())
+        Err(UsirError::unsupported("conversations are not implemented yet"))
     }
 }

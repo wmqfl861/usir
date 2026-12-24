@@ -515,22 +515,26 @@ fn a_blocked_account_that_nothing_reaches_is_not_tried_for_ever() {
 
 #[test]
 fn a_recall_of_a_blocked_account_counts_once_the_user_unblocks_it() {
-    let (mut world, alice, bob, chat) = talking();
-    let id = world.send(&alice, &chat, "Hello").unwrap();
-    world.sync_all(&[&alice, &bob]);
-    world.block(&bob, &alice.user).unwrap();
-    world.recall(&alice, &chat, &id).unwrap();
-    bob.network.take_calls();
-    world.sync(&bob);
-    world.pass(4 * DAY);
-    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
-    assert_eq!(bob.network.take_calls(), []);
-    world.unblock(&bob, &alice.user).unwrap();
-    for _ in 0..3 {
+    // While the server would still have the recall, and later.
+    for blocked_for in [MINUTE, 4 * DAY] {
+        let (mut world, alice, bob, chat) = talking();
+        let id = world.send(&alice, &chat, "Hello").unwrap();
         world.sync_all(&[&alice, &bob]);
-        world.pass(MINUTE);
+        world.block(&bob, &alice.user).unwrap();
+        world.recall(&alice, &chat, &id).unwrap();
+        bob.network.take_calls();
+        world.sync(&bob);
+        world.pass(blocked_for);
+        assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+        assert_eq!(bob.network.take_calls(), []);
+        world.unblock(&bob, &alice.user).unwrap();
+        for _ in 0..3 {
+            world.sync_all(&[&alice, &bob]);
+            world.pass(MINUTE);
+        }
+        only_the_recall(&mut world, &bob, &chat);
+        all_is_done(&mut world, &[&alice, &bob]);
     }
-    only_the_recall(&mut world, &bob, &chat);
 }
 
 #[test]

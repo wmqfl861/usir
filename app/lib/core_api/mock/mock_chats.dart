@@ -118,8 +118,9 @@ class MockMember {
 ///
 /// An open conversation goes with its chat in the list: it says why nothing
 /// can be sent there, and the list takes the unread count, the notifications
-/// and the peer that the user chose from it. A test that wants messages in
-/// one puts it into [conversations] before the app opens it.
+/// and the peer that the user chose from it. The note of a request is its
+/// first message once the request is accepted. A test that wants more messages
+/// in one puts it into [conversations] before the app opens it.
 class MockChatsApi with MockOpaque implements ChatsApi {
   MockChatsApi({
     this.userId = '@me:usir.test',
@@ -299,15 +300,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
       chat.hideIp = true;
       _settingsChanged();
     }
-    _update(
-      chat,
-      _copy(
-        chat.summary,
-        state: ChatState.active,
-        peerUserId: () => chat.peer,
-        request: () => null,
-      ),
-    );
+    _start(chat);
   }
 
   @override
@@ -428,6 +421,9 @@ class MockChatsApi with MockOpaque implements ChatsApi {
       chatId,
       () => MockConversation(
         chatId,
+        items: [
+          if (chat.note case final note?) TimelineItem.message(message: note),
+        ],
         state: ConversationState(
           unread: chat.summary.unreadCount,
           unreadMentions: 0,
@@ -485,17 +481,9 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     if (chat.summary.state != ChatState.requested) {
       throw MockChatErrors.wrongState;
     }
-    _update(
-      chat,
-      accepted
-          ? _copy(
-              chat.summary,
-              state: ChatState.active,
-              peerUserId: () => chat.peer,
-              request: () => null,
-            )
-          : _copy(chat.summary, state: ChatState.declined),
-    );
+    accepted
+        ? _start(chat)
+        : _update(chat, _copy(chat.summary, state: ChatState.declined));
   }
 
   /// The peer leaves an active chat.
@@ -595,6 +583,56 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     _changes.add([
       ChatListDiff.update(index: _chats.indexOf(chat), item: summary),
     ]);
+  }
+
+  /// Both accounts are in [chat] from now on, and the note of the request is
+  /// its first message on both phones.
+  void _start(_MockChat chat) {
+    final summary = chat.summary;
+    final outgoing = summary.state == ChatState.requested;
+    final request = summary.request;
+    // A member of a community has the name of its account from now on.
+    final name = request?.sourceCommunityId == null
+        ? summary.peerName
+        : names[chat.peer];
+    ChatPreview? preview;
+    if (request case ChatRequest(note: final text?, :final sentAtMs)) {
+      preview = ChatPreview(
+        kind: PreviewKind.text,
+        text: text,
+        outgoing: outgoing,
+        sentAtMs: sentAtMs,
+        path: MessagePath.server,
+      );
+      final note = MessageView(
+        messageId: '${summary.chatId}-note',
+        sender: outgoing
+            ? const MessageSender(memberId: 'me')
+            : MessageSender(memberId: 'peer', name: name),
+        outgoing: outgoing,
+        sentAtMs: sentAtMs,
+        content: MessageContent.text(text: text, mentions: const []),
+        mentionsMe: false,
+        sending: outgoing ? const SendState.delivered() : null,
+        path: MessagePath.server,
+        actions: outgoing
+            ? mockActions(const SendState.delivered())
+            : const [MessageAction.quote, MessageAction.forward],
+      );
+      chat.note = note;
+      conversations[summary.chatId]?.beginWith(note);
+    }
+    _update(
+      chat,
+      _copy(
+        summary,
+        state: ChatState.active,
+        peerName: () => name,
+        peerUserId: () => chat.peer,
+        request: () => null,
+        lastMessage: preview,
+      ),
+    );
   }
 
   /// Takes [chat] out of the list, with what the app got of it.
@@ -741,6 +779,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     String? Function()? peerName,
     String? Function()? peerUserId,
     ChatRequest? Function()? request,
+    ChatPreview? lastMessage,
     int? unreadCount,
     bool? muted,
     bool? blocked,
@@ -751,7 +790,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     peerUserId: peerUserId == null ? summary.peerUserId : peerUserId(),
     state: state ?? summary.state,
     request: request == null ? summary.request : request(),
-    lastMessage: summary.lastMessage,
+    lastMessage: lastMessage ?? summary.lastMessage,
     unreadCount: unreadCount ?? summary.unreadCount,
     muted: muted ?? summary.muted,
     blocked: blocked ?? summary.blocked,
@@ -775,6 +814,9 @@ class _MockChat {
 
   /// The settings stream, once someone listened.
   _MockSettings? settings;
+
+  /// The note of its request, once that is accepted.
+  MessageView? note;
 
   /// The conversation, once the app opened it.
   MockConversation? conversation;

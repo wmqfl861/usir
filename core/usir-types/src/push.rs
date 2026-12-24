@@ -172,7 +172,9 @@ impl PushRule {
 #[async_trait]
 pub trait PushRules: Send + Sync {
     /// The rule of `kind` with the name `id`; `None` when there is none, or
-    /// another app of the account has switched it off.
+    /// another app of the account has switched it off. It does what the rule
+    /// does that was set, but the same conditions and actions may be written
+    /// in another way, so comparing the two says nothing.
     async fn push_rule(&self, kind: PushRuleKind, id: &str) -> Result<Option<PushRule>>;
 
     /// Writes `rule`, over the one of the same kind and name if there is one,
