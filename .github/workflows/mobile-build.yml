@@ -13,14 +13,14 @@
 #   android  on an x86_64 emulator with KVM the self-check of the core
 #            library, the smoke test of the app on the mock core and the
 #            measuring app (app/integration_test/), and from tests/e2e/wp9/
-#            what Android's backups take of the app, a push while the app is
-#            not running, what the phone does for the app's pages, such as
-#            links, files and the camera, requests to HTTPS servers with good
-#            and bad certificates, and the update that the app from the
-#            website brings itself. With the packages: those for the stores,
-#            for arm64-v8a and x86_64, a check that nothing was stripped from
-#            them that the core library needs, and for arm64-v8a the one for
-#            the website and the measuring app
+#            what Android's backups take of the app, how the phone hears of
+#            messages while the app is not running, what it does for the
+#            app's pages, such as links, files and the camera, requests to
+#            HTTPS servers with good and bad certificates, and the update that
+#            the app from the website brings itself. With the packages: those
+#            for the stores, for arm64-v8a and x86_64, a check that nothing
+#            was stripped from them that the core library needs, and for
+#            arm64-v8a the one for the website and the measuring app
 #   ios      the self-check, the smoke test and what the phone does for the
 #            app's pages on an Apple silicon simulator of the selected
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
