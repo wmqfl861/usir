@@ -56,6 +56,17 @@ impl Two {
         }
         events
     }
+
+    /// Bob asks Alice for a private chat, whose ID this gives.
+    async fn bob_asks_for_a_chat(&self) -> String {
+        for app in [&self.alice, &self.bob] {
+            let online = &app.phone.core.online;
+            let set_up = online.with(|modules| async move { modules.identity.set_up().await });
+            set_up.await.unwrap();
+        }
+        let new = request(by_id(self.alice.user.as_str()), "Hello");
+        self.bob.phone.chats().start_chat(new).await.unwrap()
+    }
 }
 
 impl App {
@@ -277,13 +288,7 @@ async fn a_message_opens_once_its_key_is_there() {
 #[tokio::test]
 async fn a_message_goes_on_to_a_private_chat() {
     let two = Two::meet().await;
-    for app in [&two.alice, &two.bob] {
-        let online = &app.phone.core.online;
-        let set_up = online.with(|modules| async move { modules.identity.set_up().await });
-        set_up.await.unwrap();
-    }
-    let new = request(by_id(two.alice.user.as_str()), "Hello");
-    let id = two.bob.phone.chats().start_chat(new).await.unwrap();
+    let id = two.bob_asks_for_a_chat().await;
     two.alice.phone.list().shows(|list| !list.is_empty()).await;
     let accepted = two.alice.phone.chats().accept_request(id.clone(), false).await;
     accepted.unwrap();
@@ -313,4 +318,30 @@ async fn a_message_goes_on_to_a_private_chat() {
     };
     let refused = forward(core, &two.his, event.as_str(), nobody).await;
     assert_eq!(refused.unwrap_err().code, NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_conversation_is_on_the_screen_while_its_page_is_open() {
+    let two = Two::meet().await;
+    let id = two.bob_asks_for_a_chat().await;
+    let core = two.bob.phone.core.clone();
+    let place = two.his.place.clone();
+    let rooms = [place.room, RoomId::new(id.strip_prefix("dm/").unwrap())];
+    let shown = || rooms.each_ref().map(|room| core.is_on_screen(room));
+
+    assert_eq!(shown(), [true, false]);
+    let chat = Chat::open(core.clone(), id.clone()).await.unwrap();
+    assert_eq!(shown(), [true, true]);
+    core.set_foreground(false);
+    assert_eq!(shown(), [false, false]);
+    core.set_foreground(true);
+    drop(two.his);
+    assert_eq!(shown(), [false, true]);
+    drop(chat);
+    assert_eq!(shown(), [false, false]);
+
+    // As when a message is forwarded there.
+    let _channel = Channel::find(core.clone(), place.community, place.key).await.unwrap();
+    let _chat = Chat::find(core.clone(), id).await.unwrap();
+    assert_eq!(shown(), [false, false]);
 }
