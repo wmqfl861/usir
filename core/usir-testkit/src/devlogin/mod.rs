@@ -32,6 +32,7 @@
 //! [`DevServer::sms_code`] read the code that the server sent, and
 //! [`DevServer::id_token`] is what a login service gives the app.
 //! [`DevServer::pushes`] shows what reached the stand-in of the push gateway.
+//! [`DevServer::dm_rule`] is for tests that play the operator of the server.
 
 use std::time::Duration;
 
@@ -54,10 +55,12 @@ pub const DEFAULT_SECOND_HOMESERVER: &str = "http://127.0.0.1:8009";
 pub const SECOND_HOMESERVER_ENV: &str = "USIR_DEV_SECOND_HOMESERVER";
 
 mod codes;
+mod dm_rule;
 mod google;
 mod push;
 
 pub use codes::{DEFAULT_MAILPIT, MAILPIT_ENV};
+pub use dm_rule::DmRule;
 pub use google::{DEFAULT_FAKES, FAKES_ENV, GoogleAccount};
 pub use push::PUSH_GATEWAY;
 

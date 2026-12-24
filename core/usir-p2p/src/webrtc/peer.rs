@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! One webrtc-rs peer connection with the data channel of C5, and what is
-//! read from and written into connection descriptions and candidates.
+//! One webrtc-rs peer connection with the two data channels of C5, and what
+//! is read from and written into connection descriptions and candidates.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -26,17 +26,19 @@ use webrtc::runtime::default_runtime;
 use super::{IceServer, Settings, connect_failed};
 use crate::session::Fingerprint;
 
-/// The stream of the data channel. Negotiated out of band: both sides open
-/// stream 0 themselves, without the in-band open message.
+/// The streams of the data channel for the messages and of that for files.
+/// Negotiated out of band: both sides open them themselves, without the
+/// in-band open message.
 const CHANNEL_ID: u16 = 0;
+const FILES_ID: u16 = 1;
 
-/// The label of the data channel. Never sent, since the channel is
-/// negotiated out of band.
+/// The label of the data channels. Never sent, since they are negotiated out
+/// of band.
 const CHANNEL_LABEL: &str = "usir";
 
-/// How many bytes may wait in the data channel's send buffer, unacknowledged
-/// by the peer, before `send` waits: 1 MiB, the size of SCTP's receive
-/// window, so a fast sender does not fill memory.
+/// How many bytes may wait in the send buffer of a data channel,
+/// unacknowledged by the peer, before `send` waits: 1 MiB, the size of SCTP's
+/// receive window, so a fast sender does not fill memory.
 const SEND_BUFFER_LIMIT: usize = 1 << 20;
 
 /// ICE calls a path disconnected after 5 seconds without an answer to its
@@ -89,16 +91,17 @@ impl PeerConnectionEventHandler for Handler {
     }
 }
 
-/// A peer connection and its data channel. Closed when dropped.
+/// A peer connection and its data channels. Closed when dropped.
 pub(super) struct Peer {
     connection: Arc<dyn PeerConnection>,
     channel: Arc<dyn DataChannel>,
+    files: Arc<dyn DataChannel>,
     closed: AtomicBool,
 }
 
 impl Peer {
     /// A new peer connection on the interfaces of `settings`, with its data
-    /// channel. It gathers nothing before [`Peer::start_offered`] or
+    /// channels. It gathers nothing before [`Peer::start_offered`] or
     /// [`Peer::start_answered`], which say with what. `relay_only`: no direct
     /// path is worth waiting for.
     pub(super) async fn new(
@@ -132,20 +135,21 @@ impl Peer {
             Err(_) => return Err(unusable()),
         };
         let connection: Arc<dyn PeerConnection> = Arc::new(connection);
-        let init = RTCDataChannelInit {
-            negotiated: Some(CHANNEL_ID),
-            ..Default::default()
+        let open = async |id| {
+            let init = RTCDataChannelInit {
+                negotiated: Some(id),
+                ..Default::default()
+            };
+            connection.create_data_channel(CHANNEL_LABEL, Some(init)).await
         };
-        let channel = match connection.create_data_channel(CHANNEL_LABEL, Some(init)).await {
-            Ok(channel) => channel,
-            Err(_) => {
-                let _ = connection.close().await;
-                return Err(connect_failed("the data channel could not be made"));
-            }
+        let (Ok(channel), Ok(files)) = (open(CHANNEL_ID).await, open(FILES_ID).await) else {
+            let _ = connection.close().await;
+            return Err(connect_failed("the data channels could not be made"));
         };
         let peer = Self {
             connection,
             channel,
+            files,
             closed: AtomicBool::new(false),
         };
         Ok((Arc::new(peer), receiver))
@@ -249,12 +253,17 @@ impl Peer {
         Some(kind_of(pair.local(), pair.remote(), &signaled))
     }
 
-    /// The data channel.
+    /// The data channel for the messages.
     pub(super) fn channel(&self) -> &Arc<dyn DataChannel> {
         &self.channel
     }
 
-    /// Closes the data channel and the connection, which frees its sockets
+    /// The one for files.
+    pub(super) fn files(&self) -> &Arc<dyn DataChannel> {
+        &self.files
+    }
+
+    /// Closes the data channels and the connection, which frees its sockets
     /// and relay allocations. The peer sees the channel close.
     pub(super) async fn close(&self) {
         if self.closed.swap(true, Ordering::SeqCst) {
@@ -297,6 +306,8 @@ fn setting_engine(loopback: bool, relay_only: bool) -> SettingEngine {
             Some(ICE_KEEPALIVE_INTERVAL),
         )
         .with_relay_acceptance_min_wait(Some(relay_wait))
+        // What waits on the channel for files does not hold up a message.
+        .with_sctp_weighted_fair_queueing(true)
         .build()
 }
 

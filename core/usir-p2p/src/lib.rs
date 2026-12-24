@@ -16,7 +16,7 @@
 //! - [`selfcheck`]: the check the app builds run.
 //!
 //! Still to come here: the byte counters and measurements for
-//! `DiagnosticsApi`, and the file channels of C5.
+//! `DiagnosticsApi`.
 
 pub mod local;
 pub mod selfcheck;

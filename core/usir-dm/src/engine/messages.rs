@@ -456,7 +456,15 @@ impl Core {
             .as_ref()
             .map_or(now, |watch| watch.at.saturating_add(WATCH_AGAIN));
         match self.phones_of(chat) {
-            None => self.tasks.ensure(Task::FindPhones(chat.peer.clone()), now),
+            None => {
+                let look = Task::FindPhones(chat.peer.clone());
+                if self.phones.remove(&chat.peer).is_some() {
+                    // Those of another identity count no more. When that had
+                    // none, the next look was not to be soon.
+                    self.tasks.start_over(&look, now);
+                }
+                self.tasks.ensure(look, now);
+            }
             Some(phones) if phones.devices.is_empty() => {
                 self.tasks.ensure(Task::FindPhones(chat.peer.clone()), some_time);
             }

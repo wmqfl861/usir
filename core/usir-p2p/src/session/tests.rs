@@ -433,6 +433,66 @@ fn a_changed_handshake_message_fails_the_handshake() {
     }
 }
 
+/// Both sides have the channel for files that `raw` has, with nonces of its
+/// own: a message that somebody moves from one to the other does not pass.
+#[test]
+fn the_channel_for_files_has_nonces_of_its_own() {
+    let (a, b, _) = connected(&webrtc());
+    let (a_files, b_files) = (a.files().unwrap(), b.files().unwrap());
+    assert!(a_files.files().is_none());
+    assert_eq!(a_files.max_frame_len(), MAX_FRAME_LEN);
+    block_on(async {
+        // Neither counts the messages of the other.
+        for text in ["one", "two"] {
+            a_files.send(text.as_bytes().to_vec()).await.unwrap();
+            a.send(text.as_bytes().to_vec()).await.unwrap();
+        }
+        b_files.send(b"back".to_vec()).await.unwrap();
+        for text in ["one", "two"] {
+            assert_eq!(b.recv().await.unwrap(), Some(text.as_bytes().to_vec()));
+        }
+        for text in ["one", "two"] {
+            assert_eq!(b_files.recv().await.unwrap(), Some(text.as_bytes().to_vec()));
+        }
+        assert_eq!(a_files.recv().await.unwrap(), Some(b"back".to_vec()));
+    });
+
+    for to_files in [true, false] {
+        let (a, b, link) = raw_pair();
+        let ((raw, raw_files), theirs) = ((a.clone(), a.files().unwrap()), b.clone());
+        let (a, b) = connect((a, &webrtc()), (b, &webrtc()));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        block_on(async {
+            // The first message of the one, given to the other as its first.
+            if to_files {
+                a.send(b"hello".to_vec()).await.unwrap();
+                let message = theirs.recv().await.unwrap().unwrap();
+                raw_files.send(message).await.unwrap();
+                assert_eq!(code(b.files().unwrap().recv().await), client_codes::CLOSED);
+            } else {
+                a.files().unwrap().send(b"hello".to_vec()).await.unwrap();
+                let message = theirs.files().unwrap().recv().await.unwrap().unwrap();
+                raw.send(message).await.unwrap();
+                assert_eq!(code(b.recv().await), client_codes::CLOSED);
+            }
+        });
+        assert!(!link.is_open(), "{to_files}");
+        assert!(!a.is_open() && !a.files().unwrap().is_open());
+    }
+}
+
+/// Without one below there is none.
+#[test]
+fn a_channel_without_one_for_files_stays_so() {
+    let (a, b, _) = raw_pair();
+    let nothing = Meddle::Drop(usize::MAX);
+    let (a, _) = connect(
+        (Meddling::new(a, nothing), &local()),
+        (Meddling::new(b, nothing), &local()),
+    );
+    assert!(a.unwrap().files().is_none());
+}
+
 #[test]
 fn a_changed_replayed_or_missing_frame_closes_the_channel() {
     for meddle in [Meddle::FlipBit(1), Meddle::Duplicate(1), Meddle::Drop(1)] {
