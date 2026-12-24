@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The accounts page against a stand-in admin API: looking up and listing, suspending and
-// lifting, and deactivating only after the appeal period with the account ID typed again.
+// The accounts page against a stand-in admin API: looking up and listing, what became of an
+// account before and its communities, suspending and lifting, and deactivating only after the
+// appeal period with the account ID typed again.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsPage } from "../src/account-pages.tsx";
@@ -12,6 +13,7 @@ import {
   ACCOUNT_TIERS,
   COMMON_TEXT as C,
   formatTime,
+  SUBJECT_TEXT as S,
 } from "../src/strings.ts";
 import { called, defined, dom, type Overrides } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
@@ -20,6 +22,10 @@ const API = "/_usir/admin/v1";
 const ALICE = "@alice:hs1.usir.test";
 const BOB = "@bob:hs1.usir.test";
 const ALICE_PATH = `${API}/accounts/%40alice%3Ahs1.usir.test`;
+const REPORTS = `${API}/reports?about=%40alice%3Ahs1.usir.test`;
+const ACTIONS = `${API}/actions?target=%40alice%3Ahs1.usir.test`;
+const OWNED = `${ALICE_PATH}/communities`;
+const SPACE = `!${"s".repeat(43)}`;
 const NOW = 1_765_000_000_000;
 const DAY = 86_400_000;
 
@@ -37,10 +43,18 @@ afterEach(() => {
   root.remove();
 });
 
-function show(server: FakeServer, onSessionEnded: () => void = () => {}) {
+/** Where the page led: the page, what it is about, and what this one is about afterwards. */
+const went = vi.fn();
+
+function show(
+  server: FakeServer,
+  { about, onSessionEnded = () => {} }: { about?: string; onSessionEnded?: () => void } = {},
+) {
   render(
     <AccountsPage
       api={new AdminApi(server.fetch)}
+      about={about}
+      onNavigate={went}
       onSessionEnded={onSessionEnded}
       now={() => NOW}
     />,
@@ -137,7 +151,7 @@ describe("finding accounts", () => {
     await page.shows(A.deactivatedAt(formatTime(NOW - DAY)));
     expect(page.entries()).toHaveLength(1);
     expect(page.entries()[0]?.textContent).toContain(A.final);
-    expect(page.buttons(page.entries()[0])).toEqual([]);
+    expect(page.buttons(page.entries()[0])).toEqual([A.details]);
   });
 
   it("looks an account up by its ID, and asks nothing for what is no account ID", async () => {
@@ -189,8 +203,85 @@ describe("finding accounts", () => {
       errcode: "USIR_ADMIN_SESSION_INVALID",
     });
     const ended = vi.fn();
-    show(server, ended);
+    show(server, { onSessionEnded: ended });
     await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+});
+
+describe("what is known of an account", () => {
+  const KNOWN = [REPORTS, ACTIONS, OWNED];
+  const reads = (server: FakeServer) => KNOWN.map((path) => server.callsTo("GET", path).length);
+
+  /** Reported once, nothing was done to it, and it owns SPACE. */
+  function answers(server: FakeServer) {
+    server.answer("GET", REPORTS, 200, { v: 1, items: [{}] });
+    server.answer("GET", ACTIONS, 200, { v: 1, items: [] });
+    const community = { space_id: SPACE, name: "骑行社", local: true, state: "active" };
+    server.answer("GET", OWNED, 200, { v: 1, items: [community] });
+  }
+
+  it("shows at once when it is looked up, or when the page is about it", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    server.answer("GET", ALICE_PATH, 200, { v: 1, account: account() });
+    answers(server);
+    show(server, { about: ALICE });
+
+    await page.shows("骑行社");
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe(ALICE);
+    await vi.waitFor(() => {
+      expect(found().textContent).toContain(S.reports + S.count(1, false));
+      expect(found().textContent).toContain(S.actions + S.none);
+    });
+    const [reports, community] = page.buttons(found());
+    expect([reports, community]).toEqual([S.look, S.look]);
+    page.click(found().querySelectorAll("button")[0]);
+    expect(went).toHaveBeenLastCalledWith("reports", ALICE, ALICE);
+    page.click(found().querySelectorAll("button")[1]);
+    expect(went).toHaveBeenLastCalledWith("communities", SPACE, ALICE);
+  });
+
+  it("is read for one in the list only when the operator asks", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/accounts?state=suspended`, 200, { v: 1, items: [suspended()] });
+    answers(server);
+    show(server);
+    await page.shows(ALICE);
+    expect(reads(server)).toEqual([0, 0, 0]);
+    page.click(page.button(A.details));
+    await page.shows("骑行社");
+    expect(reads(server)).toEqual([1, 1, 1]);
+    expect(page.buttons()).not.toContain(A.details);
+  });
+
+  it("is read again after each action, which the log has by then", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    answers(server);
+    server.answer("DELETE", `${ALICE_PATH}/suspension`, 200, { v: 1, account: account() });
+    server.answer("DELETE", `${ALICE_PATH}/login_guard`, 200, { v: 1 });
+    show(server);
+    await lookUp(server, suspended());
+    await vi.waitFor(() => expect(found().textContent).toContain(S.actions + S.none));
+
+    server.answer("GET", ACTIONS, 200, { v: 1, items: [{}] });
+    page.click(page.button(A.unsuspend, found()));
+    await vi.waitFor(() => expect(found().textContent).toContain(S.actions + S.count(1, false)));
+    server.answer("GET", ACTIONS, 200, { v: 1, items: [{}, {}] });
+    page.click(page.button(A.removeGuard, found()));
+    page.submit(found().querySelector("form"));
+    await vi.waitFor(() => expect(found().textContent).toContain(S.actions + S.count(2, false)));
+  });
+
+  it("has no communities once it is deactivated", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    answers(server);
+    show(server);
+    await lookUp(server, account({ state: "deactivated", deactivated_ts: NOW - DAY }));
+    await vi.waitFor(() => expect(found().textContent).toContain(S.actions + S.none));
+    expect(found().textContent).not.toContain(S.owned);
+    expect(server.callsTo("GET", OWNED)).toEqual([]);
   });
 });
 

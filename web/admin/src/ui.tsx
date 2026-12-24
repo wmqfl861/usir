@@ -1,16 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Pieces several pages share: the notice of a failed call, the link to the guide, the note
-// form and the step that has to be confirmed.
+// Pieces several pages share: what a page reads for one of its parts, the notice of a failed
+// call, the link to the guide, the note form and the step that has to be confirmed.
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
-import { ApiError } from "./api.ts";
+import { useEffect, useState } from "preact/hooks";
+import { type AdminApi, ApiError } from "./api.ts";
 import { type GuideSection, guideUrl } from "./guide.ts";
 import { LANGUAGE } from "./language.ts";
 import { COMMON_TEXT as C, GUIDE_SECTIONS } from "./strings.ts";
 
-/** What a page reads for one of its parts; null while it is being read. */
-export type Read<T> = { value: T } | { failed: true } | null;
+/** What a page reads for one of its parts; null while it is being read. ``missing``: the
+ * server has nothing under that name. */
+export type Read<T> = { value: T } | { failed: true; missing?: boolean } | null;
+
+/**
+ * Reads ``path`` of the admin API once the part shows, and again for each new ``round``, when
+ * the old answer stays until the new one is there. Nothing is read for null. One part reads
+ * one path as long as it is there: give it a key where that changes.
+ */
+export function useRead<T>(
+  api: AdminApi,
+  path: string | null,
+  onSessionEnded: () => void,
+  round = 0,
+): Read<T> {
+  const [read, setRead] = useState<Read<T>>(null);
+  useEffect(() => {
+    if (path === null) {
+      return;
+    }
+    let cancelled = false;
+    api.call<T>("GET", path).then(
+      (value) => {
+        if (!cancelled) {
+          setRead({ value });
+        }
+      },
+      (error: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (error instanceof ApiError && error.needsLogin) {
+          onSessionEnded();
+        } else {
+          setRead({ failed: true, missing: error instanceof ApiError && error.status === 404 });
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, path, round]);
+  return read;
+}
 
 /** Notes of operators, common.yaml and admin-governance.yaml alike. */
 export const MAX_NOTE = 1000;

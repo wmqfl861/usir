@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The governance log against a stand-in admin API: who did what and when, in words, by
-// kind and page by page, and that every action the contract names has its words.
+// kind, by what it was done to and page by page, and that every action the contract names has
+// its words.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -16,6 +17,7 @@ import {
   formatTime,
   LOG_TEXT as L,
   NOTICES,
+  SUBJECT_TEXT as S,
 } from "../src/strings.ts";
 import { dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
@@ -43,9 +45,20 @@ function entry(action: string, target: string, fields: Partial<Action> = {}): Ac
   return { action_id: `a${made}`, ts: TS, actor: "ak", action, target, ...fields };
 }
 
+/** Where the page led: the page, what it is about, and what this one is about afterwards. */
+const went = vi.fn();
+
 function show(server: FakeServer, items: Action[], next?: string, onSessionEnded = () => {}) {
   server.answer("GET", LOG, 200, { v: 1, items, ...(next ? { next_cursor: next } : {}) });
-  render(<LogPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+  open(server, { onSessionEnded });
+}
+
+function open(
+  server: FakeServer,
+  { about, onSessionEnded = () => {} }: { about?: string; onSessionEnded?: () => void } = {},
+) {
+  const props = { about, onNavigate: went, onSessionEnded };
+  render(<LogPage api={new AdminApi(server.fetch)} {...props} />, root);
 }
 
 const texts = () => page.entries().map((item) => [...item.children].map((c) => c.textContent));
@@ -62,8 +75,71 @@ describe("the governance log page", () => {
     await vi.waitFor(() => expect(page.entries()).toHaveLength(2));
     expect(texts()).toEqual([
       ["屏蔽服务器", L.when(formatTime(TS), "ak"), "spam.example", C.note("发广告")],
-      ["恢复账号", L.when(formatTime(TS), "night-shift"), "@li:hs1.usir.test"],
+      ["恢复账号", L.when(formatTime(TS), "night-shift"), "@li:hs1.usir.test", S.look],
     ]);
+  });
+
+  it("leads to what an action was done to, where a page shows it", async () => {
+    const report = `r_${"a".repeat(22)}`;
+    const done: [action: string, target: string, leads?: string][] = [
+      ["account.suspend", "@li:hs1.usir.test", "accounts"],
+      ["report.resolve", report, "reports"],
+      ["community.block", `!${"s".repeat(43)}`, "communities"],
+      ["media.quarantine", "mxc://hs1.usir.test/Abc", "media"],
+      // The list has them all: servers by their names, and settings.
+      ["server.block", "spam.example"],
+      ["config.set", "retention.dm_days"],
+      ["session.end_all", "2"],
+      ["directory.session", "c2Vzc2lvbg"],
+    ];
+    show(
+      new FakeServer(),
+      done.map(([action, target]) => entry(action, target)),
+    );
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(done.length));
+    for (const [n, [, target, leads]] of done.entries()) {
+      const item = page.entries()[n];
+      expect(page.buttons(item)).toEqual(leads === undefined ? [] : [S.look]);
+      if (leads !== undefined) {
+        page.click(page.button(S.look, item));
+        expect(went).toHaveBeenLastCalledWith(leads, target, undefined);
+      }
+    }
+  });
+
+  it("shows what was done to one account or community, and then all again", async () => {
+    const server = new FakeServer();
+    const li = "@li:hs1.usir.test";
+    const suspend = entry("account.suspend", li);
+    server.answer("GET", `${LOG}?target=%40li%3Ahs1.usir.test`, 200, {
+      v: 1,
+      items: [suspend],
+      next_cursor: "c1",
+    });
+    server.answer("GET", `${LOG}?target=%40li%3Ahs1.usir.test&cursor=c1`, 200, {
+      v: 1,
+      items: [entry("account.unsuspend", li)],
+    });
+    server.answer("GET", `${LOG}?kind=server&target=%40li%3Ahs1.usir.test`, 200, {
+      v: 1,
+      items: [],
+    });
+    server.answer("GET", LOG, 200, { v: 1, items: [entry("server.block", "spam.example")] });
+    open(server, { about: li });
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
+    expect(root.textContent).toContain(L.onlyTarget(li));
+    // Back from there, the list is of the same account.
+    page.click(page.button(S.look));
+    expect(went).toHaveBeenLastCalledWith("accounts", li, li);
+    page.click(page.button(C.more));
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(2));
+
+    choose("server");
+    await vi.waitFor(() => expect(root.textContent).toContain(C.empty));
+    choose("");
+    page.click(page.button(C.showAll));
+    await vi.waitFor(() => expect(texts()[0]?.[0]).toBe("屏蔽服务器"));
+    expect(root.textContent).not.toContain(L.onlyTarget(li));
   });
 
   it("explains targets that say little by themselves, and new values", async () => {
@@ -133,7 +209,7 @@ describe("the governance log page", () => {
       v: 1,
       items: [entry("media.delete", "mxc://hs1.usir.test/x")],
     });
-    render(<LogPage api={api} onSessionEnded={() => {}} />, root);
+    render(<LogPage api={api} onNavigate={went} onSessionEnded={() => {}} />, root);
     await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
     page.click(page.button(C.more));
     choose("media");

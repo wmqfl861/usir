@@ -79,6 +79,7 @@ class Event:
     room_id: str = ""
     stream_ordering: int = 0
     outlier: bool = False
+    origin_server_ts: int = 1_790_000_000_000
 
     @property
     def event_id(self) -> str:
@@ -100,7 +101,7 @@ class Event:
 
 
 class HomeServer:
-    """What ``governance.seen`` reads of Synapse besides the module API."""
+    """What ``governance.seen`` and ``known`` read of Synapse besides the module API."""
 
     def __init__(self, api: Api) -> None:
         self._api = api
@@ -110,6 +111,16 @@ class HomeServer:
 
     def get_storage_controllers(self) -> Any:
         return SimpleNamespace(state=self)
+
+    async def get_users_in_room(self, room_id: str) -> list[str]:
+        return [
+            state_key
+            for (event_type, state_key), event in self._api.state.get(room_id, {}).items()
+            if event_type == "m.room.member" and event.membership == "join"
+        ]
+
+    async def get_rooms_for_user(self, user_id: str) -> list[str]:
+        return [r for r in self._api.state if user_id in await self.get_users_in_room(r)]
 
     async def get_membership_event_ids_for_user(self, user_id: str, room_id: str) -> set[str]:
         return {

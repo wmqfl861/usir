@@ -5,7 +5,7 @@
 // undone and is confirmed; only this server's own files can be deleted, the module says
 // so otherwise. Files sent encrypted are ciphertext here: their keys are in the messages.
 
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { FileActions } from "./file-entry.tsx";
 import type { MediaTarget } from "./files.ts";
@@ -23,21 +23,26 @@ import { Failure, useFailure } from "./ui.tsx";
 export interface MediaPageProps {
   api: AdminApi;
   onSessionEnded: () => void;
+  /** The address of a file, or the space ID of a community, to begin with. */
+  about?: string | undefined;
 }
 
-export function MediaPage({ api, onSessionEnded }: MediaPageProps) {
+export function MediaPage({ about = "", ...props }: MediaPageProps) {
+  const community = validRoomId(about);
   return (
     <>
-      <ByAddress api={api} onSessionEnded={onSessionEnded} />
-      <OfCommunity api={api} onSessionEnded={onSessionEnded} />
+      <ByAddress {...props} about={community ? "" : about} />
+      <OfCommunity {...props} about={community ? about : ""} />
     </>
   );
 }
 
-function ByAddress({ api, onSessionEnded }: MediaPageProps) {
-  const [draft, setDraft] = useState("");
+type PartProps = MediaPageProps & { about: string };
+
+function ByAddress({ api, onSessionEnded, about }: PartProps) {
+  const [draft, setDraft] = useState(about);
   const [problem, setProblem] = useState<string | null>(null);
-  const [target, setTarget] = useState<MediaTarget | null>(null);
+  const [target, setTarget] = useState<MediaTarget | null>(() => parseMxc(about));
 
   const choose = () => {
     const parsed = parseMxc(draft.trim());
@@ -88,8 +93,8 @@ function ByAddress({ api, onSessionEnded }: MediaPageProps) {
   );
 }
 
-function OfCommunity({ api, onSessionEnded }: MediaPageProps) {
-  const [draft, setDraft] = useState("");
+function OfCommunity({ api, onSessionEnded, about }: PartProps) {
+  const [draft, setDraft] = useState(about);
   const [problem, setProblem] = useState<string | null>(null);
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [items, setItems] = useState<MediaFile[] | null>(null);
@@ -129,6 +134,12 @@ function OfCommunity({ api, onSessionEnded }: MediaPageProps) {
       }
     }
   };
+
+  useEffect(() => {
+    if (about !== "") {
+      void show();
+    }
+  }, []);
 
   const more = async () => {
     if (spaceId === null || cursor === null) {

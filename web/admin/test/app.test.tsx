@@ -6,10 +6,12 @@ import { AdminApi, type Fetch } from "../src/api.ts";
 import { App } from "../src/app.tsx";
 import { DirectoryApi } from "../src/directory.ts";
 import {
+  ACCOUNT_TEXT,
   COMMON_TEXT,
   DIRECTORY_TEXT,
   LOGINS_TEXT,
   NOTICES,
+  REPORT_TEXT,
   TEXT,
   UPDATE_TEXT,
 } from "../src/strings.ts";
@@ -205,7 +207,7 @@ describe("signed in", () => {
 
     root.querySelector<HTMLAnchorElement>("a[href='/admin/servers']")?.click();
     await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("屏蔽的服务器"));
-    expect(pushState).toHaveBeenCalledWith(null, "", "/admin/servers");
+    expect(pushState).toHaveBeenCalledWith({ entry: expect.any(Number) }, "", "/admin/servers");
     expect(window.location.pathname).toBe("/admin/servers");
     expect(root.querySelector("a[href='/admin/servers']")?.getAttribute("aria-current")).toBe(
       "page",
@@ -242,6 +244,74 @@ describe("signed in", () => {
     window.dispatchEvent(new window.Event("popstate"));
     await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("概况"));
     expect(state()).toEqual(["false", ""]);
+  });
+
+  it("leads from a report to an account and back, and writes no ID down", async () => {
+    const api = "/_usir/admin/v1";
+    const id = `r_${"a".repeat(22)}`;
+    const mallory = "@mallory:hs1.usir.test";
+    const report = {
+      report_id: id,
+      origin: "local",
+      from_server: "hs1.usir.test",
+      created_ts: 1,
+      received_ts: 1,
+      target: { kind: "dm", user_id: mallory },
+      reason: "harassment",
+      state: "open",
+      evidence_count: 0,
+      evidence: [],
+    };
+    const server = new FakeServer();
+    signedIn(server);
+    server.answer("GET", `${api}/reports?state=open`, 200, { v: 1, items: [report] });
+    server.answer("GET", `${api}/reports/${id}`, 200, { v: 1, report });
+    server.answer("GET", `${api}/accounts/${encodeURIComponent(mallory)}`, 200, {
+      v: 1,
+      account: { user_id: mallory, state: "active", tier: "standard" },
+    });
+    server.answer("GET", `${api}/accounts?state=suspended`, 200, { v: 1, items: [] });
+    const button = (text: string) =>
+      [...root.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+    const input = () => root.querySelector<HTMLInputElement>("form.add input")?.value;
+    /** As the browser's back button: the entry before, which the console left as it was. */
+    const back = (path: string) =>
+      act(() => {
+        window.history.replaceState(null, "", path);
+        window.dispatchEvent(new window.Event("popstate"));
+      });
+
+    open("/admin/reports", server);
+    await vi.waitFor(() => expect(button(REPORT_TEXT.details)).toBeDefined());
+    act(() => button(REPORT_TEXT.details)?.click());
+    await shows(REPORT_TEXT.id(id));
+    act(() => button(REPORT_TEXT.goToAccount(mallory))?.click());
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("账号"));
+    expect(input()).toBe(mallory);
+    await vi.waitFor(() => expect(button(ACCOUNT_TEXT.suspend)).toBeDefined());
+    expect(window.location.href).toBe(`${window.location.origin}/admin/accounts`);
+    expect(window.history.state).toEqual({ entry: expect.any(Number) });
+
+    // The report that the operator came from is open again, not the list.
+    back("/admin/reports");
+    await shows(REPORT_TEXT.id(id));
+    expect(input()).toBe(id);
+    expect(server.callsTo("GET", `${api}/reports?state=open`)).toHaveLength(1);
+
+    // Whoever logs in next in this tab does not see it.
+    server.answer("DELETE", SESSION, 200, { v: 1 });
+    act(() => button(TEXT.logOut)?.click());
+    await shows(TEXT.signedOutTitle);
+    server.answer("POST", SESSION, 200, { v: 1, expires_ts: Date.now() + 8 * HOUR });
+    signedIn(server, "bea");
+    act(() => {
+      window.history.replaceState(null, "", "/admin/reports#link=AbC-_9");
+      window.dispatchEvent(new window.Event("hashchange"));
+    });
+    await shows("bea 已登录");
+    await vi.waitFor(() => expect(button(REPORT_TEXT.details)).toBeDefined());
+    expect(input()).toBe("");
+    expect(root.textContent).not.toContain(REPORT_TEXT.id(id));
   });
 
   const CONFIG = "/_usir/admin/v1/config";

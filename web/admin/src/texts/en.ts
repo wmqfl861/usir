@@ -127,6 +127,48 @@ export const REPORT_TEXT = {
   resolveHint:
     "The outcome stays on this server: neither the reporter nor another server is told. The note is kept for good, so do not write in it who reported.",
   changeResolution: "Change the outcome",
+  onlyAbout: (subject: string) => `Only the reports about ${subject}.`,
+  /** Buttons to the pages of what was reported follow. */
+  goTo: "Deal with: ",
+  goToCommunity: "This community",
+  goToAccount: (user: string) => `Account ${user}`,
+  goToServer: (server: string) => `Server ${server}`,
+  /** What an account has to do with the report. */
+  isReported: "reported",
+  isOwner: "owner of the community",
+  hasSent: (n: number) => `sent ${count(n, "message")} in the evidence`,
+} as const;
+
+/** What an operator sees of a community or an account before they decide (subject.tsx). */
+export const SUBJECT_TEXT = {
+  unnamed: "(no name)",
+  createdHere: "created on this server",
+  members: (all: number, here: number) =>
+    all === here ? count(all, "member") : `${count(all, "member")}, ${here} of them on this server`,
+  created: (time: string) => `created ${time}`,
+  listed: "listed by its owner",
+  owner: (user: string) => `Owner: ${user}`,
+  closing: "Being closed",
+  dissolved: "Dissolved",
+  blocked: "Blocked",
+  unknown: "This server does not know this community: nobody here has joined it, or it is gone.",
+  owned: "Communities it owns: ",
+  reports: "Reports about it: ",
+  actions: "What was done to it before: ",
+  count: (n: number, more: boolean) => (more ? `${n} or more` : String(n)),
+  none: "none",
+  onlyThis: "only this one",
+  unavailable: "cannot be read",
+  look: "Show",
+  ownerAccount: "The owner's account",
+  files: "Its files on this server",
+} as const;
+
+/** How to get into a community, in the words of the app. */
+export const JOIN_MODES = {
+  open: "anyone can join",
+  approval: "by application",
+  invite: "by invitation",
 } as const;
 
 export const ACCOUNT_TEXT = {
@@ -175,6 +217,7 @@ export const ACCOUNT_TEXT = {
   guardRemoved:
     "It is removed. Ask the owner to sign in at once and to set a new passphrase in the app.",
   noGuard: "This account has no login passphrase.",
+  details: "Its communities and its history",
 } as const;
 
 export const ACCOUNT_STATES = {
@@ -719,6 +762,7 @@ export const LOG_TEXT = {
     others === "0"
       ? "Nobody else was signed in"
       : `${others} other ${others === "1" ? "sign-in" : "sign-ins"}`,
+  onlyTarget: (target: string) => `Only what was done to ${target}.`,
 } as const;
 
 /** The kinds of the governance log to choose from: an action's name up to its dot. */
@@ -797,6 +841,7 @@ export const COMMON_TEXT = {
   empty: "None.",
   more: "Load more",
   all: "All",
+  showAll: "Show all",
   state: "State",
   open: "Open",
   resolved: "Resolved",
