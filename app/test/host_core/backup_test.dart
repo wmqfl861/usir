@@ -144,13 +144,14 @@ void main() {
       backup.openBackup(path: path, password: _password),
       _fails('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
-    for (final needsAccount in [
-      backup.exportBackup(path: path, password: _password),
-      backup.backupHasKeys(),
-      backup.restoreFromServer(secret: _password),
+    // One after the other: an error that nobody waits for yet ends the test.
+    for (final needsAccount in <Future<Object?> Function()>[
+      () => backup.exportBackup(path: path, password: _password),
+      backup.backupHasKeys,
+      () => backup.restoreFromServer(secret: _password),
     ]) {
       await expectLater(
-        needsAccount,
+        needsAccount(),
         _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
       );
     }
