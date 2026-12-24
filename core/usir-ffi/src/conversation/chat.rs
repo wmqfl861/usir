@@ -295,6 +295,7 @@ fn actions(says: &MessageContent, sending: Option<&SendState>, may_send: bool) -
         (MessageAction::SendNow, can_go_now && may_send),
         (MessageAction::AllowServer, can_go_through_server),
         (MessageAction::Recall, sending.is_some()),
+        (MessageAction::Report, is_known && sending.is_none()),
     ]
     .into_iter()
     .filter_map(|(action, may)| may.then_some(action))
