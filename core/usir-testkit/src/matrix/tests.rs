@@ -1000,6 +1000,9 @@ fn a_server_that_lost_a_room_can_be_played() {
             own.map(|event| event.event_id)
         };
         let joined = own_join().await.expect("a sync brought it");
+        // For that the device asked for the whole list of the members.
+        let list_came = [SyncItem::Members { room_id: room.clone() }];
+        assert_eq!(sync().await, list_came);
         let membership = async |client: &FakeMatrixClient| {
             let content = client.state(&room, "m.room.member", me.as_str()).await.unwrap();
             content.unwrap()["membership"].as_str().unwrap().to_owned()
@@ -1049,8 +1052,39 @@ fn a_server_that_lost_a_room_can_be_played() {
         let messages: Vec<&EventId> = messages.map(|event| &event.event_id).collect();
         assert_eq!(messages, [&seen, &missed]);
         assert_ne!(own_join().await, Some(joined), "a join of its own");
-        assert_eq!(sync().await, []);
+        assert_eq!(sync().await, list_came);
         write(&bob, "back").await.unwrap();
+    });
+}
+
+/// The sync that brings a lost room back names only those who write there. What
+/// the device had of the others may be over.
+#[test]
+fn who_left_a_lost_room_is_not_taken_for_a_member() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let carol = server.logged_in_client("carol").await;
+        let [me, of_carol] = ["bob", "carol"].map(|name| UserId::new(format!("@{name}:fake.usir.test")));
+        let room = alice.create_room(CreateRoom::default()).await.unwrap();
+        for user in [&me, &of_carol] {
+            server.force_join(&room, user).unwrap();
+        }
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let is_there = async || {
+            let mut members = bob.state_events(&room, "m.room.member").await.unwrap().into_iter();
+            let carol = members.find(|event| event.state_key.as_deref() == Some(of_carol.as_str()));
+            carol.expect("the device has the whole list").content["membership"] == "join"
+        };
+        sync().await;
+        assert!(is_there().await);
+
+        server.lose_room(&room, &me).unwrap();
+        carol.leave(&room).await.unwrap();
+        bob.join_via(&room, &["elsewhere.test".to_owned()]).await.unwrap();
+        sync().await;
+        assert!(!is_there().await);
     });
 }
 

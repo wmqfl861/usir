@@ -1081,7 +1081,7 @@ impl Server {
 
     /// `user` joins `room` by way of another server, knocks there or is invited
     /// from there, and their own server hears of the room anew: so do the
-    /// syncs of all devices.
+    /// syncs of all devices, and nobody told these who came and went meanwhile.
     fn no_longer_lost(&mut self, room: &RoomId, user: &UserId) {
         if !self.lost_rooms.remove(&(user.clone(), room.clone())) {
             return;
@@ -1091,6 +1091,9 @@ impl Server {
             let given = device.given.iter_mut().map(|given| &mut given.stand);
             for stand in given.chain([&mut device.taken, &mut device.stand]) {
                 stand.followed.remove(room);
+            }
+            if let Some(list) = device.lists.get_mut(room) {
+                list.is_cut_off();
             }
         }
     }
