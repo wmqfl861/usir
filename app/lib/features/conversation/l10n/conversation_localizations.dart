@@ -117,6 +117,18 @@ abstract class ConversationLocalizations {
   /// **'以上是这台手机来到这里之前的消息，App 核实不了是谁写的。'**
   String get conversationHandedOver;
 
+  /// A line above the first of some messages that somebody else handed over, or whose keys came from a backup. The app could check who wrote those before it.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。'**
+  String get conversationHandedOverFrom;
+
+  /// A line below the last of such messages, when there is a line above the first of them, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，App 又能核实消息是谁写的了。'**
+  String get conversationHandedOverTo;
+
   /// Above the first message of a conversation.
   ///
   /// In zh, this message translates to:

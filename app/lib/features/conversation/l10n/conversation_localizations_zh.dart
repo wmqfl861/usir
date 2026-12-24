@@ -21,6 +21,12 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationHandedOver => '以上是这台手机来到这里之前的消息，App 核实不了是谁写的。';
 
   @override
+  String get conversationHandedOverFrom => '从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。';
+
+  @override
+  String get conversationHandedOverTo => '从这里开始，App 又能核实消息是谁写的了。';
+
+  @override
   String get conversationBeginning => '会话从这里开始';
 
   @override

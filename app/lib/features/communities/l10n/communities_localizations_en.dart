@@ -723,6 +723,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The files below were here before this phone was, so the app cannot check who uploaded them.';
 
   @override
+  String get communitiesFilesHandedOverTo =>
+      'From here down, the app can check again who uploaded the files.';
+
+  @override
   String get communitiesFilesOldBackup =>
       'From a backup from before the keys changed: the app cannot check who uploaded it';
 

@@ -3,6 +3,8 @@
   "conversationToday": "Today",
   "conversationNewMessages": "New messages",
   "conversationHandedOver": "The messages above are from before this phone was here. The app cannot check who wrote them.",
+  "conversationHandedOverFrom": "From here on, the app cannot check who wrote the messages, because this phone was not here then.",
+  "conversationHandedOverTo": "From here on, the app can check again who wrote the messages.",
   "conversationBeginning": "The conversation begins here",
   "conversationEmpty": "No messages yet",
   "conversationHistoryDeleted": "Older messages are past the retention period and gone from the server",
