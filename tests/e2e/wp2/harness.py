@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -430,6 +430,24 @@ def sql(server: Homeserver, statement: str) -> str:
         "-At", "-c", statement,
     )  # fmt: skip
     return done.stdout.strip()
+
+
+def tables_with(server: Homeserver, texts: Mapping[str, Iterable[str]]) -> dict[str, set[str]]:
+    """For each name, the tables of the server's database that have a row with all its texts."""
+    wanted = {name: tuple(together) for name, together in texts.items()}
+    found: dict[str, set[str]] = {name: set() for name in wanted}
+    dump = compose(
+        "exec", "-T", server.db_service, "pg_dump", "-U", "synapse", "-d", "synapse",
+        "--data-only",
+    )  # fmt: skip
+    table = ""
+    for line in dump.stdout.splitlines():
+        if line.startswith("COPY "):
+            table = line.split()[1].removeprefix("public.")
+        for name, together in wanted.items():
+            if all(text in line for text in together):
+                found[name].add(table)
+    return found
 
 
 def ask_as(

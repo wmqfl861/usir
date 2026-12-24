@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.6.1
+  version: 0.6.2
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -115,7 +115,8 @@ paths:
         After the fetch, this server keeps the report only if it concerns this server: a
         community created here (target.community.server_name), a dissolved one while its
         space is here, or a DM whose user_id is an account here that is or was in that
-        room. It drops one with evidence from a room that is not of the target, or with
+        room; the room is deleted 90 days after the last account here got out of it. It
+        drops one with evidence from a room that is not of the target, or with
         direct evidence about a community: the reporting server has to refuse those
         (submitReport in client-governance.yaml). It checks the evidence again against its
         own copy, megolm with the handed-over message_key and room as stored, and records

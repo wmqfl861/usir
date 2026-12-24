@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - reports, directory and suspension
-  version: 0.8.0
+  version: 0.8.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -52,6 +52,12 @@ paths:
         request before and after it is declined, on a chat or community the user is no
         longer in, on a chat it warns about because somebody else came in, and on a
         dissolved community while the user still sees it (org.usir.community.dissolved).
+
+        A server deletes a DM as a whole once none of its users has been in it, or invited
+        to it, for 90 days. From then on it takes no report of it: not from one of its
+        users (USIR_GOVERNANCE_TARGET_INVALID), and not from the server of the other
+        account (receiveReport in public-governance.yaml). Whoever is still in the DM can
+        report it to their own server at any time.
 
         The module checks the evidence before it answers. megolm and room evidence must
         come from rooms of the target: the DM's room; the community's space, and the rooms

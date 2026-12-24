@@ -103,7 +103,7 @@ class FakeMetadata:
     soft_failed: bool = False
     #: Not shown as part of the timeline: state that a purge went over.
     outlier: bool = False
-    #: When this server stored it; only told for what it fetched later.
+    #: When this server stored it, or fetched it later.
     received_ts: int | None = None
 
     def is_soft_failed(self) -> bool:
@@ -511,6 +511,28 @@ class FakeStore:
     async def is_partial_state_room(self, room_id: str) -> bool:
         return False
 
+    def _memberships(self, room_id: str) -> dict[str, list[FakeEvent]]:
+        """What became of the users of this server in a room, the latest last."""
+        found: dict[str, list[FakeEvent]] = {}
+        for event in self._server.stored_events.values():
+            user_id = event.state_key or ""
+            if event.type == MEMBER and event.room_id == room_id and self._server.is_mine(user_id):
+                found.setdefault(user_id, []).append(event)
+        return found
+
+    async def get_local_users_related_to_room(self, room_id: str) -> list[tuple[str, str]]:
+        memberships = self._memberships(room_id).items()
+        return [(user_id, events[-1].membership or "") for user_id, events in memberships]
+
+    async def get_local_current_membership_for_user_in_room(
+        self, user_id: str, room_id: str
+    ) -> tuple[str | None, str | None]:
+        events = self._memberships(room_id).get(user_id)
+        return (events[-1].membership, events[-1].event_id) if events else (None, None)
+
+    async def get_membership_event_ids_for_user(self, user_id: str, room_id: str) -> set[str]:
+        return {event.event_id for event in self._memberships(room_id).get(user_id, [])}
+
     async def handle_potentially_left_users(self, user_ids: set[str]) -> None:
         shared = {user for room in self._server.rooms.values() for user in room.members()}
         self.unsubscribed |= user_ids - shared
@@ -616,7 +638,15 @@ class FakeStore:
         ) -> Any:
             return function(None, *args, **kwargs)
 
-        return SimpleNamespace(runInteraction=run)
+        async def simple_delete(table: str, keyvalues: dict[str, str], desc: str) -> int:
+            assert (table, list(keyvalues)) == ("current_state_delta_stream", ["room_id"])
+            room = self._server.rooms.get(keyvalues["room_id"])
+            changes = room.changes if room is not None else []
+            deleted = len(changes)
+            changes.clear()
+            return deleted
+
+        return SimpleNamespace(runInteraction=run, simple_delete=simple_delete)
 
     def _paginate_room_events_by_topological_ordering_txn(
         self, txn: None, room_id: str, from_key: Any, to_key: Any, direction: Direction, limit: int
@@ -856,6 +886,9 @@ class FakePaginationHandler:
         if self.failures:
             raise self.failures.pop(0)
         self.server.rooms.pop(room_id, None)
+        stored = self.server.stored_events
+        for event_id in [e for e, event in stored.items() if event.room_id == room_id]:
+            del stored[event_id]
         self.server.deleted_rooms.append(room_id)
 
     async def start_purge_history(
@@ -1113,6 +1146,7 @@ class RoomServer(FakeModuleApi):
             event.unsigned["replaces_state"] = before.event_id
         self._stored += 1
         event.internal_metadata.stream_ordering = self._stored
+        event.internal_metadata.received_ts = self.clock.now_ms
         event.received_ts = event.origin_server_ts
         room.timeline.append(event)
         # What the admin API's room context answers for it (FakeAdminApi).
@@ -1542,6 +1576,28 @@ class RoomServer(FakeModuleApi):
         return self._membership(
             self.rooms[room_id], sender, target, action, dict(content), local=False
         )
+
+    def outside(
+        self, sender: str, target: str, room_id: str, membership: str, *, creator: str = ""
+    ) -> FakeEvent:
+        """What becomes of somebody in a room of another server that nobody of this one is in:
+        an invitation from there, an application to a community (knock), or the end of either.
+        Synapse keeps these events, but does not list the room. With the first of them comes
+        who created it, which is the ``creator`` or else the one who invites."""
+        room = FakeRoom(room_id, creator or sender)
+        event = self._event(room, MEMBER, sender, {"membership": membership}, target)
+        if membership in ("invite", "knock"):
+            name = {"type": "m.room.name", "state_key": "", "sender": room.creator, "content": {}}
+            event.unsigned[f"{membership}_room_state"] = [name, {**name, "type": "m.room.create"}]
+        self._stored += 1
+        event.internal_metadata = FakeMetadata(
+            self._stored, outlier=True, received_ts=self.clock.now_ms
+        )
+        if not self.is_mine(sender):
+            for spam_check in self.module_callbacks.get("check_event_for_spam", []):
+                resolve(spam_check(event))
+        self.stored_events[event.event_id] = event
+        return event
 
     def remote_state(
         self, sender: str, room_id: str, event_type: str, state_key: str, content: dict[str, Any]

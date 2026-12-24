@@ -62,6 +62,7 @@
 | T16 | 用大量加入不认识的房间拖垮检查 | M | 等着检查的加入最多 1 万个，再多丢掉最早的；检查在一个后台任务里依次做；加入本身受 Synapse 的 `rc_joins` 限速 | 代码审查；`test_rules.py::test_a_room_unknown_before_the_join_is_checked_after_it` |
 | T17 | 消息发给了对方的旧手机，新手机解不开：这台服务器记着的对方的设备名单是旧的。两台服务器只在有共同的房间时互相告知新设备，解散的社群的频道，每台服务器在自己知道解散以后 10 到 20 分钟删，停过机的可能晚几天才知道，中间换的手机没有人告知后删的一方 | 自然发生 | 邀请（发出的和收到的）和加入的那一刻，对方的名单不再当成最新的，下一次查就去问对方的服务器。自己发出的邀请在建立之前就标好：Synapse 不等模块处理完自己的事件就回答 App | `test_rules.py` 的 `test_the_devices_of_the_other_are_asked_for_anew`、`test_they_are_marked_before_the_invite_is_made`、`test_so_are_those_of_who_started_a_dm_from_elsewhere`；端到端：换了手机的人在邀请和加入时都被重新问到 |
 | T18 | 借邀请让这台服务器去查不相干的人的设备：别的服务器的账号往已有的私聊里邀请任何人，一个邀请换一次查询；被查的人的服务器正好停着时，原来还记着的名单也用不上了 | O，在两台服务器上各有账号的 M | 只标由自己的服务器签过名的人：发出邀请的、加入的、建房的；被邀请的人只在邀请由本服务器的人发出时才标。没有记着名单的账号不动 | `test_rules.py::test_whom_another_server_invites_is_not_asked_for`；`tests/common/test_devices.py::test_only_lists_taken_for_current_are_rechecked` |
+| T19 | 私聊早就结束了，数据库里还看得出谁和谁有过私聊、什么时候开始和结束 | 读得到数据库或者备份的人 | 本服务器最后一个人离开、或者请求没有答应满 90 天以后，整个房间删掉，连同 Synapse 自己漏掉的成员变动记录（WP2，`retention/left.py`，[验证报告 06](../verification/06-retention-and-quota.md) 的发现 11）。在那以前留着，是因为举报还要靠它核对（[wp10-governance](wp10-governance.md) 的 T4）。备份里的等备份过期 | `tests/retention/test_left_rooms.py`；真实 Synapse 上的 `tests/retention/test_synapse_left_rooms.py`；两台服务器上的 `tests/e2e/wp2/test_retention.py` |
 
 ## 接受的剩余风险
 

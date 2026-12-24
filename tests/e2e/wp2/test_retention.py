@@ -39,9 +39,11 @@ from harness import (
     now_ms,
     post_file,
     q,
+    restart,
     set_tunables,
     sql,
     start,
+    tables_with,
     usage,
     wait_for,
     wait_healthy,
@@ -58,6 +60,10 @@ SETTLE_S = 90
 #: A purge round, the question to the other server and the next purge round.
 ASK_S = 240
 DISSOLVED = "org.usir.community.dissolved"
+#: For how many days a room stays that nobody of a server is in any more (retention/left.py).
+LEFT_DAYS = 90
+#: What Synapse tells its other processes to forget. It clears that by itself after 7 real days.
+CLEARED_LATER = {"cache_invalidation_stream_by_instance"}
 #: As deep as an event of a room can lie.
 MAX_DEPTH = 2**53 - 1
 
@@ -325,6 +331,93 @@ def test_messages_fetched_later_go_in_time_where_no_purge_gets_to_them(stamp: st
     took("hs2 had none of the fetched messages any more, after it started", started)
     assert bodies(member, general) == []
     assert readable(HS1, [general]) == written
+
+
+# -- verification 06: rooms that nobody of a server is in any more ------------------------
+
+
+def test_a_private_chat_goes_from_each_server_that_nobody_is_in_it_any_more(stamp: str) -> None:
+    """And so does a request that came to nothing, of which the server of who was asked has no
+    more than the invitation. After that, no table names the two together."""
+    pairs = {
+        name: (HS1.login(f"{name}1{stamp}"), HS2.login(f"{name}2{stamp}"))
+        for name in ("both", "one", "declined", "withdrawn", "unanswered")
+    }
+    rooms: dict[str, str] = {}
+    for name in ("both", "one"):
+        rooms[name] = private_chat(*pairs[name])
+        for user in pairs[name]:
+            send(user, rooms[name], f"hello from {user.server.name}")
+    for name in ("declined", "withdrawn", "unanswered"):
+        ours, theirs = pairs[name]
+        rooms[name] = asks_to_chat(ours, theirs)
+        wait_for("the invitation", lambda n=name, u=theirs: rooms[n] in invitations(u) or None)
+
+    def named(server: Homeserver) -> set[str]:
+        """The pairs that the server's database still names together."""
+        found = tables_with(server, {n: [u.user_id for u in users] for n, users in pairs.items()})
+        return {name for name, tables in found.items() if tables - CLEARED_LATER}
+
+    assert named(HS1) == named(HS2) == set(pairs)
+
+    left = "leave"
+    ours, phone = pairs["both"]
+    since = str(phone.sync()["next_batch"])  # it is off from now on
+    assert ours.leave(rooms["both"])[0] == 200
+    wait_for("hs2 to hear it", lambda: phone.membership(rooms["both"], ours.user_id) == left)
+    assert phone.leave(rooms["both"])[0] == 200  # not on that phone: he moved to another
+    ours, theirs = pairs["one"]
+    assert ours.leave(rooms["one"])[0] == 200
+    wait_for("hs2 to hear it", lambda: theirs.membership(rooms["one"], ours.user_id) == left)
+    ours, theirs = pairs["declined"]
+    assert theirs.leave(rooms["declined"])[0] == 200
+    wait_for("hs1 to hear it", lambda: ours.membership(rooms["declined"], theirs.user_id) == left)
+    assert ours.leave(rooms["declined"])[0] == 200
+    ours, theirs = pairs["withdrawn"]
+    assert ours.act(rooms["withdrawn"], "kick", theirs.user_id)[0] == 200
+    assert ours.leave(rooms["withdrawn"])[0] == 200
+    wait_for("hs2 to hear it", lambda: not invitations(theirs) or None)
+
+    # The first round after a start looks for such rooms, and then one a day.
+    for server, stay in ((HS1, {"unanswered"}), (HS2, {"one", "unanswered"})):
+        gone = [rooms[name] for name in rooms.keys() - stay]
+        assert held(server, gone) == len(gone)
+        pass_days(server, LEFT_DAYS, gone)
+        restart(server)
+        started = time.monotonic()
+        wait_for(
+            f"{server.service} to delete the rooms",
+            lambda s=server, r=gone: held(s, r) == 0,
+            SETTLE_S,
+        )
+        took(f"{server.service} deleted the rooms, after it was up", started)
+        assert named(server) == stay
+
+    # What the phone goes by that was off all the time.
+    assert "leave" not in phone.sync(since).get("rooms", {})
+    assert phone.joined_rooms() == set()
+    assert phone.leave(rooms["both"])[0] == 404
+    # Whoever is still in a room can ask the other one again, also into the same.
+    ours, theirs = pairs["one"]
+    assert theirs.act(rooms["one"], "invite", ours.user_id)[0] == 200
+    join_invited(ours, [rooms["one"]])
+    for user, other in ((theirs, ours), (ours, theirs)):
+        said = [f"again, from {user.server.service}"]
+        send(user, rooms["one"], said[0])
+        wait_for("the message", lambda u=other, s=said: bodies(u, rooms["one"])[-1:] == s or None)
+    # And a request can still be accepted.
+    ours, theirs = pairs["unanswered"]
+    status, answer = theirs.join(rooms["unanswered"], HS1.name)
+    assert status == 200, answer
+    send(theirs, rooms["unanswered"], "yes?")
+    wait_for("the answer", lambda: bodies(ours, rooms["unanswered"]) == ["yes?"] or None)
+
+
+def pass_days(server: Homeserver, days: int, room_ids: Iterable[str]) -> None:
+    """What happened in these rooms was so many days earlier, once the server is restarted."""
+    rooms = ", ".join(f"'{room_id}'" for room_id in room_ids)
+    ago = days * int(HS1_DAYS["retention.day_ms"])
+    sql(server, f"UPDATE events SET received_ts = received_ts - {ago} WHERE room_id IN ({rooms})")
 
 
 # -- verification 06: files ---------------------------------------------------------------
