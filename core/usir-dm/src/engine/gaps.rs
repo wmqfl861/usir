@@ -17,27 +17,30 @@ use usir_types::matrix::{GapPage, TimelineGap};
 use super::messages::Look;
 use super::state::{Core, Kept};
 use super::tasks::{Failed, Run, Task};
-use crate::chat::ChatState;
+use crate::chat::{Chat, ChatState};
 
 /// How many events this phone asks for at a time.
 pub(super) const PAGE: usize = 100;
 
 impl Core {
     /// The server has messages of a chat that this phone did not get. Those
-    /// of an account that is blocked by then are not heard.
+    /// of an account that is blocked by then are not heard, and all of them
+    /// come once the user has said who the peer is.
     pub fn on_gap(&mut self, id: &ConversationId, gap: TimelineGap) {
-        let chat = self.chats.get_mut(id);
-        if let Some(chat) = chat.filter(|chat| !self.blocks.contains_key(&chat.peer)) {
+        let hears = |chat: &&mut Chat| chat.registration.is_some() && !self.blocks.contains_key(&chat.peer);
+        if let Some(chat) = self.chats.get_mut(id).filter(hears) {
             chat.gaps.push(gap);
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
 
     /// The gap of a chat to fill next: the latest one. `None` while the
-    /// user blocks the peer, and before the answer to its request.
+    /// user blocks the peer, before the answer to its request, and as long as
+    /// nobody has said who the peer is.
     pub fn next_gap(&self, id: &ConversationId) -> Option<&TimelineGap> {
         let chat = self.chats.get(id)?;
-        let hears = chat.state != ChatState::Incoming && !self.blocks.contains_key(&chat.peer);
+        let is_known = chat.state != ChatState::Incoming && chat.registration.is_some();
+        let hears = is_known && !self.blocks.contains_key(&chat.peer);
         chat.gaps.last().filter(|_| hears)
     }
 

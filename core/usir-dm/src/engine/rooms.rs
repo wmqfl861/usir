@@ -12,8 +12,8 @@ use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError
 use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatRequest, ChatState, has_left, others};
-use crate::events::{POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
+use crate::chat::{Change, Chat, ChatRequest, ChatState, candidates, has_left, others};
+use crate::events::{PEER_RECORD, POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
 
 fn is_membership(event: &RoomEvent, membership: &str) -> bool {
     event.content["membership"] == membership
@@ -43,9 +43,15 @@ impl Core {
         match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => {
                 let room = &event.room_id;
-                self.invites.contains_key(room) || self.knows(room)
+                self.invites.contains_key(room) || self.knows(room) || self.is_of_found(event)
             }
             SyncItem::Gone { room_id: room } => self.knows(room),
+            SyncItem::RoomAccountData {
+                room_id, event_type, ..
+            } => {
+                let chat = self.chats.get(&Chat::id_of(room_id));
+                event_type == PEER_RECORD && chat.is_none_or(Chat::waits_for_record)
+            }
             SyncItem::Gap { room_id, .. } | SyncItem::Members { room_id } => {
                 self.chats.contains_key(&Chat::id_of(room_id))
             }
@@ -54,14 +60,16 @@ impl Core {
             }
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
             // Of the peers' devices the identity tells.
-            SyncItem::Knocked { .. }
-            | SyncItem::RoomAccountData { .. }
-            | SyncItem::OwnDevices
-            | SyncItem::PeerDevices { .. } => false,
+            SyncItem::Knocked { .. } | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => false,
         }
     }
 
     pub async fn on_item(&mut self, item: SyncItem) {
+        match &item {
+            SyncItem::Timeline(event) => self.on_event_of_found(event, true),
+            SyncItem::State(event) => self.on_event_of_found(event, false),
+            _ => {}
+        }
         match item {
             SyncItem::Invited {
                 room_id,
@@ -75,6 +83,7 @@ impl Core {
             SyncItem::Timeline(event) => self.on_message(&event).await,
             SyncItem::Gap { room_id, gap } => self.on_gap(&Chat::id_of(&room_id), gap),
             SyncItem::Gone { room_id } => self.out_of(&room_id),
+            SyncItem::RoomAccountData { room_id, .. } => self.on_peer_record(&room_id),
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
             SyncItem::ToDevice(event) => self.on_note(event).await,
             SyncItem::Members { room_id } | SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
@@ -89,7 +98,6 @@ impl Core {
             SyncItem::Invited { inviter: None, .. }
             | SyncItem::Knocked { .. }
             | SyncItem::State(_)
-            | SyncItem::RoomAccountData { .. }
             | SyncItem::OwnDevices
             | SyncItem::PeerDevices { .. }
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
@@ -108,6 +116,7 @@ impl Core {
             self.forget_invite(&event.room_id);
             if !is_membership(event, "join") {
                 self.forget_set_aside(&event.room_id);
+                self.forget_found(&event.room_id);
             }
         }
     }
@@ -143,6 +152,7 @@ impl Core {
     /// Takes in a new chat and what follows from it.
     pub async fn add(&mut self, mut chat: Chat) -> ConversationId {
         let (id, peer) = (chat.id(), chat.peer.clone());
+        self.forget_found(&chat.room_id);
         // Whether to hide the address is a choice about the peer.
         let others = self.with_peer(&peer);
         if let Some(choice) = others.iter().find_map(|other| self.chats[other].hide_ip) {
@@ -151,6 +161,7 @@ impl Core {
         }
         self.chats.insert(id.clone(), chat);
         self.unsaved.insert(Kept::Chat(id.clone()));
+        self.fit_together_with(&peer);
         self.recall(&peer).await;
         self.rules_due.insert(id.clone());
         self.request_from_here(&id);
@@ -186,6 +197,7 @@ impl Core {
     /// until the archive has it.
     pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
         self.place_rooms().await;
+        self.place_found().await;
         self.look_for_strangers();
         self.synced.push(saved);
     }
@@ -242,7 +254,10 @@ impl Core {
             return;
         };
         let change = chat.change(&self.me, &members);
-        let others = others(&members, [&self.me, &chat.peer]);
+        let others = match chat.has_peer() {
+            true => others(&members, [&self.me, &chat.peer]),
+            false => candidates(&members, &self.me),
+        };
         let membership = if change == Change::Joined { "join" } else { "leave" };
         let says_when = |event: &&RoomEvent| {
             event.state_key.as_deref() == Some(chat.peer.as_str()) && is_membership(event, membership)
@@ -427,6 +442,7 @@ impl Core {
         for task in [
             Task::SendRequest(id.clone()),
             Task::WriteRecord(id.clone()),
+            Task::ReadRecord(id.clone()),
             Task::Accept(id.clone()),
         ] {
             self.tasks.cancel(&task);
@@ -457,6 +473,10 @@ impl Core {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming) else {
             return;
         };
+        // The gateway gives nobody the keys of a room without one.
+        let Some(rule) = chat.key_rule() else {
+            return;
+        };
         if !chat.room_checked {
             // This account started the chat, and the server named the room.
             match self.is_room_of(&chat.room_id, &self.me).await {
@@ -473,7 +493,6 @@ impl Core {
                 }
             }
         }
-        let rule = chat.key_rule();
         // Setting the same rule again would repeat its alerts.
         if self.deps.matrix.key_rule(&chat.room_id).as_ref() != Some(&rule)
             && self.deps.matrix.set_key_rule(&chat.room_id, rule).await.is_err()

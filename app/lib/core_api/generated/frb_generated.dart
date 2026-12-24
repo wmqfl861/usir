@@ -28383,7 +28383,9 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   /// requests, and the server no longer delivers what it sends, in
   /// communities too. A block is per account: it holds in every chat with
   /// the peer, and after they all left the list. The peer is not told.
-  /// Doing it again does nothing.
+  /// Doing it again does nothing. Fails with
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` for a chat in which the user has to
+  /// choose the peer first ([`ChatAlert::PeerChoiceNeeded`]).
   Future<void> blockPeer({required String chatId}) => RustLib.instance.api
       .crateApiChatsChatsApiBlockPeer(that: this, chatId: chatId);
 
@@ -29068,9 +29070,14 @@ class ConversationImpl extends RustOpaque implements Conversation {
   /// [`ConversationState::other_accounts`] the peer is, for
   /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
   /// account alone. Only what the server shows speaks for it, so the app
-  /// advises to verify the peer in person first. Fails with
-  /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
-  /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+  /// advises to verify the peer in person first. One that has left the room
+  /// is among them too, and choosing it ends the chat
+  /// (`ChatState::PeerLeft`).
+  ///
+  /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not among
+  /// them, with `USIR_CHAT_WRONG_STATE` without that alert, and with
+  /// `USIR_CHAT_PEER_UNAVAILABLE` for one that has no identity. Asks a
+  /// server for that identity, so it also fails without a network.
   Future<void> choosePeer({required String userId}) => RustLib.instance.api
       .crateApiConversationConversationChoosePeer(that: this, userId: userId);
 
@@ -30016,6 +30023,9 @@ class ReportsApiImpl extends RustOpaque implements ReportsApi {
   /// again when the user turns `forward` on or off. Asks the account's
   /// server, which may first have to ask the other one, so it can take as
   /// long as joining a community there. Sends nothing.
+  ///
+  /// Fails with `USIR_CHAT_IDENTITY_UNCONFIRMED` for a private chat in which
+  /// the user has to choose the peer first (`ChatAlert::PeerChoiceNeeded`).
   Future<List<OperatorRecipient>> recipients({
     required OperatorReportTarget target,
     required bool forward,
@@ -30032,7 +30042,8 @@ class ReportsApiImpl extends RustOpaque implements ReportsApi {
   ///
   /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
   /// comment that is too long, for more than 20 messages, and for a
-  /// message or a note of the user's own.
+  /// message or a note of the user's own; and with
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` like [`Self::recipients`].
   Future<OperatorReceipt> submit({required OperatorReport report}) => RustLib
       .instance
       .api

@@ -68,7 +68,7 @@ fn a_request_is_accepted() {
         at: sent_at,
     };
     assert_eq!(sent.state, ChatState::Requested);
-    assert_eq!(sent.peer, bob.user);
+    assert_eq!(sent.peer, Some(bob.user.clone()));
     assert_eq!(sent.name.as_deref(), Some("Bob from the club"));
     assert_eq!(sent.request.as_ref(), Some(&request));
     assert_eq!(sent.alerts, []);
@@ -79,7 +79,7 @@ fn a_request_is_accepted() {
     world.sync_all(&[&alice, &bob]);
     let received = bob.view(&chat).unwrap();
     assert_eq!(received.state, ChatState::Incoming);
-    assert_eq!(received.peer, alice.user);
+    assert_eq!(received.peer, Some(alice.user.clone()));
     assert_eq!(received.name, None);
     let request = ChatRequest {
         source: None,
@@ -170,14 +170,38 @@ fn a_withdrawn_request_goes_away() {
 
 #[test]
 fn accepting_a_request_withdrawn_meanwhile_says_that_it_is_gone() {
+    // Alice's phone takes the invitation back, and leaves the room.
+    for has_left in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.request(&alice, &bob);
+        if !has_left {
+            alice.network.hold(Call::Leave);
+        }
+        world.delete(&alice, &chat).unwrap();
+        // Bob's phone has not heard of it.
+        let error = world.accept(&bob, &chat).unwrap_err();
+        assert_eq!(error.code, client_codes::NOT_FOUND);
+        assert_eq!(bob.chats(), []);
+    }
+}
+
+/// Her account is gone, and with it everybody who could let Bob in. Nothing
+/// says so before he accepts.
+#[test]
+fn accepting_a_request_of_a_deleted_account_says_that_it_is_gone() {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
     let chat = world.request(&alice, &bob);
-    world.delete(&alice, &chat).unwrap();
-    // Bob's phone has not heard of it.
+    let (client, room) = (alice.client(), room_of(&chat));
+    world.call(async move { client.leave(&room).await.unwrap() });
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Incoming));
     let error = world.accept(&bob, &chat).unwrap_err();
     assert_eq!(error.code, client_codes::NOT_FOUND);
     assert_eq!(bob.chats(), []);
+    let members = members(&mut world, &bob, &room_of(&chat));
+    assert!(members.contains(&(bob.user.clone(), Membership::Leave)));
 }
 
 #[test]
@@ -436,7 +460,7 @@ fn malformed_requests_are_dropped() {
 }
 
 /// Alice asks Bob twice. The two rooms, and the chat that shows.
-fn ask_twice(world: &mut World, alice: &Arc<FakeMatrixClient>, bob: &Phone) -> (RoomId, ConversationId) {
+pub fn ask_twice(world: &mut World, alice: &Arc<FakeMatrixClient>, bob: &Phone) -> (RoomId, ConversationId) {
     let rooms = ["Hello", "Hello again"].map(|note| {
         let room = world.invite(alice, &bob.user);
         world.send_request(alice, &bob.user, &room, note);

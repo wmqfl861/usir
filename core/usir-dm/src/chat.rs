@@ -25,6 +25,12 @@ const MAX_OTHERS: usize = 20;
 /// Synapse takes for a display name.
 const MAX_NAME_CHARS: usize = 256;
 
+/// Stands for the peer of a chat while nobody can tell which account that is
+/// ([`ChatAlert::PeerChoiceNeeded`]). No account has this ID.
+pub(crate) fn nobody() -> UserId {
+    UserId::new("")
+}
+
 /// Where a direct chat stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +94,15 @@ pub enum ChatAlert {
     /// declares none: nothing is sent until the user verified the peer in
     /// person.
     IdentityRefused,
+    /// This phone found the chat on the server, without a record of the peer
+    /// that it can read, and more than one account can be the peer. Nothing
+    /// is sent until the user says which one it is
+    /// ([`Engine::choose_peer`](crate::engine::Engine::choose_peer)).
+    PeerChoiceNeeded,
+    /// This phone found the chat on the server, without a record of the peer
+    /// that it can read: who the peer is, and which identity it has, only the
+    /// server says. Nothing is sent until the user confirms the peer.
+    PeerUnconfirmed,
 }
 
 /// Whom this phone takes for the peer: only the devices that `master_key`
@@ -114,7 +129,7 @@ impl Registration {
         Some(Self {
             master_key: check.master_key.clone()?,
             declared: accepted_declaration(check),
-            confirmed: false,
+            confirmed: check.verified,
             updated: now,
         })
     }
@@ -177,11 +192,10 @@ pub(crate) enum Standing {
 }
 
 impl Standing {
-    /// The standing of an account that this phone registered with the master
-    /// key `registered`, if it did. `overdue` when an earlier check already
-    /// found that the account [`is_updating`], long enough ago.
-    pub fn of(check: &IdentityCheck, registered: Option<&MasterKey>, overdue: bool) -> Self {
-        let registered = registered.map_or(identity::Registration::None, identity::Registration::Key);
+    /// The standing of an account of which this phone has `registered`.
+    /// `overdue` when an earlier check already found that the account
+    /// [`is_updating`], long enough ago.
+    pub fn of(check: &IdentityCheck, registered: identity::Registration<'_>, overdue: bool) -> Self {
         match check.action(registered) {
             ContactAction::Proceed => Self::Proceed,
             ContactAction::Ask => Self::Ask,
@@ -265,6 +279,8 @@ pub(crate) struct Watcher {
 pub(crate) struct Chat {
     v: u32,
     pub room_id: RoomId,
+    /// [`nobody`] while the user has to say which of the [`Chat::others`] it
+    /// is.
     pub peer: UserId,
     pub state: ChatState,
     /// This phone saw that the account that started the chat created the
@@ -280,7 +296,11 @@ pub(crate) struct Chat {
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<ChatRequest>,
-    pub registration: Registration,
+    /// `None` when the user had the chat before this phone, and what was
+    /// registered then is lost. Until the user confirms the peer the chat has
+    /// no [`Standing::Proceed`], and nothing goes out in it or comes in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration: Option<Registration>,
     /// The last word on the peer's identity.
     #[serde(default)]
     pub standing: Standing,
@@ -290,7 +310,8 @@ pub(crate) struct Chat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updating: Option<Timestamp>,
     /// The accounts in the room that do not belong there, in the order of
-    /// their IDs and no more than [`MAX_OTHERS`].
+    /// their IDs and no more than [`MAX_OTHERS`]; or, while there is no
+    /// [`Chat::peer`], those that can be the peer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<OtherAccount>,
     /// The server of this account ended the chat, or the request: its
@@ -316,6 +337,19 @@ pub(crate) struct Chat {
     /// The peer record on the server is older than the registration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_due: bool,
+    /// The chat came with a backup, and this phone has not compared it with
+    /// the peer record yet: the user may have confirmed the peer again since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_unread: bool,
+    /// The next record also takes the place of one that another record key
+    /// sealed. Only since this phone has the key that it has: one of another
+    /// phone may be sealed with a later one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reseal: bool,
+    /// This phone found the chat on the server, and lacks what was in it
+    /// before. A backup that comes later brings that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_found: bool,
     /// This chat's own choice for "never through the server"; `None` follows
     /// the default of all chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,10 +396,14 @@ impl Chat {
         room_id: RoomId,
         peer: UserId,
         state: ChatState,
-        registration: Registration,
+        registration: Option<Registration>,
         request: ChatRequest,
         policy: Policy,
     ) -> Self {
+        let standing = match registration {
+            Some(_) => Standing::Proceed,
+            None => Standing::Ask,
+        };
         Self {
             v: VERSION,
             room_id,
@@ -380,7 +418,7 @@ impl Chat {
             last_activity: request.at,
             request: Some(request),
             registration,
-            standing: Standing::Proceed,
+            standing,
             others: Vec::new(),
             server_blocked: false,
             requested: BTreeSet::new(),
@@ -388,6 +426,9 @@ impl Chat {
             looked: None,
             accepted: false,
             record_due: false,
+            record_unread: false,
+            reseal: false,
+            is_found: false,
             never_server: None,
             hide_ip: None,
             policy,
@@ -400,6 +441,42 @@ impl Chat {
             gaps: Vec::new(),
             nudged: Vec::new(),
         }
+    }
+
+    /// A chat that the user had before this phone, as the server has it. The
+    /// last thing in it was `at` that time.
+    pub fn found(
+        room_id: RoomId,
+        peer: UserId,
+        state: ChatState,
+        registration: Option<Registration>,
+        at: Timestamp,
+        policy: Policy,
+    ) -> Self {
+        let request = ChatRequest {
+            note: None,
+            source: None,
+            at,
+        };
+        let is_lost = registration.is_none();
+        let mut chat = Self::new(room_id, peer, state, registration, request, policy);
+        chat.stand_at(state);
+        chat.room_checked = true;
+        chat.checked = Timestamp::UNIX_EPOCH;
+        chat.reseal = is_lost;
+        chat.is_found = true;
+        chat
+    }
+
+    /// The members of the room say that a chat from before this phone is in
+    /// `state`. The note of a request that still waits is lost.
+    pub fn stand_at(&mut self, state: ChatState) {
+        self.state = state;
+        self.request = (state == ChatState::Requested).then_some(ChatRequest {
+            note: None,
+            source: None,
+            at: self.last_activity,
+        });
     }
 
     /// The conversation of the direct chat in `room_id`.
@@ -433,62 +510,111 @@ impl Chat {
         (chat.v == VERSION && chat.id() == record.id).then_some(chat)
     }
 
-    /// The rule for the room keys of the chat: they are for the registered
-    /// peer alone.
-    pub fn key_rule(&self) -> KeyRule {
-        KeyRule::Direct {
-            peer: self.peer.clone(),
-            master_key: self.registration.master_key.clone(),
-        }
+    /// Whether anybody knows which account the peer is.
+    pub fn has_peer(&self) -> bool {
+        self.peer != nobody()
     }
 
-    /// The peer record that this registration gives.
-    pub fn peer_record(&self) -> PeerRecord {
-        PeerRecord::new(self.room_id.clone(), self.peer.clone(), &self.registration)
+    /// The registered identity of the peer.
+    pub fn master_key(&self) -> Option<&MasterKey> {
+        self.registration.as_ref().map(|registration| &registration.master_key)
+    }
+
+    /// The registration, for a check of the peer's identity.
+    pub fn registered(&self) -> identity::Registration<'_> {
+        self.master_key()
+            .map_or(identity::Registration::Lost, identity::Registration::Key)
+    }
+
+    /// The rule for the room keys of the chat: they are for the registered
+    /// peer alone.
+    pub fn key_rule(&self) -> Option<KeyRule> {
+        let master_key = self.master_key()?.clone();
+        let peer = self.peer.clone();
+        Some(KeyRule::Direct { peer, master_key })
+    }
+
+    /// The peer record that the registration gives.
+    pub fn peer_record(&self) -> Option<PeerRecord> {
+        let registration = self.registration.as_ref()?;
+        Some(PeerRecord::new(self.room_id.clone(), self.peer.clone(), registration))
+    }
+
+    /// Whether the peer record on the server may say what this phone does not
+    /// know.
+    pub fn waits_for_record(&self) -> bool {
+        self.state != ChatState::Incoming && (self.registration.is_none() || self.record_unread)
     }
 
     /// Goes by `registration` from now on. Gives whether that is another
     /// identity than before.
     pub fn go_by(&mut self, registration: Registration) -> bool {
-        let is_new = self.registration.master_key != registration.master_key;
+        let is_new = self.master_key().is_some_and(|key| *key != registration.master_key);
         if is_new {
             // The devices of the other identity do not count.
             self.requested.clear();
         }
-        self.registration = registration;
+        self.registration = Some(registration);
         // Until now no request went out.
         self.looked = None;
         self.record_due = self.state != ChatState::Incoming;
         is_new
     }
 
+    /// Whether both this and what a backup has of the same chat know the
+    /// peer, and it is not the same.
+    pub fn is_with_another(&self, theirs: &Self) -> bool {
+        let both_know = self.registration.is_some() && theirs.registration.is_some();
+        both_know && self.peer != theirs.peer
+    }
+
     /// Takes in what a backup has of the same chat. What this phone has
     /// stays, but for how far the chat came: a request may still wait here
     /// whose answer the other phone got.
+    ///
+    /// When this phone only found the chat on the server, the backup knows
+    /// better how far it came and what the request said. What changed since,
+    /// the members of the room say again at the next start.
     pub fn take_in(&mut self, theirs: Self) {
         let stage = |state| match state {
             ChatState::Requested | ChatState::Incoming => 0,
             ChatState::Declined => 1,
             ChatState::Active | ChatState::PeerLeft => 2,
         };
-        if stage(self.state) < stage(theirs.state) {
+        let is_new = self.is_found && !theirs.is_found;
+        if is_new || stage(self.state) < stage(theirs.state) {
+            // There is a peer record only of what the user accepted.
+            self.accepted = theirs.state == ChatState::Incoming && self.registration.is_some();
             self.state = theirs.state;
             self.server_blocked = theirs.server_blocked;
             self.request = theirs.request;
             self.requested = theirs.requested;
-            self.accepted = false;
+            self.requested_from = theirs.requested_from;
+            self.looked = theirs.looked;
         }
+        self.is_found &= theirs.is_found;
         self.room_checked |= theirs.room_checked;
         self.record_due |= theirs.record_due;
-        let registration = self.registration.clone().or(theirs.registration);
-        if registration != self.registration {
-            self.go_by(registration);
+        if let Some(registration) = theirs.registration {
+            match self.registration.clone() {
+                Some(ours) => {
+                    let counts = ours.or(registration);
+                    if self.registration.as_ref() != Some(&counts) {
+                        self.go_by(counts);
+                    }
+                }
+                // The backup knows whom this phone had to ask for.
+                None => {
+                    (self.peer, self.standing, self.others) = (theirs.peer, theirs.standing, theirs.others);
+                    self.go_by(registration);
+                }
+            }
         }
         self.name = self.name.take().or(theirs.name);
         self.display_name = self.display_name.take().or(theirs.display_name);
         // Without a choice of its own the chat follows the default of this
         // phone, and an old choice against that lifts nothing.
-        let strict = |choice: Option<bool>| choice.filter(|on| *on);
+        let strict = |choice: Option<bool>| choice.filter(|on| is_new || *on);
         self.never_server = self.never_server.or(strict(theirs.never_server));
         self.hide_ip = self.hide_ip.or(strict(theirs.hide_ip));
         if self.policy.clock < theirs.policy.clock {
@@ -528,8 +654,12 @@ impl Chat {
 
     /// The alerts, in their order.
     pub fn alerts(&self) -> Vec<ChatAlert> {
+        if !self.has_peer() {
+            return vec![ChatAlert::PeerChoiceNeeded];
+        }
         let identity = match self.standing {
             Standing::Proceed => None,
+            Standing::Ask if self.registration.is_none() => Some(ChatAlert::PeerUnconfirmed),
             Standing::Ask => Some(ChatAlert::IdentityChanged),
             Standing::Updating => Some(ChatAlert::IdentityUpdating),
             Standing::Refuse => Some(ChatAlert::IdentityRefused),
@@ -557,18 +687,42 @@ impl Chat {
 /// invited to it.
 pub(crate) fn others(members: &[Member], both: [&UserId; 2]) -> Vec<OtherAccount> {
     let is_other = |member: &&Member| member.membership.is_active() && !both.contains(&&member.user_id);
+    first_of(members.iter().filter(is_other).collect())
+}
+
+/// Who can be the peer of a chat that `me` started in a room with these
+/// members: whoever is or was in it, or invited to it. A server that adds an
+/// account can also have the peer leave.
+pub(crate) fn candidates(members: &[Member], me: &UserId) -> Vec<OtherAccount> {
+    let can_be = |member: &&Member| member.membership != Membership::Knock && member.user_id != *me;
+    first_of(members.iter().filter(can_be).collect())
+}
+
+/// The first [`MAX_OTHERS`] of `members`, those who left last.
+fn first_of(mut members: Vec<&Member>) -> Vec<OtherAccount> {
     let name = |name: &String| name.chars().take(MAX_NAME_CHARS).collect();
-    let others = members.iter().filter(is_other).map(|member| OtherAccount {
+    members.sort_by_key(|member| (!member.membership.is_active(), &member.user_id));
+    let first = members.into_iter().take(MAX_OTHERS).map(|member| OtherAccount {
         user_id: member.user_id.clone(),
         name: member.display_name.as_ref().map(name),
     });
-    let mut others: Vec<_> = others.collect();
-    others.sort_by(|a, b| a.user_id.cmp(&b.user_id));
-    others.truncate(MAX_OTHERS);
-    others
+    first.collect()
 }
 
-fn membership(members: &[Member], user: &UserId) -> Option<Membership> {
+/// Where a chat stands whose peer is one of these accounts, by what they are
+/// in its room. `own` when this account started it.
+pub(crate) fn state_by<'a>(peers: impl Iterator<Item = &'a Member> + Clone, own: bool) -> ChatState {
+    let has = |membership| peers.clone().any(|peer| peer.membership == membership);
+    if has(Membership::Join) {
+        ChatState::Active
+    } else if own && has(Membership::Invite) {
+        ChatState::Requested
+    } else {
+        ChatState::PeerLeft
+    }
+}
+
+pub(crate) fn membership(members: &[Member], user: &UserId) -> Option<Membership> {
     members.iter().find(|m| m.user_id == *user).map(|m| m.membership)
 }
 
@@ -625,6 +779,35 @@ mod tests {
         assert_eq!(others(&members, [&me, &peer]), expected.collect::<Vec<_>>());
     }
 
+    #[test]
+    fn whoever_was_in_the_room_can_be_the_peer() {
+        use Membership::{Ban, Invite, Join, Knock, Leave};
+        let user = |name: &str| UserId::new(format!("@{name}:hs1.usir.test"));
+        let member = |(name, membership): (&str, Membership)| Member {
+            user_id: user(name),
+            membership,
+            display_name: None,
+        };
+        let members = [
+            ("me", Join),
+            ("banned", Ban),
+            ("asks", Knock),
+            ("gone", Leave),
+            ("there", Join),
+            ("invited", Invite),
+        ];
+        let found = candidates(&members.map(member), &user("me"));
+        let found: Vec<_> = found.into_iter().map(|account| account.user_id).collect();
+        assert_eq!(found, ["invited", "there", "banned", "gone"].map(user));
+
+        // Those who are there count first when there are too many.
+        let left = (0..MAX_OTHERS).map(|number| member((&format!("a{number:02}"), Leave)));
+        let mut members: Vec<_> = left.collect();
+        members.push(member(("there", Join)));
+        let found = candidates(&members, &user("me"));
+        assert_eq!((found.len(), &found[0].user_id), (MAX_OTHERS, &user("there")));
+    }
+
     /// Who is registered `at` that time.
     fn registered(key: &str, at: i64, confirmed: bool) -> Registration {
         Registration {
@@ -651,7 +834,92 @@ mod tests {
             at: Timestamp::from_millis(at),
         };
         let (room, peer) = (RoomId::new("!room:hs1.usir.test"), UserId::new("@peer:hs1.usir.test"));
-        Chat::new(room, peer, state, registration, request, policy(0))
+        Chat::new(room, peer, state, Some(registration), request, policy(0))
+    }
+
+    /// The same, whose registration is lost.
+    fn lost(state: ChatState) -> Chat {
+        let chat = chat(state, registered("key", 1, false), 1);
+        let request = chat.request.expect("a request");
+        Chat::new(chat.room_id, chat.peer, state, None, request, policy(0))
+    }
+
+    #[test]
+    fn the_user_is_asked_who_the_peer_is_once_the_registration_is_lost() {
+        use ChatAlert::{ExtraAccount, IdentityChanged, IdentityRefused, IdentityUpdating};
+        use ChatAlert::{PeerChoiceNeeded, PeerUnconfirmed};
+        let known = chat(ChatState::Active, registered("key", 1, false), 1);
+        assert_eq!((known.standing, known.alerts()), (Standing::Proceed, vec![]));
+        assert_eq!(known.registered(), identity::Registration::Key(&MasterKey::new("key")));
+        let unknown = lost(ChatState::Active);
+        assert_eq!(
+            (unknown.standing, unknown.alerts()),
+            (Standing::Ask, vec![PeerUnconfirmed])
+        );
+        assert_eq!(unknown.registered(), identity::Registration::Lost);
+        assert_eq!(unknown.peer_record(), None);
+
+        let another = OtherAccount {
+            user_id: UserId::new("@another:hs1.usir.test"),
+            name: None,
+        };
+        for (standing, of_known, of_unknown) in [
+            (Standing::Ask, IdentityChanged, PeerUnconfirmed),
+            (Standing::Updating, IdentityUpdating, IdentityUpdating),
+            (Standing::Refuse, IdentityRefused, IdentityRefused),
+        ] {
+            for (chat, alert) in [(&known, of_known), (&unknown, of_unknown)] {
+                let others = vec![another.clone()];
+                let mut chat = Chat {
+                    standing,
+                    others,
+                    ..chat.clone()
+                };
+                assert_eq!(chat.alerts(), [ExtraAccount, alert]);
+                assert!(!chat.is_open());
+                // Without a peer there is no identity either.
+                chat.peer = nobody();
+                assert_eq!(chat.alerts(), [PeerChoiceNeeded]);
+            }
+        }
+        // The archive has it all again.
+        for chat in [known, unknown] {
+            assert_eq!(Chat::from_record(&chat.to_record()), Some(chat));
+        }
+    }
+
+    #[test]
+    fn a_backup_says_who_the_peer_is_that_this_phone_would_ask_for() {
+        let theirs = Chat {
+            standing: Standing::Ask,
+            ..chat(ChatState::Active, registered("key", 1, false), 1)
+        };
+        let mut unknown = lost(ChatState::Active);
+        assert!(!unknown.is_with_another(&theirs) && !theirs.is_with_another(&unknown));
+        let mut without_peer = Chat {
+            peer: nobody(),
+            others: vec![OtherAccount {
+                user_id: theirs.peer.clone(),
+                name: None,
+            }],
+            ..unknown.clone()
+        };
+        assert!(!without_peer.is_with_another(&theirs));
+        for ours in [&mut unknown, &mut without_peer] {
+            ours.take_in(theirs.clone());
+            assert_eq!((&ours.peer, &ours.registration), (&theirs.peer, &theirs.registration));
+            assert_eq!((ours.standing, &ours.others), (Standing::Ask, &vec![]));
+            assert!(ours.record_due);
+        }
+        // A backup that does not know it either says nothing.
+        let mut ours = theirs.clone();
+        ours.take_in(lost(ChatState::Active));
+        assert_eq!(ours, theirs);
+        let stranger = Chat {
+            peer: UserId::new("@another:hs1.usir.test"),
+            ..theirs.clone()
+        };
+        assert!(stranger.is_with_another(&theirs));
     }
 
     #[test]
@@ -742,6 +1010,68 @@ mod tests {
         }
     }
 
+    /// The phone knows such a chat from the server alone.
+    #[test]
+    fn a_backup_says_how_far_a_chat_came_that_this_phone_only_found() {
+        use ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+        let at = Timestamp::from_millis;
+        for here in [Requested, Active, PeerLeft] {
+            for there in [Requested, Incoming, Active, Declined, PeerLeft] {
+                for has_record in [true, false] {
+                    let mut backup = chat(there, registered("key", 2, false), 2);
+                    backup.requested.insert(DeviceKey::new("device"));
+                    (backup.never_server, backup.hide_ip) = (Some(false), Some(true));
+                    let registration = has_record.then(|| registered("key", 1, false));
+                    let (room, peer) = (backup.room_id.clone(), backup.peer.clone());
+                    let mut ours = Chat::found(room, peer, here, registration, at(3), policy(3));
+                    assert_eq!(ours.waits_for_record(), !has_record);
+                    ours.take_in(backup.clone());
+                    assert_eq!((ours.state, &ours.request), (there, &backup.request));
+                    assert_eq!(ours.requested, backup.requested);
+                    assert_eq!((ours.never_server, ours.hide_ip), (Some(false), Some(true)));
+                    assert_eq!(ours.last_activity, at(3));
+                    // The record is there because the user accepted.
+                    assert_eq!(ours.accepted, there == Incoming && has_record, "{here:?} {there:?}");
+                    assert!(!ours.is_found);
+                    // A second time it is a chat like any other.
+                    let known = ours.clone();
+                    ours.take_in(chat(Requested, registered("key", 1, false), 1));
+                    assert_eq!(ours.state, known.state);
+                    assert_eq!(ours.request, known.request);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn where_a_chat_stands_that_is_on_the_server() {
+        use Membership::{Ban, Invite, Join, Leave};
+        let stands = |memberships: &[Membership], own| {
+            let members = memberships.iter().enumerate().map(|(number, membership)| Member {
+                user_id: UserId::new(format!("@peer{number}:hs1.usir.test")),
+                membership: *membership,
+                display_name: None,
+            });
+            state_by(members.collect::<Vec<_>>().iter(), own)
+        };
+        for (memberships, own, expected) in [
+            (&[Join][..], true, ChatState::Active),
+            (&[Join], false, ChatState::Active),
+            (&[Invite], true, ChatState::Requested),
+            // Who started the chat has left it, and only the server can have
+            // it invited.
+            (&[Invite], false, ChatState::PeerLeft),
+            (&[Leave], true, ChatState::PeerLeft),
+            (&[Ban], false, ChatState::PeerLeft),
+            (&[], false, ChatState::PeerLeft),
+            // Nobody knows yet which of them the peer is.
+            (&[Leave, Invite], true, ChatState::Requested),
+            (&[Invite, Join], true, ChatState::Active),
+        ] {
+            assert_eq!(stands(memberships, own), expected, "{memberships:?} {own}");
+        }
+    }
+
     #[test]
     fn a_chat_goes_by_the_latest_settings_that_either_side_told() {
         let at = |state| chat(state, registered("key", 1, false), 1);
@@ -783,7 +1113,7 @@ mod tests {
                 ours.requested.insert(DeviceKey::new("device"));
                 ours.looked = Some(Timestamp::UNIX_EPOCH);
                 ours.take_in(chat(state, registered(theirs, 1, false), 1));
-                assert_eq!(ours.registration, registered(theirs, 1, false));
+                assert_eq!(ours.registration, Some(registered(theirs, 1, false)));
                 assert_eq!(ours.requested.is_empty(), is_new);
                 assert_eq!((ours.looked, ours.record_due), (None, tells));
             }
