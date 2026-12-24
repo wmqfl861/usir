@@ -209,14 +209,8 @@ class _ToldState extends State<_Told> with AutomaticKeepAliveClientMixin {
               SectionRow(title: texts.adminClosingReason, subtitle: why),
           ],
         ),
-        // By itself, below a title that says whose words these are: the app
-        // vouches for none of them.
         if (message != null)
-          NoticeCard(
-            key: const Key('closing.words'),
-            title: texts.adminClosingWords,
-            text: message,
-          ),
+          OperatorWords(key: const Key('closing.words'), text: message),
       ],
     );
   }

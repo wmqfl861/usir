@@ -628,6 +628,18 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'The operator of your server had suspended this account. Now the time to appeal is over, and the server no longer knows this phone. Most likely the operator has closed the account, which cannot be undone. Or the account has been logged in to on another phone. Log in again to find out. The messages on this phone are still here to read and to export.';
 
   @override
+  String get accountStoppedStillIn => 'If you can still log in';
+
+  @override
+  String accountStoppedStillInText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': 'They have your 12 words or your key file, so replace the key right after logging in.',
+      'other': 'Right after logging in, change the password of your mailbox, Google or Apple account. If you log in with codes, set a login passphrase as well.',
+    });
+    return 'Then the account has not been closed; it was logged in to on another phone. If that was not you, somebody is in your account. $_temp0';
+  }
+
+  @override
   String get accountGoneHeading => 'The account no longer exists';
 
   @override
@@ -657,9 +669,6 @@ class AccountLocalizationsEn extends AccountLocalizations {
   @override
   String get accountSuspendedNoReason =>
       'The operator gave none. You can ask them.';
-
-  @override
-  String get accountSuspendedWords => 'What the operator wrote to you';
 
   @override
   String get accountAppeal => 'You can appeal';

@@ -871,9 +871,6 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminClosingNoReason => '运营者没有写明，可以去问。';
 
   @override
-  String get adminClosingWords => '运营者写给你的话';
-
-  @override
   String get adminClosingAppeal => '可以申诉';
 
   @override

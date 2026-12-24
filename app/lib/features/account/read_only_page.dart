@@ -212,14 +212,8 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
             ..._suspension(context, suspension),
             if (session.isSuspended) _appeal(context, suspension, server),
           ],
-          if (session.reason == SessionReason.deviceGone && _login != null)
-            NoticeCard(
-              tone: Tone.warning,
-              title: texts.accountDeviceGoneNotYou,
-              text: texts.accountDeviceGoneNotYouText(
-                _login is LoginIdentity_Key ? 'key' : 'other',
-              ),
-            ),
+          if (_login case final login?)
+            ?_intruder(texts, session.reason, login),
           if (canLogInAgain(session.reason)) ..._method(context, server),
         ],
       ),
@@ -261,6 +255,28 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
     _ => (texts.accountDeviceGoneHeading, texts.accountDeviceGoneText),
   };
 
+  /// What to do if somebody else is in the account, where that is possible.
+  static Widget? _intruder(
+    AccountLocalizations texts,
+    SessionReason? reason,
+    LoginIdentity login,
+  ) {
+    final kind = login is LoginIdentity_Key ? 'key' : 'other';
+    return switch (reason) {
+      SessionReason.deviceGone => NoticeCard(
+        tone: Tone.warning,
+        title: texts.accountDeviceGoneNotYou,
+        text: texts.accountDeviceGoneNotYouText(kind),
+      ),
+      // Most likely there is nobody: the operator has closed the account.
+      SessionReason.accountStopped => NoticeCard(
+        title: texts.accountStoppedStillIn,
+        text: texts.accountStoppedStillInText(kind),
+      ),
+      _ => null,
+    };
+  }
+
   /// Since when and why the account is suspended, or was before the operator
   /// closed it.
   static List<Widget> _suspension(
@@ -283,14 +299,8 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
             SectionRow(title: texts.accountSuspendedReason, subtitle: why),
         ],
       ),
-      // By itself, below a title that says whose words these are: the app
-      // vouches for none of them.
       if (message != null)
-        NoticeCard(
-          key: const Key('readOnly.words'),
-          title: texts.accountSuspendedWords,
-          text: message,
-        ),
+        OperatorWords(key: const Key('readOnly.words'), text: message),
     ];
   }
 

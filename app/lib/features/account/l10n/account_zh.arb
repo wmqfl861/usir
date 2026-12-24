@@ -800,6 +800,19 @@
   "@accountStoppedText": {
     "description": "The same in full: why that is likely, what else it can be, and how to find out"
   },
+  "accountStoppedStillIn": "要是还登录得了",
+  "@accountStoppedStillIn": {
+    "description": "Title of the note about an account that turns out not to be closed; it is read before logging in again, because the page is gone afterwards"
+  },
+  "accountStoppedStillInText": "那账号没有被停用，是在另一台手机上登录过。如果那不是你，就是有人进了你的账号。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后马上更换密钥。} other{登录以后，马上换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}",
+  "@accountStoppedStillInText": {
+    "description": "What that means and what to do then; by the kind of account",
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
   "accountGoneHeading": "服务器上没有这个账号了",
   "@accountGoneHeading": {
     "description": "Page about an account that the server says was deleted or closed"
@@ -835,10 +848,6 @@
   "accountSuspendedNoReason": "运营者没有写明，可以去问。",
   "@accountSuspendedNoReason": {
     "description": "Below accountSuspendedReason when the operator gave no reason and wrote nothing"
-  },
-  "accountSuspendedWords": "运营者写给你的话",
-  "@accountSuspendedWords": {
-    "description": "Title of a note with nothing but what the operator of the server wrote about the suspension: these words are not the app's own"
   },
   "accountAppeal": "可以申诉",
   "@accountAppeal": {
