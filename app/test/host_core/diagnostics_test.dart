@@ -118,6 +118,22 @@ void main() {
     }
   });
 
+  test('two phones need the account for the tests', () async {
+    const network = TestNetwork(name: '移动-5G-广州', inMainland: true);
+    const other = '@other:usir.test';
+    expect(await api.testAccount(), isNull);
+    for (final start in [
+      () => api.waitForPhones(network: network),
+      () => api.meetPhone(userId: other),
+      () => api.measureDirect(userId: other, rounds: 1),
+    ]) {
+      await expectLater(
+        start(),
+        _fails(ErrorKind.unauthorized, 'USIR_CLIENT_NO_SESSION'),
+      );
+    }
+  });
+
   test('an archive is measured only after the app has started again', () async {
     expect(await api.archiveMeasurement(), ArchiveMeasurement.none);
     await expectLater(api.measureArchive(), _fails(ErrorKind.notFound));

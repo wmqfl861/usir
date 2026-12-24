@@ -2,6 +2,7 @@
 
 // What the pages that measure something have in common.
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/error.dart';
@@ -96,6 +97,53 @@ class StopButton extends StatelessWidget {
     label: MeasureLocalizations.of(context).measureStop,
     rank: ButtonRank.secondary,
     onPressed: run.stop,
+  );
+}
+
+/// A field for a few words of the tester.
+class MeasureField extends StatelessWidget {
+  const MeasureField({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.helper,
+    required this.enabled,
+    this.keyboard,
+    this.longest,
+  });
+
+  /// What is in it.
+  final TextEditingController controller;
+
+  /// What to type into it.
+  final String label;
+
+  /// An example, or where to find it.
+  final String helper;
+
+  /// Whether it can be changed now.
+  final bool enabled;
+
+  /// The keyboard for it.
+  final TextInputType? keyboard;
+
+  /// How many characters it takes.
+  final int? longest;
+
+  @override
+  Widget build(BuildContext context) => LabeledField(
+    label: label,
+    field: (label) => TextField(
+      controller: controller,
+      enabled: enabled,
+      autocorrect: false,
+      keyboardType: keyboard,
+      inputFormatters: [
+        if (longest case final longest?)
+          LengthLimitingTextInputFormatter(longest),
+      ],
+      decoration: InputDecoration(label: label, helperText: helper),
+    ),
   );
 }
 

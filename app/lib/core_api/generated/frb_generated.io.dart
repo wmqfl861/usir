@@ -1023,6 +1023,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TaskProgress dco_decode_box_autoadd_task_progress(dynamic raw);
 
   @protected
+  TestNetwork dco_decode_box_autoadd_test_network(dynamic raw);
+
+  @protected
   TimelineItem dco_decode_box_autoadd_timeline_item(dynamic raw);
 
   @protected
@@ -1821,6 +1824,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskProgress dco_decode_task_progress(dynamic raw);
+
+  @protected
+  TestNetwork dco_decode_test_network(dynamic raw);
 
   @protected
   TimelineDiff dco_decode_timeline_diff(dynamic raw);
@@ -2870,6 +2876,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TestNetwork sse_decode_box_autoadd_test_network(SseDeserializer deserializer);
+
+  @protected
   TimelineItem sse_decode_box_autoadd_timeline_item(
     SseDeserializer deserializer,
   );
@@ -3824,6 +3833,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskProgress sse_decode_task_progress(SseDeserializer deserializer);
+
+  @protected
+  TestNetwork sse_decode_test_network(SseDeserializer deserializer);
 
   @protected
   TimelineDiff sse_decode_timeline_diff(SseDeserializer deserializer);
@@ -5120,6 +5132,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_test_network(
+    TestNetwork self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_timeline_item(
     TimelineItem self,
     SseSerializer serializer,
@@ -6335,6 +6353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_task_progress(TaskProgress self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_test_network(TestNetwork self, SseSerializer serializer);
 
   @protected
   void sse_encode_timeline_diff(TimelineDiff self, SseSerializer serializer);

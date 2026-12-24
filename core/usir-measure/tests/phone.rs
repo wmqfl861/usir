@@ -9,6 +9,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use usir_core::account::{Account, Parts, Phase};
 use usir_core::login::Logins;
+use usir_core::{Host, Online};
 use usir_measure::notices::Way;
 use usir_measure::phone::{Phone, Progress, codes};
 use usir_testkit::block_on;
@@ -16,10 +17,10 @@ use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeDevices, FakeMatrix};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_testkit::server_api::{FakeServer, FakeServers};
-use usir_types::error::codes::{M_UNKNOWN_TOKEN, NO_SESSION};
+use usir_types::error::codes::{INVALID_INPUT, M_UNKNOWN_TOKEN, NO_SESSION};
 use usir_types::error_codes::USIR_AUTH_INVITE_CODE_REQUIRED;
 use usir_types::identity::MnemonicLanguage;
-use usir_types::{ErrorKind, SecretStore, UserId, UsirError};
+use usir_types::{ErrorKind, LifecycleState, NetworkState, SecretStore, UserId, UsirError};
 
 const SERVER: &str = "fake.usir.test";
 
@@ -29,6 +30,7 @@ struct App {
     server: FakeServer,
     account: Account,
     logins: Logins,
+    online: Online,
     secrets: Arc<dyn SecretStore>,
     clock: ManualClock,
 }
@@ -51,8 +53,11 @@ impl App {
             rng: Arc::new(SeededRng::new(1)),
         };
         let account = Account::open(parts).await.expect("open the account");
+        let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
+        let rng = Arc::new(SeededRng::new(2));
         Self {
             logins: Logins::new(&account, Arc::new(servers), Arc::new(clock.clone())),
+            online: Online::start(&account, &host, Arc::new(clock.clone()), rng),
             dir,
             server,
             account,
@@ -66,6 +71,7 @@ impl App {
             data_dir: self.dir.path(),
             account: &self.account,
             logins: &self.logins,
+            online: &self.online,
             secrets: &self.secrets,
             clock: &self.clock,
         }
@@ -99,6 +105,9 @@ fn an_account_is_made_for_the_test_and_goes_with_it() {
         assert_eq!(app.user().as_ref(), Some(waiting.user_id()));
         phone.prepare(SERVER, None).await.expect("nothing to do");
         assert_eq!(app.user().as_ref(), Some(waiting.user_id()));
+        let day = Duration::from_secs(24 * 60 * 60);
+        let too_many = phone.start_notices(Way::Google, 101, day, None).await;
+        assert_eq!(too_many.expect_err("too many").code, INVALID_INPUT);
 
         phone.end().await.expect("end");
         assert_eq!((phone.notices(), app.user()), (Progress::None, None));

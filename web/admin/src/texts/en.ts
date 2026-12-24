@@ -656,6 +656,8 @@ export const OVERVIEW_TEXT = {
   intro:
     "What waits on this server now, and how registering is set. Each number is that of the first page of a list; “or more” means that there are more pages.",
   reports: "Open reports",
+  directoryReview: "Communities waiting for the directory's review",
+  directoryReports: "Open reports in the directory",
   suspended: "Suspended accounts",
   blockedServers: "Blocked servers",
   blockedCommunities: "Blocked communities",
