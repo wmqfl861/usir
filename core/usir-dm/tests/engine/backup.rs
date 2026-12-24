@@ -14,6 +14,7 @@ use usir_dm::engine::{Block, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, Progre
 use usir_dm::view::{self, ChatRow};
 use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, ModuleImported, RecalledBy};
+use usir_types::matrix::EventEncryption;
 use usir_types::{Archive, ConversationId, CryptoGateway, MatrixGateway, MessageId, RoomId};
 
 use crate::network::Call;
@@ -1273,27 +1274,65 @@ fn talking_late(has_seen: bool) -> (World, Phone, Phone, ConversationId) {
     (world, alice, bob, chat)
 }
 
-/// The file ends in front of the message, and Bob's phone sends it to the new
-/// one.
+/// The room key of what the user of `phone` wrote last in `chat`.
+fn own_room_key(world: &mut World, phone: &Phone, chat: &ConversationId) -> Vec<Value> {
+    let (client, room) = (phone.client(), room_of(chat));
+    let (_, event) = phone.network.copies_in(&room).pop().expect("it is on the server");
+    let event = world.call(async move { client.event(&room, &event).await.unwrap() });
+    let EventEncryption::Decrypted { room_key, .. } = event.encryption else {
+        panic!("{event:?} opens");
+    };
+    let mut keys = room_keys(world, phone);
+    keys.retain(|key| key["session_id"] == room_key.as_str());
+    assert_eq!(keys.len(), 1);
+    keys
+}
+
+/// The import ends in front of the message, and Bob's phone sends it to the
+/// new one. The app has not run there before the import, or not synced, or it
+/// has, and got what Alice wrote behind the message from the server.
 #[test]
 fn what_the_user_has_seen_is_no_news_when_it_comes_again() {
-    for (has_synced, has_seen) in [(false, false), (false, true), (true, false), (true, true)] {
+    #[derive(Clone, Copy)]
+    enum First {
+        Import,
+        Start,
+        Sync,
+    }
+    let firsts = [First::Import, First::Start, First::Sync];
+    for (first, has_seen) in firsts.into_iter().flat_map(|first| [(first, false), (first, true)]) {
         let (mut world, alice, bob, chat) = talking_late(has_seen);
         let rows = world.backup(&alice);
         let is_message = |row: &ArchiveRow| matches!(row, ArchiveRow::Message(message) if !message.is_note());
         let end = rows.iter().position(is_message).expect("the message");
-        let mut alice = if has_synced {
-            synced_before(&mut world, alice, false, &[])
+        let (rows, from) = (&rows[..end], ImportSource::File);
+        let own_key = own_room_key(&mut world, &alice, &chat);
+        let alice = if let First::Import = first {
+            let disk = Arc::default();
+            world.import_to(&disk, rows, from);
+            world.replace_phone(alice, disk.copy(), &[])
         } else {
-            world.blank_phone(alice, &[])
+            let mut alice = match first {
+                First::Sync => synced_before(&mut world, alice, false, &[]),
+                _ => world.blank_phone(alice, &[]),
+            };
+            if let First::Sync = first {
+                take_room_keys(&mut world, &alice, own_key);
+                world.run();
+            }
+            world.import(&mut alice, rows, from);
+            alice
         };
-        world.import(&mut alice, &rows[..end], ImportSource::File);
         world.sync(&alice);
-        assert_eq!(world.messages(&alice, &chat), []);
+        let own = match first {
+            First::Sync => said(&[("alice", "Hello?")]),
+            _ => Vec::new(),
+        };
+        assert_eq!(world.messages(&alice, &chat), own);
         bob.identity.devices_changed(&alice.user);
         world.pass(MINUTE);
         world.sync_all(&[&bob, &alice]);
-        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
+        assert_eq!(world.messages(&alice, &chat), [said(&[("bob", "Hello")]), own].concat());
         assert_eq!(world.unread(&alice, &chat), u32::from(!has_seen));
     }
 }

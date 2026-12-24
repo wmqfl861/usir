@@ -116,11 +116,13 @@ impl Core {
 
     /// Reads back what this phone found and what it sealed.
     pub async fn load_found(&mut self, conversations: &[ConversationRecord]) -> Result<()> {
-        let this = self.read::<ThisDevice>().await?.pop();
-        let this = this.filter(|this| this.device == self.device);
-        self.awaits_first_sync = this.as_ref().is_none_or(|this| !this.has_synced);
+        let last = self.read::<ThisDevice>().await?.pop();
+        let this = last.as_ref().filter(|last| last.device == self.device);
+        self.awaits_first_sync = this.is_none_or(|this| !this.has_synced);
         if this.is_none() {
             self.unsaved.insert(Kept::Device);
+        }
+        if last.is_some_and(|last| last.device != self.device) {
             // The account may have been on another phone since the archive got
             // its last message.
             let now = self.now();

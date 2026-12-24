@@ -14,11 +14,12 @@
 //! phone, and none of that holds up the receipts.
 //!
 //! Such a key does not say who wrote the message, and the server can add one
-//! of its own. So the archive has these messages with a mark, they count as
-//! seen, and neither what they say nor that they are there decides anything:
-//! a request is not accepted by them, and the peer hears nothing of them. A
-//! message that the peer had no receipt for it sends anew, and that copy
-//! takes the place of the marked one ([`Core::receive`]).
+//! of its own. So the archive has these messages with a mark, they do not
+//! count as unread, and neither what they say nor that they are there decides
+//! anything: a request is not accepted by them, and the peer hears nothing of
+//! them. A message that the peer had no receipt for it sends anew, and that
+//! copy takes the place of the marked one ([`Core::receive`]). It is unread
+//! then, unless the user has seen the other one.
 
 use std::collections::BTreeSet;
 
@@ -88,8 +89,14 @@ impl Core {
             Ok(Some(_)) if is_own => return self.on_copy(id, &msg.id, &event.event_id).await,
             _ => return,
         }
-        let at = event.origin_server_ts;
+        let (at, message) = (event.origin_server_ts, msg.id.clone());
+        let is_news = !is_own && self.is_news(id, &msg, None);
         self.deliver(id, |line, _| line.on_past(msg, is_own, at));
+        if is_news {
+            // It counts from when the peer's phone sends it, unless the user
+            // has seen it here by then.
+            self.note_unread(id, &message).await;
+        }
         if let Some(chat) = self.chats.get_mut(id) {
             chat.last_activity = chat.last_activity.max(at);
             self.unsaved.insert(Kept::Chat(id.clone()));

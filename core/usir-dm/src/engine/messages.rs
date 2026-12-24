@@ -224,7 +224,26 @@ impl Core {
         self.deliver(id, |line, _| line.compare(found));
         let (places, is_over) = (self.both_ends(id).await?, self.chats[id].state == ChatState::PeerLeft);
         self.deliver(id, |line, _| line.fit_lines(&places, is_over));
+        self.see_whether_all_came(id).await?;
         self.count_anew(id).await
+    }
+
+    /// Looks for the last message that the user had seen by the time of a
+    /// backup. When it came along, so did all before it: a backup brings them
+    /// in their order.
+    async fn see_whether_all_came(&mut self, id: &ConversationId) -> Result<()> {
+        let past = self.chats[id].past.as_ref();
+        let Some(last) = past.and_then(|past| past.read_to.clone()) else {
+            return Ok(());
+        };
+        // One that came from the server has a mark.
+        let last = self.message(id, &last.id).await?.filter(|last| !last.is_unproven());
+        let past = self.chats.get_mut(id).and_then(|chat| chat.past.as_mut());
+        if let (Some(_), Some(past)) = (last, past) {
+            past.read_to = None;
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+        Ok(())
     }
 
     /// The places of the first and of the last message of a chat behind the
@@ -751,6 +770,19 @@ impl Core {
         self.count_anew(id).await
     }
 
+    /// `message` is about to go away without a trace. When the user has seen
+    /// nothing behind it, they have seen the one before it.
+    pub async fn read_no_further(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
+        let is_last = |chat: &&mut Chat| chat.read_to.as_ref().is_some_and(|last| last.id == *message);
+        if let Some(chat) = self.chats.get_mut(id).filter(is_last) {
+            let (anchor, limit) = (message.clone(), 1);
+            let before = self.deps.archive.messages(id, Window::Before { anchor, limit }).await?;
+            chat.read_to = before.last().map(Place::of);
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+        Ok(())
+    }
+
     /// Counts the unread messages of a chat anew, by what the archive has:
     /// the user has read some, or a backup brought some.
     async fn count_anew(&mut self, id: &ConversationId) -> Result<()> {
@@ -898,37 +930,43 @@ impl Core {
         }
         let unread = self.unread(id).await.unwrap_or_default();
         self.set_unread(id, unread.saturating_add(1));
-        let (record, now) = (self.message(id, &message).await.ok().flatten(), self.now());
+        self.note_unread(id, &message).await;
+        let now = self.now();
         if let Some(chat) = self.chats.get_mut(id) {
             chat.last_activity = now;
-            if let Some(record) = record {
-                chat.note_unread(Place::of(&record));
-            }
+            self.unsaved.insert(Kept::Chat(id.clone()));
+        }
+    }
+
+    /// The user has not seen `message`, which has just come.
+    pub async fn note_unread(&mut self, id: &ConversationId, message: &MessageId) {
+        let record = self.message(id, message).await.ok().flatten();
+        if let (Some(chat), Some(record)) = (self.chats.get_mut(id), record) {
+            chat.note_unread(Place::of(&record));
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
     }
 
     /// Whether a message of the peer is news to the user, which this phone has
     /// as `known` so far.
-    fn is_news(&self, id: &ConversationId, msg: &IncomingMsg, known: Option<&MessageRecord>) -> bool {
+    pub fn is_news(&self, id: &ConversationId, msg: &IncomingMsg, known: Option<&MessageRecord>) -> bool {
         let Some(chat) = self.chats.get(id) else {
             return false;
         };
+        if let Some(known) = known {
+            // The one that the server had does not count. But the peer never
+            // heard that anybody has the message, and the user may not have
+            // seen it here either.
+            return known.marks().doubt.is_some() && !chat.has_read(&Place::of(known));
+        }
+        // The user may have seen it on the phone before this one, when a
+        // backup did not bring all of that, and does not say otherwise.
         let place = Place {
             at: Timestamp::from_millis(i64::try_from(msg.clock).unwrap_or(i64::MAX)),
             id: msg.id.clone(),
         };
-        match known {
-            // The user may have seen it on the phone before this one, unless a
-            // backup says otherwise.
-            None => {
-                let seen_before = chat.past.as_ref().and_then(|past| past.read_to.as_ref());
-                seen_before < Some(&place) || chat.came_late.contains_key(&msg.id)
-            }
-            // The one that the server had counted as seen, but the peer never
-            // heard that anybody has the message.
-            Some(known) => known.marks().doubt.is_some() && !chat.has_read(&place),
-        }
+        let seen_before = chat.past.as_ref().and_then(|past| past.read_to.as_ref());
+        seen_before < Some(&place) || chat.came_late.contains_key(&msg.id)
     }
 
     /// Whether an event of the peer is no use yet: this phone cannot open it

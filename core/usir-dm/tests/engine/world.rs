@@ -354,16 +354,23 @@ impl World {
         self.call(async move { disk.export(after.as_ref(), limit).await.unwrap() })
     }
 
-    /// The app of `phone` takes in the rows of a backup, as usir-security
-    /// does it: a few at a time, those of the direct chats through the
-    /// engine's own [`BackupImport`], and the messages last. The engine does
-    /// not run meanwhile.
+    /// The app of `phone` takes in the rows of a backup. The engine does not
+    /// run meanwhile.
     pub fn import(&mut self, phone: &mut Phone, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
         self.close(phone);
-        let archive: Arc<dyn Archive> = phone.disk.clone();
+        let imported = self.import_to(&phone.disk, rows, from);
+        self.open(phone);
+        imported
+    }
+
+    /// The rows of a backup come to `disk`, as usir-security does it: a few at
+    /// a time, those of the direct chats through the engine's own
+    /// [`BackupImport`], and the messages last.
+    pub fn import_to(&mut self, disk: &Arc<Disk>, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
+        let archive: Arc<dyn Archive> = disk.clone();
         let direct_chats = BackupImport::new(archive.clone(), Arc::new(self.clock.clone()));
         let rows = rows.to_vec();
-        let imported = self.call(async move {
+        self.call(async move {
             let mut imported = ModuleImported::default();
             for rows in rows.chunks(ROWS_AT_ONCE) {
                 let is_message = |row: &ArchiveRow| matches!(row, ArchiveRow::Message(_));
@@ -377,9 +384,7 @@ impl World {
                 }
             }
             imported
-        });
-        self.open(phone);
-        imported
+        })
     }
 
     /// The user of `old` gets a new phone, which has nothing yet. The server

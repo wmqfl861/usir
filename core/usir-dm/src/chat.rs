@@ -288,8 +288,8 @@ pub(crate) struct Watcher {
 pub(crate) struct Past {
     /// When it came.
     pub until: Timestamp,
-    /// The last message that the user had seen by then, as a backup says. It
-    /// may have ended before it brought all of them.
+    /// The last message that the user had seen by then, as a backup says that
+    /// ended before it brought all up to that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_to: Option<Place>,
     /// This phone could not open all of it. The key may still come.

@@ -226,25 +226,39 @@ fn what_the_peer_sends_again_takes_the_place_of_what_nobody_vouched_for() {
 }
 
 /// Bob's phone is offline while Alice reads what she wrote herself, on a new
-/// phone or on one that she comes back to.
+/// phone, or on one that she leaves then: she comes back to it, or takes a
+/// backup along.
 #[test]
 fn what_nobody_has_seen_is_news_however_late_it_comes() {
-    for comes_back in [false, true] {
-        let (mut world, alice, bob, chat) = talking();
+    #[derive(Clone, Copy)]
+    enum Then {
+        Stays,
+        ComesBack,
+        TakesABackup,
+    }
+    for then in [Then::Stays, Then::ComesBack, Then::TakesABackup] {
+        let (mut world, mut alice, bob, chat) = talking();
         world.set_online(&bob, false);
         world.send(&bob, &chat, "Where are you?").unwrap();
         world.pass(MINUTE);
-        let mut alice = if comes_back {
-            alice
-        } else {
-            restored(&mut world, alice, &[])
-        };
+        if let Then::Stays = then {
+            alice = restored(&mut world, alice, &[]);
+        }
         world.send(&alice, &chat, "I had no network").unwrap();
         world.mark_read(&alice, &chat).unwrap();
-        if comes_back {
-            let archive = alice.disk.copy();
-            alice = world.replace_phone(alice, archive, &[]);
-            world.sync(&alice);
+        match then {
+            Then::Stays => {}
+            Then::ComesBack => {
+                let archive = alice.disk.copy();
+                alice = world.replace_phone(alice, archive, &[]);
+                world.sync(&alice);
+            }
+            Then::TakesABackup => {
+                let rows = world.backup(&alice);
+                alice = world.blank_phone(alice, &[]);
+                world.import(&mut alice, &rows, ImportSource::File);
+                world.sync(&alice);
+            }
         }
         bob.identity.devices_changed(&alice.user);
         world.set_online(&bob, true);
@@ -254,6 +268,64 @@ fn what_nobody_has_seen_is_news_however_late_it_comes() {
         let talk = [("bob", "Where are you?"), ("alice", "I had no network")];
         assert_eq!(shown[shown.len() - 2..], said(&talk));
         assert_eq!(world.unread(&alice, &chat), 1);
+    }
+}
+
+/// She took back what she had seen last, before it went anywhere. It is gone.
+#[test]
+fn what_nobody_has_seen_is_news_also_when_the_last_message_is_gone() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_online(&bob, false);
+    world.send(&bob, &chat, "Where are you?").unwrap();
+    world.pass(MINUTE);
+    world.set_online(&alice, false);
+    let gone = world.send(&alice, &chat, "I had no network").unwrap();
+    world.mark_read(&alice, &chat).unwrap();
+    world.recall(&alice, &chat, &gone).unwrap();
+    let rows = world.backup(&alice);
+    let mut alice = world.blank_phone(alice, &[]);
+    world.import(&mut alice, &rows, ImportSource::File);
+    world.sync(&alice);
+    assert_eq!(world.unread(&alice, &chat), 0);
+    bob.identity.devices_changed(&alice.user);
+    world.set_online(&bob, true);
+    world.pass(MINUTE);
+    world.sync_all(&[&bob, &alice]);
+    let talk = [("alice", "Hello"), ("bob", "Hello Alice"), ("bob", "Where are you?")];
+    assert_eq!(shown(&mut world, &alice, &chat), said(&talk));
+    assert_eq!(world.unread(&alice, &chat), 1);
+}
+
+/// Her old phone had no network by then, so that it never had what Bob wrote.
+/// The new one gets that from the server before Bob's phone sends it.
+#[test]
+fn what_the_old_phone_never_had_is_unread_until_she_has_seen_it() {
+    for has_seen in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        world.set_online(&alice, false);
+        world.send(&bob, &chat, "Where are you?").unwrap();
+        world.pass(MINUTE);
+        world.send(&alice, &chat, "I had no network").unwrap();
+        world.mark_read(&alice, &chat).unwrap();
+        let (rows, keys) = (world.backup(&alice), room_keys(&mut world, &alice));
+        let mut alice = world.blank_phone(alice, &[]);
+        take_room_keys(&mut world, &alice, keys);
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        let talk = |from_bob| said(&[("bob", from_bob), ("alice", "I had no network")]);
+        let all = shown(&mut world, &alice, &chat);
+        assert_eq!(all[all.len() - 2..], talk("Where are you? (?)"));
+        assert_eq!(world.unread(&alice, &chat), 0);
+        if has_seen {
+            world.mark_read(&alice, &chat).unwrap();
+        }
+
+        bob.identity.devices_changed(&alice.user);
+        world.pass(MINUTE);
+        world.sync_all(&[&bob, &alice]);
+        let all = shown(&mut world, &alice, &chat);
+        assert_eq!(all[all.len() - 2..], talk("Where are you?"));
+        assert_eq!(world.unread(&alice, &chat), u32::from(!has_seen));
     }
 }
 

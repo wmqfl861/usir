@@ -465,12 +465,12 @@ fn talk_and_moves() -> impl Strategy<Value = Op> {
         8 => chat().prop_map(|(i, chat)| Op::Send(i, chat)),
         3 => (chat(), prop::option::of(any::<Index>()))
             .prop_map(|((i, chat), message)| Op::Recall(i, chat, message)),
-        3 => chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)),
+        5 => chat().prop_map(|(i, chat)| Op::MarkRead(i, chat)),
         8 => phone().prop_map(Op::Sync),
         3 => Just(Op::SyncAll),
         3 => (1..7_200u64).prop_map(|secs| Op::Pass(Duration::from_secs(secs))),
         2 => phone().prop_map(Op::Restart),
-        2 => (phone(), any::<bool>()).prop_map(|(i, online)| Op::SetOnline(i, online)),
+        4 => (phone(), any::<bool>()).prop_map(|(i, online)| Op::SetOnline(i, online)),
         2 => (phone(), any::<bool>()).prop_map(|(i, hold)| Op::HoldKeys(i, hold)),
         3 => (phone(), call, failure()).prop_map(|(i, call, failure)| Op::Break(i, call, failure)),
         2 => Just(Op::Release),
@@ -510,6 +510,7 @@ struct Backup {
     around: Vec<String>,
     read: BTreeMap<ConversationId, Option<BTreeSet<MessageId>>>,
     read_to: BTreeMap<ConversationId, Place>,
+    before_import: BTreeSet<MessageId>,
     allowed: BTreeMap<MessageId, bool>,
 }
 
@@ -584,9 +585,10 @@ struct Run {
     read: [BTreeMap<ConversationId, Option<BTreeSet<MessageId>>>; 3],
     /// The last one of them.
     read_to: [BTreeMap<ConversationId, Place>; 3],
-    /// The same as of the last backup that the phone took in: it takes all
-    /// that is before that for read.
-    passed: [BTreeMap<ConversationId, Place>; 3],
+    /// The messages that each phone had already when it took in the rest of a
+    /// backup. It takes them for read when the user had read further by the
+    /// time of the backup.
+    before_import: [BTreeSet<MessageId>; 3],
     /// The messages of each phone that its user made an exception for, and
     /// whether the phone could keep that.
     allowed: [BTreeMap<MessageId, bool>; 3],
@@ -677,7 +679,7 @@ impl Run {
             forged_recalls: BTreeSet::new(),
             read: Default::default(),
             read_to: Default::default(),
-            passed: Default::default(),
+            before_import: Default::default(),
             allowed: Default::default(),
             had: Default::default(),
             taken_back: BTreeSet::new(),
@@ -1116,6 +1118,7 @@ impl Run {
                 .collect(),
             read: self.read[i].clone(),
             read_to: self.read_to[i].clone(),
+            before_import: self.before_import[i].clone(),
             allowed: self.allowed[i].clone(),
         }
     }
@@ -1133,6 +1136,7 @@ impl Run {
             around: backup.around.clone(),
             read: backup.read.clone(),
             read_to: backup.read_to.clone(),
+            before_import: backup.before_import.clone(),
             allowed: backup.allowed.clone(),
         })
     }
@@ -1173,10 +1177,13 @@ impl Run {
         self.unsaid_before[i] = self.unsaid[i].clone();
         self.read[i].clear();
         self.read_to[i].clear();
-        self.passed[i].clear();
+        self.before_import[i].clear();
         self.allowed[i].clear();
         match to {
-            Move::Archive => self.hold(i),
+            Move::Archive => {
+                self.before_import[i] = backup.before_import.clone();
+                self.hold(i);
+            }
             Move::Backup(import) => self.take_in(i, &backup, import),
             Move::Server { .. } => {
                 self.start_from_server(i);
@@ -1192,10 +1199,6 @@ impl Run {
         if !matches!(to, Move::Server { .. }) {
             self.read_until(i, &backup);
             self.allowed[i] = backup.allowed;
-        }
-        if matches!(to, Move::Archive) {
-            // Nothing is missing of what the user had seen by then.
-            self.passed[i].clear();
         }
         self.full[i] = false;
         self.expires[i] = false;
@@ -1214,7 +1217,6 @@ impl Run {
             let ours = self.read_to[i].entry(chat.clone()).or_insert(theirs.clone());
             *ours = theirs.clone().max(ours.clone());
         }
-        self.passed[i] = self.read_to[i].clone();
     }
 
     /// The app of phone `i` gets the room keys that the key backup of the
@@ -1358,6 +1360,10 @@ impl Run {
             let first = &rows[..ended.index(rows.len() + 1)];
             self.world.import(&mut self.phones[i], first, from);
         }
+        let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
+        let there = self.kept_messages(i, &ids);
+        self.before_import[i].extend(there);
+        self.before_import[i].extend(backup.before_import.iter().cloned());
         let imported = self.world.import(&mut self.phones[i], rows, from);
         assert_eq!(imported.skipped, 0);
         self.hold(i);
@@ -1827,7 +1833,9 @@ impl Run {
                         Progress::Waits(WaitsFor::BothChoices) => own && peer == Some(true),
                         Progress::Waits(WaitsFor::PeerChoiceUnknown) => peer.is_none(),
                         Progress::Waits(WaitsFor::FromBackup) => self.held[i].contains_key(&message.id),
-                        Progress::Waits(WaitsFor::Network | WaitsFor::PeerIdentity) => false,
+                        // The user has not confirmed the peer yet.
+                        Progress::Waits(WaitsFor::PeerIdentity) => chat.alerts.contains(&ChatAlert::PeerUnconfirmed),
+                        Progress::Waits(WaitsFor::Network) => false,
                         Progress::Failed(error) => match &*error.code {
                             codes::PEER_BLOCKED => chat.blocked,
                             codes::WRONG_STATE => chat.state != ChatState::Active,
@@ -1863,12 +1871,9 @@ impl Run {
             let is_new = |message: &MessageRecord| !read.contains(&message.id) && !self.notes.contains(&message.id);
             let new = messages.iter().filter(|message| counts(message) && is_new(message));
             let new: Vec<_> = new.collect();
-            // The user had read further by the time of a backup. Or the peer
-            // sent again what the server had, and they have read further since.
-            let (passed, read_to) = (self.passed[i].get(&chat.id), self.read_to[i].get(&chat.id));
+            let read_to = self.read_to[i].get(&chat.id);
             let is_passed = |message: &&&MessageRecord| {
-                let place = place_of(message);
-                passed >= Some(&place) || (self.is_from_before(i, message) && read_to >= Some(&place))
+                self.before_import[i].contains(&message.id) && read_to >= Some(&place_of(message))
             };
             let least = new.iter().filter(|message| !is_passed(message)).count();
             let (unread, most) = (self.world.unread(phone, &chat.id) as usize, new.len());

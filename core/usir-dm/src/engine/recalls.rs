@@ -88,6 +88,10 @@ impl Core {
             return Ok(());
         }
         let step = line.recall(&record, self.outgoing_status(id, message).await?);
+        let is_gone = |mutation: &Mutation| matches!(mutation, Mutation::DeleteMessage { .. });
+        if step.mutations.iter().any(is_gone) {
+            self.read_no_further(id, message).await?;
+        }
         self.deps.archive.commit(step.mutations).await?;
         self.lines.insert(id.clone(), line);
         self.send_frames(id, step.actions);

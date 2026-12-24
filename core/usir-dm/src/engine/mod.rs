@@ -96,9 +96,9 @@
 //!   on the server. This phone shows as much of it as the key backup or a
 //!   backup file has the keys of. Such a key does not say who wrote a
 //!   message, so these bear a mark, and nothing else goes by them: the peer
-//!   gets no receipt, they count as seen, and own ones do not go again. The
-//!   same message takes the place of its marked copy once it comes from
-//!   somebody who vouches for it, the peer's phone or a backup.
+//!   gets no receipt, they do not count as unread, and own ones do not go
+//!   again. The same message takes the place of its marked copy once it comes
+//!   from somebody who vouches for it, the peer's phone or a backup.
 //! - What a backup has comes in while the engine rests ([`BackupImport`]),
 //!   and what this phone has stays. Of two registrations of a peer the one
 //!   counts that the user confirmed, then the one that was seen first. A
