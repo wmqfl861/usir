@@ -21,6 +21,8 @@ interface Words {
   /** Which of the two to take, when there are both. */
   both: string;
   version: (name: string, date: string) => Html;
+  /** For whoever has an older phone, before they download it. */
+  needs: (android: string) => string;
   notes: string;
   steps: readonly string[];
   check: string;
@@ -41,6 +43,7 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     googlePlay: "在 Google Play 里打开",
     both: "手机上能用 Google Play 的，从那里安装，消息提醒更及时；不能用的，下载安装包。",
     version: (name, date) => html`安装包的版本是 ${name}，${date}发布。`,
+    needs: (android) => `要 Android ${android} 或更新的系统，更旧的手机装不上。`,
     notes: "这一版改了什么",
     steps: [
       "第一次安装时，手机会问是否允许浏览器安装应用，允许以后才能装。",
@@ -64,6 +67,7 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     googlePlay: "Open in Google Play",
     both: "If your phone has Google Play, install U社 from there: notifications arrive sooner. If it does not, download the package.",
     version: (name, date) => html`The package is version ${name}, published on ${date}.`,
+    needs: (android) => `It needs Android ${android} or later; older phones cannot install it.`,
     notes: "What is new in this version",
     steps: [
       "The first time, the phone asks whether your browser may install apps; it installs U社 once you allow that.",
@@ -74,6 +78,27 @@ const WORDS: Readonly<Record<"zh" | "en", Words>> = {
     hash: "U社 checks its updates itself. To check the package before you install it for the first time, compute the SHA-256 of the file. It must be the same as this:",
     list: html`U社 goes by the <a href="/${LIST_FILE}">signed list of versions</a>.`,
   },
+};
+
+/** What Android calls itself on the phone, by API level. */
+const ANDROID_VERSIONS: Readonly<Record<number, string>> = {
+  21: "5.0",
+  22: "5.1",
+  23: "6.0",
+  24: "7.0",
+  25: "7.1",
+  26: "8.0",
+  27: "8.1",
+  28: "9",
+  29: "10",
+  30: "11",
+  31: "12",
+  32: "12L",
+  33: "13",
+  34: "14",
+  35: "15",
+  36: "16",
+  37: "17",
 };
 
 export function downloadTitle(language: "zh" | "en"): string {
@@ -117,8 +142,13 @@ function iphone(words: Words, { appStore }: Downloads): Html {
 
 function androidPackage(language: "zh" | "en", release: AndroidRelease, both: boolean): Html {
   const words = WORDS[language];
+  const { minSdk } = release;
+  const needs =
+    minSdk === null
+      ? ""
+      : html`<p>${words.needs(ANDROID_VERSIONS[minSdk] ?? `API ${minSdk}`)}</p>\n`;
   return html`<p>${words.version(release.versionName, day(language, release.ts))}</p>
-${both ? html`<p>${words.both}</p>\n` : ""}<ul>
+${needs}${both ? html`<p>${words.both}</p>\n` : ""}<ul>
 ${words.steps.map((step) => html`<li>${step}</li>\n`)}</ul>
 <h3>${words.notes}</h3>
 ${notesOf(release.notes[language])}
