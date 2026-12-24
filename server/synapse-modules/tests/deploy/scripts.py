@@ -190,6 +190,7 @@ SETTINGS = (
     "write_site_config",
     "write_env",
     "vapid_public_key",
+    "built_in",
     "push_summary",
 )
 #: What load_settings and the steps before leave for the functions above.

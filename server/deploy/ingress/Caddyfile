@@ -97,7 +97,8 @@
 }
 
 # What is none of the server's. Where the website has the same name as the server
-# (USIR_SITE_HERE=yes) it is in website.caddy.
+# (USIR_SITE_HERE=yes) it is in website.caddy, and where it has a name of its own
+# (elsewhere) in site.caddy.
 (rest_no) {
 	handle {
 		header Content-Type application/json

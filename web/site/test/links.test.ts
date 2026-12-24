@@ -47,7 +47,9 @@ describe("the web vectors of links.json", () => {
     for (const v of WEB) {
       // links.md: the ones that start so once the white space around them is trimmed.
       const trimmed = v.link.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
-      expect(trimmed.toLowerCase()).toMatch(/^https:\/\/usir\.example\/[uc](?:[?#]|$)/);
+      const at = `https://${WEBSITE_DOMAIN}`;
+      expect(trimmed.slice(0, at.length).toLowerCase()).toBe(at);
+      expect(trimmed.slice(at.length)).toMatch(/^\/[uc](?:[?#]|$)/);
     }
   });
 
