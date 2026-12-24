@@ -41,6 +41,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_core::online::InUse;
 use usir_types::UsirError;
 
 use crate::api::community::{Community, CommunityView, JoinMode};
@@ -135,11 +136,6 @@ impl CommunitiesApi {
         Self { core }
     }
 
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("communities are not implemented yet")
-    }
-
     /// The communities: the whole list first, then every change. Never
     /// fails: without communities, or without an account on this device,
     /// the list is empty. The stream ends only when the core library
@@ -148,10 +144,7 @@ impl CommunitiesApi {
     /// What a function below changes, the list gives before that function
     /// returns: a community just created, joined or applied to is there.
     pub fn community_list(&self, sink: StreamSink<Vec<CommunityListDiff>>) -> Result<(), UsirError> {
-        // Until the community engine is wired in there are no communities
-        // and nothing feeds the stream: the empty list, then the stream
-        // ends early, when the sink is dropped.
-        let _ = sink.add(vec![CommunityListDiff::Reset { items: Vec::new() }]);
+        self.core.forward(communities::list(&self.core), sink);
         Ok(())
     }
 
@@ -186,8 +179,12 @@ impl CommunitiesApi {
     /// between. A community that the server did create shows in the list as
     /// soon as the phone hears of it.
     pub async fn create_community(&self, community: NewCommunity) -> Result<String, UsirError> {
-        let _ = community;
-        Err(self.not_yet())
+        let new = community.into();
+        let create = |engine: InUse| async move {
+            let (community, updates) = engine.create(new).await?;
+            Ok((community.id(), updates))
+        };
+        communities::act(&self.core, create).await
     }
 
     /// Joins an open community, or accepts an invitation to a community.
@@ -201,20 +198,22 @@ impl CommunitiesApi {
     /// community then shows
     /// [`crate::api::community::CommunityState::JoinUndone`].
     pub async fn join_community(&self, community_id: String) -> Result<(), UsirError> {
-        let _ = community_id;
-        Err(self.not_yet())
+        let community = communities::named(&community_id)?;
+        let join = |engine: InUse| async move { Ok(((), engine.join(community).await?)) };
+        communities::act(&self.core, join).await
     }
 
     /// Applies to a community that asks for approval, with the answer to
     /// its join question. The answer is not encrypted: the reviewers and
     /// the servers involved see it, which the app tells the applicant
     /// first. The approver's invitation is accepted on its own. While the
-    /// application waits, applying again does nothing; after a refusal, a
-    /// withdrawal or a removal it is a new application. A banned account
-    /// may not apply.
+    /// application waits, applying again only replaces the answer; after a
+    /// refusal, a withdrawal or a removal it is a new application. A banned
+    /// account may not apply.
     pub async fn apply_to_community(&self, community_id: String, answer: Option<String>) -> Result<(), UsirError> {
-        let _ = (community_id, answer);
-        Err(self.not_yet())
+        let community = communities::named(&community_id)?;
+        let apply = |engine: InUse| async move { Ok(((), engine.apply(community, answer.as_deref()).await?)) };
+        communities::act(&self.core, apply).await
     }
 
     /// Leaves a community, its channels first, then the community itself;
@@ -230,13 +229,16 @@ impl CommunitiesApi {
     /// moment: then approving it brings an invitation, for the user to
     /// accept or decline.
     pub async fn leave_community(&self, community_id: String) -> Result<(), UsirError> {
-        let _ = community_id;
-        Err(self.not_yet())
+        let community = communities::named(&community_id)?;
+        let leave = |engine: InUse| async move { Ok(((), engine.leave(&community.space_id).await?)) };
+        communities::act(&self.core, leave).await
     }
 
-    /// One community of the list.
+    /// One community of the list. As long as it is open, the phone asks
+    /// about once a minute whether the community's server answers
+    /// ([`crate::api::community::CommunityHint::ServerUnreachable`]).
     pub async fn open_community(&self, community_id: String) -> Result<Community, UsirError> {
-        let _ = community_id;
-        Err(self.not_yet())
+        let community = communities::named(&community_id)?;
+        Community::open(self.core.clone(), community).await
     }
 }

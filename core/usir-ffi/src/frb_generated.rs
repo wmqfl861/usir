@@ -12023,6 +12023,17 @@ impl SseDecode for crate::api::chats::ChatAlert {
     }
 }
 
+impl SseDecode for crate::api::chats::ChatEnd {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::chats::ChatEnd::ServerBlocked,
+            _ => unreachable!("Invalid variant for ChatEnd: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::chats::ChatListDiff {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -12131,6 +12142,7 @@ impl SseDecode for crate::api::chats::ChatSummary {
         let mut var_peerName = <Option<String>>::sse_decode(deserializer);
         let mut var_peerUserId = <Option<String>>::sse_decode(deserializer);
         let mut var_state = <crate::api::chats::ChatState>::sse_decode(deserializer);
+        let mut var_ended = <Option<crate::api::chats::ChatEnd>>::sse_decode(deserializer);
         let mut var_request = <Option<crate::api::chats::ChatRequest>>::sse_decode(deserializer);
         let mut var_lastMessage = <Option<crate::api::chats::ChatPreview>>::sse_decode(deserializer);
         let mut var_unreadCount = <u32>::sse_decode(deserializer);
@@ -12142,6 +12154,7 @@ impl SseDecode for crate::api::chats::ChatSummary {
             peer_name: var_peerName,
             peer_user_id: var_peerUserId,
             state: var_state,
+            ended: var_ended,
             request: var_request,
             last_message: var_lastMessage,
             unread_count: var_unreadCount,
@@ -14999,6 +15012,17 @@ impl SseDecode for Option<crate::api::reports::ChannelMessage> {
     }
 }
 
+impl SseDecode for Option<crate::api::chats::ChatEnd> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::chats::ChatEnd>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::chats::ChatPreview> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -16141,9 +16165,12 @@ impl SseDecode for crate::api::conversation::TimelineNote {
                 return crate::api::conversation::TimelineNote::PeerLeft;
             }
             2 => {
-                return crate::api::conversation::TimelineNote::PeerConfirmed;
+                return crate::api::conversation::TimelineNote::ServerBlocked;
             }
             3 => {
+                return crate::api::conversation::TimelineNote::PeerConfirmed;
+            }
+            4 => {
                 let mut var_name = <Option<String>>::sse_decode(deserializer);
                 let mut var_change = <crate::api::conversation::MemberChange>::sse_decode(deserializer);
                 let mut var_byOperator = <bool>::sse_decode(deserializer);
@@ -16153,11 +16180,11 @@ impl SseDecode for crate::api::conversation::TimelineNote {
                     by_operator: var_byOperator,
                 };
             }
-            4 => {
+            5 => {
                 let mut var_name = <String>::sse_decode(deserializer);
                 return crate::api::conversation::TimelineNote::ChannelRenamed { name: var_name };
             }
-            5 => {
+            6 => {
                 return crate::api::conversation::TimelineNote::Encrypted;
             }
             _ => {
@@ -17632,6 +17659,21 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::chats::ChatAlert> for crate::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::chats::ChatEnd {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::ServerBlocked => 0.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::chats::ChatEnd {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::chats::ChatEnd> for crate::api::chats::ChatEnd {
+    fn into_into_dart(self) -> crate::api::chats::ChatEnd {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::chats::ChatListDiff {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -17747,6 +17789,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::chats::ChatSummary {
             self.peer_name.into_into_dart().into_dart(),
             self.peer_user_id.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
+            self.ended.into_into_dart().into_dart(),
             self.request.into_into_dart().into_dart(),
             self.last_message.into_into_dart().into_dart(),
             self.unread_count.into_into_dart().into_dart(),
@@ -20864,22 +20907,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::TimelineNote {
         match self {
             crate::api::conversation::TimelineNote::ChatStarted => [0.into_dart()].into_dart(),
             crate::api::conversation::TimelineNote::PeerLeft => [1.into_dart()].into_dart(),
-            crate::api::conversation::TimelineNote::PeerConfirmed => [2.into_dart()].into_dart(),
+            crate::api::conversation::TimelineNote::ServerBlocked => [2.into_dart()].into_dart(),
+            crate::api::conversation::TimelineNote::PeerConfirmed => [3.into_dart()].into_dart(),
             crate::api::conversation::TimelineNote::Member {
                 name,
                 change,
                 by_operator,
             } => [
-                3.into_dart(),
+                4.into_dart(),
                 name.into_into_dart().into_dart(),
                 change.into_into_dart().into_dart(),
                 by_operator.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::conversation::TimelineNote::ChannelRenamed { name } => {
-                [4.into_dart(), name.into_into_dart().into_dart()].into_dart()
+                [5.into_dart(), name.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::conversation::TimelineNote::Encrypted => [5.into_dart()].into_dart(),
+            crate::api::conversation::TimelineNote::Encrypted => [6.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -22405,6 +22449,21 @@ impl SseEncode for crate::api::chats::ChatAlert {
     }
 }
 
+impl SseEncode for crate::api::chats::ChatEnd {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::chats::ChatEnd::ServerBlocked => 0,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::chats::ChatListDiff {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22491,6 +22550,7 @@ impl SseEncode for crate::api::chats::ChatSummary {
         <Option<String>>::sse_encode(self.peer_name, serializer);
         <Option<String>>::sse_encode(self.peer_user_id, serializer);
         <crate::api::chats::ChatState>::sse_encode(self.state, serializer);
+        <Option<crate::api::chats::ChatEnd>>::sse_encode(self.ended, serializer);
         <Option<crate::api::chats::ChatRequest>>::sse_encode(self.request, serializer);
         <Option<crate::api::chats::ChatPreview>>::sse_encode(self.last_message, serializer);
         <u32>::sse_encode(self.unread_count, serializer);
@@ -24953,6 +25013,16 @@ impl SseEncode for Option<crate::api::reports::ChannelMessage> {
     }
 }
 
+impl SseEncode for Option<crate::api::chats::ChatEnd> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::chats::ChatEnd>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::chats::ChatPreview> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -25940,25 +26010,28 @@ impl SseEncode for crate::api::conversation::TimelineNote {
             crate::api::conversation::TimelineNote::PeerLeft => {
                 <i32>::sse_encode(1, serializer);
             }
-            crate::api::conversation::TimelineNote::PeerConfirmed => {
+            crate::api::conversation::TimelineNote::ServerBlocked => {
                 <i32>::sse_encode(2, serializer);
+            }
+            crate::api::conversation::TimelineNote::PeerConfirmed => {
+                <i32>::sse_encode(3, serializer);
             }
             crate::api::conversation::TimelineNote::Member {
                 name,
                 change,
                 by_operator,
             } => {
-                <i32>::sse_encode(3, serializer);
+                <i32>::sse_encode(4, serializer);
                 <Option<String>>::sse_encode(name, serializer);
                 <crate::api::conversation::MemberChange>::sse_encode(change, serializer);
                 <bool>::sse_encode(by_operator, serializer);
             }
             crate::api::conversation::TimelineNote::ChannelRenamed { name } => {
-                <i32>::sse_encode(4, serializer);
+                <i32>::sse_encode(5, serializer);
                 <String>::sse_encode(name, serializer);
             }
             crate::api::conversation::TimelineNote::Encrypted => {
-                <i32>::sse_encode(5, serializer);
+                <i32>::sse_encode(6, serializer);
             }
             _ => {
                 unimplemented!("");

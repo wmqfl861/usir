@@ -125,7 +125,13 @@ If you ask someone for help, you can show them what the script printed: there ar
 
 The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
 
-If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. Run `sudo /opt/usir/bin/logout-all`, which ends their session too, then issue a new link. The command makes every device sign in again, which affects nobody right after installing, while there are no users yet.
+If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The overview page of the console also lists who is signed in to it, and since when. If one of those sign-ins belongs to none of you, or a computer that is signed in to the console was lost, use the button below the list, or run this on the server:
+
+```sh
+usir-admin logout-operators
+```
+
+It ends every sign-in to the console at once and voids every sign-in link issued before, while users stay signed in. Then issue a new link, sign in, and look in the governance log for changes that none of you made.
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
 

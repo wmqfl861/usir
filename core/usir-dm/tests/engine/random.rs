@@ -81,7 +81,7 @@ use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
-use usir_types::archive::MessageRecord;
+use usir_types::archive::{MessageRecord, TimelineNote};
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
@@ -397,8 +397,7 @@ struct Backup {
     /// Its chats, with their states, and what else it keeps about chats.
     chats: Vec<(ConversationId, Value)>,
     around: Vec<String>,
-    read: BTreeMap<ConversationId, Option<usize>>,
-    never_unread: BTreeMap<ConversationId, usize>,
+    read: BTreeMap<ConversationId, Option<BTreeSet<MessageId>>>,
     allowed: BTreeMap<MessageId, bool>,
 }
 
@@ -457,11 +456,9 @@ struct Run {
     forged: BTreeMap<String, usize>,
     /// The messages of others that impostors said were taken back.
     forged_recalls: BTreeSet<(MessageId, usize)>,
-    /// How many messages of the peer each phone had when its user last read
-    /// a chat; `None` when the phone could not keep that.
-    read: [BTreeMap<ConversationId, Option<usize>>; 3],
-    /// How many each phone heard of only once they were taken back.
-    never_unread: [BTreeMap<ConversationId, usize>; 3],
+    /// The messages that each phone had when its user last read a chat;
+    /// `None` when the phone could not keep that.
+    read: [BTreeMap<ConversationId, Option<BTreeSet<MessageId>>>; 3],
     /// The messages of each phone that its user made an exception for, and
     /// whether the phone could keep that.
     allowed: [BTreeMap<MessageId, bool>; 3],
@@ -532,7 +529,6 @@ impl Run {
             forged: BTreeMap::new(),
             forged_recalls: BTreeSet::new(),
             read: Default::default(),
-            never_unread: Default::default(),
             allowed: Default::default(),
             had: Default::default(),
             taken_back: BTreeSet::new(),
@@ -657,8 +653,10 @@ impl Run {
             Op::MarkRead(i, index) => {
                 if let Some(chat) = self.pick_active(i, index) {
                     let read = self.world.mark_read(&self.phones[i], &chat.id);
-                    let count = read.is_ok().then(|| self.of_peer(i, &chat));
-                    self.read[i].insert(chat.id, count);
+                    let read = read
+                        .is_ok()
+                        .then(|| self.kept_messages(i, std::slice::from_ref(&chat.id)));
+                    self.read[i].insert(chat.id, read);
                 }
             }
             Op::Nudge(i, index) => {
@@ -775,16 +773,30 @@ impl Run {
         let room = room_of(&chat.id);
         let phone = &self.phones[i];
         assert_eq!(phone.network.take_nudges(), [], "{} nudges by itself", phone.user);
-        self.call(i, async move |engine| engine.nudge(&chat.id).await);
+        let id = chat.id.clone();
+        self.call(i, async move |engine| engine.nudge(&id).await);
         let phone = &self.phones[i];
         let nudges = phone.network.take_nudges();
         if nudges.is_empty() {
             return;
         }
         assert_eq!(nudges, [room]);
+        assert!(
+            self.accepted.contains(&chat.id),
+            "{} nudges for {}",
+            phone.user,
+            chat.id
+        );
+        // An app shows less than its engine knows when there was no room to
+        // write it down.
         let doubtful = chat.alerts.iter().any(|alert| *alert != ChatAlert::ExtraAccount);
         let may = chat.state == ChatState::Active && !chat.blocked && !doubtful;
-        assert!(may, "{} nudges the peer of a chat that is {:?}", phone.user, chat.state);
+        assert!(
+            may || self.was_full[i],
+            "{} nudges the peer of a chat that is {:?}",
+            phone.user,
+            chat.state
+        );
     }
 
     /// The user of phone `i` writes a message in an active chat.
@@ -890,7 +902,6 @@ impl Run {
                 .filter(|key| !of_messages(key))
                 .collect(),
             read: self.read[i].clone(),
-            never_unread: self.never_unread[i].clone(),
             allowed: self.allowed[i].clone(),
         }
     }
@@ -929,7 +940,6 @@ impl Run {
         }
         self.had[i] = after;
         self.read[i] = backup.read;
-        self.never_unread[i] = backup.never_unread;
         self.allowed[i] = backup.allowed;
         self.full[i] = false;
         self.expires[i] = false;
@@ -939,14 +949,6 @@ impl Run {
         let phone = &self.phones[i];
         let kept = chats.iter().flat_map(|id| self.world.archived(phone, id));
         kept.map(|message| message.id).collect()
-    }
-
-    /// How many messages of the peer phone `i` has that were unread once.
-    fn of_peer(&mut self, i: usize, chat: &ChatView) -> usize {
-        let messages = self.world.archived(&self.phones[i], &chat.id);
-        let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
-        let of_peer = of_peer.filter(|message| !self.notes.contains(&message.id));
-        of_peer.count() - self.never_unread[i].get(&chat.id).copied().unwrap_or_default()
     }
 
     /// The copies that the server ever took from the phones of user `i`.
@@ -1316,18 +1318,27 @@ impl Run {
     /// What holds of the messages of a chat at any time.
     fn check_messages(&mut self, i: usize, chat: &ChatView) {
         let peer = self.place(&chat.peer);
-        let of_peer = self.of_peer(i, chat);
         let phone = &self.phones[i];
         let messages = self.world.archived(phone, &chat.id);
-        if let Some(read) = self.read[i].get(&chat.id).copied().unwrap_or(Some(0)) {
+        let read = self.read[i].get(&chat.id).cloned();
+        if let Some(read) = read.unwrap_or(Some(BTreeSet::new())) {
+            // What the peer took back does not count.
+            let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
+            let (recalled, stand): (Vec<_>, Vec<_>) = of_peer.partition(|message| message.recalled_by().is_some());
+            let is_new = |message: &&&MessageRecord| !read.contains(&message.id) && !self.notes.contains(&message.id);
+            let new = stand.iter().filter(is_new).count();
+            // One that comes late, with others behind it that the user has
+            // read, stops counting when one of those is taken back.
+            let least = new.saturating_sub(recalled.iter().filter(|message| read.contains(&message.id)).count());
             let unread = self.world.unread(phone, &chat.id) as usize;
-            // One that was taken back before it came never counts.
-            let is_new = |message: &&MessageRecord| {
-                message.sender == chat.peer && message.recalled_by().is_some() && !self.had[i].contains(&message.id)
-            };
-            let (most, new) = (of_peer - read, messages.iter().filter(is_new).count());
-            assert!(unread <= most && most - unread <= new, "{} in {}", phone.user, chat.id);
-            *self.never_unread[i].entry(chat.id.clone()).or_default() += most - unread;
+            // A full phone cannot tell whether the user has read it.
+            let most = new + if self.was_full[i] { recalled.len() } else { 0 };
+            assert!(
+                (least..=most).contains(&unread),
+                "{} in {}: {unread} unread instead of {least} to {most}",
+                phone.user,
+                chat.id
+            );
         }
         self.had[i].extend(messages.iter().map(|message| message.id.clone()));
         let there = self.kept_messages(peer, std::slice::from_ref(&chat.id));
@@ -1396,9 +1407,35 @@ impl Run {
                 phone.user
             );
         }
+        self.check_lines(i, chat);
         if !self.was_full[i] {
             self.check_progress(i, &chat.id, on_their_way);
         }
+    }
+
+    /// A chat that began says so before everything but the note of the
+    /// request, and one that is over says so behind everything.
+    fn check_lines(&mut self, i: usize, chat: &ChatView) {
+        let timeline = self.world.timeline(&self.phones[i], &chat.id);
+        let places = |note: TimelineNote| -> Vec<usize> {
+            let lines = timeline.iter().enumerate();
+            lines
+                .filter_map(|(place, record)| (record.note() == Some(note)).then_some(place))
+                .collect()
+        };
+        let (started, over) = (places(TimelineNote::ChatStarted), places(TimelineNote::PeerLeft));
+        let fits = match chat.state {
+            ChatState::Active => started.len() == 1 && over.is_empty(),
+            ChatState::PeerLeft => started.len() == 1 && over == [timeline.len() - 1],
+            _ => timeline.is_empty(),
+        };
+        let mut before = timeline.iter().take(started.first().copied().unwrap_or_default());
+        assert!(
+            fits && before.all(|record| self.notes.contains(&record.id)),
+            "{} shows of {chat:?}: {timeline:?}",
+            self.phones[i].user
+        );
+        assert!(places(TimelineNote::ServerBlocked).is_empty());
     }
 
     /// What the app says of the messages that have not arrived is what the

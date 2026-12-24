@@ -307,6 +307,26 @@ def test_a_command_logs_in_makes_its_call_and_logs_out(config: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(("ended", "line"), [(2, "已经结束 2 个后台登录"), (0, "没有人登录着后台")])
+def test_ending_every_login_to_the_back_end(config: Path, ended: int, line: str) -> None:
+    routes = {("DELETE", ADMIN + "/sessions"): (200, {"v": 1, "ended": ended}, {})}
+    with Stub(backend(routes)) as stub:
+        status, out, err = run("-c", str(config), "logout-operators", "--name", "ak", stub=stub)
+    assert (status, err) == (0, "")
+    assert stub.calls() == [
+        ("POST", ADMIN + "/session"),
+        ("DELETE", ADMIN + "/sessions"),
+        ("DELETE", ADMIN + "/session"),
+    ]
+    assert read_link_token(KEY, SERVER, stub.seen[0].body["link_token"], NOW).actor == "ak"
+    first, second = out.splitlines()
+    assert first == line
+    assert "以前签发的登录链接也都作废了" in second and "usir-admin link --name" in second
+    with Stub(backend(routes)) as stub:
+        _, out, _ = run("-c", str(config), "logout-operators", "--json", stub=stub)
+    assert json.loads(out) == {"v": 1, "ended": ended}
+
+
 def test_names_and_json_output(config: Path) -> None:
     with Stub(backend({("GET", ADMIN + "/config"): (200, CONFIG, {})})) as stub:
         status, out, _ = run(

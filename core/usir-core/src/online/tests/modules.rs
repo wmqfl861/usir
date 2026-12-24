@@ -25,7 +25,7 @@ use crate::test_phone::BOB;
 impl App {
     /// The app on a phone of the account with that address, connected, once
     /// it is set up who the account is.
-    async fn set_up(world: &World, email: &str) -> Self {
+    pub(super) async fn set_up(world: &World, email: &str) -> Self {
         Self::set_up_with_recovery(world, email).await.0
     }
 
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// What works for the account now.
-    async fn modules(&self) -> Modules {
+    pub(super) async fn modules(&self) -> Modules {
         self.online.with(|modules| async { Ok(modules) }).await.unwrap()
     }
 
@@ -88,17 +88,17 @@ impl App {
 
     /// What the messages of a conversation say.
     async fn says(&self, conversation: &ConversationId) -> Vec<String> {
-        let latest = Window::Latest { limit: 100 };
-        let messages = self
-            .modules()
-            .await
-            .archive
-            .messages(conversation, latest)
-            .await
-            .unwrap();
-        let body = |content: &Value| content["body"].as_str().unwrap().to_owned();
-        messages.iter().map(|message| body(&message.content)).collect()
+        said(&*self.modules().await.archive, conversation).await
     }
+}
+
+/// What the messages of a conversation in the archive say.
+async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<String> {
+    let latest = Window::Latest { limit: 100 };
+    let messages = archive.messages(conversation, latest).await.unwrap();
+    let messages = messages.iter().filter(|message| !message.is_note());
+    let body = |content: &Value| content["body"].as_str().unwrap().to_owned();
+    messages.map(|message| body(&message.content)).collect()
 }
 
 struct Chats {
@@ -115,7 +115,7 @@ impl Chats {
 }
 
 /// Lets time go by until `so`.
-async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
+pub(super) async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
     for _ in 0..2000 {
         if so().await {
             return;
@@ -126,8 +126,8 @@ async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
 }
 
 /// A step of the time that goes by.
-const TENTH: Duration = Duration::from_millis(100);
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const TENTH: Duration = Duration::from_millis(100);
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 
 async fn time_goes_by(world: &World, step: Duration) {
     world.clock.advance(step);
@@ -136,7 +136,7 @@ async fn time_goes_by(world: &World, step: Duration) {
 
 /// Lets time go by in such steps until `call` is done, and gives how long
 /// that took.
-async fn takes<T>(world: &World, step: Duration, call: impl Future<Output = T>) -> (T, Duration) {
+pub(super) async fn takes<T>(world: &World, step: Duration, call: impl Future<Output = T>) -> (T, Duration) {
     let before = world.clock.now();
     let time = async {
         loop {
@@ -247,7 +247,7 @@ async fn two_accounts_chat_with_each_other() {
 }
 
 impl App {
-    async fn create_community(&self) -> CommunityRef {
+    pub(super) async fn create_community(&self) -> CommunityRef {
         let new = NewCommunity {
             name: "Book club".to_owned(),
             description: None,
@@ -400,7 +400,10 @@ async fn unread_messages_are_counted() {
     in_time(&world, || ready(are(&[0, 1, 2]))).await;
     let read = bob.online.with(|modules| {
         let chat = chat.clone();
-        async move { modules.chats.mark_read(&chat).await }
+        async move {
+            let latest = modules.archive.messages(&chat, Window::Latest { limit: 1 }).await?;
+            modules.chats.mark_read(&chat, &latest[0].id).await
+        }
     });
     read.await.unwrap();
     eventually(|| are(&[0, 1, 2, 0])).await;
@@ -518,8 +521,7 @@ async fn everything_rests_and_goes_on() {
         all_rest().await;
     }
     let archive = bob.account.state().archive.unwrap();
-    let latest = Window::Latest { limit: 100 };
-    assert_eq!(archive.messages(&chat, latest).await.unwrap().len(), 1);
+    assert_eq!(said(&*archive, &chat).await, ["before"]);
     assert!(!bob.is_at_work().await);
 
     rest.go_on().await;

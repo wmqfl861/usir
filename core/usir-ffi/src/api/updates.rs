@@ -42,7 +42,6 @@ use usir_update::{Installed, Update, Updates};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
-use crate::session::follow;
 use crate::task::cancelled_error;
 
 /// The stage of [`UpdatesApi::download`].
@@ -95,10 +94,7 @@ impl UpdatesApi {
     /// The newest version, if it is newer than the app that is there: what is
     /// known now first, also from before the app started, then every change.
     pub fn newer(&self, sink: StreamSink<Option<AppUpdate>>) -> Result<(), UsirError> {
-        let listener = move |newer| sink.add(newer).is_ok();
-        self.core
-            .runtime
-            .spawn(follow(self.updates.newer(), app_update, listener));
+        self.core.watch(self.updates.newer(), app_update, sink);
         Ok(())
     }
 

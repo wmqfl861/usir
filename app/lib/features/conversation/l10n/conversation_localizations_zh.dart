@@ -57,6 +57,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationPeerLeft => '对方退出了这段私聊';
 
   @override
+  String get conversationServerBlocked => '你的服务器不再和对方的服务器来往，这段私聊结束了';
+
+  @override
   String get conversationPeerConfirmed => '你确认了对方的新身份，之后的消息都发给新的身份';
 
   @override

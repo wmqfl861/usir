@@ -28,7 +28,7 @@ impl Phone {
 
     /// Makes a key identity on this phone and signs up with it. Gives its
     /// words.
-    async fn sign_up(&self) -> Vec<String> {
+    pub(super) async fn sign_up(&self) -> Vec<String> {
         let key = self.new_key().await;
         let words = key.words().await.unwrap();
         let answer = words_at(&words, &key.quiz().await.unwrap());

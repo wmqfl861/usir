@@ -850,6 +850,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelWait dco_decode_box_autoadd_channel_wait(dynamic raw);
 
   @protected
+  ChatEnd dco_decode_box_autoadd_chat_end(dynamic raw);
+
+  @protected
   ChatPreview dco_decode_box_autoadd_chat_preview(dynamic raw);
 
   @protected
@@ -1072,6 +1075,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatAlert dco_decode_chat_alert(dynamic raw);
+
+  @protected
+  ChatEnd dco_decode_chat_end(dynamic raw);
 
   @protected
   ChatListDiff dco_decode_chat_list_diff(dynamic raw);
@@ -1578,6 +1584,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChannelMessage? dco_decode_opt_box_autoadd_channel_message(dynamic raw);
+
+  @protected
+  ChatEnd? dco_decode_opt_box_autoadd_chat_end(dynamic raw);
 
   @protected
   ChatPreview? dco_decode_opt_box_autoadd_chat_preview(dynamic raw);
@@ -2616,6 +2625,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelWait sse_decode_box_autoadd_channel_wait(SseDeserializer deserializer);
 
   @protected
+  ChatEnd sse_decode_box_autoadd_chat_end(SseDeserializer deserializer);
+
+  @protected
   ChatPreview sse_decode_box_autoadd_chat_preview(SseDeserializer deserializer);
 
   @protected
@@ -2902,6 +2914,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatAlert sse_decode_chat_alert(SseDeserializer deserializer);
+
+  @protected
+  ChatEnd sse_decode_chat_end(SseDeserializer deserializer);
 
   @protected
   ChatListDiff sse_decode_chat_list_diff(SseDeserializer deserializer);
@@ -3498,6 +3513,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChannelMessage? sse_decode_opt_box_autoadd_channel_message(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ChatEnd? sse_decode_opt_box_autoadd_chat_end(SseDeserializer deserializer);
 
   @protected
   ChatPreview? sse_decode_opt_box_autoadd_chat_preview(
@@ -4739,6 +4757,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_chat_end(ChatEnd self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_chat_preview(
     ChatPreview self,
     SseSerializer serializer,
@@ -5139,6 +5160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_chat_alert(ChatAlert self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_chat_end(ChatEnd self, SseSerializer serializer);
 
   @protected
   void sse_encode_chat_list_diff(ChatListDiff self, SseSerializer serializer);
@@ -5910,6 +5934,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_channel_message(
     ChannelMessage? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_chat_end(
+    ChatEnd? self,
     SseSerializer serializer,
   );
 

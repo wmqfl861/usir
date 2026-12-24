@@ -1272,6 +1272,25 @@ def test_admin_command_line(server: Server) -> None:
     assert result.returncode == 0, result.stderr
     assert "已撤销" in admin_cli(server, "invite", "list").stdout
 
+    # Somebody else may have got in: nobody stays logged in, and no link of before lets
+    # anybody in again.
+    cookie = admin_cookie(server)
+    unused = admin_cli(server, "link", "--name", "ak").stdout.strip()
+    result = admin_cli(server, "logout-operators")
+    assert result.returncode == 0, result.stderr
+    assert re.match(r"已经结束 [1-9][0-9]* 个后台登录\n", result.stdout), result.stdout
+    status, _, body = server.request("GET", "/_usir/admin/v1/session", headers=cookie)
+    assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
+    link = {"v": 1, "link_token": unused.split("#link=", 1)[1]}
+    status, _, body = server.request("POST", "/_usir/admin/v1/session", link)
+    assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
+    status, _, page = server.request(
+        "GET", "/_usir/admin/v1/sessions", headers=admin_cookie(server)
+    )
+    assert [(item["actor"], item["current"]) for item in page["items"]] == [
+        ("probe-operator", True)
+    ]
+
     # Every command logged out again.
     database = sqlite3.connect(server.log.parent / "homeserver.db")
     try:

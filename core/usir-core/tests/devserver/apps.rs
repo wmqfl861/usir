@@ -106,7 +106,8 @@ impl App {
         eventually(&what, async || {
             let archive = self.account.state().archive.unwrap();
             let messages = archive.messages(chat, Window::Latest { limit: 100 }).await.unwrap();
-            messages.iter().map(|message| &message.content["body"]).eq(bodies)
+            let messages = messages.iter().filter(|message| !message.is_note());
+            messages.map(|message| &message.content["body"]).eq(bodies)
         })
         .await;
     }

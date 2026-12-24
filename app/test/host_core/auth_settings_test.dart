@@ -199,12 +199,13 @@ void main() {
     }
   });
 
-  test('the login passphrase takes a login', () async {
+  test('deleting the account and its passphrase take a login', () async {
     final auth = core.auth();
     for (final call in <Future<Object?> Function()>[
       auth.loginGuard,
       () => auth.setLoginGuard(passphrase: 'correct horse'),
       auth.removeLoginGuard,
+      () => auth.deleteAccount(keepMessages: false),
     ]) {
       await expectLater(
         call(),
@@ -221,7 +222,6 @@ void main() {
       () =>
           auth.startServiceLogin(server: _server, service: LoginService.google),
       () => auth.logInWithService(idToken: 'token'),
-      () => auth.deleteAccount(keepMessages: false),
       () async => settings.setAvatar(path: 'x'),
       settings.storageUse,
       () => settings.clearFiles(

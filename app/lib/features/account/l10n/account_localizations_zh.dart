@@ -53,6 +53,9 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountTakeoverEnded => '上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。';
 
   @override
+  String get accountDeletedHere => '账号已经注销，这台手机上的聊天记录也删掉了。';
+
+  @override
   String get accountMethodEmail => '邮箱';
 
   @override

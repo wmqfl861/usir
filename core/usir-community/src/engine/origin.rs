@@ -90,14 +90,33 @@ impl<'a> Is<'a> {
     }
 }
 
+/// The state of a space that shows what the community is, but for its
+/// members.
+const SPACE_STATE: [&str; 11] = [
+    "m.room.name",
+    "m.room.avatar",
+    "m.room.topic",
+    events::SETTINGS,
+    events::ROLES,
+    events::CHANNELS,
+    events::STATUS,
+    events::MUTE_ALL,
+    events::DISSOLVED,
+    events::LISTING,
+    events::JOIN_QUESTION,
+];
+
 /// The creation of the space `space` in `state`, all of its state as a server
 /// shows it; `None` if the ID of the space does not prove it, or says that
 /// it is a channel.
 fn space_creation(space: &RoomId, state: &[RoomEvent]) -> Option<RoomCreation> {
     let event = state.iter().find(|e| e.event_type == "m.room.create")?;
     let creation = RoomCreation::proven(space, &event.sender, event.origin_server_ts, &event.content)?;
-    let channel = events::parse_origin(&creation.content).is_some_and(|origin| origin.channel.is_some());
-    (!channel).then_some(creation)
+    is_of_a_space(&creation).then_some(creation)
+}
+
+fn is_of_a_space(creation: &RoomCreation) -> bool {
+    events::parse_origin(&creation.content).is_none_or(|origin| origin.channel.is_none())
 }
 
 /// The space `space` as `state` has it, all of its state as a server shows
@@ -173,6 +192,24 @@ impl Inner {
 }
 
 impl Engine {
+    /// The space `space` as this device has it since the last sync, without
+    /// its members. Who created it is missing when it is no space for all
+    /// this device knows.
+    pub(super) async fn space_here(&self, space: &RoomId) -> Result<SpaceState> {
+        let creation = match self.matrix.room_creation(space).await {
+            Ok(creation) => creation.filter(is_of_a_space),
+            Err(e) if e.code == ROOM_CREATION_UNPROVEN => None,
+            Err(e) => return Err(e),
+        };
+        let Some(creation) = creation else {
+            return Ok(SpaceState::default());
+        };
+        let state = self.state_here(space, &creation.creator, &SPACE_STATE).await?;
+        let mut read = SpaceState::from_entries(state);
+        read.created(&creation);
+        Ok(read)
+    }
+
     /// Finds out what those of `rooms` are of which this device does not
     /// know it yet, and corrects what the communities have for their
     /// channels: leaves again what the app had joined for one, and sets the

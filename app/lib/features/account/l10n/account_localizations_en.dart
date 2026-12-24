@@ -57,6 +57,10 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'Your last login was not completed and has been cancelled. Your account is still on the other phone, and nothing changed there.';
 
   @override
+  String get accountDeletedHere =>
+      'Your account has been deleted. Its messages were removed from this phone.';
+
+  @override
   String get accountMethodEmail => 'Email';
 
   @override

@@ -7,6 +7,7 @@
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
 use usir_types::EventId;
+use usir_types::archive::TimelineNote;
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::transport::MAX_FRAME_LEN;
 
@@ -585,6 +586,31 @@ fn nothing_comes_before_the_note() {
     assert_eq!(inserted(&step)[0].timestamp, at(7));
     let (_, step) = send(&mut bob, "answer", at(7), &rng);
     assert_eq!(inserted(&step)[0].timestamp, at(8));
+}
+
+#[test]
+fn the_start_makes_way_for_the_messages_behind_it() {
+    let rng = SeededRng::new(72);
+    let (mut alice, mut bob) = (alice(), bob());
+    alice.channel_opened(Path::Direct);
+    let start_in = |step: &Step| {
+        let time = |mutation: &Mutation| match mutation {
+            Mutation::PutMessage(record) if record.note() == Some(TimelineNote::ChatStarted) => Some(record.timestamp),
+            _ => None,
+        };
+        step.mutations.iter().find_map(time)
+    };
+    assert_eq!(start_in(&bob.note_started(&bob_chat().me, at(5))), Some(at(5)));
+    // A line comes behind a message of the same time.
+    for (sent, moves_to) in [(at(6), None), (at(5), Some(at(4))), (at(3), Some(at(2))), (at(3), None)] {
+        let (_, step) = send(&mut alice, "Hello", at(0), &rng);
+        let mut frame = msgs(&step).remove(0);
+        frame.clock = millis(sent);
+        let hello = IncomingMsg::from_frame(&frame, &DeviceId::new("ALICEPHONE")).unwrap();
+        let stored = bob.on_msg(hello, Path::Direct, at(7));
+        assert_eq!(inserted(&stored)[0].timestamp, sent);
+        assert_eq!(start_in(&stored), moves_to);
+    }
 }
 
 #[test]
