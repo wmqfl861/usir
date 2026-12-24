@@ -86,7 +86,6 @@ jobs:
         # crate's tests run, also after another crate's have failed: they belong to
         # different work packages.
         run: ../tools/ci/cargo_test.py 2 --workspace --locked --features usir-matrix/devserver --test devserver
-      # WP7: signs up by email and with a new key, goes through the three tabs and logs out.
       - uses: actions/cache/restore@v6
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         with:
@@ -95,15 +94,30 @@ jobs:
       - name: Flutter
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: tools/ci/install-flutter.sh
-      - name: the app against the development server (WP7)
+      # WP7: one person signs up by email, with a new key and at Google's, goes through the three
+      # tabs and logs out. WP8: two people meet in two communities, one of them with an approval,
+      # and begin a private chat. Both at once: the first one waits a minute for a second code.
+      #
+      # Each needs an app directory of its own. Flutter writes down in there which test it is to
+      # build, in a file that has the same name for every test: two runs in one directory can both
+      # run the same test, and both pass.
+      - name: the app against the development servers (WP7, WP8)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           (cd app && flutter pub get)
-          tests/e2e/wp7/app.sh
-      # WP8: they meet in two communities, one of them with an approval, and begin a private chat.
-      - name: two people with the app on two servers (WP8)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: tests/e2e/wp8/app.sh --no-pub
+          second="$RUNNER_TEMP/second"
+          mkdir "$second"
+          ln -s "$PWD"/* "$second"
+          rm "$second/app"
+          cp -r app "$second/app"
+          "$second/tests/e2e/wp8/app.sh" --no-pub > "$RUNNER_TEMP/two-people.log" 2>&1 &
+          tests/e2e/wp7/app.sh || one=$?
+          wait $! || two=$?
+          echo "=== two people with the app on two servers (tests/e2e/wp8/app.sh)"
+          cat "$RUNNER_TEMP/two-people.log"
+          [ -z "${one:-}" ] || echo "::error::tests/e2e/wp7/app.sh failed (WP7)"
+          [ -z "${two:-}" ] || echo "::error::tests/e2e/wp8/app.sh failed (WP8)"
+          exit $(( ${one:-0} | ${two:-0} ))
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color

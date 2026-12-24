@@ -414,6 +414,8 @@ services:
     environment:
       USIR_SERVER_NAME: echo.usir.test
       USIR_UPSTREAM: fakes:8091
+      # The back end is there for one address only, which nobody here has.
+      USIR_ADMIN_FROM: 192.0.2.1
     volumes:
       - ./ingress/Caddyfile:/etc/caddy/Caddyfile:ro
       - ingress-data:/data

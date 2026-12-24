@@ -11,9 +11,11 @@ import '../common/common.dart';
 import '../conversation/scroll_test/scroll_test_page.dart';
 import 'archive_page.dart';
 import 'connection_page.dart';
+import 'direct_page.dart';
 import 'l10n/measure_localizations.dart';
 import 'measure_kit.dart';
 import 'measurement_log.dart';
+import 'notices_page.dart';
 import 'result_page.dart';
 
 /// The first page of the measuring app: what a tester can measure, and what
@@ -68,12 +70,27 @@ class _MeasurePageState extends State<MeasurePage> {
               onTap: () => _open(ConnectionPage(kit: kit)),
             ),
             SectionRow(
+              key: const Key('measure.direct'),
+              leading: const Icon(Icons.sync_alt),
+              title: texts.measureDirect,
+              subtitle: texts.measureDirectAbout,
+              onTap: () => _open(DirectPage(kit: kit)),
+            ),
+            SectionRow(
               key: const Key('measure.archive'),
               leading: const Icon(Icons.inventory_2_outlined),
               title: texts.measureArchive,
               subtitle: texts.measureArchiveAbout,
               onTap: () => _open(ArchivePage(kit: kit)),
             ),
+            if (kit.push case final push?)
+              SectionRow(
+                key: const Key('measure.notices'),
+                leading: const Icon(Icons.notifications_outlined),
+                title: texts.measureNotices,
+                subtitle: texts.measureNoticesAbout,
+                onTap: () => _open(NoticesPage(kit: kit, push: push)),
+              ),
             SectionRow(
               key: const Key('measure.scrolling'),
               leading: const Icon(Icons.swipe_vertical_outlined),

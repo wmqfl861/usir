@@ -132,6 +132,7 @@ services:
       USIR_DIRECTORY_DOMAIN: ${USIR_DIRECTORY_DOMAIN:-}
       USIR_SITE_DOMAIN: ${USIR_SITE_DOMAIN:-}
       USIR_SITE_HERE: ${USIR_SITE_HERE:-no}
+      USIR_ADMIN_FROM: ${USIR_ADMIN_FROM:-0.0.0.0/0 ::/0}
     volumes:
       - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./config/push.caddy:/etc/caddy/push.caddy:ro

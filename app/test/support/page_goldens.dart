@@ -38,7 +38,7 @@ const _bars = FakeViewPadding(top: 24, bottom: 48);
 
 /// The pages that only have room for [_largeOnAndroid] so far. Whoever makes
 /// room for [largeText] on one takes it out.
-const _roomForAndroidOnly = {'connection_wrong_address'};
+const _roomForAndroidOnly = <String>{};
 
 /// The pictures without the name of a page: it is still being loaded, or they
 /// show what several pages have in them, one below the other.

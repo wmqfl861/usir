@@ -7,6 +7,7 @@
 
 mod invites;
 mod live;
+pub(crate) mod notices;
 pub(crate) mod reports;
 mod shown;
 #[cfg(test)]

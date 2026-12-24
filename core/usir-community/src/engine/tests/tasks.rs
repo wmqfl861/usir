@@ -22,6 +22,7 @@ fn every_call_runs_in_a_task(
     fn task(_: impl Future + Send + 'static) {}
     let space = &community.space_id;
     task(async move { engine.start().await });
+    task(async move { engine.recall().await });
     task(async move { engine.handle(item).await });
     task(async move { engine.tick().await });
     task(async move { engine.adopt(community.clone()).await });
@@ -48,4 +49,5 @@ fn every_call_runs_in_a_task(
     task(async move { engine.create(new).await });
     task(async move { engine.file_usage(space).await });
     task(async move { engine.check_server(space).await });
+    task(async move { engine.keep_people(space, &BTreeSet::new()).await });
 }

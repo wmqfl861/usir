@@ -43,18 +43,21 @@ class MeasurementLog {
   static const _extension = '.jsonl';
 
   /// Adds [results] to the file of [label], after a line about [phone] if the
-  /// file is new.
+  /// file is new. [inMainland] says that both phones of a direct connection
+  /// were in mainland China: the report counts those by themselves too.
   void add(
     String label,
     List<Measurement> results, {
     required PhoneModel phone,
+    bool inMainland = false,
   }) {
     if (results.isEmpty) return;
     final file = _file(label);
     directory.createSync(recursive: true);
     final lines = [
       if (!file.existsSync()) _phoneLine(label, results.first, phone),
-      for (final result in results) resultLine(label, result),
+      for (final result in results)
+        resultLine(label, result, inMainland: inMainland),
     ];
     file.writeAsStringSync(
       '${lines.join('\n')}\n',
@@ -139,8 +142,13 @@ class MeasurementLog {
       });
 }
 
-/// The line for [result], with the fields of issue #133.
-String resultLine(String label, Measurement result) => jsonEncode({
+/// The line for [result], with the fields of issue #133. [inMainland] as for
+/// [MeasurementLog.add].
+String resultLine(
+  String label,
+  Measurement result, {
+  bool inMainland = false,
+}) => jsonEncode({
   'label': label,
   'round': result.round,
   'step': result.step,
@@ -149,6 +157,7 @@ String resultLine(String label, Measurement result) => jsonEncode({
   'ts': result.endedAtMs,
   'family': ?result.family,
   'error': ?result.error,
+  if (inMainland) 'mainland': true,
 });
 
 /// What the results of one step say together, in the numbers of the report.
@@ -198,5 +207,52 @@ class StepSummary {
       summary.times.sort();
     }
     return [...steps.values];
+  }
+}
+
+/// How often two phones connected, in the numbers of the report.
+class DirectSummary {
+  DirectSummary._();
+
+  /// How fast a connection has to be there (R15-19).
+  static const limit = Duration(seconds: 3);
+
+  /// How many went from phone to phone.
+  int direct = 0;
+
+  /// How many went through a relay.
+  int relayed = 0;
+
+  /// How many of both came up within [limit].
+  int inTime = 0;
+
+  /// How many failed, by what went wrong.
+  final Map<String, int> errors = {};
+
+  /// All of them.
+  int get attempts => direct + relayed + failed;
+
+  /// How many failed.
+  int get failed => errors.values.fold(0, (sum, count) => sum + count);
+
+  /// What [results] say, null when they are about something else.
+  static DirectSummary? of(Iterable<Measurement> results) {
+    final summary = DirectSummary._();
+    for (final result in results) {
+      switch (result.step) {
+        case 'p2p_direct':
+          summary.direct++;
+        case 'p2p_relayed':
+          summary.relayed++;
+        case 'p2p':
+          final error = result.error ?? '';
+          summary.errors[error] = (summary.errors[error] ?? 0) + 1;
+          continue;
+        default:
+          continue;
+      }
+      if (result.ms <= limit.inMilliseconds) summary.inTime++;
+    }
+    return summary.attempts == 0 ? null : summary;
   }
 }

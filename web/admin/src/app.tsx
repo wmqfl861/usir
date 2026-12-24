@@ -305,6 +305,8 @@ function Page({
       {page === "" && (
         <OverviewPage
           {...props}
+          directory={directory}
+          hasDirectory={hasDirectory}
           updates={updates}
           readUpdates={readUpdates}
           onAllEnded={onAllEnded}

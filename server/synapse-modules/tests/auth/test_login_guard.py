@@ -758,7 +758,10 @@ def test_the_operator_removes_a_forgotten_one() -> None:
     assert alice.state() == {"available": True, "enabled": False}
     assert bob.state()["enabled"] is True
     assert login(server, alice.code())["user_id"] == alice.user_id
-    log = "SELECT actor, action, target, note FROM usir_governance_actions"
+    log = (
+        "SELECT actor, action, target, note FROM usir_governance_actions"
+        " WHERE action <> 'session.start'"
+    )
     entry = ("ak", "account.remove_login_guard", alice.user_id, "当面核实")
     assert server.api.db.query(log) == [entry]
     # Nothing left to remove, and an account that is not here: nothing happens.

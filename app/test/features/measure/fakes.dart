@@ -4,11 +4,13 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/diagnostics.dart';
 import 'package:usir_app/features/measure/measure_kit.dart';
 import 'package:usir_app/features/measure/measurement_log.dart';
 import 'package:usir_app/platform/phone.dart';
+import 'package:usir_app/platform/push.dart';
 
 import '../../support/page_goldens.dart';
 
@@ -39,6 +41,34 @@ class FakePhone implements Phone {
     final file = File(path);
     shared[file.uri.pathSegments.last] = file.readAsStringSync();
   }
+}
+
+/// Ways to hear of messages for the tests to change: a phone with Google's
+/// services, where the user has chosen nothing.
+class FakePush implements PhonePush {
+  @override
+  final ValueNotifier<NoticeWays> ways = ValueNotifier(
+    const NoticeWays(possible: [NoticeWay.google, NoticeWay.ownConnection]),
+  );
+
+  @override
+  final ValueNotifier<NoticeProblem?> problem = ValueNotifier(null);
+
+  /// Whether the phone was to ask the user.
+  bool askedToWorkAsleep = false;
+
+  @override
+  Future<void> choose(NoticeWay? way) async =>
+      ways.value = NoticeWays(possible: ways.value.possible, chosen: way);
+
+  @override
+  Future<void> askToWorkAsleep() async => askedToWorkAsleep = true;
+
+  @override
+  Stream<String> get tapped => const Stream.empty();
+
+  @override
+  void dispose() {}
 }
 
 /// The measuring pages' things, in directories that are gone after the test.
@@ -92,6 +122,27 @@ List<Measurement> connectionRound(int round) => [
   ),
   measured('stun_tcp_443', 46.0 + round, round: round),
 ];
+
+/// Round [round] of connecting to another phone: every fifth one went through
+/// a relay, which took too long once, and one failed.
+List<Measurement> directRound(int round) {
+  Measurement step(String step, double ms, {String? error}) =>
+      measured(step, ms, round: round, error: error);
+  final answer = step('p2p_answer', 210.0 + round);
+  if (round == 7) {
+    return [answer, step('p2p', 15000, error: 'USIR_P2P_CONNECT_FAILED')];
+  }
+  final relayed = round % 5 == 0;
+  final handshake = relayed ? 1700.0 + 60 * round : 700.0 + 3 * round;
+  final way = relayed ? 'p2p_relayed' : 'p2p_direct';
+  return [
+    answer,
+    step('p2p_candidates', 160.0 + round),
+    step('p2p_handshake', handshake),
+    step(way, 210.0 + round + handshake),
+    step('${way}_rtt', relayed ? 96 : 41),
+  ];
+}
 
 /// The results of the first half of an archive.
 List<Measurement> filledArchive() => [

@@ -197,6 +197,7 @@ impl Engine {
                     event_id: None,
                     ts: None,
                     content: json!({ "membership": membership }),
+                    replaced: None,
                 });
             }
             if let Some(own) = f.space.members.get_mut(&self.me).filter(|_| by.is_some()) {
@@ -259,6 +260,7 @@ impl Engine {
                     event_id: None,
                     ts: None,
                     content,
+                    replaced: None,
                 });
             }
         }
@@ -296,16 +298,20 @@ impl Engine {
 
     /// Stops following `space`, and keeps nothing of it.
     pub(super) async fn forget(&self, space: &RoomId) -> Result<Vec<Update>> {
-        {
+        let _turn = self.people_writes.lock().await;
+        let followed = {
             let mut inner = self.lock();
-            inner.followed.remove(space);
+            let followed = inner.followed.remove(space);
             inner.invitations.remove(space);
             inner.handles.retain(|_, (of, _)| of != space);
             inner.handle_of.retain(|(of, _), _| of != space);
             inner.reindex(self.clock.now());
-        }
-        let gone = [RECORD_PREFIX, DEVICE_RECORD_PREFIX].map(|prefix| Self::set_record(prefix, space, None));
-        self.archive.commit(gone.into()).await?;
+            followed
+        };
+        let records = [RECORD_PREFIX, DEVICE_RECORD_PREFIX].map(|prefix| Self::set_record(prefix, space, None));
+        let people = followed.iter().flat_map(|f| f.people.keys());
+        let people = people.map(|user| set_person(space, user, None));
+        self.archive.commit(records.into_iter().chain(people).collect()).await?;
         Ok(vec![Update::Changed(space.clone())])
     }
 }

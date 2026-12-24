@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../platform/phone.dart';
+import '../../platform/push.dart';
 import 'measurement_log.dart';
 
 /// What the measuring pages work with besides the core library.
@@ -28,6 +29,10 @@ class MeasureKit {
 
   /// How long the app took to start, until its first page was there.
   Duration? startedIn;
+
+  /// What has pushes come to this phone, from when the core library is open;
+  /// null on a phone where none can come yet.
+  PhonePush? push;
 
   File get _settings => File('${directory.path}/settings.json');
 
@@ -64,12 +69,22 @@ class MeasureKit {
 
 /// What the pages remember between two starts of the app.
 class MeasureSettings {
-  const MeasureSettings({this.server, this.network, this.archive});
+  const MeasureSettings({
+    this.server,
+    this.network,
+    this.inMainland,
+    this.archive,
+    this.serverName,
+    this.phoneSettings,
+  });
 
   MeasureSettings._(Map<String, dynamic> json)
     : server = json['server'] as String?,
       network = json['network'] as String?,
-      archive = json['archive'] as String?;
+      inMainland = json['in_mainland'] as bool?,
+      archive = json['archive'] as String?,
+      serverName = json['server_name'] as String?,
+      phoneSettings = json['phone_settings'] as String?;
 
   /// The address of the server.
   final String? server;
@@ -77,24 +92,50 @@ class MeasureSettings {
   /// The tester's words for their network.
   final String? network;
 
+  /// Whether that is in mainland China.
+  final bool? inMainland;
+
   /// The label for the archive that was filled and waits for the second half.
   final String? archive;
+
+  /// The name of the server that sends messages to this phone.
+  final String? serverName;
+
+  /// The tester's words for how the phone is set up.
+  final String? phoneSettings;
 
   Map<String, Object?> get _json => {
     'server': server,
     'network': network,
+    'in_mainland': inMainland,
     'archive': archive,
+    'server_name': serverName,
+    'phone_settings': phoneSettings,
   };
 
   /// These, with what is given instead.
-  MeasureSettings copyWith({String? server, String? network}) =>
-      MeasureSettings(
-        server: server ?? this.server,
-        network: network ?? this.network,
-        archive: archive,
-      );
+  MeasureSettings copyWith({
+    String? server,
+    String? network,
+    bool? inMainland,
+    String? serverName,
+    String? phoneSettings,
+  }) => MeasureSettings(
+    server: server ?? this.server,
+    network: network ?? this.network,
+    inMainland: inMainland ?? this.inMainland,
+    archive: archive,
+    serverName: serverName ?? this.serverName,
+    phoneSettings: phoneSettings ?? this.phoneSettings,
+  );
 
   /// These, with [archive] instead, which may be null.
-  MeasureSettings withArchive(String? archive) =>
-      MeasureSettings(server: server, network: network, archive: archive);
+  MeasureSettings withArchive(String? archive) => MeasureSettings(
+    server: server,
+    network: network,
+    inMainland: inMainland,
+    archive: archive,
+    serverName: serverName,
+    phoneSettings: phoneSettings,
+  );
 }

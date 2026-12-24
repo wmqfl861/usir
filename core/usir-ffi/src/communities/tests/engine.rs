@@ -3,6 +3,7 @@
 //! What the app hears of the communities of the account, and has the engine
 //! do with them.
 
+mod notices;
 mod reports;
 
 use std::future::ready;

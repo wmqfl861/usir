@@ -79,9 +79,11 @@ describe("the list", () => {
       file: "android/usir-1.2.0.apk",
       sha256: VERSION.sha256,
       size: PACKAGE.length,
+      minSdk: null,
       notes: { zh: "修好了几个问题", en: "Several fixes" },
       ts: VERSION.ts,
     });
+    expect(read(signed(first, { min_sdk: 26 })).minSdk).toBe(26);
   });
 
   it("may name a package elsewhere, which is then not a file of the website", () => {

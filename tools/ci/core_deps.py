@@ -42,7 +42,6 @@ MODULE_CRATES = {
     "usir-dm",
     "usir-community",
     "usir-platform",
-    "usir-measure",
 }
 MODULE_ALLOWED = {"usir-types", "usir-async-trait"}
 WEBRTC_VERSION = "0.21.4"
