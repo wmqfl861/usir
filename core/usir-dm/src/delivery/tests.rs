@@ -1139,11 +1139,11 @@ fn a_backup_and_the_state_of_this_phone_come_together() {
 /// last line away.
 fn ends_in(step: &Step) -> (Option<Timestamp>, Option<Timestamp>, bool) {
     let line = |note: TimelineNote| {
-        let lines = step.mutations.iter().filter_map(|mutation| match mutation {
-            Mutation::PutMessage(record) if record.note() == Some(note) => Some(record.timestamp),
+        let mut lines = step.mutations.iter().filter_map(|mutation| match mutation {
+            Mutation::PutMessage(record) if record.note().as_ref() == Some(&note) => Some(record.timestamp),
             _ => None,
         });
-        lines.last()
+        lines.next_back()
     };
     let is_deleted = |mutation: &Mutation| matches!(mutation, Mutation::DeleteMessage { .. });
     (

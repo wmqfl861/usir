@@ -125,18 +125,22 @@ fn a_new_phone_shows_what_the_server_still_has() {
 #[test]
 fn what_did_not_open_opens_as_soon_as_its_key_is_there() {
     #[derive(Clone, Copy, Debug)]
-    enum When {
-        TheAppIsClosed,
-        ThePageIsOnItsWay,
-        ThePageIsThere,
+    enum KeysCome {
+        WhileTheAppIsClosed,
+        WithThePage,
+        AfterThePage,
     }
-    for when in [When::TheAppIsClosed, When::ThePageIsOnItsWay, When::ThePageIsThere] {
+    for when in [
+        KeysCome::WhileTheAppIsClosed,
+        KeysCome::WithThePage,
+        KeysCome::AfterThePage,
+    ] {
         let (mut world, alice, bob, chat) = talking();
         let mut alice = world.blank_phone(alice, &[&bob]);
         let gate = alice.network.hold_answer(Call::FillGap);
         world.sync(&alice);
         let asked = match when {
-            When::TheAppIsClosed => {
+            KeysCome::WhileTheAppIsClosed => {
                 gate.open();
                 world.run();
                 assert_eq!(pages(&alice), 1);
@@ -145,13 +149,13 @@ fn what_did_not_open_opens_as_soon_as_its_key_is_there() {
                 world.open(&mut alice);
                 1
             }
-            When::ThePageIsOnItsWay => {
+            KeysCome::WithThePage => {
                 world.restore_keys(&alice);
                 gate.open();
                 world.run();
                 1
             }
-            When::ThePageIsThere => {
+            KeysCome::AfterThePage => {
                 gate.open();
                 world.run();
                 world.restore_keys(&alice);

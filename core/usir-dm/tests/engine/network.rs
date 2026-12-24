@@ -178,6 +178,9 @@ struct Rooms {
 /// The devices that the server knows no longer, for all phones.
 pub type LoggedOut = Arc<Mutex<HashSet<DeviceTarget>>>;
 
+/// Who hears of the room keys that a phone gets.
+type KeyListener = mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>;
+
 /// The gateways of one phone.
 pub struct Network {
     matrix: Arc<FakeMatrixClient>,
@@ -191,7 +194,7 @@ pub struct Network {
     calls: Mutex<Vec<Call>>,
     push_rule_calls: Mutex<Vec<Call>>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
-    key_listeners: Mutex<Vec<mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>>>,
+    key_listeners: Mutex<Vec<KeyListener>>,
     other_room: Mutex<Option<RoomId>>,
     other_creator: Mutex<Option<UserId>>,
     logged_out: LoggedOut,
