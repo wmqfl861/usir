@@ -40,8 +40,10 @@ final class NotificationService: UNNotificationServiceExtension {
       notice = read(room, event, within: limit)
       // iOS puts those of one conversation together, and the app opens it.
       content.threadIdentifier = room
-      content.userInfo = ["room_id": room, "event_id": event]
+      // While the app is in front it is asked what to do with this.
+      content.userInfo = ["room_id": room, "event_id": event, "is_news": notice?.isNews ?? true]
     }
+    content.badge = notice?.badge.map { NSNumber(value: $0) }
     content.title = notice?.title ?? ""
     content.subtitle = notice?.community ?? ""
     content.body = Words(in: notice?.language).says(notice)
@@ -91,7 +93,12 @@ private struct Words {
     case "file": what = String(format: word("NOTICE_FILE"), notice.text ?? "")
     default: what = word("NOTICE_NEW_MESSAGE")
     }
-    return notice.sender.map { String(format: word("NOTICE_FROM"), $0, what) } ?? what
+    guard notice.mentionsMe else {
+      return notice.sender.map { String(format: word("NOTICE_FROM"), $0, what) } ?? what
+    }
+    let who = notice.sender.map { String(format: word("NOTICE_MENTION_BY"), $0) } ?? word("NOTICE_MENTION")
+    // More than that there is a message says the mention itself.
+    return notice.kind == "message" ? who : String(format: word("NOTICE_FROM"), who, what)
   }
 
   private func word(_ key: String) -> String {

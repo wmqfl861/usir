@@ -149,7 +149,6 @@ class _ReasonPageState extends State<ReasonPage> {
               labelText: texts.adminReason,
               alignLabelWithHint: true,
               helperText: texts.adminReasonSeen,
-              helperMaxLines: 3,
               errorText: tooLongText(
                 context,
                 _reason.text,

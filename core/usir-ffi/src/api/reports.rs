@@ -47,7 +47,8 @@
 //!
 //! - `USIR_GOVERNANCE_TARGET_INVALID` (`InvalidInput`): the account's server
 //!   takes no report of this, for example of a community that does not
-//!   exist;
+//!   exist, or of a private chat that everybody on that server left more
+//!   than 90 days ago;
 //! - `USIR_REPORT_MESSAGE_DIFFERS` (`Conflict`): the server has something
 //!   else in the place of one of the messages than this phone shows; or
 //!   nothing of it can go along, because the phone does not have the key of a

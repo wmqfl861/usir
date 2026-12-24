@@ -211,13 +211,15 @@ impl CommunitiesApi {
     }
 
     /// Applies to a community that asks for approval, with the answer to
-    /// its join question. The answer is not encrypted: the reviewers and
-    /// the servers involved see it, which the app tells the applicant
-    /// first. The approver's invitation is accepted on its own. While the
-    /// application waits, applying again only replaces the answer; after a
-    /// refusal, a withdrawal or a removal it is a new application. A banned
-    /// account may not apply, and nobody to a community that is being
-    /// closed.
+    /// its join question. The answer is not encrypted: while the
+    /// application waits, the phones of all members and the servers
+    /// involved get it, although the app shows it to the owner and the
+    /// admins only. The community's server erases it once the application
+    /// is over. The app tells the applicant so first. The approver's
+    /// invitation is accepted on its own. While the application waits,
+    /// applying again only replaces the answer; after a refusal, a
+    /// withdrawal or a removal it is a new application. A banned account
+    /// may not apply, and nobody to a community that is being closed.
     pub async fn apply_to_community(&self, community_id: String, answer: Option<String>) -> Result<(), UsirError> {
         let community = communities::named(&community_id)?;
         let apply = |engine: InUse| async move { Ok(((), engine.apply(community, answer.as_deref()).await?)) };

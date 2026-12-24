@@ -181,7 +181,6 @@ impl Core {
 
     /// Whether the user is in the private chat or the channel in `room` right
     /// now: the app is in front, and has its page open.
-    #[cfg_attr(not(test), expect(dead_code, reason = "WP9 asks before it shows a notification"))]
     pub(crate) fn is_on_screen(&self, room: &RoomId) -> bool {
         self.phone.current() == LifecycleState::Foreground && self.on_screen.has(room)
     }

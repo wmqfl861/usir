@@ -4,6 +4,7 @@
 //! other servers.
 
 use usir_types::matrix::StateEvent;
+use usir_types::media::InCommunity;
 use usir_types::server_api::{CommunityPreview, DirectoryQuery, ListingState, ListingStatus, NewCommunity};
 use usir_types::{CommunityRef, JoinMode, RoomId};
 
@@ -352,11 +353,9 @@ pub async fn files_take_space<H: ServerHarness>(h: &H) {
     let [file] = &listed.files[..] else {
         panic!("one file, not {listed:?}");
     };
-    assert_eq!((&file.mxc_uri, file.size), (&address, 12_345));
-    assert_eq!(
-        (&file.user_id, file.channel_key.as_deref()),
-        (&session.user_id, Some("general"))
-    );
+    assert_eq!((file.uri.as_str(), file.size), (address.as_str(), 12_345));
+    let in_the_channel = InCommunity::Channel("general".to_owned());
+    assert_eq!((&file.user_id, &file.used_for), (&session.user_id, &in_the_channel));
     let [member] = &listed.members[..] else {
         panic!("one member, not {listed:?}");
     };

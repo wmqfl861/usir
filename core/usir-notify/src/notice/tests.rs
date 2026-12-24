@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use futures::executor::block_on;
 use serde_json::json;
+use tempfile::TempDir;
+use tokio::runtime::Builder;
 use usir_dm::delivery::{DM_KEY, MSG};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
@@ -14,7 +15,9 @@ use usir_types::archive::{MessageRecord, Mutation, RecalledBy};
 use usir_types::{JoinMode, MasterKey, MessageId, Timestamp};
 
 use super::*;
-use crate::stand_in::{CHANNEL, CHAT, PEER as BOB, SPACE, USER as ME, channel, chat as chat_with, record, show_all};
+use crate::stand_in::{
+    CHANNEL, CHAT, LEFT, OWNER, PEER as BOB, SPACE, USER as ME, channel, chat as chat_with, record, show_all,
+};
 
 /// Whom the app does not know, only the server.
 const CAROL: &str = "@carol:a.usir.test";
@@ -29,7 +32,11 @@ struct Phone {
     /// The answer to the question for the event; there is never one for
     /// `None`.
     answer: Option<Result<RoomEvent>>,
+    /// Of which event the server tells.
+    event: EventId,
     closed: Arc<AtomicBool>,
+    /// Where the archive would be.
+    dir: TempDir,
 }
 
 struct Reader {
@@ -68,7 +75,9 @@ impl Phone {
             kept: kept.into_iter().collect(),
             language: None,
             answer: answer.into(),
+            event: "$event".into(),
             closed: Arc::default(),
+            dir: tempfile::tempdir().unwrap(),
         }
     }
 
@@ -88,7 +97,11 @@ impl Phone {
         Ok(Some(AppData {
             me: ME.into(),
             language: self.language,
-            archive: Some(Box::new(archive)),
+            archive: Some(Kept {
+                archive: Box::new(archive),
+                announced: Announced::beside(self.dir.path()),
+                key: Zeroizing::new([7; 32]),
+            }),
             reader: async move { Ok(Box::new(reader) as Box<dyn EventReader>) }.boxed(),
         }))
     }
@@ -99,17 +112,24 @@ impl Phone {
             Some(Ok(event)) => event.room_id.clone(),
             _ => CHAT.into(),
         };
-        notice_of(self.app(), &room)
+        notice_of(self.app(), &room, &self.event)
     }
 
     fn outcome(&self) -> Outcome {
         self.notice().outcome
     }
+
+    /// The number on the icon, and that of the notification.
+    fn unread(&self) -> (u32, u32) {
+        let unread = self.notice().unread.expect("the archive is there");
+        (unread.badge, unread.number)
+    }
 }
 
-fn notice_of(app: impl Future<Output = Result<Option<AppData>>>, room: &RoomId) -> Notice {
+fn notice_of(app: impl Future<Output = Result<Option<AppData>>>, room: &RoomId, event: &EventId) -> Notice {
     let clock = ManualClock::default();
-    block_on(notice(app, &clock, room, &"$event".into(), LIMIT))
+    let runtime = Builder::new_current_thread().build().unwrap();
+    runtime.block_on(notice(app, &clock, room, event, LIMIT))
 }
 
 fn at(millis: i64) -> Timestamp {
@@ -220,6 +240,7 @@ fn shows_only_the_name_of_the_conversation_at_first() {
     let expected = Notice {
         outcome: Outcome::Read,
         is_news: true,
+        unread: Some(Unread { badge: 1, number: 1 }),
         text: name("Bob", None),
     };
     assert!(phone.notice() == expected);
@@ -367,6 +388,8 @@ fn does_not_take_the_servers_word_for_the_sender() {
 fn what_the_user_has_seen_or_does_not_want_is_no_news() {
     let in_chat = || Ok(of_chat(text("hello")));
     let in_channel = || Ok(of_channel(BOB, text("hello")));
+    let mut own = of_chat(text("hello"));
+    own.sender = ME.into();
     let put = Mutation::PutMessage;
     let mut recalled = kept(chat_id(), MESSAGE, BOB, 10);
     recalled.recall(RecalledBy::Sender);
@@ -411,7 +434,13 @@ fn what_the_user_has_seen_or_does_not_want_is_no_news() {
             in_channel(),
             true,
         ),
-        ("their own", with(vec![]), Ok(of_channel(ME, text("hello"))), false),
+        ("their own", vec![chat()], Ok(own), false),
+        (
+            "their own in a channel",
+            with(vec![]),
+            Ok(of_channel(ME, text("hello"))),
+            false,
+        ),
     ] {
         let notice = Phone::new(kept, answer).showing_all().notice();
         let outcome = match is_news {
@@ -460,11 +489,11 @@ fn says_why_there_is_nothing_to_show() {
 
 #[test]
 fn knows_only_what_the_app_left() {
-    let chat_room = CHAT.into();
-    let nobody = notice_of(async { Ok(None) }, &chat_room);
+    let (chat_room, id) = (CHAT.into(), "$event".into());
+    let nobody = notice_of(async { Ok(None) }, &chat_room, &id);
     assert_eq!((nobody.outcome, nobody.is_news), (Outcome::NotSetUp, true));
     let locked = UsirError::new(ErrorKind::Unavailable, LOCKED, "for the test");
-    let locked = notice_of(async { Err(locked) }, &chat_room);
+    let locked = notice_of(async { Err(locked) }, &chat_room, &id);
     assert_eq!((locked.outcome, locked.is_news), (Outcome::Locked, true));
 
     let phone = Phone::new([chat()], None);
@@ -472,9 +501,10 @@ fn knows_only_what_the_app_left() {
         let app = phone.app().await?;
         Ok(app.map(|app| AppData { archive: None, ..app }))
     };
-    assert_eq!(notice_of(updated, &chat_room).outcome, Outcome::AppFirst);
+    let updated = notice_of(updated, &chat_room, &id);
+    assert_eq!((updated.outcome, updated.unread), (Outcome::AppFirst, None));
     assert_eq!(
-        notice_of(phone.app(), &"!other:a.usir.test".into()).outcome,
+        notice_of(phone.app(), &"!other:a.usir.test".into(), &id).outcome,
         Outcome::NotSetUp
     );
 
@@ -529,8 +559,86 @@ fn the_names_of_conversations() {
     assert_eq!((text.title, text.community), (some("Birds"), None));
 }
 
+/// The number on the icon is that of the app and of what the app does not have
+/// yet.
 #[test]
-fn stops_when_the_time_is_up_and_closes_the_reader() {
+fn a_message_counts_once_whether_or_not_the_app_has_it() {
+    let messages = [unread(chat_id(), 3), unread(channel_id(), 2)];
+    let known = [chat()].into_iter().chain(channel(JoinMode::Approval)).chain(messages);
+    let mut phone = Phone::new(known, Ok(of_chat(text("hello"))));
+    for _ in 0..2 {
+        assert_eq!(phone.unread(), (6, 4));
+    }
+    let mut another = of_channel(CAROL, text("hello"));
+    another.event_id = "$another".into();
+    phone.answer = Some(Ok(another));
+    phone.event = "$another".into();
+    assert_eq!(phone.unread(), (7, 3));
+    // Once the app has it, it is one of those that the app counts.
+    for (conversation, id) in [(chat_id(), MESSAGE), (channel_id(), "$another")] {
+        let mut kept = kept(conversation, id, CAROL, 10);
+        kept.event_id = Some("$third".into());
+        phone.kept.push(Mutation::PutMessage(kept));
+    }
+    phone.event = "$third".into();
+    assert_eq!(phone.unread(), (7, 3));
+
+    let app = |answer| Phone::new([chat(), unread(chat_id(), 1)], answer);
+    let refused = |kind| Err(UsirError::new(kind, "M_CODE", "for the test"));
+    let nudge = event(CHAT, BOB, NUDGE, json!({}), EventEncryption::Plain);
+    for (what, answer, expected) in [
+        ("cannot be read yet", Ok(sealed()), (2, 2)),
+        ("cannot be fetched", refused(ErrorKind::Network), (2, 2)),
+        ("is gone", refused(ErrorKind::NotFound), (1, 1)),
+        ("does not come for this login", refused(ErrorKind::Unauthorized), (1, 1)),
+        ("is no message", Ok(nudge), (1, 1)),
+    ] {
+        assert_eq!(app(answer).unread(), expected, "{what}");
+    }
+    // The first message of a chat that the app does not know yet.
+    let phone = Phone::new([], Ok(of_chat(text("hello"))));
+    assert_eq!((phone.outcome(), phone.unread()), (Outcome::NotSetUp, (1, 1)));
+}
+
+#[test]
+fn a_message_can_mention_the_user() {
+    let to = |mentions: Value| {
+        let mut content = text("hello");
+        content["m.mentions"] = mentions;
+        content
+    };
+    let known = || channel(JoinMode::Approval).into_iter().chain([unread(channel_id(), 2)]);
+    let (me, everyone) = (json!({ "user_ids": [BOB, ME] }), json!({ "room": true }));
+    for (sender, mentions, is_mentioned) in [
+        (BOB, me.clone(), true),
+        (BOB, json!({ "user_ids": [CAROL] }), false),
+        (BOB, json!({}), false),
+        // Only those who run the community reach everyone, while they are in it.
+        (OWNER, everyone.clone(), true),
+        (LEFT, everyone.clone(), false),
+        (BOB, everyone, false),
+    ] {
+        let phone = Phone::new(known(), Ok(of_channel(sender, to(mentions.clone()))));
+        let notice = phone.notice();
+        assert_eq!(notice.text.mentions_me, is_mentioned, "{sender}: {mentions}");
+        // The user sees that much without the preview.
+        assert_eq!((notice.text.kind, notice.text.sender), (Kind::Message, None));
+        // Another notification has the others.
+        let number = if is_mentioned { 1 } else { 3 };
+        assert_eq!(phone.unread(), (3, number));
+    }
+
+    let phone = Phone::new([chat()], Ok(of_chat(to(me.clone()))));
+    assert!(!phone.notice().text.mentions_me);
+    // Whoever the server says it is cannot call the user.
+    let mut made_up = of_channel(BOB, to(me));
+    made_up.encryption = signed(None);
+    let notice = Phone::new(known(), Ok(made_up)).notice();
+    assert!(notice.outcome == Outcome::NotVouched && !notice.text.mentions_me);
+}
+
+#[tokio::test]
+async fn stops_when_the_time_is_up_and_closes_the_reader() {
     let clock = ManualClock::default();
     let phone = Phone::new([chat()], None);
     let (room, id) = (CHAT.into(), "$event".into());
@@ -540,7 +648,7 @@ fn stops_when_the_time_is_up_and_closes_the_reader() {
     assert!(waiting.as_mut().now_or_never().is_none());
     assert!(!phone.closed.load(Ordering::SeqCst));
     clock.advance(Duration::from_millis(1));
-    let notice = waiting.now_or_never().expect("the time is up");
+    let notice = waiting.await;
     // What it knew by then.
     assert_eq!((notice.outcome, notice.text.title), (Outcome::TimedOut, some("Bob")));
     assert!(phone.closed.load(Ordering::SeqCst));
@@ -560,17 +668,32 @@ fn a_notice_as_json() {
         "title": "Garden",
         "community": "Birds",
         "sender": "Carol",
+        "mentions_me": false,
         "kind": "text",
         "text": "hello",
+        "badge": 1,
+        "number": 1,
     });
     assert_eq!(shown(&notice), expected);
     // A log has nothing of it.
     assert_eq!(format!("{notice:?}"), "Notice { outcome: Read, .. }");
 
+    let mut to_me = of_channel(CAROL, text("hello"));
+    to_me.content["m.mentions"] = json!({ "user_ids": [ME] });
+    phone.answer = Some(Ok(to_me));
+    assert_eq!(shown(&phone.notice())["mentions_me"], true);
     phone.answer = Some(Ok(of_channel(ME, text("hello"))));
-    let expected = json!({ "outcome": "no_news", "is_news": false, "language": "zh-Hans", "kind": "message" });
+    let expected = json!({
+        "outcome": "no_news",
+        "is_news": false,
+        "badge": 1,
+        "number": 1,
+        "language": "zh-Hans",
+        "mentions_me": false,
+        "kind": "message",
+    });
     assert_eq!(shown(&phone.notice()), expected);
     let notice = Notice::new(Outcome::NotSetUp, Text::default());
-    let expected = json!({ "outcome": "not_set_up", "is_news": true, "kind": "message" });
+    let expected = json!({ "outcome": "not_set_up", "is_news": true, "mentions_me": false, "kind": "message" });
     assert_eq!(shown(&notice), expected);
 }

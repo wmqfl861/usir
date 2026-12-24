@@ -11,7 +11,7 @@ use serde_json::Value;
 use usir_core::Language;
 use usir_core::channels::KeptChannel;
 use usir_core::content::{Preview, clean_name};
-use usir_core::online::{AccountSettings, NotificationContent};
+use usir_core::online::{AccountSettings, Announced, Announcement, NotificationContent};
 use usir_dm::delivery::IncomingMsg;
 use usir_dm::engine::ChatState;
 use usir_dm::view::{ChatView, read_chat, read_key_rule};
@@ -19,9 +19,14 @@ use usir_types::clock::timeout;
 use usir_types::matrix::{EventEncryption, EventReader, KeyRule, NUDGE, RoomEvent};
 use usir_types::secret_store::codes::LOCKED;
 use usir_types::{Archive, Clock, ConversationId, ErrorKind, EventId, Result, RoomId, UserId, UsirError};
+use zeroize::Zeroizing;
 
 /// How many characters of a name a notification has. A phone shows fewer.
 const NAME_CHARS: usize = 100;
+
+/// How long counting may take, after the reading is over. It mostly takes a
+/// few milliseconds.
+const COUNTED_WITHIN: Duration = Duration::from_secs(1);
 
 /// What the app keeps on the phone and a notification needs.
 pub struct AppData {
@@ -31,9 +36,20 @@ pub struct AppData {
     pub language: Option<Language>,
     /// The conversations of the account. `None` while there is nothing that
     /// others than the app could read, after an update for example.
-    pub archive: Option<Box<dyn Archive>>,
+    pub archive: Option<Kept>,
     /// Opens what reads events, with the login and the room keys of the app.
     pub reader: BoxFuture<'static, Result<Box<dyn EventReader>>>,
+}
+
+/// The conversations of the account, and what notifications have told of since
+/// the app was open.
+pub struct Kept {
+    /// Only to be read.
+    pub archive: Box<dyn Archive>,
+    /// Beside it.
+    pub announced: Announced,
+    /// The secret of this login that the names there are made with.
+    pub key: Zeroizing<[u8; 32]>,
 }
 
 /// What a notification says of an event. The app on the phone has the words
@@ -45,9 +61,23 @@ pub struct Notice {
     /// Whether the user is to hear of it at all. A phone that has to show
     /// something all the same says only that there is a message.
     pub is_news: bool,
+    /// The number of unread messages from now on. `None` when nobody knows
+    /// more than before.
+    #[serde(flatten)]
+    pub unread: Option<Unread>,
     /// What the notification can say.
     #[serde(flatten)]
     pub text: Text,
+}
+
+/// How many messages the user has not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Unread {
+    /// In all conversations: the number on the app's icon.
+    pub badge: u32,
+    /// Those that the notification stands for: of its conversation, without
+    /// those that mention the user, or only these when it is about one.
+    pub number: u32,
 }
 
 /// What a notification can say of a message besides that there is one. All of
@@ -66,6 +96,9 @@ pub struct Text {
     /// Who wrote the message, in a channel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
+    /// Whether the message mentions the user, or everyone. The notification
+    /// says so in any case, and stays when another message comes.
+    pub mentions_me: bool,
     /// What came.
     pub kind: Kind,
     /// How a text begins, or the name of a file.
@@ -154,7 +187,12 @@ impl Notice {
                 ..Text::default()
             };
         }
-        Self { outcome, is_news, text }
+        Self {
+            outcome,
+            is_news,
+            unread: None,
+            text,
+        }
     }
 }
 
@@ -167,8 +205,8 @@ impl fmt::Debug for Notice {
 }
 
 /// Reads `event` of `room`, and says what its notification may show: as much
-/// of that as it found out within `limit`. It takes no longer, and has closed
-/// what is in `app` when it returns.
+/// of that as it found out within `limit`. Then it counts the message, which is
+/// a matter of milliseconds. It has closed what is in `app` when it returns.
 pub async fn notice(
     app: impl Future<Output = Result<Option<AppData>>>,
     clock: &dyn Clock,
@@ -176,27 +214,63 @@ pub async fn notice(
     event: &EventId,
     limit: Duration,
 ) -> Notice {
-    let mut text = Text::default();
-    let outcome = match timeout(clock, limit, read(app, room, event, &mut text)).await {
+    let (mut text, mut kept) = (Text::default(), None);
+    let outcome = match timeout(clock, limit, read(app, room, event, &mut text, &mut kept)).await {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(error)) => Outcome::from(&error),
         Err(_) => Outcome::TimedOut,
     };
-    Notice::new(outcome, text)
+    let mut notice = Notice::new(outcome, text);
+    if let Some(kept) = kept {
+        // The user hears of the message also when it could not be counted.
+        let counted = timeout(clock, COUNTED_WITHIN, kept.count(room, event, &notice)).await;
+        notice.unread = counted.ok().and_then(Result::ok);
+    }
+    notice
 }
 
-/// Writes into `text` whatever the notification may show, once it knows it.
+impl Kept {
+    /// Counts the event of `room` that `notice` is about, if it is a message
+    /// that the app will count, once it has it.
+    async fn count(&self, room: &RoomId, event: &EventId, notice: &Notice) -> Result<Unread> {
+        let (mut unread, mut is_there) = (0, false);
+        for conversation in [ConversationId::of_direct_chat(room), ConversationId::of_channel(room)] {
+            unread += self.archive.unread(&conversation).await?;
+            is_there |= self.archive.message_of_event(&conversation, event).await?.is_some();
+        }
+        let mentions_me = notice.text.mentions_me;
+        let message = Announcement::new(&self.key, room, event, mentions_me);
+        let counts = match notice.outcome {
+            // The app does not get it for this login.
+            Outcome::LoggedOut => false,
+            _ => notice.is_news && notice.text.kind != Kind::Nudge,
+        };
+        if counts && !is_there {
+            self.announced.add(&message).await?;
+        }
+        let announced = self.announced.count_like(&message).await?;
+        Ok(Unread {
+            badge: self.announced.badge(&*self.archive).await?,
+            number: if mentions_me { announced } else { unread + announced },
+        })
+    }
+}
+
+/// Writes into `text` whatever the notification may show, once it knows it,
+/// and into `kept` what the app keeps.
 async fn read(
     app: impl Future<Output = Result<Option<AppData>>>,
     room: &RoomId,
     event: &EventId,
     text: &mut Text,
+    kept: &mut Option<Kept>,
 ) -> Result<Outcome> {
     let Some(app) = app.await? else {
         return Ok(Outcome::NotSetUp);
     };
     text.language = app.language;
-    let Some(archive) = app.archive.as_deref() else {
+    *kept = app.archive;
+    let Some(archive) = kept.as_ref().map(|kept| &*kept.archive) else {
         return Ok(Outcome::AppFirst);
     };
     let Some(conversation) = Conversation::find(archive, room).await? else {
@@ -213,6 +287,9 @@ async fn read(
     let settings = AccountSettings::read(archive).await;
     let reader = app.reader.await?;
     let event = reader.event(room, event, rule).await?;
+    if event.sender == app.me {
+        return Ok(Outcome::NoNews);
+    }
     if event.event_type == NUDGE {
         let is_welcome = settings.accept_nudges && conversation.takes_nudge_of(&event.sender);
         text.kind = Kind::Nudge;
@@ -227,6 +304,7 @@ async fn read(
     let Some(content) = conversation.news(archive, &app.me, &event).await? else {
         return Ok(Outcome::NoNews);
     };
+    text.mentions_me = conversation.mentions(&app.me, &event);
     if settings.notification_content == NotificationContent::SenderAndText {
         (text.kind, text.text) = shown(&content);
         text.sender = conversation.sender(archive, &*reader, &event).await;
@@ -313,6 +391,12 @@ impl Conversation {
             None => true,
         };
         Ok(is_news.then_some(Value::Object(message.content)))
+    }
+
+    /// Whether `event`, which is news, mentions the user `me`. In a chat of two
+    /// nobody does.
+    fn mentions(&self, me: &UserId, event: &RoomEvent) -> bool {
+        matches!(self, Self::Channel(channel) if channel.mentions(me, event))
     }
 
     /// The name of whoever wrote `event`, where the name of the conversation

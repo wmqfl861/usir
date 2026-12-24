@@ -12,5 +12,8 @@
 "NOTICE_VOICE" = "[语音]";
 "NOTICE_VIDEO" = "[视频]";
 "NOTICE_FILE" = "[文件] %@";
+/* The message mentions the user. In place of the others, or of who wrote it. */
+"NOTICE_MENTION" = "有人 @ 你";
+"NOTICE_MENTION_BY" = "%@ @ 你";
 /* Who wrote it, and one of those above or how a message begins. */
 "NOTICE_FROM" = "%1$@：%2$@";

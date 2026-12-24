@@ -222,7 +222,7 @@ abstract class CommunityAdminLocalizations {
   /// Below the field adminReason.
   ///
   /// In zh, this message translates to:
-  /// **'对方看得到。理由不加密，经手的服务器也看得到。'**
+  /// **'对方看得到。理由不加密，社群里别的人和经手的服务器也可能看到。'**
   String get adminReasonSeen;
 
   /// While the invitations of somebody have not started to go out.
@@ -954,7 +954,7 @@ abstract class CommunityAdminLocalizations {
   /// On the page adminQuestion.
   ///
   /// In zh, this message translates to:
-  /// **'申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密。'**
+  /// **'申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密，社群里别的人也可能看到。申请处理完或者撤回以后，回答就删掉。'**
   String get adminQuestionText;
 
   /// Label of the field on the page adminQuestion.
