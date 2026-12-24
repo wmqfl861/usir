@@ -18,7 +18,7 @@ import 'package:usir_app/shell/usir_shell.dart';
 import '../../scenarios/messages.dart';
 import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
-import 'pages.dart' show chatWith;
+import 'pages.dart' show chatWith, knowPeer;
 
 /// The app of an account that has [name], if any.
 MockUsirApp _app(String userId, {String? name, MockChatsApi? chats}) =>
@@ -120,8 +120,10 @@ void main() {
     await _show(tester, ada);
     await findNoChat(tester);
 
+    await copyAccountLink(tester);
+    knowPeer(ben, link: copied.last, peer: ada);
     await _show(tester, ben);
-    await askForChat(tester, note: second);
+    await askForChat(tester, note: second, byLink: true);
     ada.chatsApi.receiveRequest(from: bens, name: '小本', note: second);
     await _show(tester, ada);
     await acceptRequest(tester, name: '小本', note: second);
