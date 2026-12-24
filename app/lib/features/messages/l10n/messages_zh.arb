@@ -34,7 +34,7 @@
   },
   "messagesUnread": "{count} 条未读",
   "@messagesUnread": {
-    "description": "What screen readers say for the number of unread messages of a chat.",
+    "description": "What screen readers say for the number of unread messages of a chat, and at the Messages tab for how much waits there.",
     "placeholders": {
       "count": {
         "type": "int",

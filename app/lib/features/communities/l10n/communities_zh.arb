@@ -56,7 +56,7 @@
   },
   "communitiesUnread": "{count} 条未读",
   "@communitiesUnread": {
-    "description": "What screen readers say for the number of unread messages of a community.",
+    "description": "What screen readers say for the number of unread messages of a community, and at the Communities tab for how much waits there.",
     "placeholders": {
       "count": {
         "type": "int",
