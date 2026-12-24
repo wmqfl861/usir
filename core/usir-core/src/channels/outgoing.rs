@@ -110,11 +110,11 @@ impl Inner {
         if !is_unsent(&message) || out.is_some_and(Out::waits) {
             return Ok(());
         }
-        // While the server knows the ID it is still the same message.
-        let now = self.clock.now();
-        let tried = out.filter(|out| out.is_same_for(&self.device, now));
-        let tried = tried.and_then(|out| out.tried);
-        work.put_last(message, tried).await?;
+        // Only who knows that the server may have it can want that it goes
+        // all the same.
+        let is_known = |out: &&Out| out.failed.as_ref().is_some_and(|error| error.code == MAY_BE_SENT);
+        let before = out.filter(|out| !is_known(out)).cloned();
+        work.put_last(message, before).await?;
         work.finish().await
     }
 
@@ -196,6 +196,7 @@ impl Inner {
                 }
             }
             tokio::select! {
+                biased;
                 Ok(()) = rows.changed() => {}
                 Some(room) = sending.next() => {
                     at_work.remove(&room);
@@ -362,8 +363,8 @@ impl Work<'_> {
     }
 
     /// Puts `message` at the end of the channel, and has it go after the
-    /// others. The server may have it since `tried`.
-    async fn put_last(&mut self, mut message: MessageRecord, tried: Option<Timestamp>) -> Result<()> {
+    /// others. The server may have it if it was tried `before`.
+    async fn put_last(&mut self, mut message: MessageRecord, before: Option<Out>) -> Result<()> {
         let now = self.inner.clock.now();
         let last = self.last().await?.map(|last| last.timestamp).max(self.about.read);
         let places = places::after(last.map(Timestamp::as_millis), [now.as_millis()], now.as_millis());
@@ -375,13 +376,16 @@ impl Work<'_> {
         });
         debug_assert!(marked, "what has a msgtype is an object");
         self.outs.retain(|out| out.message != message.id);
-        self.outs.push(Out {
+        let new = || Out {
             room: self.room.clone(),
             message: message.id.clone(),
             device: self.inner.device.clone(),
-            tried,
+            tried: None,
             failed: None,
-        });
+        };
+        let failed = None;
+        self.outs
+            .push(before.map_or_else(new, |before| Out { failed, ..before }));
         self.senders.insert(self.inner.me.clone());
         self.was_active_at(now);
         self.replace(message);

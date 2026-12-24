@@ -14,7 +14,7 @@ use std::task::Poll;
 use futures::poll;
 use usir_testkit::matrix::MESSAGE_IDS_KEPT;
 use usir_types::crypto::RecoverySecret;
-use usir_types::error::codes::{M_FORBIDDEN, M_UNKNOWN};
+use usir_types::error::codes::{M_FORBIDDEN, M_UNKNOWN, M_UNKNOWN_TOKEN};
 use usir_types::matrix::TimelineGap;
 
 use super::super::stamp::NUMBER;
@@ -150,6 +150,10 @@ fn unwell() -> UsirError {
     UsirError::new(ErrorKind::Unavailable, M_UNKNOWN, "502")
 }
 
+fn logged_out() -> UsirError {
+    UsirError::new(ErrorKind::Unauthorized, M_UNKNOWN_TOKEN, "who are you?")
+}
+
 fn forbidden() -> UsirError {
     UsirError::new(ErrorKind::Forbidden, M_FORBIDDEN, "not you")
 }
@@ -161,10 +165,13 @@ async fn a_message_is_there_at_once_and_goes_out_by_itself() {
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let id = alice.writes("one").await;
         assert_eq!(alice.shows().await, ["one (sending)"]);
-        assert_eq!(alice.message(&id).await.event_id, None);
+        let written = alice.message(&id).await;
+        assert_eq!(written.event_id, None);
 
         assert_eq!(alice.sends_out().await, []);
         assert_eq!(alice.shows().await, ["one"]);
+        let state = alice.channels.state_of(&community.room, &written);
+        assert_eq!(state, None, "it went after somebody had read that");
         let sent = alice.message(&id).await;
         assert!(sent.event_id.is_some() && sent.marks().unplaced);
         // It is the same one when the sync brings it, also once more.
@@ -219,16 +226,41 @@ async fn whoever_shows_a_message_hears_how_far_it_is() {
     assert_eq!(outgoing.next().now_or_never(), Some(Some(Vec::new())));
 }
 
+/// Whoever hears of a message in the archive can ask at once how far it is.
+#[tokio::test]
+async fn nobody_takes_a_new_message_for_one_of_a_backup() {
+    let community = Community::new(true).await;
+    let alice = community.member("alice").await;
+    alice.archive.take_turns();
+    let mut life = Box::pin(async {
+        alice.channels.send(&alice.room, text("one")).await.unwrap();
+        while alice.channels.inner.send_next(&alice.room).await.unwrap() {}
+        alice.sync().await;
+    });
+    let mut seen = Vec::new();
+    while goes_on(&mut life, 1).await.is_none() {
+        for message in alice.messages().await {
+            let state = alice.channels.state_of(&alice.room, &message);
+            seen.push(state.as_ref().map_or("sent", how_far).to_owned());
+        }
+    }
+    seen.dedup();
+    assert_eq!(seen, ["sending", "sent"]);
+}
+
 #[tokio::test]
 async fn what_is_written_without_a_network_goes_later_and_in_order() {
     let community = Community::new(true).await;
     let (alice, bob) = (community.member("alice").await, community.member("bob").await);
     community.network.set_reachable(false);
-    for body in ["one", "two", "three"] {
+    let one = alice.writes("one").await;
+    for body in ["two", "three"] {
         alice.writes(body).await;
     }
     let sending = ["one (sending)", "two (sending)", "three (sending)"];
     assert_eq!(alice.shows().await, sending);
+    alice.channels.send_again(&community.room, &one).await.unwrap();
+    assert_eq!(alice.shows().await, sending, "it goes anyway");
     let errors = alice.sends_out().await;
     let codes: Vec<_> = errors.iter().map(|error| error.code.as_str()).collect();
     assert_eq!(codes, [codes::NOT_SENT], "the others wait for the first");
@@ -452,10 +484,13 @@ async fn a_message_does_not_go_again_and_again_for_ever() {
     assert_eq!(alice.sends_out().await.len(), 1);
     assert_eq!(alice.shows().await, ["one (USIR_CLIENT_INTERNAL)", "two (waiting)"]);
 
-    // A server that is not well for a while is something else.
-    community.server.refuse_messages(Some(unwell()));
-    for _ in 0..20 {
-        assert_eq!(alice.sends_out().await, [unwell()]);
+    // A server that is not well for a while is something else, and so is a
+    // login that has ended: the next one goes on.
+    for passes in [unwell(), logged_out()] {
+        community.server.refuse_messages(Some(passes.clone()));
+        for _ in 0..20 {
+            assert_eq!(alice.sends_out().await, [passes.clone()]);
+        }
     }
     community.server.refuse_messages(None);
     assert_eq!(alice.sends_out().await, []);
@@ -580,6 +615,189 @@ async fn after_a_day_nobody_can_tell_whether_a_message_went() {
             }
             assert_eq!(community.has(&bob).await, ["one"]);
         }
+    }
+}
+
+/// The server took it, and refused it when it came once more. The next login
+/// does not take that for the whole truth.
+#[tokio::test]
+async fn a_message_that_was_refused_may_be_there_all_the_same() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    bob.says("zero").await;
+    alice.sync().await;
+    let one = alice.writes("one").await;
+    community.server.lose_answers_to_messages(true);
+    assert_eq!(alice.sends_out().await.len(), 1);
+    community.server.lose_answers_to_messages(false);
+    community.server.refuse_messages(Some(forbidden()));
+    assert_eq!(alice.sends_out().await, []);
+    assert_eq!(alice.shows().await, ["zero", "one (M_FORBIDDEN)"]);
+    community.server.refuse_messages(None);
+
+    let alice = community.log_in_again(alice).await;
+    alice.sync().await;
+    alice.channels.send_again(&community.room, &one).await.unwrap();
+    assert_eq!(alice.sends_out().await, []);
+    let shown = alice.shows().await;
+    assert_eq!(
+        shown,
+        ["zero", "…", "one (USIR_CHANNEL_MAY_BE_SENT)"],
+        "nobody has said so"
+    );
+    let gap = alice.gap_after("zero").await;
+    alice.channels.fill_gap(&community.room, &gap).await.unwrap();
+    assert_eq!(alice.shows().await, ["zero", "one"]);
+    assert_eq!(community.has(&bob).await, ["zero", "one"]);
+}
+
+/// Not every server names them, not even to the phone that sent them. Then
+/// their numbers say so, and where there are none the answer does.
+#[tokio::test]
+async fn a_server_need_not_say_which_message_an_event_is() {
+    for encrypted in [false, true] {
+        let community = Community::new(encrypted).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        community.server.lose_answers_to_messages(true);
+        let one = alice.writes("one").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        bob.says("two").await;
+        let mut items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+        for item in &mut items {
+            if let SyncItem::Timeline(event) = item {
+                event.sent_as = None;
+            }
+        }
+        alice.hear(&items).await;
+        alice.matrix.taken(alice.matrix.position()).await.unwrap();
+        let shown: &[&str] = match encrypted {
+            true => &["one", "two"],
+            false => &["one", "two", "one (waiting)"],
+        };
+        assert_eq!(alice.shows().await, shown);
+        for _ in 0..2 {
+            assert_eq!(alice.sends_out().await, []);
+            assert_eq!(alice.shows().await, ["one", "two"]);
+            assert!(alice.message(&one).await.event_id.is_some(), "it keeps its ID");
+            alice.sync().await;
+        }
+        assert_eq!(community.has(&bob).await, ["one", "two"]);
+    }
+}
+
+/// Whatever the server says of which message it is.
+#[tokio::test]
+async fn what_somebody_else_says_is_not_the_message_on_its_way() {
+    let community = Community::new(false).await;
+    let alice = community.member("alice").await;
+    let one = alice.writes("one").await;
+    let mut of_bob = community.text("one", "bob");
+    of_bob.sent_as = Some(one.clone());
+    alice.hear_of(&[&of_bob]).await;
+    assert_eq!(alice.shows().await, ["one", "one (sending)"]);
+    assert_eq!(alice.message(&one).await.event_id, None);
+}
+
+/// The user says the same now and then, and on two phones at once.
+#[tokio::test]
+async fn the_same_text_need_not_be_the_same_message() {
+    for has_arrived in [false, true] {
+        let community = Community::new(false).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let tablet = community.phone("alice").await;
+        tablet.sync().await;
+        // The server names what this phone has sent.
+        community.server.refuse_messages(Some(unwell()));
+        alice.writes("hi").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.refuse_messages(None);
+        tablet.says("hi").await;
+        alice.sync().await;
+        assert_eq!(alice.shows().await, ["hi", "hi (waiting)"]);
+        assert_eq!(alice.sends_out().await, []);
+        alice.sync().await;
+        assert_eq!(alice.shows().await, ["hi"; 2]);
+
+        // After the next login it does not any more. One from long before is
+        // another one, and so is the second of two.
+        tablet.says("hi").await;
+        community.clock.advance(HOUR);
+        community.server.lose_answers_to_messages(has_arrived);
+        community
+            .server
+            .refuse_messages(Some(unwell()).filter(|_| !has_arrived));
+        let last = alice.writes("hi").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        community.server.refuse_messages(None);
+        if has_arrived {
+            tablet.says("hi").await;
+        }
+        let alice = community.log_in_again(alice).await;
+        alice.sync().await;
+        assert_eq!(alice.sends_out().await, []);
+        let not_known = "hi (USIR_CHANNEL_MAY_BE_SENT)";
+        assert_eq!(alice.shows().await, ["hi", "hi", "…", not_known]);
+        let gap = alice.gap_after("hi").await;
+        alice.channels.fill_gap(&community.room, &gap).await.unwrap();
+        let shown = match has_arrived {
+            true => vec!["hi"; 5],
+            false => vec!["hi", "hi", "hi", not_known],
+        };
+        assert_eq!(alice.shows().await, shown);
+        assert_eq!(alice.message(&last).await.event_id.is_some(), has_arrived);
+        assert_eq!(community.has(&bob).await.len(), 3 + 2 * usize::from(has_arrived));
+    }
+}
+
+/// The server never knew the ID of another device, and need not: nobody has
+/// tried yet.
+#[tokio::test]
+async fn the_next_login_goes_on_with_what_waits() {
+    for encrypted in [false, true] {
+        let community = Community::new(encrypted).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        community.network.set_reachable(false);
+        alice.writes("one").await;
+        alice.writes("two").await;
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.network.set_reachable(true);
+
+        let alice = community.log_in_again(alice).await;
+        alice.sync().await;
+        // From then on it is this one's.
+        community.server.lose_answers_to_messages(true);
+        assert_eq!(alice.sends_out().await.len(), 1);
+        community.server.lose_answers_to_messages(false);
+        assert_eq!(alice.shows().await, ["one (waiting)", "two (waiting)"]);
+        assert_eq!(alice.sends_out().await, []);
+        for _ in 0..2 {
+            assert_eq!(alice.shows().await, ["one", "two"]);
+            alice.sync().await;
+        }
+        assert_eq!(community.has(&bob).await.len(), 2);
+    }
+}
+
+/// The server shows what the user has written as another message, before the
+/// phone has heard of the first.
+#[tokio::test]
+async fn an_own_message_has_no_copies() {
+    let community = Community::new(true).await;
+    let alice = community.member("alice").await;
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    let event = alice.message(&one).await.event_id.unwrap();
+    let copy = community.server.replay_message(&community.room, &event).unwrap();
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    let is_copy = |item: &&SyncItem| matches!(item, SyncItem::Timeline(event) if event.event_id == copy);
+    let copies: Vec<_> = items.iter().filter(is_copy).cloned().collect();
+    assert_eq!(copies.len(), 1);
+    for items in [&copies, &items, &copies] {
+        alice.hear(items).await;
+        assert_eq!(alice.shows().await, ["one"]);
+        assert_eq!(alice.message(&one).await.event_id.as_ref(), Some(&event));
     }
 }
 

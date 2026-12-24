@@ -181,13 +181,70 @@ async fn a_message_that_went_long_ago_may_be_among_what_is_missing() {
     }
 }
 
+/// Once something is missing, the message may be among that.
+#[tokio::test]
+async fn a_message_that_just_went_goes_along_only_until_something_is_missing() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    for n in 0..12 {
+        bob.says(&format!("b{n}")).await;
+    }
+    alice.sync().await;
+    let latest = ["b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10", "b11"];
+    assert_eq!(alice.shows().await, [&latest[..], &["one"]].concat());
+    bob.says("later").await;
+    alice.sync().await;
+    assert_eq!(alice.shows().await, [&latest[..], &["one", "later"]].concat());
+    let gap = alice.first_gap().await;
+    alice.channels.fill_gap(&community.room, &gap).await.unwrap();
+    let all = [&["one", "b0", "b1"], &latest[..], &["later"]].concat();
+    assert_eq!(alice.shows().await, all);
+    assert!(!alice.message(&one).await.marks().unplaced);
+}
+
+/// Two of them with nothing in between are one, also when the message that was
+/// there gets another place just now.
+#[tokio::test]
+async fn an_own_message_does_not_part_what_is_missing() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    // Those who come are nothing to see in a channel.
+    let come = |some: std::ops::Range<u32>| some.for_each(|n| community.let_in(&format!("newcomer{n}")));
+    bob.says("before").await;
+    alice.sync().await;
+    come(0..12);
+    alice.sync().await;
+    assert_eq!(alice.shows().await, ["before", "…"]);
+    come(12..17);
+    alice.writes("one").await;
+    assert_eq!(alice.sends_out().await, []);
+    let alice = community.reopen(alice).await;
+    come(17..22);
+    alice.sync().await;
+    assert_eq!(alice.shows().await, ["before", "…", "one"]);
+    let gap = alice.gap_after("before").await;
+    alice.channels.fill_gap(&community.room, &gap).await.unwrap();
+    assert_eq!(alice.shows().await, ["before", "one"]);
+}
+
 /// The order is that of the server, whatever the clock of the phone says.
 #[tokio::test]
 async fn the_clock_of_the_phone_does_not_change_the_order() {
     let hour = i64::try_from(HOUR.as_millis()).unwrap();
     for by in [-hour, 0, hour] {
         let community = Community::new(true).await;
-        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let (alice, bob) = (community.phone("alice").await, community.member("bob").await);
+        let syncs = async || {
+            let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+            alice.hears_late(&with_other_times(items, by)).await;
+        };
+        alice.matrix.bootstrap_cross_signing().await.unwrap();
+        syncs().await;
+        community.let_in("alice");
+        syncs().await;
+        alice.has_its_rule().await;
         let mut all = Vec::new();
         for round in 0..3 {
             let words = ["before", "one", "between", "two", "after"].map(|word| format!("{word}{round}"));
@@ -201,12 +258,14 @@ async fn the_clock_of_the_phone_does_not_change_the_order() {
             let own = [words[1].clone(), words[3].clone()];
             assert_eq!(alice.shows().await, [&all[..], &own[..]].concat(), "{by}");
 
-            let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
-            alice.hears_late(&with_other_times(items, by)).await;
+            syncs().await;
             all.extend(words);
             assert_eq!(alice.shows().await, all, "{by}");
             // She has not seen them, though two are from before hers.
             assert_eq!(alice.unread().await, 3, "{by}");
+            // A clock that is ahead leaves no traces.
+            let all = alice.messages().await;
+            assert!(by > 0 || all.iter().all(|message| message.marks().sent_at.is_none()));
             let (one, now) = (alice.message(&one).await, community.clock.now());
             let said_at = one.sent_at().as_millis() - by;
             assert!((now.as_millis() - 5_000..now.as_millis()).contains(&said_at), "{by}");

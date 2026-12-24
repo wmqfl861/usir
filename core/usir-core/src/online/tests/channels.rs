@@ -5,13 +5,16 @@
 use usir_community::KeptCommunities;
 use usir_types::archive::Window;
 use usir_types::matrix::{KeyRule, RoomEvent};
-use usir_types::{Archive, ConversationId, JoinMode, RoomId};
+use usir_types::{Archive, ConversationId, JoinMode, RoomId, UsirError};
 
-use super::modules::in_time;
+use super::modules::{SECOND, in_time, takes};
+use super::standing::suspended;
 use super::*;
-use crate::channels::KeptChannel;
 use crate::channels::tests::in_words;
+use crate::channels::{KeptChannel, OutgoingState};
 use crate::test_phone::BOB;
+
+const WAITS: OutgoingState = OutgoingState::Waiting;
 
 impl App {
     pub(super) fn user(&self) -> UserId {
@@ -30,12 +33,30 @@ impl App {
         find().await.unwrap()
     }
 
-    /// Writes in `room`, once this phone knows who gets it.
+    /// Writes in `room`, once this phone knows that it is a channel.
     async fn writes(&self, world: &World, room: &RoomId, body: &str) {
-        let matrix = self.login().device.matrix;
+        let channels = self.modules().await.channels;
         let content = json!({ "msgtype": "m.text", "body": body });
-        let send = || matrix.send_message(room, "m.room.message", content.clone());
-        in_time(world, async || send().await.is_ok()).await;
+        in_time(world, async || channels.send(room, content.clone()).await.is_ok()).await;
+    }
+
+    /// How far the messages of the user are that the server has not confirmed.
+    async fn on_their_way(&self, room: &RoomId) -> Vec<OutgoingState> {
+        let channels = self.modules().await.channels;
+        let all = channels.outgoing(room).next().await.unwrap();
+        all.into_iter().map(|message| message.state).collect()
+    }
+
+    /// Waits until they are so far.
+    async fn sends(&self, world: &World, room: &RoomId, so_far: &[OutgoingState]) {
+        in_time(world, async || self.on_their_way(room).await == so_far).await;
+    }
+
+    /// Waits until the server has all of them, however late it is by then.
+    async fn has_sent_all(&self, room: &RoomId) {
+        let channels = self.modules().await.channels;
+        let mut outgoing = channels.outgoing(room);
+        while !outgoing.next().await.unwrap().is_empty() {}
     }
 
     /// Waits until the archive has `messages` of `room`, and `unread` that
@@ -185,10 +206,157 @@ async fn the_archive_has_what_a_notification_needs() {
         channels.mark_read(&room, &message.id).await.unwrap();
         assert!(!is_news(bob.user(), &event).await);
 
-        // One that the app has not heard of yet.
+        // The server shows it once more as another one, which nobody can tell
+        // where nothing is encrypted.
         event.event_id = "$new".into();
+        assert_eq!(is_news(bob.user(), &event).await, !join_mode.encrypted());
+        // One that the app has not heard of yet.
+        if let Some(number) = event.content.get_mut("org.usir.number") {
+            number["seq"] = json!(2);
+        }
         assert!(is_news(bob.user(), &event).await);
         event.event_type = "m.reaction".to_owned();
         assert!(!is_news(bob.user(), &event).await);
     }
+}
+
+/// The user of `one` founds a community, whose channel both are in.
+async fn both_in_a_channel(world: &World, one: &App, other: &App, join_mode: JoinMode) -> RoomId {
+    let space = one.create_community_for(join_mode).await.space_id;
+    let room = one.general(world, &space).await;
+    for room in [&space, &room] {
+        world.server.matrix().force_join(room, &other.user()).unwrap();
+    }
+    other.general(world, &space).await
+}
+
+/// Whatever happens to the network and to the app before they are at the
+/// server.
+#[tokio::test]
+async fn what_the_user_writes_goes_once_and_in_order() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Approval).await;
+    alice.writes(&world, &room, "one").await;
+    bob.has(&world, &room, &["one"], 1).await;
+    alice.sends(&world, &room, &[]).await;
+
+    // Bob does not hear of the server either, but he does not write.
+    world.server.set_reachable(false);
+    alice.writes(&world, &room, "two").await;
+    alice.sends(&world, &room, &[WAITS]).await;
+    takes(&world, SECOND, world.clock.sleep(600 * SECOND)).await;
+    alice.writes(&world, &room, "three").await;
+    alice.sends(&world, &room, &[WAITS; 2]).await;
+    // As soon as the server is there again, and not only when it is their
+    // turn: the clock stands still, and a sync waits for news.
+    world.server.set_reachable(true);
+    alice.host.set_network(NetworkState::Cellular);
+    alice.has_sent_all(&room).await;
+    bob.has(&world, &room, &["one", "two", "three"], 3).await;
+
+    // The app is closed right after the user has written something.
+    world.server.set_reachable(false);
+    alice.writes(&world, &room, "four").await;
+    let phone = alice.close().await;
+    let alice = App::open(&world, phone).await;
+    alice.writes(&world, &room, "five").await;
+    world.server.set_reachable(true);
+    let all = ["one", "two", "three", "four", "five"];
+    alice.sends(&world, &room, &[]).await;
+    bob.has(&world, &room, &all, 5).await;
+    alice.has(&world, &room, &all, 0).await;
+}
+
+/// The user goes somewhere else right after writing something.
+#[tokio::test]
+async fn a_message_goes_while_nobody_looks_at_the_app() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
+    world.server.set_reachable(false);
+    alice.writes(&world, &room, "one").await;
+    alice.sends(&world, &room, &[WAITS]).await;
+    alice.host.set_lifecycle(LifecycleState::Background);
+    takes(&world, SECOND, world.clock.sleep(60 * SECOND)).await;
+    // No sync says that the server is there.
+    world.server.set_reachable(true);
+    let ((), wait) = takes(&world, SECOND, alice.has_sent_all(&room)).await;
+    assert!(wait < 700 * SECOND, "{wait:?}");
+    bob.has(&world, &room, &["…", "one"], 1).await;
+}
+
+/// The server took none any more, and says why only later.
+#[tokio::test]
+async fn what_the_user_writes_goes_when_a_suspension_is_over() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Approval).await;
+    alice.writes(&world, &room, "one").await;
+    bob.has(&world, &room, &["one"], 1).await;
+
+    let (user, suspension) = (alice.user(), Some(suspended(&world)));
+    world.server.set_suspension(&user, suspension.clone());
+    let mut begun = alice.next_modules();
+    begun.next().await.unwrap();
+    alice.writes(&world, &room, "two").await;
+    takes(&world, SECOND, alice.knows(&suspension)).await;
+    takes(&world, SECOND, begun.next()).await.0.unwrap();
+    let refused = OutgoingState::Failed(UsirError::suspended());
+    assert_eq!(alice.on_their_way(&room).await, [refused]);
+    let content = json!({ "msgtype": "m.text", "body": "three" });
+    let send = async |modules: Modules| modules.channels.send(&room, content).await;
+    let sent = send(alice.modules().await).await;
+    assert_eq!(sent, Err(UsirError::suspended()));
+
+    world.server.set_suspension(&user, None);
+    takes(&world, SECOND, begun.next()).await.0.unwrap();
+    alice.sends(&world, &room, &[]).await;
+    bob.has(&world, &room, &["one", "two"], 2).await;
+}
+
+/// The login ends while a message waits. The next one on this phone goes on
+/// with it.
+#[tokio::test]
+async fn what_waits_goes_with_the_next_login() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
+    world.server.set_reachable(false);
+    alice.writes(&world, &room, "one").await;
+    alice.writes(&world, &room, "two").await;
+    alice.sends(&world, &room, &[WAITS; 2]).await;
+    world.server.matrix().expire_logins(&alice.user());
+    world.server.set_reachable(true);
+    let account = alice.account.clone();
+    takes(
+        &world,
+        SECOND,
+        eventually(move || stands(&account).0 == Phase::ReadOnly),
+    )
+    .await;
+
+    world.log_in(&alice.account, ALICE).await.unwrap();
+    alice.sends(&world, &room, &[]).await;
+    bob.has(&world, &room, &["…", "one", "two"], 2).await;
+}
+
+/// The server went back to a backup and does not know any more that the
+/// account is in the channel.
+#[tokio::test]
+async fn a_message_goes_into_a_channel_that_the_server_had_lost() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
+    bob.writes(&world, &room, "one").await;
+    bob.has(&world, &room, &["…", "one"], 0).await;
+    world.server.matrix().lose_room(&room, &bob.user()).unwrap();
+    bob.writes(&world, &room, "two").await;
+    bob.sends(&world, &room, &[]).await;
+    alice.has(&world, &room, &["…", "one", "two"], 2).await;
 }

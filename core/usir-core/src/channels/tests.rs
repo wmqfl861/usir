@@ -215,7 +215,8 @@ fn text(body: &str) -> Value {
     json!({ "msgtype": "m.text", "body": body })
 }
 
-/// A phone of a member, with the messages of the channel.
+/// A phone of a member, with the messages of the channel. A clone is the same.
+#[derive(Clone)]
 struct Phone {
     me: UserId,
     room: RoomId,

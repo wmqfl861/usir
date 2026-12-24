@@ -317,6 +317,36 @@ async fn the_messages_of_an_encrypted_channel_are_numbered() {
     assert_eq!(alice.number(&open).await, None);
 }
 
+/// An open community begins to ask for approval. From then on nothing goes
+/// before somebody has said who gets the keys, however long that takes.
+#[tokio::test]
+async fn a_channel_can_turn_to_encryption_before_a_message_goes() {
+    let community = Community::new(false).await;
+    let (mut alice, mut bob) = (community.member("alice").await, community.member("bob").await);
+    let one = alice.writes("one").await;
+    let encryption = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    let encryption = StateEvent::new("m.room.encryption", encryption);
+    community.service.send_state(&community.room, encryption).await.unwrap();
+    alice.sync().await;
+    for _ in 0..20 {
+        let errors = alice.sends_out().await;
+        let missing: Vec<_> = errors.iter().map(|error| error.code.as_str()).collect();
+        assert_eq!(missing, [codes::KEY_RULE_MISSING]);
+    }
+    assert_eq!(alice.shows().await, ["one (waiting)"]);
+
+    let space = community.space.clone();
+    alice.rule = KeyRule::Community { space };
+    bob.rule = alice.rule.clone();
+    alice.has_its_rule().await;
+    assert_eq!(alice.sends_out().await, []);
+    for phone in [&alice, &bob] {
+        phone.sync().await;
+        assert_eq!(phone.shows().await, ["one"]);
+    }
+    assert!(alice.number(&one).await.is_some(), "it went encrypted");
+}
+
 /// Then the event itself never comes.
 #[tokio::test]
 async fn a_message_can_be_deleted_before_its_sender_hears_of_it() {
@@ -346,14 +376,20 @@ async fn a_message_can_be_deleted_before_its_sender_hears_of_it() {
 
 #[tokio::test]
 async fn nobody_writes_into_a_channel_they_have_left() {
-    let community = Community::new(true).await;
-    let alice = community.member("alice").await;
-    alice.matrix.leave(&community.room).await.unwrap();
-    alice.writes("one").await;
-    assert_eq!(alice.sends_out().await, []);
-    alice.sync().await;
-    assert_eq!(alice.shows().await, ["one (M_FORBIDDEN)"]);
-    assert_eq!(alice.told.lost.lock().unwrap().len(), 1);
+    for leaves_community in [false, true] {
+        let community = Community::new(true).await;
+        let alice = community.member("alice").await;
+        let (room, why) = match leaves_community {
+            true => (&community.space, codes::OUTSIDE_COMMUNITY),
+            false => (&community.room, M_FORBIDDEN),
+        };
+        alice.matrix.leave(room).await.unwrap();
+        alice.writes("one").await;
+        assert_eq!(alice.sends_out().await, [], "nothing waits for another attempt");
+        alice.sync().await;
+        assert_eq!(alice.shows().await, [format!("one ({why})")]);
+        assert_eq!(alice.told.lost.lock().unwrap().len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -362,16 +398,26 @@ async fn each_channel_goes_on_by_itself() {
     let alice = community.member("alice").await;
     let other = community.another_channel(&["alice"]).await;
     alice.sync().await;
-    // Nobody has said yet who gets the keys of that one.
+    // Nobody has said yet who gets the keys of that one, however long that
+    // takes.
     alice.channels.send(&other, text("there")).await.unwrap();
-    alice.channels.send(&community.room, text("here")).await.unwrap();
-    for state in [OutgoingState::Sending, OutgoingState::Sending, OutgoingState::Waiting] {
+    for attempt in 1..20 {
         let errors = alice.sends_out().await;
         let missing: Vec<_> = errors.iter().map(|error| error.code.as_str()).collect();
         assert_eq!(missing, [codes::KEY_RULE_MISSING]);
-        assert_eq!(alice.on_their_way(&community.room).await, []);
+        let state = match attempt {
+            1 | 2 => OutgoingState::Sending,
+            _ => OutgoingState::Waiting,
+        };
         assert_eq!(alice.on_their_way(&other).await, [state]);
     }
+    let mut sending = Box::pin(alice.channels.keep_sending(|_, _| pending()));
+    assert_eq!(goes_on(&mut sending, 500).await, None);
+    alice.channels.send(&community.room, text("here")).await.unwrap();
+    assert_eq!(goes_on(&mut sending, 500).await, None);
+    drop(sending);
+    assert_eq!(alice.on_their_way(&community.room).await, []);
+    assert_eq!(alice.on_their_way(&other).await, [OutgoingState::Waiting]);
     alice.matrix.set_key_rule(&other, alice.rule.clone()).await.unwrap();
     assert_eq!(alice.sends_out().await, []);
     assert_eq!(alice.on_their_way(&other).await, []);
