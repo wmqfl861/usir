@@ -103,7 +103,8 @@ pub struct Imported {
     pub needs_update: bool,
     /// The messages of direct chats that were not sent, and wait for the user
     /// now. Those of the old phone that it was still about to send are not
-    /// among them: this phone sends them by itself.
+    /// among them: this phone sends them by itself. Nor are those of channels,
+    /// which wait for the user as well.
     pub unsent: u64,
     /// The backup is not whole, which the user has accepted: this is what
     /// comes before the damage.
