@@ -56,7 +56,11 @@
   - App 刚打开、还没有重新读过社群时，两个方向的都先等着，因为管事的人和成员可能已经变了。同时改掉一个老毛病：打开 App 时没有网络的，以前要等社群里有事件来才重新读，现在一分钟以后就再试。
   - 单元测试 48 条（`engine/tests/reports.rs`），故意改坏的 178 处都能被测出来。两台开发服务器上一条（`a_report_reaches_an_admin_who_changed_phones`）：hs1 的成员举报 hs2 的人发的一条消息，管理员没有看到就换了手机，一小时后重发的那一份到了他的新手机；他确认以后不再重发，群主后来打开手机，几份算一份。
 - 发言的人是谁（WP8 提出）：引擎的 `sender` 给频道里一条消息的发言人一个句柄、昵称和角色，离开了的、App 打开之前就离开的也有，会话（WP3）用它填 `MessageSender`；`member` 把句柄换回账号，人离开以后照样认得，所以发完广告就走的人也拉黑得了（WP5 的 `block_account`）。
-- 社群引擎对着两台真实的开发服务器（`core/usir-community/tests/devserver.rs`，CI 的 core / devserver 一项跑）：hs1 上建自由加入的社群，本服务器的成员由对账器加入频道，hs2 上的成员经联邦加入空间，频道靠服务账号的邀请进，没等到的自己加入；普通成员的成员列表不带账号 ID；重启后读回存档；退出时先退频道再退空间，hs1 上看到的先后也是这样。申请后审核的社群：hs2 上的申请人带着入群问题的答案敲门，群主的 App 列出申请和原样的答案，批准后申请人的 App 接受全部邀请，读到每个频道加入前的消息；本服务器和 hs2 上的申请被拒绝后都能再申请，本服务器的申请人看到“被拒绝”；hs2 上后加入的管理员没有翻看过加入前的消息，照对账器的等待名单给 hs1 上只进了空间的新成员补交，新成员读到加入前的消息，他的 App 不会自己补；计划的验收标准“审核人只发了一部分邀请就离线”：hs1 的群主批准 hs2 的申请人，发完群公告就断网，对账器的等待名单列出还缺的群文件和聊天频道，群主的手机重启后不用同步就重设密钥规则，马上接着发，新成员读到每个频道加入前的消息；成员离开时群主改了一次简介、又改了 15 次名字，同步的时间线里装不下，他回来以后两样都是新的（#423）；hs2 上的密钥身份申请加入，核对用 WP4 的真实实现：没有声明时批准不了，服务器拿别人的声明顶替时给出警告，换成他自己的声明才通过。连同管理操作、“每台手机都列出来”、单独昵称、“手机关着时社群解散了”和举报的各一条，12 条测试在本地开发环境约 93 秒跑完。故意改坏的都会失败：以前的 4 处，加上换成不带历史的邀请（新成员读不到）、去掉“被拒绝”、客户端不配时钟（后加入的管理员交不出历史）、不接着发、接着发时不带历史。
+- 社群引擎对着两台真实的开发服务器（`core/usir-community/tests/devserver.rs`，CI 的 core / devserver 一项跑）：hs1 上建自由加入的社群，本服务器的成员由对账器加入频道，hs2 上的成员经联邦加入空间，频道靠服务账号的邀请进，没等到的自己加入；普通成员的成员列表不带账号 ID；重启后读回存档；退出时先退频道再退空间，hs1 上看到的先后也是这样。申请后审核的社群：hs2 上的申请人带着入群问题的答案敲门，群主的 App 列出申请和原样的答案，批准后申请人的 App 接受全部邀请，读到每个频道加入前的消息；本服务器和 hs2 上的申请被拒绝后都能再申请，本服务器的申请人看到“被拒绝”；hs2 上后加入的管理员没有翻看过加入前的消息，照对账器的等待名单给 hs1 上只进了空间的新成员补交，新成员读到加入前的消息，他的 App 不会自己补；计划的验收标准“审核人只发了一部分邀请就离线”：hs1 的群主批准 hs2 的申请人，发完群公告就断网，对账器的等待名单列出还缺的群文件和聊天频道，群主的手机重启后不用同步就重设密钥规则，马上接着发，新成员读到每个频道加入前的消息；成员离开时群主改了一次简介、又改了 15 次名字，同步的时间线里装不下，他回来以后两样都是新的（#423）；hs2 上的密钥身份申请加入，核对用 WP4 的真实实现：没有声明时批准不了，服务器拿别人的声明顶替时给出警告，换成他自己的声明才通过。还有管理操作、“每台手机都列出来”、单独昵称、“手机关着时社群解散了”、被移出以后收不到新消息、服务器丢了社群以后回来和举报的各一条。15 条测试一起跑，本地开发环境约 2 分钟。最后补的两条（R05-13、R06-13）：
+  - 群主的服务器谁也不答（`docker compose pause hs1`），hs2 上的两个人在自由加入的和要审核的社群里照旧说话：一条消息 55 到 75 毫秒发出去，110 毫秒以内到，其中一个重开 App 以后也一样。App 提示群主的服务器连不上：hs2 一分钟最多问 hs1 一次，每次等 10 秒，所以最多晚一分多钟。hs1 回来以后，群主半秒里收齐错过的消息。这时候别人用不了 hs1，所以它平时不跑，由 `tests/e2e/wp6/owner_server_away.sh` 单独跑，排在 CI 的最后。另外试过这段时间里有人来：预览要等 10 秒才说连不上；凭链接加入自由加入的社群马上进得了空间，频道要等 hs1 回来，不到两秒就都进去了；申请发得出去，hs1 回来以后群主看得到。
+  - 社群有 29 个频道时批准一个人：11 到 12 秒发完全部邀请，每个都带着历史的密钥；他的 App 边收边进，17 到 19 秒进了全部频道，每个都读得到加入前的消息。之后新建的第 30 个也进得去。
+
+  故意改坏的都会失败：以前的 4 处，加上换成不带历史的邀请（新成员读不到）、去掉“被拒绝”、客户端不配时钟（后加入的管理员交不出历史）、不接着发、接着发时不带历史。
 - 正在关闭的社群（第三阶段，#891；服务器那一半是 WP10 的 #881）：运营者关闭一个社群时先冻结几天，可以撤销，过了才解散。
   - 引擎读空间里的 `org.usir.community.frozen`（只认服务账号写的），视图的 `dissolves` 给成员看哪天解散。冻结时权限表（`roles.rs`）只留下退出、举报和群主的解散，对谁都没有操作；待审批、等候和封禁的名单是空的，也不提示有人在等。撤销之后一切照旧。
   - 没有发完的频道邀请停在原处：每发一个频道之前都看一次，冻结当中不再试，撤销以后接着发。
@@ -117,7 +121,7 @@
   - 头像（第三阶段）：社群的头像用 `change`（`CommunityChange::Picture`），自己在一个社群里的头像用 `set_avatar`，视图的 `own_avatar` 给出现在的。两样都从一个图片文件来，核心库缩小、去掉拍摄地点之类的信息再上传；不加密，算在社群的文件空间里。Mock 照做。真实的核心库里，`own_avatar` 和去掉头像已经接上；拿图片文件换的答 `Unsupported`，等上传的函数（WP8）。
   - Mock 在 `app/lib/core_api/mock/` 的 `mock_communities.dart`、`mock_community.dart`、`mock_directory.dart`，用内存里的数据实现每个函数：普通成员看到的成员列表不带账号 ID，之后的改动也不带；批准按引擎的顺序邀请（先群公告和群文件），测试可以让一批邀请停在某个频道，剩下的进等待名单、由这台手机接着发；也可以让任务一个邀请一个邀请地发，看进度和取消（`MockInviteTask`）；别的设备批准的成员只在调用 `completeInvites` 时补交，批准和拒绝别人时都不会顺带补交。测试可以扮演服务器：发来和收回邀请，撤销一次加入，成员加入、改动和退出，申请到达和撤回，对账器的等待名单多出一人；目录可以答 `M_LIMIT_EXCEEDED`，也可以让本服务器从一页里拿掉卡片（一页变短甚至为空，`next_cursor` 照样有）。测试是 `app/test/mock_core/` 的 `mock_communities_test.dart`（26 个）、`mock_community_test.dart`（29 个）、`mock_community_manage_test.dart`（管理操作，16 个）、`mock_community_invite_test.dart`（邀请和核对，16 个）和 `mock_directory_test.dart`（7 个）；故意改坏三个 Mock 的 53 处，加上审核找到的和后来补的 25 处，再加上管理操作的 87 处、邀请和核对的 43 处，都能被测出来。
   - `Community` 的群文件和置顶的公告（第三阶段，形状由 WP8 提出）：两样都是各自频道里的消息，C1 只把它们挑出来，发文件、下载、撤回、删除和提醒全体照旧用那个频道的 `Conversation`。群文件的列表新的在前（`group_files`），另有列表齐不齐、用了多少空间（`group_files_state`）和每名成员占多少（`file_usage`，只给群主和管理员）；用量也算聊天频道里的文件，只算账号在用户自己那台服务器上的成员。置顶的最多 10 条（`pinned_announcements`、`pin_announcement`、`unpin_announcement`）。Mock 从两个频道的模拟会话里算出列表，发、撤回和删除一条消息，列表跟着变；测试是 `mock_community_files_test.dart`（11 个），故意改坏的 45 处都能被测出来。
-- 需求追踪表里 WP6 牵头的 28 行首版都写了测试或计划，`trace_table.py report --gate g1` 里 WP6 没有空行；社群引擎的测试补进了 R05-13、R06-03、R06-09、R06-10、R06-11、R06-13、R06-21、R06-25、R09-03，连真实服务器的补进了 R06-03、R06-10、R06-11、R06-25、R09-03，审批和带历史的邀请补进了 R06-03、R06-10、R06-11、R06-13、R06-16、R06-17、R06-26、R09-03、R15-22，群内昵称补进了 R04-18。
+- 需求追踪表里 WP6 牵头的行都有测试或者验收记录（2026-12-24 又对了一遍，把写成“计划”的换成已有的和新写的测试）。还有三行留着“计划”，都等别的工作包：R04-18 从图片文件换头像、R06-18 在 App 里删群文件（WP8 的附件、WP3 的频道发送），R06-15 提醒全体成员（WP3 的频道发送）。
 - 接口约定变更的 issue：
   - #23（社群状态事件的等待名单、被拒的禁言、`server_info` 的限额和保留期）：`events.rs` 按新格式解析，`events::tests::status_reads_the_waiting_list` 覆盖，随 #184 关闭。
   - #143（举报的提交和证据）：社群本身和私聊的举报走 `submitReport`，成员和消息的举报走本包的 `org.usir.report`，分界写进了举报消息的说明，随 #203 关闭。加密消息的密钥用 WP3 的 `message_keys`（#603）：每条被举报的消息一把，交出之前先比对服务器那份是不是界面上显示的那条。
@@ -143,13 +147,29 @@
 
 ## 已经达到的验收标准
 
-- 验证 05 有结论（通过）：[05-encrypted-history-sharing.md](../verification/05-encrypted-history-sharing.md)，原始数据在 `core/spikes/wp6/history-sharing/results/`（`main.json`、`scale.json`、`keyrule.json`）。
-- 社群视图的数据模型：`core/usir-community/src/view.rs` 及其单元测试（#184）。
-- 举报成员或消息，引擎这一层（第三阶段的验收标准）：全部管理员都收到，内容端到端加密；管理员在确认之前换了手机，重发以后仍然送到；有一位确认之后，举报人的手机停止重发。`core/usir-community/tests/devserver.rs` 的 `a_report_reaches_an_admin_who_changed_phones` 在两台真实的开发服务器上走一遍；App 看到的一面由 `core/usir-ffi/src/communities/tests/engine/reports.rs` 的 `a_report_goes_to_the_owner_and_shows_that_it_arrived` 管着，对着模拟的服务器。
-- 被移出或拉黑后不再收到新消息，手机上已有的内容保留（验收标准）：两台真实的开发服务器上，退出、被移出和被拉黑的人同步不到之后的消息，按编号去要也要不到，自由加入的和要审核的社群都是这样（`core/usir-community/tests/devserver.rs` 的 `who_is_out_gets_no_later_message`）。之后的房间密钥由 WP3 的一致性测试 `leaving_the_space_ends_the_room_keys` 管着，手机上已有的消息由 WP8 的 `a_channel_stays_to_be_read` 管着。
+计划里 WP6 的验收标准一条一条对过（2026-12-24）。“真实的服务器”指两台开发服务器：没有写文件的，测试在 `core/usir-community/tests/devserver.rs`；`two_people_test.dart` 是两个人各用一个完整的 App，由 `tests/e2e/wp8/app.sh` 运行。
+
+| 验收标准 | 证据 |
+| --- | --- |
+| 三种加入方式都能端到端走通，包括账号在另一台服务器上的成员 | `app/integration_test/two_people_test.dart`：自由加入的、要审核的、仅限邀请的各一个社群，一个人在 hs1，一个人在 hs2 |
+| 批准进来的人在每个频道都读得到约定范围内的历史，之后新建的频道也一样；群主关掉历史以后看不到加入之前的；30 个频道、90 天历史的耗时和密钥包的大小有实测 | 真实的服务器：`an_approved_member_gets_into_thirty_channels`。关掉历史：`engine/tests.rs` 的 `with_history_off_chat_channels_hand_over_nothing`；不加密的社群也不去要：`core/usir-core/src/channels/tests/gaps.rs` 的 `nothing_is_asked_for_from_before_the_account_came`。实测在[验证 05](../verification/05-encrypted-history-sharing.md) |
+| 审核人只发了一部分就离线，没有发完的查得到，由另一位管理员补齐；先群公告和群文件；聊天频道 24 小时后自己进，群公告和群文件一直等，视图里写明 | 真实的服务器：`an_approval_cut_off_midway_goes_on_after_a_restart`、`an_admin_who_joined_later_completes_the_invitations_with_the_history`。24 小时：`engine/tests.rs` 的 `chat_channels_fall_back_after_24_hours_and_the_rest_wait` |
+| 服务账号收不到房间密钥，也解不开历史的密钥包 | 验证 05 的对抗测试；真的和假的服务器都跑的一致性测试（`usir-testkit`）`community_creators_never_get_room_keys` |
+| 管理操作都经过发起、对账确认和视图更新，失败时看得到原因；没有权限的在客户端不可用，绕过客户端时服务器拒绝；管理员对群主和别的管理员没有移出、拉黑和禁言 | 真实的服务器：`the_owner_and_the_admins_manage_a_community`。权限表：`roles.rs` 的 `admins_cannot_touch_the_owner_or_each_other`；界面：`app/test/features/community_admin/member_actions_test.dart` |
+| 被移出或拉黑后不再收到新消息，手机上已有的内容保留 | 真实的服务器：`who_is_out_gets_no_later_message`，同步不到之后的消息，按编号去要也要不到，自由加入的和要审核的社群都一样。之后的房间密钥：一致性测试 `leaving_the_space_ends_the_room_keys`；手机上已有的：WP8 的 `a_channel_stays_to_be_read` |
+| 空间没有列出的房间，App 不会自动加入 | `engine/tests.rs` 的 `invitations_to_rooms_the_space_does_not_list_are_left_to_the_user`、`channel_invitations_need_the_space` |
+| 群文件的上传、列表、下载、管理员删除和额度恢复整个走通 | 列表和用量：`core/usir-ffi/src/communities/tests/engine/files.rs`。其余等 WP8 的附件和 WP3 的频道发送 |
+| 目录搜索经过自己的服务器，搜到的可以加入；没有上架的搜不到，但能从链接看预览；仅限邀请的只能看资料；申请之前看得到入群问题，社群在另一台服务器上也一样 | `two_people_test.dart`：在目录里搜到以后加入；没有上架的从链接看到资料和入群问题，再申请。仅限邀请的：`app/test/features/communities/preview_page_test.dart`；下架以后搜不到：`server/directory/tests/directory_loop.rs` |
+| 举报成员或消息时全部管理员都收到，端到端加密；管理员在确认之前换了手机，重发以后仍然送到；有一位确认之后不再重发 | 真实的服务器：`a_report_reaches_an_admin_who_changed_phones`。App 看到的一面：`core/usir-ffi/src/communities/tests/engine/reports.rs` |
+| 举报社群时提交的密钥只解得开被举报的那条消息；选了不转交，别的服务器收不到 | 真的和假的服务器都跑的 `usir-testkit` 的 `server_api/conformance/reports.rs`：`a_community_is_reported_with_its_messages`、`a_message_of_a_chat_opens_with_its_own_key`、`other_operators_get_a_report_only_if_the_user_wants` |
+| 群内昵称和头像在这个社群的所有频道显示，不影响其他社群和全局资料 | 昵称，真实的服务器：`an_account_shows_with_another_name_in_each_community`。头像：`engine/tests/pictures.rs`；从图片文件上传等 WP8 |
+| 转让之后原群主没有管理入口；解散之后标为已解散，内容保留 | 真实的服务器：`the_owner_and_the_admins_manage_a_community`、`a_phone_that_was_off_learns_that_the_community_was_dissolved` |
+| 没有管理员起因的成员变动标为“由服务器运营者执行” | `view.rs` 的 `removals_without_an_admin_cause_are_the_operators` |
+| 群主的服务器连不上时有提示，别的服务器上的成员照旧收发消息 | 真实的服务器：`members_go_on_without_the_server_of_the_community` |
+
+另外：
+
 - 运营者关闭社群以后（验收标准第 15 条），引擎、C1 和 Mock 这三层：视图写明解散的时间，别的操作都不可用，没有发完的频道邀请停下，也不能批准申请，撤销以后恢复原样；预览里带解散的时间，不能加入和申请，已经收到邀请的人除外。`engine/tests/frozen.rs`、`communities/tests/engine.rs` 的 `a_community_that_is_being_closed_says_until_when`、Mock 的测试。界面上的文字由 WP8 做，撤回自己的消息等 WP3 的频道消息接上。
-- 举报消息的定义：`contracts/events/report/`（#203），`python3 tools/ci/contracts.py validate` 通过。
-- C1 接口对象的 G2 签名和 Mock：`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs`，Mock 在 `app/lib/core_api/mock/`，测试在 `app/test/mock_core/`。
 
 ## 没有解决的问题
 
