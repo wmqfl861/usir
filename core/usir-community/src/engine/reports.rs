@@ -907,14 +907,16 @@ impl Engine {
             (room.clone(), f.space.encrypted())
         };
         let conversation = ConversationId::of_channel(&room);
-        let kept = self
-            .archive
-            .message(&conversation, &MessageId::of_event(&message.event_id))
-            .await?;
+        let kept = self.archive.message_of_event(&conversation, &message.event_id).await?;
         // For the sender of one from an old backup nobody vouches: the server
         // may have the message itself.
         if let Some(kept) = kept.filter(|kept| !kept.is_from_old_backup()) {
-            return Ok(Found::From(kept.sender));
+            let marks = kept.marks();
+            return Ok(match (marks.unreadable, marks.doubt) {
+                (Some(_), _) => Found::Nowhere,
+                (None, Some(_)) => Found::Unvouched,
+                (None, None) => Found::From(kept.sender),
+            });
         }
         let event = match self.matrix.event(&room, &message.event_id).await {
             Ok(event) => event,

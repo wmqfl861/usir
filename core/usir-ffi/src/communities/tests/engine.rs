@@ -4,6 +4,7 @@
 //! do with them.
 
 mod notices;
+mod operators;
 mod reports;
 
 use std::future::ready;
