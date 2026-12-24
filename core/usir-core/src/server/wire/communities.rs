@@ -15,7 +15,7 @@ use serde_json::Value;
 use usir_security::account_id::is_server_name;
 use usir_types::server_api::{
     self as api, CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage,
-    MediaUsage, MemberUsage, Reachability, ServerAddress,
+    ListingRefusal, ListingState, ListingStatus, MediaUsage, MemberUsage, Reachability, ServerAddress,
 };
 use usir_types::{CommunityRef, EventId, JoinMode, Result, RoomId, Timestamp, UserId};
 
@@ -51,6 +51,10 @@ fn is_id(id: &str, sigil: char) -> bool {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._~+/=:-".contains(&b);
     let rest = id.strip_prefix(sigil).filter(|rest| !rest.is_empty());
     id.len() <= MAX_ID && rest.is_some_and(|rest| rest.bytes().all(allowed))
+}
+
+pub(crate) fn is_space(id: &RoomId) -> bool {
+    is_id(id.as_str(), '!')
 }
 
 fn is_account(id: &UserId) -> bool {
@@ -209,6 +213,37 @@ impl Wire<DirectoryPage> for Found {
         Ok(DirectoryPage {
             items,
             next_cursor: self.next_cursor,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Listing {
+    state: String,
+    reason: Option<String>,
+    since_ts: Option<i64>,
+    answered_ts: Option<i64>,
+}
+
+impl Wire<ListingStatus> for Listing {
+    fn check(self, _: &Answer, _: &ServerAddress) -> Result<ListingStatus> {
+        let refusal = match self.reason.as_deref() {
+            Some("removed") => ListingRefusal::Removed,
+            Some("server_rejected") => ListingRefusal::ServerRefused,
+            Some("invite_only") => ListingRefusal::InviteOnly,
+            _ => ListingRefusal::Other,
+        };
+        Ok(ListingStatus {
+            state: match self.state.as_str() {
+                "not_listed" => ListingState::NotListed,
+                "no_answer" => ListingState::NoAnswer,
+                "taken" => ListingState::Taken,
+                "unreachable" => ListingState::Unreachable,
+                "refused" => ListingState::Refused(refusal),
+                _ => ListingState::Waiting,
+            },
+            since: self.since_ts.map(Timestamp::from_millis),
+            answered: self.answered_ts.map(Timestamp::from_millis),
         })
     }
 }

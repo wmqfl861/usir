@@ -1430,6 +1430,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WaitingMember> dco_decode_list_waiting_member(dynamic raw);
 
   @protected
+  ListingRefusal dco_decode_listing_refusal(dynamic raw);
+
+  @protected
+  ListingState dco_decode_listing_state(dynamic raw);
+
+  @protected
+  ListingStatus dco_decode_listing_status(dynamic raw);
+
+  @protected
   LoginGuard dco_decode_login_guard(dynamic raw);
 
   @protected
@@ -3347,6 +3356,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WaitingMember> sse_decode_list_waiting_member(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ListingRefusal sse_decode_listing_refusal(SseDeserializer deserializer);
+
+  @protected
+  ListingState sse_decode_listing_state(SseDeserializer deserializer);
+
+  @protected
+  ListingStatus sse_decode_listing_status(SseDeserializer deserializer);
 
   @protected
   LoginGuard sse_decode_login_guard(SseDeserializer deserializer);
@@ -5730,6 +5748,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<WaitingMember> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_listing_refusal(
+    ListingRefusal self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_listing_state(ListingState self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_listing_status(ListingStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_login_guard(LoginGuard self, SseSerializer serializer);

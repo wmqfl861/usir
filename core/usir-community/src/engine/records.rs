@@ -185,17 +185,24 @@ impl Engine {
 /// The communities of an account as its archive has them, for a phone that
 /// is not logged in to it: as the phone last knew them, with nothing that the
 /// user could do. Of the members the archive has only the owner, the admins
-/// and the account itself.
+/// and the account itself. The handles tell people apart, and are good for
+/// nothing else.
 pub struct KeptCommunities {
     me: UserId,
     communities: BTreeMap<RoomId, Followed>,
+    reports: Reports,
 }
 
 impl KeptCommunities {
     /// Reads those of the account `me`.
     pub async fn read(archive: &dyn Archive, me: UserId) -> Result<Self> {
         let (communities, _) = read_records(archive).await?;
-        Ok(Self { me, communities })
+        let reports = Reports::read(archive).await?;
+        Ok(Self {
+            me,
+            communities,
+            reports,
+        })
     }
 
     /// The views of all of them, as [`Engine::communities`] gives them.
@@ -216,7 +223,7 @@ impl KeptCommunities {
     }
 
     /// The members of one that the archive has, as [`Engine::members`] gives
-    /// them. Their handles tell them apart, and are good for nothing else.
+    /// them.
     pub fn members(&self, space: &RoomId, now: Timestamp) -> Option<Vec<MemberEntry>> {
         let f = self.communities.get(space)?;
         let mut members = view::members(&f.space, &self.me, &f.community.server_name, now, view::opaque);
@@ -224,6 +231,20 @@ impl KeptCommunities {
             member.actions.clear();
         }
         Some(members)
+    }
+
+    /// The reports that the account sent in one, as [`Engine::sent_reports`]
+    /// gives them.
+    pub fn sent_reports(&self, space: &RoomId) -> Vec<SentReport> {
+        let sent = |f| self.reports.sent_in(f, &self.me);
+        self.communities.get(space).map_or_else(Vec::new, sent)
+    }
+
+    /// The reports that came in for the owner or an admin of one, as
+    /// [`Engine::received_reports`] gives them.
+    pub fn received_reports(&self, space: &RoomId) -> Vec<ReceivedReport> {
+        let received = |f| self.reports.received_in(f, &self.me);
+        self.communities.get(space).map_or_else(Vec::new, received)
     }
 
     fn show(&self, f: &Followed, now: Timestamp) -> CommunityView {

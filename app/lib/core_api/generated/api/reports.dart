@@ -409,6 +409,9 @@ class ReportPerson {
   final String? avatar;
 
   /// The role; `None` for somebody who is no longer in the community.
+  /// Without a login it is `None` for ordinary members as well, and there
+  /// is no nickname: the phone keeps only the owner, the admins and the
+  /// user.
   final CommunityRole? role;
 
   const ReportPerson({

@@ -1705,3 +1705,58 @@ async fn a_report_dealt_with_goes_after_a_month() {
         assert_eq!(error.kind, ErrorKind::NotFound);
     }
 }
+
+/// A phone on which nobody is logged in any more shows the reports that it
+/// has, and can tell the people in them apart.
+#[tokio::test]
+async fn the_archive_shows_the_reports_without_a_login() {
+    let w = World::new("approval").await;
+    let space = &w.c.space;
+    let dismissed = w.reports(&ReportTarget::Member(user("ann"))).await;
+    let id = &dismissed.report.report_id;
+    w.bob.engine.dismiss_report(space, id).await.unwrap();
+    w.report().await;
+    for admin in [&w.owner, &w.ann, &w.bob] {
+        w.opens(admin).await;
+    }
+    let mut has = Vec::new();
+    for member in [&w.owner, &w.ann, &w.bob, &w.eve] {
+        let kept = KeptCommunities::read(&*member.archive, member.id.clone()).await;
+        let kept = kept.unwrap();
+        let (sent, received) = (kept.sent_reports(space), kept.received_reports(space));
+        assert_eq!(sent, member.engine.sent_reports(space));
+        assert_eq!(received, w.inbox(member));
+        has.push((sent.len(), received.len()));
+
+        let members = kept.members(space, w.c.clock.now()).unwrap();
+        let mut handles = BTreeSet::new();
+        for person in ["owner", "ann", "bob", "eve"].map(user) {
+            let is_kept = [&w.owner.id, &w.ann.id, &member.id].contains(&&person);
+            let shown = kept.sender(space, &person).unwrap();
+            let entry = members.iter().find(|entry| entry.handle == shown.handle);
+            assert_eq!(entry.map(|entry| entry.role), shown.role);
+            assert_eq!(shown.role.is_some(), is_kept);
+            assert!(handles.insert(shown.handle));
+        }
+    }
+    // The owner has the one about Ann as well.
+    assert_eq!(has, [(0, 2), (0, 1), (1, 0), (0, 0)]);
+    let kept = KeptCommunities::read(&*w.bob.archive, w.bob.id.clone()).await.unwrap();
+    let elsewhere = RoomId::new("!elsewhere");
+    assert_eq!(kept.sent_reports(&elsewhere), []);
+    assert_eq!(kept.received_reports(&elsewhere), []);
+    assert_eq!(kept.sender(&elsewhere, &w.bob.id), None);
+}
+
+/// Whoever got a report as an admin is still in it afterwards.
+#[tokio::test]
+async fn the_archive_knows_whom_a_report_was_for() {
+    let w = World::new("approval").await;
+    w.report().await;
+    w.admins(&[]).await;
+    let kept = KeptCommunities::read(&*w.bob.archive, w.bob.id.clone()).await.unwrap();
+    let [report] = &kept.sent_reports(&w.c.space)[..] else {
+        panic!("there is only one report");
+    };
+    assert!(report.recipients.iter().any(|(to, _)| *to == w.ann.id));
+}

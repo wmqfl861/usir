@@ -4,13 +4,15 @@
 //! other servers.
 
 use usir_types::matrix::StateEvent;
-use usir_types::server_api::{CommunityPreview, DirectoryQuery, NewCommunity};
+use usir_types::server_api::{CommunityPreview, DirectoryQuery, ListingState, ListingStatus, NewCommunity};
 use usir_types::{CommunityRef, JoinMode, RoomId};
 
 use super::*;
 
 /// How long a server may take for what it does on its own.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+const LISTING: &str = "org.usir.community.listing";
 
 /// Asks again and again until the answer is there.
 pub(super) async fn at_last<T>(h: &dyn ServerHarness, what: &str, ask: impl AsyncFn() -> Option<T>) -> T {
@@ -241,7 +243,7 @@ pub async fn the_directory_finds_listed_communities<H: ServerHarness>(h: &H) {
     let listing = json!({
         "v": 1, "listed": true, "category": category.key, "tags": [tag, "读书"], "lang": "zh-Hans",
     });
-    change(&owner, &community, "org.usir.community.listing", listing).await;
+    change(&owner, &community, LISTING, listing).await;
     let found = at_last(h, "the directory has it", async || {
         let page = server.search_directory(&tagged).await.unwrap();
         page.items.into_iter().next()
@@ -289,6 +291,47 @@ pub async fn the_directory_finds_listed_communities<H: ServerHarness>(h: &H) {
         .search_directory(&more(|query| query.text = Some("字".repeat(101))))
         .await;
     assert_eq!(code(refused), M_INVALID_PARAM);
+}
+
+pub async fn the_owner_learns_what_the_directory_made_of_a_listing<H: ServerHarness>(h: &H) {
+    let (owner, _, server) = somebody(h).await;
+    let category = server.directory_categories().await.unwrap().remove(0).key;
+    let community = server.create_community(&book_club(), "request").await.unwrap();
+    let space = &community.space_id;
+    let never_listed = ListingStatus {
+        state: ListingState::NotListed,
+        since: None,
+        answered: None,
+    };
+    assert_eq!(server.listing_status(space).await.unwrap(), never_listed);
+
+    let listing =
+        |listed: bool| json!({ "v": 1, "listed": listed, "category": category, "tags": ["读书"], "lang": "zh" });
+    let comes_to = async |state: ListingState| {
+        let arrived = async || {
+            let status = server.listing_status(space).await.unwrap();
+            (status.state == state).then_some(status)
+        };
+        at_last(h, "the directory answers", arrived).await
+    };
+    change(&owner, &community, LISTING, listing(true)).await;
+    let taken = comes_to(ListingState::Taken).await;
+    assert!(taken.since.is_some() && taken.answered >= taken.since, "{taken:?}");
+
+    // Nobody else learns it, nor whether there is such a community.
+    let (_, _, stranger) = somebody(h).await;
+    for space in [space, &RoomId::new("!nowhere")] {
+        let refused = stranger.listing_status(space).await.unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::Forbidden, M_FORBIDDEN)
+        );
+    }
+    let no_room = server.listing_status(&RoomId::new("nowhere")).await.unwrap_err();
+    assert_eq!(no_room.kind, ErrorKind::InvalidInput);
+
+    change(&owner, &community, LISTING, listing(false)).await;
+    assert_eq!(comes_to(ListingState::NotListed).await.since, None);
 }
 
 pub async fn files_take_space<H: ServerHarness>(h: &H) {
@@ -341,6 +384,7 @@ pub async fn communities_need_a_login<H: ServerHarness>(h: &H) {
         code(server.create_community(&book_club(), "request").await),
         code(server.directory_categories().await),
         code(server.search_directory(&query).await),
+        code(server.listing_status(&community.space_id).await),
         code(server.media_usage(None).await),
         code(server.community_media(&community, None).await),
         code(server.server_reachability(NOWHERE).await),

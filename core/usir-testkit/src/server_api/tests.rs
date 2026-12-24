@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
 use usir_types::matrix::{Device, Session, StateEvent};
 use usir_types::server_api::{
-    CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, NewCommunity, NewReport, OperatorKind,
-    ReportOperator, ReportTarget,
+    CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, ListingRefusal, ListingState, NewCommunity,
+    NewReport, OperatorKind, ReportOperator, ReportTarget,
 };
 use usir_types::{Clock as _, CommunityRef, JoinMode, MatrixGateway as _, ReportReason, RoomId};
 
@@ -777,6 +777,42 @@ fn the_directory_has_pages() {
         let refused = server.directory_categories().await;
         assert_eq!(
             refusal(refused),
+            (ErrorKind::Unavailable, USIR_DIRECTORY_UNAVAILABLE.to_owned())
+        );
+    });
+}
+
+#[test]
+fn a_listing_stands_as_the_test_says() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let owner = h.server.matrix().logged_in_client("owner").await;
+        let server = h.server.api(Some(&owner.session().unwrap().access_token));
+        let created = server.create_community(&open_community("a"), "request").await;
+        let space = created.unwrap().space_id;
+        let state = async || server.listing_status(&space).await.map(|status| status.state);
+        assert_eq!(state().await.unwrap(), ListingState::NotListed);
+
+        let removed = ListingStatus {
+            state: ListingState::Refused(ListingRefusal::Removed),
+            since: Some(Timestamp::from_millis(1)),
+            answered: Some(Timestamp::from_millis(2)),
+        };
+        h.server.set_listing_status(&space, Some(removed));
+        assert_eq!(server.listing_status(&space).await.unwrap(), removed);
+        h.server.set_listing_status(&space, None);
+
+        let listing = json!({ "v": 1, "listed": true, "category": "games", "tags": [], "lang": "en" });
+        let listing = StateEvent::new("org.usir.community.listing", listing);
+        owner.send_state(&space, listing).await.unwrap();
+        assert_eq!(state().await.unwrap(), ListingState::Taken);
+        h.server.set_directory(None);
+        let unanswered = server.listing_status(&space).await.unwrap();
+        assert_eq!((unanswered.state, unanswered.answered), (ListingState::NoAnswer, None));
+
+        h.server.set_info(|info| info.directory = false);
+        assert_eq!(
+            refusal(state().await),
             (ErrorKind::Unavailable, USIR_DIRECTORY_UNAVAILABLE.to_owned())
         );
     });

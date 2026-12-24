@@ -53,12 +53,13 @@ use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
-    LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
-    ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
-    ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Takeover, codes,
+    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
+    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
+    ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Takeover,
+    codes,
 };
-use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
 
 pub use self::communities::{FakeDirectory, file_of};
 pub use self::reports::TakenReport;
@@ -1399,6 +1400,10 @@ impl ServerApi for FakeServerApi {
 
     async fn search_directory(&self, query: &DirectoryQuery) -> Result<DirectoryPage> {
         self.search(query)
+    }
+
+    async fn listing_status(&self, space_id: &RoomId) -> Result<ListingStatus> {
+        self.listing(space_id)
     }
 
     async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
