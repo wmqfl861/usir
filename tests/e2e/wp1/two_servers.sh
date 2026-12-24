@@ -42,7 +42,8 @@
 # of its own on that network. Both machines pull their images through mirror.gcr.io.
 #
 # --systems: the images of the first and the second machine; the third is like the
-# second. install.sh supports debian:12, debian:13, ubuntu:22.04 and ubuntu:24.04.
+# second. install.sh supports debian:12, debian:13, ubuntu:22.04, ubuntu:24.04 and
+# ubuntu:26.04, whose systemd wants a host with cgroup v2.
 # --keep: leave everything running at the end, for a look at it; the next run clears it.
 #
 # Needs Docker with privileged containers, Python with tools/requirements.txt, about 20 GB
