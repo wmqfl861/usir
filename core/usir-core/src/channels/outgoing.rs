@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedRwLockWriteGuard, RwLockReadGuard, watch};
 use usir_dm::delivery::MAX_CONTENT_LEN;
 use usir_types::archive::{Marks, MessageRecord, Mutation};
-use usir_types::matrix::{KeyRule, SentMessage, TimelineGap, check_encryptable, codes};
+use usir_types::error::codes::M_FORBIDDEN;
+use usir_types::matrix::{KeyRule, Membership, SentMessage, TimelineGap, check_encryptable, codes};
 use usir_types::{DeviceId, ErrorKind, MessageId, Result, RoomId, Timestamp, UsirError};
 
 use super::arrivals::just_before;
@@ -259,6 +260,13 @@ impl Inner {
                 continue;
             };
             let Some(rule) = self.matrix.key_rule(room) else {
+                if *heard.borrow() && self.is_out(room).await {
+                    let text = "the account is not in the channel any more";
+                    work.outs[at].failed = Some(UsirError::new(ErrorKind::Forbidden, M_FORBIDDEN, text));
+                    work.finish().await?;
+                    self.queue.goes_on(room);
+                    continue;
+                }
                 let text = "nobody has said yet who gets the keys of the channel";
                 let error = UsirError::new(ErrorKind::Conflict, codes::KEY_RULE_MISSING, text);
                 self.queue.has_failed(room, &error);
@@ -286,6 +294,21 @@ impl Inner {
             self.queue.is_held_up(room);
             // It cannot end before this does.
             let _ = heard.wait_for(|heard| *heard).await;
+        }
+    }
+
+    /// Whether the account is not in `room`, as the syncs tell it. Then nobody
+    /// says who gets the keys there once the app was opened again.
+    async fn is_out(&self, room: &RoomId) -> bool {
+        let own = self.matrix.state(room, "m.room.member", self.me.as_str()).await;
+        match own {
+            Ok(own) => {
+                let own = own.unwrap_or_default();
+                let membership = own["membership"].as_str().and_then(Membership::parse);
+                matches!(membership, Some(Membership::Leave | Membership::Ban))
+            }
+            // The first sync of a new login has brought all that it is in.
+            Err(e) => e.kind == ErrorKind::NotFound,
         }
     }
 

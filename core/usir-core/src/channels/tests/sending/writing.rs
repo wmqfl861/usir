@@ -392,6 +392,47 @@ async fn nobody_writes_into_a_channel_they_have_left() {
     }
 }
 
+/// Nobody says any more who gets the keys of a channel that the account has
+/// left, once the app was opened again. It may be back by then, so the first
+/// sync decides. That of a new login does not know the channel at all.
+#[tokio::test]
+async fn nothing_waits_for_a_channel_that_was_left() {
+    for (is_new, is_back) in [(false, false), (false, true), (true, false)] {
+        let community = Community::new(true).await;
+        let (mut alice, bob) = (community.member("alice").await, community.member("bob").await);
+        let one = alice.writes("one").await;
+        community.service.kick(&community.room, &alice.me, None).await.unwrap();
+        alice = if is_new {
+            community.log_in_again(alice).await
+        } else {
+            alice.sync().await;
+            community.reopen(alice).await
+        };
+        let missing: Vec<_> = alice.sends_out().await.into_iter().map(|error| error.code).collect();
+        assert_eq!(missing, [codes::KEY_RULE_MISSING]);
+
+        if is_back {
+            community.server.force_join(&community.room, &alice.me).unwrap();
+        }
+        let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+        alice.hear(&items).await;
+        if is_back {
+            alice.has_its_rule().await;
+        }
+        assert_eq!(alice.sends_out().await, [], "nothing waits for another attempt");
+        let (how, there) = match is_back {
+            true => ("one".to_owned(), vec!["one".to_owned()]),
+            false => (format!("one ({M_FORBIDDEN})"), Vec::new()),
+        };
+        assert_eq!(alice.shows().await.last(), Some(&how));
+        assert_eq!(community.has(&bob).await, there);
+        if !is_back {
+            alice.takes_back(&one).await.unwrap();
+            assert_eq!(alice.shows().await, Vec::<String>::new());
+        }
+    }
+}
+
 #[tokio::test]
 async fn each_channel_goes_on_by_itself() {
     let community = Community::new(true).await;

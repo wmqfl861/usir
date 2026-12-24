@@ -3801,7 +3801,15 @@ impl MatrixGateway for FakeMatrixClient {
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
         let me = self.me(&server)?;
-        if server.not_lost(room, &me.0).is_err() {
+        let is_out = matches!(
+            server.membership(room, &me.0)?,
+            None | Some(Membership::Leave | Membership::Ban)
+        );
+        if is_out && !server.knows_room(room, &me.0, &me.1) {
+            return Err(not_found("the room is not known here"));
+        }
+        // What the syncs have brought stays when the account leaves.
+        if is_out || server.not_lost(room, &me.0).is_err() {
             let events = &server.room(room)?.timeline;
             let synced = server.synced_state(&me, room, event_type).into_iter();
             let mut synced = synced.map(|position| &events[position]);
@@ -3819,8 +3827,6 @@ impl MatrixGateway for FakeMatrixClient {
             if !(event_type == "m.room.member" && involved) && !comes_along {
                 return Ok(None);
             }
-        } else if !server.has_membership(room, &me.0, Membership::Join) {
-            return Err(forbidden(format!("{} is not in {room}", me.0)));
         }
         let key = (event_type.to_owned(), state_key.to_owned());
         let known = server.room(room)?;

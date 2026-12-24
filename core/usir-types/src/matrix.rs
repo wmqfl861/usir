@@ -1452,7 +1452,10 @@ pub trait MatrixGateway: Send + Sync {
     /// (`org.usir.community`, `org.usir.channel`, `org.usir.dm`), and the
     /// member events of the account itself and of who invited it. This
     /// stripped state is not signed, see [`Self::room_creator`]. Of any other
-    /// state there is `None` until the account is in the room.
+    /// state there is `None` until the account is in the room. When it is out
+    /// again, it is what the device still has.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>>;
 
     /// One event of `room`, asked of the server and decrypted on this

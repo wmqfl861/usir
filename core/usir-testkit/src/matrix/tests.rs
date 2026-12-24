@@ -571,7 +571,7 @@ fn sessions_and_errors() {
     assert_eq!(block_on(stranger.join(&room)).unwrap_err().kind, ErrorKind::Forbidden);
     assert_eq!(
         block_on(stranger.state(&room, "m.room.create", "")).unwrap_err().kind,
-        ErrorKind::Forbidden
+        ErrorKind::NotFound
     );
     let missing = RoomId::new("!missing:fake.usir.test");
     assert_eq!(

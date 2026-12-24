@@ -2367,7 +2367,8 @@ pub async fn invites_and_knocks_come_with_some_of_the_state(harness: &dyn Matrix
         }
         account.matrix.room_state(&room).await.expect_err("not in the room");
     }
-    dave.matrix.state(&room, "m.room.name", "").await.expect_err("unknown");
+    let unknown = dave.matrix.state(&room, "m.room.name", "").await;
+    assert_refused(unknown, ErrorKind::NotFound, M_NOT_FOUND, "an unknown room");
 
     // Another member may invite the account once more.
     erin.matrix.invite(&room, &bob.user_id).await.expect("invite again");

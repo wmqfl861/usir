@@ -120,7 +120,9 @@ pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
 }
 
 /// A room that the account has left takes nothing from it: the same whether
-/// the server says so or the device knows it by itself.
+/// the server says so or the device knows it by itself. Once a sync has
+/// brought it, the device knows that the account is out, also when the app is
+/// opened again.
 pub async fn nothing_goes_to_a_room_that_was_left(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
@@ -138,5 +140,16 @@ pub async fn nothing_goes_to_a_room_that_was_left(harness: &dyn MatrixHarness) {
         let topic = StateEvent::new("m.room.topic", json!({ "topic": "bob was here" }));
         let refused = device.matrix.send_state(&room, topic).await;
         assert_refused(refused, ErrorKind::Forbidden, M_FORBIDDEN, "a state event");
+    }
+    for device in [bob, elsewhere] {
+        let left = |item: &SyncItem| membership_event(item, &room, &device.user_id, "leave");
+        sync_until(harness, &device, "the leave", left).await;
+        let device = harness.restart(device).await;
+        let own = device
+            .matrix
+            .state(&room, "m.room.member", device.user_id.as_str())
+            .await;
+        let own = own.expect("the device knows the room").expect("the own membership");
+        assert_eq!(own["membership"], "leave", "{}", device.device_id());
     }
 }
