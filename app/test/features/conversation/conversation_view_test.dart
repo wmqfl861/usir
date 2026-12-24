@@ -19,6 +19,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
+import 'package:usir_app/features/conversation/l10n/conversation_localizations.dart';
 import 'package:usir_app/features/conversation/message_row.dart';
 import 'package:usir_app/shell/navigation.dart';
 
@@ -451,6 +452,7 @@ void main() {
           'note',
           const TimelineNote.member(
             name: '\u200b\n',
+            others: 0,
             change: MemberChange.left,
             byOperator: false,
           ),
@@ -460,6 +462,56 @@ void main() {
       expect(find.text('Ben 群主'), findsOneWidget);
       expect(find.text('发票fdp.exe'), findsOneWidget);
       expect(find.text('一名成员 退出了社群'), findsOneWidget);
+    });
+
+    testWidgets('say what the operator of the server did', (tester) async {
+      TimelineItem line(String? name, int others, MemberChange change) =>
+          happened(
+            '$name $others $change',
+            TimelineNote.member(
+              name: name,
+              others: others,
+              change: change,
+              byOperator: true,
+            ),
+          );
+      final conversation = _conversation([
+        line('小本', 0, MemberChange.invited),
+        line('小本', 2, MemberChange.removed),
+        line('小本', 230, MemberChange.banned),
+        line(null, 0, MemberChange.removed),
+        line(null, 4, MemberChange.invited),
+      ]);
+      await pumpPage(tester, conversationPage(conversation, channel: true));
+      for (final text in [
+        '小本 被邀请进社群，由服务器运营者执行',
+        '小本 等 3 人被移出社群，由服务器运营者执行',
+        '小本 等 231 人被移出社群并拉黑，由服务器运营者执行',
+        '一名成员被移出社群，由服务器运营者执行',
+        '5 名成员被邀请进社群，由服务器运营者执行',
+      ]) {
+        expect(find.text(text), findsOneWidget);
+      }
+
+      final english = lookupConversationLocalizations(const Locale('en'));
+      expect(
+        [
+          english.conversationMemberInvited(
+            english.conversationMembers('Ben', 0, 1),
+          ),
+          english.conversationMemberRemoved(
+            english.conversationMembers('Ben', 2, 3),
+          ),
+          english.conversationMemberBanned(
+            english.conversationMembersUnnamed(4),
+          ),
+        ],
+        [
+          'Ben was invited to the community',
+          'Ben and 2 others were removed from the community',
+          '4 members were banned from the community',
+        ],
+      );
     });
 
     testWidgets('say what happened in a private chat', (tester) async {

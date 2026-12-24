@@ -303,6 +303,79 @@ async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
     assert_eq!((hello.outgoing, hello.actions), (false, vec![Answer, Forward, Report]));
 }
 
+/// Between the messages it says what the operator of the community's server
+/// did to the members, and what the channel has become.
+#[tokio::test]
+async fn a_channel_says_what_happened_there() {
+    use archive::TimelineNote::{Encrypted, Members, PeerLeft, Renamed};
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会").await;
+    bob.joins(&alice, &id, "小波").await;
+    let channel = alice.channel(&id, "general").await;
+    let (nobody, service) = (UserId::new("@nobody:other.test"), UserId::new("@service:other.test"));
+    let unknown: Vec<_> = (0..200).map(|n| UserId::new(format!("@{n}:other.test"))).collect();
+    let line = |n: i64, note| {
+        let (conversation, id) = (channel.place.id.clone(), MessageId::new(format!("note/{n}")));
+        MessageRecord::of_note(conversation, id, service.clone(), Timestamp::from_millis(n), note)
+    };
+    let members = |users: &[&UserId], change| Members {
+        users: users.iter().copied().cloned().collect(),
+        change,
+        by_operator: true,
+    };
+    // The place of the second is not when it happened.
+    let marks = Marks {
+        sent_at: Some(Timestamp::from_millis(1)),
+        ..Marks::default()
+    };
+    let invited = members(&[&nobody, &bob.user, &alice.user], archive::MemberChange::Invited);
+    let strangers: Vec<_> = unknown.iter().collect();
+    let lines = vec![
+        line(1, members(&[&bob.user], archive::MemberChange::Removed)),
+        marked(line(2, invited), marks),
+        line(3, members(&[&bob.user, &nobody], archive::MemberChange::Banned)),
+        line(
+            4,
+            Renamed {
+                name: "闲聊".to_owned(),
+            },
+        ),
+        line(5, Encrypted),
+        line(6, members(&strangers, archive::MemberChange::Invited)),
+        // It names nobody, or belongs into a private chat.
+        line(7, members(&[], archive::MemberChange::Removed)),
+        line(8, PeerLeft),
+    ];
+    alice.has(&channel, lines, 0).await;
+
+    let of_members = |name: Option<&str>, others, change| TimelineNote::Member {
+        name: name.map(str::to_owned),
+        others,
+        change,
+        by_operator: true,
+    };
+    let renamed = TimelineNote::ChannelRenamed {
+        name: "闲聊".to_owned(),
+    };
+    let shown = [
+        (1, 1, of_members(Some("小波"), 0, MemberChange::Removed)),
+        (2, 1, of_members(Some("小波"), 2, MemberChange::Invited)),
+        (3, 3, of_members(Some("小波"), 1, MemberChange::Banned)),
+        (4, 4, renamed),
+        (5, 5, TimelineNote::Encrypted),
+        (6, 6, of_members(None, 199, MemberChange::Invited)),
+    ];
+    let shown = shown.map(|(n, at_ms, note)| TimelineItem::Note {
+        id: format!("note/{n}"),
+        at_ms,
+        note,
+    });
+    let mut pane = Pane::of(&channel, WindowStart::Latest).await;
+    let items = pane.items.shows(|items| items.first() == Some(&shown[0])).await;
+    assert_eq!(items, shown);
+}
+
 /// Nobody writes there any more, or deletes what others wrote; all but the
 /// muted can still take their own messages back.
 #[tokio::test]

@@ -15087,10 +15087,11 @@ impl SseDecode for crate::api::conversation::MemberChange {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
-            0 => crate::api::conversation::MemberChange::Joined,
-            1 => crate::api::conversation::MemberChange::Left,
-            2 => crate::api::conversation::MemberChange::Removed,
-            3 => crate::api::conversation::MemberChange::Banned,
+            0 => crate::api::conversation::MemberChange::Invited,
+            1 => crate::api::conversation::MemberChange::Joined,
+            2 => crate::api::conversation::MemberChange::Left,
+            3 => crate::api::conversation::MemberChange::Removed,
+            4 => crate::api::conversation::MemberChange::Banned,
             _ => unreachable!("Invalid variant for MemberChange: {}", inner),
         };
     }
@@ -17158,10 +17159,12 @@ impl SseDecode for crate::api::conversation::TimelineNote {
             }
             4 => {
                 let mut var_name = <Option<String>>::sse_decode(deserializer);
+                let mut var_others = <u32>::sse_decode(deserializer);
                 let mut var_change = <crate::api::conversation::MemberChange>::sse_decode(deserializer);
                 let mut var_byOperator = <bool>::sse_decode(deserializer);
                 return crate::api::conversation::TimelineNote::Member {
                     name: var_name,
+                    others: var_others,
                     change: var_change,
                     by_operator: var_byOperator,
                 };
@@ -20403,10 +20406,11 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::community::MemberAction> for 
 impl flutter_rust_bridge::IntoDart for crate::api::conversation::MemberChange {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
-            Self::Joined => 0.into_dart(),
-            Self::Left => 1.into_dart(),
-            Self::Removed => 2.into_dart(),
-            Self::Banned => 3.into_dart(),
+            Self::Invited => 0.into_dart(),
+            Self::Joined => 1.into_dart(),
+            Self::Left => 2.into_dart(),
+            Self::Removed => 3.into_dart(),
+            Self::Banned => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -22124,11 +22128,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::TimelineNote {
             crate::api::conversation::TimelineNote::PeerConfirmed => [3.into_dart()].into_dart(),
             crate::api::conversation::TimelineNote::Member {
                 name,
+                others,
                 change,
                 by_operator,
             } => [
                 4.into_dart(),
                 name.into_into_dart().into_dart(),
+                others.into_into_dart().into_dart(),
                 change.into_into_dart().into_dart(),
                 by_operator.into_into_dart().into_dart(),
             ]
@@ -25633,10 +25639,11 @@ impl SseEncode for crate::api::conversation::MemberChange {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(
             match self {
-                crate::api::conversation::MemberChange::Joined => 0,
-                crate::api::conversation::MemberChange::Left => 1,
-                crate::api::conversation::MemberChange::Removed => 2,
-                crate::api::conversation::MemberChange::Banned => 3,
+                crate::api::conversation::MemberChange::Invited => 0,
+                crate::api::conversation::MemberChange::Joined => 1,
+                crate::api::conversation::MemberChange::Left => 2,
+                crate::api::conversation::MemberChange::Removed => 3,
+                crate::api::conversation::MemberChange::Banned => 4,
                 _ => {
                     unimplemented!("");
                 }
@@ -27432,11 +27439,13 @@ impl SseEncode for crate::api::conversation::TimelineNote {
             }
             crate::api::conversation::TimelineNote::Member {
                 name,
+                others,
                 change,
                 by_operator,
             } => {
                 <i32>::sse_encode(4, serializer);
                 <Option<String>>::sse_encode(name, serializer);
+                <u32>::sse_encode(others, serializer);
                 <crate::api::conversation::MemberChange>::sse_encode(change, serializer);
                 <bool>::sse_encode(by_operator, serializer);
             }

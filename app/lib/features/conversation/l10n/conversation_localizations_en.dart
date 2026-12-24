@@ -73,6 +73,11 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
       'You confirmed their new identity. From here on messages go to it';
 
   @override
+  String conversationMemberInvited(String who) {
+    return '$who invited to the community';
+  }
+
+  @override
   String conversationMemberJoined(String name) {
     return '$name joined the community';
   }
@@ -83,18 +88,41 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   }
 
   @override
-  String conversationMemberRemoved(String name) {
-    return '$name was removed from the community';
+  String conversationMemberRemoved(String who) {
+    return '$who removed from the community';
   }
 
   @override
-  String conversationMemberBanned(String name) {
-    return '$name was banned from the community';
+  String conversationMemberBanned(String who) {
+    return '$who banned from the community';
   }
 
   @override
   String conversationByOperator(String what) {
     return '$what, by the operator of the server';
+  }
+
+  @override
+  String conversationMembers(String name, int others, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      others,
+      locale: localeName,
+      other: '$name and $others others were',
+      one: '$name and 1 other were',
+      zero: '$name was',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationMembersUnnamed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members were',
+      one: 'A member was',
+    );
+    return '$_temp0';
   }
 
   @override

@@ -40,7 +40,9 @@ fn shown(world: &mut World, phone: &Phone, chat: &ConversationId) -> Vec<(String
 /// The time of the only line that says `note`.
 fn time_of(world: &mut World, phone: &Phone, chat: &ConversationId, note: TimelineNote) -> Timestamp {
     let timeline = world.timeline(phone, chat).into_iter();
-    let lines: Vec<_> = timeline.filter(|record| record.note() == Some(note)).collect();
+    let lines: Vec<_> = timeline
+        .filter(|record| record.note().as_ref() == Some(&note))
+        .collect();
     assert_eq!(lines.len(), 1, "{note:?}");
     lines[0].timestamp
 }
