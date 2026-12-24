@@ -590,6 +590,11 @@ impl Core {
                     .boxed()
             }
             Task::CheckRequest(room, sender) => {
+                // The rest of the first sync may show that the user knew the
+                // sender. Its end has the request checked.
+                if self.awaits_first_sync {
+                    return None;
+                }
                 let waiting = self.requests.get(&(room.clone(), sender.clone()))?;
                 remote.check_requester(waiting.clone(), self.me.clone()).boxed()
             }

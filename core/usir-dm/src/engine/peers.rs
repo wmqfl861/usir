@@ -90,13 +90,20 @@ impl Core {
         }
     }
 
+    /// Whether a record may still say who `user` is to the owner of this
+    /// phone: it has not looked into a room yet that can be a chat with it.
+    pub fn waits_for_word_of(&self, user: &UserId) -> bool {
+        let is_there = |found: &FoundRoom| found.accounts.iter().flatten().any(|account| account == user);
+        self.found.values().any(is_there)
+    }
+
     /// Whether the user may have had a chat with `user` of which this phone
     /// has no registration, or none yet.
     fn may_have_known(&self, user: &UserId) -> bool {
         let is_it = |other: &OtherAccount| other.user_id == *user;
         let can_be = |chat: &Chat| !chat.has_peer() && chat.others.iter().any(is_it);
-        let was_found = |found: &FoundRoom| found.accounts.iter().flatten().any(|account| account == user);
-        self.known.contains_key(user) || self.chats.values().any(can_be) || self.found.values().any(was_found)
+        let can_be_there = |found: &FoundRoom| found.accounts.as_ref().is_none_or(|accounts| accounts.contains(user));
+        self.known.contains_key(user) || self.chats.values().any(can_be) || self.found.values().any(can_be_there)
     }
 
     /// The chats with `peer` go by the same identity, and hide the address
@@ -244,10 +251,25 @@ impl Core {
         }
         let time_is_up = updating.map(|since| since.saturating_add(UPDATE_TIME));
         let wanted = self.listens_to(peer);
-        for id in self.with_peer(peer) {
+        let ids = self.with_peer(peer);
+        // Whom a chat without a registration is with, the user has to say
+        // first. Who sent a request is certain.
+        let is_open = |chat: &Chat| chat.registration.is_none() && chat.state != ChatState::Incoming;
+        let is_open = self.waits_for_word_of(peer) || ids.iter().any(|id| is_open(&self.chats[id]));
+        let registered = self.registered(peer).filter(|_| !is_open);
+        for id in ids {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;
             };
+            // The record of another chat may have said since by which identity
+            // the user knew the account that sent it.
+            if chat.state == ChatState::Incoming
+                && chat.registration.is_none()
+                && let Some(registered) = &registered
+            {
+                chat.go_by(registered.clone());
+                self.unsaved.insert(Kept::Chat(id.clone()));
+            }
             if chat.updating != updating {
                 chat.updating = updating;
                 self.unsaved.insert(Kept::Chat(id.clone()));

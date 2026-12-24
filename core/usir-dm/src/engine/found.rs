@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use usir_types::archive::{ConversationKind, ConversationRecord};
 use usir_types::matrix::{RoomEvent, TimelineGap};
-use usir_types::{ConversationId, DeviceId, Result, RoomId, Timestamp, UserId, UsirError, identity};
+use usir_types::{ConversationId, DeviceId, ErrorKind, Result, RoomId, Timestamp, UserId, UsirError, identity};
 
 use super::Reply;
 use super::jobs::{Done, Finding, FoundChat, OnServer, Outcome, unavailable};
@@ -54,7 +54,8 @@ pub(super) struct FoundRoom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     at: Option<Timestamp>,
     /// The other accounts that are or were in it: the user may have known
-    /// their identities. `None` until the sync that brought it is over.
+    /// their identities. `None` until this phone has heard which: then it can
+    /// be anybody.
     #[serde(skip)]
     pub accounts: Option<BTreeSet<UserId>>,
     /// The archive has something else.
@@ -206,16 +207,27 @@ impl Core {
         if self.note_accounts().await || was_first {
             self.read_records();
         }
+        if was_first {
+            // Now this phone can say whom the user may have known.
+            for room in self.invites.keys().cloned().collect::<Vec<_>>() {
+                self.match_halves(&room).await;
+            }
+        }
     }
 
     /// Notes who is in the rooms that are new. Gives whether there are any.
     async fn note_accounts(&mut self) -> bool {
         let mut are_there = false;
         for (room, found) in self.found.iter_mut().filter(|(_, found)| found.accounts.is_none()) {
-            let members = self.deps.matrix.members(room).await.unwrap_or_default();
+            are_there = true;
+            let members = match self.deps.matrix.members(room).await {
+                Ok(members) => members,
+                Err(error) if error.kind == ErrorKind::NotFound => Vec::new(),
+                // The next sync asks again.
+                Err(_) => continue,
+            };
             let can_be = candidates(&members, &self.me).into_iter();
             found.accounts = Some(can_be.map(|account| account.user_id).collect());
-            are_there = true;
         }
         are_there
     }

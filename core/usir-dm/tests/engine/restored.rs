@@ -589,6 +589,112 @@ fn chats_show_once_the_record_key_is_there() {
     assert_eq!(world.kept(&alice, "found/"), Vec::<String>::new());
 }
 
+/// The first sync brings the requests together with the chats, and nobody can
+/// say before its end who is a stranger.
+#[test]
+fn requests_of_the_first_sync_wait_for_what_the_records_say() {
+    for is_new in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        let carol = world.phone("carol");
+        world.delete(&bob, &chat).unwrap();
+        let known = world.master_key(&bob.user);
+        if is_new {
+            world.start_over(&bob);
+        }
+        let alice = world.locked_phone(alice, &[&bob]);
+        let of_carol = world.start(&carol, start(&alice.user)).unwrap();
+        let of_bob = world.start(&bob, start(&alice.user)).unwrap();
+        world.sync(&alice);
+        assert_eq!(alerts(&alice, &of_carol), []);
+        assert_eq!(alerts(&alice, &of_bob), [ChatAlert::PeerUnconfirmed]);
+        let error = world.accept(&alice, &of_bob).unwrap_err();
+        assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+
+        world.give_record_key(&alice);
+        for chat in [&chat, &of_bob] {
+            let expected = is_new.then_some(ChatAlert::IdentityChanged);
+            assert_eq!(alerts(&alice, chat), Vec::from_iter(expected));
+            assert_eq!(world.registered(&alice, chat), Some(known.clone()));
+        }
+        world.accept(&alice, &of_carol).unwrap();
+        assert_eq!(world.accept(&alice, &of_bob).is_err(), is_new);
+    }
+}
+
+/// The account that asks can be the one that the user has to confirm for
+/// another chat, and then what a third one says of it is not enough.
+#[test]
+fn a_request_goes_by_no_record_as_long_as_one_is_missing() {
+    for (locked, has_backup) in [(false, false), (true, false), (true, true)] {
+        let (mut world, alice, bob, known) = talking();
+        world.delete(&bob, &known).unwrap();
+        world.sync(&alice);
+        let rows = world.backup(&alice);
+        let lost = world.chat(&bob, &alice);
+        put_record(&world, &alice.user, &lost, None);
+        world.delete(&bob, &lost).unwrap();
+        let mut alice = match locked {
+            true => world.locked_phone(alice, &[&bob]),
+            false => world.blank_phone(alice, &[&bob]),
+        };
+        if has_backup {
+            world.import(&mut alice, &rows, ImportSource::File);
+        }
+        let asked = world.request(&bob, &alice);
+        if locked {
+            assert_eq!(alerts(&alice, &asked), [ChatAlert::PeerUnconfirmed]);
+            world.give_record_key(&alice);
+        }
+        assert_eq!(alerts(&alice, &known), []);
+        for chat in [&lost, &asked] {
+            assert_eq!(
+                alerts(&alice, chat),
+                [ChatAlert::PeerUnconfirmed],
+                "{locked} {has_backup}"
+            );
+        }
+        let error = world.accept(&alice, &asked).unwrap_err();
+        assert_eq!(error.code, codes::IDENTITY_UNCONFIRMED);
+        world.confirm(&alice, &bob.user);
+        for chat in [&known, &lost, &asked] {
+            assert_eq!(alerts(&alice, chat), []);
+        }
+        world.accept(&alice, &asked).unwrap();
+    }
+}
+
+/// As long as the server does not say who is in the room of such a chat, the
+/// user can have had it with anybody.
+#[test]
+fn a_chat_whose_members_nobody_tells_can_be_with_anybody() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    world.chat(&alice, &bob);
+    let alice = world.locked_phone(alice, &[&bob]);
+    alice.network.set_unreadable(true);
+    for _ in 0..2 {
+        world.sync(&alice);
+        assert_eq!(world.kept(&alice, "found/").len(), 1);
+        for peer in [&bob, &carol] {
+            assert_eq!(world.goes_by(&alice, &peer.user), Registered::Lost);
+        }
+    }
+    alice.network.set_unreadable(false);
+    world.sync(&alice);
+    assert_eq!(world.goes_by(&alice, &bob.user), Registered::Lost);
+    assert_eq!(world.goes_by(&alice, &carol.user), Registered::Nothing);
+
+    // Nobody is in a room that there is not.
+    alice.network.make_up(&SyncItem::RoomAccountData {
+        room_id: RoomId::new("!nowhere"),
+        event_type: PEER_RECORD.to_owned(),
+        content: json!({ "v": 1 }),
+    });
+    world.sync(&alice);
+    assert_eq!(world.kept(&alice, "found/").len(), 2);
+    assert_eq!(world.goes_by(&alice, &carol.user), Registered::Nothing);
+}
+
 /// More than a sync brings at once.
 #[test]
 fn what_was_written_before_a_chat_shows_comes_from_the_server() {

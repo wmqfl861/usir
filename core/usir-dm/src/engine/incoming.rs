@@ -368,7 +368,11 @@ impl Core {
         // The identity the user already knows this account by, if any: when
         // it is another one now, the request shows that. It also shows when
         // the user knew the account, and nobody can tell any more by which.
-        let (known, overdue) = (self.goes_by(&sender), self.is_overdue(&sender));
+        let known = match self.waits_for_word_of(&sender) {
+            true => Registered::Lost,
+            false => self.goes_by(&sender),
+        };
+        let overdue = self.is_overdue(&sender);
         let standing = Standing::of(check, known.as_registration(), overdue);
         let registered = self.registered(&sender);
         let Some(registration) = registered.or_else(|| Registration::from_check(check, self.now())) else {
