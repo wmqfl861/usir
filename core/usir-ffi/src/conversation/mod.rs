@@ -19,6 +19,7 @@ use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, 
 use crate::conversation::window::Window;
 
 mod channel;
+mod chat;
 mod content;
 mod draft;
 mod mentions;
@@ -26,6 +27,7 @@ pub(crate) mod timeline;
 pub(crate) mod window;
 
 pub(crate) use self::channel::Channel;
+pub(crate) use self::chat::Chat;
 
 /// What there is behind a [`Conversation`] of one kind, whose documentation
 /// says what each of these does and how it fails. A message goes by the ID
@@ -117,3 +119,6 @@ pub(crate) trait Backend: Send + Sync {
 fn not_here() -> UsirError {
     UsirError::unsupported("this conversation does not have that")
 }
+
+#[cfg(test)]
+mod tests;

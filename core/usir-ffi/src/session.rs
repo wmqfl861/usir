@@ -286,14 +286,18 @@ impl From<online::OwnServer> for auth::ServerInfo {
 pub(crate) mod tests {
     use std::path::Path;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
+    use futures::stream::{BoxStream, StreamExt};
     use tempfile::TempDir;
+    use tokio::sync::watch;
     use usir_core::SystemClock;
     use usir_core::account::Parts;
     use usir_testkit::clock::ManualClock;
     use usir_testkit::matrix::{FakeDevices, FakeMatrix};
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_testkit::server_api::{FakeServer, FakeServers};
+    use usir_types::clock::timeout;
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
     use usir_types::{Clock, ErrorKind, JoinMode};
@@ -304,7 +308,7 @@ pub(crate) mod tests {
     use crate::api::push::{NoticePlace, PushApi, PushTarget};
     use crate::core::Core;
 
-    mod chats;
+    pub(crate) mod chats;
     mod keys;
     mod reauth;
     mod settings;
@@ -318,6 +322,9 @@ pub(crate) mod tests {
         pub(crate) server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,
+        /// How many phones there were. Each one has a randomness of its own:
+        /// two that write at the same time give their messages other IDs.
+        phones: AtomicU64,
     }
 
     /// A phone with the app open.
@@ -327,6 +334,42 @@ pub(crate) mod tests {
         /// What the app has heard of the session.
         heard: Arc<Mutex<Vec<SessionState>>>,
         _dir: TempDir,
+    }
+
+    /// What the app shows of a stream: the latest that came.
+    pub(crate) struct Screen<T>(watch::Receiver<Option<T>>);
+
+    impl<T: Clone + Send + Sync + 'static> Screen<T> {
+        pub(crate) fn of(mut stream: BoxStream<'static, T>) -> Self {
+            let (shown, screen) = watch::channel(None);
+            tokio::spawn(async move {
+                while let Some(now) = stream.next().await {
+                    shown.send_replace(Some(now));
+                }
+            });
+            Self(screen)
+        }
+
+        /// One that shows what is in `screen`.
+        pub(crate) fn on(screen: watch::Receiver<Option<T>>) -> Self {
+            Self(screen)
+        }
+
+        /// Waits until it shows what is `so`.
+        pub(crate) async fn shows(&mut self, so: impl Fn(&T) -> bool) -> T {
+            let is_so = self.0.wait_for(|shown| shown.as_ref().is_some_and(&so));
+            let shown = timeout(&SystemClock, Duration::from_secs(20), is_so).await;
+            let shown = shown.expect("it does not show").expect("the stream has ended");
+            shown.clone().expect("something shows")
+        }
+
+        /// Waits until nothing can come any more, and gives what came last.
+        async fn ends(mut self) -> Option<T> {
+            let ends = async { while self.0.changed().await.is_ok() {} };
+            let ended = timeout(&SystemClock, Duration::from_secs(20), ends).await;
+            ended.expect("it goes on");
+            self.0.borrow().clone()
+        }
     }
 
     impl World {
@@ -339,10 +382,26 @@ pub(crate) mod tests {
                 matrix,
                 servers: FakeServers::new(),
                 devices: FakeDevices::new(),
+                phones: AtomicU64::default(),
             };
             world.servers.add(&world.server);
             world.devices.add(&world.matrix);
             world
+        }
+
+        /// Waits for `what` while the time goes on, by `step` every few
+        /// milliseconds.
+        pub(crate) async fn meanwhile<T>(&self, step: Duration, what: impl Future<Output = T>) -> T {
+            let time = async {
+                loop {
+                    self.clock.advance(step);
+                    SystemClock.sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::select! {
+                it = what => it,
+                () = time => unreachable!("it goes on for ever"),
+            }
         }
 
         pub(crate) async fn phone(&self) -> Phone {
@@ -353,7 +412,7 @@ pub(crate) mod tests {
                 devices: Arc::new(self.devices.clone()),
                 secrets: Arc::new(MemorySecretStore::new()),
                 clock: Arc::new(self.clock.clone()),
-                rng: Arc::new(SeededRng::new(1)),
+                rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::Relaxed) + 1)),
             };
             let core = Arc::new(Core::assemble(config(), host(dir.path()), parts).await.unwrap());
             let heard: Arc<Mutex<Vec<_>>> = Arc::default();
