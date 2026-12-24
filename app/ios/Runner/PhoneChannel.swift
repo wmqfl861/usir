@@ -55,9 +55,12 @@ enum PhoneChannel {
     return Int((Date().timeIntervalSince1970 - started) * 1000)
   }
 
-  private static func share(_ file: URL) {
-    guard let page = UIApplication.shared.topPage else { return }
+  /// `done` is called once the user has handed on the file or closed the
+  /// sheet.
+  static func share(_ file: URL, done: @escaping () -> Void = {}) {
+    guard let page = UIApplication.shared.topPage else { return done() }
     let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+    sheet.completionWithItemsHandler = { _, _, _, _ in done() }
     // An iPad shows it as a bubble, which has to point somewhere.
     sheet.popoverPresentationController?.sourceView = page.view
     sheet.popoverPresentationController?.sourceRect = CGRect(

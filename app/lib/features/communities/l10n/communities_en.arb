@@ -77,6 +77,7 @@
   "communitiesAnswerSeen": "Your answer is not encrypted: those who review it can read it, and so can the servers that pass it on.",
   "communitiesJoinSeen": "Once you join, the people in it see your name and picture, and can find out your account ID.",
   "communitiesApplySeen": "Those who review it see your name and your account ID.",
+  "communitiesOwnNameless": "People in the community see “{name}”. You can choose a name first, or, once you are in, a nickname only for that community.",
   "communitiesJoin": "Join",
   "communitiesApply": "Apply to join",
   "communitiesJoinedNow": "Joined",

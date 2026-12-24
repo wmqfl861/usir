@@ -12,8 +12,9 @@ const devServer = 'hs1.usir.test';
 /// Where its mail ends up (Mailpit).
 const _inbox = 'http://127.0.0.1:8025/api/v1';
 
-/// The code in the mail to [address], which may still be on its way.
-Future<String> codeFromMail(String address) async {
+/// The code in the mail number [number] to [address], which may still be on
+/// its way.
+Future<String> codeFromMail(String address, {int number = 1}) async {
   final client = HttpClient();
   try {
     Future<Map<String, Object?>> get(String path) async {
@@ -25,9 +26,12 @@ Future<String> codeFromMail(String address) async {
 
     final waiting = Stopwatch()..start();
     while (waiting.elapsed < const Duration(seconds: 60)) {
-      final found = await get('search?query=to:$address');
-      if (found['messages'] case [{'ID': final String id}, ...]) {
-        final mail = await get('message/$id');
+      final inbox = await get('search?query=to:$address');
+      final mails = inbox['messages']! as List<Object?>;
+      // The latest comes first.
+      if (mails.length >= number) {
+        final found = mails[mails.length - number]! as Map<String, Object?>;
+        final mail = await get('message/${found['ID']}');
         final code = RegExp(r'\b\d{6}\b')
             .firstMatch(mail['Text']! as String)
             ?.group(0);

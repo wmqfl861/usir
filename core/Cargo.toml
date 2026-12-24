@@ -37,19 +37,19 @@ usir-measure = { path = "usir-measure" }
 usir-testkit = { path = "usir-testkit" }
 
 # Matrix. Only usir-matrix may depend on these (tools/ci/core_deps.py).
-matrix-sdk = { version = "=0.20.1", default-features = false, features = [
+matrix-sdk = { version = "=0.21.0", default-features = false, features = [
     "e2e-encryption",
     "automatic-room-key-forwarding",
     "sqlite",
     "experimental-send-custom-to-device",
     "rustls-aws-lc-rs",
 ] }
-matrix-sdk-base = { version = "=0.20.1", default-features = false, features = ["e2e-encryption"] }
+matrix-sdk-base = { version = "=0.21.0", default-features = false, features = ["e2e-encryption"] }
 
 # SQLCipher. The same rusqlite as matrix-sdk-sqlite, so there is exactly one
 # libsqlite3-sys (links = "sqlite3"). Android adds the vendored OpenSSL feature
 # in usir-ffi; see docs/adr/0006.
-rusqlite = { version = "0.41.1", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher"] }
 
 # WebRTC, pinned exactly. The default features would pull in ring, which wins
 # over aws-lc-rs whenever it is enabled.
@@ -81,7 +81,9 @@ jni = { version = "0.22.5", default-features = false }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # The keychain, for usir-platform on iOS. Already in the lock file through
 # rustls-platform-verifier.
+core-foundation = { version = "0.10.1", default-features = false }
 security-framework = { version = "3.7.0", default-features = false }
+security-framework-sys = { version = "2.17.0", default-features = false }
 
 # WP9 (usir-notify): reading web pushes (RFC 8291), with the library that TLS
 # uses. In the lock file through rustls, with this feature.

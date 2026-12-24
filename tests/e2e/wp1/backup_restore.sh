@@ -6,9 +6,9 @@
 #
 #   sudo bash tests/e2e/wp1/backup_restore.sh /tmp/usir-install
 #
-# 1. Marks in the database (an invite code and a tunable), two accounts with a
-#    device each (restore_clients.py) and the hashes of the server's keys, taken
-#    while it runs.
+# 1. Marks in the database (an invite code, a tunable, and what an operator can
+#    still take back for some days), two accounts with a device each
+#    (restore_clients.py) and the hashes of the server's keys, taken while it runs.
 # 2. Two backups with bin/backup, the second with --keep 1: one file is left,
 #    readable by root only, with no plain text in it and without the backup key;
 #    --verify passes with the server's key, naming the SHA-256 that the backup
@@ -20,8 +20,9 @@
 #    check passed. The marks and the keys must be back, the backup key with
 #    them, and no first invite codes handed out again. A device that comes back
 #    with its sync token from after the backup gets what the other one sent since
-#    the restore, and none of its one-time keys is handed out again. Another
-#    --restore into the home now in use is refused.
+#    the restore, and none of its one-time keys is handed out again. The days in
+#    which something can be taken back count anew. Another --restore into the home
+#    now in use is refused.
 # 4. install.sh again as a new version (a made-up revision): it must back up
 #    into backups/before-upgrade first, a backup of the version before, and
 #    install as before.
@@ -71,6 +72,11 @@ setting() {
   sed -n "s/^$1='\\(.*\\)'\$/\\1/p" "$home/.env" | tail -n 1
 }
 
+# One statement in the server's database; prints what it returns.
+sql() {
+  compose "$home" exec -T db psql -U synapse -d synapse -v ON_ERROR_STOP=1 -qAtc "$1"
+}
+
 # clients STEP [CODE]: a step of restore_clients.py, in the Synapse container,
 # whose Python has all it needs. What the steps pass on, access tokens included,
 # stays in $work.
@@ -104,6 +110,13 @@ keys=$(key_hashes "$home")
 echo '{}' >"$work/clients.json"
 clients register "$("$home/bin/usir-admin" invite create --count 1 --max-uses 2 --days 1 --name restore-drill)"
 pass "备份前留下记号：一个邀请码，relay.daily_mib = 1234，两个账号各有一台设备和一段私聊"
+# A shorter retention, and a community with ten minutes left until it is dissolved. Any
+# room does for that: only its times are looked at.
+"$home/bin/usir-admin" config set community.retention_max_days=300 >/dev/null
+sql "INSERT INTO usir_governance_closures (space_id, state, closed_ts, dissolves_ts)
+  SELECT room_id, 'closing', due - 7 * 86400000, due
+  FROM rooms, (SELECT (extract(epoch FROM now()) * 1000)::bigint + 600000 AS due) AS ten_minutes
+  LIMIT 1"
 
 # ---- 2. backups ---------------------------------------------------------------------
 "$home/bin/backup" --to "$work/backups" >/dev/null
@@ -154,6 +167,7 @@ restore "$work/refused.log" --backup-key "$work/backup_key" --domain "other.$(ba
 [ -e "$home/.restore-unfinished" ] && [ -d "$home/.restore" ] ||
   fail "解开之后被拒绝的恢复，没有留下做了一半的恢复（.restore-unfinished 和 .restore）"
 pass "用别的密钥、换了服务器名的恢复都被拒绝，后一次留下了做了一半的恢复"
+week_after=$(($(date +%s%3N) + 7 * 86400000))
 if ! restore "$work/restore.log" --backup-key "$work/backup_key"; then
   tail -n 40 "$work/restore.log" >&2
   fail "install.sh --restore 没有成功"
@@ -171,6 +185,13 @@ cmp -s "$home/secrets/backup_key" "$work/backup_key" || fail "恢复后的备份
 "$home/bin/usir-admin" config get relay.daily_mib | grep '= 1234 ' >/dev/null ||
   fail "恢复后 relay.daily_mib 不是备份前设的 1234"
 pass "恢复后邀请码和可调数值都在，密钥、签名密钥和备份的密钥和原来一样，没有再发第一批邀请码"
+[ "$(sql "SELECT count(*) FROM usir_governance_closures
+  WHERE state = 'closing' AND dissolves_ts >= $week_after")" = 1 ] ||
+  fail "正在关闭的社群，恢复以后没有从头数天数"
+[ "$(sql "SELECT count(*) FROM usir_common_tunables WHERE name = 'community.retention_max_days'
+  AND value = '300' AND before_value = '365' AND before_until_ts >= $week_after")" = 1 ] ||
+  fail "改短的保存期，恢复以后没有重新等 7 天"
+pass "备份之后可能撤销过的，恢复以后重新数天数：正在关闭的社群和改短的保存期"
 clients check
 pass "设备带着备份之后的同步位置回来，恢复之后别人发的消息和设备间消息都收到了，一次性密钥没有再发出去"
 status=0

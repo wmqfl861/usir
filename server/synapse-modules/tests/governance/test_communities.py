@@ -4,6 +4,7 @@ two steps: frozen first, dissolved when the days are over."""
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,6 +14,7 @@ import pytest
 from synapse.api.errors import SynapseError
 from synapse.util.frozenutils import freeze
 
+from tests.restores import after_restore
 from usir_synapse import UsirModule
 from usir_synapse.common import constants
 from usir_synapse.common.rooms import RoomClass, RoomKind
@@ -49,6 +51,7 @@ SERVICE_THERE = "@usir:hs2.usir.test"
 class Event:
     sender: str
     content: Any = field(default_factory=dict)
+    origin_server_ts: int = 0
 
 
 class Api(FakeModuleApi):
@@ -72,7 +75,8 @@ class Api(FakeModuleApi):
             self.put(space_id, NAME, {"name": name})
 
     def put(self, space_id: str, event_type: str, content: dict[str, Any]) -> None:
-        self.state[space_id][event_type, ""] = Event(SERVICE_HERE, freeze(content))
+        event = Event(SERVICE_HERE, freeze(content), self.clock.now_ms)
+        self.state[space_id][event_type, ""] = event
 
     async def get_room_state(self, room_id: str, event_filter: Any = None) -> dict[Any, Any]:
         state = self.state.get(room_id, {})
@@ -94,6 +98,10 @@ class Communities:
         #: Its part has not started: it knows no community, and does nothing.
         self.away = False
         self.error: Exception | None = None
+        #: After a restore: what the other servers in there still have of a space. Not until
+        #: they answered.
+        self.elsewhere: dict[str, dict[tuple[str, str], Event]] = {}
+        self.asking = False
 
     async def classify(self, room_id: str) -> RoomClass | None:
         # Only the rooms of this server's communities.
@@ -114,6 +122,12 @@ class Communities:
 
     async def dissolve(self, space_id: str) -> None:
         self._mark(space_id, DISSOLVED, {"v": 1})
+
+    async def recover(self, space_id: str) -> None:
+        if self.asking:
+            raise TimeoutError
+        if space_id in self.elsewhere:
+            self.api.state[space_id] = self.elsewhere.pop(space_id)
 
     def _mark(self, space_id: str, event_type: str, content: dict[str, Any]) -> None:
         if self.error is not None:
@@ -145,6 +159,7 @@ class Admin:
         ctx.hooks.freeze_community.register("test", self.wp2.freeze)
         ctx.hooks.unfreeze_community.register("test", self.wp2.unfreeze)
         ctx.hooks.close_community.register("test", self.wp2.dissolve)
+        ctx.hooks.recover_community.register("test", self.wp2.recover)
         assert resolve(self.module.started)
 
     @property
@@ -207,6 +222,24 @@ class Admin:
         """The next round of the task, when that much time has passed."""
         self.api.advance(ms)
         self.api.run_looping_call(f"usir_{TASK}")
+
+    def back_up(self) -> Callable[[], dict[str, dict[tuple[str, str], Event]]]:
+        """Returns what goes back to how it is now, as a restore does. That returns what the
+        spaces say by then, which other servers in them still have."""
+        rows = self.api.db.query("SELECT * FROM usir_governance_closures")
+        then = copy.deepcopy(self.api.state)
+
+        def bring_back() -> dict[str, dict[tuple[str, str], Event]]:
+            self.api.db.query("DELETE FROM usir_governance_closures")
+            for row in rows:
+                places = ", ".join("?" * len(row))
+                insert = f"INSERT INTO usir_governance_closures VALUES ({places})"  # noqa: S608
+                self.api.db.query(insert, row)
+            after_restore(self.api.db, "usir_governance_closures", self.now)
+            since, self.api.state = self.api.state, copy.deepcopy(then)
+            return since
+
+        return bring_back
 
     def actions(self) -> list[tuple[str, str, str, str | None]]:
         rows = resolve(self.governance.log.recent())
@@ -470,3 +503,78 @@ def test_one_community_that_fails_does_not_hold_up_the_others(admin: Admin) -> N
     admin.round_after(7 * DAY_MS)
     assert admin.wp2.dissolved(OTHER_SPACE) and not admin.wp2.dissolved(SPACE)
     assert admin.rows() == [(SPACE, "dissolving")]
+
+
+# ---- After a restore of the server ----
+
+
+def test_after_a_restore_its_days_count_anew(admin: Admin) -> None:
+    """The closing was taken back since the backup. Nobody else is in there who knows that,
+    and its time is over by now."""
+    admin.close(SPACE, "illegal content")
+    bring_back = admin.back_up()
+    admin.api.advance(DAY_MS)
+    admin.reopen(SPACE)
+    admin.api.clock.advance(7 * DAY_MS)
+    bring_back()
+    [community] = admin.closing()
+    assert community["note"] == "illegal content"
+    assert community["dissolves_ts"] == admin.now + 7 * DAY_MS
+    admin.round_after()
+    assert admin.wp2.frozen(SPACE) == community["dissolves_ts"]
+    assert not admin.wp2.dissolved(SPACE)
+    assert admin.reopen(SPACE) == (200, {"v": 1})
+    admin.round_after(7 * DAY_MS)
+    assert admin.wp2.frozen(SPACE) is None and not admin.wp2.dissolved(SPACE)
+
+
+def test_a_closing_is_over_if_another_server_knows_that_it_was_taken_back(admin: Admin) -> None:
+    for space_id in (SPACE, OTHER_SPACE):
+        admin.close(space_id)
+    bring_back = admin.back_up()
+    admin.api.advance(DAY_MS)
+    admin.reopen(SPACE)
+    taken_back = admin.now
+    admin.api.clock.advance(7 * DAY_MS)
+    admin.wp2.elsewhere = bring_back()
+    # While the others are being asked nothing happens.
+    admin.wp2.asking = True
+    before = admin.wp2.frozen(SPACE)
+    admin.round_after()
+    assert admin.wp2.frozen(SPACE) == before and len(admin.rows()) == 2
+    admin.wp2.asking = False
+    admin.round_after()
+    assert admin.rows() == [(OTHER_SPACE, "closing")]
+    # Nothing was written into the space.
+    marker = admin.api.state[SPACE][FROZEN, ""]
+    assert (marker.content["frozen"], marker.origin_server_ts) == (False, taken_back)
+    # The other one is still closing, with new days.
+    [community] = admin.closing()
+    assert admin.wp2.frozen(OTHER_SPACE) == community["dissolves_ts"] > admin.now + 6 * DAY_MS
+    admin.round_after(7 * DAY_MS)
+    assert admin.wp2.dissolved(OTHER_SPACE) and not admin.wp2.dissolved(SPACE)
+
+
+def test_an_operator_can_close_it_once_more_after_a_restore(admin: Admin) -> None:
+    admin.close(SPACE)
+    bring_back = admin.back_up()
+    admin.api.advance(DAY_MS)
+    admin.reopen(SPACE)
+    admin.wp2.elsewhere = bring_back()
+    resolve(admin.wp2.recover(SPACE))  # and no round yet
+    status, body = admin.close(SPACE, "asked by a court")
+    assert status == 200
+    admin.round_after()
+    assert admin.closing() == [body["community"]]
+    assert admin.wp2.frozen(SPACE) == body["community"]["dissolves_ts"]
+
+
+def test_that_an_earlier_closing_was_taken_back_says_nothing_of_this_one(admin: Admin) -> None:
+    admin.close(SPACE)
+    admin.reopen(SPACE)
+    fail(admin)
+    admin.close(SPACE)
+    admin.wp2.error = None
+    assert admin.wp2.frozen(SPACE) is None
+    admin.round_after()
+    assert admin.wp2.frozen(SPACE) is not None and admin.rows() == [(SPACE, "closing")]

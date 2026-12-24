@@ -41,10 +41,16 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>To scan QR codes: to see in person who somebody is, to add people, and to change phones. The picture is not kept and not sent to anyone.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Shows that it is you, to unlock U社 and before anything that only you may do.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>To exchange messages directly with a phone on the same network: your history when you change phones, and private messages without a server in between.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>To record voice messages, and only while you record one.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>To add pictures that you save to your photos. The app does not see your other photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

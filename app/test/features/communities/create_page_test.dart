@@ -247,6 +247,20 @@ void main() {
     expect(communities.asked.single.retentionDays, isNull);
   });
 
+  testWidgets('lets an account without a name choose one, and goes on', (
+    tester,
+  ) async {
+    final communities = TestCommunities();
+    await pumpPage(tester, signedIn(communities, ownName: null), page);
+    await toEnd(tester);
+    await tapOn(tester, key('nameless.choose'));
+    await typeInto(tester, key('name.field'), '小雨');
+    await tapOn(tester, key('name.save'));
+    expect(key('nameless'), findsNothing);
+    await tapOn(tester, create);
+    expect(communities.asked.single.name, '周末爬山');
+  });
+
   testWidgets('creates nothing on a phone that only reads', (tester) async {
     final core = signedIn(TestCommunities());
     await pumpPage(tester, core, page);

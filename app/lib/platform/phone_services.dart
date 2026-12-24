@@ -8,14 +8,18 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core_api/generated/api/error.dart';
+import '../shell/code_camera.dart';
 import '../shell/system_services.dart';
+import '../shell/voice.dart';
 import 'phone.dart';
+import 'phone_camera.dart';
+import 'phone_voice.dart';
 
 /// What the phone does for the app's pages. The native halves are
 /// SystemChannel.kt and SystemChannel.swift.
 ///
-/// The login with the component of a service, the camera and voice messages
-/// are still missing: for those it is a phone that has nothing of the kind.
+/// The login with the component of a service is still missing: for that it is
+/// a phone that has none.
 class PhoneServices extends NoSystemServices {
   /// Deletes the files that an earlier run has left in [newFile]'s directory,
   /// which is in the app's [cache] directory.
@@ -145,6 +149,48 @@ class PhoneServices extends NoSystemServices {
         'path': path,
         'name': _fileName(name),
       }))!;
+
+  @override
+  Future<bool> savePicture(String path, {required String name}) async =>
+      (await _withFile<bool>('savePicture', {
+        'path': path,
+        'name': _fileName(name),
+      }))!;
+
+  @override
+  Future<bool> openFile(String path, {required String name}) async {
+    final File named;
+    try {
+      // Other apps may read what is in here, SharedFiles in PhoneChannel.kt.
+      final directory = await Directory(
+        '${(await _files).path}/opened/${++_lastFile}',
+      ).create(recursive: true);
+      named = await File(path).rename('${directory.path}/${_fileName(name)}');
+    } on FileSystemException catch (e) {
+      throw _failure(
+        SystemErrorCodes.fileUnreadable,
+        'error ${e.osError?.errorCode}',
+      );
+    }
+    final isOpen = await _ask<bool>('openFile', named.path);
+    if (!isOpen) await named.rename(path);
+    return isOpen;
+  }
+
+  @override
+  CodeCamera openCamera() => PhoneCamera();
+
+  late final _voice = PhoneVoice();
+
+  @override
+  Future<MicrophoneAccess> askForMicrophone() => _voice.askForMicrophone();
+
+  @override
+  Future<VoiceRecorder> recordVoice({required String to}) =>
+      _voice.record(to: to);
+
+  @override
+  VoicePlayer openVoice(Uint8List sound) => _voice.open(sound);
 
   @override
   Future<bool> openAppSettings() => _ask('openAppSettings');

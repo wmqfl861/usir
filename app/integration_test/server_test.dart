@@ -21,6 +21,7 @@ import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
+import '../test/scenarios/login_passphrase.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
 
@@ -40,15 +41,18 @@ void main() {
     tester,
   ) async {
     final address = 'me${DateTime.now().millisecondsSinceEpoch}@example.org';
+    var mails = 0;
+    Future<String> code() => codeFromMail(address, number: ++mails);
     await emailSignUp(
       tester,
       core,
       server: devServer,
       address: address,
-      code: () => codeFromMail(address),
+      code: code,
       keepsRecoveryKey: false,
     );
     await changeSettings(tester);
+    await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
   });
 

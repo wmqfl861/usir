@@ -11,8 +11,8 @@
 //! ([`SystemClock`], [`OsRng`]), [`install_tls_provider`], the client of the
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
-//! account on this phone ([`account`]); the login ([`login`]); the backup of
-//! a new key identity ([`KeyBackup`]); the settings of the phone
+//! account on this phone ([`account`]); the login ([`login`]) and the second
+//! verification ([`reauth`]); the backup of a new key identity ([`KeyBackup`]); the settings of the phone
 //! ([`PhoneFile`]); and what goes on while somebody is logged in ([`online`]):
 //! the sync loop, which goes by what the app says about the phone ([`Host`]),
 //! the private chats and the communities.
@@ -28,6 +28,7 @@ pub mod online;
 mod phone_file;
 mod platform;
 pub mod puzzle;
+pub mod reauth;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod secret_files;
 mod server;

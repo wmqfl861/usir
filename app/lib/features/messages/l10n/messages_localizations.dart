@@ -501,6 +501,24 @@ abstract class MessagesLocalizations {
   /// **'发送请求'**
   String get messagesSendRequest;
 
+  /// Title of the note above a button with which the user turns to other people, while their own account has no name.
+  ///
+  /// In zh, this message translates to:
+  /// **'你还没有名字'**
+  String get messagesOwnNameless;
+
+  /// Above the button that sends a request for a private chat, for a user whose account has no name.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方只看得到你的账号 ID，认不出是谁。可以先起一个名字。'**
+  String get messagesOwnNamelessText;
+
+  /// Button that opens the page on which the user gives their account a name.
+  ///
+  /// In zh, this message translates to:
+  /// **'起一个名字'**
+  String get messagesOwnNameChoose;
+
   /// Shown for a moment when the user started a chat with somebody they already have one with.
   ///
   /// In zh, this message translates to:
