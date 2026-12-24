@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use usir_security::declaration::DECLARATION_CTX;
+use usir_security::provider::SetUp;
 use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::RoomProfile;
 use usir_types::{CommunityRef, CryptoGateway, MatrixGateway};
@@ -710,11 +711,13 @@ async fn a_key_identity_proves_who_it_is() {
     kim.sign_up().await;
     let k = kim.core.user_id().unwrap();
     let page = of_user(&k);
-    let set_up = kim
-        .core
-        .online
-        .with(|modules| async move { modules.identity.set_up().await });
-    set_up.await.unwrap();
+    // Kim's app publishes the declaration on its own. Until it is done with
+    // that, it would also put right what happens to the declaration here.
+    let published = kim.core.online.with(|modules| async move {
+        let mut set_up = modules.set_up.clone();
+        Ok(set_up.wait_for(|set_up| *set_up == Some(SetUp::Ready)).await.is_ok())
+    });
+    assert!(published.await.unwrap());
     let says = |state, detail: Option<&str>| ContactIdentity {
         kind: AccountKind::KeyIdentity,
         state,
