@@ -13,7 +13,7 @@ Android 上核心库连得上 HTTPS 服务器了，由系统校验证书（#74�
 - Kotlin 这一边在 `app/rust_builder/android/`：`CoreLibrary` 加载核心库、交给它应用的 `Context`，插件在 Dart 代码运行之前调用；`CertificateVerifier` 用系统的信任管理器校验证书。没有用 `rustls-platform-verifier` 自带的组件，因为它连不上放吊销列表的主机时会拒绝好的证书，还信任用户自己装的 CA。做法、理由和剩下的风险见 [ADR 0016](../adr/0016-android-certificate-checks.md)。
 - App 的发布包原来没有 `INTERNET` 权限（只有调试包有），已补上。网络安全配置写明只信任系统自带的 CA；Android 7 上另外带一份 Let's Encrypt 的根证书，那时的系统还没有它，而服务器的证书几乎都来自 Let's Encrypt。
 - 自检（`runSelfcheck`）可以带一台服务器的地址，多做一次 HTTPS 请求；不带时照旧不联网。
-- Android 7 的一些手机，内核比 3.17 旧，没有 `getrandom`。那里 rustls 用的加密库 AWS-LC 第一次要随机数之前，要等内核记的余量到 256 位；别的程序每读一次 `/dev/urandom` 余量就少一些，等不到时第一次连接一直卡着（#635）。现在核心库替内核答这一问：`/dev/random` 读得到了，就说明余量攒够过一次，不用再等。做法和理由写在 `core/usir-platform/src/android/entropy.rs`。在 Android 7.0 的模拟器上对照过：没有这一处时两遍都卡住，直到往内核里加余量才接着走；有了以后，余量一直在 256 以下，九条测试都通过，约 2 秒。流水线里只有 Android 15 的模拟器，7.0 的是手动跑的。
+- Android 7 的一些手机，内核比 3.17 旧，没有 `getrandom`。那里 rustls 用的加密库 AWS-LC 第一次要随机数之前，要等内核记的余量到 256 位；别的程序每读一次 `/dev/urandom` 余量就少一些，等不到时第一次连接一直卡着（#635）。现在核心库替内核答这一问：`/dev/random` 读得到了，就说明余量攒够过一次，不用再等。做法和理由写在 `core/usir-platform/src/android/entropy.rs`。在 Android 7.0 的模拟器上对照过：没有这一处时两遍都卡住，直到往内核里加余量才接着走；有了以后，余量一直在 256 以下，九条测试都通过，约 2 秒。手机编译用的是 Android 15 的模拟器，7.0 的每晚跑一遍（`e2e-nightly` 的 `android-7`）。
 - 测试：
   - `tests/e2e/wp9/android_https.sh` 在模拟器上跑 `app/integration_test/https_test.dart`：一台证书没有问题的服务器，六台证书各错一处的（名字不对、过期、自签、CA 只装在用户的证书库里、缺中间证书、只能给客户端用）。每次合并到主干后由手机编译流水线运行。
   - `app/android/check_release.sh` 核对两个发布包里权限、JNI 要用的类和函数都在，也由手机编译流水线运行。

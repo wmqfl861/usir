@@ -15,11 +15,18 @@
 # back that looks at this picture: it hangs 1.2 metres in front of it, 0.6
 # metres wide and high. The emulator draws what the camera sees while an app
 # has it on. Without it there is no such camera.
+#
+# $ANDROID_EMULATOR_API is the version of Android (default 35), and
+# $ANDROID_EMULATOR_IMAGE the kind of its system image: google_apis (default),
+# or default, which has nothing of Google's and is much the faster one with
+# Android 7. $EMULATOR_MEMORY is the memory of the phone in MB (default 4096):
+# Android 7 does not start with so much, and with 2048 it does. For Android 7,
+# start also changes the adb of the SDK, see install_from_file.
 
 set -euo pipefail
 
 API="${ANDROID_EMULATOR_API:-35}"
-IMAGE="system-images;android-$API;google_apis;x86_64"
+IMAGE="system-images;android-$API;${ANDROID_EMULATOR_IMAGE:-google_apis};x86_64"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?neither ANDROID_HOME nor ANDROID_SDK_ROOT is set}}"
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
@@ -37,7 +44,11 @@ on_device() { timeout "$1" "$ADB" -s "$SERIAL" shell "${@:2}" | tr -d '\r'; }
 # Puts $EMULATOR_POSTER into the room that the emulator's camera shows. The
 # camera stands at 0 0 0 there and looks along -z.
 hang_poster() {
-  local rooms="$SDK/emulator/resources"
+  local rooms="$SDK/emulator/resources" posters
+  if ! compgen -G "$rooms/*.posters" >/dev/null; then
+    echo "error: this emulator has no room for its camera in $rooms" >&2
+    exit 1
+  fi
   cp "$EMULATOR_POSTER" "$rooms/in-front.png"
   for posters in "$rooms"/*.posters; do
     grep -q '^poster in-front$' "$posters" || cat >>"$posters" <<'POSTER'
@@ -49,6 +60,24 @@ rotation 0 0 0
 default in-front.png
 POSTER
   done
+}
+
+# adb streams an app to the phone while the phone installs it. On Android 7 the
+# program that takes it there ends at once every now and then, and adb waits for
+# ever: 9 of 28 installs. From a file on the phone all 28 went well. The flutter
+# tool has no setting for that, so adb itself does it.
+install_from_file() {
+  [ ! -e "$ADB.real" ] || return 0
+  mv "$ADB" "$ADB.real"
+  cat >"$ADB" <<'ADB'
+#!/usr/bin/env bash
+# Put here by tools/ci/android-emulator.sh.
+if [ "${1:-}" = -s ] && [ "${3:-}" = install ]; then
+  set -- "$1" "$2" install --no-streaming "${@:4}"
+fi
+exec "$0.real" "$@"
+ADB
+  chmod +x "$ADB"
 }
 
 fail() {
@@ -89,6 +118,8 @@ start() {
   "$EMULATOR" -version 2>&1 | sed -n 1p || true
   # Prints whether KVM is usable; the x86_64 image does not run without it.
   "$EMULATOR" -accel-check || true
+  # The newer versions are called 37.0 and the like.
+  [ "${API%%.*}" -ge 26 ] || install_from_file
   "$ADB" start-server
   local camera=()
   if [ -n "${EMULATOR_POSTER:-}" ]; then
@@ -97,7 +128,7 @@ start() {
   fi
 
   nohup "$EMULATOR" -avd usir -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
-    -gpu swiftshader_indirect -memory 4096 -cores 2 "${camera[@]}" >"$LOG" 2>&1 &
+    -gpu swiftshader_indirect -memory "${EMULATOR_MEMORY:-4096}" -cores 2 "${camera[@]}" >"$LOG" 2>&1 &
   local pid=$!
 
   # Polls instead of `adb wait-for-device`, which waits for ever when the
