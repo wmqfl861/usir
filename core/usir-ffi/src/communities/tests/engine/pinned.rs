@@ -136,9 +136,11 @@ async fn nothing_is_pinned_until_the_user_is_in_the_channel() {
     let page = alice.opens(&id).await;
     page.pin_announcement(one.to_string()).await.unwrap();
 
-    bob.api.join_community(id.clone()).await.unwrap();
+    // His phone does not know the community yet.
     let mut his = bob.pinned(&id);
     assert_eq!(his.next().await, Some(Vec::new()));
+    bob.api.join_community(id.clone()).await.unwrap();
+    assert_eq!(bob.pinned(&id).next().await, Some(Vec::new()));
     world.matrix.force_join(&room, &UserId::new(bob.user.clone())).unwrap();
     his.until(|list| !list.is_empty() && texts(list) == ["one"]).await;
 }

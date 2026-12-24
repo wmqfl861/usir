@@ -89,7 +89,6 @@ from usir_synapse.governance.evidence import (
 from usir_synapse.governance.lanes import Lanes
 from usir_synapse.governance.megolm import MegolmError, MessageKey
 from usir_synapse.governance.reports import (
-    REASON_RE,
     REPORT_ID_RE,
     CommunityTarget,
     Report,
@@ -102,7 +101,7 @@ from usir_synapse.governance.reports import (
 )
 from usir_synapse.governance.seen import SeenRooms
 from usir_synapse.governance.servers import valid_server_name
-from usir_synapse.governance.texts import is_text
+from usir_synapse.governance.texts import REASON_RE, is_text
 from usir_synapse.governance.turns import turn
 
 if TYPE_CHECKING:

@@ -21,6 +21,7 @@ import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
 import '../scenarios/login_passphrase.dart';
 import '../scenarios/see_own_account.dart';
+import '../scenarios/start_over.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 import '../support/mock_browser.dart';
@@ -83,11 +84,12 @@ void main() {
   });
 
   testWidgets(
-    'signs up with a Google account and deletes it',
+    'signs up with a Google account, starts over and deletes it',
     variant: _phones,
     (tester) async {
       final core = MockUsirApp();
       await googleSignUp(tester, core, browser: mockBrowser(core));
+      await startOver(tester);
       await deleteGoogleAccount(tester);
     },
   );

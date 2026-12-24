@@ -72,7 +72,8 @@ impl From<view::CommunityView> for c1::CommunityView {
             join_mode: view.join_mode.map(Into::into),
             settings: view.settings.map(Into::into),
             channels: view.channels.into_iter().map(Into::into).collect(),
-            unread: view.unread,
+            // The archive counts them: see [`super::unread`].
+            unread: 0,
             mute: None,
             actions: view.actions.into_iter().map(Into::into).collect(),
             applications: view.applications,
@@ -144,7 +145,7 @@ impl From<view::ChannelView> for c1::ChannelView {
             order: channel.order,
             room_id: channel.room.map(|room| room.into_string()),
             access: channel.access.into(),
-            unread: channel.unread,
+            unread: 0,
         }
     }
 }

@@ -43,7 +43,11 @@ pub(super) async fn registered<'a>(setup: &Setup<'a, RealIdentityHarness>, seed:
 
 /// Another phone, where the 12 words of the key identity on `phone` were
 /// typed.
-async fn with_the_words_of<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>, seed: u64) -> Real<'a> {
+pub(super) async fn with_the_words_of<'a>(
+    setup: &Setup<'a, RealIdentityHarness>,
+    phone: &Real<'_>,
+    seed: u64,
+) -> Real<'a> {
     let mut next = setup.phone(seed);
     let words = phone.mnemonic.clone().expect("a key identity made on this phone");
     next.identity.restore_key_identity(&words, SERVER).await.unwrap();
@@ -64,12 +68,20 @@ fn default_key(setup: &Setup<'_, RealIdentityHarness>, user: &UserId) -> String 
 pub(super) async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
     let room = phone.client.create_room(CreateRoom::default()).await.unwrap();
     phone.client.sync_once(Duration::ZERO).await.unwrap();
-    let rule = KeyRule::Community { space: room.clone() };
-    phone.client.set_key_rule(&room, rule).await.unwrap();
+    write_another(phone, &room).await
+}
+
+/// The same in a `room` that [`write_message`] made. The phone goes on with
+/// the session that it has there, if any.
+pub(super) async fn write_another(phone: &Real<'_>, room: &RoomId) -> (RoomId, EventId) {
+    if phone.client.key_rule(room).is_none() {
+        let rule = KeyRule::Community { space: room.clone() };
+        phone.client.set_key_rule(room, rule).await.unwrap();
+    }
     let text = json!({ "msgtype": "m.text", "body": "from the first phone" });
-    let sent = phone.client.send_message(&room, "m.room.message", text).await.unwrap();
+    let sent = phone.client.send_message(room, "m.room.message", text).await.unwrap();
     phone.client.sync_once(Duration::ZERO).await.unwrap();
-    (room, sent)
+    (room.clone(), sent)
 }
 
 pub(super) async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, EventId)) -> bool {
@@ -79,7 +91,7 @@ pub(super) async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, Eve
 
 /// Everything on `phone` comes back on another one with the 12 words alone:
 /// the messages, the identity that contacts know, and the records of chats.
-async fn comes_back(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, seed: u64, what: &str) {
+pub(super) async fn comes_back(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, seed: u64, what: &str) {
     let (room, record) = dm();
     let sealed = phone.identity.seal(CTX, &room, &record).await.expect(what);
     let message = write_message(phone).await;

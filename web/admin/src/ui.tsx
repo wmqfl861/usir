@@ -160,6 +160,7 @@ export function NoteForm({
       <label>
         {C.noteLabel}
         <textarea
+          name="note"
           maxLength={MAX_NOTE}
           value={note}
           onInput={(event) => setNote((event.currentTarget as HTMLTextAreaElement).value)}

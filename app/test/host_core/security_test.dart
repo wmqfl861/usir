@@ -140,6 +140,7 @@ void main() {
       security.dismissAlert(alert: SecurityAlert.recoveryMissing),
       nobody,
     );
+    await expectLater(security.resetIdentity(secret: _password), nobody);
     await expectLater(
       security.contactIdentity(
         contact: const ContactRef.member(communityId: 'c', memberId: 'm'),
@@ -154,7 +155,6 @@ void main() {
       ),
       nobody,
     );
-    await expectLater(security.resetIdentity(), _throwsUnsupported);
     await expectLater(security.replaceKey(), _throwsUnsupported);
   });
 

@@ -187,7 +187,9 @@ class MockConversation with MockOpaque implements Conversation {
     final message = _messageAt(index)!;
     final first = _firstUnread();
     final isUnread =
-        first != null && index >= first && _isUnreadAtFirst(message);
+        first != null &&
+        index >= first &&
+        _unreadAtFirst(_items[index]) != null;
     _edit(() => _blank(index, by));
     if (!isUnread) return;
     _count(
@@ -219,7 +221,7 @@ class MockConversation with MockOpaque implements Conversation {
 
   @override
   Future<MessageWindow> openWindow({required WindowStart start}) async {
-    final unread = _firstUnread();
+    final unread = _unreadFrom();
     final target = switch (start) {
       WindowStart_Latest() => null,
       WindowStart_FirstUnread() => unread,
@@ -247,11 +249,7 @@ class MockConversation with MockOpaque implements Conversation {
   @override
   Future<void> markRead({required String messageId}) async {
     final index = _indexOf(messageId);
-    final later = [
-      for (final item in _items.skip(index + 1))
-        if (item case TimelineItem_Message(:final message))
-          if (_isUnreadAtFirst(message)) message,
-    ];
+    final later = [..._items.skip(index + 1).map(_unreadAtFirst).nonNulls];
     if (later.length >= current.unread) return;
     _count(
       unread: later.length,
@@ -525,22 +523,33 @@ class MockConversation with MockOpaque implements Conversation {
     TimelineItem_Gap() => 0,
   };
 
-  /// Whether a message counts as unread until the user has seen it.
-  static bool _isUnreadAtFirst(MessageView message) =>
-      !message.outgoing && message.content is! MessageContent_Recalled;
+  /// The message that [item] is, if that counts as unread until the user has
+  /// seen it.
+  static MessageView? _unreadAtFirst(TimelineItem item) => switch (item) {
+    TimelineItem_Message(:final message)
+        when !message.outgoing && message.content is! MessageContent_Recalled =>
+      message,
+    _ => null,
+  };
 
   int? _firstUnread() {
     var left = current.unread;
     int? first;
     for (var index = _items.length - 1; index >= 0 && left > 0; index--) {
-      if (_messageAt(index) case final message?
-          when _isUnreadAtFirst(message)) {
-        first = index;
-        left--;
-      }
+      if (_unreadAtFirst(_items[index]) == null) continue;
+      first = index;
+      left--;
     }
     return first;
   }
+
+  /// Where what the user has not read begins: at the first message of it, or
+  /// at the gap right before that.
+  int? _unreadFrom() => switch (_firstUnread()) {
+    final first? when first > 0 && _items[first - 1] is TimelineItem_Gap =>
+      first - 1,
+    final first => first,
+  };
 
   int? _firstMention(int? from) {
     if (from == null) return null;
@@ -640,6 +649,8 @@ class MockConversation with MockOpaque implements Conversation {
     final from = max(0, missing.length - batchSize);
     final batch = missing.sublist(from);
     missing.removeRange(from, missing.length);
+    final unreadFrom = _unreadFrom();
+    final isUnread = unreadFrom != null && unreadFrom <= find();
     _edit(() {
       final gap = find();
       for (final (offset, item) in batch.indexed) {
@@ -647,6 +658,10 @@ class MockConversation with MockOpaque implements Conversation {
       }
       if (missing.isEmpty) {
         _remove(gap);
+        final next = _items.skip(gap).map(_unreadAtFirst).nonNulls.firstOrNull;
+        for (final window in _windows) {
+          window._filled(gapId, next?.messageId);
+        }
       } else {
         _replace(
           gap,
@@ -654,6 +669,14 @@ class MockConversation with MockOpaque implements Conversation {
         );
       }
     });
+    if (!isUnread) return;
+    final unread = [...batch.map(_unreadAtFirst).nonNulls];
+    _count(
+      unread: current.unread + unread.length,
+      mentions:
+          current.unreadMentions +
+          unread.where((message) => message.mentionsMe).length,
+    );
   }
 
   // The state.
@@ -809,7 +832,7 @@ class MockMessageWindow with MockOpaque implements MessageWindow {
   MockMessageWindow._(this._conversation, this._first, this._last, this._place);
 
   final MockConversation _conversation;
-  final WindowPlace _place;
+  WindowPlace _place;
   final _changes = StreamController<List<TimelineDiff>>.broadcast(sync: true);
   late final MockValue<WindowEdges> _edges = MockValue(_edgesNow);
   final List<TimelineDiff> _batch = [];
@@ -960,6 +983,16 @@ class MockMessageWindow with MockOpaque implements MessageWindow {
       _last--;
       _batch.add(TimelineDiff.remove(index: index - _first));
     }
+  }
+
+  /// Nothing is missing any more at the gap [gapId]. If what was unread began
+  /// there, it begins with [next] now.
+  void _filled(String gapId, String? next) {
+    if (_place.firstUnread != gapId) return;
+    _place = WindowPlace(
+      messageId: _place.messageId == gapId ? next : _place.messageId,
+      firstUnread: next,
+    );
   }
 
   void _flush() {

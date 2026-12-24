@@ -38,7 +38,8 @@ pub enum Encryption {
     /// Nobody knows: there is no login, or this phone has none and has not
     /// reached the server since the app was opened.
     Unknown,
-    /// This phone is at it, without the user ([`DeviceIdentity::set_up`]).
+    /// This phone is at it, without the user ([`DeviceIdentity::set_up`]),
+    /// or has not finished what they began ([`DeviceIdentity::is_half_reset`]).
     SettingUp,
     /// It does.
     Ready,
@@ -112,9 +113,7 @@ impl Online {
     pub async fn set_recovery(&self, secret: &str) -> Result<()> {
         self.with(|modules| async move {
             let done = modules.identity.set_recovery(secret).await;
-            // When it failed, some of it may have worked all the same.
-            modules.keys_have_changed();
-            modules.security.look().await;
+            modules.keys_may_have_changed().await;
             done
         })
         .await
@@ -278,6 +277,7 @@ impl SecurityKeeper {
         Ok(Security {
             is_key_identity: self.is_key_identity,
             encryption: match is_held {
+                true if self.identity.is_half_reset().await? => Encryption::SettingUp,
                 true => Encryption::Ready,
                 false => self.missing(before.map(|before| before.encryption), set_up, is_elsewhere),
             },

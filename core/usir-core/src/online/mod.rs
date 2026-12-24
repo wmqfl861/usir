@@ -25,6 +25,7 @@ mod own_server;
 mod pace;
 mod present;
 mod profile;
+mod reset;
 mod rest;
 mod security;
 mod set_up;

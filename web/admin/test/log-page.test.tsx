@@ -11,12 +11,14 @@ import { AdminApi } from "../src/api.ts";
 import type { Action } from "../src/governance.ts";
 import { LogPage } from "../src/log-page.tsx";
 import {
+  ACCOUNT_TEXT as A,
   ACTION_KINDS,
   ACTION_LABELS,
   COMMON_TEXT as C,
   formatTime,
   LOG_TEXT as L,
   NOTICES,
+  reasonLabel,
   SUBJECT_TEXT as S,
 } from "../src/strings.ts";
 import { dom } from "./dom.ts";
@@ -166,6 +168,23 @@ describe("the governance log page", () => {
       ["另外 2 个登录"],
       ["没有别人登录着"],
     ]);
+  });
+
+  it("shows what the owner of a suspended account was told", async () => {
+    const li = "@li:hs1.usir.test";
+    const told = (note: object) => entry("account.tell", li, { note: JSON.stringify(note) });
+    show(new FakeServer(), [
+      told({ reason: "spam", message: "<b>发广告</b>\n申诉请写信来" }),
+      told({ reason: "a_new_one" }),
+      told({}),
+    ]);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(3));
+    expect(texts().map((parts) => parts.slice(2))).toEqual([
+      [li, A.toldReason(reasonLabel("spam")), A.toldMessage("<b>发广告</b>\n申诉请写信来"), S.look],
+      [li, A.toldReason(reasonLabel("other")), S.look],
+      [li, A.toldNothing, S.look],
+    ]);
+    expect(root.querySelector("b")).toBeNull();
   });
 
   it("shows an action it does not know by its name, and notes as text only", async () => {

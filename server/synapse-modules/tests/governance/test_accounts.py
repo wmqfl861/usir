@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Suspending, restoring and deactivating accounts through the admin API (AC12)."""
+"""Suspending, restoring and deactivating accounts through the admin API (AC12), and what
+the owner of a suspended account learns about it."""
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any
 from urllib.parse import quote
 
@@ -23,7 +26,13 @@ from usir_synapse.common.testing import (
 )
 from usir_synapse.common.tunables import TunableError
 from usir_synapse.governance import Governance
-from usir_synapse.governance.accounts import PAGE_SIZE, decode_cursor
+from usir_synapse.governance.accounts import (
+    MESSAGE_MAX,
+    PAGE_SIZE,
+    Sanction,
+    Told,
+    decode_cursor,
+)
 from usir_synapse.governance.usage import DAY_MS
 
 HERE = "hs1.usir.test"
@@ -33,6 +42,8 @@ BOB = f"@u{'b' * 16}:{HERE}"
 KEY = f"@k{'c' * 32}:{HERE}"
 ELSEWHERE = f"@u{'d' * 16}:hs2.usir.test"
 APPEAL_MS = 30 * DAY_MS
+#: What an operator tells the owner of an account.
+TOLD = {"reason": "spam", "message": "Ads in three communities.\nTo appeal: ops@example.org"}
 
 
 class Sessions:
@@ -105,9 +116,24 @@ class Admin:
     def get(self, user_id: str) -> tuple[int, dict[str, Any]]:
         return self.call("GET", "/accounts/" + quote(user_id, safe=""))
 
-    def suspend(self, user_id: str, note: str | None = None) -> tuple[int, dict[str, Any]]:
-        body = {"v": 1} if note is None else {"v": 1, "note": note}
+    def suspend(
+        self, user_id: str, note: str | None = None, told: Any = None
+    ) -> tuple[int, dict[str, Any]]:
+        parts = {"note": note, "told": told}
+        body = {"v": 1} | {name: part for name, part in parts.items() if part is not None}
         return self.call("PUT", f"/accounts/{quote(user_id, safe='')}/suspension", body)
+
+    def standing(self, user_id: str) -> dict[str, Any]:
+        """The suspension as the owner's app learns of it; empty when there is none."""
+        localpart = user_id[1:].split(":")[0]
+        request = FakeRequest(
+            "GET",
+            constants.HTTP_CLIENT_V1 + "/account/standing",
+            access_token=self.api.login(localpart),
+        )
+        status, answer = resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+        assert status == 200 and answer["v"] == 1 and answer.keys() <= {"v", "suspension"}
+        return answer.get("suspension", {})
 
     def unsuspend(self, user_id: str) -> tuple[int, dict[str, Any]]:
         return self.call("DELETE", f"/accounts/{quote(user_id, safe='')}/suspension")
@@ -193,6 +219,96 @@ def test_suspending_again_changes_only_the_note(admin: Admin) -> None:
     assert again["account"]["note"] == "second"
     assert admin.suspended == [ALICE]
     assert [a[1] for a in admin.actions()] == ["account.suspend", "account.note"]
+
+
+def test_the_owner_learns_that_the_account_is_suspended_and_why(admin: Admin) -> None:
+    assert admin.standing(ALICE) == {}
+    st, res = admin.suspend(ALICE, "seen in report r_1, reported by Bob", TOLD)
+    assert st == 200
+    assert res["account"]["told"] == TOLD
+    times = {"since_ts": admin.now, "appeal_until_ts": admin.now + APPEAL_MS}
+    admin.api.advance(60_000)
+    assert admin.standing(ALICE) == {**times, **TOLD}  # and not the note
+    assert admin.standing(BOB) == {}
+    assert admin.get(ALICE)[1] == res
+    assert admin.listed("suspended")[1]["items"] == [res["account"]]
+
+
+def test_an_operator_may_say_nothing(admin: Admin) -> None:
+    times = {"since_ts": admin.now, "appeal_until_ts": admin.now + APPEAL_MS}
+    for told in (None, {}, {"reason": None, "message": None}):
+        assert "told" not in admin.suspend(ALICE, "for us", told)[1]["account"]
+        assert admin.standing(ALICE) == times
+    assert admin.actions() == [("ak", "account.suspend", ALICE, "for us")]
+    for told in ({"reason": "scam"}, {"message": "Ask us."}):
+        assert admin.suspend(ALICE, "for us", told)[1]["account"]["told"] == told
+        assert admin.standing(ALICE) == {**times, **told}
+
+
+def test_what_the_owner_is_told_can_be_changed(admin: Admin) -> None:
+    admin.suspend(ALICE, "note", TOLD)
+    begun = admin.now
+    admin.api.advance(60_000)
+    corrected = {**TOLD, "reason": "scam"}
+    for told in (corrected, corrected, None):
+        st, res = admin.suspend(ALICE, "note", told)
+        assert st == 200 and res["account"].get("told") == told
+        assert res["account"]["suspended_ts"] == begun
+    assert admin.standing(ALICE) == {"since_ts": begun, "appeal_until_ts": begun + APPEAL_MS}
+    assert admin.suspended == [ALICE]
+    # What is as before is not an action.
+    actions = admin.actions()
+    assert [a[1] for a in actions] == ["account.suspend"] + ["account.tell"] * 3
+    assert [json.loads(a[3] or "") for a in actions[1:]] == [TOLD, corrected, {}]
+
+
+@pytest.mark.parametrize(
+    "told",
+    [
+        "spam",
+        [],
+        {"reason": 1},
+        {"reason": "Not a reason"},
+        {"reason": "a" * 33},
+        {"message": 1},
+        {"message": ""},
+        {"message": " \n"},
+        {"message": "x" * (MESSAGE_MAX + 1)},
+        {"message": "nothing\x00more"},
+        {"message": "half of a pair \ud800"},
+    ],
+)
+def test_what_cannot_be_told_suspends_nobody(admin: Admin, told: Any) -> None:
+    st, res = admin.suspend(ALICE, "note", told)
+    assert (st, res["errcode"]) == (400, "M_INVALID_PARAM")
+    assert not admin.api.users[ALICE].suspended
+    assert admin.actions() == []
+
+
+def test_the_longest_words(admin: Admin) -> None:
+    told = {"reason": "a" * 32, "message": "字" * MESSAGE_MAX}
+    assert admin.suspend(ALICE, None, told)[0] == 200
+    assert admin.standing(ALICE).items() >= told.items()
+
+
+def test_nothing_of_a_lifted_suspension_comes_back(admin: Admin) -> None:
+    admin.suspend(ALICE, "note", TOLD)
+    admin.unsuspend(ALICE)
+    assert admin.standing(ALICE) == {}
+    assert "told" not in admin.get(ALICE)[1]["account"]
+    admin.suspend(ALICE)
+    assert not TOLD.keys() & admin.standing(ALICE).keys()
+
+
+def test_nobody_else_is_told(admin: Admin, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG):
+        admin.suspend(ALICE, "note", TOLD)
+        admin.standing(ALICE)
+    assert "account.tell" in caplog.text and "Ads in three" not in caplog.text
+    request = FakeRequest("GET", constants.HTTP_CLIENT_V1 + "/account/standing")
+    with pytest.raises(SynapseError) as refused:
+        resolve(admin.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.errcode) == (401, "M_MISSING_TOKEN")
 
 
 def test_lifting_a_suspension_restores_the_account(admin: Admin) -> None:
@@ -347,6 +463,38 @@ def test_a_suspension_made_outside_this_api_is_taken_over(admin: Admin) -> None:
     assert account["appeal_until_ts"] == admin.now + APPEAL_MS
     assert admin.deactivate(ALICE)[1]["errcode"] == "USIR_GOVERNANCE_APPEAL_PERIOD"
     assert [item["user_id"] for item in admin.listed("suspended")[1]["items"]] == [ALICE]
+
+
+def test_an_owner_who_asks_first_starts_the_appeal_period(admin: Admin) -> None:
+    resolve(admin.module.ctx.admin.set_suspended(ALICE, True))
+    admin.api.advance(60_000)
+    asked = {"since_ts": admin.now, "appeal_until_ts": admin.now + APPEAL_MS}
+    assert admin.standing(ALICE) == asked
+    admin.api.advance(60_000)
+    assert admin.suspend(ALICE, "note", TOLD)[1]["account"]["suspended_ts"] == asked["since_ts"]
+    assert admin.standing(ALICE) == {**asked, **TOLD}
+
+
+def test_an_app_that_asks_while_the_operator_suspends_undoes_nothing(admin: Admin) -> None:
+    """Between Synapse's suspension and the row, the account looks as if it had been
+    suspended outside this API; what the app's question writes must not stay."""
+    sanctions = admin.governance.accounts._sanctions
+    get, put = sanctions.get, sanctions.put
+    begun = admin.now
+
+    async def get_late(user_id: str) -> Any:
+        before = await get(user_id)
+        sanctions.get = get  # type: ignore[method-assign]
+        assert before is None
+        await put(Sanction(ALICE, "suspended", begun, begun, begun + 1, None, "n", Told(**TOLD)))
+        return before
+
+    resolve(admin.module.ctx.admin.set_suspended(ALICE, True))
+    sanctions.get = get_late  # type: ignore[method-assign]
+    admin.api.advance(5)
+    asked = {"since_ts": begun, "appeal_until_ts": begun + 1}
+    assert admin.standing(ALICE) == {**asked, **TOLD}
+    assert admin.get(ALICE)[1]["account"]["note"] == "n"
 
 
 def test_a_suspension_lifted_outside_this_api_is_forgotten(admin: Admin) -> None:

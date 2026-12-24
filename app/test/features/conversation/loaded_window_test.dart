@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// What a window of a conversation asks for by itself. The core library says
-// that there is more, and waits until the app wants it.
+// What a window of a conversation asks for by itself, and what of it the user
+// has seen. The core library says that there is more, and waits until the app
+// wants it.
 
 import 'dart:async';
 
@@ -10,6 +11,7 @@ import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/loaded_window.dart';
+import 'package:usir_app/features/conversation/timeline.dart';
 
 import 'conversations.dart';
 
@@ -109,6 +111,127 @@ void main() {
     await window.answer('older', older: _more);
     expect(window.asked, ['older']);
   });
+
+  group('messages that are on their way', () {
+    const gap = 'gap';
+    TimelineItem gapThat(GapState state) => .gap(id: gap, state: state);
+    List<TimelineItem> all(List<String> ids) => [
+      for (final id in ids) item(incoming(id, 'message $id', sender: ada)),
+    ];
+    String? seen(LoadedWindow loaded, SeenItems items) {
+      loaded.look(items);
+      return loaded.lastSeen?.messageId;
+    }
+
+    test('are to be read first', () async {
+      final window = _Window(
+        first: [
+          ...all(['1', '2']),
+          gapThat(const .open()),
+          ...all(['8', '9']),
+        ],
+        older: _end,
+        newer: _end,
+      );
+      final loaded = await _load(window);
+      const everything = SeenItems(first: 0, last: 4, atEnd: true);
+      expect(seen(loaded, everything), '2');
+      window.change([.update(index: 2, item: gapThat(const .loading()))]);
+      await pumpEventQueue();
+      expect(loaded.lastSeen?.messageId, '2');
+      // The user has gone past the gap.
+      const below = SeenItems(first: 3, last: 4, atEnd: true);
+      expect(seen(loaded, below), '9');
+
+      // They do not come, and the page says so.
+      const failed = GapState.failed(error: MockErrors.offline);
+      window.change([.update(index: 2, item: gapThat(failed))]);
+      await pumpEventQueue();
+      expect(seen(loaded, everything), '9');
+    });
+
+    test('can be older than the first one that is here', () async {
+      final window = _Window(
+        first: all(['8', '9']),
+        older: _more,
+        newer: _end,
+        unreadFrom: '8',
+      );
+      final loaded = await _load(window);
+      const everything = SeenItems(first: 0, last: 1, atEnd: true);
+      expect(loaded.startWaits, isTrue);
+      expect(seen(loaded, everything), isNull);
+
+      await window.answer('older', older: _failed);
+      expect(loaded.startWaits, isFalse);
+      expect(seen(loaded, everything), '9');
+
+      window.unreadFrom = '2';
+      window.change([
+        for (final (index, item) in all(['1', '2']).indexed)
+          .insert(index: index, item: item),
+      ]);
+      await pumpEventQueue();
+      expect(loaded.start, messageRowId('2'));
+      expect(loaded.rows[1].beginsNew, isTrue);
+      expect(loaded.startWaits, isFalse);
+    });
+
+    test('are of no account when they were read before', () async {
+      final window = _Window(
+        first: all(['7', '8', '9']),
+        older: _more,
+        newer: _end,
+        unreadFrom: '8',
+      );
+      final loaded = await _load(window);
+      expect(loaded.startWaits, isFalse);
+      expect(seen(loaded, const .new(first: 0, last: 2, atEnd: true)), '9');
+    });
+
+    test('begin where they are missing', () async {
+      final window = _Window(
+        first: [
+          ...all(['1']),
+          gapThat(const .open()),
+          ...all(['9']),
+        ],
+        older: _end,
+        newer: _end,
+        unreadFrom: gap,
+      );
+      final loaded = await _load(window);
+      expect(loaded.start, loaded.ids[1]);
+      expect(loaded.startWaits, isTrue);
+      expect(loaded.rows[1].beginsNew, isTrue);
+
+      // The window knows of what comes before the app does.
+      window.unreadFrom = '2';
+      window.change([const .remove(index: 1)]);
+      await pumpEventQueue();
+      expect(loaded.start, isNotNull);
+      window.change([
+        .insert(index: 1, item: all(['2']).single),
+      ]);
+      await pumpEventQueue();
+      expect(loaded.start, messageRowId('2'));
+      expect(loaded.startWaits, isFalse);
+    });
+
+    test('further up are of no account', () async {
+      final window = _Window(
+        first: [
+          gapThat(const .loading()),
+          ...all(['8', '9']),
+        ],
+        older: _more,
+        newer: _end,
+        unreadFrom: '9',
+      );
+      final loaded = await _load(window);
+      expect(loaded.startWaits, isFalse);
+    });
+  });
 }
 
 /// What the page has of [window], once the first items are here.
@@ -127,9 +250,13 @@ class _Window with MockOpaque implements MessageWindow {
     this.first = const [],
     required WindowEdge older,
     required WindowEdge newer,
+    this.unreadFrom,
   }) : _now = MockValue(WindowEdges(older: older, newer: newer));
 
   final List<TimelineItem> first;
+
+  /// Where what is unread begins, and where the window opens.
+  String? unreadFrom;
   final MockValue<WindowEdges> _now;
   final _changes = StreamController<List<TimelineDiff>>();
   final Map<String, Completer<void>> _open = {};
@@ -168,7 +295,8 @@ class _Window with MockOpaque implements MessageWindow {
   }
 
   @override
-  WindowPlace place() => const WindowPlace();
+  WindowPlace place() =>
+      WindowPlace(messageId: unreadFrom, firstUnread: unreadFrom);
 
   @override
   Future<void> loadOlder() => _ask('older');

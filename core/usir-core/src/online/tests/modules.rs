@@ -51,7 +51,7 @@ impl App {
     }
 
     /// The user types that in on this phone.
-    async fn recover(&self, recovery: &RecoverySecret) {
+    pub(super) async fn recover(&self, recovery: &RecoverySecret) {
         self.login().device.crypto.recover(recovery).await.unwrap();
         let modules = self.modules().await;
         modules.identity.receive_record_key(recovery).await.unwrap();

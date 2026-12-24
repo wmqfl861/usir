@@ -18,6 +18,7 @@ import {
   LOG_TEXT as L,
   SUBJECT_TEXT as S,
 } from "./strings.ts";
+import { ToldNote } from "./suspension.tsx";
 import { Failure, useFailure } from "./ui.tsx";
 
 export interface LogPageProps {
@@ -149,11 +150,7 @@ function LogEntry({ action, open }: { action: Action; open: (page: PagePath) => 
       <h3>{ACTION_LABELS[action.action] ?? action.action}</h3>
       <p class="meta">{L.when(formatTime(action.ts), action.actor)}</p>
       <p>{actionTarget(action)}</p>
-      {action.note !== undefined && (
-        <p class="note">
-          {action.action === "config.set" ? L.newValue(action.note) : C.note(action.note)}
-        </p>
-      )}
+      <LogNote action={action} />
       {page !== undefined && (
         <p class="actions">
           <button type="button" onClick={() => open(page)}>
@@ -163,4 +160,15 @@ function LogEntry({ action, open }: { action: Action; open: (page: PagePath) => 
       )}
     </article>
   );
+}
+
+/** The operator's note, or for the actions that have none of their own what was changed. */
+function LogNote({ action: { action, note } }: { action: Action }) {
+  if (note === undefined) {
+    return null;
+  }
+  if (action === "account.tell") {
+    return <ToldNote told={JSON.parse(note)} />;
+  }
+  return <p class="note">{action === "config.set" ? L.newValue(note) : C.note(note)}</p>;
 }

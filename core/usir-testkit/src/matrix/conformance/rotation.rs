@@ -869,7 +869,14 @@ pub async fn a_default_key_can_be_made_anew(harness: &dyn MatrixHarness) {
     let crypto = &alice.crypto;
     assert_eq!(crypto.default_recovery_key_id().await.expect("read it"), None);
     let secret = new_recovery_key(&alice);
+    assert!(!crypto.opens_recovery_key(&secret).await.expect("ask"), "there is none");
     crypto.create_default_recovery_key(&secret).await.expect("make a key");
+    assert!(
+        crypto.opens_recovery_key(&secret).await.expect("ask"),
+        "the default key"
+    );
+    let other = crypto.opens_recovery_key(&new_recovery_key(&alice)).await;
+    assert!(!other.expect("ask"), "another secret");
     let key_id = default_key_id(harness, &alice).await;
     assert_eq!(
         crypto.default_recovery_key_id().await.expect("read it"),
@@ -897,6 +904,8 @@ pub async fn a_default_key_can_be_made_anew(harness: &dyn MatrixHarness) {
     // The server forgets which key is the default.
     harness.put_account_data(&alice, DEFAULT_KEY, json!({})).await;
     assert_eq!(crypto.default_recovery_key_id().await.expect("read it"), None);
+    let opens = crypto.opens_recovery_key(&secret).await.expect("ask");
+    assert!(opens, "the key that the secrets are under");
     let second = harness.new_device(&alice).await;
     second
         .crypto

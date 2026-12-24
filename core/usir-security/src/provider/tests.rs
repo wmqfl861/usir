@@ -33,6 +33,7 @@ mod migrating;
 mod moving;
 mod network;
 mod recovering;
+mod resetting;
 mod setting_up;
 mod standing;
 mod verifying;

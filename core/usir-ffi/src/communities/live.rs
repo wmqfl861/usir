@@ -14,6 +14,7 @@ use usir_community::{ChannelKind, Engine, KeptCommunities, Update, view};
 use usir_core::online::{Communities, Kept, Present, changes_only};
 use usir_types::{Clock, CommunityRef, RoomId, Timestamp};
 
+use super::unread::counted;
 use crate::api::communities::CommunityListDiff;
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, CommunityState, CommunityView, GroupFileListDiff,
@@ -59,6 +60,7 @@ pub(super) const READ_AGAIN: Duration = Duration::from_secs(10);
 pub(crate) fn list(core: &Core) -> BoxStream<'static, Vec<CommunityListDiff>> {
     let clock = core.clock.clone();
     core.online.follow(move |present| {
+        let archive = present.archive().cloned();
         let states = match present {
             Present::Nothing => once(ready(Vec::new())).boxed(),
             Present::Kept(kept) => from_archive(kept, &clock, |communities, now| {
@@ -71,6 +73,7 @@ pub(crate) fn list(core: &Core) -> BoxStream<'static, Vec<CommunityListDiff>> {
                 |views| in_order(views.cloned()),
             ),
         };
+        let states = counted(states, archive, Vec::as_mut_slice);
         batches(states, |view| &view.community_id).boxed()
     })
 }
@@ -162,7 +165,9 @@ pub(super) fn one(core: &Core, community: &CommunityRef) -> BoxStream<'static, O
     core.online.follow(move |present| {
         let engine = |engine: &Engine, space: &RoomId| engine.view(space).map(Into::into);
         let kept = |kept: &KeptCommunities, space: &RoomId, now| kept.view(space, now).map(Into::into);
-        in_one(present, &space, &clock, changed_one, engine, kept)
+        let archive = present.archive().cloned();
+        let views = in_one(present, &space, &clock, changed_one, engine, kept);
+        counted(views, archive, Option::as_mut_slice)
     })
 }
 

@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Starting over with a new cross-signing identity, when nothing brings the
+//! old one back or somebody else may have it (`identity.md`, "重新设置加密的
+//! 做法").
+//!
+//! Whoever has the old private keys, the old key backup key or the old
+//! recovery key or password gets nothing of what is new. The steps are in an
+//! order that keeps it so wherever they stop, and this device goes on with
+//! them by itself ([`DeviceIdentity::set_up`]) once the server has taken the
+//! new identity.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use usir_types::crypto::{CrossSigningReset, ReauthCredential, RecoverySecret};
+use usir_types::identity::IdentityProvider as _;
+use usir_types::matrix::codes as matrix_codes;
+use usir_types::{ErrorKind, MasterKey, Result, UsirError};
+
+use super::recovery::reused;
+use super::{DeviceIdentity, MODULE, lock};
+use crate::contacts;
+
+/// The record of a reset that is not finished ([`Reset`]).
+const RESET_RECORD: &str = "reset";
+
+/// How far [`DeviceIdentity::start_reset`] got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResetStarted {
+    /// The account has its new identity, and all that goes with it.
+    Done,
+    /// The server first wants to know that the account is the user's. Nothing
+    /// has changed until [`DeviceIdentity::finish_reset`].
+    NeedsReauth(PendingReset),
+}
+
+/// A reset that waits for the second verification of the user.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PendingReset {
+    /// The Matrix UIA session that the verification is for.
+    pub uia_session: String,
+    new: NewIdentity,
+}
+
+impl fmt::Debug for PendingReset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingReset").finish_non_exhaustive()
+    }
+}
+
+/// The new identity, as this device knows it until the app stops.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct NewIdentity {
+    master_key: MasterKey,
+    /// What opens the secret storage that comes with it. `None` for a key
+    /// identity: its seed does.
+    recovery: Option<Opens>,
+}
+
+/// What opens the secret storage of a regular account.
+#[derive(Clone, PartialEq, Eq)]
+enum Opens {
+    /// The user has it, and it is to bring the identity back.
+    Users(RecoverySecret),
+    /// Nobody has it. The app was closed before what the user gave was in
+    /// use, and they are asked for it again.
+    MadeUp(RecoverySecret),
+}
+
+/// A reset that is not finished, as far as a restart has to know of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Reset {
+    device: String,
+    /// The master key of the new identity. Written before the server hears of
+    /// it, so that this device knows later that the identity is its own.
+    master_key: MasterKey,
+    /// The new key backup is there.
+    has_key_backup: bool,
+}
+
+impl DeviceIdentity {
+    /// Starts over with a new cross-signing identity for the logged-in
+    /// account, with a new key backup and a new record key. Contacts see that
+    /// it is another one. Needs nothing of the old one, so it also helps a
+    /// device that does not hold it; only the messages in a key backup whose
+    /// key this device does not have are lost to it.
+    ///
+    /// `secret` is what recovers a regular account from then on, a recovery
+    /// key or else a password: the one from before would bring back the old
+    /// identity. For a key identity, whose seed opens the new one as well, it
+    /// is `None`.
+    ///
+    /// Nothing changes until the server takes the new identity. When it stops
+    /// after that, [`Self::set_up`] does the rest, or another call of this one,
+    /// which then answers [`ResetStarted::Done`]. If the app was closed
+    /// meanwhile, `secret` is gone, and the account counts as one that
+    /// nothing recovers ([`Recovery::Missing`]), which the user hears of at
+    /// once.
+    ///
+    /// Fails with `InvalidInput` for a regular account without `secret` and
+    /// for a key identity with one, with
+    /// [`PASSWORD_WEAK`](crate::backup::codes::PASSWORD_WEAK) for a password
+    /// that will not do, and with [`RECOVERY_SECRET_REUSED`] when `secret`
+    /// opens what is there now; as [`recovery_secret`] does when this device
+    /// cannot read the seed of the key identity; with `Unsupported` for a key
+    /// identity that has replaced its key, which comes with a new identity,
+    /// and for one whose key somebody else has, as that opens the new identity
+    /// too; and with `Unavailable` [`KEY_ROTATION_UNDER_WAY`] while a key
+    /// rotation pauses this device.
+    ///
+    /// [`Recovery::Missing`]: super::Recovery::Missing
+    /// [`RECOVERY_SECRET_REUSED`]: usir_types::identity::codes::RECOVERY_SECRET_REUSED
+    /// [`recovery_secret`]: usir_types::IdentityProvider::recovery_secret
+    /// [`KEY_ROTATION_UNDER_WAY`]: matrix_codes::KEY_ROTATION_UNDER_WAY
+    pub async fn start_reset(&self, secret: Option<&str>) -> Result<ResetStarted> {
+        let _set_up = self.setting_up.lock().await;
+        let _recovery = self.recovering.lock().await;
+        self.check_not_rotating()?;
+        let secret = match contacts::root_id(&self.session_user()?) {
+            Some(_) => {
+                self.check_seed_is_good(secret).await?;
+                None
+            }
+            None => {
+                let secret = secret.ok_or_else(|| UsirError::invalid_input("nothing to recover the account with"))?;
+                Some(self.new_secret(secret)?)
+            }
+        };
+        if let Some(reset) = self.taken_reset().await? {
+            // Not another one: the user has seen this one fail half-way, and
+            // what it has made so far may open with `secret` already.
+            if let Some(secret) = secret {
+                self.check_not_replaced(&secret).await?;
+                self.know(NewIdentity::with(&reset.master_key, Some(Opens::Users(secret))));
+            }
+            self.complete(reset).await?;
+            return Ok(ResetStarted::Done);
+        }
+        if let Some(secret) = &secret
+            && self.crypto.opens_recovery_key(secret).await?
+        {
+            return Err(reused());
+        }
+        self.fetch_last_room_keys().await?;
+
+        let reset = Reset {
+            device: self.this_device()?.device_id.to_string(),
+            master_key: self.crypto.start_cross_signing_reset().await?,
+            has_key_backup: false,
+        };
+        self.keep_reset(&reset).await?;
+        let new = NewIdentity::with(&reset.master_key, secret.map(Opens::Users));
+        // The answer may get lost although the server takes it.
+        self.know(new.clone());
+        match self.crypto.submit_cross_signing_reset().await? {
+            CrossSigningReset::Done => {
+                self.complete(reset).await?;
+                Ok(ResetStarted::Done)
+            }
+            CrossSigningReset::NeedsReauth { uia_session } => {
+                // Only whoever goes on with it has the secret meanwhile.
+                self.forget_new();
+                Ok(ResetStarted::NeedsReauth(PendingReset { uia_session, new }))
+            }
+        }
+    }
+
+    /// Goes on with `reset`, now that `credential` says that the user was
+    /// verified for its session. After an error it can be called again with
+    /// the same one, unless that is `Forbidden`
+    /// [`REAUTH_REFUSED`](matrix_codes::REAUTH_REFUSED): then the user is to be
+    /// verified for the same session once more. Fails with `Conflict`
+    /// [`CROSS_SIGNING_RESET_NOT_STARTED`](matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED)
+    /// when another one has started since, or the app lost it.
+    pub async fn finish_reset(&self, reset: &PendingReset, credential: &ReauthCredential) -> Result<()> {
+        let _set_up = self.setting_up.lock().await;
+        let _recovery = self.recovering.lock().await;
+        let new = &reset.new;
+        let kept = self.kept_reset().await?;
+        let is_held = self.crypto.held_master_key().await?.as_ref() == Some(&new.master_key);
+        if is_held && kept.is_none() {
+            // This device has finished it by itself, and may not have known
+            // what the user gave.
+            return match &new.recovery {
+                Some(Opens::Users(secret)) if self.lacks_recovery().await? => self.replace_recovery(secret).await,
+                _ => Ok(()),
+            };
+        }
+        let kept = kept.filter(|kept| kept.master_key == new.master_key);
+        let kept = kept.ok_or_else(|| {
+            let message = "another reset has taken the place of this one";
+            UsirError::new(
+                ErrorKind::Conflict,
+                matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED,
+                message,
+            )
+        })?;
+        self.know(new.clone());
+        if !is_held {
+            self.crypto.finish_cross_signing_reset(credential).await?;
+        }
+        self.complete(kept).await
+    }
+
+    /// Whether this device holds the new identity of a reset and has not
+    /// finished that. What is sent meanwhile may still open with the old key
+    /// backup, for as long as the server gives no new one. Asks no server.
+    pub async fn is_half_reset(&self) -> Result<bool> {
+        let Some(reset) = self.kept_reset().await? else {
+            return Ok(false);
+        };
+        Ok(self.crypto.held_master_key().await? == Some(reset.master_key))
+    }
+
+    /// Finishes a reset that stopped after the server had taken the new
+    /// identity. Asks no server when there is none.
+    pub(super) async fn go_on_with_reset(&self) -> Result<()> {
+        if self.kept_reset().await?.is_none() {
+            return Ok(());
+        }
+        let _one = self.recovering.lock().await;
+        match self.taken_reset().await? {
+            Some(reset) => self.complete(reset).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Has `secret` recover the new identity of an unfinished reset, and
+    /// finishes that. `false` when there is none.
+    pub(super) async fn finish_reset_with(&self, secret: &RecoverySecret) -> Result<bool> {
+        let Some(reset) = self.taken_reset().await? else {
+            return Ok(false);
+        };
+        let recovery = Some(Opens::Users(secret.clone()));
+        self.know(NewIdentity::with(&reset.master_key, recovery));
+        self.complete(reset).await?;
+        Ok(true)
+    }
+
+    /// The reset that is to be finished: the server has taken its new
+    /// identity, and this device holds that. One that never got so far, or
+    /// whose identity the account has replaced since, is none.
+    pub(super) async fn taken_reset(&self) -> Result<Option<Reset>> {
+        let Some(reset) = self.kept_reset().await? else {
+            return Ok(None);
+        };
+        let shown = self.crypto.own_cross_signing().await?;
+        if shown.master_key.as_ref() != Some(&reset.master_key) {
+            return Ok(None);
+        }
+        if !shown.has_private_keys {
+            // Its answer got lost. The server says again that these are the
+            // keys, unless they were lost as well when the app was closed.
+            match self.crypto.submit_cross_signing_reset().await {
+                Err(error) if error.code == matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED => {}
+                submitted => drop(submitted?),
+            }
+        }
+        // Not by what the server shows: it can show any master key.
+        let held = self.crypto.held_master_key().await?;
+        Ok(held.filter(|held| *held == reset.master_key).map(|_| reset))
+    }
+
+    /// Does what is left to do for the new identity of `reset`, which this
+    /// device holds. Every step can be repeated.
+    ///
+    /// The old backup key is never put where `secret` opens it, the new one
+    /// and the new record key are made only now that this device trusts no
+    /// device of the old identity any more, and what leads to the old
+    /// identity goes last.
+    async fn complete(&self, mut reset: Reset) -> Result<()> {
+        let (secret, is_known) = self.opens_new(&reset).await?;
+        let is_regular = contacts::root_id(&self.session_user()?).is_none();
+        if is_regular {
+            // Whatever the server has is from before.
+            self.keep_that_recovery_is_gone().await?;
+        }
+        self.crypto.create_default_recovery_key(&secret).await?;
+        if is_known {
+            // First of all, in case the phone is lost now.
+            self.crypto.store_cross_signing_keys(&secret, &reset.master_key).await?;
+        }
+        if !reset.has_key_backup {
+            self.crypto.reset_key_backup(&secret).await?;
+            reset.has_key_backup = true;
+            self.keep_reset(&reset).await?;
+        }
+        // The sessions until now also went into the old key backup.
+        self.crypto.discard_outbound_room_keys().await?;
+        self.put_record_key_under(&secret).await?;
+        if is_known {
+            // The old private keys go last: they tell what the user must not
+            // take again (`check_not_replaced`). So they stay while nobody
+            // has `secret`, which then lacks the new ones and does not count
+            // as a way back.
+            self.crypto.enable_recovery(&secret).await?;
+        }
+
+        self.write_record(RESET_RECORD.to_owned(), None).await?;
+        self.forget_new();
+        if is_regular && is_known {
+            self.keep_that_it_recovers(&secret).await?;
+        }
+        self.note_new_storage().await
+    }
+
+    /// What opens the secret storage of the new identity of `reset`, and
+    /// whether the user can recover the account with it.
+    async fn opens_new(&self, reset: &Reset) -> Result<(RecoverySecret, bool)> {
+        if contacts::root_id(&self.session_user()?).is_some() {
+            return Ok((self.recovery_secret().await?, true));
+        }
+        let known = lock(&self.resetting).clone();
+        let known = known.filter(|new| new.master_key == reset.master_key);
+        let recovery = match known.and_then(|new| new.recovery) {
+            Some(recovery) => recovery,
+            None => {
+                let made = Opens::MadeUp(RecoverySecret::Key(self.crypto.generate_recovery_key()?));
+                self.know(NewIdentity::with(&reset.master_key, Some(made.clone())));
+                made
+            }
+        };
+        Ok(match recovery {
+            Opens::Users(secret) => (secret, true),
+            Opens::MadeUp(secret) => (secret, false),
+        })
+    }
+
+    /// Fails unless the seed of this key identity, for which `secret` is to be
+    /// `None`, can be read and is good for a new identity.
+    async fn check_seed_is_good(&self, secret: Option<&str>) -> Result<()> {
+        if secret.is_some() {
+            return Err(UsirError::invalid_input("a key identity recovers with its own key"));
+        }
+        let own = self.own_session().await?;
+        if own.is_rotated() {
+            return Err(UsirError::unsupported("a reset outside the replacement of the key"));
+        }
+        if self.notes().await?.is_leaked(&own.chain.current_key()) {
+            return Err(UsirError::unsupported("a new identity under a key that others have"));
+        }
+        self.recovery_secret().await.map(drop)
+    }
+
+    /// What this device has kept for itself.
+    async fn kept_reset(&self) -> Result<Option<Reset>> {
+        let device = self.this_device()?.device_id;
+        let kept = self.archive.record(MODULE, RESET_RECORD).await?;
+        let kept = kept.and_then(|kept| serde_json::from_slice::<Reset>(&kept).ok());
+        Ok(kept.filter(|kept| kept.device == device.as_str()))
+    }
+
+    async fn keep_reset(&self, reset: &Reset) -> Result<()> {
+        let value = serde_json::to_vec(reset).expect("a reset is JSON");
+        self.write_record(RESET_RECORD.to_owned(), Some(value)).await
+    }
+
+    fn know(&self, new: NewIdentity) {
+        *lock(&self.resetting) = Some(new);
+    }
+
+    fn forget_new(&self) {
+        *lock(&self.resetting) = None;
+    }
+}
+
+impl NewIdentity {
+    fn with(master_key: &MasterKey, recovery: Option<Opens>) -> Self {
+        Self {
+            master_key: master_key.clone(),
+            recovery,
+        }
+    }
+}

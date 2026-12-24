@@ -100,6 +100,13 @@ impl Modules {
     pub fn keys_have_changed(&self) {
         self.contact.send_modify(|contact| contact.changes += 1);
     }
+
+    /// The same, and how safe the account is says so at once. Also for when
+    /// changing them failed: some of it may have worked all the same.
+    pub(super) async fn keys_may_have_changed(&self) {
+        self.keys_have_changed();
+        self.security.look().await;
+    }
 }
 
 /// The modules of a login at work.

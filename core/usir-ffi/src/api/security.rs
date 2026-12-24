@@ -147,6 +147,11 @@ pub enum EncryptionState {
     /// account, or fetches that of a key identity with its key. That takes
     /// seconds, and it tries again when the network is back. Until then
     /// nothing encrypted is read or sent.
+    ///
+    /// Also while it finishes what [`SecurityApi::reset_identity`] began,
+    /// after the connection broke or the app was closed. Everything is read
+    /// and sent then, and until the server has the new copy of the keys, what
+    /// is new still goes into the old one, too.
     SettingUp,
     /// This phone holds it.
     Ready,
@@ -834,11 +839,21 @@ impl SecurityApi {
     /// ([`Reauth`]), after which the core library does the rest; `None` when
     /// it is done already, as with a key identity. Fails with
     /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when `secret` is the one the
-    /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, and with
-    /// `USIR_CLIENT_INVALID_INPUT` without `secret` for a regular account.
+    /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, with
+    /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
+    /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
+    /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
+    /// or was replaced before.
+    ///
+    /// Once the server has taken the new identity, this phone does the rest
+    /// on its own, also after the network broke in between. When the app is
+    /// closed before that, `secret` is lost, and the user sets up another one
+    /// ([`SecurityAlert::RecoveryMissing`], which comes at once then).
     pub async fn reset_identity(&self, secret: Option<String>) -> Result<Option<Reauth>, UsirError> {
-        let _ = secret;
-        Err(self.not_yet())
+        let secret = secret.map(Zeroizing::new);
+        let secret = secret.as_ref().map(|secret| secret.as_str());
+        let reauth = self.core.online.reset_identity(&self.core.logins, secret).await?;
+        Ok(reauth.map(Reauth::new))
     }
 
     /// The devices logged in to this account, this phone first, then the
