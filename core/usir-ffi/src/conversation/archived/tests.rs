@@ -38,7 +38,10 @@ impl Reader {
         let path = phone.writes_a_backup("a.usir").await;
         let file = BackupFile::open(path.into(), PASSWORD).await.unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let contents = file.read(dir.path(), &SeededRng::new(3), |_| Ok(())).await.unwrap();
+        let contents = file
+            .read(dir.path(), Arc::new(SeededRng::new(3)), |_| Ok(()))
+            .await
+            .unwrap();
         Self {
             phone: world.phone().await,
             dir,

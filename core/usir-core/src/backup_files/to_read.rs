@@ -57,7 +57,7 @@ impl BackupFile {
     pub async fn read(
         &self,
         cache_dir: &Path,
-        rng: &dyn Rng,
+        rng: Arc<dyn Rng>,
         step: impl Fn(Progress) -> Result<()>,
     ) -> Result<FileArchive> {
         let mut passing = Passing {
