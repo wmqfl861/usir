@@ -111,18 +111,19 @@ impl Row {
         self.outs.iter().any(Out::waits)
     }
 
-    /// How far all of them are.
-    pub(super) fn all(&self) -> Vec<Outgoing> {
+    /// How far all of them are, for an account that is `suspended` or not.
+    pub(super) fn all(&self, suspended: bool) -> Vec<Outgoing> {
         let outgoing = |out: &Out| Outgoing {
             id: out.message.clone(),
-            state: self.state_of(out),
+            state: self.state_of(out, suspended),
         };
         self.outs.iter().map(outgoing).collect()
     }
 
-    fn state_of(&self, out: &Out) -> OutgoingState {
+    fn state_of(&self, out: &Out, suspended: bool) -> OutgoingState {
         match &out.failed {
             Some(error) => OutgoingState::Failed(error.clone()),
+            None if suspended => OutgoingState::Failed(UsirError::suspended()),
             None if self.waits => OutgoingState::Waiting,
             None => OutgoingState::Sending,
         }
@@ -165,8 +166,9 @@ impl Queue {
     }
 
     /// How far the own `message` in `room` is, of which the archive has no
-    /// event; `None` when it went just now.
-    pub(super) fn state_of(&self, room: &RoomId, message: &MessageId) -> Option<OutgoingState> {
+    /// event, for an account that is `suspended` or not; `None` when it went
+    /// just now.
+    pub(super) fn state_of(&self, room: &RoomId, message: &MessageId, suspended: bool) -> Option<OutgoingState> {
         if !self.is_read.initialized() {
             return Some(OutgoingState::Waiting);
         }
@@ -175,7 +177,7 @@ impl Queue {
             return Some(OutgoingState::FromBackup);
         };
         match row.outs.iter().find(|out| out.message == *message) {
-            Some(out) => Some(row.state_of(out)),
+            Some(out) => Some(row.state_of(out, suspended)),
             None if row.done.contains(message) => None,
             None => Some(OutgoingState::FromBackup),
         }
@@ -277,6 +279,8 @@ pub(super) enum Outlook {
 impl Outlook {
     pub(super) fn of(error: &UsirError) -> Self {
         match error.kind {
+            // Until the operator lifts that.
+            _ if error.is_suspended() => Self::Later,
             ErrorKind::Forbidden | ErrorKind::NotFound | ErrorKind::InvalidInput => Self::Never,
             _ if error.code == codes::OUTSIDE_COMMUNITY => Self::Never,
             // The login is over, and the next one goes on with it.

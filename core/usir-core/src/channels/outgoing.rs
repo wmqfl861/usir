@@ -18,6 +18,7 @@
 //! [`MatrixGateway::send_message_as`]: usir_types::MatrixGateway::send_message_as
 
 use std::collections::HashSet;
+use std::future::pending;
 use std::sync::Arc;
 
 use futures::stream::{self, BoxStream, FuturesUnordered, StreamExt};
@@ -31,7 +32,7 @@ use usir_types::{DeviceId, ErrorKind, MessageId, Result, RoomId, Timestamp, Usir
 
 use super::arrivals::just_before;
 use super::kept::{read, write};
-use super::queue::{Out, Outlook, Row, Rows, did_not_arrive};
+use super::queue::{Out, Outlook, Rows, did_not_arrive};
 use super::stamp::{NUMBER, said, stamp};
 use super::work::Work;
 use super::{Inner, Outgoing, OutgoingState, not_there, places};
@@ -89,6 +90,7 @@ struct Attempt {
 impl Inner {
     /// See [`super::Channels::send`].
     pub(super) async fn send(&self, room: &RoomId, content: Value) -> Result<MessageId> {
+        self.unless_suspended()?;
         let channel = self.channel(room).await?.ok_or_else(not_there)?;
         let _writing = self.writing.lock().await;
         let mut work = Work::on(self, room, Some(channel)).await?;
@@ -99,6 +101,7 @@ impl Inner {
 
     /// See [`super::Channels::send_again`].
     pub(super) async fn send_again(&self, room: &RoomId, message: &MessageId) -> Result<()> {
+        self.unless_suspended()?;
         let channel = self.channel(room).await?.ok_or_else(not_there)?;
         let _writing = self.writing.lock().await;
         let mut work = Work::on(self, room, Some(channel)).await?;
@@ -113,6 +116,13 @@ impl Inner {
         let tried = tried.and_then(|out| out.tried);
         work.put_last(message, tried).await?;
         work.finish().await
+    }
+
+    fn unless_suspended(&self) -> Result<()> {
+        match self.suspended {
+            true => Err(UsirError::suspended()),
+            false => Ok(()),
+        }
     }
 
     /// See [`super::Channels::recall`].
@@ -131,16 +141,16 @@ impl Inner {
 
     /// See [`super::Channels::outgoing`].
     pub(super) fn outgoing(self: Arc<Self>, room: RoomId) -> BoxStream<'static, Vec<Outgoing>> {
-        let mut rows = self.queue.rows();
+        let (mut rows, suspended) = (self.queue.rows(), self.suspended);
         rows.mark_changed();
         let begin = async move {
             // Whoever shows the messages hears of an archive that cannot be
             // read.
             let _ = self.queue.read(&*self.archive).await;
         };
-        let next = |(mut rows, room): (watch::Receiver<Rows>, RoomId)| async move {
+        let next = move |(mut rows, room): (watch::Receiver<Rows>, RoomId)| async move {
             rows.changed().await.ok()?;
-            let all = rows.borrow_and_update().get(&room).map(Row::all);
+            let all = rows.borrow_and_update().get(&room).map(|row| row.all(suspended));
             Some((all.unwrap_or_default(), (rows, room)))
         };
         let all = stream::once(begin).flat_map(move |()| stream::unfold((rows.clone(), room.clone()), next));
@@ -151,7 +161,7 @@ impl Inner {
     pub(super) fn state_of(&self, room: &RoomId, message: &MessageRecord) -> Option<OutgoingState> {
         match message.event_id {
             Some(_) => None,
-            None => self.queue.state_of(room, &message.id),
+            None => self.queue.state_of(room, &message.id, self.suspended),
         }
     }
 
@@ -164,6 +174,10 @@ impl Inner {
         while let Err(e) = self.queue.read(&*self.archive).await {
             failures += 1;
             pause(e, failures).await;
+        }
+        if self.suspended {
+            // The server would refuse them.
+            return pending().await;
         }
         let (mut rows, mut at_work) = (self.queue.rows(), HashSet::new());
         let mut sending = FuturesUnordered::new();

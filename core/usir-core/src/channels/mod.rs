@@ -82,6 +82,8 @@ struct Inner {
     rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,
     /// The own messages on their way.
     queue: Queue,
+    /// See [`Parts::suspended`].
+    suspended: bool,
     /// What a sync brought is in the archive.
     heard: watch::Sender<bool>,
 }
@@ -106,6 +108,9 @@ pub(crate) struct Parts {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) rng: Arc<dyn Rng>,
     pub(crate) server: watch::Receiver<Option<ServerInfo>>,
+    /// The operator of the account's server has suspended the account, for as
+    /// long as these work: nothing that the user says goes out.
+    pub(crate) suspended: bool,
 }
 
 /// The engine of the communities ([`usir_community::Engine`]).
@@ -153,7 +158,9 @@ pub enum OutgoingState {
     Sending,
     /// It goes by itself once the server can be reached.
     Waiting,
-    /// It did not go, and does not before [`Channels::send_again`].
+    /// It did not go, and does not before [`Channels::send_again`]; but one
+    /// that waits because the account is suspended (`M_USER_SUSPENDED`) goes
+    /// by itself after that.
     Failed(UsirError),
     /// It came with a backup in which it had not gone yet: it goes with
     /// [`Channels::send_again`] if the user wants that.
@@ -170,6 +177,7 @@ impl Channels {
             clock,
             rng,
             server,
+            suspended,
         } = parts;
         let inner = Inner {
             me,
@@ -183,6 +191,7 @@ impl Channels {
             writing: tokio::sync::Mutex::default(),
             rooms: Mutex::default(),
             queue: Queue::default(),
+            suspended,
             heard: watch::Sender::default(),
         };
         Self { inner: Arc::new(inner) }
@@ -291,8 +300,8 @@ impl Channels {
     ///
     /// Fails with `InvalidInput` when the content does not say of what kind
     /// the message is, has more than 40 KiB of JSON, or cannot be stored or
-    /// encrypted as it is, and with `NotFound` when this phone does not know
-    /// the channel.
+    /// encrypted as it is, with `NotFound` when this phone does not know the
+    /// channel, and with `M_USER_SUSPENDED` while the account is suspended.
     pub async fn send(&self, room: &RoomId, content: Value) -> Result<MessageId> {
         self.inner.send(room, content).await
     }
@@ -301,7 +310,8 @@ impl Channels {
     /// before it had gone. It is the last one then. Does nothing for one that
     /// went, or that is on its way.
     ///
-    /// Fails with `NotFound` when the archive does not have the message.
+    /// Fails with `NotFound` when the archive does not have the message, and
+    /// with `M_USER_SUSPENDED` while the account is suspended.
     pub async fn send_again(&self, room: &RoomId, message: &MessageId) -> Result<()> {
         self.inner.send_again(room, message).await
     }
@@ -336,9 +346,10 @@ impl Channels {
         self.inner.state_of(room, message)
     }
 
-    /// Sends the messages that wait, for as long as somebody polls this. After
-    /// an attempt that failed, the next one in that channel waits for what
-    /// `pause` gives for the error and for how many failed in a row.
+    /// Sends the messages that wait, for as long as somebody polls this, unless
+    /// the account is suspended. After an attempt that failed, the next one in
+    /// that channel waits for what `pause` gives for the error and for how many
+    /// failed in a row.
     pub(crate) async fn keep_sending<F>(&self, pause: impl Fn(UsirError, u32) -> F)
     where
         F: Future<Output = ()>,

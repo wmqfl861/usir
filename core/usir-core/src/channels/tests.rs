@@ -154,6 +154,7 @@ impl Community {
             clock: self.clock.clone(),
             rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::SeqCst))),
             server: watch::channel(Some(self.info.clone())).1,
+            suspended: false,
         };
         Phone {
             me: user(name),

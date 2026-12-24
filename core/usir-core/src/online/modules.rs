@@ -237,6 +237,7 @@ impl AtWork {
             clock: clock.clone(),
             rng: rng.clone(),
             server: server_info.clone(),
+            suspended,
         };
         let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
 
