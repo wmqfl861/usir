@@ -475,6 +475,19 @@ def test_both_ingress_proxies_have_the_same_rules() -> None:
     assert dev.endswith("\n".join(["", *nothing, "}", ""]))
 
 
+def test_every_ingress_proxy_turns_off_the_startup_storage_clean() -> None:
+    # Caddy clears empty folders from its storage at startup, which on a first start can be
+    # the one it has just made for a certificate (the certificate then comes a minute late,
+    # and a first Let's Encrypt one is signed twice, one of the few allowed per name a week).
+    # It happens seldom, so a lost line would not show in a run: check all three proxies.
+    for caddyfile in (
+        DEPLOY / "ingress" / "Caddyfile",
+        DEPLOY / "dev" / "ingress" / "Caddyfile",
+        DEPLOY / "dev" / "ingress" / "Caddyfile.plain",
+    ):
+        assert "storage_clean_interval off" in caddyfile.read_text(encoding="utf-8"), caddyfile
+
+
 def test_the_proxy_answers_the_server_well_known_itself() -> None:
     # Passed on to Synapse it would fail while Synapse restarts, and a server that
     # has just started would then try port 8448 for an hour.
