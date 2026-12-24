@@ -546,7 +546,7 @@ abstract class CommunitiesLocalizations {
   /// Below the field for the answer to the question.
   ///
   /// In zh, this message translates to:
-  /// **'回答不加密，审核的人看得到，经手的服务器也看得到。'**
+  /// **'回答不加密，除了审核的人，社群里别的人和经手的服务器也可能看到。申请处理完或者撤回以后就删掉。'**
   String get communitiesAnswerSeen;
 
   /// Below the button that joins a community.
@@ -558,7 +558,7 @@ abstract class CommunitiesLocalizations {
   /// Below the button that applies to a community.
   ///
   /// In zh, this message translates to:
-  /// **'审核的人会看到你的名字和账号 ID。'**
+  /// **'审核的人会看到你的名字和账号 ID，社群里别的人也查得到。'**
   String get communitiesApplySeen;
 
   /// For a user whose account has no name, above the button that joins, accepts or makes a community. The name is what the app shows for a member without a name.
