@@ -2,6 +2,7 @@
 
 //! The conformance suite against `FakeMatrix`, and tests of its controls.
 
+use futures::FutureExt;
 use futures::executor::block_on;
 use serde_json::json;
 use usir_types::ErrorKind;
@@ -162,6 +163,78 @@ fn withheld_member_cannot_decrypt() {
     // Alice's own device still reads it.
     let own = find(&timeline(&alice), &event);
     assert_eq!(own.content["body"], "not for bob");
+}
+
+/// Room keys can come after the messages that need them
+/// (`FakeMatrix::delay_room_keys`).
+#[test]
+fn room_keys_come_late() {
+    let (harness, alice, bob, room) = room_with_two();
+    timeline(&bob);
+    let mut keys = bob.matrix.room_keys();
+    harness.server().delay_room_keys(&room, &bob.user_id).unwrap();
+    let sent = send(&alice, &room, "ahead of its key");
+    let sealed = find(&timeline(&bob), &sent);
+    assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(block_on(bob.matrix.look_again(&sealed)), Ok(sealed.clone()));
+    assert!(keys.next().now_or_never().is_none());
+
+    harness.server().deliver_room_keys(&room, &bob.user_id).unwrap();
+    let key = RoomKeyId::new(sealed.content["session_id"].as_str().unwrap());
+    assert_eq!(keys.next().now_or_never(), Some(Some(vec![(room.clone(), key)])));
+    let opened = block_on(bob.matrix.look_again(&sealed)).unwrap();
+    assert_eq!(opened.content["body"], "ahead of its key");
+    assert_eq!(block_on(bob.matrix.event(&room, &sent)), Ok(opened));
+
+    let next = send(&alice, &room, "with the same key");
+    assert_eq!(find(&timeline(&bob), &next).content["body"], "with the same key");
+}
+
+/// Whose key it is shows once the server says who the sender is
+/// (`FakeMatrix::withhold_identity`).
+#[test]
+fn senders_are_named_late() {
+    let harness = FakeMatrixHarness::new();
+    let (alice, bob) = block_on(async { (harness.new_account().await, harness.new_account().await) });
+    for account in [&alice, &bob] {
+        block_on(account.crypto.bootstrap_cross_signing()).unwrap();
+    }
+    let room = block_on(alice.matrix.create_room(CreateRoom {
+        invite: vec![bob.user_id.clone()],
+        ..Default::default()
+    }))
+    .unwrap();
+    block_on(bob.matrix.join(&room)).unwrap();
+    sync(&alice);
+    let rule = KeyRule::Community { space: room.clone() };
+    block_on(alice.matrix.set_key_rule(&room, rule)).unwrap();
+    harness.server().withhold_identity(&alice.user_id, true);
+    let sent = send(&alice, &room, "from whom?");
+    let read = find(&timeline(&bob), &sent);
+    let EventEncryption::Decrypted {
+        sender_device: Some(_),
+        sender_master_key: None,
+        room_key,
+    } = &read.encryption
+    else {
+        panic!("{read:?}")
+    };
+
+    let mut keys = bob.matrix.room_keys();
+    harness.server().withhold_identity(&alice.user_id, false);
+    assert_eq!(block_on(bob.matrix.look_again(&read)), Ok(read.clone()));
+    sync(&bob);
+    let named = vec![(room.clone(), room_key.clone())];
+    assert_eq!(keys.next().now_or_never(), Some(Some(named)));
+    let now = block_on(bob.matrix.look_again(&read)).unwrap();
+    assert_eq!(now.content, read.content);
+    let alices = block_on(alice.crypto.own_cross_signing()).unwrap().master_key;
+    assert!(alices.is_some());
+    assert!(
+        matches!(&now.encryption, EventEncryption::Decrypted { sender_master_key, .. } if *sender_master_key == alices),
+        "{now:?}"
+    );
+    assert_eq!(block_on(bob.matrix.event(&room, &sent)), Ok(now));
 }
 
 #[test]

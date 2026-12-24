@@ -17,15 +17,17 @@ use std::collections::{BTreeSet, HashMap};
 use matrix_sdk::deserialized_responses::{
     AlgorithmInfo, EncryptionInfo, ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind,
 };
+use matrix_sdk::ruma::events::room::encrypted::OriginalSyncRoomEncryptedEvent;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedRoomId, OwnedUserId};
 use matrix_sdk::sync::{State, SyncResponse, Timeline};
 use matrix_sdk_base::crypto::olm::KnownSenderData;
 use matrix_sdk_base::crypto::types::DeviceKeys;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use serde_json::Value;
+use serde_json::{Value, json};
 use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
-use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, RoomKeyId, Timestamp, UserId};
+use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError};
 
 use crate::history::Gap;
 
@@ -243,19 +245,9 @@ pub(crate) fn is_deleted(event: &TimelineEvent) -> bool {
 /// no event ID.
 pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent, senders: &Senders) -> Option<RoomEvent> {
     let (json, encryption) = match &event.kind {
-        TimelineEventKind::Decrypted(decrypted) => (
-            decrypted.event.deserialize_as_unchecked::<Value>().ok()?,
-            EventEncryption::Decrypted {
-                sender_device: decrypted
-                    .encryption_info
-                    .sender_device
-                    .as_ref()
-                    .map(|d| DeviceId::new(d.as_str())),
-                sender_master_key: sender_master_key(room_id, &decrypted.encryption_info, senders),
-                // Always there: only what older versions of the SDK stored
-                // lacks it.
-                room_key: RoomKeyId::new(decrypted.encryption_info.session_id().unwrap_or_default()),
-            },
+        TimelineEventKind::Decrypted(event) => (
+            event.event.deserialize_as_unchecked::<Value>().ok()?,
+            decrypted(room_id, &event.encryption_info, senders),
         ),
         TimelineEventKind::UnableToDecrypt { event, .. } => (
             event.deserialize_as_unchecked::<Value>().ok()?,
@@ -266,6 +258,30 @@ pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent, senders: 
         }
     };
     event_fields(RoomId::new(room_id.as_str()), &json, encryption)
+}
+
+/// Who encrypted an event of `room_id`, and with which key.
+pub(crate) fn decrypted(room_id: &OwnedRoomId, info: &EncryptionInfo, senders: &Senders) -> EventEncryption {
+    EventEncryption::Decrypted {
+        sender_device: info.sender_device.as_ref().map(|d| DeviceId::new(d.as_str())),
+        sender_master_key: sender_master_key(room_id, info, senders),
+        // Always there: only what older versions of the SDK stored lacks it.
+        room_key: RoomKeyId::new(info.session_id().unwrap_or_default()),
+    }
+}
+
+/// `event`, which could not be decrypted, as the server gave it: what the SDK
+/// needs of that to decrypt it.
+pub(crate) fn sealed(event: &RoomEvent) -> Result<Raw<OriginalSyncRoomEncryptedEvent>> {
+    let json = json!({
+        "type": event.event_type,
+        "event_id": event.event_id,
+        "sender": event.sender,
+        "origin_server_ts": event.origin_server_ts.as_millis(),
+        "content": event.content,
+    });
+    let raw = Raw::new(&json).map_err(|e| UsirError::invalid_input(format!("an encrypted event: {e}")))?;
+    Ok(raw.cast_unchecked())
 }
 
 /// The master key behind the device that `info` names as the sender of an

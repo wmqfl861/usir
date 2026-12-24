@@ -339,6 +339,12 @@ impl Conversation {
                     .map(|(key, _)| pick(key))
                     .collect()
             }
+            Window::Since { position, limit } => {
+                let later = self.order.keys().rev().take_while(|(time, _)| *time > position);
+                let mut later: Vec<_> = later.collect();
+                later.reverse();
+                later.into_iter().take(limit).map(pick).collect()
+            }
         })
     }
 }

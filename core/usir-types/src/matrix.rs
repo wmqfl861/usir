@@ -58,7 +58,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::stream::BoxStream;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -517,7 +518,7 @@ pub enum EventEncryption {
         /// identity. A sync asks for the identities of the members it shows
         /// before it gives out their messages, but the server may not
         /// answer. Once a later sync got the answer,
-        /// [`MatrixGateway::event`] gives the same message with it.
+        /// [`MatrixGateway::look_again`] gives the same message with it.
         sender_master_key: Option<MasterKey>,
         /// The key that it was encrypted with. A server can show the same
         /// encrypted message once more as another event, and this device
@@ -529,7 +530,8 @@ pub enum EventEncryption {
     /// Encrypted, and this device has no key for it, for example because the
     /// sender withheld the key from this device. The event type is then
     /// `m.room.encrypted` and the content is the encrypted content, whose
-    /// `session_id` is the [`RoomKeyId`] of the key that is missing.
+    /// `session_id` is the [`RoomKeyId`] of the key that is missing. That may
+    /// still come ([`MatrixGateway::room_keys`]).
     UnableToDecrypt,
 }
 
@@ -1322,6 +1324,28 @@ pub trait MatrixGateway: Send + Sync {
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let _ = (room, event);
         Err(UsirError::unsupported("event"))
+    }
+
+    /// `event`, which this device got before from a sync, [`Self::fill_gap`]
+    /// or [`Self::event`], as it sees it now. Nobody is asked. A message that
+    /// it could not decrypt is decrypted if the key has come since, and of a
+    /// decrypted one it says who encrypted it as far as it knows by now
+    /// ([`EventEncryption::Decrypted`]). What it knows no more about is as it
+    /// was. [`Self::room_keys`] tells when another look is worth it.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
+    async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        let _ = event;
+        Err(UsirError::unsupported("look_again"))
+    }
+
+    /// The keys of messages in rooms, each with its room, that this device
+    /// gets from now on, wherever from, and those of which it has learned
+    /// whose they are. They can be used by then: [`Self::look_again`] may
+    /// open messages that waited for one of them, or say who sent them. One
+    /// can come several times, also without any news.
+    fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
+        stream::pending().boxed()
     }
 
     /// The latest events of what `gap` stands for in the timeline of `room`,

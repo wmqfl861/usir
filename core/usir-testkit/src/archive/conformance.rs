@@ -248,6 +248,21 @@ pub async fn windows_are_oldest_first(harness: &dyn ArchiveHarness) {
     assert_eq!(ids(&after), ["m3", "m4"]);
     let everything = archive.messages(&c, Window::Latest { limit: 100 }).await.unwrap();
     assert_eq!(ids(&everything), ["m1", "m2", "m3", "m4", "m5"]);
+    let all = ["m1", "m2", "m3", "m4", "m5"];
+    let later: [(i64, usize, &[&str]); 7] = [
+        (0, 9, &all),
+        (0, 2, &all[..2]),
+        (20, 9, &all[2..]),
+        (29, 1, &all[2..3]),
+        (30, 9, &all[4..]),
+        (50, 9, &[]),
+        (i64::MAX, 9, &[]),
+    ];
+    for (position, limit, expected) in later {
+        let position = Timestamp::from_millis(position);
+        let since = archive.messages(&c, Window::Since { position, limit }).await.unwrap();
+        assert_eq!(ids(&since), expected, "{limit} since {position:?}");
+    }
 
     let missing = archive
         .messages(

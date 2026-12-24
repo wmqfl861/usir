@@ -69,7 +69,7 @@ use usir_types::room_creation;
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, PushRules, Pushers, Result, RoomCreation,
-    RoomId, SecretBytes, Timestamp, UserId, UsirError,
+    RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::convert::{self, Senders};
@@ -81,7 +81,7 @@ use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
-use crate::room_keys;
+use crate::room_keys::{self, Arrivals};
 use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
@@ -196,6 +196,7 @@ pub struct MatrixClient {
     crypto_store: Arc<DynCryptoStore>,
     /// The room keys that matrix-sdk is uploading to the key backup.
     handed_out: Arc<HandedOut>,
+    arrivals: Arc<Arrivals>,
     history: Arc<History>,
     /// One history invite at a time, each with its own cutoff. A restore
     /// from the key backup holds it around each room's download: the SDK
@@ -312,6 +313,7 @@ impl MatrixClient {
             state_store: stores.state,
             crypto_store: stores.crypto,
             handed_out: stores.handed_out,
+            arrivals: stores.arrivals,
             history,
             history_lock: AsyncMutex::new(()),
             rule_lock: AsyncMutex::new(()),
@@ -1173,6 +1175,7 @@ struct Stores {
     crypto: Arc<DynCryptoStore>,
     handed_out: Arc<HandedOut>,
     secret_requests: Arc<SecretRequests>,
+    arrivals: Arc<Arrivals>,
     rules: Arc<KeyRules>,
     pause: Arc<RotationPause>,
 }
@@ -1196,18 +1199,20 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
     let rules = Arc::new(KeyRules::new(Arc::clone(&pause)));
     let handed_out = Arc::new(HandedOut::default());
     let secret_requests = Arc::new(SecretRequests::default());
+    let arrivals = Arc::new(Arrivals::default());
     // The holder name the SDK's builder uses by default.
     let config = StoreConfig::new(CrossProcessLockConfig::multi_process("main"))
         .state_store(KeyRuleStateStore::new(Arc::clone(&state), Arc::clone(&rules)))
-        .crypto_store(KeyRuleCryptoStore::new(
-            Arc::clone(&crypto),
-            Arc::clone(&state),
-            Arc::clone(&rules),
-            Arc::clone(history),
-            Arc::clone(&pause),
-            Arc::clone(&handed_out),
-            Arc::clone(&secret_requests),
-        ))
+        .crypto_store(KeyRuleCryptoStore {
+            inner: Arc::clone(&crypto),
+            state: Arc::clone(&state),
+            rules: Arc::clone(&rules),
+            history: Arc::clone(history),
+            pause: Arc::clone(&pause),
+            handed_out: Arc::clone(&handed_out),
+            secret_requests: Arc::clone(&secret_requests),
+            arrivals: Arc::clone(&arrivals),
+        })
         .event_cache_store(event_cache)
         .media_store(media);
     Ok(Stores {
@@ -1216,6 +1221,7 @@ async fn open_stores(dir: &Path, key: &[u8; 32], history: &Arc<History>) -> Resu
         crypto,
         handed_out,
         secret_requests,
+        arrivals,
         rules,
         pause,
     })
@@ -1609,6 +1615,47 @@ impl MatrixGateway for MatrixClient {
             return Err(not_shown("the event is not shown in this direct chat"));
         }
         Ok(event)
+    }
+
+    async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        let room = self.room(&event.room_id)?;
+        let room_id = room.room_id().to_owned();
+        match &event.encryption {
+            EventEncryption::Plain => Ok(event.clone()),
+            EventEncryption::UnableToDecrypt => {
+                let opened = room
+                    .decrypt_event(&convert::sealed(event)?, None)
+                    .await
+                    .map_err(|e| sdk("decrypt a message", e))?;
+                if opened.kind.is_utd() {
+                    return Ok(event.clone());
+                }
+                let timeline = [(room.room_id(), std::slice::from_ref(&opened))];
+                self.note_sessions_used(&timeline).await?;
+                let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
+                let opened = convert::room_event(&room_id, &opened, &senders);
+                // One that makes no event stays closed.
+                Ok(opened.unwrap_or_else(|| event.clone()))
+            }
+            EventEncryption::Decrypted { room_key, .. } => {
+                let sender = parse_user(&event.sender)?;
+                let Some(info) = room.get_encryption_info(room_key.as_str(), &sender).await else {
+                    return Ok(event.clone());
+                };
+                let senders = Senders::of_key(self.crypto_store.as_ref(), &room_id, room_key.as_str()).await?;
+                let now = convert::decrypted(&room_id, &info, &senders);
+                let is_known =
+                    matches!(&now, EventEncryption::Decrypted { sender_master_key, .. } if sender_master_key.is_some());
+                Ok(RoomEvent {
+                    encryption: if is_known { now } else { event.encryption.clone() },
+                    ..event.clone()
+                })
+            }
+        }
+    }
+
+    fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
+        self.arrivals.subscribe()
     }
 
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {

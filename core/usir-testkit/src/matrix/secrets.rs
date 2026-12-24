@@ -1173,12 +1173,14 @@ impl Server {
                 continue;
             };
             let room = self.rooms.get_mut(&room_id);
-            let session = room.and_then(|room| room.sessions.iter_mut().find(|session| session.id() == session_id));
-            if let Some(session) = session
+            let sessions = room.into_iter().flat_map(|room| room.sessions.iter_mut().enumerate());
+            let session = sessions.into_iter().find(|(_, session)| session.id() == session_id);
+            if let Some((position, session)) = session
                 && session.holders.get(holder).is_none_or(|held| *held > first)
             {
                 session.holders.insert(holder.clone(), first);
                 imported.taken += 1;
+                self.tell_of_keys(holder, &room_id, [position]);
             }
         }
         imported
@@ -1899,6 +1901,7 @@ impl Server {
                 Some(held) if *held <= first => {}
                 _ => {
                     session.holders.insert(holder.clone(), first);
+                    self.tell_of_keys(&holder, &room, [position]);
                     taken.push(((room, position), first));
                 }
             }

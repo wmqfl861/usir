@@ -574,34 +574,43 @@ fn messages(
     conversation: &ConversationId,
     window: Window,
 ) -> rusqlite::Result<Option<Vec<MessageRecord>>> {
-    // The place in the timeline that the window starts from, and which way.
-    let (anchor, limit, newest_first) = match window {
-        Window::Latest { limit } => (None, limit, true),
-        Window::Before { anchor, limit } => (Some(anchor), limit, true),
-        Window::After { anchor, limit } => (Some(anchor), limit, false),
+    let place_of = |anchor: MessageId| -> rusqlite::Result<Option<(i64, MessageId)>> {
+        let time = tx
+            .prepare_cached("SELECT timestamp FROM archive_message WHERE conversation = ?1 AND id = ?2")?
+            .query_row(params![key, anchor.as_str()], |row| row.get(0))
+            .optional()?;
+        Ok(time.map(|time| (time, anchor)))
     };
-    let mut select = tx.prepare_cached(&window_query(anchor.is_some(), newest_first))?;
+    // The place in the timeline that the window starts from, and which way.
+    let (place, limit, newest_first) = match window {
+        Window::Latest { limit } => (None, limit, true),
+        Window::Before { anchor, limit } => match place_of(anchor)? {
+            None => return Ok(None),
+            place => (place, limit, true),
+        },
+        Window::After { anchor, limit } => match place_of(anchor)? {
+            None => return Ok(None),
+            place => (place, limit, false),
+        },
+        Window::Since { position, limit } => match position.as_millis().checked_add(1) {
+            None => return Ok(Some(Vec::new())),
+            // Every ID comes after the empty one.
+            Some(next) => (Some((next, MessageId::new(""))), limit, false),
+        },
+    };
+    let mut select = tx.prepare_cached(&window_query(place.is_some(), newest_first))?;
     let row = |row: &Row<'_>| message_row(row, conversation);
-    let mut found: Vec<MessageRecord> = match anchor {
+    let mut found: Vec<MessageRecord> = match place {
         None => select
             .query_map([key], row)?
             .filter_map(readable)
             .take(limit)
             .collect::<rusqlite::Result<_>>()?,
-        Some(anchor) => {
-            let time: Option<i64> = tx
-                .prepare_cached("SELECT timestamp FROM archive_message WHERE conversation = ?1 AND id = ?2")?
-                .query_row(params![key, anchor.as_str()], |row| row.get(0))
-                .optional()?;
-            let Some(time) = time else {
-                return Ok(None);
-            };
-            select
-                .query_map(params![key, time, anchor.as_str()], row)?
-                .filter_map(readable)
-                .take(limit)
-                .collect::<rusqlite::Result<_>>()?
-        }
+        Some((time, id)) => select
+            .query_map(params![key, time, id.as_str()], row)?
+            .filter_map(readable)
+            .take(limit)
+            .collect::<rusqlite::Result<_>>()?,
     };
     if newest_first {
         found.reverse();

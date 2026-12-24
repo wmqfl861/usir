@@ -256,10 +256,14 @@ impl MessageRecord {
     /// It keeps its place in the timeline, and of [`Self::marks`] when it was
     /// sent, its stamp, and the doubt about who wrote it.
     pub fn recall(&mut self, by: RecalledBy) {
+        let Marks {
+            sent_at, stamp, doubt, ..
+        } = self.marks();
         let kept = Marks {
-            unreadable: None,
-            gap: None,
-            ..self.marks()
+            sent_at,
+            stamp,
+            doubt,
+            ..Marks::default()
         };
         self.content = json!({ RECALLED: by.as_str() });
         // There is room for them.
@@ -320,6 +324,15 @@ pub enum Window {
     After {
         /// A message of the conversation.
         anchor: MessageId,
+        /// At most this many messages.
+        limit: usize,
+    },
+    /// The first messages that come later in the timeline than `position`, up
+    /// to `limit`.
+    Since {
+        /// A place in the timeline ([`MessageRecord::timestamp`]), whether or
+        /// not there is a message.
+        position: Timestamp,
         /// At most this many messages.
         limit: usize,
     },

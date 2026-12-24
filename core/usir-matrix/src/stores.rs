@@ -30,7 +30,9 @@
 //!   under the ID of another session ([`crate::room_keys::is_its_id`]);
 //! - [`KeyRuleCryptoStore`] keeps the requests for the account's private keys
 //!   out of `get_unsent_secret_requests`, what the SDK is about to send, until
-//!   the other device can answer them ([`crate::verification`]).
+//!   the other device can answer them ([`crate::verification`]);
+//! - [`KeyRuleCryptoStore`] tells of every room key that it has stored
+//!   ([`Arrivals`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -79,7 +81,7 @@ use zeroize::Zeroizing;
 use crate::history::{self, History};
 use crate::key_rules::KeyRules;
 use crate::pause::RotationPause;
-use crate::room_keys;
+use crate::room_keys::{self, Arrivals};
 use crate::verification::SecretRequests;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules.
@@ -471,37 +473,18 @@ async fn as_given_by_its_sender(session: InboundGroupSession) -> Result<InboundG
 /// narrowed by [`History`], the key backup held back by [`RotationPause`],
 /// and [`HandedOut`].
 pub(crate) struct KeyRuleCryptoStore {
-    inner: Arc<DynCryptoStore>,
+    pub(crate) inner: Arc<DynCryptoStore>,
     /// The state store without its wrapper, for the key rules.
-    state: Arc<DynStateStore>,
-    rules: Arc<KeyRules>,
-    history: Arc<History>,
-    pause: Arc<RotationPause>,
-    handed_out: Arc<HandedOut>,
-    secret_requests: Arc<SecretRequests>,
+    pub(crate) state: Arc<DynStateStore>,
+    pub(crate) rules: Arc<KeyRules>,
+    pub(crate) history: Arc<History>,
+    pub(crate) pause: Arc<RotationPause>,
+    pub(crate) handed_out: Arc<HandedOut>,
+    pub(crate) secret_requests: Arc<SecretRequests>,
+    pub(crate) arrivals: Arc<Arrivals>,
 }
 
 impl KeyRuleCryptoStore {
-    pub(crate) fn new(
-        inner: Arc<DynCryptoStore>,
-        state: Arc<DynStateStore>,
-        rules: Arc<KeyRules>,
-        history: Arc<History>,
-        pause: Arc<RotationPause>,
-        handed_out: Arc<HandedOut>,
-        secret_requests: Arc<SecretRequests>,
-    ) -> Self {
-        Self {
-            inner,
-            state,
-            rules,
-            history,
-            pause,
-            handed_out,
-            secret_requests,
-        }
-    }
-
     /// Notes `sessions` as used now, for later history invites: the
     /// sessions of a key bundle (their messages are older) and the room
     /// keys this device sends with.
@@ -582,9 +565,11 @@ impl CryptoStore for KeyRuleCryptoStore {
                 .secrets
                 .retain(|secret| secret.secret_name != SecretName::RecoveryKey);
         }
+        let stored = room_keys::names(&changes.inbound_group_sessions);
         let saving = self.handed_out.saving(&changes.inbound_group_sessions).await;
         self.inner.save_changes(changes).await?;
         drop(saving);
+        self.arrivals.tell(&stored);
         self.note_used_now(&used_now).await
     }
 
@@ -622,11 +607,13 @@ impl CryptoStore for KeyRuleCryptoStore {
             None if history::is_importing() => Vec::new(),
             None => bundled(&sessions),
         };
+        let stored = room_keys::names(&sessions);
         let saving = self.handed_out.saving(&sessions).await;
         self.inner
             .save_inbound_group_sessions(sessions, backed_up_to_version)
             .await?;
         drop(saving);
+        self.arrivals.tell(&stored);
         self.note_used_now(&bundled).await
     }
 
@@ -941,16 +928,16 @@ mod tests {
 
     /// A crypto store on `inner` with no key rules.
     fn store_on(inner: &Arc<DynCryptoStore>, history: Arc<History>, pause: Arc<RotationPause>) -> KeyRuleCryptoStore {
-        let state = matrix_sdk_base::store::MemoryStore::new().into_state_store();
-        KeyRuleCryptoStore::new(
-            Arc::clone(inner),
-            state,
-            Arc::default(),
+        KeyRuleCryptoStore {
+            inner: Arc::clone(inner),
+            state: matrix_sdk_base::store::MemoryStore::new().into_state_store(),
+            rules: Arc::default(),
             history,
             pause,
-            Arc::default(),
-            Arc::default(),
-        )
+            handed_out: Arc::default(),
+            secret_requests: Arc::default(),
+            arrivals: Arc::default(),
+        }
     }
 
     /// matrix-sdk keeps the session ID that came with a room key from a key

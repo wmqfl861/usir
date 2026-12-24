@@ -415,6 +415,7 @@ macro_rules! matrix_conformance_tests {
             recovery_refuses_keys_of_another_identity,
             the_master_key_comes_from_secret_storage,
             room_keys_come_back_from_the_key_backup,
+            messages_open_once_their_key_has_come,
             key_backup_restores_need_the_current_key,
             restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             restores_take_earlier_message_indexes,
@@ -4132,6 +4133,58 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
             .await
             .expect("restore again"),
         0
+    );
+}
+
+/// A message that a device cannot read opens once its key has come, here from
+/// the key backup: the device hears of the key, and the message it has is
+/// enough. Without the key, and when it has been read before, it stays as it
+/// is.
+pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let secret = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&secret).await.expect("a key backup");
+    let sent = send_text(&bob, &room, "from bob").await;
+    let read = sees(harness, &alice, &sent).await;
+    assert_eq!(alice.matrix.look_again(&read).await, Ok(read.clone()));
+    backed_up(harness, &alice, 1).await;
+
+    let second = recovered_device(harness, &alice, &secret).await;
+    let mut keys = second.matrix.room_keys();
+    let sealed = second.matrix.event(&room, &sent).await.expect("fetch the message");
+    assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(second.matrix.look_again(&sealed).await, Ok(sealed.clone()));
+
+    let restored = second.crypto.restore_room_keys_from_backup().await;
+    restored.expect("restore the room keys");
+    let mut come = Vec::new();
+    while let Some(Some(some)) = keys.next().now_or_never() {
+        come.extend(some);
+    }
+    let room_key = room_key_of(&read);
+    assert!(come.contains(&(room.clone(), room_key.clone())), "{come:?}");
+    let opened = second.matrix.look_again(&sealed).await.expect("look again");
+    assert_eq!(opened.content, read.content);
+    // A backup says nothing about who wrote what.
+    let from_a_backup = EventEncryption::Decrypted {
+        sender_device: None,
+        sender_master_key: None,
+        room_key,
+    };
+    assert_eq!(opened.encryption, from_a_backup);
+    assert_eq!(second.matrix.event(&room, &sent).await, Ok(opened.clone()));
+    assert_eq!(second.matrix.look_again(&opened).await, Ok(opened));
+
+    let elsewhere = RoomEvent {
+        room_id: RoomId::new("!elsewhere:hs1.usir.test"),
+        ..sealed
+    };
+    assert_refused(
+        second.matrix.look_again(&elsewhere).await,
+        ErrorKind::NotFound,
+        M_NOT_FOUND,
+        "a room that this device does not know",
     );
 }
 

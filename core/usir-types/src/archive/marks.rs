@@ -17,12 +17,13 @@ const SENT_AT: &str = "sent_at";
 const STAMP: &str = "stamp";
 const DOUBT: &str = "doubt";
 const UNREADABLE: &str = "unreadable";
+const SEALED: &str = "sealed";
 const GAP: &str = "gap";
 
 /// What a phone notes about a message ([`MessageRecord::marks`]). It stays
 /// with the message, in backup files too, and never leaves the account's
 /// phones otherwise.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     /// When the message was sent, if that is not its place in the timeline.
     /// See [`MessageRecord::sent_at`].
@@ -38,6 +39,10 @@ pub struct Marks {
     pub doubt: Option<Doubt>,
     /// Why there is nothing of what the message says.
     pub unreadable: Option<Unreadable>,
+    /// The encrypted content of a message whose key is missing, which is all
+    /// that it takes to read it later
+    /// ([`crate::MatrixGateway::look_again`]).
+    pub sealed: Option<Value>,
     /// It is no message, but stands for those that are missing in its place.
     pub gap: Option<TimelineGap>,
 }
@@ -109,6 +114,7 @@ impl MessageRecord {
                 let known = Unreadable::ALL.into_iter().find(|why| name == why.as_str());
                 known.unwrap_or(Unreadable::Damaged)
             }),
+            sealed: marks.get(SEALED).cloned(),
             gap: text(GAP).map(TimelineGap::new),
         }
     }
@@ -126,6 +132,7 @@ impl MessageRecord {
             stamp,
             doubt,
             unreadable,
+            sealed,
             gap,
         } = marks;
         let fields = [
@@ -133,6 +140,7 @@ impl MessageRecord {
             (STAMP, stamp.as_ref().map(|stamp| json!(stamp))),
             (DOUBT, doubt.map(|doubt| json!(doubt.as_str()))),
             (UNREADABLE, unreadable.map(|why| json!(why.as_str()))),
+            (SEALED, sealed.clone()),
             (GAP, gap.as_ref().map(|gap| json!(gap))),
         ];
         let fields: serde_json::Map<String, Value> = fields
@@ -176,6 +184,7 @@ mod tests {
             stamp: Some("s".to_owned()),
             doubt: Some(Doubt::HandedOver),
             unreadable: Some(Unreadable::KeyMissing),
+            sealed: Some(json!({ "session_id": "k" })),
             gap: Some(TimelineGap::new("g")),
         }
     }
@@ -189,7 +198,8 @@ mod tests {
         assert!(marked.set_marks(&all()));
         let mut content = said.clone();
         content["org.usir.local"] = json!({
-            "sent_at": 3, "stamp": "s", "doubt": "handed_over", "unreadable": "key_missing", "gap": "g",
+            "sent_at": 3, "stamp": "s", "doubt": "handed_over", "unreadable": "key_missing",
+            "sealed": { "session_id": "k" }, "gap": "g",
         });
         assert_eq!(marked.content, content);
         assert_eq!((marked.marks(), marked.sent_at()), (all(), Timestamp::from_millis(3)));
