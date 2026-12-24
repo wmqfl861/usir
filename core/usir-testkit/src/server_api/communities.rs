@@ -148,13 +148,18 @@ impl Communities {
     /// Fails when the server does not deal with the community, which is on
     /// another one.
     fn check_not_blocked(&self, community: &CommunityRef) -> Result<()> {
-        if self.blocked_servers.contains(&community.server_name) {
+        if self.is_blocked(&community.server_name) {
             return Err(refused(USIR_GOVERNANCE_SERVER_BLOCKED, json!({})));
         }
         match self.blocked_communities.contains(&community.space_id) {
             true => Err(refused(USIR_GOVERNANCE_COMMUNITY_BLOCKED, json!({}))),
             false => Ok(()),
         }
+    }
+
+    /// Whether the server does not deal with the one called `server_name`.
+    pub(super) fn is_blocked(&self, server_name: &str) -> bool {
+        self.blocked_servers.contains(server_name)
     }
 
     /// Tries to reach `server_name`, unless it did a short while ago.
@@ -176,16 +181,16 @@ impl Communities {
 }
 
 /// `text` as far as C3 allows, `max` characters.
-fn is_text(text: &str, max: usize) -> bool {
+pub(super) fn is_text(text: &str, max: usize) -> bool {
     text.chars().count() <= max && !text.contains('\0')
 }
 
-fn is_server_name(name: &str) -> bool {
+pub(super) fn is_server_name(name: &str) -> bool {
     let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-:[]".contains(&b);
     !name.is_empty() && name.len() <= 255 && name.bytes().all(allowed)
 }
 
-fn is_room(id: &RoomId) -> bool {
+pub(super) fn is_room(id: &RoomId) -> bool {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._~+/=:-".contains(&b);
     let rest = id.as_str().strip_prefix('!').filter(|rest| !rest.is_empty());
     rest.is_some_and(|rest| rest.len() < 255 && rest.bytes().all(allowed))

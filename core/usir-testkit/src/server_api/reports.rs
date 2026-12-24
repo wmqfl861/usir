@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The reports to the operators that a [`FakeServer`] takes: of communities
+//! and chats, with messages of its [`FakeMatrix`]. What came in a test sees
+//! with [`FakeServer::reports`].
+
+use std::collections::BTreeSet;
+
+use usir_types::server_api::reports::{MAX_COMMENT, MAX_DIRECT_BODY, MAX_EVIDENCE};
+use usir_types::server_api::{
+    Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
+};
+use usir_types::{EventId, RoomId, SecretBytes};
+
+use super::communities::{is_room, is_server_name, is_text};
+use super::*;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How many reports an account can hand in within a day.
+const REPORTS_PER_DAY: usize = 20;
+/// Where the directory of communities is.
+const DIRECTORY: &str = "directory.usir.test";
+
+/// A report that a [`FakeServer`] took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenReport {
+    /// Who reports: no other operator learns of it.
+    pub reporter: UserId,
+    /// When it came in.
+    pub at: Timestamp,
+    /// What it says.
+    pub report: NewReport,
+    /// What the server answered.
+    pub receipt: ReportReceipt,
+}
+
+impl FakeServer {
+    /// The reports that this server took, the first one first.
+    pub fn reports(&self) -> Vec<TakenReport> {
+        self.lock().reports.clone()
+    }
+}
+
+impl FakeServerApi {
+    pub(super) fn operators(&self, target: &ReportTarget, forward: bool) -> Result<Vec<ReportOperator>> {
+        self.as_account(|state, _, reporter, _| self.recipients(state, reporter, target, forward))
+    }
+
+    pub(super) fn submit(&self, report: &NewReport) -> Result<ReportReceipt> {
+        self.as_account(|state, now, reporter, _| {
+            let commented = report
+                .comment
+                .as_ref()
+                .is_none_or(|comment| is_text(comment, MAX_COMMENT));
+            if !commented || !is_target(&report.target) || !is_evidence(&report.evidence) {
+                return Err(invalid_param());
+            }
+            let theirs = state.reports.iter().filter(|taken| taken.reporter == *reporter);
+            let mut lately = theirs.filter(|taken| now < taken.at.saturating_add(DAY));
+            if let Some(first) = lately.nth_back(REPORTS_PER_DAY - 1) {
+                let wait = first.at.saturating_add(DAY).saturating_duration_since(now);
+                let wait = json!({ "retry_after_ms": wait.as_millis() as u64 });
+                return Err(answer(429, M_LIMIT_EXCEEDED, wait));
+            }
+            let operators = self.recipients(state, reporter, &report.target, report.forward)?;
+            let evidence = self.check(reporter, &report.target, &report.evidence)?;
+            let receipt = ReportReceipt {
+                report_id: format!("r_{}", URL_SAFE_NO_PAD.encode(made_up::<16>(self.number()))),
+                operators,
+                evidence,
+            };
+            state.reports.push(TakenReport {
+                reporter: reporter.clone(),
+                at: now,
+                report: report.clone(),
+                receipt: receipt.clone(),
+            });
+            Ok(receipt)
+        })
+    }
+
+    /// Who gets a report of `target`, if `reporter` can report it.
+    fn recipients(
+        &self,
+        state: &State,
+        reporter: &UserId,
+        target: &ReportTarget,
+        forward: bool,
+    ) -> Result<Vec<ReportOperator>> {
+        if !is_target(target) {
+            return Err(invalid_param());
+        }
+        let matrix = &self.server.matrix;
+        let own = self.server_name();
+        let (kind, other, listed) = match target {
+            ReportTarget::Community(community) => {
+                let here = matrix.community(&community.space_id).is_some();
+                if here != (community.server_name == own) {
+                    return Err(refused(USIR_GOVERNANCE_TARGET_INVALID, json!({})));
+                }
+                let mut cards = matrix.listed_communities().into_iter();
+                let listed = cards.any(|card| card.community == *community);
+                (OperatorKind::CommunityServer, community.server_name.clone(), listed)
+            }
+            ReportTarget::Chat { room_id, user_id } => {
+                let theirs = user_id != reporter && matrix.is_chat_of(room_id, [reporter, user_id]);
+                let server_name = user_id.server_name().filter(|_| theirs);
+                let server_name = server_name.ok_or_else(|| refused(USIR_GOVERNANCE_TARGET_INVALID, json!({})))?;
+                (OperatorKind::PeerServer, server_name.to_owned(), false)
+            }
+        };
+        let mut operators = vec![ReportOperator {
+            kind: OperatorKind::OwnServer,
+            server_name: own.clone(),
+        }];
+        if forward && other != own && !state.communities.is_blocked(&other) {
+            operators.push(ReportOperator {
+                kind,
+                server_name: other,
+            });
+        }
+        if listed && state.info.directory {
+            operators.push(ReportOperator {
+                kind: OperatorKind::Directory,
+                server_name: DIRECTORY.to_owned(),
+            });
+        }
+        Ok(operators)
+    }
+
+    /// What the server finds of each message.
+    fn check(&self, reporter: &UserId, target: &ReportTarget, evidence: &[Evidence]) -> Result<Vec<EvidenceResult>> {
+        let matrix = &self.server.matrix;
+        let invalid = || refused(USIR_GOVERNANCE_EVIDENCE_INVALID, json!({}));
+        // Whether the server has something of a room that can be cited.
+        let has = |room: &RoomId| match target {
+            ReportTarget::Community(community) => {
+                let theirs = matrix.is_in_community(room, &community.space_id);
+                theirs.map_or(Ok(false), |theirs| theirs.then_some(true).ok_or_else(invalid))
+            }
+            ReportTarget::Chat { room_id, .. } => (room == room_id).then_some(true).ok_or_else(invalid),
+        };
+        let find = |room: &RoomId, event: &EventId, given: Option<&SecretBytes>| {
+            let Some(kept) = matrix.kept_event(room, event) else {
+                return Ok(EvidenceResult::NotFound);
+            };
+            if kept.sender == *reporter {
+                return Err(invalid());
+            }
+            Ok(match !kept.deleted && kept.key.as_ref() == given {
+                true => EvidenceResult::Verified,
+                false => EvidenceResult::Failed,
+            })
+        };
+        let mut results = Vec::new();
+        for entry in evidence {
+            let (room, events): (_, Vec<_>) = match entry {
+                Evidence::Encrypted { room_id, messages } => {
+                    let events = messages.iter().map(|message| (&message.event_id, Some(&message.key)));
+                    (room_id, events.collect())
+                }
+                Evidence::Plain { room_id, events } => (room_id, events.iter().map(|event| (event, None)).collect()),
+                Evidence::Direct(messages) => {
+                    if matches!(target, ReportTarget::Community(_)) {
+                        return Err(invalid());
+                    }
+                    results.extend(messages.iter().map(|_| EvidenceResult::Unverified));
+                    continue;
+                }
+            };
+            let here = has(room)?;
+            for (event, key) in events {
+                results.push(if here {
+                    find(room, event, key)?
+                } else {
+                    EvidenceResult::NotFound
+                });
+            }
+        }
+        Ok(results)
+    }
+}
+
+fn is_target(target: &ReportTarget) -> bool {
+    match target {
+        ReportTarget::Community(community) => is_server_name(&community.server_name) && is_room(&community.space_id),
+        ReportTarget::Chat { room_id, user_id } => is_room(room_id) && user_id.server_name().is_some(),
+    }
+}
+
+/// Whether it is as C3 has it, whatever the server finds.
+fn is_evidence(evidence: &[Evidence]) -> bool {
+    let mut cited = BTreeSet::new();
+    let (mut messages, mut whole) = (0, true);
+    for entry in evidence {
+        let (room, events): (_, Vec<&EventId>) = match entry {
+            Evidence::Encrypted { room_id, messages } => {
+                (room_id, messages.iter().map(|message| &message.event_id).collect())
+            }
+            Evidence::Plain { room_id, events } => (room_id, events.iter().collect()),
+            Evidence::Direct(direct) => {
+                messages += direct.len();
+                whole &= !direct.is_empty() && direct.iter().all(|message| is_text(&message.body, MAX_DIRECT_BODY));
+                continue;
+            }
+        };
+        messages += events.len();
+        whole &= is_room(room) && !events.is_empty() && events.into_iter().all(|event| cited.insert(event));
+    }
+    whole && messages <= MAX_EVIDENCE
+}

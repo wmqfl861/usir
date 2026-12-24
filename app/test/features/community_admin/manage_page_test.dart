@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/members_page.dart';
@@ -27,6 +28,7 @@ import 'package:usir_app/features/community_admin/mute_page.dart';
 import 'package:usir_app/features/community_admin/retention_page.dart';
 import 'package:usir_app/features/community_admin/transfer_page.dart';
 import 'package:usir_app/features/community_admin/waiting_page.dart';
+import 'package:usir_app/features/reports/received_reports_page.dart';
 
 import 'people.dart';
 
@@ -77,17 +79,23 @@ void main() {
   );
 
   testWidgets('leads to what the owner and admins look after', (tester) async {
+    final communities = _communities();
+    communities.inside.reports.receive(
+      reporter: 'noor',
+      target: const ReportTarget.member(handle: 'noor'),
+    );
     await pumpPage(
       tester,
-      signedIn(_communities()),
+      signedIn(communities),
       const CommunityProfilePage(communityId: hiking),
     );
-    expect(_count(tester, 'profile.manage'), 2);
+    expect(_count(tester, 'profile.manage'), 3);
     await tapOn(tester, key('profile.manage'));
     expect(find.byType(ManagePage), findsOneWidget);
     for (final (row, count, page) in [
       ('manage.applications', 1, ApplicationsPage),
       ('manage.waiting', 1, WaitingPage),
+      ('manage.reports', 1, ReceivedReportsPage),
       ('manage.invite', null, InvitePage),
       ('manage.members', null, MembersPage),
       ('manage.mute', null, MutePage),
@@ -99,6 +107,24 @@ void main() {
       expect(find.byType(page), findsOneWidget, reason: row);
       await goBack(tester);
     }
+  });
+
+  testWidgets('counts the reports that wait for the user', (tester) async {
+    final communities = _communities();
+    final reports = communities.inside.reports;
+    String report() => reports.receive(
+      reporter: 'noor',
+      target: const ReportTarget.member(handle: 'noor'),
+    );
+    await pumpPage(tester, signedIn(communities), _page);
+    expect(_count(tester, 'manage.reports'), isNull);
+    final first = report();
+    report();
+    await settle(tester);
+    expect(_count(tester, 'manage.reports'), 2);
+    reports.setDone(first, done: true);
+    await settle(tester);
+    expect(_count(tester, 'manage.reports'), 1);
   });
 
   testWidgets('leads the owner to everything about the community', (

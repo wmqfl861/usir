@@ -9,6 +9,8 @@ import '../common/common.dart';
 import '../community_admin/applications_page.dart';
 import '../conversation/message_texts.dart';
 import '../me/own_announcements_page.dart';
+import '../reports/received_reports_page.dart';
+import '../reports/sent_reports_page.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'notice_entries.dart';
@@ -108,10 +110,15 @@ class _NoticeRow extends StatelessWidget {
           context,
           const OwnAnnouncementsPage(),
         ),
-        // The pages with the reports of a community come later.
-        NoticeKind.identityChanged ||
-        NoticeKind.report ||
-        NoticeKind.reportUnanswered => null,
+        NoticeKind.report => () => openPage(
+          context,
+          ReceivedReportsPage(communityId: entry.subjectId),
+        ),
+        NoticeKind.reportUnanswered => () => openPage(
+          context,
+          SentReportsPage(communityId: entry.subjectId),
+        ),
+        NoticeKind.identityChanged => null,
       },
     );
   }

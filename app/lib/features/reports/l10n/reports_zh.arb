@@ -1,0 +1,421 @@
+{
+  "@@locale": "zh",
+  "reportsReport": "举报",
+  "@reportsReport": {
+    "description": "Menu item at a message or a group file, and row on the page about a member. Opens the page that reports them to the owner and admins of the community. Also the title of the page with one report that the owner or an admin got."
+  },
+  "reportsMember": "举报“{name}”",
+  "@reportsMember": {
+    "description": "Heading of the page on which the user chooses why they report a member.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "老顾"
+      }
+    }
+  },
+  "reportsMessage": "举报这条消息",
+  "@reportsMessage": {
+    "description": "Heading of the page on which the user chooses why they report a message."
+  },
+  "reportsFile": "举报这个文件",
+  "@reportsFile": {
+    "description": "Heading of the page on which the user chooses why they report a group file."
+  },
+  "reportsChoose": "选一个最接近的原因。",
+  "@reportsChoose": {
+    "description": "Below the heading of the page on which the user chooses why they report somebody or something."
+  },
+  "reportsSpam": "垃圾广告、刷屏",
+  "@reportsSpam": {
+    "description": "A reason for a report."
+  },
+  "reportsScam": "诈骗",
+  "@reportsScam": {
+    "description": "A reason for a report."
+  },
+  "reportsHarassment": "骚扰、辱骂",
+  "@reportsHarassment": {
+    "description": "A reason for a report."
+  },
+  "reportsHate": "仇恨、歧视",
+  "@reportsHate": {
+    "description": "A reason for a report: hatred of a group of people."
+  },
+  "reportsViolence": "暴力、威胁",
+  "@reportsViolence": {
+    "description": "A reason for a report."
+  },
+  "reportsSexual": "色情内容",
+  "@reportsSexual": {
+    "description": "A reason for a report."
+  },
+  "reportsMinors": "伤害未成年人",
+  "@reportsMinors": {
+    "description": "A reason for a report: anything that sexualises or endangers minors."
+  },
+  "reportsIllegal": "其他违法内容",
+  "@reportsIllegal": {
+    "description": "A reason for a report."
+  },
+  "reportsImpersonation": "冒充别人",
+  "@reportsImpersonation": {
+    "description": "A reason for a report: somebody poses as another person or community."
+  },
+  "reportsOther": "其他",
+  "@reportsOther": {
+    "description": "A reason for a report. Also stands for a reason that this version of the app does not know."
+  },
+  "reportsToAdmins": "交给群主和管理员",
+  "@reportsToAdmins": {
+    "description": "Heading of the page on which the user sends a report to the owner and admins of the community."
+  },
+  "reportsToAdminsText": "他们看得到是你举报的。被举报的人不会收到。",
+  "@reportsToAdminsText": {
+    "description": "Below reportsToAdmins."
+  },
+  "reportsNamesMessage": "举报里只写明是哪条消息，不带消息的内容。他们自己到频道里看。",
+  "@reportsNamesMessage": {
+    "description": "Below reportsToAdminsText, when the report is about a message or a file."
+  },
+  "reportsReason": "原因",
+  "@reportsReason": {
+    "description": "Name of the row with the reason of a report."
+  },
+  "reportsComment": "说明（可以不写）",
+  "@reportsComment": {
+    "description": "Label of the field for what the user adds to a report."
+  },
+  "reportsWhat": "说明",
+  "@reportsWhat": {
+    "description": "Title above what somebody added to a report."
+  },
+  "reportsRecipients": "会交给",
+  "@reportsRecipients": {
+    "description": "Title above the names of those who will get the report."
+  },
+  "reportsComma": "、",
+  "@reportsComma": {
+    "description": "Goes between two names in a list."
+  },
+  "reportsSend": "提交举报",
+  "@reportsSend": {
+    "description": "Button that sends the report."
+  },
+  "reportsNobody": "没有人能收到这份举报",
+  "@reportsNobody": {
+    "description": "In place of the reasons when the community has no owner or admin besides the user and whoever they report."
+  },
+  "reportsNobodyText": "除了你和被举报的人，这个社群没有别的群主和管理员。你可以拉黑对方，或者退出这个社群。",
+  "@reportsNobodyText": {
+    "description": "Explains reportsNobody."
+  },
+  "reportsNobodyOwner": "你是群主，这个社群没有别的管理员。你可以自己处理：在成员资料里能禁言、移出和拉黑。",
+  "@reportsNobodyOwner": {
+    "description": "Explains reportsNobody to the owner of the community."
+  },
+  "reportsTooMany": "你一天里在这个社群举报了太多次。过一天再试。",
+  "@reportsTooMany": {
+    "description": "Error after the user sent a report."
+  },
+  "reportsNotFound": "找不到被举报的人或消息了，可能刚刚离开或者撤回。",
+  "@reportsNotFound": {
+    "description": "Error on the pages that report a member or a message."
+  },
+  "reportsMine": "我的举报",
+  "@reportsMine": {
+    "description": "Row on the page about a community, and title of the page that it opens: the reports that the user sent to the owner and admins."
+  },
+  "reportsMineText": "你在这里举报过谁，送到了没有",
+  "@reportsMineText": {
+    "description": "Explains reportsMine."
+  },
+  "reportsMineNone": "没有举报",
+  "@reportsMineNone": {
+    "description": "On the page of reportsMine while there are none."
+  },
+  "reportsMineNoneText": "你在这个社群举报的人和消息会列在这里，留 30 天。",
+  "@reportsMineNoneText": {
+    "description": "Below reportsMineNone."
+  },
+  "reportsMessageOf": "“{name}”的消息",
+  "@reportsMessageOf": {
+    "description": "What a report is about, in a list of reports.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "老顾"
+      }
+    }
+  },
+  "reportsMessageUnknown": "不知道是谁发的消息",
+  "@reportsMessageUnknown": {
+    "description": "What a report is about, in a list of reports, when nobody vouches for who sent the message."
+  },
+  "reportsOut": "已经发出",
+  "@reportsOut": {
+    "description": "How far a report of the user's is: it went out, and no phone has confirmed it yet."
+  },
+  "reportsOutText": "还没有人的手机确认收到。这台手机会接着送，最多一个星期。",
+  "@reportsOutText": {
+    "description": "Explains reportsOut."
+  },
+  "reportsNotOut": "还没有送出去",
+  "@reportsNotOut": {
+    "description": "How far a report of the user's is, as a whole or to one person."
+  },
+  "reportsNotOutText": "连上网以后，这台手机会自己送，最多一个星期。",
+  "@reportsNotOutText": {
+    "description": "Explains reportsNotOut."
+  },
+  "reportsNotOutHeld": "现在还不能交给任何人，原因在下面。",
+  "@reportsNotOutHeld": {
+    "description": "Explains reportsNotOut when the report is held back from everybody."
+  },
+  "reportsArrived": "已经送到",
+  "@reportsArrived": {
+    "description": "How far a report of the user's is: the phone of at least one of the recipients has it."
+  },
+  "reportsArrivedText": "至少有一个人的手机收到了。对方看过没有，App 不知道。",
+  "@reportsArrivedText": {
+    "description": "Explains reportsArrived."
+  },
+  "reportsUnanswered": "一个星期没有人确认收到",
+  "@reportsUnanswered": {
+    "description": "How far a report of the user's is."
+  },
+  "reportsUnansweredText": "这台手机不再送了。群主和管理员可能很久没有打开 U社。",
+  "@reportsUnansweredText": {
+    "description": "Explains reportsUnanswered."
+  },
+  "reportsAsks": "有人没有收到，要你看一下",
+  "@reportsAsks": {
+    "description": "Below a report in the list of the user's: it is held back from somebody whom the user has to confirm first."
+  },
+  "reportsGoesTo": "交给谁",
+  "@reportsGoesTo": {
+    "description": "Title above the names of those for whom a report of the user's is."
+  },
+  "reportsSent": "已送出，还没有确认收到",
+  "@reportsSent": {
+    "description": "How far a report is to one person."
+  },
+  "reportsHasIt": "手机收到了",
+  "@reportsHasIt": {
+    "description": "How far a report is to one person."
+  },
+  "reportsHeldBack": "没有交给对方",
+  "@reportsHeldBack": {
+    "description": "How far a report is to one person: this phone cannot be sure who they are."
+  },
+  "reportsHeldBackFrom": "没有交给“{name}”",
+  "@reportsHeldBackFrom": {
+    "description": "Title of a warning on the page about a report of the user's.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "老顾"
+      }
+    }
+  },
+  "reportsIdentityChanged": "对方的加密身份变了。可能是换了手机，或者重新设置了加密，也可能有人在冒充。先想办法问清楚，你确认以后才会交给对方。",
+  "@reportsIdentityChanged": {
+    "description": "Below reportsHeldBackFrom."
+  },
+  "reportsIdentityLost": "你和对方私聊过，可是这台手机不记得对方当时的身份，比如聊天是从服务器恢复的。先想办法问清楚，你确认以后才会交给对方。",
+  "@reportsIdentityLost": {
+    "description": "Below reportsHeldBackFrom."
+  },
+  "reportsIdentityNotSetUp": "对方还没有设置好加密，收不了举报。对方设好以后，这台手机会自己送过去。",
+  "@reportsIdentityNotSetUp": {
+    "description": "Below reportsHeldBackFrom."
+  },
+  "reportsIdentityUpdating": "对方正在更换密钥，一般几秒钟就好。之后这台手机会自己送过去。",
+  "@reportsIdentityUpdating": {
+    "description": "Below reportsHeldBackFrom."
+  },
+  "reportsIdentityUnproven": "对方还拿不出身份证明，可能是对方的 App 还没有联网补上。补上以后，这台手机会自己送过去。当面扫对方手机上的二维码核对也可以。",
+  "@reportsIdentityUnproven": {
+    "description": "Below reportsHeldBackFrom."
+  },
+  "reportsIdentityWarning": "服务器给出的身份证明不对，有人可能在冒充对方。当面扫对方手机上的二维码，核对通过以后才会交给对方。",
+  "@reportsIdentityWarning": {
+    "description": "Below reportsHeldBackFrom."
+  },
+  "reportsConfirmText": "确认以后，这份举报会交给现在的这个身份。还没有问过，就先不要确认。",
+  "@reportsConfirmText": {
+    "description": "In the question whether an identity is that of the person, before a report goes to them."
+  },
+  "reportsChangedAgain": "刚才对方的身份又变了，举报还没有交给对方。问清楚以后再确认一次。",
+  "@reportsChangedAgain": {
+    "description": "Error after the user confirmed the identity of somebody who should get a report."
+  },
+  "reportsConfirmLater": "现在还不能确认，过一会儿再试。",
+  "@reportsConfirmLater": {
+    "description": "Error after the user confirmed the identity of somebody who should get a report."
+  },
+  "reportsForget": "删除这份举报",
+  "@reportsForget": {
+    "description": "Button on the page about a report of the user's."
+  },
+  "reportsForgetSure": "删除这份举报？",
+  "@reportsForgetSure": {
+    "description": "Title of the question after reportsForget."
+  },
+  "reportsForgetText": "只从这台手机上删除，已经收到的人那里还有。",
+  "@reportsForgetText": {
+    "description": "Explains reportsForgetSure."
+  },
+  "reportsForgetPending": "这台手机不再送它。已经收到的人那里还有。",
+  "@reportsForgetPending": {
+    "description": "Explains reportsForgetSure while the report is still on its way."
+  },
+  "reportsForgotten": "已删除",
+  "@reportsForgotten": {
+    "description": "Shown for a moment after the user deleted a report of theirs."
+  },
+  "reportsReceived": "收到的举报",
+  "@reportsReceived": {
+    "description": "Row on the page that manages a community, and title of the page that it opens: what members reported to the owner and admins."
+  },
+  "reportsReceivedText": "成员举报的人和消息",
+  "@reportsReceivedText": {
+    "description": "Explains reportsReceived."
+  },
+  "reportsToDo": "{count} 份举报没有处理",
+  "@reportsToDo": {
+    "description": "What screen readers say for the number at reportsReceived.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "reportsOpen": "没有处理",
+  "@reportsOpen": {
+    "description": "Heading above the reports that the user has not dealt with."
+  },
+  "reportsDone": "处理完了",
+  "@reportsDone": {
+    "description": "Heading above the reports that the user has dealt with."
+  },
+  "reportsReceivedNone": "没有举报",
+  "@reportsReceivedNone": {
+    "description": "On the page of reportsReceived while there are none."
+  },
+  "reportsReceivedNoneText": "成员举报别人或者消息以后，会列在这里，留 30 天。",
+  "@reportsReceivedNoneText": {
+    "description": "Below reportsReceivedNone."
+  },
+  "reportsBy": "“{name}”举报的",
+  "@reportsBy": {
+    "description": "Below a report in the list of reportsReceived.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "老顾"
+      }
+    }
+  },
+  "reportsReasonWith": "{reason}：{comment}",
+  "@reportsReasonWith": {
+    "description": "In the list of reportsReceived: why somebody was reported and the start of what the reporter added.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "诈骗"
+      },
+      "comment": {
+        "type": "String",
+        "example": "让我先转账"
+      }
+    }
+  },
+  "reportsReported": "被举报的",
+  "@reportsReported": {
+    "description": "Title above the member and the message that a report is about."
+  },
+  "reportsReporter": "举报人",
+  "@reportsReporter": {
+    "description": "Title above the member who sent a report to the owner and admins."
+  },
+  "reportsDealHere": "点名字打开成员资料，在那里可以禁言、移出或者拉黑。",
+  "@reportsDealHere": {
+    "description": "Below the member whom a report is about."
+  },
+  "reportsLeft": "已离开",
+  "@reportsLeft": {
+    "description": "Mark at somebody in a report who is no longer in the community."
+  },
+  "reportsWhen": "举报时间",
+  "@reportsWhen": {
+    "description": "Name of the row with the time at which a report was sent."
+  },
+  "reportsSeeMessage": "看这条消息",
+  "@reportsSeeMessage": {
+    "description": "Row on the page about a report that opens the channel at the reported message."
+  },
+  "reportsSeeFile": "看这个文件",
+  "@reportsSeeFile": {
+    "description": "Row on the page about a report that opens the reported group file."
+  },
+  "reportsInChannel": "在频道“{name}”里",
+  "@reportsInChannel": {
+    "description": "Below reportsSeeMessage.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "综合聊天"
+      }
+    }
+  },
+  "reportsChannelGone": "消息所在的频道已经删除了",
+  "@reportsChannelGone": {
+    "description": "In place of reportsSeeMessage when the owner deleted the channel."
+  },
+  "reportsReportedFile": "被举报的文件",
+  "@reportsReportedFile": {
+    "description": "Title of the page with a group file that was reported."
+  },
+  "reportsFileGone": "找不到这个文件了",
+  "@reportsFileGone": {
+    "description": "On the page of reportsReportedFile when the file is not among the group files."
+  },
+  "reportsFileGoneText": "可能已经删除，或者还没有传到这台手机上。",
+  "@reportsFileGoneText": {
+    "description": "Below reportsFileGone."
+  },
+  "reportsUnconfirmed": "只有举报人这么说",
+  "@reportsUnconfirmed": {
+    "description": "Warning on the page about a report: neither the phone nor the server has the reported message."
+  },
+  "reportsUnconfirmedText": "这台手机和服务器上都找不到这条消息，可能已经撤回。有没有这条消息，是谁发的，都只有举报人这么说。",
+  "@reportsUnconfirmedText": {
+    "description": "Explains reportsUnconfirmed."
+  },
+  "reportsMarkDone": "标为处理完",
+  "@reportsMarkDone": {
+    "description": "Button on the page about a report that the user got."
+  },
+  "reportsMarkedDone": "已标为处理完",
+  "@reportsMarkedDone": {
+    "description": "Shown for a moment after reportsMarkDone."
+  },
+  "reportsMarkOpen": "改回没有处理",
+  "@reportsMarkOpen": {
+    "description": "Button on the page about a report that the user had marked as dealt with."
+  },
+  "reportsMarkText": "群主和每个管理员都各自收到一份。这个标记只在这台手机上，别人看不到。",
+  "@reportsMarkText": {
+    "description": "Below reportsMarkDone and reportsMarkOpen."
+  },
+  "reportsGone": "这份举报已经不在这里了",
+  "@reportsGone": {
+    "description": "In place of a report that is off the list."
+  },
+  "reportsGoneText": "举报留 30 天，之后从这台手机上删除。",
+  "@reportsGoneText": {
+    "description": "Below reportsGone."
+  }
+}

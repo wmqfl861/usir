@@ -4,6 +4,7 @@
 //! What a real one does is in `tests/devserver.rs`.
 
 mod communities;
+mod reports;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

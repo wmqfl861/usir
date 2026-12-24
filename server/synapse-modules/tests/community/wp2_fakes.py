@@ -7,7 +7,9 @@ matter: power levels (room version 12: the creator has unlimited power and must 
 appear in ``users``), join rules (public, knock, invite, restricted to a space),
 kicks and bans needing a higher level, deduplication of identical state. Like
 Synapse it calls ``check_event_allowed`` before an event of this server exists
-(events of other servers skip it) and ``on_new_event`` after.
+(events of other servers skip it) and ``on_new_event`` after. It does not work out the state
+of a room from two sides: ``RoomServer.late`` says what that takes back, and an event of this
+server that joins both sides again restores it.
 
 Users of other servers act through ``remote_*`` helpers, as if their events came
 over federation. Everything resolves synchronously.
@@ -15,6 +17,7 @@ over federation. Everything resolves synchronously.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import re
@@ -79,8 +82,6 @@ class FakeMetadata:
     stream_ordering: int | None = None
     #: Not part of the room's history: nothing is built on it.
     soft_failed: bool = False
-    #: Written without knowledge of the end of the history at that time, which stays one.
-    beside: bool = False
     #: Not shown as part of the timeline: state that a purge went over.
     outlier: bool = False
     #: When this server stored it; only told for what it fetched later.
@@ -103,6 +104,9 @@ class FakeEvent:
     origin_server_ts: int
     depth: int
     state_key: str | None = None
+    #: The IDs of the events that it follows, and of those of the state that allow it.
+    follows: list[str] = field(default_factory=list)
+    allowed_by: list[str] = field(default_factory=list)
     #: ``replaces_state``: the state event it replaced, as Synapse records it.
     unsigned: dict[str, Any] = field(default_factory=dict)
     internal_metadata: FakeMetadata = field(default_factory=FakeMetadata)
@@ -115,6 +119,9 @@ class FakeEvent:
 
     def is_state(self) -> bool:
         return self.state_key is not None
+
+    def prev_event_ids(self) -> list[str]:
+        return self.follows
 
     @property
     def membership(self) -> str | None:
@@ -148,19 +155,100 @@ class FakeRoom:
     creator: str
     state: dict[tuple[str, str], FakeEvent] = field(default_factory=dict)
     timeline: list[FakeEvent] = field(default_factory=list)
+    #: How the state changed, as Synapse records it.
+    changes: list[SimpleNamespace] = field(default_factory=list)
+    #: Late events, each with what it took back: what was in effect before, or nothing.
+    taken: list[tuple[FakeEvent, dict[tuple[str, str], FakeEvent | None]]] = field(
+        default_factory=list
+    )
+    #: The state after events that did not just follow the latest.
+    aside: dict[str, dict[tuple[str, str], str]] = field(default_factory=dict)
+
+    def decided(self, place: int, event: FakeEvent) -> None:
+        """A state event comes and holds from now on, whatever a late one took back."""
+        key = (event.type, event.state_key or "")
+        for _, before in self.taken:
+            before.pop(key, None)
+        self.change(place, key, event)
+
+    def change(self, place: int, key: tuple[str, str], event: FakeEvent | None) -> None:
+        """From that place on, this event holds for the key, or nothing does."""
+        if self.state.get(key) is event:
+            return
+        before = self.state.pop(key, None)
+        if event is not None:
+            self.state[key] = event
+        ids = [e.event_id if e is not None else None for e in (event, before)]
+        self.changes.append(
+            SimpleNamespace(
+                stream_id=place,
+                event_type=key[0],
+                state_key=key[1],
+                event_id=ids[0],
+                prev_event_id=ids[1],
+            )
+        )
+
+    def state_ids(self, after: FakeEvent | None = None) -> dict[tuple[str, str], str]:
+        """The IDs of the events of the state now, or after that event."""
+        if after is not None and after.event_id in self.aside:
+            return self.aside[after.event_id]
+        ids = {key: event.event_id for key, event in self.state.items()}
+        if after is not None:
+            place = after.internal_metadata.stream_ordering or 0
+            for change in reversed([c for c in self.changes if c.stream_id > place]):
+                ids.pop((change.event_type, change.state_key), None)
+                if change.prev_event_id is not None:
+                    ids[(change.event_type, change.state_key)] = change.prev_event_id
+        return ids
+
+    def comes_after(self, later: str, event_id: str) -> bool:
+        """Whether one event follows another, at once or through others."""
+        known, asked = {e.event_id: e.follows for e in self.timeline}, [later]
+        while asked:
+            follows = known.pop(asked.pop(), [])
+            if event_id in follows:
+                return True
+            asked += follows
+        return False
+
+    def joins_again(self, event: FakeEvent, late: FakeEvent) -> bool:
+        """Whether an event follows one from before a late event, and one that has joined the
+        two already."""
+
+        def behind(event_id: str) -> bool:
+            return self.comes_after(event_id, late.event_id)
+
+        return any(
+            not behind(one) and behind(other) and self.comes_after(other, one)
+            for one in event.follows
+            for other in event.follows
+        )
+
+    def joined(self, place: int, event: FakeEvent) -> dict[tuple[str, str], FakeEvent | None]:
+        """An event of this server joins both sides again, and what late events took back is
+        there again, unless another of them still stands by itself."""
+        found: dict[tuple[str, str], FakeEvent | None] = {}
+        left = []
+        for late, before in self.taken:
+            if self.joins_again(event, late):
+                found |= before
+            else:
+                left.append((late, before))
+        self.taken = left
+        for key in found.keys() - {key for _, before in left for key in before}:
+            self.change(place, key, found[key])
+        return found
 
     def history(self) -> list[FakeEvent]:
         """What the next event builds on: not what this server soft-failed."""
         return [e for e in self.timeline if not e.internal_metadata.is_soft_failed()]
 
     def ends(self) -> list[FakeEvent]:
-        """What the next event follows."""
-        ends = []
-        for event in reversed(self.history()):
-            ends.append(event)
-            if not event.internal_metadata.beside:
-                break
-        return ends
+        """What the next event follows, the latest first."""
+        history = [event for event in self.history() if event.received_ts >= 0]
+        followed = {before for event in history for before in event.follows}
+        return [event for event in reversed(history) if event.event_id not in followed]
 
     def depth(self) -> int:
         return max((e.depth for e in self.ends()), default=0)
@@ -241,6 +329,45 @@ class FakeMemberHandler:
         return event.event_id, 0
 
 
+class FakeEventCreationHandler:
+    """Synapse's ``EventCreationHandler``, with which ``community.merges`` writes events that
+    follow others than the latest."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+        #: Called before the next events are written, one for each.
+        self.meanwhile: list[Callable[[], Any]] = []
+
+    async def create_event(
+        self,
+        requester: Any,
+        event_dict: dict[str, Any],
+        prev_event_ids: list[str] | None = None,
+        auth_event_ids: list[str] | None = None,
+    ) -> tuple[FakeEvent, Any]:
+        assert requester.user.to_string() == event_dict["sender"]
+        if self.meanwhile:
+            self.meanwhile.pop(0)()
+        event = self._server.made_after(event_dict, prev_event_ids, auth_event_ids)
+
+        async def persist(made: FakeEvent) -> FakeEvent:
+            return made
+
+        return event, SimpleNamespace(persist=persist)
+
+    async def handle_new_client_event(
+        self,
+        requester: Any,
+        events_and_context: list[tuple[FakeEvent, Any]],
+        ratelimit: bool = True,
+        ignore_shadow_ban: bool = False,
+    ) -> FakeEvent:
+        assert not ratelimit and ignore_shadow_ban
+        [(event, context)] = events_and_context
+        assert context is event
+        return self._server.write_after(event)
+
+
 class FakeDeviceMessageHandler:
     """Synapse's ``DeviceMessageHandler.send_device_message``, behind ``send_to_device``."""
 
@@ -308,10 +435,14 @@ class FakeStateController:
         self._server = server
 
     async def get_current_state_ids(
-        self, room_id: str, state_filter: Any, await_full_state: bool = True
+        self, room_id: str, state_filter: Any = None, await_full_state: bool = True
     ) -> dict[tuple[str, str], str]:
-        state = self._server.rooms[room_id].state
-        return state_filter.filter_state({key: event.event_id for key, event in state.items()})
+        ids = self._server.rooms[room_id].state_ids()
+        return ids if state_filter is None else state_filter.filter_state(ids)
+
+    async def get_state_ids_for_event(self, event_id: str) -> dict[tuple[str, str], str]:
+        event = self._server.stored_events[event_id]
+        return self._server.rooms[event.room_id].state_ids(event)
 
     async def get_current_hosts_in_room(self, room_id: str) -> set[str]:
         return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
@@ -374,12 +505,33 @@ class FakeStore:
     async def get_events(
         self, event_ids: Iterable[str], redact_behaviour: Any = None
     ) -> dict[str, FakeEvent]:
-        return {event_id: self._server.stored_events[event_id] for event_id in event_ids}
+        stored = self._server.stored_events
+        return {event_id: stored[event_id] for event_id in event_ids if event_id in stored}
 
     async def expire_event(self, event_id: str) -> None:
         self._server.stored_events[event_id].content = {}
 
-    # The order of arrival is told by the time here (``FakeRoom.arrivals``).
+    def get_room_max_stream_ordering(self) -> int:
+        return self._server._stored
+
+    @property
+    def _curr_state_delta_stream_cache(self) -> SimpleNamespace:
+        def has_entity_changed(room_id: str, place: int) -> bool:
+            return any(c.stream_id > place for c in self._server.rooms[room_id].changes)
+
+        return SimpleNamespace(has_entity_changed=has_entity_changed)
+
+    def get_current_state_deltas_for_room_txn(
+        self, txn: None, room_id: str, *, from_token: RoomStreamToken, to_token: None
+    ) -> list[SimpleNamespace]:
+        changes = self._server.rooms[room_id].changes
+        return [change for change in changes if change.stream_id > from_token.stream]
+
+    async def get_auth_chain_difference(self, room_id: str, state_sets: list[set[str]]) -> set[str]:
+        return self._server.allowed_by_one(state_sets)
+
+    # The order of arrival is told by the time here (``FakeRoom.arrivals``), except for
+    # ``community.merges``, which goes by the places of the events.
 
     async def get_forward_extremities_for_room(
         self, room_id: str
@@ -394,17 +546,27 @@ class FakeStore:
     async def paginate_room_events_by_stream_ordering(
         self, *, room_id: str, from_key: Any, to_key: Any, direction: Direction, limit: int
     ) -> tuple[list[FakeEvent], RoomStreamToken, bool]:
-        assert direction is Direction.FORWARDS
-        arrivals = self._server.rooms[room_id].arrivals()
-        found = [(at, e) for at, e in arrivals if from_key.stream < at <= to_key.stream]
+        after, until = from_key.stream, to_key.stream
+        if direction is Direction.BACKWARDS:
+            after, until = until, after
+        room = self._server.rooms[room_id]
+        if after < 0 or until > self._server._stored + limit:
+            arrivals = room.arrivals()
+        else:
+            arrivals = [(e.internal_metadata.stream_ordering or 0, e) for e in room.timeline]
+        found = [(at, e) for at, e in arrivals if after < at <= until]
+        if direction is Direction.BACKWARDS:
+            found.reverse()
         page = found[:limit]
         place = RoomStreamToken(stream=page[-1][0]) if page else to_key
         return [event for _, event in page], place, len(found) > limit
 
     @property
     def db_pool(self) -> SimpleNamespace:
-        async def run(description: str, function: Callable[..., Any], *args: Any) -> Any:
-            return function(None, *args)
+        async def run(
+            description: str, function: Callable[..., Any], *args: Any, **kwargs: Any
+        ) -> Any:
+            return function(None, *args, **kwargs)
 
         return SimpleNamespace(runInteraction=run)
 
@@ -517,6 +679,7 @@ class FakeHomeServer:
         self.hostname = server.server_name
         self.clock = Clock(task.Clock(), server.server_name)  # type: ignore[arg-type]
         self.member_handler = FakeMemberHandler(server)
+        self.event_creation = FakeEventCreationHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
         self.federation_sender = FakeFederationSender(server)
         self.pagination = FakePaginationHandler(server)
@@ -548,6 +711,15 @@ class FakeHomeServer:
 
     def get_room_member_handler(self) -> FakeMemberHandler:
         return self.member_handler
+
+    def get_event_creation_handler(self) -> FakeEventCreationHandler:
+        return self.event_creation
+
+    def get_worker_locks_handler(self) -> SimpleNamespace:
+        def lock(name: str, room_id: str, *, write: bool) -> Any:
+            return contextlib.nullcontext()
+
+        return SimpleNamespace(acquire_read_write_lock=lock)
 
     def get_device_message_handler(self) -> FakeDeviceMessageHandler:
         return self.device_messages
@@ -631,7 +803,7 @@ class RoomServer(FakeModuleApi):
         state_key: str | None,
     ) -> FakeEvent:
         self._events += 1
-        return FakeEvent(
+        event = FakeEvent(
             event_id=f"$e{self._events}",
             room_id=room.room_id,
             type=event_type,
@@ -640,7 +812,35 @@ class RoomServer(FakeModuleApi):
             origin_server_ts=self.clock.now_ms,
             depth=min(room.depth() + 1, MAX_DEPTH),
             state_key=state_key,
+            follows=[end.event_id for end in room.ends()],
         )
+        event.allowed_by = self._allowing(room.state_ids(), event)
+        return event
+
+    @staticmethod
+    def _allowing(state: dict[tuple[str, str], str], event: FakeEvent) -> list[str]:
+        """What of a state an event refers to as what allows it."""
+        keys = [("m.room.power_levels", ""), (MEMBER, event.sender)]
+        if event.type == MEMBER and event.state_key != event.sender:
+            keys.append((MEMBER, event.state_key or ""))
+        if event.membership in ("join", "invite", "knock"):
+            keys.append(("m.room.join_rules", ""))
+        return [state[key] for key in keys if key in state]
+
+    def allowed_by_one(self, states: list[set[str]]) -> set[str]:
+        """What only one of these states comes from: its events, what allowed those, and so
+        on."""
+        sides = []
+        for state in states:
+            side: set[str] = set()
+            asked = list(state)
+            while asked:
+                event_id = asked.pop()
+                if event_id not in side:
+                    side.add(event_id)
+                    asked += self.stored_events[event_id].allowed_by
+            sides.append(side)
+        return set.union(*sides) - set.intersection(*sides)
 
     def _persist(
         self,
@@ -685,9 +885,94 @@ class RoomServer(FakeModuleApi):
         self.events[event.event_id] = client_event(event)
         self.stored_events[event.event_id] = event
         if event.state_key is not None:
-            room.state[(event.type, event.state_key)] = event
+            room.decided(self._stored, event)
             if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
                 room.state.clear()
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
+        return event
+
+    # -- events that do not follow the latest ----------------------------------
+
+    def late(
+        self,
+        sender: str,
+        room_id: str,
+        back: dict[tuple[str, str], FakeEvent | None],
+        *,
+        after: str | None = None,
+        beyond_repair: Iterable[tuple[str, str]] = (),
+    ) -> FakeEvent:
+        """An event of a server that was cut off. It follows an older one (``after``, or the
+        first of the room), and as every server works out the state from both sides then, it
+        goes back to what ``back`` says for these keys. Another event that follows both sides
+        restores it, except for what is ``beyond_repair``."""
+        room = self.rooms[room_id]
+        event = self._event(room, "m.room.encrypted", sender, {"ciphertext": "x"}, None)
+        event.follows = [after or room.timeline[0].event_id]
+        self._stored += 1
+        event.internal_metadata.stream_ordering = self._stored
+        event.received_ts = event.origin_server_ts
+        room.timeline.append(event)
+        self.stored_events[event.event_id] = event
+        before = {key: room.state.get(key) for key in back if key not in beyond_repair}
+        for _, others in room.taken:  # one before it took that back already
+            before |= {key: others[key] for key in before.keys() & others.keys()}
+        room.taken.append((event, before))
+        for key, old in back.items():
+            room.change(self._stored, key, old)
+        resolve(self._hs.event_rules.on_new_event(event.event_id))
+        return event
+
+    def made_after(
+        self, event_dict: dict[str, Any], follows: list[str] | None, allowed_by: list[str] | None
+    ) -> FakeEvent:
+        """An event of this server that follows the given ones, or else the latest."""
+        room = self.rooms[event_dict["room_id"]]
+        sender, content = event_dict["sender"], event_dict["content"]
+        assert room.level(sender) == INFINITE, "only the service account does that"
+        event = self._event(room, event_dict["type"], sender, content, event_dict.get("state_key"))
+        if follows is not None:
+            assert 0 < len(follows) <= 10
+            event.follows = list(follows)
+            event.allowed_by = self._allowing(self._before(room, event), event)
+        if allowed_by is not None:
+            created, *event.allowed_by = allowed_by
+            assert created == "$" + room.room_id[1:]
+            by = [(e.type, e.state_key) for e in map(self.stored_events.get, event.allowed_by) if e]
+            assert len(by) == len(allowed_by) - 1 == len(set(by))
+        return event
+
+    def _before(self, room: FakeRoom, event: FakeEvent) -> dict[tuple[str, str], str]:
+        """The state after the latest of the events that an event follows."""
+        places = {self.stored_events[f].internal_metadata.stream_ordering: f for f in event.follows}
+        return room.state_ids(self.stored_events[places[max(p or 0 for p in places)]])
+
+    def write_after(self, event: FakeEvent) -> FakeEvent:
+        room = self.rooms[event.room_id]
+        before = dict(self._before(room, event))
+        key = (event.type, event.state_key or "")
+        if event.state_key is not None and key in before:
+            old = self.stored_events[before[key]]
+            if (old.sender, old.content) == (event.sender, event.content):
+                return old  # Synapse writes nothing that says no more than what is there
+            event.unsigned["replaces_state"] = old.event_id
+        self._stored += 1
+        event.internal_metadata.stream_ordering = place = self._stored
+        event.received_ts = event.origin_server_ts
+        # Synapse checks everything against the levels and rules that only one side goes by.
+        states = [set(room.state_ids(self.stored_events[f]).values()) for f in event.follows]
+        apart = {self.stored_events[e].type for e in self.allowed_by_one(states)}
+        room.timeline.append(event)
+        self.stored_events[event.event_id] = event
+        if not apart & {"m.room.power_levels", "m.room.join_rules"}:
+            for lost, was in room.joined(place, event).items():
+                before.pop(lost, None)
+                if was is not None:
+                    before[lost] = was.event_id
+        if event.state_key is not None:
+            room.decided(place, event)
+            before[key] = event.event_id
+        room.aside[event.event_id] = before
         resolve(self._hs.event_rules.on_new_event(event.event_id))
         return event
 
@@ -927,7 +1212,8 @@ class RoomServer(FakeModuleApi):
         room = self.rooms[room_id]
         event = self._event(room, "m.room.encrypted", sender, {"ciphertext": "x"}, None)
         event.depth = depth if depth is not None else event.depth
-        event.internal_metadata.beside = beside
+        if beside:
+            event.follows = [room.timeline[0].event_id]
         if ts is not None:
             event.origin_server_ts = ts
         return self._persist(room, event, local=self.is_mine(sender))
@@ -942,6 +1228,8 @@ class RoomServer(FakeModuleApi):
         event.depth = depth if depth is not None else event.depth
         event.origin_server_ts, event.received_ts = ts, self.clock.now_ms
         event.internal_metadata.soft_failed = True
+        self._stored += 1
+        event.internal_metadata.stream_ordering = self._stored
         room.timeline.append(event)
         self.stored_events[event.event_id] = event
         return event
@@ -953,7 +1241,7 @@ class RoomServer(FakeModuleApi):
         event = self._event(room, "m.room.encrypted", sender, {"ciphertext": "x"}, None)
         earliest = min((e.received_ts for e in room.timeline), default=0)
         event.depth, event.origin_server_ts = depth, ts
-        event.received_ts = min(earliest, 0) - 1
+        event.received_ts, event.follows = min(earliest, 0) - 1, []
         event.internal_metadata.received_ts = self.clock.now_ms
         room.timeline.insert(0, event)
         self.stored_events[event.event_id] = event

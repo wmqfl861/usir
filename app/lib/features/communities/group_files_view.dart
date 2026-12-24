@@ -27,6 +27,7 @@ import '../conversation/opened_conversation.dart';
 import '../conversation/outside.dart';
 import '../conversation/timeline_lines.dart';
 import '../messages/forward_page.dart';
+import '../reports/report_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
 import 'file_row.dart';
@@ -324,6 +325,17 @@ class _GroupFilesState extends State<_GroupFiles>
         _do(file, () => conversation.recall(messageId: id));
       case FileCommand.person:
         if (file.sender case final sender?) _openPerson(sender);
+      case FileCommand.report:
+        await openPage<void>(
+          context,
+          ReportPage(
+            community: _community,
+            subject: ReportedMessage(
+              channel: widget.view.channel,
+              message: file,
+            ),
+          ),
+        );
       case FileCommand.delete:
         await _delete(file);
     }
