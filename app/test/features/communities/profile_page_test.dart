@@ -15,6 +15,7 @@ import 'package:usir_app/features/communities/members_page.dart';
 import 'package:usir_app/features/communities/nickname_page.dart';
 import 'package:usir_app/features/communities/outside_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
+import 'package:usir_app/features/reports/sent_reports_page.dart';
 
 import 'communities.dart';
 
@@ -55,6 +56,19 @@ void main() {
     await goBack(tester);
     await tapOn(tester, key('community.nickname'));
     expect(find.byType(NicknamePage), findsOneWidget);
+  });
+
+  testWidgets('leads to what the user reported', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(views: [communityIn(const CommunityState.member())]),
+      ),
+      page,
+    );
+    await tapOn(tester, key('profile.reports'));
+    expect(find.byType(SentReportsPage), findsOneWidget);
+    expect(find.text('没有举报'), findsOneWidget);
   });
 
   testWidgets('leaves a community after a question', (tester) async {

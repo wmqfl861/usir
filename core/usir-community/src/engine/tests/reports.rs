@@ -6,14 +6,14 @@
 
 use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
-use usir_types::{ConversationId, MessageId};
+use usir_types::{ConversationId, MessageId, ReportReason};
 
 use super::*;
 use crate::codes::{
     IDENTITY_CHANGED, IDENTITY_NO_RECORD, IDENTITY_NOT_SET_UP, IDENTITY_UNPROVEN, IDENTITY_UPDATING, IDENTITY_WARNING,
     REPORT_NO_RECIPIENT, TOO_MANY_REPORTS,
 };
-use crate::events::{REPORT, REPORT_ACK, Report, ReportReason, ReportedMessage};
+use crate::events::{REPORT, REPORT_ACK, Report, ReportedMessage};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);

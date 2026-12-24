@@ -6,9 +6,10 @@
 //! server (C3, `contracts/http/client-*.yaml`). [`Servers`] finds a server by
 //! its name, and [`ServerApi`] talks to that one. Here are the calls of
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
-//! verification, and the relay; and those about communities, how much their
-//! files take, the directory and other servers ([`communities`]). Declaring
-//! files and reports to the operator follow with the modules that need them.
+//! verification, and the relay; those about communities, how much their
+//! files take, the directory and other servers ([`communities`]); and the
+//! reports to the operators ([`reports`]). Declaring files follows with the
+//! module that needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
 //!
@@ -42,6 +43,7 @@
 //! `Debug` hides what must not get into a log: tokens, codes, addresses.
 
 pub mod communities;
+pub mod reports;
 
 use std::fmt;
 use std::sync::Arc;
@@ -58,6 +60,9 @@ use crate::{CommunityRef, DeviceId, Result, Timestamp, UserId, UsirError};
 pub use communities::{
     CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
     MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
+};
+pub use reports::{
+    DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
 };
 
 /// Client codes of [`Servers`], never sent by a server.
@@ -445,6 +450,41 @@ pub trait ServerApi: Send + Sync {
     async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
         let _ = server_name;
         Err(UsirError::unsupported("server_reachability"))
+    }
+
+    /// The operators who would get a report of `target`, for the user to see
+    /// before it goes: this server's first; `forward` as in
+    /// [`NewReport::forward`]. Hands nothing in. When this server does not
+    /// know yet whether it deals with the other one, it asks that one first,
+    /// so this can take as long as a join there.
+    ///
+    /// Fails with `USIR_GOVERNANCE_TARGET_INVALID` when the account cannot
+    /// report `target`: no such community on that server, or no direct chat
+    /// of the two accounts; and with `M_USER_SUSPENDED` for an account that
+    /// the operator suspended. Needs a login.
+    async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Result<Vec<ReportOperator>> {
+        let _ = (target, forward);
+        Err(UsirError::unsupported("report_operators"))
+    }
+
+    /// Hands a report in: this server checks the messages against its own
+    /// copies, and passes the report on. A message that does not stand the
+    /// check does not keep the report from being taken
+    /// ([`ReportReceipt::evidence`]).
+    ///
+    /// Whoever gets no answer (`Network`), or only one of what stands before
+    /// the server (`Unavailable`), does not know whether it was taken;
+    /// handing it in again can make it two.
+    ///
+    /// Fails like [`Self::report_operators`]; with
+    /// `USIR_GOVERNANCE_EVIDENCE_INVALID` for a message that is not of
+    /// `target` or that the account sent itself; with `InvalidInput`
+    /// `M_INVALID_PARAM` when something in `report` is not as it says there;
+    /// and with `RateLimited` after as many reports in a day as the operator
+    /// allows, 20 unless they changed it.
+    async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
+        let _ = report;
+        Err(UsirError::unsupported("submit_report"))
     }
 }
 

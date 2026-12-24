@@ -15,7 +15,8 @@ messages. A pass
 5. writes ``org.usir.community.status`` when it changed.
 
 Letting people in comes after the pass, since it can take minutes, and stops for the next
-one (``_let_in``).
+one (``_let_in``). And before a pass reads anything, it puts back what a late event took
+from the space (``merges``): nobody decided that.
 
 Every step compares the rooms' current state with the target, so actions are never
 repeated and a pass that stopped half-way is completed by the next one. What a pass
@@ -50,6 +51,7 @@ from twisted.internet import defer
 from usir_synapse.community import events as ev
 from usir_synapse.community import plan, rules
 from usir_synapse.community.matrix import ActionFailed, Rooms, StateEvent, plain
+from usir_synapse.community.merges import Merges
 from usir_synapse.community.remote import server_of
 from usir_synapse.community.rules import Desired, Limits, Rejection, Writer
 from usir_synapse.community.store import (
@@ -89,6 +91,8 @@ WAKE_S = 0.5
 CLOSED = {"join_rule": "invite"}
 #: Memberships of someone still to be taken out.
 PRESENT = frozenset({"join", "invite", "knock"})
+#: When a merge changed something about more members than this, a pass looks at everyone.
+MANY = 100
 
 _SPACE_FILTER = [
     *((t, None) for t in sorted(ev.DESIRED_TYPES)),
@@ -156,6 +160,12 @@ class _Community:
     retry_due_ms: int | None = None
     #: Passes that failed in a row, for the delay of the next try.
     failures: int = 0
+    #: Up to where nothing of the space's state is missing, in the order of all events.
+    seen: int = 0
+    #: Channels in which a merge changed something, and a place before that.
+    merged: dict[str, int] = field(default_factory=dict)
+    #: Those that have to wait until they are put right.
+    left_alone: set[str] = field(default_factory=set)
 
     @property
     def arriving(self) -> bool:
@@ -214,6 +224,7 @@ class Reconciler:
         self._on_applicant_removed = on_applicant_removed
         self._on_members = on_members
         self._joining = joining or (lambda room_id, user_id: 0)
+        self._merges = Merges(rooms, service_user_id=service_user_id, clock_ms=clock_ms)
         self.debounce_ms = debounce_ms
         self._communities: dict[str, _Community] = {}
         #: (attempts, not before) of actions that failed, by room and user, and of servers
@@ -267,6 +278,22 @@ class Reconciler:
 
         self._later(f"community_pending_{space_id}", 0, mark)
         self._later(f"community_{space_id}", delay, run)
+
+    async def follow_merge(self, space_id: str, event: Any) -> None:
+        """An event came that may follow older ones than the latest. Look at what a merge
+        changed then, of which there is no event."""
+        before, changed = await self._merges.changed_with(event)
+        if not changed:
+            return
+        if event.room_id != space_id:
+            state = self._communities.setdefault(space_id, _Community())
+            state.merged.setdefault(event.room_id, before)
+        members = {user for event_type, user in changed if event_type == plan.MEMBER}
+        if len(members) > MANY:
+            scope = Scope(everything=True)
+        else:
+            scope = Scope(settings=len(members) < len(changed), members=members)
+        self.schedule(space_id, scope, delay_ms=0)
 
     async def run(self, space_id: str, *, arrivals: bool = True) -> None:
         """Run passes until no trigger is left and everyone is let into the channels, or
@@ -337,6 +364,12 @@ class Reconciler:
         if row is None or row.state == DISSOLVED:
             state.arrivals.clear()
             return
+        servers = {server_of(user) for user in scope.members}
+        if scope.everything:
+            servers |= await self._rooms.servers_in(space_id)
+        await self._wake(servers)
+        if row.state == ACTIVE and not await self._put_back(space_id, row, scope, state):
+            return
         now = self._clock_ms()
         space_state = await self._rooms.state(space_id, _SPACE_FILTER)
         if row.state == CREATING and (ev.SETTINGS, "") not in space_state:
@@ -345,10 +378,6 @@ class Reconciler:
             return
         if ("m.room.create", "") not in space_state:
             return
-        servers = {server_of(user) for user in scope.members}
-        if scope.everything:
-            servers |= await self._rooms.servers_in(space_id)
-        await self._wake(servers)
         desired, changed = await self._accept(space_id, row, space_state)
         if desired is None:
             return
@@ -360,6 +389,7 @@ class Reconciler:
             await self._welcome_owner(space_id, desired)
             await self._store.update_space(space_id, now, state=ACTIVE)
         rows = await self._store.channels(space_id)
+        await self._put_back_in_channels(space_id, self._listed(rows), state)
         new_rooms: list[plan.ChannelRoom] = []
         if scope.settings or scope.everything or changed or self._needs_rooms(desired, rows):
             rows, new_rooms = await self._sync_channels(space_id, desired, rows, space_state)
@@ -407,6 +437,54 @@ class Reconciler:
                 self._rooms.wake(server_name)
             await self._sleep(WAKE_S)
 
+    # -- what a late event took back ------------------------------------------
+
+    async def _put_back(
+        self, space_id: str, row: SpaceRow, scope: Scope, state: _Community
+    ) -> bool:
+        """Have the space say again what is in effect. Whether the pass can go on: until then
+        the space says what nobody decided."""
+        if row.state_seen is None:  # just created, or from before this was kept
+            state.seen = self._rooms.last_stored()
+            await self._store.set_state_seen(space_id, state.seen)
+            return True
+        look = await self._merges.put_back(space_id, row.state_seen, space_id)
+        if look is None:
+            self._retry(space_id, Scope(everything=True), self._merges.wait_ms(space_id))
+            return False
+        if look.was_lost:
+            scope.everything = True
+        if look.again:
+            actions = [
+                _Action(space_id, user, decision.op, decision.cause, {})
+                for user, decision in look.again.items()
+                if decision.op is not None and decision.cause is not None
+            ]
+            await self._execute(space_id, actions)
+            look = await self._merges.look(space_id, row.state_seen)
+        state.seen = look.place
+        if look.place > row.state_seen and not look.again:  # else what failed is tried again
+            await self._store.set_state_seen(space_id, look.place)
+        return True
+
+    async def _put_back_in_channels(
+        self, space_id: str, listed: list[plan.ChannelRoom], state: _Community
+    ) -> None:
+        """What admins decide in a channel itself is what is pinned there. All the rest
+        follows from the space."""
+        rooms = {room.room_id for room in listed}
+        budget = f"{space_id}/channels"
+        merged, state.merged = state.merged, {}
+        try:
+            for room_id, place in list(merged.items()):
+                if room_id in rooms and await self._merges.put_back(room_id, place, budget) is None:
+                    self._retry(space_id, Scope(settings=True), self._merges.wait_ms(budget))
+                else:
+                    del merged[room_id]
+        finally:
+            state.left_alone = set(merged)
+            state.merged |= merged  # what came meanwhile came after that
+
     # -- 1. desired state -----------------------------------------------------
 
     async def space_membership(self, space_id: str, user_id: str) -> str | None:
@@ -449,6 +527,7 @@ class Reconciler:
         ]
         rejected = await self._store.rejected_ids(space_id, [e.event_id for e in candidates])
         candidates = [e for e in candidates if e.event_id not in rejected]
+        candidates = await self._newer(candidates, accepted)
         candidates.sort(key=lambda e: (e.depth, e.origin_server_ts, e.event_id))
         desired, left = self._desired_from_rows(row, accepted)
         if desired is None:
@@ -506,21 +585,33 @@ class Reconciler:
         await self._show_accepted(space_id, space_state, accepted)
         return desired, changed
 
+    async def _newer(
+        self, candidates: list[StateEvent], accepted: Mapping[tuple[str, str], AcceptedRow]
+    ) -> list[StateEvent]:
+        """Without those that were here before what was accepted last. When one of them holds
+        again, nobody decided that (``merges``), and it is written over."""
+        rows = [accepted.get((e.type, e.state_key)) for e in candidates]
+        known = await self._rooms.events([row.event_id for row in rows if row is not None])
+        return [
+            event
+            for event, row in zip(candidates, rows, strict=True)
+            if row is None or row.event_id not in known or event.stored > known[row.event_id].stored
+        ]
+
     async def _show_accepted(
         self,
         space_id: str,
         space_state: Mapping[tuple[str, str], StateEvent],
         accepted: Mapping[tuple[str, str], AcceptedRow],
     ) -> None:
-        """Make the space show what is in effect: write it over a rejected event, and over
-        one that a later event made void (``Desired.apply``). A write that fails is made up
-        for by the next pass."""
-        for key, event in space_state.items():
-            if key[0] not in ev.DESIRED_TYPES:
-                continue
-            row = accepted.get(key)
-            content = row.content if row else rules.neutral_content(key[0])
-            if content is not None and content != plain(event.content):
+        """Make the space show what is in effect: write it over a rejected event, over one
+        that a later event made void (``Desired.apply``), and where it is missing. A write
+        that fails is made up for by the next pass."""
+        shown = {key: e.content for key, e in space_state.items() if key[0] in ev.DESIRED_TYPES}
+        for key in sorted(shown.keys() | accepted.keys()):
+            neutral = rules.neutral_content(key[0])
+            content = accepted[key].content if key in accepted else neutral
+            if content is not None and content != plain(shown.get(key, neutral)):
                 await self._send_state(space_id, *key, content)
 
     # -- 2. channels ----------------------------------------------------------
@@ -849,6 +940,12 @@ class Reconciler:
                     actions.append(
                         _Action(room.room_id, user, decision.op, decision.cause, _profile(source))
                     )
+        if (actions or waiting) and (
+            state.merged.keys() - state.left_alone
+            or (await self._merges.look(space_id, state.seen)).lost
+        ):  # A late event came in between: this may go by what nobody decided.
+            state.dirty.merge(Scope(everything=users is None, members=set(users or ())))
+            return
         looked_at = users if users is not None else {*state.pending, *waiting}
         self._update_pending(state, waiting, looked_at, {r.key for r in channels}, partial)
         await self._execute(space_id, actions)

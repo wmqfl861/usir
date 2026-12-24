@@ -193,6 +193,7 @@ Widget conversationPage(
   whom,
   bool offersEveryone = false,
   Forward? onForward = _forwardNowhere,
+  void Function(BuildContext context, MessageView message)? onReport,
 }) => UsirPage.custom(
   title: channel ? '活动' : 'Ada',
   body: ConversationView(
@@ -204,6 +205,7 @@ Widget conversationPage(
     whom: whom,
     offersEveryone: offersEveryone,
     onForward: onForward,
+    onReport: onReport,
     notices: notices,
   ),
 );

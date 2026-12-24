@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../common/common.dart';
+import '../reports/l10n/reports_localizations.dart';
 import 'attachments.dart';
 import 'l10n/conversation_localizations.dart';
 import 'outside.dart';
@@ -20,6 +21,7 @@ enum MessageChoice {
   sendNow,
   allowServer,
   recall,
+  report,
   delete,
 }
 
@@ -45,11 +47,13 @@ class MessageCommand {
 
 /// Lets the user choose what to do with [message]: a [MessageChoice], or one
 /// of the [more] commands. `null` when they choose nothing, and when there is
-/// nothing to choose. [forwards] says whether there is a way to forward it.
+/// nothing to choose. [forwards] and [reports] say whether there is a way to
+/// forward it, and one to report it.
 Future<Object?> chooseForMessage(
   BuildContext context,
   MessageView message, {
   bool forwards = false,
+  bool reports = false,
   List<MessageCommand> more = const [],
 }) async {
   final texts = ConversationLocalizations.of(context);
@@ -112,6 +116,12 @@ Future<Object?> chooseForMessage(
         value: MessageChoice.recall,
         label: texts.conversationRecall,
         icon: Icons.undo,
+      ),
+    if (reports && can(MessageAction.report))
+      Choice(
+        value: MessageChoice.report,
+        label: ReportsLocalizations.of(context).reportsReport,
+        icon: Icons.flag_outlined,
       ),
     if (can(MessageAction.delete))
       Choice(

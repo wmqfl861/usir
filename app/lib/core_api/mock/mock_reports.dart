@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '../../generated/usir_error_codes.g.dart';
+import '../generated/api/chats.dart';
 import '../generated/api/community.dart';
 import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
@@ -42,12 +43,13 @@ abstract final class MockReportErrors {
     message: 'too many reports in this community today (mock core)',
   );
 
-  /// The server has something else in the place of a message than the phone
-  /// shows, or the phone does not have its key.
-  static const messageDiffers = UsirError(
+  /// The server has something else in the place of the message [messageId]
+  /// than the phone shows, or the phone does not have its key.
+  static UsirError messageDiffers(String messageId) => UsirError(
     kind: ErrorKind.conflict,
     code: 'USIR_REPORT_MESSAGE_DIFFERS',
     message: 'the server has another message there (mock core)',
+    params: ErrorParams(messageId: messageId),
   );
 }
 
@@ -543,9 +545,18 @@ class MockReportsApi with MockOpaque implements ReportsApi {
         for (final id in messageIds) chats.conversations[chatId]?.message(id),
       ],
     };
+    final noteOf = switch (report.target) {
+      OperatorReportTarget_Chat(:final chatId, note: true) => chatId,
+      _ => null,
+    };
     if ((report.comment?.trim().runes.length ?? 0) > maxCommentLength ||
-        messages.length > maxMessages) {
+        messages.length + (noteOf == null ? 0 : 1) > maxMessages) {
       throw MockErrors.invalidInput;
+    }
+    if (noteOf != null) {
+      final chat = _chat(noteOf);
+      if (chat.request?.note == null) throw MockErrors.notFound;
+      if (chat.state != ChatState.incoming) throw MockErrors.invalidInput;
     }
     final evidence = [
       for (final message in messages)
@@ -554,7 +565,7 @@ class MockReportsApi with MockOpaque implements ReportsApi {
         else if (message.outgoing)
           throw MockErrors.invalidInput
         else if (differing.contains(message.messageId))
-          throw MockReportErrors.messageDiffers
+          throw MockReportErrors.messageDiffers(message.messageId)
         else
           EvidenceCheck(
             messageId: message.messageId,
@@ -618,10 +629,13 @@ class MockReportsApi with MockOpaque implements ReportsApi {
     );
   }
 
+  ChatSummary _chat(String chatId) => chats.chats.firstWhere(
+    (chat) => chat.chatId == chatId,
+    orElse: () => throw MockErrors.notFound,
+  );
+
   String _peerServer(String chatId) {
-    final chat = chats.chats.where((c) => c.chatId == chatId).firstOrNull;
-    if (chat == null) throw MockErrors.notFound;
-    final peer = chat.peerUserId;
+    final peer = _chat(chatId).peerUserId;
     return peerServers[chatId] ??
         (peer == null
             ? communities.serverName

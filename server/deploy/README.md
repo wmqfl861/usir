@@ -276,6 +276,20 @@ sudo usir-admin upgrade --update-check no                  # 不查，以后自�
 
 服务器连不上 `raw.githubusercontent.com` 时，自检会说查不到，这时也要自己留意。做法和理由见 [ADR 0019](../../docs/adr/0019-newer-versions.md)。
 
+### 日志里说社群里的改动被撤回了
+
+Synapse 的日志里有 `event $… took back 3 changes in a community` 这样的警告，是别的服务器落后了一截（断过线，或者从备份恢复过）又接着说话，把社群里已经定下的几处改动撤回去了。你的服务器已经自己补好，结尾的 `0 are not in effect again` 是说没有补不回来的。偶尔有一条不用管。
+
+接连不断地来，就按日志里 `$` 开头的那一串查是谁写的：
+
+```sh
+cd /opt/usir && docker compose exec -T db psql -U synapse -d synapse -At <<'SQL'
+SELECT sender FROM events WHERE event_id = '$日志里的那一串';
+SQL
+```
+
+打印的是那名用户的账号，冒号后面是他的服务器。先告诉那台服务器的运营者。停不下来的，请社群的群主移出他，或者在网页后台屏蔽那台服务器，它的用户会被移出你这里的社群。
+
 ### 备份
 
 ```sh

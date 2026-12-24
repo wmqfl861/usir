@@ -10399,6 +10399,7 @@ const _: fn() = || {
         let _: Option<i64> = ErrorParams.used_bytes;
         let _: Option<i64> = ErrorParams.max_bytes;
         let _: Option<bool> = ErrorParams.soft_logout;
+        let _: Option<String> = ErrorParams.message_id;
     }
     {
         let UsirError = None::<crate::api::error::UsirError>.unwrap();
@@ -12621,6 +12622,7 @@ impl SseDecode for crate::api::error::ErrorParams {
         let mut var_usedBytes = <Option<i64>>::sse_decode(deserializer);
         let mut var_maxBytes = <Option<i64>>::sse_decode(deserializer);
         let mut var_softLogout = <Option<bool>>::sse_decode(deserializer);
+        let mut var_messageId = <Option<String>>::sse_decode(deserializer);
         return crate::api::error::ErrorParams {
             limit: var_limit,
             max: var_max,
@@ -12631,6 +12633,7 @@ impl SseDecode for crate::api::error::ErrorParams {
             used_bytes: var_usedBytes,
             max_bytes: var_maxBytes,
             soft_logout: var_softLogout,
+            message_id: var_messageId,
         };
     }
 }
@@ -14550,9 +14553,11 @@ impl SseDecode for crate::api::reports::OperatorReportTarget {
             1 => {
                 let mut var_chatId = <String>::sse_decode(deserializer);
                 let mut var_messageIds = <Vec<String>>::sse_decode(deserializer);
+                let mut var_note = <bool>::sse_decode(deserializer);
                 return crate::api::reports::OperatorReportTarget::Chat {
                     chat_id: var_chatId,
                     message_ids: var_messageIds,
+                    note: var_note,
                 };
             }
             _ => {
@@ -18152,6 +18157,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::error::ErrorParams
             self.0.used_bytes.into_into_dart().into_dart(),
             self.0.max_bytes.into_into_dart().into_dart(),
             self.0.soft_logout.into_into_dart().into_dart(),
+            self.0.message_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -19578,10 +19584,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::reports::OperatorReportTarget
                 messages.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::reports::OperatorReportTarget::Chat { chat_id, message_ids } => [
+            crate::api::reports::OperatorReportTarget::Chat {
+                chat_id,
+                message_ids,
+                note,
+            } => [
                 1.into_dart(),
                 chat_id.into_into_dart().into_dart(),
                 message_ids.into_into_dart().into_dart(),
+                note.into_into_dart().into_dart(),
             ]
             .into_dart(),
             _ => {
@@ -22681,6 +22692,7 @@ impl SseEncode for crate::api::error::ErrorParams {
         <Option<i64>>::sse_encode(self.used_bytes, serializer);
         <Option<i64>>::sse_encode(self.max_bytes, serializer);
         <Option<bool>>::sse_encode(self.soft_logout, serializer);
+        <Option<String>>::sse_encode(self.message_id, serializer);
     }
 }
 
@@ -24360,10 +24372,15 @@ impl SseEncode for crate::api::reports::OperatorReportTarget {
                 <String>::sse_encode(community_id, serializer);
                 <Vec<crate::api::reports::ChannelMessage>>::sse_encode(messages, serializer);
             }
-            crate::api::reports::OperatorReportTarget::Chat { chat_id, message_ids } => {
+            crate::api::reports::OperatorReportTarget::Chat {
+                chat_id,
+                message_ids,
+                note,
+            } => {
                 <i32>::sse_encode(1, serializer);
                 <String>::sse_encode(chat_id, serializer);
                 <Vec<String>>::sse_encode(message_ids, serializer);
+                <bool>::sse_encode(note, serializer);
             }
             _ => {
                 unimplemented!("");

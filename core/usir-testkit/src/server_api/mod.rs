@@ -10,12 +10,14 @@
 //! [`crate::identity::FakeIdentity`], and nobody signs anything for real.
 //!
 //! What a server answers follows C3 (`contracts/http/client-auth.yaml`,
-//! `client-community.yaml` and the directory in `client-governance.yaml`), in
-//! the order in which the server modules look at things; the conformance
-//! suite ([`conformance`]) compares the two. Left out: how often an address
-//! or an account may ask for something, except for one code a minute; that a
-//! login passphrase must not be a common one; the wait after several wrong
-//! ones; and that new key identities may own and join fewer communities.
+//! `client-community.yaml`, and the directory and the reports in
+//! `client-governance.yaml`), in the order in which the server modules look
+//! at things; the conformance suite ([`conformance`]) compares the two. Left
+//! out: how often an address or an account may ask for something, except for
+//! one code a minute and twenty reports a day; that a login passphrase must
+//! not be a common one; the wait after several wrong ones; that new key
+//! identities may own and join fewer communities; and that the operator can
+//! suspend an account.
 //!
 //! Test controls are the methods of [`FakeServer`]: what the server says
 //! about itself ([`FakeServer::set_info`]), the codes and identity tokens
@@ -25,10 +27,12 @@
 //! an answer ([`FakeServer::set_reachable`],
 //! [`FakeServer::lose_next_answer`]). What there is of communities outside of
 //! the [`FakeMatrix`] comes from [`FakeServer::add_community_elsewhere`],
-//! [`FakeServer::set_directory`] and [`FakeServer::add_file`].
+//! [`FakeServer::set_directory`] and [`FakeServer::add_file`]. The reports
+//! that came in are in [`FakeServer::reports`].
 
 mod communities;
 pub mod conformance;
+mod reports;
 
 #[cfg(test)]
 mod tests;
@@ -44,19 +48,20 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_USER_DEACTIVATED};
+use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_LIMIT_EXCEEDED, M_USER_DEACTIVATED};
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
-    LoginResult, LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner,
-    ReauthStarted, Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServerLimits, ServerRetention,
-    ServiceLogin, ServiceNonce, Takeover, codes,
+    LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
+    ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
+    ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Takeover, codes,
 };
 use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
 
 pub use self::communities::{FakeDirectory, file_of};
+pub use self::reports::TakenReport;
 use crate::identity;
 use crate::matrix::FakeMatrix;
 
@@ -192,6 +197,8 @@ struct State {
     to_log_out: Option<Vec<(UserId, DeviceId)>>,
     relay: Option<Duration>,
     communities: communities::Communities,
+    /// Those that came in, the first one first.
+    reports: Vec<TakenReport>,
 }
 
 struct OpenChallenge {
@@ -369,6 +376,7 @@ impl FakeServer {
                 to_log_out: None,
                 relay: Some(Duration::from_secs(3600)),
                 communities: communities::Communities::default(),
+                reports: Vec::new(),
             })),
         }
     }
@@ -1392,5 +1400,13 @@ impl ServerApi for FakeServerApi {
 
     async fn server_reachability(&self, server_name: &str) -> Result<Reachability> {
         self.reachability(server_name)
+    }
+
+    async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Result<Vec<ReportOperator>> {
+        self.operators(target, forward)
+    }
+
+    async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
+        self.submit(report)
     }
 }

@@ -56,7 +56,9 @@
   - 举报（第三阶段，`core/usir-ffi/src/api/reports.rs` 和 `community.rs`）分两条路，收的人不一样，App 在发送之前都先列出谁会收到：
     - 举报社群里的一个成员或一条消息，交给群主和管理员（`Community` 的 `report_recipients`、`report`）。手机对手机、端到端加密，举报里只写是哪一条消息，不带内容；被举报的人不在收件人里，哪怕是群主。`sent_reports` 写明每位收件人到了哪一步：还没发出，发出了，收到了，或者因为他的加密身份变了而没有发给他；用户用 `confirm_recipient` 确认是他以后再发。一周没有人确认，状态变成 `Unanswered`，通知里也有一条（`NoticeKind::ReportUnanswered`），App 提出改向运营者举报这个社群。群主和管理员在 `received_reports` 里看收到的举报，用 `set_report_done` 标为处理好了，只有自己这台手机知道。
     - 举报社群本身或者私聊里的骚扰，交给服务器的运营者（`UsirApp::reports` 的 `recipients` 和 `submit`）：总有自己服务器的运营者，`forward` 开着时还有社群或对方账号所在服务器的运营者，上架了的社群另外还有目录的项目方。用户挑最多 20 条消息作证据，端到端加密的只交这几条各自的密钥（ADR 0003）；回执写明服务器对每一条核对出什么。
-    - Mock 在 `mock_reports.dart`：测试可以让手机断网、让某位收件人确认、让一周过去、发来一份举报，也可以让服务器拒绝，或者说某一条消息和手机上的不一样。测试是 `mock_reports_test.dart`（20 个）。真实的核心库两条路现在都答 `Unsupported`：交给群主和管理员的一类引擎写好了，等 `usir-core` 组装以后接上。
+    - Mock 在 `mock_reports.dart`：测试可以让手机断网、让某位收件人确认、让一周过去、发来一份举报，也可以让服务器拒绝，或者说某一条消息和手机上的不一样。测试是 `mock_reports_test.dart`（21 个）。真实的核心库里，交给群主和管理员的一类引擎写好了，等 `usir-core` 组装以后接上，现在答 `Unsupported`。
+    - 交给运营者的一类接上了真实的服务器（`core/usir-ffi/src/reports.rs`）：C2 的 `ServerApi` 多了 `report_operators` 和 `submit_report`，能举报社群，带原因和说明。带上消息的、举报私聊的，要先从手机的存档里取出消息和密钥，现在答 `Unsupported`。有一条消息服务器上的和手机上显示的不一样时整份不交，错误的 `message_id` 说是哪一条。
+    - 两个调用的测试有五条，模拟的服务器和两台真实的开发服务器跑同一套（`usir-testkit` 的 `server_api/conformance/reports.rs`）：社群里的消息查得到、已经删掉的和谁也没发过的各是什么结果；关掉“转交”，对方的运营者就不在收件人里，上架了的社群目录照样收到；编出来的对象报不了；加密的私聊里，一条消息的密钥只解得开那一条。
   - 头像（第三阶段）：社群的头像用 `change`（`CommunityChange::Picture`），自己在一个社群里的头像用 `set_avatar`，视图的 `own_avatar` 给出现在的。两样都从一个图片文件来，核心库缩小、去掉拍摄地点之类的信息再上传；不加密，算在社群的文件空间里。Mock 照做；真实的核心库里 `Picture` 和 `set_avatar` 都答 `Unsupported`。
   - Mock 在 `app/lib/core_api/mock/` 的 `mock_communities.dart`、`mock_community.dart`、`mock_directory.dart`，用内存里的数据实现每个函数：普通成员看到的成员列表不带账号 ID，之后的改动也不带；批准按引擎的顺序邀请（先群公告和群文件），测试可以让一批邀请停在某个频道，剩下的进等待名单、由这台手机接着发；也可以让任务一个邀请一个邀请地发，看进度和取消（`MockInviteTask`）；别的设备批准的成员只在调用 `completeInvites` 时补交，批准和拒绝别人时都不会顺带补交。测试可以扮演服务器：发来和收回邀请，撤销一次加入，成员加入、改动和退出，申请到达和撤回，对账器的等待名单多出一人；目录可以答 `M_LIMIT_EXCEEDED`，也可以让本服务器从一页里拿掉卡片（一页变短甚至为空，`next_cursor` 照样有）。测试是 `app/test/mock_core/` 的 `mock_communities_test.dart`（26 个）、`mock_community_test.dart`（29 个）、`mock_community_manage_test.dart`（管理操作，16 个）、`mock_community_invite_test.dart`（邀请和核对，16 个）和 `mock_directory_test.dart`（7 个）；故意改坏三个 Mock 的 53 处，加上审核找到的和后来补的 25 处，再加上管理操作的 87 处、邀请和核对的 43 处，都能被测出来。
   - `Community` 的群文件和置顶的公告（第三阶段，形状由 WP8 提出）：两样都是各自频道里的消息，C1 只把它们挑出来，发文件、下载、撤回、删除和提醒全体照旧用那个频道的 `Conversation`。群文件的列表新的在前（`group_files`），另有列表齐不齐、用了多少空间（`group_files_state`）和每名成员占多少（`file_usage`，只给群主和管理员）；用量也算聊天频道里的文件，只算账号在用户自己那台服务器上的成员。置顶的最多 10 条（`pinned_announcements`、`pin_announcement`、`unpin_announcement`）。Mock 从两个频道的模拟会话里算出列表，发、撤回和删除一条消息，列表跟着变；测试是 `mock_community_files_test.dart`（11 个），故意改坏的 45 处都能被测出来。
@@ -82,7 +84,7 @@
 - App 组装时 `usir-matrix` 的客户端要配时钟（`MatrixConfig::with_clock`）：不配时从密钥包导入的会话没有时间，后加入的管理员交不出加入前的历史（开发服务器上的测试实测）。`usir-core` 在 0B 第二步之后组装，到时核对。
 - 申请结束的通知送不到时（尽力送达，见下面），App 显示申请的时间，允许撤回或再申请（WP8 的界面）。
 - 群文件的引擎：列表来自群文件频道的消息，要先把缺的全部补来（WP3 的 `fill_gap`），用量来自 `ServerApi` 的 `media_usage` 和 `community_media`。
-- 举报交给运营者的一类：`ServerApi` 的 `submitReport` 和 `previewReportRecipients`，证据用 WP3 的 `message_keys`，私聊里的由 WP5 的存档给出。
+- 举报交给运营者的一类，还差带上消息和举报私聊：密钥用 WP3 的 `message_keys`，交之前和存档里、界面上显示的那条比对；私聊的房间和设备间消息由 WP5 的引擎和存档给出。
 - 社群头像和成员在社群里的头像的上传，和 WP3 的附件一起做；成员的头像怎样向服务器认领，还要和 WP2 定。频道的未读数和免打扰接 WP3 的频道会话。
 - `usir-core` 组装时，`DirectContacts` 接上 WP5 的引擎：`registered` 用 `Engine::registered`，`blocked` 看 `Engine::blocks` 的第一项（整个名单）。
 - `usir-core` 组装时，把 WP4 的 `DeviceIdentity`（#521）交给 `Engine::new`，同步来的每一项也要交给它的 `handle`；真服务器上的测试已经这样用。
@@ -111,7 +113,7 @@
 
 ## 正在等什么
 
-- WP3：同步循环，之后由 `usir-core` 组装各个引擎，C1 的社群才接得上引擎。`ServerApi` 里举报的两个接口由本包写，WP3 审。
+- WP3：同步循环，之后由 `usir-core` 组装各个引擎，C1 的社群才接得上引擎。
 - WP3：拦住服务器重放的消息（威胁模型 T22）：记下每段密文对应的事件编号，由 `usir-matrix` 查，在登录之后和同步循环一起做。
 
 ## 需要的真实凭据
