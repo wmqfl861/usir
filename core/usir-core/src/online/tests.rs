@@ -8,6 +8,7 @@ mod devices;
 mod importing;
 mod key_backup;
 mod modules;
+mod moving;
 mod notices;
 mod profile;
 mod quiet;

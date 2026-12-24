@@ -23,6 +23,7 @@ mod devices;
 mod importing;
 mod key_backup;
 mod modules;
+mod moving;
 mod new_phone;
 mod notices;
 mod own_server;
@@ -48,6 +49,8 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, watch};
+use tokio::task::JoinSet;
+use usir_security::provider::DeviceIdentity;
 use usir_store::SqlArchive;
 use usir_types::{Clock, Rng};
 
@@ -104,6 +107,8 @@ pub struct Online {
     resting: Arc<Resting>,
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
+    /// Waits, on an old phone, for the new one to have the account.
+    handover: std::sync::Mutex<JoinSet<()>>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
     open: watch::Sender<bool>,
@@ -146,6 +151,7 @@ impl Online {
             forgotten,
             resting: Arc::new(resting),
             marking: Mutex::default(),
+            handover: std::sync::Mutex::default(),
             clock,
             rng,
             open,
@@ -155,6 +161,24 @@ impl Online {
     /// Follows how it stands: now, and every change.
     pub fn connection(&self) -> watch::Receiver<Connection> {
         self.connection.clone()
+    }
+
+    fn signals(&self) -> Signals {
+        Signals::new(&self.account, &self.host, &self.open, &self.resting)
+    }
+
+    /// Who the account of `session` is, for something during which the
+    /// modules end, and theirs with them.
+    fn identity_of(&self, session: &Session) -> Arc<DeviceIdentity> {
+        let device = session.login.device.clone();
+        Arc::new(DeviceIdentity::new(
+            device.matrix,
+            device.crypto,
+            self.account.secrets(),
+            session.archive.clone(),
+            self.clock.clone(),
+            self.rng.clone(),
+        ))
     }
 }
 

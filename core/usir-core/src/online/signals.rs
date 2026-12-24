@@ -60,6 +60,7 @@ impl Stand {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Signals {
     account: watch::Receiver<State>,
     lifecycle: watch::Receiver<LifecycleState>,

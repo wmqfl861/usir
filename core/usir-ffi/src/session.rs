@@ -300,6 +300,7 @@ pub(crate) mod tests {
     use usir_testkit::matrix::{FakeDevices, FakeMatrix};
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_testkit::server_api::{FakeServer, FakeServers};
+    use usir_testkit::transport::FakeLocalNetwork;
     use usir_types::clock::timeout;
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
@@ -327,6 +328,8 @@ pub(crate) mod tests {
         pub(crate) server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,
+        /// The Wi-Fi that all of them are in.
+        pub(crate) nearby: FakeLocalNetwork,
         /// How many phones there were. Each one has a randomness of its own:
         /// two that write at the same time give their messages other IDs.
         phones: AtomicU64,
@@ -381,12 +384,14 @@ pub(crate) mod tests {
         pub(crate) fn new() -> Self {
             let clock = ManualClock::default();
             let matrix = FakeMatrix::with_clock(SERVER, Arc::new(clock.clone()));
+            let nearby = FakeLocalNetwork::new(Arc::new(clock.clone()), Arc::new(SeededRng::new(0)));
             let world = Self {
                 clock,
                 server: FakeServer::new(&matrix),
                 matrix,
                 servers: FakeServers::new(),
                 devices: FakeDevices::new(),
+                nearby,
                 phones: AtomicU64::default(),
             };
             world.servers.add(&world.server);
@@ -437,7 +442,9 @@ pub(crate) mod tests {
                 rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::Relaxed) + 1)),
             };
             fs::create_dir_all(cache(dir.path())).unwrap();
-            let core = Arc::new(Core::assemble(config(), host(dir.path()), parts).await.unwrap());
+            let nearby = Arc::new(self.nearby.connector());
+            let core = Core::assemble(config(), host(dir.path()), parts, nearby).await;
+            let core = Arc::new(core.unwrap());
             let heard: Arc<Mutex<Vec<_>>> = Arc::default();
             let listener = {
                 let heard = heard.clone();
