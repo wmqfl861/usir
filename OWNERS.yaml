@@ -739,6 +739,8 @@ paths:
     note: 各工作包改自己负责的那几步
 
   # Protocol documents and threat models: one file per work package, named wpN-*.
+  - pattern: docs/protocol/wp2-*
+    owner: wp2
   - pattern: docs/protocol/wp4-*
     owner: wp4
   - pattern: docs/protocol/wp5-*
