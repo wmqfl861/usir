@@ -282,7 +282,7 @@ impl<'a> Work<'a> {
                 // What was taken back stays so, whoever says that it was.
                 Some(message) if is_proven(&message) || message.recalled_by().is_some() => {}
                 instead if is_message(event) => self.add(event, *place, instead).await?,
-                _ if is_redaction(event) => self.redact(event).await?,
+                _ if is_redaction(event) => self.redact(event, *place).await?,
                 _ => {}
             }
         }
@@ -421,10 +421,10 @@ impl<'a> Work<'a> {
         Ok(new.any(|other| suspect.is_copy_of(other)) || suspect.is_copy_in(&*self.inner.archive).await?)
     }
 
-    /// Takes back what `event`, an `m.room.redaction`, deletes. Of what is
-    /// encrypted it deletes nothing that this phone can read: the server alone
-    /// could make up that somebody did.
-    async fn redact(&mut self, event: &RoomEvent) -> Result<()> {
+    /// Takes back what `event`, an `m.room.redaction` at `place`, deletes. Of
+    /// what is encrypted it deletes nothing that this phone can read: the
+    /// server alone could make up that somebody did.
+    async fn redact(&mut self, event: &RoomEvent, place: Timestamp) -> Result<()> {
         let Some(target) = event.content["redacts"].as_str().map(Into::into) else {
             return Ok(());
         };
@@ -445,6 +445,10 @@ impl<'a> Work<'a> {
             return Ok(());
         }
         let is_unread = self.is_unread(&message);
+        if marks.unplaced {
+            // Its own event does not come any more, and was before this one.
+            message.timestamp = place;
+        }
         let operator = self.channel.as_ref().map(|channel| &channel.creator);
         message.recall(match &event.sender {
             by if *by == message.sender => RecalledBy::Sender,

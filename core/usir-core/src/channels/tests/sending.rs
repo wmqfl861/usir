@@ -6,6 +6,7 @@
 
 mod places;
 mod random;
+mod writing;
 
 use std::future::pending;
 use std::task::Poll;
