@@ -56,6 +56,21 @@ pub fn to_line(row: ArchiveRow) -> (LineKind, JsonObject) {
     }
 }
 
+/// Whether `row` goes into an archive that is only to be read: conversations
+/// and messages, and of the records those of the communities and of the people
+/// who wrote there. What a channel, its community and these people are called
+/// stands nowhere else.
+pub(super) fn is_to_be_read(row: &ArchiveRow) -> bool {
+    match row {
+        ArchiveRow::Conversation(_) | ArchiveRow::Message(_) => true,
+        ArchiveRow::Record { module, key, .. } => {
+            let names = ["space/", "person/"];
+            module == "community" && names.iter().any(|prefix| key.starts_with(prefix))
+        }
+        ArchiveRow::Setting { .. } | ArchiveRow::Unread { .. } => false,
+    }
+}
+
 /// The row on a line. `None` when a field is missing or of another kind;
 /// fields that this version does not know do not matter.
 pub fn from_line(kind: LineKind, line: JsonObject) -> Option<ArchiveRow> {
@@ -126,7 +141,8 @@ impl Line {
     }
 
     fn time(&self, field: &str) -> Option<Timestamp> {
-        self.0.get(field)?.as_i64().map(Timestamp::from_millis)
+        let time = Timestamp::from_millis(self.0.get(field)?.as_i64()?);
+        time.has_date().then_some(time)
     }
 }
 
@@ -216,6 +232,7 @@ mod tests {
 
     #[test]
     fn a_line_with_a_field_that_is_not_right_is_no_row() {
+        let last_date = Timestamp::LAST_DATE.as_millis();
         let changed = |row: usize, field: &str, value: Json| {
             let (kind, mut line) = to_line(rows().remove(row));
             line.insert(field.to_owned(), value);
@@ -230,9 +247,11 @@ mod tests {
             (2, "room_id", json!(1)),
             (2, "last_activity", json!("1")),
             (2, "last_activity", json!(1.5)),
+            (2, "last_activity", json!(-last_date - 1)),
             (4, "count", json!(-1)),
             (4, "count", json!(u64::from(u32::MAX) + 1)),
             (5, "timestamp", json!(1e30)),
+            (5, "timestamp", json!(last_date + 1)),
             (5, "event_id", json!({})),
         ] {
             assert_eq!(changed(row, field, value.clone()), None, "{field} {value}");
@@ -241,6 +260,9 @@ mod tests {
             let (kind, mut line) = to_line(rows().remove(row));
             line.remove(field);
             assert_eq!(from_line(kind, line), None, "{field}");
+        }
+        for last in [-last_date, last_date] {
+            assert!(changed(5, "timestamp", json!(last)).is_some(), "{last}");
         }
         // One that a later version adds.
         assert_eq!(changed(5, "edited", json!(true)), Some(rows().remove(5)));

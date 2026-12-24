@@ -62,18 +62,18 @@ const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Where a channel is.
 #[derive(Clone)]
-struct Place {
-    community: CommunityRef,
-    key: String,
-    room: RoomId,
-    id: ConversationId,
+pub(super) struct Place {
+    pub(super) community: CommunityRef,
+    pub(super) key: String,
+    pub(super) room: RoomId,
+    pub(super) id: ConversationId,
 }
 
 /// What else there is on the phone.
 #[derive(Clone)]
-struct Phone {
-    clock: Arc<dyn Clock>,
-    connection: watch::Receiver<Connection>,
+pub(super) struct Phone {
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) connection: watch::Receiver<Connection>,
 }
 
 /// A channel that the app has open.
@@ -263,7 +263,7 @@ struct May {
 }
 
 impl Messages {
-    async fn of(present: Present, place: Place, phone: Phone) -> Option<Self> {
+    pub(super) async fn of(present: Present, place: Place, phone: Phone) -> Option<Self> {
         match present {
             Present::Nothing => None,
             Present::Kept(Kept { user_id, archive }) => {

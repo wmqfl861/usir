@@ -2,14 +2,19 @@
 
 //! Backup files and key files on the disk (WP4). What is in them is up to
 //! [`usir_security::backup`], which does not touch the disk itself.
+//!
+//! A file is opened with its password once ([`BackupFile`]), and then read as
+//! often as it takes. To be read by the user, it goes into an archive of its
+//! own ([`FileArchive`]).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use usir_security::backup::BackupError;
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front};
+use usir_security::backup::export::{Export, Exported};
 use usir_security::backup::file::{FileReader, HEADER_BYTES, Header};
 use usir_security::backup::import::Check;
 use usir_security::password::{KdfParams, Password};
@@ -19,9 +24,33 @@ use crate::disk;
 
 #[cfg(test)]
 pub(crate) mod tests;
+mod to_read;
+
+pub use self::to_read::{FileArchive, clear};
 
 /// How much of a file is read at once.
 const PIECE_BYTES: usize = 1 << 16;
+
+/// How far the writing or the reading of a file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// What it is at.
+    pub stage: Stage,
+    /// The bytes of the file that are done.
+    pub done: u64,
+    /// All bytes of the file; `None` as long as nobody knows how many there
+    /// will be.
+    pub total: Option<u64>,
+}
+
+/// What the writing or the reading of a file is at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The encryption identity and the keys of the messages.
+    Keys,
+    /// The messages and everything else.
+    Messages,
+}
 
 /// A backup file or a key file that its password has opened. It has the keys
 /// that are in the file, and wipes them when it is dropped.
@@ -110,9 +139,54 @@ pub async fn write_front(path: PathBuf, front: Front, password: &str, rng: Arc<d
     let password = Password::new(password);
     on_disk("write a key file", move || {
         let written = BackupWriter::to_file(&front, &password, KdfParams::EXPORT, &*rng).map_err(UsirError::from)?;
-        Ok(create(&path, &written.finish())?)
+        let mut file = NewFile::create(path)?;
+        file.write(&written.finish())?;
+        Ok(file.keep()?)
     })
     .await
+}
+
+/// Writes a backup that begins with `front` to a file at `path`, where none is
+/// yet; `rest` has what comes after that. `step` hears how far it is, each
+/// time some megabytes at most have been written, and stops it with an error.
+///
+/// Fails with [`PASSWORD_WEAK`](usir_security::backup::codes::PASSWORD_WEAK).
+/// After an error, or when this is dropped, there is no file.
+pub async fn write(
+    path: PathBuf,
+    front: Front,
+    password: Password,
+    rng: Arc<dyn Rng>,
+    rest: impl FnOnce(BackupWriter) -> Export,
+    step: impl Fn(Progress) -> Result<(), UsirError>,
+) -> Result<Exported, UsirError> {
+    let mut progress = Progress {
+        stage: Stage::Keys,
+        done: 0,
+        total: None,
+    };
+    step(progress)?;
+    let begun = on_disk("begin a backup file", move || {
+        let file = NewFile::create(path)?;
+        let writer = BackupWriter::to_file(&front, &password, KdfParams::EXPORT, &*rng).map_err(UsirError::from)?;
+        Ok((file, writer))
+    });
+    let (mut file, writer) = begun.await?;
+    let mut export = rest(writer);
+    while let Some(bytes) = export.next().await? {
+        progress.done += bytes.len() as u64;
+        let written = on_disk("write a backup file", move || {
+            file.write(&bytes)?;
+            Ok(file)
+        });
+        file = written.await?;
+        if export.has_keys() {
+            progress.stage = Stage::Messages;
+        }
+        step(progress)?;
+    }
+    on_disk("end a backup file", move || Ok(file.keep()?)).await?;
+    Ok(export.exported())
 }
 
 /// The entries of a file, whose next byte is the first one after the header.
@@ -140,21 +214,48 @@ impl Entries {
     }
 }
 
-/// Writes `bytes` to a new file at `path`, which does not stay when that
-/// fails.
-fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    // Others use a computer too.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
-    // Some systems say only here that the disk is full.
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    if written.is_err() {
-        let _ = fs::remove_file(path);
+/// A file that is being written, and goes with this unless it is to be kept.
+struct NewFile {
+    path: PathBuf,
+    file: File,
+    is_kept: bool,
+}
+
+impl NewFile {
+    /// At `path`, where no file is yet.
+    fn create(path: PathBuf) -> io::Result<Self> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Others use a computer too.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&path)?;
+        Ok(Self {
+            path,
+            file,
+            is_kept: false,
+        })
     }
-    written
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.file.write_all(bytes)
+    }
+
+    /// All of it is written.
+    fn keep(mut self) -> io::Result<()> {
+        // Some systems say only here that the disk is full.
+        self.file.sync_all()?;
+        self.is_kept = true;
+        Ok(())
+    }
+}
+
+impl Drop for NewFile {
+    fn drop(&mut self) {
+        if !self.is_kept {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }
 
 /// What can go wrong with a file.

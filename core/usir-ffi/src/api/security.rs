@@ -237,9 +237,9 @@ pub enum SecurityAlert {
     IdentityRebuilt,
     /// Somebody used a key that this key identity has replaced, and the
     /// server showed it to others: contacts who saw it are warned about
-    /// this account, and only meeting in person ends that. This phone has
-    /// put it right already, and replacing the key again does not help.
-    /// Goes away with [`SecurityApi::dismiss_alert`].
+    /// this account, and only meeting in person ends that. This phone puts
+    /// it right on its own, and replacing the key again does not help. Goes
+    /// away with [`SecurityApi::dismiss_alert`].
     OldKeyUsed,
     /// While the key was replaced, the keys of some earlier messages could
     /// not be fetched from the server, or will not be. What is on this phone

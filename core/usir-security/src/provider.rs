@@ -88,6 +88,7 @@ mod verification;
 
 pub use backup::KeyInBackup;
 pub(crate) use backup::KeysTaken;
+pub use backup::kept_front;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
 pub use recovery::{KnownRecovery, Recovery};
 pub use set_up::SetUp;
@@ -370,10 +371,7 @@ impl DeviceIdentity {
 
     /// The declaration this device signed last.
     async fn last_signed(&self) -> Result<Option<Value>> {
-        let text = self.archive.record(MODULE, DECLARATION_RECORD).await?;
-        Ok(text
-            .and_then(|text| String::from_utf8(text).ok())
-            .and_then(|text| crate::canonical_json::parse(&text).ok()))
+        last_signed(&*self.archive).await
     }
 
     /// The declaration this device signed last, when it still fits: it is of
@@ -871,6 +869,14 @@ impl IdentityProvider for DeviceIdentity {
 
 // ---------------------------------------------------------------------------
 // Records of the archive
+
+/// The declaration that the device of `archive` signed last.
+async fn last_signed(archive: &dyn Archive) -> Result<Option<Value>> {
+    let text = archive.record(MODULE, DECLARATION_RECORD).await?;
+    Ok(text
+        .and_then(|text| String::from_utf8(text).ok())
+        .and_then(|text| crate::canonical_json::parse(&text).ok()))
+}
 
 /// Reads what [`put_changed`] wrote. What cannot be read is never taken for
 /// nothing remembered: that would be a first sight.

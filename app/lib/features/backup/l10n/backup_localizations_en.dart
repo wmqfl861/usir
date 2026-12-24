@@ -392,6 +392,19 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupArchiveEmpty => 'There are no messages in it';
 
   @override
+  String get backupArchivePart =>
+      'The file is damaged: nothing after the damaged part is here.';
+
+  @override
+  String backupArchiveLeftOut(int count) {
+    return 'Could not be read and left out: $count.';
+  }
+
+  @override
+  String get backupArchiveUpdate =>
+      'Update the app, then open the file once more.';
+
+  @override
   String get backupAgain => 'Export another copy';
 
   @override

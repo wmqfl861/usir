@@ -161,6 +161,8 @@ App 只在有一次登录正在进行、`state` 和它相同、入口是点开�
 
 一次登录只认第一个带 `id_token` 的回调，之后再来的都忽略，带 `error` 的也一样：用户在 App 里看着账号点了同意，就不能再被换成另一个。先来的是 `error` 时，这次登录还在等，用户可以回到同一个页面再登录。
 
+用 Google 或 Apple 做二次验证（[oidc-nonce.md](oidc-nonce.md) 的“二次验证”）走同一条路：授权页、回调和 `state` 都照上面的办，等着回答的是这次验证，令牌交给 C3 的 `POST /_usir/client/v1/auth/reauth/verify`。
+
 `state` 挡什么、不挡什么：
 
 - 身份令牌被截走本身没有用。C3 的 `auth/oidc/*` 同时要求提交 `server_nonce`，它只在 App 手里，从不经过浏览器，令牌里的 `nonce` 只是它的哈希（[oidc-nonce.md](oidc-nonce.md)）。所以别的应用抢到回调链接，或者回调页被攻破，拿到的令牌都登录不了，泄露的是令牌里的邮箱。这是令牌可以经回调页和 `usir://` 交还的原因。
