@@ -115,7 +115,7 @@
   "backupContactsSaved": "Saved. Contacts: {contacts}, communities: {communities}",
   "backupErrorNoMemory": "The phone is short of memory. Close other apps and try again.",
   "backupErrorNotOwn": "This file cannot be imported. You can only read it.",
-  "backupErrorHalfReplaced": "Your key is only half replaced. Finish that first, then export.",
+  "backupErrorHalfReplaced": "Your key is being replaced. You can export once that is done.",
   "backupLogIn": "Log in with it",
   "backupKeyFileGood": "It is a key file of this account. It opens, and it is a good one. Use it when you change phones or log in again.",
   "backupImportedHistory": "The record of how your key was replaced is complete again.",

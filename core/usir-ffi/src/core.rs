@@ -111,7 +111,7 @@ impl Core {
             measurements: Measurements::default(),
             secrets,
             logins: Logins::new(&account, servers, clock.clone()),
-            key_backup: KeyBackup::new(&account, clock.clone(), rng.clone()),
+            key_backup: KeyBackup::new(Arc::new(account.clone()), clock.clone(), rng.clone()),
             account,
             push,
             _registering: Working(runtime.spawn(work).abort_handle()),

@@ -24,6 +24,7 @@ import '../scenarios/google_sign_up.dart';
 import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
 import '../scenarios/login_passphrase.dart';
+import '../scenarios/replace_key.dart';
 import '../scenarios/see_own_account.dart';
 import '../scenarios/start_over.dart';
 import '../scenarios/three_tabs.dart';
@@ -87,7 +88,8 @@ void main() {
 
   _onPhones('signs up with a key identity and deletes it', (tester) async {
     final core = MockUsirApp();
-    final words = await keySignUp(tester, core, system: FakeSystem(core));
+    final system = FakeSystem(core);
+    final words = await keySignUp(tester, core, system: system);
     await seeOwnCode(tester);
     await checkWords(tester, words);
     await backUp(tester);
@@ -98,7 +100,9 @@ void main() {
       core: core,
       other: secondPhone(core),
       words: words,
+      system: system,
     );
+    await replaceKey(tester, words: words);
     await deleteKeyIdentity(tester);
   });
 

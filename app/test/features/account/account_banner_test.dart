@@ -64,6 +64,16 @@ void main() {
   );
 
   pageGolden(
+    'banner_new_key',
+    core: () {
+      final phone = MockPhone.keyIdentity()
+        ..updateSecurity(keyReplacement: KeyReplacement.prepared);
+      return MockUsirApp(phone: phone);
+    },
+    page: _page,
+  );
+
+  pageGolden(
     'banner_not_held',
     core: () => MockUsirApp(
       phone: MockPhone.regular(encryption: EncryptionState.notHeld),
@@ -96,8 +106,8 @@ void main() {
     );
   }
 
-  Future<MockUsirApp> start(WidgetTester tester) async {
-    final core = MockUsirApp(phone: MockPhone.regular());
+  Future<MockUsirApp> start(WidgetTester tester, [MockPhone? phone]) async {
+    final core = MockUsirApp(phone: phone ?? MockPhone.regular());
     await startApp(tester, core);
     await tapOn(tester, key('tab.me'));
     expect(_connection, findsNothing);
@@ -171,7 +181,7 @@ void main() {
     expect(_connection, findsNothing);
   });
 
-  testWidgets('says that the key is only half replaced, and leads on', (
+  testWidgets('says that the key is being replaced, and leads on', (
     tester,
   ) async {
     final core = await start(tester);
@@ -200,6 +210,35 @@ void main() {
     await settle(tester);
     expect(replacement, findsNothing);
     expect(key('banner.readOnly'), findsOneWidget);
+  });
+
+  testWidgets('says that a new key waits, and leads on', (tester) async {
+    final core = await start(tester, MockPhone.keyIdentity());
+    final newKey = key('banner.newKey');
+    core.phone.updateSecurity(
+      keyReplacement: KeyReplacement.prepared,
+      alerts: [SecurityAlert.oldKeyUsed],
+    );
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    // It can wait, and nothing can be done about it without the server.
+    expect(newKey, findsNothing);
+    expect(key('banner.alert'), findsOneWidget);
+    core.phone.settle({SecurityAlert.oldKeyUsed});
+    await settle(tester);
+    expect(newKey, findsNothing);
+    expect(_connection, findsOneWidget);
+
+    await become(tester, core, Connection.connected);
+    expect(find.text('新的密钥还没有换上'), findsOneWidget);
+    await tapOn(tester, newKey);
+    expect(find.byType(ReplaceKeyPage), findsOneWidget);
+    await goBack(tester);
+
+    // The page about the account says it by itself.
+    await tapOn(tester, key('me.account'));
+    expect(newKey, findsNothing);
+    expect(find.text('还没换上'), findsOneWidget);
   });
 
   testWidgets('says what is urgent before that the account is suspended', (

@@ -786,10 +786,10 @@ abstract class BackupLocalizations {
   /// **'这个文件不能导入，只能打开来看。'**
   String get backupErrorNotOwn;
 
-  /// Nothing can be exported while the key of the account is only half replaced
+  /// Nothing can be exported while this phone replaces the key of the account
   ///
   /// In zh, this message translates to:
-  /// **'更换密钥做到一半了。先把它做完，再导出。'**
+  /// **'正在更换密钥，换完才能导出。'**
   String get backupErrorHalfReplaced;
 
   /// Button on the page about a file that is open: logs in to the key identity in it

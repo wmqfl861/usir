@@ -487,7 +487,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplaceKeepOldText =>
-      'While it is half done, nobody can say which of the two logs in. Destroy the old one when this page says that it is done.';
+      'Until the key is replaced, nobody can say which of the two logs in. Destroy the old one when this phone says that it is done.';
 
   @override
   String get keysReplaceGo => 'Put it in place now';
@@ -497,7 +497,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplacingText =>
-      'It can take a few minutes. Stay online and keep the app open. Until it is done, this phone cannot send encrypted messages.';
+      'It can take a few minutes. Stay online. You can leave this page: the phone goes on by itself and tells you when it is done. Until then, encrypted messages wait, and you need both the new backup and the old one.';
 
   @override
   String get keysReplacingSubmit => 'Telling the server';
@@ -509,17 +509,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysReplacingMessages => 'Moving earlier messages to the new key';
 
   @override
-  String get keysReplacePause => 'Pause';
-
-  @override
-  String get keysReplaceHalf => 'The key is half replaced';
-
-  @override
-  String get keysReplaceHalfText =>
-      'The server may have got it already, so there is no way back, only on. Until it is done, this phone cannot send encrypted messages. Keep both the new backup and the old one.';
-
-  @override
-  String get keysReplaceGoOn => 'Go on';
+  String get keysReplaceGoOn => 'See how far it is';
 
   @override
   String get keysReplaced => 'The new key is in place';
@@ -577,7 +567,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysReplaceRowWaiting => 'Not in place yet';
 
   @override
-  String get keysReplaceRowHalf => 'Half done';
+  String get keysReplaceRowHalf => 'Under way';
 
   @override
   String get keysBackupSaveAnother =>

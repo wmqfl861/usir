@@ -31,6 +31,7 @@ mod pace;
 mod present;
 mod profile;
 mod quiet;
+mod replacement;
 mod reset;
 mod rest;
 mod restoring;
@@ -45,7 +46,7 @@ mod tests;
 mod unstored;
 mod verifying;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, watch};
@@ -68,6 +69,7 @@ pub use self::own_server::OwnServer;
 pub use self::present::{Kept, Present, changes_only, together};
 pub use self::profile::OwnProfile;
 pub use self::quiet::{Quiet, QuietRooms};
+pub use self::replacement::KeyReplacing;
 use self::rest::{Resting, Writing};
 pub use self::restoring::RoomKeys;
 use self::security::Found;
@@ -77,6 +79,7 @@ use self::signals::{Session, Signals, Stand};
 use self::syncing::Course;
 use crate::account::Account;
 use crate::host::Host;
+use crate::key_backup::KeyBackup;
 
 /// Whether this phone reaches the account's server (C1 `Connection`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +112,8 @@ pub struct Online {
     marking: Mutex<()>,
     /// Waits, on an old phone, for the new one to have the account.
     handover: std::sync::Mutex<JoinSet<()>>,
+    /// Knows what it has asked the user about their backup of a new key.
+    new_key_backup: OnceLock<KeyBackup>,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
     open: watch::Sender<bool>,
@@ -152,6 +157,7 @@ impl Online {
             resting: Arc::new(resting),
             marking: Mutex::default(),
             handover: std::sync::Mutex::default(),
+            new_key_backup: OnceLock::new(),
             clock,
             rng,
             open,

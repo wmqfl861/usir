@@ -8,7 +8,7 @@ use usir_types::identity::{DeclarationStatus, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, IdentityProvider, MasterKey};
 
-use super::modules::{SECOND, TENTH, in_time, takes};
+use super::modules::{TENTH, in_time, takes};
 use super::security::Heard;
 use super::standing::suspended;
 use super::*;
@@ -32,12 +32,12 @@ impl App {
         app
     }
 
-    fn logins(&self) -> Logins {
+    pub(super) fn logins(&self) -> Logins {
         self.phone.logins(&self.account)
     }
 
     /// The identity that this phone holds.
-    async fn holds(&self) -> MasterKey {
+    pub(super) async fn holds(&self) -> MasterKey {
         let held = self.login().device.crypto.held_master_key().await;
         held.unwrap().unwrap()
     }
@@ -142,11 +142,8 @@ async fn a_suspended_key_identity_cannot_start_over() {
     let (keys, alice) = (App::open(&world, phone).await, App::of_careful_alice(&world).await);
     keys.has_set_up(SetUp::Ready).await;
     let (kept, held) = (keys.holds().await, alice.holds().await);
-    let suspension = Some(suspended(&world));
-    for app in [&keys, &alice] {
-        world.server.set_suspension(&app.user_id(), suspension.clone());
-        takes(&world, SECOND, app.knows(&suspension)).await;
-    }
+    keys.is_told(&world, Some(suspended(&world))).await;
+    alice.is_told(&world, Some(suspended(&world))).await;
     assert_eq!(keys.refuses(None).await, error_codes::M_USER_SUSPENDED);
     assert_eq!(keys.holds().await, kept);
 
@@ -155,8 +152,7 @@ async fn a_suspended_key_identity_cannot_start_over() {
     reauth.verify_code(&code, None).await.unwrap();
     assert_ne!(alice.holds().await, held);
 
-    world.server.set_suspension(&keys.user_id(), None);
-    takes(&world, SECOND, keys.knows(&None)).await;
+    keys.is_told(&world, None).await;
     let started = keys.online.reset_identity(&keys.logins(), None).await;
     assert!(started.unwrap().is_none());
     assert_ne!(keys.holds().await, kept);

@@ -402,7 +402,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupErrorNotOwn => '这个文件不能导入，只能打开来看。';
 
   @override
-  String get backupErrorHalfReplaced => '更换密钥做到一半了。先把它做完，再导出。';
+  String get backupErrorHalfReplaced => '正在更换密钥，换完才能导出。';
 
   @override
   String get backupLogIn => '用它登录';

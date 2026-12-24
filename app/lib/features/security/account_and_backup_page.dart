@@ -52,7 +52,8 @@ class AccountAndBackupPage extends StatelessWidget {
             // Without a login there is nothing to bring back, and the key of
             // a key identity has left the phone.
             if (loggedIn && security != null) ...[
-              if (security.encryption == EncryptionState.settingUp)
+              if (security.encryption == EncryptionState.settingUp &&
+                  security.keyReplacement != KeyReplacement.underWay)
                 _SettingUpNotice(
                   // A new account is not reminded before it has its keys.
                   isAgain: security.alerts.contains(

@@ -954,9 +954,9 @@
       }
     }
   },
-  "accountNoticeKeyReplacement": "密钥换到一半，发不了加密的消息",
+  "accountNoticeKeyReplacement": "正在换密钥，加密的消息换完再发",
   "@accountNoticeKeyReplacement": {
-    "description": "At the top of the tabs: replacing the key of the account has stopped half way. A tap goes on"
+    "description": "At the top of the tabs: this phone is replacing the key of the account and goes on with that by itself. A tap shows how far it is"
   },
   "accountNoticeNotHeld": "这台手机还读不了加密的消息",
   "@accountNoticeNotHeld": {

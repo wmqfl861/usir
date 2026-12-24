@@ -27,6 +27,7 @@ mod moving;
 mod online;
 mod operator;
 mod quiet;
+mod replacing;
 mod reset;
 mod restoring;
 

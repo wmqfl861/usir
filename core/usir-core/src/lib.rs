@@ -12,7 +12,7 @@
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
 //! account on this phone ([`account`]); the login ([`login`]) and the second
-//! verification ([`reauth`]); the backup of a new key identity
+//! verification ([`reauth`]); the backup of the new key of a key identity
 //! ([`KeyBackup`]); the settings of the phone ([`PhoneFile`]); and what goes
 //! on while somebody is logged in ([`online`]): the sync loop, which goes by
 //! what the app says about the phone ([`Host`]), the private chats and the
@@ -41,7 +41,7 @@ mod test_phone;
 pub use account::Account;
 pub use devices::MatrixDevices;
 pub use host::Host;
-pub use key_backup::KeyBackup;
+pub use key_backup::{KeyBackup, NewKeyPlace};
 pub use online::Online;
 pub use phone_file::{Language, PhoneFile, PhoneSettings};
 pub use platform::{OsRng, SystemClock, install_tls_provider};

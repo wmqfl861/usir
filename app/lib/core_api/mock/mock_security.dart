@@ -522,7 +522,8 @@ class MockPhone {
   /// [MockErrors.offline]; `null` lets them through.
   UsirError? serverError;
 
-  /// Changes some of [security] and tells every listener.
+  /// Changes some of [security] and tells every listener. As long as the key
+  /// is being replaced the phone sets its encryption up, which it has then.
   void updateSecurity({
     EncryptionState? encryption,
     RecoveryState? recovery,
@@ -530,11 +531,16 @@ class MockPhone {
     List<SecurityAlert>? alerts,
   }) {
     final now = security.value;
+    final replacement = keyReplacement ?? now.keyReplacement;
+    final wasUnderWay = now.keyReplacement == KeyReplacement.underWay;
     security.value = SecurityState(
       keyIdentity: now.keyIdentity,
-      encryption: encryption ?? now.encryption,
+      encryption: replacement == KeyReplacement.underWay
+          ? EncryptionState.settingUp
+          : encryption ??
+                (wasUnderWay ? EncryptionState.ready : now.encryption),
       recovery: recovery ?? now.recovery,
-      keyReplacement: keyReplacement ?? now.keyReplacement,
+      keyReplacement: replacement,
       alerts: alerts ?? now.alerts,
     );
   }
@@ -562,7 +568,9 @@ class MockPhone {
   /// account's other keys on its own. A regular account that is not new
   /// ([isNew]) has to bring them over, and [recovery] says what it has set
   /// up for that. The messages of an account that was here before are still
-  /// there, but its keys were those of that login.
+  /// there, but its keys were those of that login. Of a key identity this
+  /// phone also still knows how far replacing its key is, and what the user
+  /// has not read yet.
   void signIn(
     String userId, {
     int? key,
@@ -588,14 +596,22 @@ class MockPhone {
       profile.value = profiles[userId] ??= OwnProfile(userId: userId);
     }
     final onItsOwn = key != null || isNew;
+    final known = key != null && before != null ? security.value : null;
+    const isOver = {
+      SecurityAlert.identityReplaced,
+      SecurityAlert.keyUnreadable,
+    };
     security.value = SecurityState(
       keyIdentity: key != null,
       encryption: onItsOwn
           ? EncryptionState.settingUp
           : EncryptionState.notHeld,
       recovery: key != null ? RecoveryState.identityBackup : recovery,
-      keyReplacement: KeyReplacement.none,
-      alerts: const [],
+      keyReplacement: known?.keyReplacement ?? KeyReplacement.none,
+      alerts: [
+        for (final alert in known?.alerts ?? const <SecurityAlert>[])
+          if (!isOver.contains(alert)) alert,
+      ],
     );
     if (onItsOwn && !holdSetUp) {
       updateSecurity(encryption: EncryptionState.ready);
@@ -1081,7 +1097,9 @@ class MockDeviceVerification with MockOpaque implements DeviceVerification {
 /// [verificationRequested] and the [MockDeviceVerification]s in
 /// [verifications]. What needs the user to be verified once more waits in
 /// [reauths]. Replacing the key runs through by itself, unless
-/// [holdKeyReplacement] is set: the tests then drive [keyReplacementTask].
+/// [holdKeyReplacement] is set: the tests then drive [keyReplacementTask], and
+/// when that has ended before the key is in place, [goOnReplacingKey] is the
+/// phone that goes on by itself.
 class MockSecurityApi with MockOpaque implements SecurityApi {
   MockSecurityApi({
     List<AccountDevice> devices = const [],
@@ -1217,6 +1235,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       SecurityAlert.oldKeyUsed,
       SecurityAlert.earlierMessagesLost,
       SecurityAlert.identityRebuilt,
+      SecurityAlert.keyReplaced,
       // The core library brings it back after 30 days.
       SecurityAlert.recoveryMissing,
     };
@@ -1516,7 +1535,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   }) async {
     _key();
     _throwIfUnderWay();
-    if (replacementKey != null) throw MockSecurityErrors.keyIdentityExists;
+    if (_waitingKey != null) throw MockSecurityErrors.keyIdentityExists;
     phone.updateSecurity(keyReplacement: KeyReplacement.prepared);
     return replacementKey = MockNewKey(
       phone: phone,
@@ -1532,13 +1551,19 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     }
   }
 
+  /// The new key, while the account does not have it.
+  MockNewKey? get _waitingKey => switch (phone.security.value.keyReplacement) {
+    KeyReplacement.prepared => replacementKey,
+    KeyReplacement.none || KeyReplacement.underWay => null,
+  };
+
   @override
-  Future<NewKey?> newKey() async => replacementKey;
+  Future<NewKey?> newKey() async => _waitingKey;
 
   @override
   Future<void> discardNewKey() async {
     _throwIfUnderWay();
-    if (replacementKey == null) return;
+    if (_waitingKey == null) return;
     replacementKey = null;
     phone.updateSecurity(keyReplacement: KeyReplacement.none);
   }
@@ -1548,22 +1573,17 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   @override
   Future<TaskHandle> replaceKey() async {
     final next = replacementKey;
-    if (next == null) throw MockErrors.notFound;
+    if (next == null ||
+        phone.security.value.keyReplacement == KeyReplacement.none) {
+      throw MockErrors.notFound;
+    }
     if (!next.isBackedUp) throw MockSecurityErrors.backupUnchecked;
-    final before = phone.security.value.keyReplacement;
-    phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
     final task = keyReplacementTask = MockTaskHandle();
-    var told = before == KeyReplacement.underWay;
-    task.progress().forEach((_) => told = true).ignore();
-    task
-        .wait()
-        .then(
-          (_) => _replaced(next.key),
-          onError: (_) {
-            if (!told) phone.updateSecurity(keyReplacement: before);
-          },
-        )
-        .ignore();
+    task.progress().forEach((_) {
+      if (_waitingKey != next) return;
+      phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    }).ignore();
+    task.wait().then((_) => goOnReplacingKey()).ignore();
     if (!holdKeyReplacement) {
       scheduleMicrotask(() {
         for (final stage in const ['submit', 'identity', 'messages']) {
@@ -1575,15 +1595,25 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     return task;
   }
 
-  void _replaced(int key) {
+  /// The new key is in place, and everything goes with it. Nothing when it
+  /// was before.
+  void goOnReplacingKey() {
+    final key = replacementKey?.key;
+    if (key == null) return;
     phone.serverKeys[phone.session.value.userId]?.add(key);
     phone.key = key;
     replacementKey = null;
     deviceList.removeWhere((d) => !d.thisPhone);
     phone.showNewPhone(null);
     _newIdentity(RecoveryState.identityBackup);
-    phone
-      ..updateSecurity(keyReplacement: KeyReplacement.none)
-      ..settle({SecurityAlert.keyLeaked});
+    const isOver = {SecurityAlert.keyLeaked, SecurityAlert.keyReplaced};
+    phone.updateSecurity(
+      keyReplacement: KeyReplacement.none,
+      alerts: [
+        for (final alert in phone.security.value.alerts)
+          if (!isOver.contains(alert)) alert,
+        SecurityAlert.keyReplaced,
+      ],
+    );
   }
 }

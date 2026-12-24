@@ -13,6 +13,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/phone_notices.dart';
 import '../../shell/updates_scope.dart';
+import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
 import '../me/notifications_page.dart';
 import '../moving/bring_over_page.dart';
@@ -25,11 +26,12 @@ import 'read_only_page.dart';
 
 /// The `banner` of the three tabs, and of other pages where the account
 /// matters, for the one thing that counts most now: that this phone is not
-/// logged in any more, that its key is only half replaced, what has happened
-/// to the security of the account, that this phone lacks the encryption keys,
-/// that the account is suspended, that messages do not go through, that there
-/// is a newer version of the app, or that nothing tells the user of new
-/// messages. A tap leads to what helps. Nothing while all is well.
+/// logged in any more, that it is replacing its key, what has happened to the
+/// security of the account, that this phone lacks the encryption keys, that
+/// the account is suspended, that messages do not go through, that a new key
+/// waits to be put in place, that there is a newer version of the app, or that
+/// nothing tells the user of new messages. A tap leads to what helps. Nothing
+/// while all is well.
 class AccountBanner extends StatelessWidget {
   const AccountBanner({
     super.key,
@@ -37,8 +39,8 @@ class AccountBanner extends StatelessWidget {
     this.onFirstTab = false,
   });
 
-  /// Whether the user learns of [SecurityState.alerts] here; the page that
-  /// lists all of them says no.
+  /// Whether the user learns of [SecurityState.alerts] here, and of a new key
+  /// that waits; the page that lists all of them says no.
   final bool withAlerts;
 
   /// Whether this is on the first tab, where the user also learns of a newer
@@ -101,6 +103,15 @@ class AccountBanner extends StatelessWidget {
         tone: Tone.info,
         text: texts.accountConnecting,
       ),
+      // Also when the server refused it while the phone went on by itself.
+      _
+          when withAlerts &&
+              security?.keyReplacement == KeyReplacement.prepared =>
+        StatusBanner(
+          key: const Key('banner.newKey'),
+          text: KeysLocalizations.of(context).keysReplaceWaiting,
+          onTap: () => openPage<void>(context, const ReplaceKeyPage()),
+        ),
       _ => switch (alerts.firstOrNull) {
         final alert? => _alert(context, alert),
         null when onFirstTab => const _NewerVersion(orElse: _NoNotices()),
