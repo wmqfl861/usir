@@ -168,6 +168,33 @@ impl MessageRecord {
     pub fn sent_at(&self) -> Timestamp {
         self.marks().sent_at.unwrap_or(self.timestamp)
     }
+
+    /// Whether nobody vouches for who wrote it: there is a [`Doubt`], or it is
+    /// from an old backup ([`Self::is_from_old_backup`]).
+    pub fn is_unproven(&self) -> bool {
+        self.is_from_old_backup() || self.marks().doubt.is_some()
+    }
+
+    /// What takes the place of this message when a backup of the account has
+    /// `copy` of it, under the ID of this one. `None` when this one stays.
+    ///
+    /// The copy is better when this phone cannot read the message or does not
+    /// know who wrote it, and the phone that wrote the backup could and did.
+    /// What was taken back here stays so.
+    pub fn better_copy(&self, mut copy: MessageRecord) -> Option<MessageRecord> {
+        let is_clear = |message: &Self| !message.is_unproven() && message.marks().unreadable.is_none();
+        if self.recalled_by().is_some() || is_clear(self) || !is_clear(&copy) {
+            return None;
+        }
+        copy.id = self.id.clone();
+        let marks = copy.marks();
+        if let (None, Some(stamp)) = (&marks.stamp, self.marks().stamp) {
+            // It tells the message from what a server sends around again.
+            let stamp = Some(stamp);
+            let _ = copy.set_marks(&Marks { stamp, ..marks });
+        }
+        Some(copy)
+    }
 }
 
 #[cfg(test)]

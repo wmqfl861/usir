@@ -27,7 +27,9 @@ from synapse.api import urls
 from synapse.config.homeserver import HomeServerConfig
 
 from tests.deploy.scripts import NO_OFFICIAL_SETTINGS, YAML_CONSTANTS, constants, functions
+from usir_synapse import UsirModule
 from usir_synapse.common.router import Group
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi
 from usir_synapse.community.rules import Limits
 from usir_synapse.governance.console import PATH as CONSOLE
 from usir_synapse.governance.evidence import EvidenceKey
@@ -106,7 +108,26 @@ def test_the_backend_pages_are_in_the_image_where_governance_reads_them(
     assert module["config"]["governance"] == {
         "admin_ui_dir": ADMIN_UI_DIR,
         "evidence_key_path": "/run/usir/evidence_key",
+        "watch_host": ["hs1.example.org"],
     }
+
+
+@pytest.mark.parametrize("site", ["www.example.org", "hs1.example.org"])
+def test_the_module_watches_the_certificate_of_every_name_that_the_proxy_answers_to(
+    tmp_path: Path, site: str
+) -> None:
+    others = {"PUSH_DOMAIN": "push.example.org", "DIRECTORY_DOMAIN": "directory.example.org"}
+    (module,) = server_yaml(tmp_path, SITE_DOMAIN=site, **others)["modules"]
+    watched = module["config"]["governance"]["watch_host"]
+    # The website may have the server's own name.
+    assert watched == list(dict.fromkeys(["hs1.example.org", *others.values(), site]))
+    # Each one has a site of the proxy's; the module takes them as they are.
+    for variable in ("USIR_DOMAIN", *(f"USIR_{name}" for name in (*others, "SITE_DOMAIN"))):
+        sites = [path.read_text(encoding="utf-8") for path in (DEPLOY / "ingress").iterdir()]
+        assert any(re.search(rf"^{{\${variable}}} {{$", text, re.M) for text in sites), variable
+    api = FakeModuleApi()
+    config = {"subpackages": ["governance"], "governance": {"watch_host": watched}}
+    UsirModule(UsirModule.parse_config(config), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
 
 
 def test_the_evidence_key_is_one_governance_reads() -> None:
@@ -261,6 +282,35 @@ def test_copies_of_other_servers_files_expire_and_this_servers_files_do_not(
     media = baseline_config(tmp_path).media
     assert media.media_retention_remote_media_lifetime_ms == 3 * 24 * 3600 * 1000
     assert media.media_retention_local_media_lifetime_ms is None
+
+
+def test_what_was_deleted_is_out_of_the_database_after_a_day(tmp_path: Path) -> None:
+    """Synapse keeps the original of a deleted message for a week by itself (issue #863)."""
+    assert "redaction_retention_period" not in load("synapse/production.yaml")  # loaded after it
+    assert baseline_config(tmp_path).server.redaction_retention_period == 24 * 3600 * 1000
+
+
+def test_synapse_purges_no_room_by_itself(tmp_path: Path) -> None:
+    """The module does, which knows what kind of room it is. Synapse has a job for every room
+    when none is written down, so there is one, and it is for none."""
+    assert "retention" not in load("synapse/production.yaml")  # loaded after it
+    retention = baseline_config(tmp_path).retention
+    assert retention.retention_enabled and retention.retention_purge_jobs
+    for job in retention.retention_purge_jobs:
+        # A job is for rooms that keep messages for longer than the one and up to the other.
+        assert None is not job.shortest_max_lifetime == job.longest_max_lifetime
+
+
+def test_an_account_can_fetch_all_files_of_a_full_community(tmp_path: Path) -> None:
+    """Whoever joins one on another server looks through what is there (issue #1205)."""
+    settings = load("synapse/production.yaml")  # loaded after it
+    assert not [key for key in settings if key.startswith("remote_media_download")]
+    limit = baseline_config(tmp_path).ratelimiting.remote_media_downloads
+    api = FakeModuleApi()
+    config = UsirModule.parse_config({"subpackages": ["media"]})
+    tunables = UsirModule(config, api, http=FakeAdminApi(api)).ctx.tunables
+    community = tunables.get("media.community_bytes")
+    assert isinstance(community, int) and limit.burst_count >= community > 0
 
 
 def test_an_account_gets_into_three_full_communities_in_a_row(tmp_path: Path) -> None:

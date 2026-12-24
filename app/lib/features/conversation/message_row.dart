@@ -51,6 +51,8 @@ class TimelineRowView extends StatelessWidget {
             text: texts.conversationNewMessages,
             strong: true,
           ),
+        if (row.beginsHandedOver)
+          TimelineLine(text: texts.conversationHandedOverFrom),
         switch (row.item) {
           TimelineItem_Message(:final message) => AnimatedContainer(
             duration: const Duration(milliseconds: 300),
@@ -86,8 +88,13 @@ class TimelineRowView extends StatelessWidget {
             ),
           },
         },
-        if (row.endsHandedOver)
-          TimelineLine(text: texts.conversationHandedOver),
+        if (row.endsHandedOver case final end?)
+          TimelineLine(
+            text: switch (end) {
+              HandOverEnd.all => texts.conversationHandedOver,
+              HandOverEnd.part => texts.conversationHandedOverTo,
+            },
+          ),
       ],
     );
   }

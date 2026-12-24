@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use serde_json::{Value, json};
 use usir_types::error::codes::M_NOT_FOUND;
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
@@ -651,6 +651,28 @@ fn the_owner_of_a_community_stays() {
     });
 }
 
+/// Whoever deletes their own account may use the address for a new one.
+#[test]
+fn a_stopped_account_keeps_what_it_logged_in_with() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let address = h.new_address(LoginMethod::Email);
+        let granted = log_in_by_mail(&h, &address, None).await.unwrap();
+        let account = enter(&h, &granted).await;
+        h.server.stop_account(&granted.user_id);
+        assert_eq!(refusal(account.takeover().await).0, ErrorKind::Unauthorized);
+        assert_eq!(
+            refusal(log_in_by_mail(&h, &address, None).await).1,
+            "M_USER_DEACTIVATED"
+        );
+
+        let key = h.key();
+        let user = h.server.add_key_account(&[key.public_key()]);
+        h.server.stop_account(&user);
+        assert_eq!(refusal(log_in_with_key(&h, &key).await).1, "M_USER_DEACTIVATED");
+    });
+}
+
 #[test]
 fn the_relay_has_a_limit() {
     block_on(async {
@@ -1207,6 +1229,90 @@ fn a_server_takes_only_files_it_has_heard_of() {
             refusal(too_late),
             (ErrorKind::Forbidden, USIR_MEDIA_NOT_ALLOWED.to_owned())
         );
+    });
+}
+
+/// So many bytes, of which no two pieces are the same.
+fn made_of(length: usize) -> Vec<u8> {
+    (0..length).map(|number| (number * number % 251) as u8).collect()
+}
+
+#[test]
+fn the_network_loses_files() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let owner = h.server.matrix().logged_in_client("owner").await;
+        let server = h.server.api(Some(&owner.session().unwrap().access_token));
+        let community = server.create_community(&open_community("a"), "request").await.unwrap();
+        let lost = |result: Result<()>| assert_eq!(refusal(result).0, ErrorKind::Network);
+        h.server.set_reachable(false);
+        lost(owner.reserve_media().await.map(drop));
+        h.server.set_reachable(true);
+
+        let bytes = made_of(30_000);
+        let file = new_file(&owner, &community, 30_000).await;
+        server.declare_media(&file).await.unwrap();
+        // The way breaks when half of the file is there.
+        let halves: Vec<_> = bytes.chunks(15_000).map(<[u8]>::to_vec).enumerate().collect();
+        let network = h.server.clone();
+        let breaks = stream::iter(halves).map(move |(number, half)| {
+            network.set_reachable(number == 0);
+            Ok(half)
+        });
+        lost(owner.upload_media(&file.uri, "image/png", 30_000, breaks.boxed()).await);
+        h.server.set_reachable(true);
+        assert_eq!(refusal(download(&owner, &file.uri).await).1, "M_NOT_YET_UPLOADED");
+        // All of it is there, although nobody has heard of that.
+        h.server.lose_next_answer();
+        lost(upload(&owner, &file.uri, &bytes).await);
+        let again = refusal(upload(&owner, &file.uri, &bytes).await);
+        assert_eq!(again.1, "M_CANNOT_OVERWRITE_MEDIA");
+
+        let mut there = owner.download_media(&file.uri).await.unwrap();
+        assert_eq!(there.size, Some(30_000));
+        let first = there.bytes.try_next().await.unwrap().unwrap();
+        assert_eq!(first, bytes[..FakeMatrix::PIECE]);
+        h.server.set_reachable(false);
+        lost(there.bytes.try_next().await.map(drop));
+        lost(download(&owner, &file.uri).await.map(drop));
+        h.server.set_reachable(true);
+        assert_eq!(download(&owner, &file.uri).await.unwrap(), bytes);
+    });
+}
+
+#[test]
+fn a_file_that_does_not_come_can_be_played() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let matrix = h.server.matrix();
+        let member = matrix.logged_in_client("member").await;
+        let uri = MediaUri::parse("mxc://elsewhere.usir.test/photo").unwrap();
+        let bytes = made_of(30_000);
+        matrix.put_file(&uri, &bytes);
+
+        // It stops, and goes on when the test wants it.
+        matrix.stop_files_after(Some(0));
+        let mut waits = Box::pin(member.download_media(&uri));
+        assert!((&mut waits).now_or_never().is_none());
+        matrix.stop_files_after(Some(1));
+        let mut there = waits.await.unwrap().bytes;
+        assert_eq!(there.next().await.unwrap().unwrap().len(), FakeMatrix::PIECE);
+        assert!(there.next().now_or_never().is_none());
+        matrix.stop_files_after(Some(2));
+        assert_eq!(there.next().await.unwrap().unwrap().len(), FakeMatrix::PIECE);
+        assert!(there.next().now_or_never().is_none());
+        matrix.fail_files(Some(UsirError::new(ErrorKind::RateLimited, M_LIMIT_EXCEEDED, "busy")));
+        assert_eq!(refusal(there.next().await.unwrap()).1, M_LIMIT_EXCEEDED);
+        assert_eq!(refusal(download(&member, &uri).await).1, M_LIMIT_EXCEEDED);
+
+        matrix.fail_files(None);
+        matrix.stop_files_after(None);
+        matrix.hide_file_sizes();
+        assert_eq!(member.download_media(&uri).await.unwrap().size, None);
+        assert_eq!(download(&member, &uri).await.unwrap(), bytes);
+        matrix.lose_file(&uri);
+        assert_eq!(refusal(download(&member, &uri).await).0, ErrorKind::NotFound);
+        assert_eq!(matrix.files_asked_for(), vec![uri; 5]);
     });
 }
 

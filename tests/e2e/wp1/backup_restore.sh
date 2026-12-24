@@ -24,8 +24,8 @@
 #    which something can be taken back count anew. Another --restore into the home
 #    now in use is refused.
 # 4. install.sh again as a new version (a made-up revision): it must back up
-#    into backups/before-upgrade first, a backup of the version before, and
-#    install as before.
+#    into backups/before-upgrade first, a backup of the version before, delete
+#    the one there from long ago, and install as before.
 # 5. what the operator does when a backup and its key are in other hands:
 #    bin/logout-all gives the service account another token, install.sh
 #    --new-secrets replaces the keys, the signing key and the certificates and
@@ -117,9 +117,17 @@ sql "INSERT INTO usir_governance_closures (space_id, state, closed_ts, dissolves
   SELECT room_id, 'closing', due - 7 * 86400000, due
   FROM rooms, (SELECT (extract(epoch FROM now()) * 1000)::bigint + 600000 AS due) AS ten_minutes
   LIMIT 1"
+# And that the operator was told of a full disk, on this machine.
+sql "INSERT INTO usir_governance_meta (name, value)
+  VALUES ('condition', '{\"since_ts\": 1, \"told\": {\"disk_full\": 2}}')
+  ON CONFLICT (name) DO UPDATE SET value = excluded.value"
 
 # ---- 2. backups ---------------------------------------------------------------------
+started=$(date +%s)
 "$home/bin/backup" --to "$work/backups" >/dev/null
+[ "$(sql "SELECT (value::json ->> 'made_ts')::bigint >= ${started}000
+  FROM usir_governance_meta WHERE name = 'backup'")" = t ] ||
+  fail "服务器不知道刚做好的备份：过几天会说没有备份"
 sleep 1
 "$home/bin/backup" --to "$work/backups" --keep 1 >"$work/backup.log"
 backups=("$work"/backups/usir-backup-*.tar.age)
@@ -192,6 +200,9 @@ pass "恢复后邀请码和可调数值都在，密钥、签名密钥和备份�
   AND value = '300' AND before_value = '365' AND before_until_ts >= $week_after")" = 1 ] ||
   fail "改短的保存期，恢复以后没有重新等 7 天"
 pass "备份之后可能撤销过的，恢复以后重新数天数：正在关闭的社群和改短的保存期"
+[ "$(sql "SELECT count(*) FROM usir_governance_meta
+  WHERE name = 'condition' AND (value::json ->> 'since_ts')::bigint = 1")" = 0 ] ||
+  fail "恢复以后，服务器还以为原来那台机器的磁盘和备份说的就是这一台"
 clients check
 pass "设备带着备份之后的同步位置回来，恢复之后别人发的消息和设备间消息都收到了，一次性密钥没有再发出去"
 status=0
@@ -204,11 +215,15 @@ rm -rf "$moved"
 # ---- 4. upgrade ---------------------------------------------------------------------------
 "$home/bin/usir-admin" config set relay.daily_mib=2048 >/dev/null
 before=$(setting USIR_REVISION)
+# From an upgrade long ago: it goes, although two are kept.
+long_ago=$home/backups/before-upgrade/usir-backup-$(setting USIR_DOMAIN)-20200101T000000Z.tar.age
+install -D -m 0600 /dev/null "$long_ago"
 if ! USIR_SOURCE_REVISION=$(printf '%040d' 1) bash "$install" --home "$home" >"$work/upgrade.log" 2>&1; then
   tail -n 40 "$work/upgrade.log" >&2
   fail "升级没有成功"
 fi
 grep -q '升级前的备份：' "$work/upgrade.log" || fail "升级前没有备份"
+[ ! -e "$long_ago" ] || fail "很久以前升级时的备份还在"
 upgrade=("$home"/backups/before-upgrade/usir-backup-*.tar.age)
 [ "${#upgrade[@]}" = 1 ] || fail "backups/before-upgrade 里应该有 1 个备份，有 ${#upgrade[@]} 个"
 "$home/bin/backup" --verify "${upgrade[0]}" >/dev/null || fail "升级前的备份没有通过 --verify"
@@ -216,7 +231,7 @@ made=$(age -d -i "$home/secrets/backup_key" "${upgrade[0]}" | tar -xOf - MANIFES
   sed -n 's/^revision=//p')
 [ "$made" = "$before" ] || fail "升级前的备份不是升级前的版本（$before）做的：$made"
 [ "$(setting USIR_REVISION)" = "$(printf '%040d' 1)" ] || fail "升级之后记下的版本不对"
-pass "版本变了，install.sh 升级前先把升级前的版本备份到 backups/before-upgrade，自检全部通过"
+pass "版本变了，install.sh 升级前先把升级前的版本备份到 backups/before-upgrade，删掉很久以前的那个，自检全部通过"
 
 # ---- 5. a backup and its key in other hands -------------------------------------------------
 # The service account's tokens as hashes: one at a time, another after every start.

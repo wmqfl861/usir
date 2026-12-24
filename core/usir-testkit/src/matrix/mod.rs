@@ -4040,7 +4040,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
-        self.download(from)
+        self.download(from).await
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {

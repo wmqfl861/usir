@@ -12,6 +12,14 @@
   "@conversationHandedOver": {
     "description": "A line below the history that somebody else handed over, or whose keys came from a backup."
   },
+  "conversationHandedOverFrom": "从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。",
+  "@conversationHandedOverFrom": {
+    "description": "A line above the first of some messages that somebody else handed over, or whose keys came from a backup. The app could check who wrote those before it."
+  },
+  "conversationHandedOverTo": "从这里开始，App 又能核实消息是谁写的了。",
+  "@conversationHandedOverTo": {
+    "description": "A line below the last of such messages, when there is a line above the first of them, too."
+  },
   "conversationBeginning": "会话从这里开始",
   "@conversationBeginning": {
     "description": "Above the first message of a conversation."
@@ -68,6 +76,16 @@
   "@conversationPeerConfirmed": {
     "description": "A line in a private chat."
   },
+  "conversationMemberInvited": "{who}被邀请进社群",
+  "@conversationMemberInvited": {
+    "description": "A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.",
+    "placeholders": {
+      "who": {
+        "type": "String",
+        "example": "周予安 "
+      }
+    }
+  },
   "conversationMemberJoined": "{name} 加入了社群",
   "@conversationMemberJoined": {
     "description": "A line in a channel.",
@@ -88,23 +106,23 @@
       }
     }
   },
-  "conversationMemberRemoved": "{name} 被移出社群",
+  "conversationMemberRemoved": "{who}被移出社群",
   "@conversationMemberRemoved": {
-    "description": "A line in a channel.",
+    "description": "A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.",
     "placeholders": {
-      "name": {
+      "who": {
         "type": "String",
-        "example": "周予安"
+        "example": "周予安 "
       }
     }
   },
-  "conversationMemberBanned": "{name} 被移出社群并拉黑",
+  "conversationMemberBanned": "{who}被移出社群并拉黑",
   "@conversationMemberBanned": {
-    "description": "A line in a channel.",
+    "description": "A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.",
     "placeholders": {
-      "name": {
+      "who": {
         "type": "String",
-        "example": "周予安"
+        "example": "周予安 "
       }
     }
   },
@@ -115,6 +133,34 @@
       "what": {
         "type": "String",
         "example": "周予安 被移出社群"
+      }
+    }
+  },
+  "conversationMembers": "{others, plural, =0{{name} } other{{name} 等 {count} 人}}",
+  "@conversationMembers": {
+    "description": "Who was invited, removed or banned, at the start of a sentence that goes on with that. One member, or several of whom only one is named. The count has all of them.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周予安"
+      },
+      "others": {
+        "type": "int",
+        "example": "2"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "conversationMembersUnnamed": "{count, plural, =1{一名成员} other{{count} 名成员}}",
+  "@conversationMembersUnnamed": {
+    "description": "The same when this phone knows the name of none of them.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
       }
     }
   },

@@ -1,0 +1,67 @@
+[subject]
+U社 服务器要你处理：${about}
+
+[subject_more]
+${about}、${more}
+
+[subject_disk_full]
+磁盘马上就满
+
+[subject_disk_low]
+磁盘快满了
+
+[subject_certificate_late]
+证书没有续上
+
+[subject_backup_late]
+好几天没有做成备份
+
+[disk_full]
+${server_name} 的磁盘只剩 ${free}，一共 ${total}，马上就满。满了以后数据库会停下来，谁也用不了这台服务器，请今天就处理。
+
+[disk_low]
+${server_name} 的磁盘只剩 ${free}，一共 ${total}。满了以后数据库会停下来，谁也用不了这台服务器，请在那以前处理。
+
+[disk_help]
+在服务器上运行下面这条，看看是什么占了地方：
+
+sudo du -xh --max-depth=2 /opt/usir | sort -h | tail
+
+backups 里是备份，复制到别的机器上以后，旧的可以删掉。data/synapse 里是用户上传的文件，data/postgres 里是消息：这两样多的，请把服务器的磁盘加大，也可以在后台的“存储额度”页把额度改小，在“保留期”页把保存期改短。
+
+[certificate_late]
+下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：
+
+${certificates}
+
+[certificate]
+${name}：${expires}（UTC）到期
+
+[certificate_help]
+平时证书不用管，会自己续。多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。在服务器上运行自检，它会说出这次为什么不成，改好以后怎样马上再试一次：
+
+sudo /opt/usir/bin/selfcheck
+
+[backup_late]
+${server_name} 已经 ${days} 天没有做成备份，最近一次是 ${made}（UTC）。服务器坏了、数据被误删了，要靠备份才找得回来。
+
+[backup_never]
+${server_name} 还没有做过备份。服务器坏了、数据被误删了，要靠备份才找得回来。
+
+[backup_help]
+在服务器上运行下面这条做一次，做不成时它会说出原因：
+
+sudo /opt/usir/bin/backup --keep 7
+
+要每天自动做，新建文件 /etc/cron.d/usir-backup，里面写一行：
+
+30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
+
+做好的备份在这台服务器的 /opt/usir/backups 里，还要复制到别的机器上。用别的办法备份的，比如云服务商的快照，运行下面这条，就不再提醒备份：
+
+usir-admin config set governance.backup_days=0
+
+[closing]
+这封邮件是这台服务器自己发的，后台的“概况”页也写着这些。还没有处理好的，每周再提醒一次。都不想收，就在服务器上运行：
+
+usir-admin config set governance.condition_emails=false

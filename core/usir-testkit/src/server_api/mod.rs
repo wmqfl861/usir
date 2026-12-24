@@ -23,12 +23,13 @@
 //! that come from elsewhere ([`FakeServer::last_code`],
 //! [`FakeServer::sign_in`]), invite codes, accounts that replaced their key
 //! ([`FakeServer::add_key_account`]) or that the operator suspended
-//! ([`FakeServer::set_suspension`]), and a network that loses a request or
-//! an answer ([`FakeServer::set_reachable`],
-//! [`FakeServer::lose_next_answer`]). What there is of communities outside of
-//! the [`FakeMatrix`] comes from [`FakeServer::add_community_elsewhere`],
-//! [`FakeServer::set_directory`] and [`FakeServer::add_file`]. The reports
-//! that came in are in [`FakeServer::reports`].
+//! ([`FakeServer::set_suspension`]) or stopped
+//! ([`FakeServer::stop_account`]), and a network that loses a request or an
+//! answer ([`FakeServer::set_reachable`], [`FakeServer::lose_next_answer`]).
+//! What there is of communities outside of the [`FakeMatrix`] comes from
+//! [`FakeServer::add_community_elsewhere`], [`FakeServer::set_directory`] and
+//! [`FakeServer::add_file`]. The reports that came in are in
+//! [`FakeServer::reports`].
 
 mod communities;
 pub mod conformance;
@@ -255,6 +256,8 @@ struct Account {
     owner: Owner,
     login_guard: Option<Guard>,
     deactivated: bool,
+    /// The operator has deactivated it: what it logged in with stays taken.
+    banned: bool,
     owned_communities: i64,
 }
 
@@ -561,6 +564,16 @@ impl FakeServer {
         };
     }
 
+    /// Test control: the operator stops the account of `user` for good. What
+    /// it logged in with lets nobody in any more, and unlike after its owner
+    /// has deleted it, nobody gets a new account with that either.
+    pub fn stop_account(&self, user: &UserId) {
+        if let Some(account) = self.lock().accounts.get_mut(user) {
+            (account.deactivated, account.banned) = (true, true);
+        }
+        self.matrix.delete_account(user);
+    }
+
     /// Test control: the account has used up what it may send through the
     /// relay today, or not any more. Every account of the server at once.
     pub fn set_relay_used_up(&self, used_up: bool) {
@@ -578,6 +591,7 @@ impl Account {
             owner,
             login_guard: None,
             deactivated: false,
+            banned: false,
             owned_communities: 0,
         }
     }
@@ -662,12 +676,15 @@ impl State {
     }
 
     /// The account of somebody with an address or with an account at a login
-    /// service. A deleted one has given both up.
-    fn account_of(&self, owner: &Owner) -> Option<UserId> {
+    /// service. One that they deleted has given both up. Fails for one that
+    /// the operator has stopped.
+    fn account_of(&self, owner: &Owner) -> Result<Option<UserId>> {
         let mut accounts = self.accounts.iter();
-        accounts
-            .find(|(_, account)| account.owner == *owner && !account.deactivated)
-            .map(|(user, _)| user.clone())
+        let theirs = accounts.find(|(_, account)| account.owner == *owner && (!account.deactivated || account.banned));
+        match theirs {
+            Some((_, account)) if account.deactivated => Err(deactivated()),
+            theirs => Ok(theirs.map(|(user, _)| user.clone())),
+        }
     }
 
     /// Fails as long as the account wants its login passphrase as well.
@@ -1000,7 +1017,7 @@ impl ServerApi for FakeServerApi {
             };
             let (owner, invite_code) = (Owner::Address(open.to.clone()), invite_code.clone());
             // A refusal from here on leaves the code usable.
-            let result = match state.account_of(&owner) {
+            let result = match state.account_of(&owner)? {
                 Some(user) => {
                     state.check_login_guard(&user, login_guard, now)?;
                     self.log_in(&user, false)
@@ -1044,7 +1061,7 @@ impl ServerApi for FakeServerApi {
                 return Err(nonce_mismatch());
             }
             let owner = Owner::Person(login.service, token.person.clone());
-            if let Some(user) = state.account_of(&owner) {
+            if let Some(user) = state.account_of(&owner)? {
                 state.server_nonces.remove(&login.server_nonce);
                 return Ok(self.log_in(&user, false));
             }
@@ -1233,7 +1250,7 @@ impl ServerApi for FakeServerApi {
                     return Err(refused(USIR_AUTH_CODE_EXPIRED, json!({})));
                 };
                 let (scope, user, owner) = (scope.clone(), user.clone(), Owner::Address(open.to.clone()));
-                if state.account_of(&owner).as_ref() != Some(&user) {
+                if state.account_of(&owner)?.as_ref() != Some(&user) {
                     state.code_sessions.remove(&session.id);
                     return Err(wrong_account());
                 }
@@ -1260,7 +1277,7 @@ impl ServerApi for FakeServerApi {
                 }
                 let owner = Owner::Person(*service, token.person.clone());
                 let (scope, user) = (scope.clone(), user.clone());
-                let is_theirs = state.account_of(&owner).as_ref() == Some(&user);
+                let is_theirs = state.account_of(&owner)?.as_ref() == Some(&user);
                 state.reauths.remove(reauth_id);
                 match is_theirs {
                     true => self.credential(state, now, &user, scope),

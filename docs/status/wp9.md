@@ -13,7 +13,7 @@ Android 上核心库连得上 HTTPS 服务器了，由系统校验证书（#74�
 - Kotlin 这一边在 `app/rust_builder/android/`：`CoreLibrary` 加载核心库、交给它应用的 `Context`，插件在 Dart 代码运行之前调用；`CertificateVerifier` 用系统的信任管理器校验证书。没有用 `rustls-platform-verifier` 自带的组件，因为它连不上放吊销列表的主机时会拒绝好的证书，还信任用户自己装的 CA。做法、理由和剩下的风险见 [ADR 0016](../adr/0016-android-certificate-checks.md)。
 - App 的发布包原来没有 `INTERNET` 权限（只有调试包有），已补上。网络安全配置写明只信任系统自带的 CA；Android 7 上另外带一份 Let's Encrypt 的根证书，那时的系统还没有它，而服务器的证书几乎都来自 Let's Encrypt。
 - 自检（`runSelfcheck`）可以带一台服务器的地址，多做一次 HTTPS 请求；不带时照旧不联网。
-- Android 7 的一些手机，内核比 3.17 旧，没有 `getrandom`。那里 rustls 用的加密库 AWS-LC 第一次要随机数之前，要等内核记的余量到 256 位；别的程序每读一次 `/dev/urandom` 余量就少一些，等不到时第一次连接一直卡着（#635）。现在核心库替内核答这一问：`/dev/random` 读得到了，就说明余量攒够过一次，不用再等。做法和理由写在 `core/usir-platform/src/android/entropy.rs`。在 Android 7.0 的模拟器上对照过：没有这一处时两遍都卡住，直到往内核里加余量才接着走；有了以后，余量一直在 256 以下，九条测试都通过，约 2 秒。流水线里只有 Android 15 的模拟器，7.0 的是手动跑的。
+- Android 7 的一些手机，内核比 3.17 旧，没有 `getrandom`。那里 rustls 用的加密库 AWS-LC 第一次要随机数之前，要等内核记的余量到 256 位；别的程序每读一次 `/dev/urandom` 余量就少一些，等不到时第一次连接一直卡着（#635）。现在核心库替内核答这一问：`/dev/random` 读得到了，就说明余量攒够过一次，不用再等。做法和理由写在 `core/usir-platform/src/android/entropy.rs`。在 Android 7.0 的模拟器上对照过：没有这一处时两遍都卡住，直到往内核里加余量才接着走；有了以后，余量一直在 256 以下，九条测试都通过，约 2 秒。手机编译用的是 Android 15 的模拟器，7.0 的每晚跑一遍（`e2e-nightly` 的 `android-7`）。
 - 测试：
   - `tests/e2e/wp9/android_https.sh` 在模拟器上跑 `app/integration_test/https_test.dart`：一台证书没有问题的服务器，六台证书各错一处的（名字不对、过期、自签、CA 只装在用户的证书库里、缺中间证书、只能给客户端用）。每次合并到主干后由手机编译流水线运行。
   - `app/android/check_release.sh` 核对两个发布包里权限、JNI 要用的类和函数都在，也由手机编译流水线运行。
@@ -74,6 +74,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 安卓手机收得到推送了。登录以后，App 向谷歌服务或 UnifiedPush 的分发应用要一个地址，交给服务器登记；推送来了显示一条通知，点了打开 App。App 被系统结束以后也收得到，大多不到两秒，数字在 ADR 0027 的“试验”里。
 
 - 原生的一半在 `app/android/` 的 `org.usir.app.push`。`GooglePush` 和 `UnifiedPush` 要地址，只用系统的广播和一次服务调用，没有用两边的组件。`Arrival` 收推送，不启动 Flutter：核心库解开推送，App 在前台就交给 App，不在就去读那条消息，再由 `MessageNotice` 显示通知。
+- App 没有打开时登记也不断（ADR 0027 第 8 条）：分发应用说地址变了，或者一天没有打开过 App，由手机的作业（`Registrar.kt`）请核心库告诉服务器，不启动 Flutter。模拟器上核对过：地址变了、服务器忘了这部手机、服务器一时答不上来，都自己接上；别的 App 冒充分发应用不算数。
 - Dart 的一半是 `app/lib/platform/push.dart` 的 `PhonePush`。有账号在用、用户也准许显示通知，才去要地址；退出登录或用户不准了，就撤销。给页面用的有：点了通知要去的房间（`tapped`），为什么收不到（`problem`），手机上有哪几条路、用户选了哪条（`ways`、`choose`）。
 - 开 App 时还没有网，要不到地址不算“收不到”（`problem` 不变）；连上账号的服务器以后自己再要一次，还要不到才报 `noService`。
 - 国内几家厂商的手机很快结束不在屏幕上的 App，也不让它自己启动，除非用户在厂商自己的设置页里准许。`ways.maker` 说是哪一家：华为（含荣耀）、小米、OPPO（含一加、真我）、vivo、三星，别的是 `null`。`openMakersSettings` 打开那一页，打不开就打开系统里这个 App 的设置，好几家的开关从那里也找得到。只有三星公开了怎样打开，别家的名字是从网上收集的（`Maker.kt`），还没有在真手机上试过。
@@ -215,7 +216,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（#399）。安装包没有问题，不急。
 - 编 iOS 的 App 时 Flutter 提醒：`usir_rust_builder` 只支持 CocoaPods，不支持 Swift Package Manager，以后的 Flutter 会当作错误。升级 Flutter 之前要改。
 
 ## 正在等什么

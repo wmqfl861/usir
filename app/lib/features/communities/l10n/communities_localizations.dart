@@ -939,11 +939,11 @@ abstract class CommunitiesLocalizations {
   /// **'频道里有不在社群里的账号'**
   String get communitiesOutsiders;
 
-  /// Explains communitiesOutsiders.
+  /// Explains communitiesOutsiders. Listed is yes when the accounts are below it, which only the owner and admins see.
   ///
   /// In zh, this message translates to:
-  /// **'成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，请问问服务器的运营者。'**
-  String get communitiesOutsidersText;
+  /// **'成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，{listed, select, yes{请问问服务器的运营者} other{请告诉群主或管理员，他们看得到是哪些账号}}。'**
+  String communitiesOutsidersText(String listed);
 
   /// Below the first account IDs of communitiesOutsiders, which only the owner and admins see: how many more there are.
   ///
@@ -1202,6 +1202,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。'**
   String get communitiesFilesHandedOver;
+
+  /// A line in the list of files, the newest of which come first: below the last of those that the line before this one is about.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里往下的文件，App 又能核实是谁上传的了。'**
+  String get communitiesFilesHandedOverTo;
 
   /// On a group file that came with an old backup file.
   ///

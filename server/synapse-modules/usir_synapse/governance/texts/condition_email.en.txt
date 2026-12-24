@@ -1,0 +1,67 @@
+[subject]
+Your U社 server needs you: ${about}
+
+[subject_more]
+${about}, ${more}
+
+[subject_disk_full]
+its disk is almost full
+
+[subject_disk_low]
+its disk is filling up
+
+[subject_certificate_late]
+its certificate has not been renewed
+
+[subject_backup_late]
+no backup for days
+
+[disk_full]
+The disk of ${server_name} has only ${free} left of ${total} and is almost full. Once it is full, the database stops and nobody can use the server any more. Please deal with it today.
+
+[disk_low]
+The disk of ${server_name} has only ${free} left of ${total}. Once it is full, the database stops and nobody can use the server any more. Please deal with it before that.
+
+[disk_help]
+To see what takes up the space, run this on the server:
+
+sudo du -xh --max-depth=2 /opt/usir | sort -h | tail
+
+The backups are in backups: once they are copied to another machine, you can delete the old ones. The files that users uploaded are in data/synapse, and the messages in data/postgres. If these are what takes up the space, give the server a larger disk; in the web console, you can also lower the storage quotas and shorten how long things are kept.
+
+[certificate_late]
+The ingress proxy should have renewed the certificates of these names long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:
+
+${certificates}
+
+[certificate]
+${name}: expires on ${expires} (UTC)
+
+[certificate_help]
+Certificates usually renew themselves. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. The self-check says why it failed this time, and how to try again at once when you have fixed it:
+
+sudo /opt/usir/bin/selfcheck
+
+[backup_late]
+${server_name} has not made a backup for ${days} days. The last one is from ${made} (UTC). If the server breaks or data is deleted by mistake, only a backup brings it back.
+
+[backup_never]
+${server_name} has never made a backup. If the server breaks or data is deleted by mistake, only a backup brings it back.
+
+[backup_help]
+Run this on the server to make one. If it cannot, it says why:
+
+sudo /opt/usir/bin/backup --keep 7
+
+To make one every day, create the file /etc/cron.d/usir-backup with this line:
+
+30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log
+
+The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, run this to hear no more about backups:
+
+usir-admin config set governance.backup_days=0
+
+[closing]
+This server sent the email itself. The overview of the web console shows the same. It writes again every week about what still needs you. To stop these emails, run this on the server:
+
+usir-admin config set governance.condition_emails=false

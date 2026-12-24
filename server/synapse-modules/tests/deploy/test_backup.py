@@ -16,12 +16,15 @@ pg_restore, Synapse on restored data, the self-check) runs in
 
 from __future__ import annotations
 
+import contextlib
+import datetime
 import fcntl
 import hashlib
 import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import tarfile
@@ -31,7 +34,15 @@ from pathlib import Path
 
 import pytest
 
-from tests.deploy.scripts import DEPLOY, NO_OFFICIAL_SETTINGS, bash, constants, functions
+from tests.deploy.scripts import (
+    DEPLOY,
+    MODULES,
+    NO_OFFICIAL_SETTINGS,
+    bash,
+    constants,
+    functions,
+)
+from usir_synapse.governance.condition import _get_txn
 
 TAR = shutil.which("tar") or "tar"
 DOMAIN = "hs1.example.org"
@@ -418,15 +429,23 @@ BACKUP_FUNCTIONS = (
     "check_parts",
     "archive",
     "write_archive",
+    "backups_in",
     "prune",
+    "note_backup",
     "backup",
 )
 
 
-def compose_stand_in(calls: Path, *, running: bool = True, dump: bool = True) -> str:
-    """docker compose as backup.sh calls it: the databases answer, pg_dump writes."""
+def compose_stand_in(
+    calls: Path, *, running: bool = True, dump: bool = True, notes: bool = True
+) -> str:
+    """docker compose as backup.sh calls it: the databases answer, pg_dump writes.
+
+    ``notes``: the database takes down that there is a backup.
+    """
     ps = "echo db-container" if running else ":"
     pg_dump = "printf 'PGDMP fake dump'" if dump else "return 1"
+    noted = "echo 'INSERT 0 1'" if notes else "echo 'ERROR: no such table' >&2; return 1"
     return f"""
 compose() {{
   echo "$*" >>"{calls}"
@@ -437,6 +456,7 @@ compose() {{
     *"SHOW server_version"*) echo 18.1 ;;
     *"directory-db pg_dump"*) printf 'PGDMP fake directory' ;;
     *pg_dump*) {pg_dump} ;;
+    *"INSERT INTO usir_governance_meta"*) {noted} ;;
     *) echo "unexpected: compose $*" >&2; return 1 ;;
   esac
 }}
@@ -452,6 +472,7 @@ def run_backup(
     keep: str = "",
     running: bool = True,
     dump: bool = True,
+    notes: bool = True,
     free: str = "echo 99999999",
     cwd: Path | None = None,
     then: str = "",
@@ -468,7 +489,7 @@ def run_backup(
     done = bash(
         "backup.sh",
         BACKUP_FUNCTIONS,
-        compose_stand_in(calls, running=running, dump=dump)
+        compose_stand_in(calls, running=running, dump=dump, notes=notes)
         + f"free_kb() {{ {free}; }}\n{then}\n"
         + "STAGE='' PARTIAL='' SCRATCH='' STARTED=() UNPACKING='' UNSAFE=''\nbackup",
         env={"HOME_DIR": str(home), "DEST": dest, "KEEP": keep},
@@ -516,6 +537,48 @@ def test_a_backup_with_stand_ins_for_docker_and_age(tmp_path: Path, fake_age: Pa
         "exec -T db pg_dump -U synapse -d synapse --format=custom"
         " --exclude-table-data=e2e_one_time_keys_json"
     )
+
+
+def noted(calls: list[str]) -> list[str]:
+    """The statements that tell the server of a backup."""
+    statement = r"-Atc (INSERT INTO usir_governance_meta .*?excluded\.value)"
+    return re.findall(statement, "\n".join(calls), re.S)
+
+
+def test_the_server_is_told_when_the_last_backup_is_from(tmp_path: Path, fake_age: Path) -> None:
+    """As the module reads it (usir_synapse/governance/condition.py)."""
+    done, calls = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    assert "INSERT" not in done.stdout and done.stderr == ""
+    with tarfile.open(made(tmp_path / "usir" / "backups")[-1]) as archive:
+        manifest = archive.extractfile("MANIFEST")
+        assert manifest is not None
+        (created,) = re.findall(r"^created=(.*)$", manifest.read().decode(), re.M)
+    (statement,) = noted(calls)
+    table = MODULES / "usir_synapse/governance/migrations/011_meta.sql"
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(table.read_text(encoding="utf-8"))
+        for _ in range(2):  # the next one takes its place
+            db.execute(statement)
+        backup_ts, told = _get_txn(db.cursor())
+    assert told is None
+    assert backup_ts == datetime.datetime.fromisoformat(created).timestamp() * 1000
+
+
+def test_a_backup_that_the_server_is_not_told_of_counts_all_the_same(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    done, _ = run_backup(tmp_path, fake_age, notes=False, keep="1")
+    assert done.returncode == 0
+    assert "没有记进数据库" in done.stderr
+    (new,) = made(tmp_path / "usir" / "backups")
+    assert f"备份写好了：{new}" in done.stdout
+
+
+def test_a_backup_that_failed_is_not_told_of(tmp_path: Path, fake_age: Path) -> None:
+    done, calls = run_backup(tmp_path, fake_age, dump=False)
+    assert done.returncode == 1
+    assert noted(calls) == []
 
 
 def test_a_stopped_database_is_started_and_stopped_again(tmp_path: Path, fake_age: Path) -> None:
@@ -931,6 +994,17 @@ def test_too_little_room_stops_the_backup(
     assert not list(backups.glob(".stage.*"))
 
 
+@pytest.mark.parametrize("missing_kb", [0, 1])
+def test_a_gigabyte_is_left_for_the_database(missing_kb: int) -> None:
+    """A full disk stops it, so it comes before the backup."""
+    free = 5 * 1024 + 1024**2 - missing_kb
+    asked = f'free_kb() {{ echo {free}; }}\nneed_space /srv 5120 "这次备份"'
+    done = bash("backup.sh", ("need_space",), asked)
+    said = "" if missing_kb == 0 else "错误：/srv 所在的磁盘只剩 1028 MB。这次备份要 5 MB，另外要留"
+    assert (done.returncode, done.stderr[: len(said) or None]) == (missing_kb, said)
+    assert missing_kb == 0 or "另外要留 1024 MB，不然数据库会写不进去。清出空间" in done.stderr
+
+
 # -- --unpack and --verify, with the stand-in for age ----------------------------------------
 
 UNPACK_FUNCTIONS = (
@@ -1333,13 +1407,78 @@ def test_keep_leaves_the_newest_backups_of_this_server(tmp_path: Path) -> None:
     (dest / "before-upgrade").mkdir()
     done = bash(
         "backup.sh",
-        ("prune",),
+        ("backups_in", "prune"),
         "prune",
-        env={"DEST": str(dest), "KEEP": "2", "DOMAIN": DOMAIN},
+        env={"HOME_DIR": str(tmp_path / "usir"), "DEST": str(dest), "KEEP": "2", "DOMAIN": DOMAIN},
     )
     assert done.returncode == 0, done.stderr
     assert sorted(p.name for p in dest.iterdir()) == sorted([*ours[-2:], *others, "before-upgrade"])
     assert done.stdout.count("删掉较早的备份") == 3
+
+
+# -- backups made before upgrades ------------------------------------------------------------
+
+
+def aged(days: float, domain: str = DOMAIN) -> str:
+    """The name of a backup made so many days ago."""
+    made = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)
+    return f"usir-backup-{domain}-{made:%Y%m%dT%H%M%SZ}.tar.age"
+
+
+def before_upgrades(home: Path, *names: str) -> Path:
+    directory = home / "backups" / "before-upgrade"
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (directory / name).write_text("x")
+    return directory
+
+
+def left_in(directory: Path) -> set[str]:
+    return {path.name for path in directory.iterdir()}
+
+
+@pytest.mark.parametrize("dest", ["", "elsewhere", "before-upgrade"])
+def test_a_backup_before_an_upgrade_goes_after_a_month(
+    tmp_path: Path, fake_age: Path, dest: str
+) -> None:
+    """With the next backup, wherever that goes: nobody goes back to the version before any
+    more, and what people have deleted since is still in it."""
+    home = tmp_path / "usir"
+    make_install(home)
+    others = {aged(400, "hs2.example.org"), "notes.txt", f".{aged(400)}.partial"}
+    directory = before_upgrades(home, aged(400), aged(29.01), *others)
+    done, _ = run_backup(
+        tmp_path,
+        fake_age,
+        dest={"": "", "elsewhere": str(tmp_path / "disk")}.get(dest, str(directory)),
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.count("删掉升级前的备份") == 2
+    new = left_in(directory) - others
+    assert len(new) == (dest == "before-upgrade") and others <= left_in(directory)
+    assert len(made(home / "backups")) == (2 if dest == "" else 1)  # the others stay
+
+
+def test_a_backup_before_a_recent_upgrade_stays(tmp_path: Path, fake_age: Path) -> None:
+    make_install(tmp_path / "usir")
+    directory = before_upgrades(tmp_path / "usir", aged(28.9), aged(0.5))
+    before = left_in(directory)
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    assert left_in(directory) == before
+
+
+def test_no_backup_goes_when_none_was_made_or_others_can_change_its_directory(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    make_install(tmp_path / "usir")
+    directory = before_upgrades(tmp_path / "usir", aged(400))
+    failed, _ = run_backup(tmp_path, fake_age, dump=False)
+    assert failed.returncode == 1 and len(left_in(directory)) == 1
+    directory.chmod(0o777)
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0 and len(left_in(directory)) == 1
+    assert f"没有清理 {directory} 里升级前的旧备份：{directory} 的属主是 " in done.stderr
 
 
 def test_one_backup_at_a_time(tmp_path: Path) -> None:

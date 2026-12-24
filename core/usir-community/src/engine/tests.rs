@@ -50,6 +50,7 @@ mod gone;
 mod identity;
 mod manage;
 mod members;
+mod operator;
 mod origin;
 mod outside;
 mod outsiders;

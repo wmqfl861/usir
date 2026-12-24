@@ -584,8 +584,9 @@ class ReportStore:
         would be the newest however many came in since."""
         return await self._db.run_db_interaction("usir_governance_reports_open", _open_txn, now_ms)
 
-    async def viewed(self, report_id: str, ts: int) -> None:
-        await self._db.run_db_interaction(
+    async def viewed(self, report_id: str, ts: int, *, along: DatabaseRunner | None = None) -> None:
+        """``along``: what logs the change with it (``ActionLog.along``), as for ``resolve``."""
+        await (along or self._db).run_db_interaction(
             "usir_governance_report_viewed",
             _execute_txn,
             "UPDATE usir_governance_reports SET evidence_viewed_ts = ? WHERE report_id = ?",
@@ -593,10 +594,16 @@ class ReportStore:
         )
 
     async def resolve(
-        self, report_id: str, outcome: str | None, note: str | None, ts: int | None
+        self,
+        report_id: str,
+        outcome: str | None,
+        note: str | None,
+        ts: int | None,
+        *,
+        along: DatabaseRunner | None = None,
     ) -> None:
         """Records the outcome, or with None takes it back."""
-        await self._db.run_db_interaction(
+        await (along or self._db).run_db_interaction(
             "usir_governance_report_resolve",
             _execute_txn,
             "UPDATE usir_governance_reports SET outcome = ?, resolution_note = ?, resolved_ts = ?"
@@ -1137,8 +1144,9 @@ class ReportsApi:
                 item["content"] = revealed.get("content", {})
             evidence.append(item)
         if items is not None:
-            await self._reports.store.viewed(report.report_id, self._clock_ms())
-            await self._log.record(who, "report.view_evidence", report.report_id, None)
+            entry = ("report.view_evidence", report.report_id, None)
+            log = self._log.along(who, lambda _: [entry])
+            await self._reports.store.viewed(report.report_id, self._clock_ms(), along=log)
         return 200, {"v": 1, "evidence": evidence}
 
     async def resolve(self, call: Call) -> tuple[int, dict[str, Any]]:
@@ -1151,8 +1159,8 @@ class ReportsApi:
             raise invalid("outcome")
         note = note_in(body)
         now = self._clock_ms()
-        await self._reports.store.resolve(report.report_id, outcome, note, now)
-        await self._log.record(who, "report.resolve", report.report_id, note)
+        log = self._log.along(who, lambda _: [("report.resolve", report.report_id, note)])
+        await self._reports.store.resolve(report.report_id, outcome, note, now, along=log)
         resolved = replace(report, outcome=outcome, note=note, resolved_ts=now)
         return 200, {"v": 1, "report": await self._body(resolved)}
 
@@ -1160,7 +1168,8 @@ class ReportsApi:
         who = actor(call)
         report = await self._reports.find(call.params["report_id"])
         if report.resolved_ts is not None:
-            await self._reports.store.resolve(report.report_id, None, None, None)
-            await self._log.record(who, "report.reopen", report.report_id, None)
+            entry = ("report.reopen", report.report_id, None)
+            log = self._log.along(who, lambda _: [entry])
+            await self._reports.store.resolve(report.report_id, None, None, None, along=log)
             report = replace(report, outcome=None, note=None, resolved_ts=None)
         return 200, {"v": 1, "report": await self._body(report)}

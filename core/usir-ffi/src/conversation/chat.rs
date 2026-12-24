@@ -24,7 +24,7 @@ use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
 use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
-use super::content::{content, quoted, text_to_send};
+use super::content::{content, quoted, text_to_send, unproven};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
@@ -32,8 +32,8 @@ use super::{Backend, draft, not_here};
 use crate::api::chats::ChatAlert;
 use crate::api::conversation::{
     ConversationState, Draft, HistoryStart, MessageAction, MessageContent, MessageSender, MessageView, MuteState,
-    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, UnprovenReason,
-    WaitReason, WindowStart,
+    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason,
+    WindowStart,
 };
 use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
@@ -463,11 +463,8 @@ impl Timeline for Messages {
             let at_ms = record.timestamp.as_millis();
             // A later version may have written one that this one does not
             // know.
-            let item = record.note().map(|note| TimelineItem::Note {
-                id,
-                at_ms,
-                note: note.into(),
-            });
+            let note = record.note().and_then(line);
+            let item = note.map(|note| TimelineItem::Note { id, at_ms, note });
             return Ok(item.map(|item| Shown { item, quotes: None }));
         }
         let is_own = record.sender == self.me;
@@ -505,7 +502,7 @@ impl Timeline for Messages {
             content,
             quote,
             mentions_me: false,
-            unproven: record.is_from_old_backup().then_some(UnprovenReason::OldBackup),
+            unproven: unproven(record),
             sending,
             path: mark(&paths),
         };
@@ -514,7 +511,7 @@ impl Timeline for Messages {
     }
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
-        record.sender != self.me && !record.is_note() && record.recalled_by().is_none()
+        record.sender != self.me && view::counts_as_unread(record)
     }
 
     fn about(&self, change: &ArchiveChange) -> Anew {
@@ -560,14 +557,17 @@ fn answered(content: &Value) -> Option<MessageId> {
     content[DM_KEY]["reply_to"].as_str().map(MessageId::new)
 }
 
-impl From<archive::TimelineNote> for TimelineNote {
-    fn from(note: archive::TimelineNote) -> Self {
-        match note {
-            archive::TimelineNote::ChatStarted => Self::ChatStarted,
-            archive::TimelineNote::PeerLeft => Self::PeerLeft,
-            archive::TimelineNote::ServerBlocked => Self::ServerBlocked,
-            archive::TimelineNote::PeerConfirmed => Self::PeerConfirmed,
-        }
+/// A line between the messages as the app shows it; `None` for one that only
+/// channels have.
+fn line(note: archive::TimelineNote) -> Option<TimelineNote> {
+    match note {
+        archive::TimelineNote::ChatStarted => Some(TimelineNote::ChatStarted),
+        archive::TimelineNote::PeerLeft => Some(TimelineNote::PeerLeft),
+        archive::TimelineNote::ServerBlocked => Some(TimelineNote::ServerBlocked),
+        archive::TimelineNote::PeerConfirmed => Some(TimelineNote::PeerConfirmed),
+        archive::TimelineNote::Members { .. }
+        | archive::TimelineNote::Renamed { .. }
+        | archive::TimelineNote::Encrypted => None,
     }
 }
 

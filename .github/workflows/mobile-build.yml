@@ -136,9 +136,9 @@ jobs:
         # Gradle itself, its plugins and the Android libraries. A released
         # version never changes, so a run that finds them here does not ask
         # the repositories, and a wrong answer cannot fail it (#367: a 404
-        # for a file the plugin portal has). The NDK and CMake the plugins
-        # want are not in here: the Android Gradle plugin installs them. The
-        # licenses pipeline reads the same cache.
+        # for a file the plugin portal has). The CMake that a plugin wants
+        # is not in here: the Android Gradle plugin installs it. The licenses
+        # pipeline reads the same cache.
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -213,19 +213,6 @@ jobs:
           flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
           echo "- release packages (arm64-v8a, x86_64): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           ls -l build/app/outputs/flutter-apk/
-      - name: page size of the core library
-        if: env.PACKAGES == 'true'
-        # Android 15 devices can use 16 KB pages; every LOAD segment of the
-        # library must be aligned to at least that.
-        run: |
-          readelf="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for apk in app/build/app/outputs/flutter-apk/app-*-release.apk; do
-            unzip -o -q "$apk" 'lib/*/libusir_ffi.so' -d "$RUNNER_TEMP/$(basename "$apk" .apk)"
-          done
-          for lib in "$RUNNER_TEMP"/app-*-release/lib/*/libusir_ffi.so; do
-            echo "$lib: $(du -h "$lib" | cut -f1)"
-            "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
-          done
       - name: what the core library needs in the packages
         if: env.PACKAGES == 'true'
         timeout-minutes: 5

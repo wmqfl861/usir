@@ -335,7 +335,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   }
 
   @override
-  String get accountErrorDeleted => '这个账号已经注销，不能再登录。';
+  String get accountErrorDeleted => '这个账号已经注销，或者被服务器的运营者停用了，不能再登录。';
 
   @override
   String get accountErrorOtherAccount => '这次登录的是另一个账号，手机上的内容没有变。请用原来的账号登录。';
@@ -513,6 +513,12 @@ class AccountLocalizationsZh extends AccountLocalizations {
   String get accountNoticeDeviceGone => '账号不在这台手机上登录了，现在只能看';
 
   @override
+  String get accountNoticeStopped => '账号多半被运营者停用了，现在只能看';
+
+  @override
+  String get accountNoticeGone => '服务器上没有这个账号了，留下的记录只能看';
+
+  @override
   String get accountNoticeDeleted => '账号已经注销，留下的记录只能看';
 
   @override
@@ -551,7 +557,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountDeviceGoneText =>
-      '多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥，或者注销了账号。这台手机上的聊天记录还在，只能看。';
+      '多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥、注销了账号，或者服务器的运营者停用了它。这台手机上的聊天记录还在，只能看。';
 
   @override
   String get accountDeviceGoneNotYou => '都不是你做的？';
@@ -562,8 +568,22 @@ class AccountLocalizationsZh extends AccountLocalizations {
       'key': '对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。',
       'other': '登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。',
     });
-    return '那就有人进了你的账号。马上在这里重新登录，让那台手机退出。$_temp0';
+    return '那多半是有人进了你的账号。马上在这里重新登录，让那台手机退出。$_temp0';
   }
+
+  @override
+  String get accountStoppedHeading => '账号多半被停用了';
+
+  @override
+  String get accountStoppedText =>
+      '服务器的运营者暂停过这个账号。现在申诉的时间过了，服务器也不认得这台手机了：多半是运营者停用了它，那就恢复不了了；也可能是账号在另一台手机上登录了。重新登录一次就知道。这台手机上的聊天记录还能看，也能导出。';
+
+  @override
+  String get accountGoneHeading => '服务器上没有这个账号了';
+
+  @override
+  String get accountGoneText =>
+      '它已经注销，或者被服务器的运营者停用了，不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。';
 
   @override
   String get accountDeletedHeading => '账号已经注销';

@@ -15562,8 +15562,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 4:
         return TimelineNote_Member(
           name: dco_decode_opt_String(raw[1]),
-          change: dco_decode_member_change(raw[2]),
-          byOperator: dco_decode_bool(raw[3]),
+          others: dco_decode_u_32(raw[2]),
+          change: dco_decode_member_change(raw[3]),
+          byOperator: dco_decode_bool(raw[4]),
         );
       case 5:
         return TimelineNote_ChannelRenamed(name: dco_decode_String(raw[1]));
@@ -21753,10 +21754,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return TimelineNote_PeerConfirmed();
       case 4:
         var var_name = sse_decode_opt_String(deserializer);
+        var var_others = sse_decode_u_32(deserializer);
         var var_change = sse_decode_member_change(deserializer);
         var var_byOperator = sse_decode_bool(deserializer);
         return TimelineNote_Member(
           name: var_name,
+          others: var_others,
           change: var_change,
           byOperator: var_byOperator,
         );
@@ -27825,11 +27828,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(3, serializer);
       case TimelineNote_Member(
         name: final name,
+        others: final others,
         change: final change,
         byOperator: final byOperator,
       ):
         sse_encode_i_32(4, serializer);
         sse_encode_opt_String(name, serializer);
+        sse_encode_u_32(others, serializer);
         sse_encode_member_change(change, serializer);
         sse_encode_bool(byOperator, serializer);
       case TimelineNote_ChannelRenamed(name: final name):

@@ -56,7 +56,7 @@
   "keysErrorNotRegistered": "No account on {server} has these words. Check each word and their order, and whether you signed up on another server.",
   "keysErrorSuperseded": "This account has replaced its key, and this backup is void. Use the one you made when you replaced it. If you never did, somebody else has taken the account over, and nobody can bring it back.",
   "keysErrorClock": "The time on this phone is too far off for the server. Let the phone set its time automatically in its settings, then try again.",
-  "keysErrorDeleted": "This account was deleted. Its key can never be registered again.",
+  "keysErrorDeleted": "This account was deleted, or the operator of the server closed it. Its key can never be registered again.",
   "keysErrorNoNew": "This server takes no new key identities at the moment. The key stays on this phone, and you can register it later.",
   "keysErrorDisabled": "This server no longer lets anyone log in with a key identity.",
   "keysErrorInviteRequired": "A new account on this server needs an invite code. Please enter one.",

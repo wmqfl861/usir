@@ -437,6 +437,9 @@ sealed class HistoryStart with _$HistoryStart {
 
 /// What happened to the membership of somebody.
 enum MemberChange {
+  /// Was invited. The keys of the messages go to them from then on.
+  invited,
+
   /// Joined.
   joined,
 
@@ -1129,13 +1132,20 @@ sealed class TimelineNote with _$TimelineNote {
   /// it stands above the line, where the time it was written puts it.
   const factory TimelineNote.peerConfirmed() = TimelineNote_PeerConfirmed;
 
-  /// Somebody joined the community, left it, or was taken out of it. In
-  /// which channel it shows is up to the core library: in one at most.
+  /// Some came into the community or went out of it, one right after the
+  /// other. The core library gives only what the operator of the
+  /// community's server did there: in a large community a line for
+  /// everybody who comes or goes would bury the messages. It shows in one
+  /// channel at most, the first chat that the account is in.
   const factory TimelineNote.member({
-    /// The nickname in the community, if this phone knows it.
+    /// The nickname in the community of one of them, if this phone knows
+    /// one.
     String? name,
 
-    /// What happened.
+    /// How many there are besides that one. It grows while this goes on.
+    required int others,
+
+    /// What happened to all of them.
     required MemberChange change,
 
     /// Neither the owner nor an admin nor the member is on record for
@@ -1151,6 +1161,7 @@ sealed class TimelineNote with _$TimelineNote {
   }) = TimelineNote_ChannelRenamed;
 
   /// From here on the messages of the channel are end-to-end encrypted.
+  /// Before that they were not.
   const factory TimelineNote.encrypted() = TimelineNote_Encrypted;
 }
 
@@ -1168,8 +1179,9 @@ enum UnprovenReason {
   /// backup after a change of phones. So this phone cannot check who wrote
   /// the message. All of the history from before this phone was there is
   /// like that, and the app says so once, where the messages after it
-  /// begin, not at every one. Only in the channels of encrypted
-  /// communities.
+  /// begin, not at every one. In a private chat, too, where a few of them
+  /// can stand between messages that this phone could check, because the
+  /// phone that wrote those sent them once more.
   handedOver,
 }
 

@@ -201,7 +201,7 @@ class KeysLocalizationsZh extends KeysLocalizations {
   String get keysErrorClock => '手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。';
 
   @override
-  String get keysErrorDeleted => '这个账号已经注销。它的密钥以后也不能再注册。';
+  String get keysErrorDeleted => '这个账号已经注销，或者被服务器的运营者停用了。它的密钥以后也不能再注册。';
 
   @override
   String get keysErrorNoNew => '这台服务器现在不接受新的密钥身份。密钥还在这台手机里，可以以后再来注册。';

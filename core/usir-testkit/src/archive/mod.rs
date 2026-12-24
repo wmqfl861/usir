@@ -40,6 +40,10 @@ struct Inner {
     files_begun: u64,
     /// The files that somebody writes.
     written: HashSet<FileId>,
+    /// Test control: see [`MemoryArchive::fill_up`].
+    is_full: bool,
+    /// Test control: see [`MemoryArchive::damage_file`].
+    damaged: HashSet<FileId>,
 }
 
 impl Inner {
@@ -80,6 +84,8 @@ impl MemoryArchive {
                 takes_turns: false,
                 files_begun: 0,
                 written: HashSet::new(),
+                is_full: false,
+                damaged: HashSet::new(),
             })),
         }
     }
@@ -88,6 +94,27 @@ impl MemoryArchive {
     /// nothing.
     pub fn fail_next_commit(&self) {
         self.lock().fails = true;
+    }
+
+    /// Test control: from now on there is no space for more of any file.
+    pub fn fill_up(&self) {
+        self.lock().is_full = true;
+    }
+
+    /// Test control: there is space again.
+    pub fn make_room(&self) {
+        self.lock().is_full = false;
+    }
+
+    /// Test control: how many files there are that belong to nothing.
+    pub fn files_of_nobody(&self) -> usize {
+        self.lock().data.files.of_nobody()
+    }
+
+    /// Test control: what is on the storage is no longer what was written of
+    /// this file.
+    pub fn damage_file(&self, id: &FileId) {
+        self.lock().damaged.insert(id.clone());
     }
 
     /// Test control: from now on, whoever reads or writes messages, records
@@ -182,7 +209,7 @@ impl Data {
     }
 
     /// The mutation that adds `row`; `None` when there is something in its
-    /// place.
+    /// place, and the row is no better.
     fn missing(&self, row: ArchiveRow) -> Option<Mutation> {
         match row {
             ArchiveRow::Setting { key, value } => {
@@ -206,13 +233,14 @@ impl Data {
                 empty.then_some(Mutation::SetUnread { conversation, count })
             }
             ArchiveRow::Message(message) => {
-                let there = self.conversations.get(&message.conversation);
-                let channel = there.filter(|there| there.record.kind == ConversationKind::Channel);
-                let event = message.event_id.as_ref();
-                let is_there = channel
-                    .zip(event)
-                    .is_some_and(|(channel, event)| channel.of_event(event).is_some());
-                (!is_there).then_some(Mutation::InsertMessage(message))
+                let conversation = self.conversations.get(&message.conversation)?;
+                let is_channel = conversation.record.kind == ConversationKind::Channel;
+                let event = message.event_id.as_ref().filter(|_| is_channel);
+                let there = event.and_then(|event| conversation.of_event(event));
+                match there.or_else(|| conversation.messages.get(&message.id)) {
+                    Some(there) => there.better_copy(message).map(Mutation::PutMessage),
+                    None => Some(Mutation::InsertMessage(message)),
+                }
             }
         }
     }

@@ -49,10 +49,14 @@ pub(crate) async fn follow<S, T: Clone + PartialEq>(
 pub(crate) fn session_state(state: &State) -> SessionState {
     // To the app a suspended account is one to read. A phone that is still
     // taking it over goes on with that first.
-    let suspension = state.suspension.as_ref().filter(|_| state.phase == Phase::SignedIn);
+    let is_suspended = state.phase == Phase::SignedIn && state.suspension.is_some();
+    let suspension = state
+        .suspension
+        .as_ref()
+        .filter(|_| state.phase != Phase::TakeoverPending);
     SessionState {
         phase: match state.phase {
-            Phase::SignedIn if suspension.is_some() => SessionPhase::ReadOnly,
+            Phase::SignedIn if is_suspended => SessionPhase::ReadOnly,
             Phase::SignedOut => SessionPhase::SignedOut,
             Phase::SignedIn => SessionPhase::SignedIn,
             Phase::TakeoverPending => SessionPhase::TakeoverPending,
@@ -63,7 +67,7 @@ pub(crate) fn session_state(state: &State) -> SessionState {
         reason: state
             .reason
             .map(Into::into)
-            .or(suspension.map(|_| SessionReason::AccountSuspended)),
+            .or(is_suspended.then_some(SessionReason::AccountSuspended)),
         suspension: suspension.map(|suspension| AccountSuspension {
             since_ms: suspension.since.as_millis(),
             appeal_until_ms: suspension.appeal_until.as_millis(),
@@ -83,7 +87,9 @@ impl From<Reason> for SessionReason {
             Reason::LoggedOut => Self::LoggedOut,
             Reason::LogInAgain => Self::LogInAgain,
             Reason::DeviceGone => Self::DeviceGone,
+            Reason::AccountStopped => Self::AccountStopped,
             Reason::AccountDeleted => Self::AccountDeleted,
+            Reason::AccountGone => Self::AccountGone,
             Reason::TakeoverEnded => Self::TakeoverEnded,
             Reason::ArchiveKeyMissing => Self::ArchiveKeyMissing,
             Reason::ArchiveDamaged => Self::ArchiveDamaged,
@@ -302,9 +308,10 @@ pub(crate) mod tests {
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_testkit::transport::FakeLocalNetwork;
     use usir_types::clock::timeout;
+    use usir_types::error::codes::M_USER_DEACTIVATED;
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{Clock, ErrorKind, JoinMode, UserId};
+    use usir_types::{Clock, ErrorKind, JoinMode, UserId, UsirError};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
@@ -478,6 +485,12 @@ pub(crate) mod tests {
 
         /// Logs in as the owner of `address`, and gives the account.
         pub(crate) async fn log_in(&self, world: &World, address: &str) -> (auth::LoginOutcome, Option<String>) {
+            let outcome = self.try_log_in(world, address).await.unwrap();
+            (outcome, self.core.user_id())
+        }
+
+        /// The same where the server may not let them in.
+        async fn try_log_in(&self, world: &World, address: &str) -> Result<auth::LoginOutcome, UsirError> {
             world.clock.advance(Duration::from_secs(60));
             let to = auth::CodeAddress::Email {
                 address: address.to_owned(),
@@ -487,8 +500,7 @@ pub(crate) mod tests {
             let code = world
                 .server
                 .last_code(&server_api::CodeAddress::Email(address.to_owned()));
-            let outcome = self.auth.log_in_with_code(code.unwrap(), None).await.unwrap();
-            (outcome, self.core.user_id())
+            self.auth.log_in_with_code(code.unwrap(), None).await
         }
     }
 
@@ -566,6 +578,16 @@ pub(crate) mod tests {
         new.hears(state(SessionPhase::ReadOnly, user.as_deref(), kept)).await;
     }
 
+    /// What the app gets to know of a [`World::suspend`] at `since_ms`.
+    fn told(since_ms: i64) -> AccountSuspension {
+        AccountSuspension {
+            since_ms,
+            appeal_until_ms: since_ms + 2_592_000_000,
+            reason: Some(ReportReason::Spam),
+            message: Some("三次了。\n再有就删掉。".to_owned()),
+        }
+    }
+
     /// To the app it is an account to read, although its login goes on.
     #[tokio::test]
     async fn the_operator_suspends_an_account() {
@@ -580,12 +602,7 @@ pub(crate) mod tests {
         let since_ms = world.clock.now().as_millis();
         world.suspend(&account, true);
         let suspended = SessionState {
-            suspension: Some(AccountSuspension {
-                since_ms,
-                appeal_until_ms: since_ms + 2_592_000_000,
-                reason: Some(ReportReason::Spam),
-                message: Some("三次了。\n再有就删掉。".to_owned()),
-            }),
+            suspension: Some(told(since_ms)),
             ..state(
                 SessionPhase::ReadOnly,
                 user.as_deref(),
@@ -616,6 +633,32 @@ pub(crate) mod tests {
 
         world.suspend(&account, false);
         world.meanwhile(step, new.hears(signed_in)).await;
+    }
+
+    /// The server only says that it does not know the phone any more.
+    #[tokio::test]
+    async fn the_operator_stops_an_account() {
+        let step = Duration::from_secs(10);
+        let world = World::new();
+        let phone = world.phone().await;
+        let (_, user) = phone.log_in(&world, "alice@mail.test").await;
+        phone.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
+        let (account, suspension) = (UserId::new(user.clone().unwrap()), told(world.clock.now().as_millis()));
+        world.suspend(&account, true);
+        let hears = |reason| {
+            phone.hears(SessionState {
+                suspension: Some(suspension.clone()),
+                ..state(SessionPhase::ReadOnly, user.as_deref(), Some(reason))
+            })
+        };
+        world.meanwhile(step, hears(SessionReason::AccountSuspended)).await;
+
+        world.clock.advance(Duration::from_secs(30 * 24 * 60 * 60));
+        world.server.stop_account(&account);
+        world.meanwhile(step, hears(SessionReason::AccountStopped)).await;
+        let refused = phone.try_log_in(&world, "alice@mail.test").await.unwrap_err();
+        assert_eq!(refused.code, M_USER_DEACTIVATED);
+        hears(SessionReason::AccountGone).await;
     }
 
     #[tokio::test]

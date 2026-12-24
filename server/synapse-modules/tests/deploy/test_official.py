@@ -44,7 +44,7 @@ def test_a_server_without_them_has_none_of_it(tmp_path: Path) -> None:
     config = module(tmp_path)
     assert set(config["auth"]) == {"identity_key_path", "admin_link_key_path", "updates"}
     assert "directory" not in config
-    assert set(config["governance"]) == {"admin_ui_dir", "evidence_key_path"}
+    assert set(config["governance"]) == {"admin_ui_dir", "evidence_key_path", "watch_host"}
     assert not (tmp_path / "secrets/synapse/directory_assertion_key").exists()
 
 

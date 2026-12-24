@@ -58,8 +58,13 @@ FORMAT=usir-server-backup-1
 # With directory.dump or data/site/given, for servers that have the community directory
 # or the website; all others stay with the format that versions before it read too.
 FORMAT_OFFICIAL=usir-server-backup-2
-# Room left on a disk after the dump or the backup, in KiB.
-MARGIN_KB=102400
+# Room left on a disk after the dump or the backup, in KiB: enough for the database to go
+# on until somebody has made more, also where the disk is written to by others meanwhile.
+MARGIN_KB=1048576
+# A backup made before an upgrade goes with the first new backup after this many days
+# (prune). Where one is made every day, that is 30 days at most, which is what the official
+# server promises for its backups (docs/launch.md).
+BEFORE_UPGRADE_DAYS=29
 # How long a backup waits for another one to finish, in seconds.
 LOCK_WAIT=3600
 # The owners and groups a restore keeps: root and those that install.sh gives
@@ -86,7 +91,7 @@ usage() {
 把这台 U社 服务器备份成一个加密的文件：数据库、密钥、Synapse 的文件和证书，装了社群目录的还有
 目录的数据库，装了官网的还有给过 publish-site 的东西。服务器不用停。
 备份用 secrets/backup_recipient 加密，只有 secrets/backup_key 解得开。这个密钥不在备份里：
-另外存一份，恢复时要用。
+另外存一份，恢复时要用。做好以后，升级前自动做的备份（backups/before-upgrade）满 29 天的删掉。
 
   --to DIR        备份写到哪个目录，默认 <安装目录>/backups。只有 root 写得进去的目录才行
   --keep N        写好后这个目录里只留这台服务器最新的 N 个备份，更早的删掉
@@ -486,10 +491,10 @@ free_kb() {
 # need_space DIR KIB WHAT: KIB and MARGIN_KB free on the disk of DIR. A disk
 # that the database is on must not fill up.
 need_space() {
-  local free need=$(($2 + MARGIN_KB))
+  local free
   free=$(free_kb "$1")
-  [ "$free" -ge "$need" ] ||
-    die "$1 所在的磁盘只剩 $((free / 1024)) MB，$3要 $((need / 1024)) MB。清出空间，或者用 --to 写到别的磁盘"
+  [ "$free" -ge $(($2 + MARGIN_KB)) ] ||
+    die "$1 所在的磁盘只剩 $((free / 1024)) MB。$3要 $(($2 / 1024)) MB，另外要留 $((MARGIN_KB / 1024)) MB，不然数据库会写不进去。清出空间，或者用 --to 写到别的磁盘"
 }
 
 # Before the dumps: the size of the tables without their indexes, more than the
@@ -604,18 +609,50 @@ write_archive() {
   has_directory_dump "$HOME_DIR" "$STAGE/entries"
 }
 
-# Keep the newest KEEP backups of this server in DEST, by the time in their names.
+# backups_in DIR: the backups of this server there, oldest first, by the time in their names.
+backups_in() {
+  find "$1" -maxdepth 1 -type f -name 'usir-backup-*.tar.age' -printf '%f\n' |
+    grep -E "^usir-backup-${DOMAIN//./\\.}-[0-9]{8}T[0-9]{6}Z\\.tar\\.age\$" | sort
+}
+
+# With a new backup made, the old ones go: all but the newest KEEP in DEST and, wherever the
+# new one went, those that install.sh made before upgrades BEFORE_UPGRADE_DAYS ago or
+# earlier, the last one too. By then nobody goes back to the version before, and what people
+# have deleted since is still in them.
 prune() {
-  [ -n "$KEEP" ] || return 0
-  local pattern i
+  local upgrades=$HOME_DIR/backups/before-upgrade i oldest
   local -a backups
-  pattern="^usir-backup-${DOMAIN//./\\.}-[0-9]{8}T[0-9]{6}Z\\.tar\\.age\$"
-  mapfile -t backups < <(find "$DEST" -maxdepth 1 -type f -name 'usir-backup-*.tar.age' -printf '%f\n' |
-    grep -E "$pattern" | sort)
-  for ((i = 0; i < ${#backups[@]} - KEEP; i++)); do
-    rm -f "${DEST:?}/${backups[i]}"
-    say "删掉较早的备份 ${backups[i]}"
+  if [ -n "$KEEP" ]; then
+    mapfile -t backups < <(backups_in "$DEST")
+    for ((i = 0; i < ${#backups[@]} - KEEP; i++)); do
+      rm -f "${DEST:?}/${backups[i]}"
+      say "删掉较早的备份 ${backups[i]}"
+    done
+  fi
+  [ -d "$upgrades" ] || return 0
+  upgrades=$(cd "$upgrades" && pwd -P)
+  if ! safe_dir "$upgrades"; then
+    warn "没有清理 $upgrades 里升级前的旧备份：$UNSAFE，root 以外的用户能换掉它"
+    return 0
+  fi
+  oldest=usir-backup-$DOMAIN-$(date -u -d "$BEFORE_UPGRADE_DAYS days ago" +%Y%m%dT%H%M%SZ).tar.age
+  mapfile -t backups < <(backups_in "$upgrades")
+  for i in "${!backups[@]}"; do
+    [[ ${backups[i]} < $oldest ]] || break
+    rm -f "${upgrades:?}/${backups[i]}"
+    say "删掉升级前的备份 ${backups[i]}：满 $BEFORE_UPGRADE_DAYS 天了"
   done
+}
+
+# note_backup SECONDS: when the last backup is from, for the backend's overview and the
+# letters to the operator, which say when there was none for days
+# (usir_synapse/governance/condition.py). The backup itself is made by now: without the
+# table, on a server older than it, or without the database, this is only a note.
+note_backup() {
+  psql_value "INSERT INTO usir_governance_meta (name, value)
+    VALUES ('backup', '{\"made_ts\": ${1}000}')
+    ON CONFLICT (name) DO UPDATE SET value = excluded.value" >/dev/null ||
+    warn "备份做好了，只是没有记进数据库（见上面）：后台和给运营者的邮件不知道有这一次"
 }
 
 backup() {
@@ -670,6 +707,7 @@ backup() {
   write_archive "$PARTIAL"
   mv -T "$PARTIAL" "$DEST/$name"
   PARTIAL=""
+  note_backup "$now"
   rm -rf "$STAGE"
   STAGE=""
   prune

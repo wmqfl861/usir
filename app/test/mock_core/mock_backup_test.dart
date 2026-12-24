@@ -177,6 +177,8 @@ void main() {
       (SessionReason.loggedOut, BackupOrigin.unknown),
       (SessionReason.logInAgain, BackupOrigin.unknown),
       (SessionReason.deviceGone, BackupOrigin.unknown),
+      (SessionReason.accountStopped, BackupOrigin.unknown),
+      (SessionReason.accountGone, BackupOrigin.unknown),
       (SessionReason.accountDeleted, BackupOrigin.unknown),
       // Still logged in, and importing sends nothing.
       (SessionReason.accountSuspended, BackupOrigin.own),

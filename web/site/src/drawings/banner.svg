@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 1024 500">
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <!-- The app's banner in Google Play, docs/stores/google/banner.png (WP9), as lines: people of -->
+  <!-- a community and a user, as the app shows them, and a lock. It says no word, so that it -->
+  <!-- goes with every language. -->
+  <defs>
+    <linearGradient id="banner-back" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1024" y2="500">
+      <stop stop-color="#3d70f2"/>
+      <stop offset="1" stop-color="#1f4fc6"/>
+    </linearGradient>
+    <linearGradient id="banner-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#6fa8d6"/>
+      <stop offset=".5" stop-color="#f6d9b8"/>
+      <stop offset="1" stop-color="#fbeedd"/>
+    </linearGradient>
+    <linearGradient id="banner-mist" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fff4e6" stop-opacity=".4"/>
+    </linearGradient>
+    <clipPath id="banner-photo">
+      <rect x="246" y="172" width="270" height="180" rx="14"/>
+    </clipPath>
+  </defs>
+  <path fill="url(#banner-back)" d="M0 0H1024V500H0Z"/>
+  <circle fill="#fff" fill-opacity=".08" cx="130" cy="470" r="230"/>
+  <circle fill="#fff" fill-opacity=".08" cx="900" cy="40" r="280"/>
+  <circle fill="#9c3f74" cx="196" cy="100" r="28"/>
+  <circle fill="#8a5a1c" cx="196" cy="204" r="28"/>
+  <circle fill="#36753f" cx="196" cy="420" r="28"/>
+  <g fill="#fff">
+    <circle cx="196" cy="93" r="9.5"/>
+    <circle cx="196" cy="197" r="9.5"/>
+    <circle cx="196" cy="413" r="9.5"/>
+    <path d="M177.2 120.7A19 18 0 0 1 214.8 120.7A28 28 0 0 1 177.2 120.7Z"/>
+    <path d="M177.2 224.7A19 18 0 0 1 214.8 224.7A28 28 0 0 1 177.2 224.7Z"/>
+    <path d="M177.2 440.7A19 18 0 0 1 214.8 440.7A28 28 0 0 1 177.2 440.7Z"/>
+    <rect x="238" y="60" width="322" height="80" rx="20"/>
+    <rect x="238" y="164" width="286" height="196" rx="20"/>
+    <rect x="238" y="392" width="210" height="56" rx="20"/>
+    <circle cx="786" cy="124" r="56"/>
+  </g>
+  <g fill="#d3e0ff">
+    <rect x="566" y="214" width="292" height="80" rx="20"/>
+    <rect x="536" y="326" width="322" height="80" rx="20"/>
+  </g>
+  <g fill="#5c5f66" fill-opacity=".45">
+    <rect x="262" y="84" width="250" height="10" rx="5"/>
+    <rect x="262" y="108" width="170" height="10" rx="5"/>
+    <rect x="262" y="416" width="150" height="10" rx="5"/>
+    <rect x="590" y="238" width="220" height="10" rx="5"/>
+    <rect x="590" y="262" width="120" height="10" rx="5"/>
+  </g>
+  <g clip-path="url(#banner-photo)">
+    <path fill="url(#banner-sky)" d="M246 172H516V352H246Z"/>
+    <circle fill="#fff6df" cx="439.5" cy="239.5" r="12.2"/>
+    <path fill="#a9bfd4" d="M246 352V255L263 251L274 243L291 235L308 248L319 240L336 249L353 243L364 235L381 226L398 241L409 233L426 244L443 243L454 235L471 230L488 248L499 240L516 253V352Z"/>
+    <path fill="url(#banner-mist)" d="M246 260H516V293H246Z"/>
+    <path fill="#7f9fbb" d="M246 352V262L263 275L274 267L291 275L308 269L319 261L336 251L353 267L364 259L381 271L398 263L409 256L426 244L443 262L454 255L471 269L488 268L499 260L516 255V352Z"/>
+    <path fill="url(#banner-mist)" d="M246 280H516V314H246Z"/>
+    <path fill="#557a94" d="M246 352V303L263 295L274 287L291 275L308 289L319 282L336 291L353 284L364 276L381 264L398 287L409 279L426 298L443 296L454 288L471 282L488 283L499 275L516 271V352Z"/>
+    <path fill="url(#banner-mist)" d="M246 303H516V336H246Z"/>
+    <path fill="#2f5560" d="M246 352V287L263 305L274 297L291 311L308 324L319 316L336 325L353 327L364 320L381 318L398 330L409 322L426 329L443 323L454 315L471 305L488 298L499 291L516 280V352Z"/>
+    <path fill="url(#banner-mist)" d="M246 330H516V363H246Z"/>
+  </g>
+  <g fill="#2459d6">
+    <path d="M566 351L592 366L566 381Z"/>
+    <rect x="761" y="118" width="50" height="38" rx="8"/>
+  </g>
+  <g fill="none" stroke="#2459d6">
+    <path stroke-width="5" stroke-linecap="round" d="M614 360v12M623.4 354v24M632.8 346v40M642.2 352v28M651.6 342v48M661 349v34M670.4 357v18M679.8 351v30M689.2 344v44M698.6 353v26M708 359v14M717.4 355v22M726.8 347v38M736.2 342v48M745.6 350v32M755 356v20M764.4 352v28M773.8 345v42M783.2 354v24M792.6 358v16M802 350v32M811.4 355v22M820.8 360v12M830.2 357v18"/>
+    <path stroke-width="8" d="M771 120V110A15 15 0 0 1 801 110V120"/>
+  </g>
+  <circle fill="#fff" cx="786" cy="137" r="6"/>
+</svg>

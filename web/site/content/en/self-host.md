@@ -32,8 +32,9 @@ Of the 20 GB, the system, Docker and the images take about 6 GB; the rest is for
 | A full community (5000 people, 30 channels), on whichever server it was created, as long as someone on yours is in it | About 2.5 GB |
 | A channel of 5000 people on your server with 1000 messages a day | About 4 GB |
 | Files that people upload | No more than the storage limits you set |
+| Pictures and files fetched from other servers | Deleted when nobody has opened them for three days. With less than 2 GB of disk left, no more are fetched until there is room again |
 | Files in reported messages, kept with the report | No more than 1 GB for each account that reports, unless you change it in the console |
-| The backups made before upgrades | The newest 2 are kept, each with the database and all files, so on a server with many files plan for three times their size |
+| The backups made before upgrades | 2 at most, each with the database and all files, so on a server with many files plan for three times their size |
 
 ## Installing {#install}
 
@@ -90,7 +91,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing and when there are new reports, see [Hearing of new versions](#updates) and [Hearing of new reports](#report-emails). It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
@@ -251,6 +252,21 @@ usir-admin config set governance.report_emails=false
 
 **Without a mail server there are no emails, so look for yourself:** open the console's page Overview once a day; it says how many reports are waiting. Even with the emails, look every few days, as one may have ended up in the spam folder.
 
+### Disk, backups and certificates {#condition}
+
+When the disk is full, the database stops and nobody can use the server any more. When the backup fails every night, you find out on the day you need one. When the certificate is not renewed, nobody's app can connect from the day it expires. So the server looks at these three every hour. The console's page Overview says how they are, and puts what needs you at the top, with what to run on the server. If you left an address, you also get an email, and again every week about what still needs you:
+
+- The disk is filling up: less than 15% of it is left, and less than 20 GB. Once the old backups are copied to another machine, you can delete them. If files and messages take up the space, get a larger disk, or lower the storage limits and shorten how long things are kept in the console. With less than 2 GB left, your people can no longer open pictures and files from other servers that yours has not fetched yet.
+- `/opt/usir/bin/backup` has not made a backup for 3 days, or never since the installation. For how to make one every day, see [Backups](#backup).
+- A certificate was not renewed when it should have been. Usually it renews itself. Run the [self-check](#selfcheck); it says why not. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. When you have fixed it, run `docker compose restart ingress` in `/opt/usir` to try again at once; otherwise it can take up to six hours.
+
+If you back up in another way, such as with snapshots of your provider, the first command stops the reminders about backups. The second stops all of these emails:
+
+```sh
+usir-admin config set governance.backup_days=0
+usir-admin config set governance.condition_emails=false
+```
+
 ### Blocking servers, and other Matrix servers {#blocking}
 
 Enter a server name on the console's page Blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
@@ -308,7 +324,7 @@ Do not download the installer again to upgrade. The one that set up the server s
 
 The same command changes options: write them after it. If there is a newer version, it is installed as well.
 
-When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept, until a later backup finds them 29 days old and deletes them. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
 
 ::: server-release
 ### A server that cannot reach GitHub {#without-github}
@@ -335,7 +351,7 @@ Nobody knows that you run a server, so nobody can write to you about it. The ser
 - If you left an address with `--operator-email`, you get one email for each security update. Without a mail server there is none.
 - The check of the server has a line about it, and while a security update is missing, the log has a warning every day.
 
-You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails):
+You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails) or the [disk is filling up](#condition):
 
 ```sh
 sudo usir-admin upgrade --operator-email you@example.org
@@ -378,6 +394,8 @@ Afterwards, look at the console's page Overview. For the communities that were b
 
 Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
 
+On another machine, write the line for the daily backup again: it is not part of the backup.
+
 ### The database or a backup got into other hands {#leak}
 
 If it is only a backup and not its key, there is nothing to do: nobody can open it without the key. If it is an unencrypted copy of the database, take steps 1, 2, 4 and 5. If it is a backup together with its key, the server's disk or a snapshot of it, or if someone who ran the server no longer does, take all five:
@@ -386,7 +404,7 @@ If it is only a backup and not its key, there is nothing to do: nobody can open 
 2. Revoke the invite codes that still work, because the database holds them in the clear: `usir-admin invite list` lists them all and `usir-admin invite revoke <code>` revokes one. Then send new ones to the people you want to invite.
 3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the same command the new one with `--smtp-password-file`.
 4. Make a new backup and delete the old ones you do not need. If you ever have to restore an old one, add `--logout-all` to the command, and `--new-secrets` as well if you replaced the keys.
-5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join (gone 7 days after a request is settled). What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
+5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join (gone a day after a request is settled). What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
 
 If someone got into the server itself, do not use that machine any more, because the programs on it may have been changed. Set up a new one and restore a backup from before it happened, with `--logout-all --new-secrets` added to the command, then take steps 2, 4 and 5.
 

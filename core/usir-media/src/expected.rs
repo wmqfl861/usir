@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Which files are to come to this phone, in which order, and what became of
+//! those that did not.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::{AbortHandle, AbortRegistration};
+use tokio::sync::watch;
+use usir_types::{ConversationId, ErrorKind, MessageId, Timestamp, UsirError};
+
+use crate::codes::NOT_AS_SENT;
+
+/// How often a file is asked for until it counts as failed.
+const TRIES: u32 = 5;
+
+/// How long until the second time. After each further one it is twice as long.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+
+/// The longest of these waits, also when the server asks for a longer one.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// How many small versions wait at most. The user has scrolled past the older
+/// ones long ago.
+const SMALL_ONES_WAITING: usize = 60;
+
+/// One of the two files of a message.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Which {
+    pub(crate) conversation: ConversationId,
+    pub(crate) message: MessageId,
+    /// The small version of its image.
+    pub(crate) is_small: bool,
+}
+
+impl Which {
+    pub(crate) fn of(conversation: &ConversationId, message: &MessageId, is_small: bool) -> Self {
+        Self {
+            conversation: conversation.clone(),
+            message: message.clone(),
+            is_small,
+        }
+    }
+}
+
+/// How the file of a message is that is not here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// It is coming, or waits for its turn.
+    Coming,
+    /// It did not come. The user can ask for it again.
+    Failed(UsirError),
+    /// No server has it any more.
+    Gone,
+}
+
+impl State {
+    /// Whether it is no use to ask for the file again: what is wrong lies in
+    /// the file or in what the server says about it, and not on this phone.
+    pub(crate) fn is_final(&self) -> bool {
+        match self {
+            Self::Coming => false,
+            Self::Failed(error) => match error.kind {
+                ErrorKind::Forbidden | ErrorKind::NotFound | ErrorKind::InvalidInput => true,
+                _ => error.code == NOT_AS_SENT,
+            },
+            Self::Gone => true,
+        }
+    }
+}
+
+/// How much of a file has come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// How many bytes are here.
+    pub done: u64,
+    /// How many there are, as far as anybody says so.
+    pub total: Option<u64>,
+}
+
+/// What keeps the files apart that come at the same time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lane {
+    /// What the user looks at and waits for: images and voice messages.
+    InSight,
+    /// The other files. They can be large.
+    Other,
+}
+
+impl Lane {
+    pub(crate) const ALL: [Self; 2] = [Self::InSight, Self::Other];
+
+    /// How many of them come at a time.
+    fn at_once(self) -> usize {
+        match self {
+            Self::InSight => 4,
+            Self::Other => 2,
+        }
+    }
+}
+
+/// The files of messages that are to come to this phone, and why others did
+/// not. Whoever has the login keeps this: [`Media`](crate::Media) is made anew
+/// several times within one, and each goes on with what the one before had
+/// not brought. A clone is the same.
+#[derive(Clone, Default)]
+pub struct Expected(Arc<watch::Sender<Files>>);
+
+impl Expected {
+    /// Follows the files.
+    pub(crate) fn follow(&self) -> watch::Receiver<Files> {
+        self.0.subscribe()
+    }
+
+    /// Looks at them.
+    pub(crate) fn now<T>(&self, look: impl FnOnce(&Files) -> T) -> T {
+        look(&self.0.borrow())
+    }
+
+    /// Changes something, if `change` says that it did.
+    pub(crate) fn change(&self, change: impl FnOnce(&mut Files) -> bool) {
+        self.0.send_if_modified(change);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Files {
+    coming: BTreeMap<Which, Coming>,
+    /// Never [`State::Coming`].
+    missing: BTreeMap<Which, State>,
+    /// How many have been asked for so far.
+    asked: u64,
+}
+
+struct Coming {
+    lane: Lane,
+    /// The more, the later it was asked for.
+    number: u64,
+    /// How often it did not come.
+    failures: u32,
+    /// Not before this.
+    from: Option<Timestamp>,
+    /// Stops what brings it right now.
+    at_work: Option<AbortHandle>,
+    progress: Arc<watch::Sender<Progress>>,
+}
+
+/// A file to bring now.
+pub(crate) struct Job {
+    pub(crate) which: Which,
+    number: u64,
+    pub(crate) stopped: AbortRegistration,
+    pub(crate) progress: Arc<watch::Sender<Progress>>,
+}
+
+/// What became of a [`Job`].
+pub(crate) enum Outcome {
+    /// It is here, or nobody wants it any more.
+    Done,
+    /// No server has it.
+    Gone,
+    Failed(UsirError),
+}
+
+impl Files {
+    /// Nothing is at work yet: what was, ended in the middle.
+    pub(crate) fn begin(&mut self) {
+        for coming in self.coming.values_mut() {
+            coming.at_work = None;
+        }
+    }
+
+    pub(crate) fn is_coming(&self, which: &Which) -> bool {
+        self.coming.contains_key(which)
+    }
+
+    /// How `which` is, unless nobody has asked for it or it has come.
+    pub(crate) fn state(&self, which: &Which) -> Option<State> {
+        match self.is_coming(which) {
+            true => Some(State::Coming),
+            false => self.missing.get(which).cloned(),
+        }
+    }
+
+    /// The same for all messages of a conversation.
+    pub(crate) fn states(&self, conversation: &ConversationId) -> BTreeMap<MessageId, State> {
+        let ours = |which: &&Which| which.conversation == *conversation && !which.is_small;
+        let all: BTreeSet<&Which> = self.coming.keys().chain(self.missing.keys()).filter(ours).collect();
+        let states = all.into_iter().map(|which| (which.message.clone(), self.state(which)));
+        states.filter_map(|(message, state)| Some((message, state?))).collect()
+    }
+
+    /// How much of it has come, for as long as it is coming.
+    pub(crate) fn progress(&self, which: &Which) -> Option<watch::Receiver<Progress>> {
+        self.coming.get(which).map(|coming| coming.progress.subscribe())
+    }
+
+    /// `which` is to come, unless it is on its way.
+    pub(crate) fn ask(&mut self, which: Which, lane: Lane) -> bool {
+        if self.is_coming(&which) {
+            return false;
+        }
+        self.missing.remove(&which);
+        self.asked += 1;
+        let coming = Coming {
+            lane,
+            number: self.asked,
+            failures: 0,
+            from: None,
+            at_work: None,
+            progress: Arc::default(),
+        };
+        self.coming.insert(which, coming);
+        self.forget_old_ones();
+        true
+    }
+
+    /// Drops the small version that was asked for first, when too many wait.
+    fn forget_old_ones(&mut self) {
+        let waits = |(which, coming): &(&Which, &Coming)| which.is_small && coming.at_work.is_none();
+        let waiting = || self.coming.iter().filter(waits);
+        if waiting().count() > SMALL_ONES_WAITING
+            && let Some((oldest, _)) = waiting().min_by_key(|(_, coming)| coming.number)
+        {
+            let oldest = oldest.clone();
+            self.coming.remove(&oldest);
+        }
+    }
+
+    /// `which` need not come any more.
+    pub(crate) fn give_up(&mut self, which: &Which) -> bool {
+        let coming = self.coming.remove(which);
+        if let Some(at_work) = coming.as_ref().and_then(|coming| coming.at_work.as_ref()) {
+            at_work.abort();
+        }
+        coming.is_some()
+    }
+
+    /// The next one to bring in `lane`, if there is a place for it: first the
+    /// files, in the order in which they were asked for, and then the small
+    /// versions, the last one first, which the user looks at now.
+    pub(crate) fn next(&mut self, lane: Lane, now: Timestamp) -> Option<Job> {
+        let in_lane = |coming: &&mut Coming| coming.lane == lane;
+        let at_work = self.coming.values_mut().filter(in_lane);
+        if at_work.filter(|coming| coming.at_work.is_some()).count() >= lane.at_once() {
+            return None;
+        }
+        let may_come = |(_, coming): &(&Which, &mut Coming)| {
+            coming.lane == lane && coming.at_work.is_none() && coming.from.is_none_or(|from| from <= now)
+        };
+        let turn = |(which, coming): &(&Which, &mut Coming)| match which.is_small {
+            false => coming.number,
+            true => u64::MAX - coming.number,
+        };
+        let (which, coming) = self.coming.iter_mut().filter(may_come).min_by_key(turn)?;
+        let (stops, stopped) = AbortHandle::new_pair();
+        coming.at_work = Some(stops);
+        coming.progress.send_replace(Progress::default());
+        Some(Job {
+            which: which.clone(),
+            number: coming.number,
+            stopped,
+            progress: coming.progress.clone(),
+        })
+    }
+
+    /// How long until the next one may be asked for again.
+    pub(crate) fn wait(&self, now: Timestamp) -> Option<Duration> {
+        // Those whose time has come wait for a place.
+        let later = self
+            .coming
+            .values()
+            .filter_map(|coming| coming.from)
+            .filter(|from| *from > now);
+        later.min().map(|from| from.saturating_duration_since(now))
+    }
+
+    /// Notes what became of the file with this number.
+    pub(crate) fn settle(&mut self, which: &Which, number: u64, outcome: Outcome, now: Timestamp) -> bool {
+        // Somebody may have given it up meanwhile, and asked for it again.
+        let Some(coming) = self.coming.get_mut(which).filter(|coming| coming.number == number) else {
+            return false;
+        };
+        coming.failures += 1;
+        coming.at_work = None;
+        let missing = match outcome {
+            Outcome::Failed(error) if error.is_retryable() && coming.failures < TRIES => {
+                let doubled = FIRST_WAIT.saturating_mul(1 << (coming.failures - 1));
+                let asked = Duration::from_millis(error.retry_after_ms.unwrap_or_default());
+                coming.from = Some(now.saturating_add(doubled.max(asked).min(LONGEST_WAIT)));
+                return true;
+            }
+            Outcome::Failed(error) => Some(State::Failed(error)),
+            Outcome::Gone => Some(State::Gone),
+            Outcome::Done => None,
+        };
+        self.coming.remove(which);
+        if let Some(missing) = missing {
+            self.missing.insert(which.clone(), missing);
+        }
+        true
+    }
+}
+
+impl Job {
+    pub(crate) fn number(&self) -> u64 {
+        self.number
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Somebody gives a file up just when it has come to nothing, and asks for
+    /// it again.
+    #[test]
+    fn who_asks_again_does_not_get_the_old_answer() {
+        let which = Which::of(&ConversationId::new("chat"), &MessageId::new("message"), false);
+        let now = Timestamp::from_millis(0);
+        let mut files = Files::default();
+        files.ask(which.clone(), Lane::Other);
+        let old = files.next(Lane::Other, now).unwrap();
+        files.give_up(&which);
+        assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
+        files.ask(which.clone(), Lane::Other);
+        let new = files.next(Lane::Other, now).unwrap();
+        assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
+        assert_eq!(files.state(&which), Some(State::Coming));
+        assert!(files.settle(&which, new.number(), Outcome::Gone, now));
+        assert_eq!(files.state(&which), Some(State::Gone));
+    }
+}

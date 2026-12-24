@@ -50,7 +50,7 @@ export PATH="$HOME/.local/bin:$PATH" ANDROID_HOME="$HOME/Android/Sdk"
 android --no-metrics sdk install platform-tools platforms/android-36 build-tools/36.0.0 ndk/27.3.13750724
 ```
 
-编译。第一次要下载三方库、编译整个核心库，4 核的电脑上约 15 分钟。中间有几条警告，说有的插件要更新的 NDK、有的还没有换成新的 Kotlin 设置，不用理。
+编译。第一次要下载三方库、编译整个核心库，4 核的电脑上约 15 分钟。
 
 ```sh
 cd app

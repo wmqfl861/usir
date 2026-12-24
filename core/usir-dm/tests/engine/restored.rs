@@ -31,7 +31,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The user of `old` logs in on a new phone, which has the record key of the
 /// account but no backup, and syncs.
-fn restored(world: &mut World, old: Phone, others: &[&Phone]) -> Phone {
+pub fn restored(world: &mut World, old: Phone, others: &[&Phone]) -> Phone {
     let new = world.blank_phone(old, others);
     world.sync(&new);
     new
@@ -91,7 +91,8 @@ impl Harm {
     }
 }
 
-fn put_record(world: &World, user: &UserId, chat: &ConversationId, record: Option<Value>) {
+/// What the server has as the peer record of the chat, from now on.
+pub fn put_record(world: &World, user: &UserId, chat: &ConversationId, record: Option<Value>) {
     let room = room_of(chat);
     world
         .server
@@ -1504,10 +1505,16 @@ fn a_chat_that_the_backup_brings_is_looked_for_no_more() {
 fn a_chat_that_was_deleted_goes_unless_the_user_went_on_with_it() {
     for goes_on in [false, true] {
         let (mut world, alice, bob, chat) = talking();
+        world.back_up_keys(&alice);
+        world.send(&bob, &chat, "Hello Alice").unwrap();
+        world.sync_all(&[&alice, &bob]);
         world.set_online(&alice, false);
         world.delete(&alice, &chat).unwrap();
         let rows = world.backup(&alice);
         let mut alice = restored(&mut world, alice, &[&bob]);
+        // What the server still has of it is from before.
+        world.restore_keys(&alice);
+        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello Alice")]));
         assert_eq!(alice.state(&chat), Some(ChatState::Active));
         if goes_on {
             world.send(&alice, &chat, "Hello").unwrap();

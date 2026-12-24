@@ -156,7 +156,7 @@ fn the_old_phone_opens_the_messages() {
 
 /// The old phone is gone with all of its keys, and the user has typed nothing
 /// there. The file has the keys, so messages open that the new phone had seen
-/// before.
+/// before. It has the messages too, and the old phone knew who wrote them.
 #[test]
 fn a_backup_file_opens_the_messages() {
     block_on(async {
@@ -188,7 +188,7 @@ fn a_backup_file_opens_the_messages() {
             (exported.messages, exported.room_keys)
         );
         new.has_community(&community, Role::Owner).await;
-        new.comes_to(&room, &RESTORED, 0).await;
+        new.comes_to(&room, &["…", "one", "two"], 0).await;
         // The keys of the account came along.
         new.has_set_up().await;
         new.writes(&room, text("three")).await;

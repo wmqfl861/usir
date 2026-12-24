@@ -74,6 +74,16 @@ describe("a page", () => {
     expect(page("`{{who}}`")).toMatchObject({ draft: false, facts: [] });
   });
 
+  it("has the paragraph it starts with as plain text, for whoever sees a link to it", () => {
+    const facts = { mail: "a@example.org", who: "A & B" };
+    const summary = (text: string) => markdown(`# T\n\n${text}\n`, "p.md", {}, facts).summary;
+    expect(
+      summary('**一** `<b>` & [二](/rules)，\n三 "四" it\'s {{who}}: {{mail}}。\n\n五。'),
+    ).toBe('一 <b> & 二，三 "四" it\'s A & B: a@example.org。');
+    expect(summary("- One\n\nTwo.")).toBeNull();
+    expect(summary("## One {#one}\n\nTwo.")).toBeNull();
+  });
+
   it("refuses tabs, which would leave what belongs to a list item in doubt", () => {
     expect(refusalOf("- item\n\tmore")).toBe("test.md:4: tabs are not allowed: indent with spaces");
   });
@@ -150,6 +160,21 @@ describe("paragraphs", () => {
 });
 
 describe("headings", () => {
+  it("begin a section each where they are ##", () => {
+    const text = "One.\n\n- Two\n\n## A {#a}\n\nThree.\n\n### B\n\nFour.\n\n## C {#c}\n\nFive.\n";
+    const page = markdown(`# T\n\n${text}`, "p");
+    expect(page.lead.text).toBe("<p>One.</p>\n<ul>\n<li>Two</li>\n</ul>");
+    expect(page.sections.map((s) => [s.id, s.body.text])).toEqual([
+      ["a", '<h2 id="a">A</h2>\n<p>Three.</p>\n<h3>B</h3>\n<p>Four.</p>'],
+      ["c", '<h2 id="c">C</h2>\n<p>Five.</p>'],
+    ]);
+    const parts = [page.lead, ...page.sections.map((s) => s.body)];
+    expect(page.body.text).toBe(parts.map((part) => part.text).join("\n"));
+    const other = markdown("# T\n\n## A {#a}\n\nOne.\n", "p");
+    expect(other.lead.text).toBe("");
+    expect(other.body.text).toBe(other.sections[0]?.body.text);
+  });
+
   it("are ## with an id and ### with or without one", () => {
     const page = markdown("# T\n\n## 安装 {#install}\n\n### 选项 {#options}\n\n### Notes\n", "p");
     expect(page.body.text).toBe(

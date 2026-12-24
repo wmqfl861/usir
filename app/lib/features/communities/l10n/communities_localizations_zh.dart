@@ -488,8 +488,13 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesOutsiders => '频道里有不在社群里的账号';
 
   @override
-  String get communitiesOutsidersText =>
-      '成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，请问问服务器的运营者。';
+  String communitiesOutsidersText(String listed) {
+    String _temp0 = intl.Intl.selectLogic(listed, {
+      'yes': '请问问服务器的运营者',
+      'other': '请告诉群主或管理员，他们看得到是哪些账号',
+    });
+    return '成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，$_temp0。';
+  }
 
   @override
   String communitiesOutsidersMore(int count) {
@@ -641,6 +646,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesFilesHandedOver => '下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。';
+
+  @override
+  String get communitiesFilesHandedOverTo => '从这里往下的文件，App 又能核实是谁上传的了。';
 
   @override
   String get communitiesFilesOldBackup => '来自更换密钥之前的备份，核实不了是谁上传的';

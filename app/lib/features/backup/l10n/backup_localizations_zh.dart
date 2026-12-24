@@ -458,7 +458,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupImportedPart => '文件坏了：坏掉的地方往后的都没有导入。';
 
   @override
-  String get backupUnknownDeleted => '这个账号已经注销了，聊天记录没有地方可以导入。';
+  String get backupUnknownDeleted => '服务器上没有这个账号了，聊天记录没有地方可以导入。';
 
   @override
   String get backupBringOver => '用备份文件，或者从服务器恢复';

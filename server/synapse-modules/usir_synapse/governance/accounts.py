@@ -26,7 +26,9 @@ the other sub-packages. Deactivating runs ``hooks.before_deactivate`` first, as 
 owner's own deletion does (auth), so an account that still owns communities is refused
 with ``USIR_AUTH_OWNS_COMMUNITIES``; then Synapse deactivates it with ``erase``, as for
 the owner's deletion. What auth keeps of the account (identities, keys) stays, so a
-banned address cannot simply register again. Every change goes to the governance log.
+banned address cannot simply register again. Every change goes to the governance log,
+before Synapse makes it (``actions``): if something fails on the way, the operator does it
+again, and nothing of it is missed then.
 
 The owner asks with ``GET /_usir/client/v1/account/standing`` (client-governance.yaml):
 since when, until when they can appeal, and what they were told. The note is for the
@@ -68,7 +70,7 @@ if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
     from usir_synapse.common.router import Router
     from usir_synapse.common.tunables import Tunables
-    from usir_synapse.governance.actions import ActionLog
+    from usir_synapse.governance.actions import ActionLog, Entry
     from usir_synapse.governance.usage import Tier
 
 logger = logging.getLogger(__name__)
@@ -127,8 +129,9 @@ class Sanctions:
     async def get(self, user_id: str) -> Sanction | None:
         return await self._db.run_db_interaction("usir_governance_account_get", _get_txn, user_id)
 
-    async def put(self, row: Sanction) -> None:
-        await self._db.run_db_interaction("usir_governance_account_put", _put_txn, row)
+    async def put(self, row: Sanction, *, along: DatabaseRunner | None = None) -> None:
+        """``along``: what logs the change with it (``ActionLog.along``)."""
+        await (along or self._db).run_db_interaction("usir_governance_account_put", _put_txn, row)
 
     async def add(self, row: Sanction) -> Sanction:
         """The account's row, which is ``row`` unless it has one by now."""
@@ -380,23 +383,25 @@ class Accounts:
             raise SynapseError(404, "the account is deactivated", Codes.NOT_FOUND)
         if info.suspended and row is not None:
             changed = replace(row, note=note, told=told)
-            await self._sanctions.put(changed)
-            if note != row.note:
-                await self._log.record(who, "account.note", user_id, note)
-            if told != row.told:
-                await self._log_told(who, changed)
+            await self._write(who, changed, row)
+            # Again: it may have failed on the way to this the first time.
+            await self._hooks.account_suspended(user_id)
             return self._body(user_id, info, changed)
+        await self._log.record(who, "account.suspend", user_id, note)
         await self._admin.set_suspended(user_id, True)
         row = self._suspension(user_id, self._clock_ms(), note, told)
-        await self._sanctions.put(row)
-        await self._log.record(who, "account.suspend", user_id, note)
-        if told != NOTHING:
-            await self._log_told(who, row)
+        await self._write(who, row, replace(row, told=NOTHING))
         await self._hooks.account_suspended(user_id)
         return await self._fresh_body(user_id, row)
 
-    async def _log_told(self, who: str, row: Sanction) -> None:
-        await self._log.record(who, "account.tell", row.user_id, row.told.for_the_log())
+    async def _write(self, who: str, row: Sanction, before: Sanction) -> None:
+        """Keeps the row, and logs what is written in it now and was not ``before``."""
+        entries: list[Entry] = []
+        if row.note != before.note:
+            entries.append(("account.note", row.user_id, row.note))
+        if row.told != before.told:
+            entries.append(("account.tell", row.user_id, row.told.for_the_log()))
+        await self._sanctions.put(row, along=self._log.along(who, lambda _: entries))
 
     async def unsuspend(self, who: str, user_id: str) -> dict[str, Any]:
         info, _row = await self._look(user_id)
@@ -404,9 +409,9 @@ class Accounts:
             raise SynapseError(404, "the account is deactivated", Codes.NOT_FOUND)
         if not info.suspended:
             raise UsirError(USIR_GOVERNANCE_NOT_SUSPENDED)
+        await self._log.record(who, "account.unsuspend", user_id, None)
         await self._admin.set_suspended(user_id, False)
         await self._sanctions.delete(user_id)
-        await self._log.record(who, "account.unsuspend", user_id, None)
         return await self._fresh_body(user_id, None)
 
     async def deactivate(self, who: str, user_id: str, note: str | None) -> dict[str, Any]:
@@ -421,6 +426,7 @@ class Accounts:
         if now < row.appeal_until_ts:
             raise UsirError(USIR_GOVERNANCE_APPEAL_PERIOD, appeal_until_ts=row.appeal_until_ts)
         await self._hooks.before_deactivate(user_id)
+        await self._log.record(who, "account.deactivate", user_id, note)
         await self._admin.deactivate(user_id, erase=True)
         row = replace(
             row,
@@ -430,7 +436,6 @@ class Accounts:
             note=row.note if note is None else note,
         )
         await self._sanctions.put(row)
-        await self._log.record(who, "account.deactivate", user_id, note)
         return await self._fresh_body(user_id, row)
 
 

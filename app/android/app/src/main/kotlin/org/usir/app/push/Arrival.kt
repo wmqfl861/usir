@@ -134,10 +134,10 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                 Arrival.take(context.applicationContext, push, goAsync())
             }
             "$CONNECTOR.NEW_ENDPOINT" ->
-                intent.getStringExtra("endpoint")?.let { PushChannel.tellApp("address", "address" to it) }
+                intent.getStringExtra("endpoint")?.let { Registrar.found(context.applicationContext, it) }
             "$CONNECTOR.UNREGISTERED" -> {
                 UnifiedPush.forget(context)
-                PushChannel.tellApp("withdrawn")
+                Registrar.lost(context)
             }
             "$CONNECTOR.REGISTRATION_FAILED" -> {
                 val reason = intent.getStringExtra("reason")?.takeIf(Regex("[A-Z_]{1,50}")::matches)

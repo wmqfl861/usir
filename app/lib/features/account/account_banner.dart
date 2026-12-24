@@ -117,6 +117,8 @@ class AccountBanner extends StatelessWidget {
       text: switch (reason) {
         SessionReason.loggedOut => texts.accountNoticeLoggedOut,
         SessionReason.logInAgain => texts.accountNoticeLogInAgain,
+        SessionReason.accountStopped => texts.accountNoticeStopped,
+        SessionReason.accountGone => texts.accountNoticeGone,
         SessionReason.accountDeleted => texts.accountNoticeDeleted,
         SessionReason.accountSuspended => texts.accountNoticeSuspended,
         SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,

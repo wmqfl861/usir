@@ -305,8 +305,14 @@ void main() {
     await wait(1000);
     expect(player.state.value, isNot(VoicePlayerState.playing));
     await user('end-the-call');
-    player.play();
-    await until(player.state, (state) => state == VoicePlayerState.playing);
+    // Android may keep the sound for a moment after the call. A user would
+    // press once more, too.
+    for (var i = 0; i < 20; i++) {
+      player.play();
+      await wait(1000);
+      if (player.state.value == VoicePlayerState.playing) break;
+    }
+    expect(player.state.value, VoicePlayerState.playing);
     player.close();
   });
 

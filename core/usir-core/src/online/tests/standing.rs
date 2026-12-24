@@ -3,12 +3,13 @@
 //! The operator of the server suspends the account.
 
 use usir_dm::engine::Progress;
-use usir_types::server_api::Suspension;
+use usir_types::error::codes::M_USER_DEACTIVATED;
+use usir_types::server_api::{CodeAddress, Suspension};
 use usir_types::{ReportReason, UsirError};
 
 use super::modules::{SECOND, in_time, start_chat, takes, waiting};
 use super::*;
-use crate::test_phone::BOB;
+use crate::test_phone::{BOB, NAME};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -106,6 +107,33 @@ async fn a_suspension_does_not_show_after_the_login() {
     app.account.log_out(false).await.unwrap();
     world.log_in(&app.account, BOB).await.unwrap();
     assert_eq!(app.account.state().suspension, None);
+}
+
+/// Once the time to appeal is over, the operator stops the account. The phone
+/// finds out by itself what must have happened, and for certain when the user
+/// logs in again.
+#[tokio::test]
+async fn the_operator_stops_an_account() {
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    let (user, suspension) = (app.user_id(), Some(suspended(&world)));
+    world.server.set_suspension(&user, suspension.clone());
+    takes(&world, SECOND, app.knows(&suspension)).await;
+    let phone = app.close().await;
+    world.clock.advance(Duration::from_secs(30 * 24 * 60 * 60));
+    world.server.stop_account(&user);
+    let app = App::open(&world, phone).await;
+    let stopped = (Phase::ReadOnly, Some(Reason::AccountStopped));
+    eventually(|| stands(&app.account) == stopped).await;
+    assert_eq!(app.account.state().suspension, suspension);
+
+    let (logins, address) = (app.phone.logins(&app.account), CodeAddress::Email(ALICE.to_owned()));
+    logins.send_code(NAME, &address, None).await.unwrap();
+    let code = world.server.last_code(&address).unwrap();
+    let refused = logins.log_in_with_code(&code, None).await.unwrap_err();
+    assert_eq!(refused.code, M_USER_DEACTIVATED);
+    assert_eq!(stands(&app.account), (Phase::ReadOnly, Some(Reason::AccountGone)));
+    assert_eq!(app.account.state().suspension, suspension);
 }
 
 #[tokio::test]

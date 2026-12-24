@@ -294,7 +294,7 @@ void main() {
     await tapOn(tester, key('channels.profile'));
     final notice = tester.widget<NoticeCard>(key('profile.outsiders'));
     // An ordinary member sees no account IDs.
-    expect(notice.text, endsWith('请问问服务器的运营者。'));
+    expect(notice.text, endsWith('请告诉群主或管理员，他们看得到是哪些账号。'));
   });
 
   testWidgets('says which communities are being closed', (tester) async {

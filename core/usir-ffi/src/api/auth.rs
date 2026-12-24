@@ -83,7 +83,9 @@
 //! - `USIR_AUTH_OIDC_TOKEN_INVALID` and `USIR_AUTH_OIDC_NONCE_MISMATCH`
 //!   (`Unauthorized`): the answer of Google or Apple is not for this login,
 //!   or it took longer than 10 minutes. The user starts again.
-//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted.
+//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted, or the
+//!   operator of the server stopped it. The server does not say which, and
+//!   the app names both.
 //! - `M_LIMIT_EXCEEDED` (`RateLimited`): too many tries or too many new
 //!   accounts from this network.
 //!
@@ -129,8 +131,8 @@
 //! - `USIR_SECURITY_CLOCK_WRONG` (`Conflict`): this phone's clock is more
 //!   than ten minutes away from the server's, which would not take what the
 //!   key signs. The app asks the user to have the phone set its time.
-//! - `M_USER_DEACTIVATED` (`Forbidden`): the account was deleted. Its key
-//!   can never register again.
+//! - `M_USER_DEACTIVATED` (`Forbidden`): as above. The key can never register
+//!   again.
 
 use std::sync::Arc;
 

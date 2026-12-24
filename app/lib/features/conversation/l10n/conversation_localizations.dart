@@ -117,6 +117,18 @@ abstract class ConversationLocalizations {
   /// **'以上是这台手机来到这里之前的消息，App 核实不了是谁写的。'**
   String get conversationHandedOver;
 
+  /// A line above the first of some messages that somebody else handed over, or whose keys came from a backup. The app could check who wrote those before it.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，App 核实不了消息是谁写的，因为那时这台手机不在这里。'**
+  String get conversationHandedOverFrom;
+
+  /// A line below the last of such messages, when there is a line above the first of them, too.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里开始，App 又能核实消息是谁写的了。'**
+  String get conversationHandedOverTo;
+
   /// Above the first message of a conversation.
   ///
   /// In zh, this message translates to:
@@ -201,6 +213,12 @@ abstract class ConversationLocalizations {
   /// **'你确认了对方的新身份，之后的消息都发给新的身份'**
   String get conversationPeerConfirmed;
 
+  /// A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.
+  ///
+  /// In zh, this message translates to:
+  /// **'{who}被邀请进社群'**
+  String conversationMemberInvited(String who);
+
   /// A line in a channel.
   ///
   /// In zh, this message translates to:
@@ -213,23 +231,35 @@ abstract class ConversationLocalizations {
   /// **'{name} 退出了社群'**
   String conversationMemberLeft(String name);
 
-  /// A line in a channel.
+  /// A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.
   ///
   /// In zh, this message translates to:
-  /// **'{name} 被移出社群'**
-  String conversationMemberRemoved(String name);
+  /// **'{who}被移出社群'**
+  String conversationMemberRemoved(String who);
 
-  /// A line in a channel.
+  /// A line in a channel. Stands after the text of conversationMembers or conversationMembersUnnamed.
   ///
   /// In zh, this message translates to:
-  /// **'{name} 被移出社群并拉黑'**
-  String conversationMemberBanned(String name);
+  /// **'{who}被移出社群并拉黑'**
+  String conversationMemberBanned(String who);
 
   /// Added to a change of the members that neither the owner, an admin nor the member caused.
   ///
   /// In zh, this message translates to:
   /// **'{what}，由服务器运营者执行'**
   String conversationByOperator(String what);
+
+  /// Who was invited, removed or banned, at the start of a sentence that goes on with that. One member, or several of whom only one is named. The count has all of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'{others, plural, =0{{name} } other{{name} 等 {count} 人}}'**
+  String conversationMembers(String name, int others, int count);
+
+  /// The same when this phone knows the name of none of them.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =1{一名成员} other{{count} 名成员}}'**
+  String conversationMembersUnnamed(int count);
 
   /// Stands for the name of a member that this phone does not know, at the start of a sentence.
   ///

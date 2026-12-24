@@ -356,7 +356,7 @@ async fn a_deleted_account_says_so() {
 
     let refused = logins.log_in_with_key(from_words(KEY)).await;
     assert_eq!(code(refused), error_codes::M_USER_DEACTIVATED);
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountGone)));
     assert_eq!(phone.key().await, None);
     assert!(has_note(&account).await);
 

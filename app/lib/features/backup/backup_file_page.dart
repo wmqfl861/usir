@@ -295,7 +295,9 @@ class _BackupFilePageState extends State<BackupFilePage> {
         null || SessionState(userId: null) => texts.backupUnknownSignedOut,
         SessionState(:final userId) when userId != info.userId =>
           texts.backupUnknownOther,
-        SessionState(reason: SessionReason.accountDeleted) =>
+        SessionState(
+          reason: SessionReason.accountDeleted || SessionReason.accountGone,
+        ) =>
           texts.backupUnknownDeleted,
         SessionState(isLoggedIn: false) => texts.backupUnknownLoggedOut,
         _ => texts.backupUnknownKeys,

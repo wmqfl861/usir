@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 
@@ -270,6 +271,50 @@ void main() {
     phone.suspend(suspension);
     await core.auth().logOut(keepMessages: true);
     expect(phone.session.value.reason, SessionReason.loggedOut);
+    expect(phone.session.value.suspension, isNull);
+  });
+
+  test('the operator may close a suspended account', () async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    final phone = core.phone;
+    final userId = phone.session.value.userId!;
+    final suspension = MockPhone.suspension(message: 'why');
+    SessionState over(SessionReason reason, [AccountSuspension? said]) =>
+        SessionState(
+          phase: SessionPhase.readOnly,
+          userId: userId,
+          reason: reason,
+          suspension: said,
+        );
+    phone
+      ..suspend(suspension)
+      ..endSession(SessionReason.accountStopped);
+    final stopped = over(SessionReason.accountStopped, suspension);
+    expect(phone.session.value, stopped);
+    // Logging out does not bring it back, and logging in tells for certain.
+    await core.auth().logOut(keepMessages: true);
+    expect(phone.session.value, stopped);
+    phone.deactivated.add(userId);
+    await core.auth().sendLoginCode(
+      server: 'usir.test',
+      to: const CodeAddress.email(address: 'me@example.org'),
+    );
+    await expectLater(
+      core.auth().logInWithCode(code: MockCodeCheck.code),
+      _throwsUsir('M_USER_DEACTIVATED', ErrorKind.forbidden),
+    );
+    final gone = over(SessionReason.accountGone, suspension);
+    expect(phone.session.value, gone);
+    await core.auth().logOut(keepMessages: true);
+    expect(phone.session.value, gone);
+    // There is nothing left to delete at the server.
+    expect(await core.auth().deleteAccount(keepMessages: false), isNull);
+    expect(phone.session.value.phase, SessionPhase.signedOut);
+
+    // Where the operator is none of the reasons, nobody hears of it.
+    phone
+      ..suspend(null)
+      ..endSession(SessionReason.deviceGone);
     expect(phone.session.value.suspension, isNull);
   });
 

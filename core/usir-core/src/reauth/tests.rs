@@ -267,7 +267,7 @@ async fn an_account_that_somebody_deletes_meanwhile_is_gone() {
     };
     let deleted = || UsirError::new(ErrorKind::Forbidden, error_codes::M_USER_DEACTIVATED, "deleted");
     reauth.verified(world.clock.now(), Err(deleted())).await.err().unwrap();
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountGone)));
 }
 
 /// Another identity for an account that has one.

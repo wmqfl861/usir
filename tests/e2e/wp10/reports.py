@@ -30,7 +30,6 @@ neither the message keys nor the content, the pictures' keys included.
 
 import atexit
 import base64
-import datetime
 import hashlib
 import json
 import re
@@ -50,6 +49,7 @@ from devenv import (
     confirm_file,
     download,
     join,
+    log_time,
     login,
     logs,
     look,
@@ -71,7 +71,7 @@ LISTING = "org.usir.community.listing"
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 
 compose("restart", "hs1", "hs2")
 wait_healthy(HS1)
