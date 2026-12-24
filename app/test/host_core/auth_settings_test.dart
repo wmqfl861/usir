@@ -179,7 +179,7 @@ void main() {
     expect(await again.settings().settings().first.timeout(_wait), both);
   });
 
-  test('the settings of an account need one', () async {
+  test('the settings and the name of an account need one', () async {
     final settings = core.settings();
     for (final call in <Future<void> Function()>[
       () => settings.setNeverServer(value: true),
@@ -190,6 +190,7 @@ void main() {
         value: NotificationContent.senderAndText,
       ),
       () => settings.markAnnouncementRead(announcementId: 'x', updatedAtMs: 1),
+      () => settings.setName(name: 'x'),
     ]) {
       await expectLater(
         call(),
@@ -210,7 +211,6 @@ void main() {
       auth.loginGuard,
       () => auth.setLoginGuard(passphrase: 'correct horse'),
       auth.removeLoginGuard,
-      () async => settings.setName(name: 'x'),
       () async => settings.setAvatar(path: 'x'),
       settings.storageUse,
       () => settings.clearFiles(

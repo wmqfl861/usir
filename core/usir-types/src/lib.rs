@@ -16,7 +16,7 @@
 //! | Interface | File | Defined by |
 //! | --- | --- | --- |
 //! | [`MatrixGateway`], [`Devices`] | `matrix.rs` | WP3 (minimal version by 0B) |
-//! | [`CryptoGateway`] | `crypto.rs` | WP3 |
+//! | [`CryptoGateway`] | `crypto.rs`, `verification.rs` | WP3; WP4 the verification of devices |
 //! | [`ServerApi`] | `server_api.rs` | WP3 |
 //! | [`Archive`] | `archive.rs` | WP3 |
 //! | [`ConversationBackend`] | `conversation.rs` | WP3; WP5 implements direct chats |
@@ -62,6 +62,7 @@ pub mod server_api;
 pub mod signaling;
 pub mod time;
 pub mod transport;
+pub mod verification;
 
 /// A boxed stream, the return type of every subscription in C2.
 pub use futures::stream::BoxStream;

@@ -46,14 +46,14 @@ void main() {
       server: devServer,
       address: address,
       code: () => codeFromMail(address),
-      isWhole: false,
+      keepsRecoveryKey: false,
     );
     await changeSettings(tester);
     await logOutAndDelete(tester);
   });
 
   testWidgets('signs up with a key identity', (tester) async {
-    await keySignUp(tester, core, server: devServer, isWhole: false);
+    await keySignUp(tester, core, server: devServer);
   });
 }
 

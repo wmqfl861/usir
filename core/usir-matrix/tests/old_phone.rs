@@ -6,10 +6,11 @@
 //!
 //! The user compared emoji with an old phone, lost it and reset
 //! cross-signing on the new one; the server never logged the old phone out.
-//! Both phones are real `OlmMachine`s and the test plays the server, as this
-//! crate has no verification between devices yet. The first case records
-//! what the SDK does by itself: when a later version makes it fail, look
-//! again at what is left to clear (`docs/adr/0010-secret-storage-account-data.md`).
+//! Both phones are real `OlmMachine`s without this crate around them, and the
+//! test plays the server. The first case records what the SDK does by itself:
+//! when a later version makes it fail, look again at what is left to clear
+//! (`docs/adr/0010-secret-storage-account-data.md`). Two of this crate's
+//! clients verify each other in `verifying.rs`.
 
 use std::collections::BTreeMap;
 

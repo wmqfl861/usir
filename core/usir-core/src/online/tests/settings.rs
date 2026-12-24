@@ -13,10 +13,10 @@ use super::*;
 use crate::phone_file::{Language, PhoneFile, PhoneSettings};
 
 /// The last that a stream has brought.
-struct Shown<T>(Arc<Mutex<Option<T>>>);
+pub(super) struct Shown<T>(Arc<Mutex<Option<T>>>);
 
 impl<T: Clone + PartialEq + std::fmt::Debug + Send + 'static> Shown<T> {
-    fn of(mut stream: impl Stream<Item = T> + Send + Unpin + 'static) -> Self {
+    pub(super) fn of(mut stream: impl Stream<Item = T> + Send + Unpin + 'static) -> Self {
         let last = Arc::new(Mutex::new(None));
         let shown = Arc::clone(&last);
         tokio::spawn(async move {
@@ -28,7 +28,7 @@ impl<T: Clone + PartialEq + std::fmt::Debug + Send + 'static> Shown<T> {
     }
 
     #[track_caller]
-    fn is(&self, expected: T) -> impl Future<Output = ()> {
+    pub(super) fn is(&self, expected: T) -> impl Future<Output = ()> {
         let last = Arc::clone(&self.0);
         eventually(move || last.lock().unwrap().as_ref() == Some(&expected))
     }

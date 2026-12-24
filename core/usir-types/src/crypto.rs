@@ -55,14 +55,17 @@
 //! it hands anything in it to [`CryptoGateway::import_private_keys`] or
 //! [`CryptoGateway::import_room_keys`].
 //!
-//! Still to add by WP3 for WP4: verification states of devices and
-//! identities (verifying refuses while a rotation pauses the device), and
-//! events when an identity changes.
+//! A new device can also get the account's keys from one that has them, after
+//! the user has compared what both show ([`crate::verification`]).
+//!
+//! Still to add by WP3 for WP4: events when an identity changes.
 
 use std::fmt;
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use futures::stream::BoxStream;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use serde_json::Value as Json;
 use zeroize::Zeroizing;
 
@@ -71,6 +74,7 @@ use crate::error::ErrorKind;
 use crate::ids::string_id;
 use crate::key_rotation::KEY_ROTATION_SECRET;
 use crate::matrix::{RoomEvent, codes};
+use crate::verification::{DeviceVerification, VerificationRequest};
 use crate::{DeviceId, EventId, Result, RoomId, SecretBytes, UserId, UsirError};
 
 string_id!(
@@ -830,6 +834,51 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("cross_signing_master_secret"))
     }
 
+    /// Asks the other devices of the account that its identity has signed to
+    /// verify this one, which does not hold its private keys
+    /// ([`crate::verification`]). Asks them again now and then until one
+    /// accepts or ten minutes are over: a device that was off for a while
+    /// learns of this one only after its first sync.
+    ///
+    /// Ends another verification of this device that is under way.
+    ///
+    /// Fails with `NotFound` when the server shows no other device that the
+    /// identity has signed, or no identity; with `InvalidInput` when this
+    /// device holds the keys already; with `Conflict`
+    /// [`codes::CROSS_SIGNING_MISMATCH`] when the server shows an identity
+    /// that this device knows to be replaced, whose keys would undo that; and
+    /// with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] while a key
+    /// rotation pauses this device. When the server cannot be reached for the
+    /// question, that is an error as well.
+    async fn request_verification(&self) -> Result<Arc<dyn DeviceVerification>> {
+        Err(UsirError::unsupported("request_verification"))
+    }
+
+    /// The requests of other devices that wait for an answer here: the whole
+    /// list first, then the newest on every change. One goes when it is
+    /// answered, on any device, when it is withdrawn, and after ten minutes.
+    ///
+    /// None are listed while this device cannot give the keys: it does not
+    /// hold the current ones, or a key rotation pauses it.
+    fn verification_requests(&self) -> BoxStream<'static, Vec<VerificationRequest>> {
+        stream::iter([Vec::new()]).boxed()
+    }
+
+    /// Accepts the request with this ID ([`VerificationRequest::id`]). Ends
+    /// another verification of this device that is under way. Fails with
+    /// `NotFound` when the request is not in the list any more.
+    async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        let _ = id;
+        Err(UsirError::unsupported("accept_verification"))
+    }
+
+    /// Declines the request with this ID, which ends the verification on the
+    /// device that asks. Does nothing when it is not in the list any more.
+    async fn decline_verification(&self, id: &str) -> Result<()> {
+        let _ = id;
+        Err(UsirError::unsupported("decline_verification"))
+    }
+
     /// Step 2 of a key rotation (C7 `identity.md`): makes a key from `new`
     /// and writes a single secret under it, the transition secret
     /// `org.usir.key_rotation`. It holds `chain`, the rotation statements from
@@ -888,6 +937,8 @@ pub trait CryptoGateway: Send + Sync {
     /// - [`PeerCrossSigning::verified`] is false.
     /// - Other devices of the account that ask for a room key get none.
     /// - Backup keys that other devices of the account send are not taken.
+    /// - No other device is verified, and a verification under way ends:
+    ///   [`Self::request_verification`] and [`Self::accept_verification`] fail.
     /// - [`Self::enable_recovery`] and [`Self::change_recovery_secret`] fail.
     ///   So do [`Self::reset_key_backup`] and [`Self::set_secret`] until the
     ///   account has the master key of the last

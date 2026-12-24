@@ -53,6 +53,10 @@
 //! Of a deleted message ([`MatrixGateway::redact`]) only the event stays,
 //! without what it said, in the clear or encrypted.
 //!
+//! A new device of an account can be verified with one that holds the
+//! account's keys ([`usir_types::verification`]), with fewer messages than
+//! Matrix has for it and with the times of the real client.
+//!
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
 //! its own, tell another story about the creation of a room, keep the room
@@ -73,9 +77,10 @@
 //!
 //! Each account has a profile of the fields written with
 //! `set_profile_field`, with Synapse's limits. Of the two fields that show
-//! in rooms, [`FakeMatrix::set_global_name`] sets the name, which the fake
-//! server writes into the member events as Synapse does; there is no global
-//! picture.
+//! in rooms, `set_global_name` sets the name, and so does
+//! [`FakeMatrix::set_global_name`] for another app of the account. The fake
+//! server writes it into the member events as Synapse does; there is no
+//! global picture.
 //!
 //! Secret storage keeps the real client's account data and steps, with
 //! made-up cryptography (`secrets.rs`): a device holds the private
@@ -116,6 +121,7 @@ mod logins;
 mod reports;
 mod secrets;
 mod signals;
+mod verification;
 
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
@@ -151,6 +157,7 @@ use usir_types::matrix::{
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
+use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
     RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
@@ -182,6 +189,8 @@ fn unknown_token() -> UsirError {
 const MAX_PROFILE_KEY_BYTES: usize = 255;
 /// The largest profile as compact JSON (Matrix 1.16: 64 KiB).
 const MAX_PROFILE_BYTES: usize = 64 * 1024;
+/// The longest name of an account, in characters (Synapse).
+const MAX_NAME_CHARS: usize = 256;
 
 /// Checks a profile field name as the client and the server do.
 fn check_profile_key(field: &str) -> Result<()> {
@@ -313,6 +322,8 @@ struct Server {
     /// Test control: how often the server stopped taking the gaps it gave
     /// out.
     gaps_refused: u64,
+    /// Test control: see [`FakeMatrix::fix_names`].
+    names_are_fixed: bool,
 }
 
 #[derive(Default)]
@@ -362,6 +373,9 @@ struct Device {
     hidden: bool,
     /// What the next sync returns.
     inbox: Vec<SyncItem>,
+    /// What other devices of the account have sent it about a verification,
+    /// for its next sync.
+    verifications: Vec<verification::Message>,
     /// What it returns ahead of that: what a sync gave out before, but was
     /// not stored when the device was opened again.
     again: Vec<SyncItem>,
@@ -1624,6 +1638,7 @@ impl Server {
         } = &device.stand;
         !synced
             || !device.inbox.is_empty()
+            || !device.verifications.is_empty()
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
             || *other_devices != self.other_devices(me)
@@ -2083,6 +2098,7 @@ impl FakeMatrix {
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
+                names_are_fixed: false,
             })),
             changed: Arc::default(),
         }
@@ -2122,6 +2138,7 @@ impl FakeMatrix {
                 outsiders: Outsiders::default(),
                 pending_reset: None,
                 room_list: RoomListCheck::default(),
+                verifications: verification::Verifications::default(),
             })),
         }
     }
@@ -2187,6 +2204,12 @@ impl FakeMatrix {
             }
         }
         Ok(())
+    }
+
+    /// Test control: from now on the server lets no account that has a name
+    /// change it (Synapse's `enable_set_displayname: false`).
+    pub fn fix_names(&self) {
+        self.lock().names_are_fixed = true;
     }
 
     /// Test control: the server does not take the gaps that it gave out so
@@ -2543,6 +2566,7 @@ struct ClientState {
     /// The new cross-signing keys that the server has not taken yet.
     pending_reset: Option<PendingReset>,
     room_list: RoomListCheck,
+    verifications: verification::Verifications,
 }
 
 /// New cross-signing keys of a reset, as the real client keeps them in
@@ -2706,6 +2730,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let mut state = self.lock();
         let state = &mut *state;
+        state.verifications.sync(&mut server, &me);
         // Like the real client, the device starts a new session after someone
         // left the room, or the space of its community.
         for left in rooms_left(&items) {
@@ -3344,15 +3369,40 @@ impl MatrixGateway for FakeMatrixClient {
         server.set_account_data(&me, room, event_type, content)
     }
 
+    async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
+        let (me, _) = self.me(&self.server.lock())?;
+        if name.is_some_and(|name| name.chars().count() > MAX_NAME_CHARS) {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                "M_UNKNOWN",
+                "the name is too long",
+            ));
+        }
+        let name = name.filter(|name| !name.is_empty());
+        self.server.over_network(|| {
+            let server = self.server.lock();
+            let has_name = server.accounts.get(&me).is_some_and(|account| account.name.is_some());
+            if server.names_are_fixed && has_name {
+                return Err(UsirError::new(
+                    ErrorKind::Forbidden,
+                    codes::M_FORBIDDEN,
+                    "names do not change on this server",
+                ));
+            }
+            drop(server);
+            self.server.set_global_name(&me, name)
+        })
+    }
+
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
         self.me(&server)?;
         check_profile_key(field)?;
-        Ok(server
-            .accounts
-            .get(user)
-            .and_then(|account| account.profile.get(field))
-            .cloned())
+        let account = server.accounts.get(user);
+        Ok(account.and_then(|account| match field {
+            "displayname" => account.name.as_ref().map(|name| json!(name)),
+            _ => account.profile.get(field).cloned(),
+        }))
     }
 
     async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
@@ -3512,8 +3562,9 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.import_private_keys(&me, &device, keys)
+        let me = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &me);
+        server.import_private_keys(&me.0, &me.1, keys)
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
@@ -3572,14 +3623,31 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.recover(&me, &device, secret)
+        let me = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &me);
+        server.recover(&me.0, &me.1, secret)
     }
 
     async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.change_recovery_secret(&me, &device, current, new)
+    }
+
+    async fn request_verification(&self) -> Result<Arc<dyn DeviceVerification>> {
+        self.request_verification_now()
+    }
+
+    fn verification_requests(&self) -> BoxStream<'static, Vec<VerificationRequest>> {
+        self.listed_verification_requests()
+    }
+
+    async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        self.accept_verification_now(id)
+    }
+
+    async fn decline_verification(&self, id: &str) -> Result<()> {
+        self.decline_verification_now(id)
     }
 
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
@@ -3631,8 +3699,10 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn pause_for_key_rotation(&self) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.pause_for_key_rotation(&me, &device)
+        let me = self.me(&server)?;
+        server.pause_for_key_rotation(&me.0, &me.1)?;
+        self.lock().verifications.give_up(&mut server, &me);
+        Ok(())
     }
 
     async fn resume_after_key_rotation(&self) -> Result<()> {
@@ -3679,7 +3749,9 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let device = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &device);
+        let (me, device) = device;
         let pending = self.lock().pending_reset.clone().ok_or_else(reset_not_started)?;
         // A server takes the first keys of an account, and the very keys it
         // has already, without a second verification, as Synapse does.
@@ -3700,7 +3772,9 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let device = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &device);
+        let (me, device) = device;
         let Some(PendingReset {
             master_key,
             uia_session: Some(uia_session),
@@ -3894,12 +3968,6 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
     async fn put_account_data(&self, account: &conformance::TestAccount, event_type: &str, content: Value) {
         self.server
             .set_account_data(&account.user_id, event_type, Some(content))
-            .expect("the account exists");
-    }
-
-    async fn set_global_name(&self, account: &conformance::TestAccount, name: &str) {
-        self.server
-            .set_global_name(&account.user_id, Some(name))
             .expect("the account exists");
     }
 

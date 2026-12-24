@@ -4,7 +4,7 @@
 
 use usir_core::{Language, online};
 
-use crate::api::settings::{AppLanguage, NotificationContent, Settings};
+use crate::api::settings::{AppLanguage, NotificationContent, OwnProfile, Settings};
 
 impl From<online::Settings> for Settings {
     fn from(online::Settings { account, phone }: online::Settings) -> Self {
@@ -16,6 +16,16 @@ impl From<online::Settings> for Settings {
             notification_content: account.notification_content.into(),
             language: phone.language.map(Into::into),
             app_lock: phone.app_lock,
+        }
+    }
+}
+
+impl From<online::OwnProfile> for OwnProfile {
+    fn from(online::OwnProfile { user_id, name, avatar }: online::OwnProfile) -> Self {
+        Self {
+            user_id: user_id.as_str().to_owned(),
+            name,
+            avatar,
         }
     }
 }

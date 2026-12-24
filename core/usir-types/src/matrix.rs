@@ -1572,6 +1572,19 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("set_own_room_profile"))
     }
 
+    /// Sets the name in the global profile of the logged-in account; `None`
+    /// takes it away, and so does an empty one. Everybody sees it who knows
+    /// the account; [`Self::profile_field`] reads it as `displayname`. The
+    /// server also writes it into the account's member event in every room,
+    /// over what [`Self::set_own_room_profile`] has set there, and may still
+    /// be at that when this returns: the sync brings the new events. Fails
+    /// with `InvalidInput` when the name is too long for the server; Synapse
+    /// takes 256 characters.
+    async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
+        let _ = name;
+        Err(UsirError::unsupported("set_global_name"))
+    }
+
     /// The value of `field` in the profile of `user`, asked of the server
     /// each time; for an account of another server, the server asks that
     /// one. `None` when the field is not set, and also when there is no such

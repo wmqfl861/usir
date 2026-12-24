@@ -1837,7 +1837,7 @@ write_stats_config() {
 write_env() {
   local file=$HOME_DIR/.env profiles=${PUSH_DOMAIN:+,push}${DIRECTORY_DOMAIN:+,directory}
   local directory_url=$DIRECTORY_URL directory_admin=$DIRECTORY_ADMIN site_here=no
-  if [ "$SITE_DOMAIN" = "$DOMAIN" ]; then site_here=yes; fi
+  if [ "$SITE_DOMAIN" = "$DOMAIN" ]; then site_here=yes; elif [ -n "$SITE_DOMAIN" ]; then site_here=elsewhere; fi
   # With a directory on this server both follow from its name, and go with it.
   if [ -n "$DIRECTORY_DOMAIN" ]; then directory_url="" directory_admin=no; fi
   {
@@ -1866,7 +1866,8 @@ write_env() {
     printf "USIR_DIRECTORY_DOMAIN='%s'\n" "$DIRECTORY_DOMAIN"
     printf "USIR_DIRECTORY_IMAGE='%s'\n" "$DIRECTORY_IMAGE"
     printf "USIR_SITE_DOMAIN='%s'\n" "$SITE_DOMAIN"
-    # Whether that is the server's own name: what the Caddyfile then does.
+    # Whether that is the server's own name (yes, elsewhere, or no website at all): what
+    # the Caddyfile then does.
     printf "USIR_SITE_HERE='%s'\n" "$site_here"
     printf "USIR_SITE_GOOGLE_CLIENT_ID='%s'\n" "$SITE_GOOGLE_CLIENT_ID"
     printf "USIR_SITE_APPLE_CLIENT_ID='%s'\n" "$SITE_APPLE_CLIENT_ID"
@@ -2148,33 +2149,42 @@ issue_first_access() {
     warn "后台的登录链接没有签发出来，看原因：usir-admin link --name install"
 }
 
+# built_in NAME: what the apps of this version have in them (contracts/constants.yaml).
+built_in() { sed -n "s/^export const $1 = \"\(.*\)\";\$/\1/p" "$root/web/shared/constants.ts"; }
+
 site_summary() {
-  local built_in missing=""
+  local app_has missing=""
   echo "  官网：https://$SITE_DOMAIN/。放上 App 的新版本、改上面的文字：$HOME_DIR/bin/publish-site --help"
   if [ -n "$GOOGLE_CLIENT_IDS" ] && [ -z "$SITE_GOOGLE_CLIENT_ID" ]; then missing+="、Google"; fi
   if [ -n "$APPLE_CLIENT_IDS" ] && [ -z "$SITE_APPLE_CLIENT_ID" ]; then missing+="、Apple"; fi
   if [ -n "$missing" ]; then
     echo "    用 ${missing#、} 注册的人现在不能在官网上注销账号，只能在 App 里：--site-google-client-id、--site-apple-client-id"
   fi
-  # The app's links lead to the name that is built into it (contracts/constants.yaml).
-  built_in=$(sed -n 's/^export const WEBSITE_DOMAIN = "\(.*\)";$/\1/p' "$root/web/shared/constants.ts")
-  if [ "$SITE_DOMAIN" != "$built_in" ]; then
-    echo "    App 里写的官网是 $built_in，和这里的不同：App 给出的链接到不了这个官网"
+  # The app's links lead to the name that is built into it.
+  app_has=$(built_in WEBSITE_DOMAIN)
+  if [ "$SITE_DOMAIN" != "$app_has" ]; then
+    echo "    App 里写的官网是 $app_has，和这里的不同：App 给出的链接到不了这个官网"
   fi
 }
 
 # What the app's configuration says about the push gateway. No secret.
 push_summary() {
-  local app=${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID}
+  local app=${PUSH_APP_ID:-$DEFAULT_PUSH_APP_ID} url=https://$PUSH_DOMAIN/_matrix/push/v1/notify key
+  key=$(vapid_public_key)
   echo "  推送网关：给 $app 推送。App 的配置里要有："
-  echo "    地址          https://$PUSH_DOMAIN/_matrix/push/v1/notify"
-  echo "    VAPID 公钥    $(vapid_public_key)"
+  echo "    地址          $url"
+  echo "    VAPID 公钥    $key"
   echo "    UnifiedPush   $app.unifiedpush"
   echo "    安卓（谷歌）  $app.android"
   if [ "$HAS_APNS" = 1 ]; then
     echo "    iOS           $app.ios，从 Xcode 直接装的是 $app.ios.sandbox"
   else
     echo "    iOS           没有设置苹果推送的密钥（--push-apns-key-file）"
+  fi
+  if [ "$(built_in PUSH_GATEWAY_URL)" != "$url" ]; then
+    echo "    App 里写的地址是 $(built_in PUSH_GATEWAY_URL)，和这里的不同：App 的推送不经过这个网关"
+  elif [ "$(built_in PUSH_VAPID_PUBLIC_KEY)" != "$key" ]; then
+    echo "    App 里写的 VAPID 公钥不是这一个：安卓手机收不到这个网关的推送"
   fi
 }
 

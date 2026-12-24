@@ -1,6 +1,6 @@
 # WP7 App 框架、账号与设置界面
 
-- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机和“我的”页的设置接上了，接着做自己的名字；头像、占用的空间等 WP3，设备和账号的加密等 WP4。同时做第四阶段的走查
+- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置和自己的名字接上了；头像、占用的空间等 WP3，设备和账号的加密等 WP4。同时做第四阶段的走查
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -15,6 +15,7 @@
   - 场景数据 `app/lib/core_api/demo/`：每种状态的私聊和社群、每种通知、两页多的目录。`flutter run -t lib/main_mock.dart` 用它启动 App。
 - C1 的登录和设置：`AuthApi`（密钥身份之外的部分）、`SettingsApi`，和 `UsirApp` 的 `connection`、`picture`、会话结束的原因（`SessionState::reason`）的签名、答 `Unsupported` 的桩和 Mock。登录的真实部分由 WP3 实现。密钥身份、`SecurityApi` 和 `BackupApi` 是 WP4 的（#601）。
   - 真实的设置由 WP7 写，WP3 评审：账号的几项和看过哪些服务器公告在存档里（`core/usir-core/src/online/settings.rs`），退出但留着记录时照样看得到；语言和 App 锁是这台手机的，在数据目录的 `phone.json` 里（`core/usir-core/src/phone_file.rs`），没有账号也能改，退出以后还在。
+  - 自己的名字也由 WP7 写（`core/usir-core/src/online/profile.rs`）：名字在服务器上，这台手机记着，没有网络、退出以后照样看得到。App 每次打开问一次，问到为止；账号同一时间只在一台手机上，别处不会改它。改了名字，自己这里马上显示，服务器连得上时再告诉它，中间关掉 App 也不会忘；服务器不收，就换回别人看到的那个。
   - 新登录的设备在服务器上只叫 `Android` 或 `iOS`，不写机型和用户给手机起的名字。
   - Mock 里登录、设置、账号安全和备份共用一台 `MockPhone`；它连得到的服务器是 `MockServer`，验证码都是 `246810`，Google 和 Apple 的令牌就是那个账号的邮箱。
 - 首次启动的第一段，对着 Mock 核心：`app/lib/features/account/`。
@@ -99,9 +100,9 @@
 
 - 界面上没有写死的文字，中英文齐全，由 CI 检查：`app/test/checks/source_rules_test.dart` 的 `has no texts in the code`，`tools/ci/app_checks.py` 的 l10n 一项。
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
-- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；改通知里显示什么和 App 的语言，回来看还是改过的样子；退出，把手机上的删掉。
+- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；给自己起名字，改通知里显示什么和 App 的语言，回来看还是改过的样子；退出，把手机上的删掉。
   - 对着真实的核心库时，连的是开发环境里真实的服务器（`app/integration_test/server_test.dart`），验证码从它的收件箱里取。电脑上用 `tests/e2e/wp7/app.sh`，编好核心库以后约 1 分钟；安卓模拟器上用 `tests/e2e/wp7/android_app.sh`，用安装包里的核心库。
-  - 真实的核心库还没有的两处先不走，做好以后去掉 `isWhole: false`：注册时当场设恢复密钥（先选“以后再说”），“我的”页上自己的名字和头像。
+  - 真实的核心库还没有的一处先不走，做好以后去掉 `keepsRecoveryKey: false`：注册时当场设恢复密钥，先选“以后再说”。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
 - 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`；备份文件的密码也一样：`app/test/features/backup/export_backup_page_test.dart`。
 - 用大陆手机号注册时出现实名提示：`app/test/features/account/address_page_test.dart`。

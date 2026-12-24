@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import re
 import subprocess
 from pathlib import Path
 
@@ -6,6 +7,8 @@ import pytest
 
 import changes
 from changes import load_config, select
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
 
 def test_paths_select_their_pipelines() -> None:
@@ -43,6 +46,17 @@ def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> 
     assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", *core]
 
 
+def test_a_change_of_a_script_runs_the_pipelines_that_use_it() -> None:
+    # #900 gave the script that clears the caches another name, and then a change of it
+    # ran none of the pipelines whose caches it clears.
+    config = load_config()
+    for name in config.pipelines:
+        lines = (WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8").splitlines()
+        steps = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+        for path in set(re.findall(r"\btools/[\w./-]+\.(?:mjs|py|sh|txt)\b", steps)):
+            assert name in select(config, [path]), f"{name}.yml uses {path}"
+
+
 def test_releases_have_their_own_pipeline() -> None:
     config = load_config()
     assert select(config, ["tools/release/sign.html"]) == ["tools", "release"]
@@ -71,6 +85,7 @@ def test_the_directory_has_its_own_pipeline() -> None:
         "server",
         "directory",
         "core",
+        "web",
         "release",
     ]
 
@@ -106,9 +121,11 @@ def test_the_website_runs_when_what_its_self_hosting_guide_quotes_changes() -> N
     config = load_config()
     for path in [
         "server/deploy/install.sh",
+        "server/deploy/backup.sh",
         "server/deploy/README.md",
         "server/synapse-modules/usir_synapse/auth/admin_cli.py",
         "server/synapse-modules/usir_synapse/auth/service.py",
+        "server/synapse-modules/usir_synapse/governance/accounts.py",
         "server/synapse-modules/usir_synapse/relay/service.py",
         "server/synapse-modules/usir_synapse/relay/traffic.py",
     ]:
@@ -131,6 +148,20 @@ def test_the_website_runs_when_the_auth_contract_its_tests_read_changes() -> Non
     assert "web" not in select(config, ["contracts/testvectors/identity/key-login.json"])
 
 
+def test_the_web_pages_run_when_a_contract_their_tests_read_changes() -> None:
+    # The website's tests of signed releases, and the back end's of reports and its log (WP10).
+    config = load_config()
+    for path in [
+        "contracts/formats/server-release.md",
+        "contracts/formats/android-release.schema.json",
+        "contracts/testvectors/server-release/manifest.json",
+        "contracts/testvectors/report/megolm-evidence.json",
+        "contracts/http/admin-governance.yaml",
+        "contracts/http/public-governance.yaml",
+    ]:
+        assert "web" in select(config, [path]), path
+
+
 def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
     # The module tests read the OpenAPI files, the event schemas and the test vectors;
     # a contract change that breaks them must not wait for the next server PR.
@@ -144,6 +175,9 @@ def test_the_server_runs_when_a_contract_its_tests_read_changes() -> None:
         assert "server" in select(config, [path]), path
     assert "server" not in select(config, ["contracts/formats/identity.md"])
     assert "server" not in select(config, ["contracts/proto/usir/p2p/v1/frame.proto"])
+    # What the steps of the launch are checked against (WP10), and they themselves.
+    for path in ["docs/launch.md", "contracts/constants.yaml", "tools/gen_constants.py"]:
+        assert "server" in select(config, [path]), path
 
 
 def test_the_server_runs_when_a_check_of_its_install_job_changes() -> None:

@@ -19,18 +19,29 @@ import '../scenarios/log_out.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 
+/// The phones on whose emulators the same scenarios run: here each brings only
+/// its own ways, such as how pages come and how lists scroll.
+const _phones = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+
 void main() {
   setUpAll(installThrowingCore);
 
-  testWidgets('starts without an account', (tester) async {
+  testWidgets('starts without an account', variant: _phones, (tester) async {
     await firstStart(tester, MockUsirApp());
   });
 
-  testWidgets('starts and goes through the three tabs', (tester) async {
+  testWidgets('starts and goes through the three tabs', variant: _phones, (
+    tester,
+  ) async {
     await threeTabs(tester, MockUsirApp(phone: MockPhone.regular()));
   });
 
-  testWidgets('signs up, uses the app and logs out', (tester) async {
+  testWidgets('signs up, uses the app and logs out', variant: _phones, (
+    tester,
+  ) async {
     await emailSignUp(
       tester,
       MockUsirApp(),
@@ -53,11 +64,13 @@ void main() {
     await pumpUntilFound(tester, find.text('账号在 usir.test'));
   });
 
-  testWidgets('signs up with a key identity and goes through the three tabs', (
-    tester,
-  ) async {
-    await keySignUp(tester, MockUsirApp());
-  });
+  testWidgets(
+    'signs up with a key identity and goes through the three tabs',
+    variant: _phones,
+    (tester) async {
+      await keySignUp(tester, MockUsirApp());
+    },
+  );
 
   testWidgets('the Me tab follows the account', (tester) async {
     final phone = MockPhone.regular(userId: '@alice:usir.test');

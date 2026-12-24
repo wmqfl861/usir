@@ -113,8 +113,9 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "device/", false),
     record("community", "report/", true),
     record("community", "space/", true),
-    // The account's server (WP3).
+    // The account's server (WP3), and how the account shows there (WP7).
     record("server", "info", false),
+    record("profile", "own", false),
 ];
 
 /// The row of [`RECORD_KINDS`] for the record `key` of `module`.
