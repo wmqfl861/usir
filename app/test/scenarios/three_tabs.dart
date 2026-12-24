@@ -18,10 +18,7 @@ Future<void> threeTabs(WidgetTester tester, UsirApp core) async {
 }
 
 /// Visits every tab of a new account.
-///
-/// Without [isWhole] the core library does not know the user's own name and
-/// picture, as the real one does not yet.
-Future<void> visitTabs(WidgetTester tester, {bool isWhole = true}) async {
+Future<void> visitTabs(WidgetTester tester) async {
   await pumpUntilFound(tester, find.text('还没有私聊'));
 
   await tester.tap(find.byKey(const Key('tab.communities')));
@@ -29,10 +26,8 @@ Future<void> visitTabs(WidgetTester tester, {bool isWhole = true}) async {
   expect(find.text('还没有私聊'), findsNothing);
 
   await tester.tap(find.byKey(const Key('tab.me')));
-  await pumpUntilFound(tester, find.text('我的二维码'));
-  if (isWhole) {
-    await pumpUntilFound(tester, find.byKey(const Key('me.profile')));
-  }
+  await pumpUntilFound(tester, find.byKey(const Key('me.profile')));
+  expect(find.text('我的二维码'), findsOneWidget);
 
   await tester.tap(find.byKey(const Key('tab.messages')));
   await pumpUntilFound(tester, find.text('还没有私聊'));
