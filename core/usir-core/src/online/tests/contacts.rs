@@ -8,10 +8,14 @@ use tempfile::TempDir;
 use usir_dm::engine::{ChatState, StartChat};
 use usir_security::links::Site;
 use usir_security::provider::SetUp;
+use usir_types::archive::{self, ConversationKind, ConversationRecord, Mutation};
+use usir_types::clock::timeout;
 use usir_types::error::codes;
+use usir_types::{Archive, ConversationId, Timestamp};
 
-use super::modules::{in_time, request_to, start_chat};
+use super::modules::{Spot, in_time, request_to, start_chat};
 use super::*;
+use crate::SystemClock;
 use crate::test_phone::{BOB, keys_phone};
 
 fn words() -> ContactsWords {
@@ -130,6 +134,33 @@ async fn only_whom_the_user_wants_is_a_contact() {
         .with(|modules| async move { modules.chats.block(user, None, true).await });
     blocked.await.unwrap();
     assert_eq!(alice.writes_contacts().await, (text, listed));
+}
+
+/// The user hears of it at once, rather than getting some of them as if that
+/// were all.
+#[tokio::test]
+async fn what_cannot_be_read_is_not_left_out() {
+    let world = World::new();
+    let app = App::set_up(&world, ALICE).await;
+    let chat = Mutation::PutConversation(ConversationRecord {
+        id: ConversationId::new("a chat"),
+        kind: ConversationKind::Direct,
+        room_id: None,
+        last_activity: Timestamp::from_millis(1),
+        data: "x".repeat(200_000).into(),
+    });
+    app.modules().await.archive.commit(vec![chat]).await.unwrap();
+    let phone = app.close().await;
+    Spot::at_the_end(&phone).flip();
+
+    let app = App::open(&world, phone).await;
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("contacts.txt");
+    let answer = app.online.write_contacts(path.clone(), words());
+    let answer = timeout(&SystemClock, Duration::from_secs(60), answer).await;
+    let refused = answer.expect("it does not wait for better times").unwrap_err();
+    assert_eq!(refused.code, archive::codes::UNREADABLE);
+    assert!(!path.exists());
 }
 
 #[tokio::test]

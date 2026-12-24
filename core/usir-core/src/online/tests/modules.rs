@@ -748,13 +748,21 @@ async fn an_app_that_is_away_empties_the_log_of_its_archive() {
 }
 
 /// A byte in the file of an archive that changes, and changes back.
-struct Spot {
+pub(super) struct Spot {
     file: PathBuf,
     at: u64,
 }
 
 impl Spot {
-    fn flip(&self) {
+    /// One in the last pages of the archive on `phone`, where what came last
+    /// stands if it is large enough. No app is open there.
+    pub(super) fn at_the_end(phone: &Phone) -> Self {
+        let file = phone.place("archive").0.join("archive.db");
+        let at = std::fs::metadata(&file).unwrap().len() - 100_000;
+        Self { file, at }
+    }
+
+    pub(super) fn flip(&self) {
         let options = std::fs::OpenOptions::new().read(true).write(true).open(&self.file);
         let (mut file, mut byte) = (options.unwrap(), [0]);
         file.seek(SeekFrom::Start(self.at)).unwrap();
@@ -772,7 +780,6 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     let world = World::new();
     let bob = App::set_up(&world, BOB).await;
     let app = App::set_up(&world, ALICE).await;
-    // It fills the last pages of the file.
     let long = Mutation::SetRecord {
         module: "dm".to_owned(),
         key: "later/x".to_owned(),
@@ -780,9 +787,7 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     };
     app.modules().await.archive.commit(vec![long]).await.unwrap();
     let phone = app.close().await;
-    let file = phone.place("archive").0.join("archive.db");
-    let at = std::fs::metadata(&file).unwrap().len() - 100_000;
-    let spot = Spot { file, at };
+    let spot = Spot::at_the_end(&phone);
     spot.flip();
 
     let app = App::open(&world, phone).await;

@@ -8,14 +8,13 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use futures::StreamExt;
 use usir_community::{CommunityState, KeptCommunities};
 use usir_dm::engine::ChatState;
 use usir_dm::view::{self, ChatView};
 use usir_security::links::Site;
 use usir_security::provider::kept_link;
 use usir_types::matrix::KeyRule;
-use usir_types::{Archive, Clock, Result, Timestamp, UserId, UsirError};
+use usir_types::{Archive, Result, Timestamp, UserId, UsirError};
 
 use super::Online;
 use super::present::{Kept, Present};
@@ -55,7 +54,7 @@ impl Online {
             Present::Kept(Kept { user_id, archive }) => (user_id, archive),
             Present::AtWork(modules) => (modules.user_id.clone(), Arc::clone(&modules.archive)),
         };
-        let contacts = contacts(archive.clone(), Arc::clone(&self.clock)).await?;
+        let contacts = contacts(&*archive).await?;
         let communities = communities(&*archive, user, self.clock.now()).await?;
         let listed = ContactsListed {
             contacts: contacts.len(),
@@ -75,19 +74,16 @@ impl Online {
 
 /// Those whom the user has a chat with, or has asked for one, the one that
 /// they heard of last first.
-async fn contacts(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>) -> Result<Vec<String>> {
-    let chats = view::chats(Arc::clone(&archive), clock)
-        .next()
-        .await
-        .unwrap_or_default();
+async fn contacts(archive: &dyn Archive) -> Result<Vec<String>> {
     let mut seen = HashSet::new();
     let mut contacts = Vec::new();
-    for chat in chats.into_iter().map(|row| row.chat).filter(is_contact) {
-        if !seen.insert(chat.peer.clone()) {
+    for record in archive.conversations().await? {
+        let chat = view::read_chat(archive, &record.id).await?.filter(is_contact);
+        let Some(chat) = chat.filter(|chat| seen.insert(chat.peer.clone())) else {
             continue;
-        }
-        let link = match view::read_key_rule(&*archive, &chat.id).await? {
-            Some(KeyRule::Direct { master_key, .. }) => kept_link(&*archive, &chat.peer, &master_key).await?,
+        };
+        let link = match view::read_key_rule(archive, &chat.id).await? {
+            Some(KeyRule::Direct { master_key, .. }) => kept_link(archive, &chat.peer, &master_key).await?,
             _ => None,
         };
         let address = link.unwrap_or_else(|| chat.peer.to_string());
