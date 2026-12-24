@@ -218,19 +218,22 @@ async fn a_phone_finishes_what_the_user_began() {
     }
 }
 
-/// The app is closed right after the server has taken the new identity, and
-/// nobody has what the user gave for it any more.
+/// The server has taken the new identity and nothing else, which the app
+/// says. Then it is closed, and nobody has what the user gave any more.
 #[tokio::test]
 async fn a_phone_asks_again_for_what_it_has_lost() {
     let world = World::new();
     let app = App::of_careful_alice(&world).await;
     let held = app.holds().await;
+    let heard = Heard::by(&app);
+    heard.is(|now| now.encryption == Encryption::Ready).await;
     let reauth = app.starts_over(NEW).await;
     let code = code_for(&world, &reauth).await;
     let user = app.modules().await.user_id;
     let matrix = world.server.matrix();
     matrix.lose_account_data_writes(&user, DEFAULT_KEY, usize::MAX).unwrap();
     reauth.verify_code(&code, None).await.unwrap_err();
+    heard.is(|now| now.encryption == Encryption::SettingUp).await;
     let App {
         phone, account, online, ..
     } = app;
@@ -248,8 +251,9 @@ async fn a_phone_asks_again_for_what_it_has_lost() {
     let heard = Heard::by(&app);
     app.has_set_up(SetUp::Ready).await;
     assert_ne!(app.holds().await, held);
+    let is_lost = |now: &Security| now.recovery == Some(Recovery::Missing) && now.reminds_of_recovery;
     heard
-        .is(|now| now.recovery == Some(Recovery::Missing) && now.reminds_of_recovery)
+        .is(|now| now.encryption == Encryption::Ready && is_lost(now))
         .await;
     let refused = app.online.set_recovery(OLD).await.unwrap_err();
     assert_eq!(refused.code, codes::RECOVERY_SECRET_REUSED);

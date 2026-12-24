@@ -577,6 +577,11 @@ enum EncryptionState {
   /// account, or fetches that of a key identity with its key. That takes
   /// seconds, and it tries again when the network is back. Until then
   /// nothing encrypted is read or sent.
+  ///
+  /// Also while it finishes what [`SecurityApi::reset_identity`] began,
+  /// after the connection broke or the app was closed. Everything is read
+  /// and sent then, and until the server has the new copy of the keys, what
+  /// is new still goes into the old one, too.
   settingUp,
 
   /// This phone holds it.

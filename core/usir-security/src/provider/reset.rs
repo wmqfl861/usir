@@ -203,6 +203,16 @@ impl DeviceIdentity {
         self.complete(kept).await
     }
 
+    /// Whether this device holds the new identity of a reset and has not
+    /// finished that. What is sent meanwhile may still open with the old key
+    /// backup, for as long as the server gives no new one. Asks no server.
+    pub async fn is_half_reset(&self) -> Result<bool> {
+        let Some(reset) = self.kept_reset().await? else {
+            return Ok(false);
+        };
+        Ok(self.crypto.held_master_key().await? == Some(reset.master_key))
+    }
+
     /// Finishes a reset that stopped after the server had taken the new
     /// identity. Asks no server when there is none.
     pub(super) async fn go_on_with_reset(&self) -> Result<()> {

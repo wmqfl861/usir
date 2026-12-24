@@ -38,7 +38,8 @@ pub enum Encryption {
     /// Nobody knows: there is no login, or this phone has none and has not
     /// reached the server since the app was opened.
     Unknown,
-    /// This phone is at it, without the user ([`DeviceIdentity::set_up`]).
+    /// This phone is at it, without the user ([`DeviceIdentity::set_up`]),
+    /// or has not finished what they began ([`DeviceIdentity::is_half_reset`]).
     SettingUp,
     /// It does.
     Ready,
@@ -276,6 +277,7 @@ impl SecurityKeeper {
         Ok(Security {
             is_key_identity: self.is_key_identity,
             encryption: match is_held {
+                true if self.identity.is_half_reset().await? => Encryption::SettingUp,
                 true => Encryption::Ready,
                 false => self.missing(before.map(|before| before.encryption), set_up, is_elsewhere),
             },

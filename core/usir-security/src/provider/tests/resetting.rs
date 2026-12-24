@@ -157,6 +157,7 @@ fn is_another(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>) -> bo
 async fn has_started_over(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, before: &Before<'_>, what: &str) {
     let user = phone.user_id();
     assert!(is_another(setup, before), "{what}");
+    assert!(!phone.identity.is_half_reset().await.expect(what), "{what}");
     assert_ne!(backup(setup, phone), before.backup, "{what}");
     assert_ne!(sealed_with(&phone.identity).await, before.record_key, "{what}");
     if phone.mnemonic.is_some() {
@@ -298,6 +299,11 @@ async fn goes_on(
     let is_key = phone.mnemonic.is_some();
     let rest = phone.identity.archive.record(MODULE, "reset").await.unwrap();
     let is_done = is_another(setup, &before) && rest.is_none();
+    // It says so for as long as what it writes goes where it went before.
+    let held = phone.identity.crypto.held_master_key().await.unwrap();
+    let is_held = held.is_some_and(|held| held != before.master_key);
+    let is_half = phone.identity.is_half_reset().await.expect(what);
+    assert_eq!(is_half, is_held && !is_done, "{what}");
     if !is_key {
         phone.identity.look_at_recovery().await.expect(what);
         let is_whole = is_done || !is_another(setup, &before);
