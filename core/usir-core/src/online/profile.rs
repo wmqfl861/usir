@@ -25,6 +25,7 @@ use usir_types::{Archive, Clock, DeviceId, ErrorKind, Result, UserId, UsirError}
 
 use super::Online;
 use super::present::{Kept, Present, changes_only, values};
+use super::set_up::Contact;
 use crate::account::{Account, Login};
 
 /// Where it is in the archive.
@@ -154,7 +155,7 @@ impl ProfileKeeper {
     /// Settles with the server: at once when the user has given the account
     /// another name, else when the server turns out to be `there`, until that
     /// has worked once.
-    pub(super) async fn keep_up(self: Arc<Self>, mut there: watch::Receiver<()>, account: Account) {
+    pub(super) async fn keep_up(self: Arc<Self>, mut there: watch::Receiver<Contact>, account: Account) {
         let mut due = Some(self.clock.now());
         loop {
             let is_there = select! {

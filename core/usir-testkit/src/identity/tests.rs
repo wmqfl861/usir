@@ -581,9 +581,13 @@ impl<'a> Replay<'a> {
     /// then has to hold what the test says. Leaves everything as it was.
     async fn look_at_every_replay(&mut self, step: &str) {
         let network = self.setup.harness.network.lock().clone();
-        let (own, kept) = {
+        let (own, kept, shared) = {
             let device = self.identity.lock();
-            (device.own.clone(), device.kept_record_key.clone())
+            (
+                device.own.clone(),
+                device.kept_record_key.clone(),
+                device.shared.clone(),
+            )
         };
         let chain = self.identity.chain();
         let held = self.master_keys.last().unwrap().0.clone();
@@ -616,7 +620,8 @@ impl<'a> Replay<'a> {
                             self.crypto.turn(&master_key, Some(&held));
                             self.use_phone(&self.identity, &master_key, &context).await;
                             let mut device = self.identity.lock();
-                            (device.own, device.kept_record_key) = (own.clone(), kept.clone());
+                            (device.own, device.kept_record_key, device.shared) =
+                                (own.clone(), kept.clone(), shared.clone());
                         } else {
                             self.use_restored_phone(&show, &master_key, &context).await;
                         }

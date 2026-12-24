@@ -18,7 +18,7 @@ use usir_dm::engine::{Deps, Engine, LinkConfig, Registered, Runner};
 use usir_dm::view;
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
-use usir_security::provider::DeviceIdentity;
+use usir_security::provider::{DeviceIdentity, SetUp};
 use usir_store::SqlArchive;
 use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceTarget, SyncItem};
@@ -28,6 +28,7 @@ use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
 
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
+use super::set_up::{Contact, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
@@ -67,11 +68,24 @@ pub struct Modules {
     pub(super) profile: Arc<ProfileKeeper>,
     /// Who the account is, and who the others are.
     pub identity: Arc<DeviceIdentity>,
+    /// How far this phone is with the encryption of the account, which it
+    /// sets up on its own. `None` until it is done with that once.
+    pub set_up: watch::Receiver<Option<SetUp>>,
     /// The direct chats. Their calls do not answer while another phone has
     /// the account ([`Phase::TakeoverPending`]).
     pub chats: Engine,
     /// The communities. They wait for that as well.
     pub communities: Communities,
+    contact: watch::Sender<Contact>,
+}
+
+impl Modules {
+    /// The user has changed something about the keys of the account, or has
+    /// brought them to this phone: it sets up at once what follows from that,
+    /// and [`Modules::set_up`] tells how far it is.
+    pub fn keys_have_changed(&self) {
+        self.contact.send_modify(|contact| contact.changes += 1);
+    }
 }
 
 /// The modules of a login at work.
@@ -90,7 +104,9 @@ pub(super) struct AtWork {
     to_identity: Outbox<Arc<[SyncItem]>>,
     to_chats: Outbox<Saved>,
     to_communities: Outbox<Arc<[SyncItem]>>,
-    connected: watch::Sender<()>,
+    /// Whether devices of the account have come or gone since the last
+    /// [`Contact`].
+    has_devices: bool,
     clock: Arc<dyn Clock>,
 }
 
@@ -179,7 +195,8 @@ impl AtWork {
         let (to_identity, for_identity) = queue(&unstored, Keeper::Identity);
         let (to_chats, for_chats) = queue(&unstored, Keeper::Chats);
         let (to_communities, for_communities) = queue(&unstored, Keeper::Communities);
-        let (connected, not_now) = (watch::Sender::new(()), Arc::new(Notify::new()));
+        let (contact, not_now) = (watch::Sender::default(), Arc::new(Notify::new()));
+        let (set_up_says, set_up) = watch::channel(None);
         let mut others = JoinSet::new();
         others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
         others.spawn(wait_for_chats(for_chats));
@@ -196,13 +213,21 @@ impl AtWork {
             login.clone(),
             archive.clone(),
             server_says,
-            connected.subscribe(),
+            contact.subscribe(),
+            work.account.clone(),
+            clock.clone(),
+        ));
+        others.spawn(keep_set_up(
+            identity.clone(),
+            turn.clone(),
+            contact.subscribe(),
+            set_up_says,
             work.account.clone(),
             clock.clone(),
         ));
         let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
         let profile = Arc::new(profile.await);
-        others.spawn(profile.clone().keep_up(connected.subscribe(), work.account.clone()));
+        others.spawn(profile.clone().keep_up(contact.subscribe(), work.account.clone()));
         let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
         let mut at_work = Self {
             read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
@@ -215,7 +240,7 @@ impl AtWork {
             to_identity,
             to_chats,
             to_communities,
-            connected,
+            has_devices: false,
             clock: clock.clone(),
             modules: Modules {
                 user_id,
@@ -224,8 +249,10 @@ impl AtWork {
                 server_info,
                 profile,
                 identity,
+                set_up,
                 chats,
                 communities,
+                contact,
             },
         };
         at_work.catch_up();
@@ -252,6 +279,7 @@ impl AtWork {
 
     /// A sync is over and has brought `items`.
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
+        self.has_devices |= items.contains(&SyncItem::OwnDevices);
         // They want to know of every one.
         let saved = self.modules.chats.synced().boxed();
         if let Some(Batch { position, items }) = self.unstored.add(items) {
@@ -261,9 +289,14 @@ impl AtWork {
         }
     }
 
-    /// The server is there: what waits for that can go on.
-    pub(super) fn connected(&self) {
-        self.connected.send_replace(());
+    /// The server is there, and everything up to now is here: what waits for
+    /// that can go on.
+    pub(super) fn connected(&mut self) {
+        let has_devices = std::mem::take(&mut self.has_devices);
+        self.modules.contact.send_modify(|contact| {
+            contact.times += 1;
+            contact.changes += u64::from(has_devices);
+        });
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,
@@ -318,9 +351,9 @@ fn delivery(server: Option<&ServerInfo>) -> DeliveryConfig {
     config
 }
 
-/// When the direct chats and the communities of a login may work.
+/// When a login has the account, for whatever acts in its name.
 #[derive(Clone)]
-struct Turn {
+pub(super) struct Turn {
     account: watch::Receiver<State>,
     device: DeviceId,
 }
@@ -330,10 +363,19 @@ impl Turn {
         self.account.borrow().phase == Phase::SignedIn
     }
 
+    /// Whether another phone is taking the account over.
+    pub(super) fn ends(&self) -> bool {
+        self.account.borrow().new_phone.is_some()
+    }
+
+    pub(super) fn device(&self) -> &DeviceId {
+        &self.device
+    }
+
     /// Waits until this phone has the account: until a takeover is completed
     /// another one does, and answers in its name. `false` when the login is
     /// over before that.
-    async fn comes(mut self) -> bool {
+    pub(super) async fn comes(mut self) -> bool {
         let device = &self.device;
         let decided = |state: &State| state.phase == Phase::SignedIn || !state.is_logged_in_as(device);
         let state = self.account.wait_for(decided).await;
