@@ -351,7 +351,7 @@ abstract class CommonLocalizations {
   /// The app's own words above everything that the operator of a server wrote: commonOperatorWords, and the server announcements. Somebody else may have got into the operator's account and ask for these
   ///
   /// In zh, this message translates to:
-  /// **'服务器的运营者用不着你的 12 个词、密钥文件、口令和验证码。谁来要，都不要给。'**
+  /// **'服务器的运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。'**
   String get commonOperatorNeeds;
 }
 

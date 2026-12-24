@@ -197,5 +197,5 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonOperatorNeeds =>
-      'The operator of a server never needs your 12 words, your key file, your passphrase or a code. Do not give them to anybody who asks.';
+      'The operator of a server never needs your 12 words, your key file, your recovery key or password, your login passphrase or a code. Do not give them to anybody who asks.';
 }

@@ -43,7 +43,7 @@ void main() {
       MockUsirApp(),
       AnnouncementsPage(announcements: [long]),
     );
-    final needs = find.textContaining('用不着你的 12 个词、密钥文件、口令和验证码');
+    final needs = find.textContaining('用不着你的 12 个词、密钥文件、恢复密钥');
     expect(needs.hitTestable(), findsOneWidget);
     final card = find.byType(AnnouncementCard);
     expect(find.descendant(of: card, matching: needs), findsNothing);

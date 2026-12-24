@@ -1005,16 +1005,16 @@ abstract class AccountLocalizations {
   /// **'服务器的运营者暂停过这个账号。现在申诉的时间过了，服务器也不认得这台手机了：多半是运营者停用了它，那就恢复不了了；也可能是账号在另一台手机上登录了。重新登录一次就知道。这台手机上的聊天记录还能看，也能导出。'**
   String get accountStoppedText;
 
-  /// Title of the note for somebody whose account turns out not to be closed: logging in again worked
+  /// Title of the note about an account that turns out not to be closed; it is read before logging in again, because the page is gone afterwards
   ///
   /// In zh, this message translates to:
-  /// **'重新登录成功了？'**
+  /// **'要是还登录得了'**
   String get accountStoppedStillIn;
 
   /// What that means and what to do then; by the kind of account
   ///
   /// In zh, this message translates to:
-  /// **'那账号没有被停用，是在另一台手机上登录过。不是你登录的，就是有人进了你的账号。{kind, select, key{对方手里有你的 12 个词或者密钥文件，要马上更换密钥。} other{马上换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
+  /// **'那账号没有被停用，是在另一台手机上登录过。如果那不是你，就是有人进了你的账号。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后马上更换密钥。} other{登录以后，马上换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
   String accountStoppedStillInText(String kind);
 
   /// Page about an account that the server says was deleted or closed

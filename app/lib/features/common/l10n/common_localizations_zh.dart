@@ -158,5 +158,6 @@ class CommonLocalizationsZh extends CommonLocalizations {
   String get commonOperatorWords => '运营者写给你的话';
 
   @override
-  String get commonOperatorNeeds => '服务器的运营者用不着你的 12 个词、密钥文件、口令和验证码。谁来要，都不要给。';
+  String get commonOperatorNeeds =>
+      '服务器的运营者用不着你的 12 个词、密钥文件、恢复密钥、恢复密码、登录保护口令和验证码。谁来要，都不要给。';
 }

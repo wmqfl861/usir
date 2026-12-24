@@ -442,7 +442,7 @@ void main() {
       // They have said why in their own words.
       expect(find.text('理由'), findsNothing);
       // Before them the app says in its own what no operator needs.
-      final needs = find.textContaining('用不着你的 12 个词、密钥文件、口令和验证码');
+      final needs = find.textContaining('用不着你的 12 个词、密钥文件、恢复密钥');
       expect(find.descendant(of: note, matching: needs), findsNothing);
       expect(
         tester.getBottomLeft(needs).dy,
@@ -558,7 +558,7 @@ void main() {
       await goBack(tester);
       expect(find.text('服务器上没有这个账号了'), findsOneWidget);
       expectWhy();
-      expect(find.text('重新登录成功了？'), findsNothing);
+      expect(find.text('要是还登录得了'), findsNothing);
       expect(key('readOnly.logIn'), findsNothing);
       expect(key('readOnly.remove'), findsOneWidget);
       await tapOn(tester, key('readOnly.appeal'));
@@ -570,11 +570,11 @@ void main() {
     ) async {
       for (final (core, advice) in [
         (_regular(SessionReason.accountStopped), '还要设一个登录保护口令'),
-        (_keyIdentity(SessionReason.accountStopped), '要马上更换密钥'),
+        (_keyIdentity(SessionReason.accountStopped), '登录以后马上更换密钥'),
       ]) {
         await _open(tester, core);
         final card = tester.widget<NoticeCard>(find.byType(NoticeCard));
-        expect(card.title, '重新登录成功了？');
+        expect(card.title, '要是还登录得了');
         expect(card.text, contains('那账号没有被停用，是在另一台手机上登录过'));
         expect(card.text, contains(advice));
       }
