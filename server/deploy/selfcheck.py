@@ -17,6 +17,8 @@
                           what it says when it finds no listings of this server
     USIR_CHECK_SITE_DOMAIN
                           where the website is on this server: its name
+    USIR_CHECK_ADMIN_FROM where the back end is for some addresses only: those addresses
+                          and ranges, separated by spaces
     USIR_CHECK_REFUSALS   what the ingress proxy last logged about certificates it did not
                           get, one JSON object a line
 
@@ -108,6 +110,9 @@ DIRECTORY_DOMAIN = os.environ.get("USIR_CHECK_DIRECTORY_DOMAIN", "")
 DIRECTORY_PROBLEM = os.environ.get("USIR_CHECK_DIRECTORY_PROBLEM", "")
 DIRECTORY_PORT = 8090
 SITE_DOMAIN = os.environ.get("USIR_CHECK_SITE_DOMAIN", "")
+ADMIN_FROM = os.environ.get("USIR_CHECK_ADMIN_FROM", "").split()
+#: This host has it too, but the ingress proxy lets only 127.0.0.1 in as "this host".
+STRANGER = "127.0.0.2"
 
 failures: list[str] = []
 
@@ -139,8 +144,12 @@ def tls_context() -> ssl.SSLContext:
 class LocalHTTPS(http.client.HTTPSConnection):
     """To the ingress proxy on this host, checked against the name it is made for."""
 
+    #: The address it comes from.
+    source = "127.0.0.1"
+
     def connect(self) -> None:
-        sock = socket.create_connection(("127.0.0.1", SHARED_PORT), self.timeout)
+        there = ("127.0.0.1", SHARED_PORT)
+        sock = socket.create_connection(there, self.timeout, source_address=(self.source, 0))
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
@@ -150,10 +159,12 @@ def fetch(
     data: str | None = None,
     extra: dict[str, str] | None = None,
     domain: str = "",
+    source: str = LocalHTTPS.source,
 ) -> tuple[int, dict[str, str], bytes]:
     """Status, headers (lower-case names) and body of one request through the ingress, to
     the server's name or to ``domain``."""
     conn = LocalHTTPS(domain or DOMAIN, 443, timeout=15, context=tls_context())
+    conn.source = source
     headers = {"Host": domain or DOMAIN, **(extra or {})}
     if data is not None:
         headers["Content-Type"] = "application/json"
@@ -266,6 +277,25 @@ def certificate_check() -> bool:
     return ok
 
 
+def admin_from_check() -> None:
+    """The back end is for the addresses that the operator named (install.sh --admin-from)."""
+    # Unless they named that one too.
+    if not ADMIN_FROM or any(
+        ipaddress.ip_address(STRANGER) in ipaddress.ip_network(named, strict=False)
+        for named in ADMIN_FROM
+    ):
+        return
+    asked = [("/admin/", ""), ("/_usir/admin/v1/session", "")]
+    if DIRECTORY_DOMAIN:
+        asked.append(("/admin/v1/listings", DIRECTORY_DOMAIN))
+    answers = [fetch("GET", path, domain=domain, source=STRANGER)[0] for path, domain in asked]
+    report(
+        set(answers) == {404},
+        f"后台只让写明的 {len(ADMIN_FROM)} 个地址或者网段打开，别的地址看不到它"
+        f"（{'、'.join(map(str, answers))}）",
+    )
+
+
 def http_checks() -> None:
     status, answer = request("GET", "/.well-known/matrix/server")
     expected = f"{DOMAIN}:443"
@@ -298,6 +328,7 @@ def http_checks() -> None:
         and b"<html" in body.lower()
     )
     report(page, f"后台的网页可以打开（/admin/，{status}）")
+    admin_from_check()
 
     status, _ = request("POST", "/_usir/client/v1/auth/dev/login", {"v": 1})
     report(status == 404, f"开发登录的路径不存在（{status}）")

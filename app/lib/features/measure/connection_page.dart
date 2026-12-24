@@ -101,26 +101,32 @@ class _ConnectionPageState extends State<ConnectionPage> {
             title: texts.measureConnection,
             children: [
               NoticeCard(text: texts.measureConnectionHow),
-              TextField(
-                key: const Key('measure.server'),
-                controller: _server,
-                enabled: !busy,
-                autocorrect: false,
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: texts.measureServer,
-                  helperText: texts.measureServerHelper,
+              LabeledField(
+                label: texts.measureServer,
+                field: (label) => TextField(
+                  key: const Key('measure.server'),
+                  controller: _server,
+                  enabled: !busy,
+                  autocorrect: false,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    label: label,
+                    helperText: texts.measureServerHelper,
+                  ),
                 ),
               ),
-              TextField(
-                key: const Key('measure.network'),
-                controller: _network,
-                enabled: !busy,
-                autocorrect: false,
-                decoration: InputDecoration(
-                  labelText: texts.measureNetwork,
-                  helperText: texts.measureNetworkHelper,
+              LabeledField(
+                label: texts.measureNetwork,
+                field: (label) => TextField(
+                  key: const Key('measure.network'),
+                  controller: _network,
+                  enabled: !busy,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    label: label,
+                    helperText: texts.measureNetworkHelper,
+                  ),
                 ),
               ),
               if (_measuring.error != null)

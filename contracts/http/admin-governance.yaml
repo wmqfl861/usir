@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.10.0
+  version: 0.10.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -906,9 +906,10 @@ paths:
       operationId: listActions
       summary: The governance log
       description: >
-        What operators changed through the admin API of this server, and whose evidence
-        they looked at: who, when, what and what it was done to, with the note. Newest
-        first, 50 to a page. The changes made through admin-auth.yaml are in it too. Only
+        What operators changed through the admin API of this server, whose evidence they
+        looked at, and when they logged in and out: who, when, what and what it was done
+        to, with the note. Newest first, 50 to a page. The changes made through
+        admin-auth.yaml are in it too. Only
         the operators of this server see it; the accounts and communities concerned do
         not, nor does any other server. It is kept for good: nothing in this API changes
         or deletes an entry, and reading it adds none.
@@ -1363,7 +1364,8 @@ components:
           description: >
             What was done: the kind of thing, a dot and the verb. The examples are all
             there are so far; more may come, so show one you do not know by its name.
-            report.view_evidence and media.view are the only ones that change nothing.
+            report.view_evidence, media.view, directory.session, session.start and
+            session.end change nothing.
           pattern: '^[a-z]+\.[a-z_]+$'
           examples:
             - report.view_evidence
@@ -1393,6 +1395,8 @@ components:
             - invite.create
             - invite.revoke
             - config.set
+            - session.start
+            - session.end
             - session.end_all
         target:
           type: string
@@ -1400,7 +1404,8 @@ components:
             What it was done to: a report ID, an account ID, the ID of a community's
             space, an mxc:// URI, an entry of the list of blocked servers, an
             announcement ID, the session_id of directory_assertion, the first group of an
-            invite code, the key of a tunable, or for session.end_all how many sessions of
+            invite code, the key of a tunable, the ID of a backend session, the same for its
+            session.start and session.end, or for session.end_all how many sessions of
             others it ended.
         note:
           type: string

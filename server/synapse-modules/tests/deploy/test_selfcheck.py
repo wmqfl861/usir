@@ -265,6 +265,88 @@ def test_the_http_checks_find_what_should_not_be_there(
     assert failures == failed
 
 
+# -- a back end for some addresses only -------------------------------------------------
+
+DIRECTORY = "directory.example.org"
+
+
+@pytest.mark.parametrize(
+    ("directory", "answers", "failed"),
+    [
+        ("", {}, None),
+        (DIRECTORY, {}, None),
+        # A proxy without the rule: the page, and what the module says without a login.
+        ("", {"/admin/": 200, "/_usir/admin/v1/session": 401}, "200、401"),
+        ("", {"/_usir/admin/v1/session": 401}, "404、401"),
+        (DIRECTORY, {"/admin/v1/listings": 401}, "404、404、401"),
+    ],
+)
+def test_a_back_end_for_some_addresses_is_not_there_for_others(
+    sc: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[str],
+    capsys: pytest.CaptureFixture[str],
+    directory: str,
+    answers: dict[str, int],
+    failed: str | None,
+) -> None:
+    asked = []
+
+    def fetch(method: str, path: str, *, domain: str, source: str) -> tuple[int, Any, bytes]:
+        assert (method, source) == ("GET", "127.0.0.2")
+        asked.append((path, domain))
+        return answers.get(path, 404), {}, b""
+
+    monkeypatch.setattr(sc, "fetch", fetch)
+    monkeypatch.setattr(sc, "DIRECTORY_DOMAIN", directory)
+    monkeypatch.setattr(sc, "ADMIN_FROM", ["203.0.113.7", "2001:db8:1::/48"])
+    sc.admin_from_check()
+    assert [path for path, domain in asked if domain == ""] == [
+        "/admin/",
+        "/_usir/admin/v1/session",
+    ]
+    assert [domain for _, domain in asked[2:]] == ([directory] if directory else [])
+    if failed is None:
+        assert failures == []
+    else:
+        assert len(failures) == 1 and failures[0].endswith(f"（{failed}）")
+    # How many, but not which: people show what the self-check says when they ask for help.
+    said = capsys.readouterr().out
+    assert "写明的 2 个地址" in said and "203.0.113" not in said and "2001:db8" not in said
+
+
+@pytest.mark.parametrize("named", ["", "127.0.0.2", "203.0.113.7 127.0.0.0/8", "::1 0.0.0.0/1"])
+def test_a_back_end_that_is_for_this_address_too_is_not_asked(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch, named: str
+) -> None:
+    monkeypatch.setattr(sc, "fetch", lambda *_, **__: pytest.fail("asked"))
+    monkeypatch.setattr(sc, "ADMIN_FROM", named.split())
+    sc.admin_from_check()
+
+
+def test_a_request_comes_from_the_address_that_it_should(
+    sc: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Plain:
+        """No TLS here."""
+
+        def wrap_socket(self, sock: socket.socket, server_hostname: str) -> socket.socket:
+            assert server_hostname == HERE
+            return sock
+
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        monkeypatch.setattr(sc, "SHARED_PORT", proxy.getsockname()[1])
+        for source in ("127.0.0.1", "127.0.0.2"):
+            conn = sc.LocalHTTPS(HERE, 443, timeout=5, context=Plain())
+            if source != "127.0.0.1":
+                conn.source = source
+            conn.connect()
+            conn.close()
+            accepted, (address, _) = proxy.accept()
+            accepted.close()
+            assert address == source
+
+
 def test_clean_logs_pass(
     sc: ModuleType, failures: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1187,8 +1269,6 @@ def test_the_push_gateway_answers_on_127_0_0_1_only(
 
 
 # -- the community directory on this server ---------------------------------------------
-
-DIRECTORY = "directory.example.org"
 
 
 class Directory:

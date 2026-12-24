@@ -14,13 +14,14 @@ MODULES = Path(__file__).resolve().parents[2]
 DEPLOY = MODULES.parent / "deploy"
 ROOT = MODULES.parents[1]
 BASH = shutil.which("bash")
-#: What load_update_settings, load_official_settings, load_push_settings,
+#: What load_update_settings, load_admin_from, load_official_settings, load_push_settings,
 #: load_directory_settings and load_site_settings of install.sh leave when none of their
 #: options is given.
 NO_OFFICIAL_SETTINGS = {
     "OPERATOR_EMAIL": "",
     "UPDATE_CHECK": "yes",
     "DELAYED_EVENTS": "",
+    "ADMIN_FROM": "",
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",
     "SMS_URL": "",
@@ -155,6 +156,9 @@ SETTINGS = (
     "plain",
     "email_address",
     "load_update_settings",
+    "valid_ipv4",
+    "ip_range",
+    "load_admin_from",
     "https_url",
     "sms_url",
     "client_ids",
@@ -224,7 +228,7 @@ def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.Comp
         "install.sh",
         SETTINGS,
         f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}'\nparse_args {quoted}\n"
-        "load_update_settings\nload_official_settings\nload_push_settings\n"
+        "load_update_settings\nload_admin_from\nload_official_settings\nload_push_settings\n"
         "load_directory_settings\nload_site_settings\nensure_secrets\nbuild_directory_image\n"
         "build_site_image\nwrite_server_yaml\nwrite_push_config\nwrite_directory_config\n"
         "write_site_config\nwrite_env\n"

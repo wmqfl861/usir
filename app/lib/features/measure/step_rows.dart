@@ -103,6 +103,10 @@ String durationText(BuildContext context, double ms) {
     locale: language,
     decimalDigits: digits,
   ).format(value);
+  if (ms >= 120000) {
+    final min = ms / 60000;
+    return texts.measureMinutes(number(min, min < 10 ? 1 : 0));
+  }
   if (ms >= 1000) {
     final s = ms / 1000;
     return texts.measureSeconds(number(s, s < 10 ? 2 : 0));
@@ -117,6 +121,14 @@ String _limitText(BuildContext context, Duration limit) {
       ? texts.measureSeconds('${limit.inSeconds}')
       : texts.measureMilliseconds('${limit.inMilliseconds}');
 }
+
+/// The name of [way], also of its results.
+String wayName(MeasureLocalizations texts, NoticeTestWay way) => switch (way) {
+  NoticeTestWay.apple => texts.measureWayApple,
+  NoticeTestWay.google => texts.measureWayGoogle,
+  NoticeTestWay.unifiedPush => texts.measureWayUnifiedPush,
+  NoticeTestWay.ownConnection => texts.measureWayOwnConnection,
+};
 
 /// The name of [step], one of the steps of `core/usir-measure`.
 String stepName(MeasureLocalizations texts, String step) => switch (step) {
@@ -142,6 +154,10 @@ String stepName(MeasureLocalizations texts, String step) => switch (step) {
   'archive_jump' => texts.measureStepArchiveJump,
   'archive_export' => texts.measureStepArchiveExport,
   'archive_delete_chat' => texts.measureStepArchiveDeleteChat,
+  'notice_apple' => wayName(texts, NoticeTestWay.apple),
+  'notice_google' => wayName(texts, NoticeTestWay.google),
+  'notice_unified_push' => wayName(texts, NoticeTestWay.unifiedPush),
+  'notice_own_connection' => wayName(texts, NoticeTestWay.ownConnection),
   // A step that is newer than this page.
   _ => step,
 };
@@ -157,6 +173,7 @@ String errorName(MeasureLocalizations texts, String error) => switch (error) {
   'certificate' => texts.measureErrorCertificate,
   'unreachable' => texts.measureErrorUnreachable,
   'answer' => texts.measureErrorAnswer,
+  'missing' => texts.measureErrorMissing,
   _ when error.startsWith('http_') => texts.measureErrorHttp(
     error.substring('http_'.length),
   ),

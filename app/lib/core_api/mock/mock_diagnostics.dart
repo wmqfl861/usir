@@ -2,6 +2,8 @@
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+
 import '../generated/api/diagnostics.dart';
 import '../generated/api/error.dart';
 import '../generated/api/task.dart';
@@ -25,6 +27,20 @@ abstract final class MockDiagnosticsErrors {
     code: 'USIR_DIAGNOSTICS_RESTART_NEEDED',
     message: 'the app has not started again yet (mock core)',
   );
+
+  /// The account in this app was not made for a test.
+  static const accountInUse = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_DIAGNOSTICS_ACCOUNT_IN_USE',
+    message: 'the account in this app was not made for a test (mock core)',
+  );
+
+  /// The server sends messages at once or not at all.
+  static const nothingLater = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_DIAGNOSTICS_NOTHING_LATER',
+    message: 'the server sends nothing at a later time (mock core)',
+  );
 }
 
 /// The mock of [DiagnosticsApi]. A measurement goes on until the test ends
@@ -36,13 +52,29 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
   /// Where the measurement of the archive stands.
   ArchiveMeasurement archive = ArchiveMeasurement.none;
 
+  /// How far the test of the notices is.
+  NoticeTest notices = const NoticeTest.none();
+
+  /// What [measureNotices] gives.
+  List<Measurement> arrived = const [];
+
+  /// What the server of the test of the notices refuses with, if it does.
+  UsirError? refusal;
+
+  /// The invite codes that server got.
+  final List<String?> inviteCodes = [];
+
+  void _failIfRunning() {
+    if (running case final task? when !task.ended) {
+      throw MockDiagnosticsErrors.busy;
+    }
+  }
+
   MockMeasurementTask _start(
     String what, {
     void Function({required bool succeeded})? onEnd,
   }) {
-    if (running case final task? when !task.ended) {
-      throw MockDiagnosticsErrors.busy;
-    }
+    _failIfRunning();
     return running = MockMeasurementTask(what, onEnd: onEnd);
   }
 
@@ -87,10 +119,59 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
 
   @override
   Future<void> discardArchive() async {
-    if (running case final task? when !task.ended) {
-      throw MockDiagnosticsErrors.busy;
-    }
+    _failIfRunning();
     archive = ArchiveMeasurement.none;
+  }
+
+  @override
+  Future<NoticeTest> noticeTest() async => notices;
+
+  @override
+  Future<void> prepareTestAccount({
+    required String server,
+    String? inviteCode,
+  }) async {
+    _failIfRunning();
+    if (server.contains('/')) throw MockErrors.invalidInput;
+    _askServer(inviteCode);
+    if (notices is NoticeTest_None) notices = const NoticeTest.prepared();
+  }
+
+  @override
+  Future<void> startNoticeTest({
+    required NoticeTestWay way,
+    required int messages,
+    required int minutes,
+    String? inviteCode,
+  }) async {
+    _failIfRunning();
+    if (notices is NoticeTest_None) throw MockErrors.noSession;
+    _askServer(inviteCode);
+    final over = clock.now().add(Duration(minutes: minutes + 15));
+    notices = NoticeTest.started(
+      way: way,
+      messages: messages,
+      untilMs: over.millisecondsSinceEpoch,
+    );
+  }
+
+  void _askServer(String? inviteCode) {
+    if (refusal case final refusal?) throw refusal;
+    inviteCodes.add(inviteCode);
+  }
+
+  @override
+  Future<List<Measurement>> measureNotices() async {
+    _failIfRunning();
+    if (notices is! NoticeTest_Started) throw MockErrors.notFound;
+    if (refusal case final refusal?) throw refusal;
+    return arrived;
+  }
+
+  @override
+  Future<void> endTestAccount() async {
+    _failIfRunning();
+    notices = const NoticeTest.none();
   }
 }
 

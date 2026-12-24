@@ -69,6 +69,11 @@ def test_no_commit_of_main_goes_unchecked() -> None:
     assert "concurrency" not in notify
 
 
+def _condition(step: dict) -> str:
+    """A step's condition, without what has it run after a test that failed."""
+    return step["if"].removeprefix("${{ !cancelled() && ").removesuffix(" }}")
+
+
 def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> None:
     """All caches together may take 10 GB. A run starts from the newest cache of its kind, but
     never from what another toolchain compiled: it cannot use that. main saves the next one when
@@ -91,8 +96,8 @@ def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> Non
                 else:
                     assert step["uses"].startswith("actions/cache/save@")
                     assert before["run"] == f"tools/ci/prune_cargo_target.py {target}"
-                    assert before["if"] == "github.ref == 'refs/heads/main'"
-                    assert step["if"] == f"steps.{before['id']}.outputs.compiled == 'true'"
+                    assert _condition(before) == "github.ref == 'refs/heads/main'"
+                    assert _condition(step) == f"steps.{before['id']}.outputs.compiled == 'true'"
                     written.add(restored[step["with"]["key"]])
     # A job that only reads, such as those of integration.yml, reads what another one keeps.
     assert read == written
@@ -248,13 +253,27 @@ def test_the_ios_build_asks_twice_for_a_machine() -> None:
     assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
 
 
-def test_only_a_build_of_the_packages_keeps_what_gradle_downloads() -> None:
-    """Its cache goes by the files that ask for the downloads, and is never written again: what
-    the first run did not need, all later ones would download."""
+def test_what_gradle_downloads_is_cached_when_it_is_new() -> None:
+    """Every run starts from the newest cache. main saves the next one when a run had to download
+    something that the cache did not have, whatever it builds."""
     steps = _mobile_build()["android"]["steps"]
-    saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
-    (gradle,) = (step for step in saves if "~/.gradle/" in step["with"]["path"])
-    assert "env.PACKAGES == 'true'" in gradle["if"]
+    restore = next(step for step in steps if step.get("id") == "gradle")
+    save = next(i for i, step in enumerate(steps) if "steps.gradle." in str(step.get("with")))
+    assert restore["with"]["key"] == restore["with"]["restore-keys"] + "${{ github.run_id }}"
+    assert steps[save]["with"]["path"] == restore["with"]["path"]
+    before = steps[save - 1]
+    assert before["run"] == "tools/ci/gradle-downloads.sh"
+    assert _condition(before) == "github.ref == 'refs/heads/main'"
+    assert _condition(steps[save]) == f"steps.{before['id']}.outputs.new == 'true'"
+
+
+def test_a_test_that_fails_on_a_phone_costs_no_cache() -> None:
+    """Otherwise the runs after it compile and download the same things again until one passes.
+    That can take a day, and an hour of a machine that is hard to get each time."""
+    for job in ("android", "ios"):
+        steps = _mobile_build()[job]["steps"]
+        first = next(i for i, step in enumerate(steps) if step.get("id") == "prune")
+        assert all(step["if"].startswith("${{ !cancelled() && ") for step in steps[first:])
 
 
 def _told(args: list[str]) -> str:
