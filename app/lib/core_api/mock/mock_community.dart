@@ -1780,7 +1780,7 @@ class MockCommunity with MockOpaque implements Community {
         for (final item in items.reversed)
           if (item case TimelineItem_Message(:final message)
               when _isFile(message.content))
-            message,
+            _picked(message),
       ];
       _files.become(files, (file) => file.messageId);
       _filesState.value = _filesStateNow;
@@ -1791,7 +1791,7 @@ class MockCommunity with MockOpaque implements Community {
         for (final id in _pinnedIds)
           if (announcements?.message(id) case final message?
               when _isThere(message))
-            message,
+            _picked(message),
       ];
     }
   }
@@ -1815,12 +1815,28 @@ class MockCommunity with MockOpaque implements Community {
     MessageContent_File() ||
     MessageContent_Image() ||
     MessageContent_Voice() ||
-    MessageContent_Unreadable() ||
-    MessageContent_Unvouched() => true,
+    MessageContent_Unreadable() => true,
+    MessageContent_Unvouched(:final text) => text == null,
     MessageContent_Text() ||
     MessageContent_Recalled() ||
     MessageContent_Unknown() => false,
   };
+
+  /// [message] as the two lists have it, which do not say what it answers.
+  static MessageView _picked(MessageView message) => message.quote == null
+      ? message
+      : MessageView(
+          messageId: message.messageId,
+          sender: message.sender,
+          outgoing: message.outgoing,
+          sentAtMs: message.sentAtMs,
+          content: message.content,
+          mentionsMe: message.mentionsMe,
+          unproven: message.unproven,
+          sending: message.sending,
+          path: message.path,
+          actions: message.actions,
+        );
 
   GroupFilesState get _filesStateNow => GroupFilesState(
     older: _olderFiles,

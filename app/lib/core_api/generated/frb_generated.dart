@@ -28668,7 +28668,11 @@ class CommunityImpl extends RustOpaque implements Community {
 
   /// The pinned announcements, the one pinned last first: those there are
   /// now, then all of them again after every change. Never fails. At most
-  /// 10. One that was taken back or deleted is not among them.
+  /// 10. One that was taken back or deleted is not among them, and one that
+  /// this phone does not have comes a moment later, from the server.
+  ///
+  /// None once the login is over: the phone keeps the messages, but not
+  /// which of them are pinned.
   Stream<List<MessageView>> pinnedAnnouncements() => RustLib.instance.api
       .crateApiCommunityCommunityPinnedAnnouncements(that: this);
 
