@@ -480,7 +480,10 @@ async fn a_notice_leads_to_its_conversation() {
     let room = RoomId::new(chat.as_str().strip_prefix("dm/").unwrap());
     let place = Some(Place::Chat(chat));
     let bob = App::open(&world, phone).await;
-    assert_eq!(takes(&world, TENTH, bob.online.place_of(&room)).await.0, place);
+    // What the app gives itself is to be longer than what a busy machine
+    // takes, so the time goes by in small steps.
+    let step = Duration::from_millis(10);
+    assert_eq!(takes(&world, step, bob.online.place_of(&room)).await.0, place);
 
     // A room that is none of the account's: it might come with a sync,
     // unless there is none.
