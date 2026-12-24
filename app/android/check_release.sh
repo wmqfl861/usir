@@ -74,8 +74,9 @@ permissions=(
   android.permission.FOREGROUND_SERVICE
   android.permission.FOREGROUND_SERVICE_SPECIAL_USE
   android.permission.WAKE_LOCK
-  android.permission.RECEIVE_BOOT_COMPLETED
   android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+  # That goes on after a start of the phone, and so does the registration for pushes.
+  android.permission.RECEIVE_BOOT_COMPLETED
   # The app's own, with which androidx.core keeps others from talking to it.
   org.usir.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 )
@@ -110,6 +111,7 @@ members=(
 )
 functions=(
   Java_org_usir_core_CoreLibrary_setUp
+  Java_org_usir_core_Notices_register
   Java_org_usir_core_Notices_open
   Java_org_usir_core_Notices_ask
   Java_org_usir_core_Connection_open

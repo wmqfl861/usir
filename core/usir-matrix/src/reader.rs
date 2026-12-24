@@ -47,7 +47,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use matrix_sdk::deserialized_responses::{TimelineEvent, UnableToDecryptInfo};
-use matrix_sdk::reqwest::{self, redirect};
+use matrix_sdk::reqwest;
 use matrix_sdk::ruma::api::client::sync::sync_events::DeviceLists;
 use matrix_sdk::ruma::events::AnyToDeviceEvent;
 use matrix_sdk::ruma::events::secret::request::SecretName;
@@ -82,7 +82,7 @@ use zeroize::Zeroizing;
 use crate::client::{MatrixConfig, not_shown, parse_event, parse_room, parse_user};
 use crate::convert::{self, Senders};
 use crate::key_rules::shows;
-use crate::request::{address, answer, unreadable};
+use crate::request::{address, answer, client, unreadable};
 use crate::store_version;
 
 /// How long the server may take for one answer. The system ends an iOS
@@ -435,13 +435,8 @@ impl MatrixReader {
         if account.is_none_or(|account| account.user_id != user_id || account.device_id != device_id) {
             return Err(UsirError::no_session());
         }
-        let http = reqwest::Client::builder()
-            .timeout(PATIENCE)
-            .redirect(redirect::Policy::none())
-            .build()
-            .map_err(|e| UsirError::internal(format!("set up HTTP: {e}")))?;
         Ok(Self {
-            http,
+            http: client(PATIENCE)?,
             homeserver_url: config.homeserver_url.clone(),
             access_token: session.access_token.clone(),
             user_id,

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The scenarios "write a backup file, look at what is in it, and log in with
-// it on another phone" and "write down the contacts and communities", run
-// against the mock core (test/) and on the phones, on the mock core and on the
-// real one with a real server (integration_test/).
+// it on another phone", "bring everything back with a backup file" and "write
+// down the contacts and communities", run against the mock core (test/) and on
+// the phones, on the mock core and on the real one with a real server
+// (integration_test/).
 
 import 'dart:io';
 
@@ -12,7 +13,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 import '../support/core_harness.dart';
+import 'email_sign_up.dart';
+import 'log_out.dart';
 import 'messages.dart';
+import 'see_own_account.dart';
 
 const _password = 'seven boats at midnight';
 
@@ -124,6 +128,29 @@ Future<void> logInWithBackup(WidgetTester tester) async {
   await _tap(tester, 'dialog.confirm');
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
   await tester.pumpAndSettle();
+}
+
+/// Logs out of the account that the shell shows, which logs in with [address],
+/// and deletes everything that the phone has of it. Then logs in again, with
+/// the [code] from the new message, and brings all that back with the file that
+/// the user kept last, one of [backUp]. For the contacts it is the same account
+/// as before: the QR code says so.
+Future<void> comeBackWithBackup(
+  WidgetTester tester, {
+  required String address,
+  required Future<String> Function() code,
+}) async {
+  final before = await seeOwnCode(tester);
+  await logOutAndDelete(tester);
+  await goOnWithEmail(tester, address: address, code: code);
+  await _tap(tester, 'moving.file');
+  await _openFile(tester);
+  await _tap(tester, 'backup.import');
+  await _tap(tester, 'backup.done');
+  await _tap(tester, 'moving.start');
+  await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
+  await tester.pumpAndSettle();
+  expect(await seeOwnCode(tester), before);
 }
 
 /// Writes the file, from the tabs on, and ends up on the page about backups.

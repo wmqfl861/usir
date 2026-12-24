@@ -86,6 +86,16 @@ void main() {
 
   picture('backup_file_before', _keyPhone, backupOf(_keyAccount, key: _oldKey));
 
+  // The user has logged in again without a connection to the server, which has
+  // to say whose keys are in the file.
+  picture(
+    'backup_file_not_checked',
+    () =>
+        MockPhone.regular(encryption: EncryptionState.notHeld)
+          ..serverError = MockErrors.offline,
+    backupOf(account),
+  );
+
   picture(
     'backup_file_log_in',
     MockPhone.new,

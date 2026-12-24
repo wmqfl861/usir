@@ -100,7 +100,7 @@
 //! Beside the client, [`MatrixReader`] reads one event for a notification,
 //! from another process if need be, and changes nothing in the stores.
 //! [`MatrixWatch`] hears that there is one, on a phone that no push service
-//! reaches.
+//! reaches, and [`MatrixPushers`] registers a phone that one does reach.
 //!
 //! The integration tests run the Matrix conformance suite against the local
 //! development server: `tools/dev/env.sh up`, then
@@ -137,6 +137,7 @@ mod verification;
 mod watch;
 
 pub use client::{FEW_EVENTS, KeyRecipients, MatrixClient, MatrixConfig};
+pub use pushers::MatrixPushers;
 pub use reader::MatrixReader;
 pub use recovery::generate_recovery_key;
 pub use request::Requests;

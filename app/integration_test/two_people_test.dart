@@ -7,8 +7,8 @@
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
-// backup file and writes down the contacts and communities, as in
-// test/shell/usir_shell_test.dart.
+// backup file, brings everything back with it, and writes down the contacts
+// and communities, as in test/shell/usir_shell_test.dart.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
@@ -179,6 +179,27 @@ void main() {
     final files = FilesOnPhone(await _newDirectory());
     await _show(tester, owner, system: files);
     await backUp(tester, read: read);
+    // In between nothing is left on the phone, and the file brings everything
+    // back: the chat goes on, and nobody asks the guest whether it is still the
+    // same person. Left out on the emulator, which takes long enough without
+    // it.
+    if (!Platform.isAndroid) {
+      final address = _addressOf('owner$now');
+      await comeBackWithBackup(
+        tester,
+        address: address,
+        code: () => codeFromMail(address, number: 2),
+      );
+      const later = '手机没了，还好有备份';
+      await enterChat(tester);
+      await findMessage(tester, relayed);
+      await findMessage(tester, kept);
+      await writeMessage(tester, later);
+      await _show(tester, guest);
+      await enterChat(tester);
+      await findMessage(tester, later);
+      await _show(tester, owner, system: files);
+    }
     await backUpAfterLogOut(tester, read: read);
     await writeContacts(tester, contacts: 1, communities: 3);
     const website = 'https://${UsirConstants.websiteDomain}';
@@ -223,7 +244,7 @@ Future<void> _show(
 Future<UsirApp> _signUp(WidgetTester tester, String who, String server) async {
   await tester.pumpWidget(const SizedBox());
   final core = (await tester.runAsync(_open))!;
-  final address = '$who@example.org';
+  final address = _addressOf(who);
   await emailSignUp(
     tester,
     core,
@@ -233,6 +254,8 @@ Future<UsirApp> _signUp(WidgetTester tester, String who, String server) async {
   );
   return core;
 }
+
+String _addressOf(String who) => '$who@example.org';
 
 /// Opens the core library on a directory of its own, as on a phone of its own.
 Future<UsirApp> _open() async {
