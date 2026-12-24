@@ -645,6 +645,7 @@ class MockBackupApi with MockOpaque implements BackupApi {
     if (phone.session.value.phase != SessionPhase.takeoverPending) {
       throw MockErrors.invalidInput;
     }
+    phone.throwServerError();
     return _migration(isNewPhone: true, first: MockMigration._qrCode(1));
   }
 

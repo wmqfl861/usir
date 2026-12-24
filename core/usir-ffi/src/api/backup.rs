@@ -70,9 +70,10 @@
 //!   before it, or the digits were wrong three times. Nothing was taken
 //!   over. The app warns: somebody else may have connected in its place.
 //! - `USIR_BACKUP_MIGRATION_INTERRUPTED` (`Network`): the phones lost each
-//!   other, or the other one could not go on. The old phone goes on as
-//!   before. What came over so far stays on the new one, and the app offers
-//!   to move again, which takes only what is missing.
+//!   other, or one of them could not go on, for example because the system
+//!   suspended the app there. The old phone goes on as before. What came
+//!   over so far stays on the new one, and the app offers to move again,
+//!   which takes only what is missing.
 //!
 //! Restoring from the server passes on what opening the copy of the keys
 //! gives:
@@ -110,6 +111,7 @@ use zeroize::Zeroizing;
 
 use crate::api::conversation::Conversation;
 use crate::api::task::{TaskHandle, TaskProgress};
+use crate::backup::migration::Moving;
 use crate::backup::{self, Given, lock, new_password, steps};
 use crate::conversation::archived;
 use crate::core::Core;
@@ -186,7 +188,9 @@ pub struct TransferReport {
     /// Messages of private chats that were still waiting to be sent when the
     /// file was written. They wait in their chats until the user sends or
     /// deletes them there: they may be out of date, or have gone out from
-    /// the old phone since.
+    /// the old phone since. From phone to phone these are only the ones that
+    /// waited for the user on the old phone, too. What that one was still
+    /// about to send, the new one sends by itself.
     pub unsent: u32,
     /// Only when restoring from the server: it has no backup of the message
     /// keys that this phone can open, so earlier encrypted messages stay
@@ -564,20 +568,16 @@ pub enum MigrationState {
 /// at some later time, and a QR code would stay valid until then.
 #[frb(opaque)]
 pub struct Migration {
-    #[allow(dead_code, reason = "used once WP4 implements it")]
     core: Arc<Core>,
+    moving: Moving,
 }
 
 impl Migration {
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("moving from phone to phone is not implemented yet")
-    }
-
-    /// Where it stands: the current state first, then every change. Ends
+    /// Where it stands: the current state first, then every change; on the
+    /// new phone it begins with the QR code, as soon as there is one. Ends
     /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
     pub fn states(&self, sink: StreamSink<MigrationState>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core.forward(self.moving.states(), sink);
         Ok(())
     }
 
@@ -591,13 +591,13 @@ impl Migration {
     /// which is no try, or when none are asked for
     /// ([`MigrationState::EnterNumbers`]).
     pub async fn enter_numbers(&self, digits: String) -> Result<bool, UsirError> {
-        let _ = digits;
-        Err(self.not_yet())
+        self.moving.enter_numbers(&digits)
     }
 
     /// Stops it on both phones. Does nothing once it has ended.
     pub async fn cancel(&self) -> Result<(), UsirError> {
-        Err(self.not_yet())
+        self.moving.cancel();
+        Ok(())
     }
 }
 
@@ -632,11 +632,6 @@ pub struct BackupApi {
 impl BackupApi {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
-    }
-
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("the backup functions are not implemented yet")
     }
 
     /// Writes everything of this account to the new backup file `path`,
@@ -714,11 +709,21 @@ impl BackupApi {
     }
 
     /// On the new phone: waits for the old one, which scans the QR code this
-    /// gives ([`MigrationState::ShowQrCode`]). Fails with
-    /// `USIR_CLIENT_INVALID_INPUT` when the account is not being taken over
-    /// by this phone (`SessionPhase::TakeoverPending`).
+    /// gives ([`MigrationState::ShowQrCode`]). Returns once the server knows
+    /// this phone, which it does after the first sync: only then can it tell
+    /// the old one which phone this is. Fails with `Network` when this phone
+    /// does not reach it, and with `USIR_CLIENT_INVALID_INPUT` when the
+    /// account is not being taken over by this phone
+    /// (`SessionPhase::TakeoverPending`).
+    ///
+    /// While the data comes in, everything else of the account rests here, as
+    /// with [`BackupFile::import_into_account`].
     pub async fn receive_from_old_phone(&self) -> Result<Migration, UsirError> {
-        Err(self.not_yet())
+        let moving = Moving::receive(&self.core).await?;
+        Ok(Migration {
+            core: Arc::clone(&self.core),
+            moving,
+        })
     }
 
     /// On the old phone: sends everything to the new one, whose QR code
@@ -728,10 +733,25 @@ impl BackupApi {
     /// hands. It adds that nobody else ever has a reason to have the user
     /// scan a code here, such as to call off a login: they want all of the
     /// messages. Then it asks. Fails with
-    /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+    /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`, and with `Network` when the server
+    /// does not say which phone is taking the account over.
+    ///
+    /// While it runs everything else of the account rests on this phone, and
+    /// once the new one has everything ([`MigrationState::Done`]) it goes on
+    /// resting, whether the app keeps the [`Migration`] or not: what this
+    /// phone sent or received now, the new one would never know of. The
+    /// connection stays `Connecting`, and whatever needs the server fails
+    /// with `USIR_CLIENT_CLOSED`. So the app has the user go on with the new
+    /// phone. That ends when the new phone has the account, which logs this
+    /// one out, or when it does not take it over any more: then everything
+    /// goes on here within half a minute.
     pub async fn send_to_new_phone(&self, link: String) -> Result<Migration, UsirError> {
-        let _ = link;
-        Err(self.not_yet())
+        let link = Zeroizing::new(link);
+        let moving = Moving::send(&self.core, &link).await?;
+        Ok(Migration {
+            core: Arc::clone(&self.core),
+            moving,
+        })
     }
 
     /// Restores what the servers still have, on a phone that has just

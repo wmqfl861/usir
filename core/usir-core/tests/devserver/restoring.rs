@@ -34,7 +34,7 @@ const PASSWORD: &str = "a boat on the lake";
 const RESTORED: [&str; 3] = ["…", "one, HandedOver", "two, HandedOver"];
 
 /// The app on `phone`, on which `person` has just logged in.
-async fn app_of(phone: &Phone, server: &Arc<SynapseHarness>, person: &str) -> App {
+pub(super) async fn app_of(phone: &Phone, server: &Arc<SynapseHarness>, person: &str) -> App {
     let app = App::open(phone).await;
     log_in(server, &logins(&app.account, server), person).await;
     app.shows(Connection::Connected).await;

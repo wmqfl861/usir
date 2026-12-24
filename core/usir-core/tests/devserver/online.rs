@@ -44,7 +44,7 @@ impl App {
 }
 
 /// Waits longer than one sync takes that has nothing to tell.
-async fn becomes<T>(what: &str, mut states: watch::Receiver<T>, so: impl Fn(&T) -> bool) {
+pub(super) async fn becomes<T>(what: &str, mut states: watch::Receiver<T>, so: impl Fn(&T) -> bool) {
     let waited = timeout(
         &SystemClock,
         Duration::from_secs(45),

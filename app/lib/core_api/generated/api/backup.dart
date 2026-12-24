@@ -15,7 +15,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'backup.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupApi>>
@@ -97,9 +97,15 @@ abstract class BackupApi implements RustOpaqueInterface {
   });
 
   /// On the new phone: waits for the old one, which scans the QR code this
-  /// gives ([`MigrationState::ShowQrCode`]). Fails with
-  /// `USIR_CLIENT_INVALID_INPUT` when the account is not being taken over
-  /// by this phone (`SessionPhase::TakeoverPending`).
+  /// gives ([`MigrationState::ShowQrCode`]). Returns once the server knows
+  /// this phone, which it does after the first sync: only then can it tell
+  /// the old one which phone this is. Fails with `Network` when this phone
+  /// does not reach it, and with `USIR_CLIENT_INVALID_INPUT` when the
+  /// account is not being taken over by this phone
+  /// (`SessionPhase::TakeoverPending`).
+  ///
+  /// While the data comes in, everything else of the account rests here, as
+  /// with [`BackupFile::import_into_account`].
   Future<Migration> receiveFromOldPhone();
 
   /// Restores what the servers still have, on a phone that has just
@@ -132,7 +138,18 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// hands. It adds that nobody else ever has a reason to have the user
   /// scan a code here, such as to call off a login: they want all of the
   /// messages. Then it asks. Fails with
-  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`, and with `Network` when the server
+  /// does not say which phone is taking the account over.
+  ///
+  /// While it runs everything else of the account rests on this phone, and
+  /// once the new one has everything ([`MigrationState::Done`]) it goes on
+  /// resting, whether the app keeps the [`Migration`] or not: what this
+  /// phone sent or received now, the new one would never know of. The
+  /// connection stays `Connecting`, and whatever needs the server fails
+  /// with `USIR_CLIENT_CLOSED`. So the app has the user go on with the new
+  /// phone. That ends when the new phone has the account, which logs this
+  /// one out, or when it does not take it over any more: then everything
+  /// goes on here within half a minute.
   Future<Migration> sendToNewPhone({required String link});
 }
 
@@ -211,7 +228,8 @@ abstract class Migration implements RustOpaqueInterface {
   /// ([`MigrationState::EnterNumbers`]).
   Future<bool> enterNumbers({required String digits});
 
-  /// Where it stands: the current state first, then every change. Ends
+  /// Where it stands: the current state first, then every change; on the
+  /// new phone it begins with the QR code, as soon as there is one. Ends
   /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
   Stream<MigrationState> states();
 }
@@ -615,7 +633,9 @@ class TransferReport {
   /// Messages of private chats that were still waiting to be sent when the
   /// file was written. They wait in their chats until the user sends or
   /// deletes them there: they may be out of date, or have gone out from
-  /// the old phone since.
+  /// the old phone since. From phone to phone these are only the ones that
+  /// waited for the user on the old phone, too. What that one was still
+  /// about to send, the new one sends by itself.
   final int unsent;
 
   /// Only when restoring from the server: it has no backup of the message

@@ -8,7 +8,6 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::{Either, select};
 use usir_types::transport::LocalConnector;
@@ -19,28 +18,13 @@ use super::frame::{Frame, MAX_DATA_BYTES, StopReason};
 use super::hello::{HANDSHAKE_BYTES, Role};
 use super::line::{Ended, Line};
 use super::{
-    ANSWER_LIMIT, Cancelled, HELLO_LIMIT, Migration, Page, Stage, State, digits, end, not_nearby, other_phone,
+    ANSWER_LIMIT, HELLO_LIMIT, Halt, Migration, Page, Rest, Stage, State, digits, end, not_nearby, other_phone,
 };
 use crate::backup::body::BackupWriter;
 use crate::backup::export::Export;
 use crate::backup::import::Imported;
 use crate::links::MigrationCode;
 use crate::provider::DeviceIdentity;
-
-/// Everything else in the core library of the old phone.
-#[async_trait]
-pub trait Rest: Send + Sync {
-    /// Catches up with the server a last time, for ten seconds at most, and
-    /// then stops whatever changes the archive or sends messages: the sync
-    /// loop, the direct chats and everything that waits to be sent. The new
-    /// phone goes on with it. Fails only when it cannot stop. It may be given
-    /// up at any point, when the migration ends meanwhile.
-    async fn stop(&self) -> Result<()>;
-
-    /// Starts all of it again, after [`Self::stop`], also when that failed or
-    /// was given up: not everything went to the new phone.
-    async fn go_on(&self);
-}
 
 /// The old phone. The user has agreed to send everything to the phone whose
 /// QR code it scanned, and the server says that this is the phone that is
@@ -50,7 +34,10 @@ pub struct OldPhone {
     pub connector: Arc<dyn LocalConnector>,
     /// The provider of this device.
     pub identity: Arc<DeviceIdentity>,
-    /// Everything else.
+    /// Everything else. It goes on when not everything went to the new phone.
+    /// Otherwise it hears nothing more, and must not go on as long as the new
+    /// phone has the account, or is about to: this one would take in what that
+    /// one never gets.
     pub rest: Arc<dyn Rest>,
 }
 
@@ -75,22 +62,24 @@ impl OldPhone {
     /// digits three times, and with
     /// [`INTERRUPTED`](super::codes::INTERRUPTED) when it breaks off.
     pub fn send(self, code: MigrationCode) -> Migration {
-        Migration::start(|page, cancelled| async move { self.run(&code, &page, &cancelled).await })
+        Migration::start(Some(State::Connecting), self.rest.clone(), |page, halt| async move {
+            self.run(&code, &page, &halt).await
+        })
     }
 
-    async fn run(self, code: &MigrationCode, page: &Page, cancelled: &Cancelled) -> Result<Imported> {
+    async fn run(self, code: &MigrationCode, page: &Page, halt: &Halt) -> Result<Imported> {
         let (new_phone, invite) = code.to_invite();
         if new_phone.user_id != self.identity.this_device()?.user_id {
             return Err(other_phone());
         }
-        let dialed = cancelled.or(self.connector.dial(new_phone.clone(), &invite)).await;
+        let dialed = halt.or(self.connector.dial(new_phone.clone(), &invite)).await;
         let channel = dialed
             .map_err(|ended| ended.into_error(Role::Old))?
             .map_err(not_nearby)?;
         let line = Line::new(channel.transport, self.identity.clock().clone());
         let mut stopped = false;
         let giving = self.give(&line, &new_phone.device_id, &channel.handshake_hash, page, &mut stopped);
-        match cancelled.or(giving).await.flatten() {
+        match halt.or(giving).await.flatten() {
             Ok(imported) => {
                 // The new phone has said all: closing tells it that this one
                 // knows.

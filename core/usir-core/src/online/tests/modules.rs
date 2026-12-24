@@ -603,10 +603,8 @@ async fn a_new_phone_answers_nobody_until_it_has_the_account() {
     new.recover(PASSWORD).await;
     assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
     // Those who wait for that keep nobody waiting.
-    let rest = new.online.rest();
-    let stopped = timeout(&SystemClock, Duration::from_secs(10), rest.stop()).await;
-    stopped.expect("it waits for them").unwrap();
-    rest.go_on().await;
+    let rests = timeout(&SystemClock, Duration::from_secs(10), new.online.resting.rest()).await;
+    drop(rests.expect("it waits for them").unwrap());
     new.shows(Connection::Connected).await;
 
     // The request goes to both.
@@ -633,10 +631,7 @@ async fn everything_rests_and_goes_on() {
     in_time(&world, || async { bob.says(&chat).await == ["before"] }).await;
     in_time(&world, || has_receipts(&alice, &chat)).await;
 
-    let rest = bob.online.rest();
-    let (stopped, _) = takes(&world, TENTH, rest.stop()).await;
-    stopped.unwrap();
-    rest.stop().await.unwrap();
+    let rests = takes(&world, TENTH, bob.online.resting.rest()).await.0.unwrap();
     assert!(!bob.is_at_work().await);
     let refused = bob.online.with(|_| async { Ok(()) }).await.unwrap_err();
     assert_eq!(refused.code, error::codes::CLOSED);
@@ -652,17 +647,17 @@ async fn everything_rests_and_goes_on() {
     assert_eq!(said(&*archive, &chat).await, ["before"]);
     assert!(!bob.is_at_work().await);
 
-    rest.go_on().await;
+    drop(rests);
     in_time(&world, || async { bob.says(&chat).await == ["before", "meanwhile"] }).await;
     bob.shows(Connection::Connected).await;
 
     // Without a login there is nothing to stop, and a login waits.
     bob.account.log_out(true).await.unwrap();
-    rest.stop().await.unwrap();
+    let rests = bob.online.resting.rest().await.unwrap();
     world.log_in(&bob.account, BOB).await.unwrap();
     all_rest().await;
     assert!(!bob.is_at_work().await);
-    rest.go_on().await;
+    drop(rests);
     bob.shows(Connection::Connected).await;
 }
 
@@ -729,8 +724,7 @@ async fn everything_rests_before_the_system_suspends_the_app() {
 
     // What a migration brings waits as well, and nothing begins before that
     // is over.
-    let rest = bob.online.rest();
-    takes(&world, TENTH, rest.stop()).await.0.unwrap();
+    let held = takes(&world, TENTH, bob.online.resting.rest()).await.0.unwrap();
     write().await.unwrap();
     goes();
     rests().await;
@@ -740,7 +734,7 @@ async fn everything_rests_before_the_system_suspends_the_app() {
     comes_back();
     written.await.unwrap();
     assert!(!bob.is_at_work().await);
-    rest.go_on().await;
+    drop(held);
     bob.shows(Connection::Connected).await;
 
     // Without a login there is nothing to stop. One that comes meanwhile
