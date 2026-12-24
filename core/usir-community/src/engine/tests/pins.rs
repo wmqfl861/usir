@@ -82,6 +82,25 @@ async fn announcements_are_pinned_for_everyone_the_last_one_first() {
     }
 }
 
+/// Whoever is let into the community waits for the invitation to the channel.
+#[tokio::test]
+async fn nothing_is_pinned_until_the_account_is_in_the_channel() {
+    let (c, owner, _) = with_a_member().await;
+    let news = owner.announce(&c, "news").await;
+    owner.engine.pin(&c.space, &news).await.unwrap();
+    let bob = c.member("bob").await;
+    bob.engine.apply(c.here(), None).await.unwrap();
+    c.owner.invite(&c.space, &bob.id).await.unwrap();
+    bob.settle().await;
+    let channel = bob.engine.fixed_channel(&c.space, ChannelKind::Announcement);
+    assert_eq!(channel.as_ref(), Some(c.room("announcements")));
+    assert_eq!(bob.pinned(&c).await, []);
+
+    c.owner.invite(c.room("announcements"), &bob.id).await.unwrap();
+    assert!(bob.settle().await.contains(&Update::Pinned(c.space.clone())));
+    assert_eq!(bob.pinned(&c).await, [news]);
+}
+
 #[tokio::test]
 async fn what_this_phone_pinned_shows_before_a_sync_brings_it() {
     let c = Community::new("approval").await;

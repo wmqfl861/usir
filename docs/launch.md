@@ -40,7 +40,16 @@
 5. **用谷歌账号登录。** 在 Google Cloud 里建三个 OAuth 客户端：网页的，登记上面那三个返回地址；iOS 的，填 `org.usir.app`；安卓的，填 `org.usir.app` 和签名证书的 SHA-1。同意页要显示 App 的名字，还要做一次品牌验证，等官网和隐私说明上线以后才能申请，见第 7 步。
 6. **短信服务商。** 能向中国大陆发验证码的，要报备签名和模板，要营业执照（[报告 13](verification/13-sms-mainland.md) 的“服务商的报备要求”）。另备三家运营商的测试卡，量到达率。
 7. **发信的服务**，给邮箱注册的人发验证码；缺安全更新、有新的举报时，也由它给你们写信。在域名的 DNS 里加上它要的 SPF 和 DKIM，不然验证码会进垃圾箱。
-8. **三篇正文：** 使用规则、隐私说明、封号的理由和申诉，中英文都要，还有一个收申诉的邮箱。隐私说明必须写到的在[要点](privacy/points.md)里。没有隐私说明，两个商店都不收，谷歌的品牌验证也过不了。
+8. **三篇正文，和收信的邮箱。** 使用规则、隐私说明、封号的理由和申诉，中英文都有写好的草稿（`web/site/content/` 里 `zh/` 和 `en/` 的 `rules.md`、`privacy.md` 和 `appeals.md`），照 App 和服务器现在的样子写，隐私说明必须写到的[要点](privacy/points.md)都在里面。没有定的地方写着“待定”，还有这样的地方，那一页就只能是草稿。没有隐私说明，两个商店都不收，谷歌的品牌验证也过不了。请项目方看过，再定下面几样：
+   - 运营主体的全名和地址，官方服务器在哪个国家或地区；
+   - 邮箱：隐私的联系人、使用规则的联系人、申诉，可以是同一个。来信处理完以后多久删掉；
+   - 最低年龄。建议 16 岁：处理资料靠用户同意的，欧盟各国要家长同意的年龄最高就是 16（[条例第 8 条](https://www.legislation.gov.uk/eur/2016/679/article/8/adopted)）。两个商店的年龄分级要填得一致；
+   - 露骨的色情内容让不让发。草稿写的是都不允许：谷歌只让默认挡住它、并且先核对年龄的 App 有这类内容（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/9876937)），U社 这两样都没有；
+   - 官方服务器的备份最多留多久，建议 30 天；用不用第三方的人机验证，建议不用；
+   - 发邮件和发短信的服务叫什么。和它们签的协议里要写明，保护得不比隐私说明写的差（[苹果的规定](https://developer.apple.com/app-store/review/guidelines/#5.1.1)的 5.1.1(i)）；
+   - 改使用规则和隐私说明，停止官方服务器，各提前多少天说明。建议 30 天和 90 天；
+   - 官方服务器上的社群被关闭以后先冻结几天。默认 7 天，比申诉的 14 天短。草稿写的是在解散以前答复；来不及的，把 `governance.closure_days` 调到 14 以上；
+   - 要律师写的：处理资料的法律依据；用户来要资料的，多少天内答复，怎样核实是本人；可以向哪个机构投诉；政府机关来要资料怎样办；著作权的投诉要写明什么；责任的限制；适用哪里的法律，争议怎样解决。
 9. **儿童安全标准。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，还要指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。官网上有写好的草稿（`web/site/content/` 的 `zh/child-safety.md` 和 `en/child-safety.md`），怎样举报、收到以后能做什么都照 App 和后台现在的样子写了，请项目方看过，再定下面几样，最好和法律意见一起问：
    - 不允许的几条要不要改；
    - 多快处理；
@@ -56,6 +65,7 @@
 
 - 在 `contracts/constants.yaml` 里填上 `official_server_name`、`website_domain` 和 `push_gateway_url`，确认 `app_id` 和 `namespace`，去掉这五项的 `placeholder`，运行 `tools/gen.sh`。
 - 有几处测试和样例写着占位的域名，同一个 PR 里改：App 的几条测试，每晚在安卓模拟器上跑的 `tests/e2e/wp9/android_system.sh`，还有 `contracts/events/push/pusher-data.schema.json` 的样例。改完常量，CI 会指出来。官网和服务器的测试不用改。
+- 定下来的 `app_id` 不是 `org.usir.app` 时，`tests/e2e/wp9/` 里还有四个脚本写着它：`emulator.sh`、`android_backup.sh`、`ios_system.sh`、`ios_notice.sh`。PR 的检查不跑它们，合并前手动跑一次 mobile-build。
 
 做完的样子：`python3 tools/gen_constants.py --release` 列出来的只剩第 6 步才有的几项。
 
@@ -124,9 +134,9 @@ WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人�
 
 ### 第 7 步：官网的文字
 
-项目方给正文，WP10 放上去。
+项目方定下“要早点开始的准备”第 8、9 两条里的几样，WP10 写进去，放上官网。
 
-- 三篇正文和儿童安全标准合并进 `web/site/content/`，去掉 `draft`。不用等服务器的下一版：把仓库取到官方服务器上（`git clone https://github.com/wmqfl861/usir`），运行 `sudo /opt/usir/bin/publish-site --text usir/web/site/content`（[官网](../server/deploy/README.md#官网)）。
+- 四页里的“待定”都填上，去掉 `draft`，合并进仓库。还有一处待定的，去掉了 `draft` 就构建不了。不用等服务器的下一版：把仓库取到官方服务器上（`git clone https://github.com/wmqfl861/usir`），运行 `sudo /opt/usir/bin/publish-site --text usir/web/site/content`（[官网](../server/deploy/README.md#官网)）。
 - 然后在 Google Cloud 里申请品牌验证，要先在 Search Console 里证明域名是自己的（[谷歌的说明](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)）。没有通过之前，用谷歌账号登录的人看到的是网址，不是 App 的名字。
 
 做完的样子：官网的使用规则、隐私说明、申诉和儿童安全标准四页上都没有“草稿”。
@@ -142,11 +152,11 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 - 把账号和消息搬到另一台手机；
 - 在私聊里举报一条消息，到后台里处理。一小时以内，`--operator-email` 的邮箱收到一封信，写着有几条举报在等；没有收到的先看垃圾邮件（每天最多一封，当天收到过的要等到第二天）；
 - 在官网上注销一个账号；
-- 安卓：从官网装旧的一版，在 App 里更新到新的一版；从商店版换到官网版，再换回来，聊天记录都在。
+- 安卓：从官网装旧的一版，在 App 里更新到新的一版；从商店版换到官网版，再换回来，聊天记录都在。为了试这一项，先后把两版临时放上官网（[发布 App](../app/release/README.md#每一版)的第 7 步），试完用 `sudo /opt/usir/bin/publish-site --android-release "" --android-package ""` 去掉，第 10 步再正式放。这时注册还要邀请码，别人下载了也注册不了。
 
 ### 第 9 步：提交两个商店
 
-WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
+WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/en/privacy`（能按语言各填一个的，中文填 `/privacy`），注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
 
 ### 第 10 步：开放注册
 
@@ -171,7 +181,7 @@ WP9 准备材料，项目方提交。两个商店的规定、最可能被退回�
 
 - **安全更新当天装。** 有安全更新时，服务器给 `--operator-email` 的邮箱发信，网页后台也有提示。收到就运行 `sudo usir-admin upgrade`。这一版要先由项目方签名，集成值守会事先约好时间。
 - **服务器停了，它自己不会说。** 另找一个从外面定时访问的监测服务，看两个地址：`https://example.org/_matrix/client/versions` 和 `https://www.example.org/`，打不开就通知你。
-- **每天看一眼后台的“概况”页：** 有没有待处理的举报（这台服务器的和目录里的分开写），目录里有没有等审核的社群，登录着后台的是不是都是你们（有不是的，运行 `usir-admin logout-operators`，再到“治理日志”和“目录的操作记录”两页看那个名字做过什么）；“治理日志”里选“后台的登录”，看有没有你们都不在的时候登录进来的。来了新的要处理的，服务器也给 `--operator-email` 的邮箱写信，但是每天最多一封，只写有几条，还可能进了垃圾邮件，不能只靠它。申诉的邮箱也要看，14 天内答复（R10-09）。封号分两步：先暂停，过了申诉期（`governance.appeal_period_days`，默认 30 天）才能停用，停用以后收不回来，所以先看完申诉。
+- **每天看一眼后台的“概况”页：** 有没有待处理的举报（这台服务器的和目录里的分开写），目录里有没有等审核的社群，登录着后台的是不是都是你们（有不是的，运行 `usir-admin logout-operators`，再到“治理日志”和“目录的操作记录”两页看那个名字做过什么）；“治理日志”里选“后台的登录”，看有没有你们都不在的时候登录进来的。来了新的要处理的，服务器也给 `--operator-email` 的邮箱写信，但是每天最多一封，只写有几条，还可能进了垃圾邮件，不能只靠它。申诉的邮箱也要看，14 天内答复（R10-09）；为社群被关闭来申诉的，在解散以前答复，默认只有 7 天。封号分两步：先暂停，过了申诉期（`governance.appeal_period_days`，默认 30 天）才能停用，停用以后收不回来，所以先看完申诉。
 - **备份隔一阵查一次：** `bin/backup --verify` 不用另一台机器。
 - **这几个账号都开两步验证：** GitHub、服务器商、域名注册商、苹果和谷歌的开发者账号。拿到其中一个，就能冒充官方服务器或者 App。
 

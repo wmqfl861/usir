@@ -148,6 +148,8 @@ impl Frame {
                         _ => return None,
                     },
                     unsent: count(&fields, "unsent")?,
+                    // A phone that is done has got all of it.
+                    damaged: false,
                 })
             }
             9 if content.is_empty() => Self::Alive,
@@ -222,6 +224,7 @@ mod tests {
             left_out: 4,
             needs_update: true,
             unsent: 1,
+            damaged: false,
         }
     }
 

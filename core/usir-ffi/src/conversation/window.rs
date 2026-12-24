@@ -99,7 +99,6 @@ impl Window {
     }
 
     /// Opens a window on something that stays as it is.
-    #[expect(dead_code, reason = "used once WP4 has what a backup file holds")]
     pub(crate) async fn open_kept<T>(core: &Core, start: WindowStart, timeline: T) -> Result<Self, UsirError>
     where
         T: Timeline + 'static,

@@ -20,7 +20,7 @@ use super::file::{FileReader, FileWriter, NewFileError};
 use super::{BackupError, tar};
 use crate::account_id::{self, AccountKind};
 use crate::b64;
-use crate::canonical_json::{self, MAX_SAFE_INTEGER, Object, Value};
+use crate::canonical_json::{self, Object, Value};
 use crate::declaration::DeclarationError;
 use crate::own_chain::{self, OwnChain};
 use crate::password::{KdfParams, Password};
@@ -283,15 +283,16 @@ fn read_manifest(content: &[u8]) -> Result<(UserId, Timestamp), BackupError> {
     }
     let user_id = manifest.get("user_id").and_then(Value::as_str);
     let user_id = user_id.filter(|user_id| account_id::parse(user_id).is_ok());
-    let created = number("created_ts").filter(|created| *created >= 0);
+    let created = number("created_ts").map(Timestamp::from_millis);
+    let created = created.filter(|created| *created >= Timestamp::UNIX_EPOCH && created.has_date());
     match (user_id, created) {
-        (Some(user_id), Some(created)) => Ok((UserId::new(user_id), Timestamp::from_millis(created))),
+        (Some(user_id), Some(created)) => Ok((UserId::new(user_id), created)),
         _ => Err(BackupError::Malformed),
     }
 }
 
 fn write_manifest(user_id: &UserId, created: Timestamp) -> String {
-    let created = created.as_millis().clamp(0, MAX_SAFE_INTEGER);
+    let created = created.clamp(Timestamp::UNIX_EPOCH, Timestamp::LAST_DATE).as_millis();
     let user_id = Value::from(user_id.as_str());
     let user_id = user_id.to_canonical().expect("an account ID is canonical JSON");
     format!(r#"{{"created_ts":{created},"user_id":{user_id},"v":{VERSION}}}"#)

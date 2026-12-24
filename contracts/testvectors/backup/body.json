@@ -934,6 +934,64 @@
       "result": "malformed"
     },
     {
+      "id": "created-on-the-last-date",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":8640000000000000,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@uaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "created_ts": 8640000000000000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {},
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0
+      }
+    },
+    {
+      "id": "created-after-the-last-date",
+      "note": "Nobody can show it.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":8640000000000001,\"user_id\":\"@u"
+            },
+            {
+              "hex": "61",
+              "times": 16
+            },
+            {
+              "text": ":hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        }
+      ],
+      "result": "malformed"
+    },
+    {
       "id": "created-text",
       "items": [
         {

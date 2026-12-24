@@ -10,16 +10,18 @@ use std::time::Duration;
 
 use futures::stream::{BoxStream, once, unfold};
 use futures::{FutureExt, StreamExt};
-use usir_community::{Engine, KeptCommunities, Update};
-use usir_core::online::{Communities, Kept, Present};
+use usir_community::{ChannelKind, Engine, KeptCommunities, Update, view};
+use usir_core::online::{Communities, Kept, Present, changes_only};
 use usir_types::{Clock, CommunityRef, RoomId, Timestamp};
 
 use crate::api::communities::CommunityListDiff;
 use crate::api::community::{
-    ApplicationListDiff, BannedAccount, BannedListDiff, CommunityState, CommunityView, JoinApplication, MemberEntry,
-    MemberListDiff, WaitingListDiff, WaitingMember,
+    ApplicationListDiff, BannedAccount, BannedListDiff, CommunityState, CommunityView, GroupFileListDiff,
+    JoinApplication, MemberEntry, MemberListDiff, WaitingListDiff, WaitingMember,
 };
+use crate::api::conversation::MessageView;
 use crate::api::reports::{ReceivedReport, ReceivedReportListDiff};
+use crate::conversation::Place;
 use crate::core::Core;
 use crate::lists::{ListChange, batches};
 
@@ -45,11 +47,12 @@ list_diffs! {
     ApplicationListDiff: JoinApplication,
     WaitingListDiff: WaitingMember,
     BannedListDiff: BannedAccount,
+    GroupFileListDiff: MessageView,
     ReceivedReportListDiff: ReceivedReport,
 }
 
 /// How long until an archive is read again that could not be.
-const READ_AGAIN: Duration = Duration::from_secs(10);
+pub(super) const READ_AGAIN: Duration = Duration::from_secs(10);
 
 /// The communities of whichever account is on this phone, those first that
 /// it is a member of.
@@ -263,6 +266,32 @@ pub(super) fn in_one<T: Default + Send + 'static>(
             news.is_none_or(concerns).then(|| engine(at_work, &space))
         }),
     }
+}
+
+/// Where the channel of this kind is, of which a community has one: now, and
+/// whenever that changes. `None` while the community has none, and while it is
+/// not in the list. Whoever knows enough is to drop this and not just to leave
+/// it: a change that shows waits for all who listen.
+pub(super) fn places(
+    present: Present,
+    community: &CommunityRef,
+    kind: ChannelKind,
+    clock: &Arc<dyn Clock>,
+) -> BoxStream<'static, Option<Place>> {
+    let place = {
+        let community = community.clone();
+        move |view: Option<view::CommunityView>| {
+            let mut channels = view?.channels.into_iter();
+            let channel = channels.find(|channel| channel.kind == kind)?;
+            Some(Place::new(community.clone(), channel.key, channel.room?))
+        }
+    };
+    let engine = {
+        let place = place.clone();
+        move |engine: &Engine, space: &RoomId| place(engine.view(space))
+    };
+    let kept = move |kept: &KeptCommunities, space: &RoomId, now| place(kept.view(space, now));
+    changes_only(in_one(present, &community.space_id, clock, changed_one, engine, kept))
 }
 
 /// The community that `update` says has changed.

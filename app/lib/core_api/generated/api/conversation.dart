@@ -251,8 +251,8 @@ sealed class AttachmentState with _$AttachmentState {
   }) = AttachmentState_Failed;
 
   /// Neither on this phone nor anywhere it could come from: the server
-  /// deleted it, or it went from phone to phone and the user removed it
-  /// here.
+  /// deleted it, it went from phone to phone and the user removed it here,
+  /// or the message is in an archive ([`NoSendReason::Archive`]).
   const factory AttachmentState.gone() = AttachmentState_Gone;
 }
 
@@ -657,13 +657,15 @@ class MessageView {
   /// that.
   final UnprovenReason? unproven;
 
-  /// How far a message of this account is; `None` for those of others. One
-  /// that was taken back waits for nothing any more: it is
-  /// [`SendState::Sent`] or [`SendState::Delivered`].
+  /// How far a message of this account is; `None` for those of others, and
+  /// in an archive ([`NoSendReason::Archive`]), which does not know what
+  /// became of it. One that was taken back waits for nothing any more: it
+  /// is [`SendState::Sent`] or [`SendState::Delivered`].
   final SendState? sending;
 
   /// Private chats: how it travelled. `None` while it waits on this phone,
-  /// and in channels, whose messages all go through the servers.
+  /// in channels, whose messages all go through the servers, and in an
+  /// archive ([`NoSendReason::Archive`]), which does not know.
   final MessagePath? path;
 
   /// What the user may do with it now. Copying a text and opening an

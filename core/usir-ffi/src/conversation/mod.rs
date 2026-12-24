@@ -18,6 +18,7 @@ use usir_types::archive::MessageRecord;
 use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
 
+pub(crate) mod archived;
 mod channel;
 mod chat;
 mod content;
@@ -27,7 +28,7 @@ mod mentions;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
-pub(crate) use self::channel::Channel;
+pub(crate) use self::channel::{Channel, Messages, Phone, Place, until_answered};
 pub(crate) use self::chat::Chat;
 pub(crate) use self::forward::forward;
 

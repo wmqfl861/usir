@@ -429,12 +429,21 @@ def render_errors_typescript(errors: list[ErrorCode]) -> str:
 
 
 def render_xcconfig(constants: list[Constant]) -> str:
-    """For Xcode, which puts the domain into the entitlements of the iOS app; it needs none of the others."""
+    """For Xcode, which puts them into the entitlements of the iOS app; it needs none of the others."""
     lines = [f"// {SPDX}", f"// {GENERATED}"]
     for c in constants:
-        if c.name == "website_domain":
+        if c.name in ("website_domain", "app_id"):
             lines += ["", f"// {c.doc}", f"{c.name.upper()} = {c.value}"]
     return "\n".join(lines) + "\n"
+
+
+def render_swift(constants: list[Constant]) -> str:
+    """For the app's Swift code, which needs none of the others."""
+    lines = [f"// {SPDX}", f"// {GENERATED}", "", f"/// {SUMMARY}", "enum UsirConstants {"]
+    for c in constants:
+        if c.name == "app_id":
+            lines += [f"  /// {c.doc}", f'  static let {_camel(c.name)} = "{c.value}"']
+    return "\n".join([*lines, "}"]) + "\n"
 
 
 # Output path (relative to the repository root) -> renderer.
@@ -447,7 +456,8 @@ TARGETS = {
 
 # Those that get only what they need.
 PARTS = {
-    Path("app/ios/Flutter/Website.xcconfig"): render_xcconfig,
+    Path("app/ios/Flutter/Constants.xcconfig"): render_xcconfig,
+    Path("app/rust_builder/ios/Core/Constants.swift"): render_swift,
 }
 
 ERROR_TARGETS = {

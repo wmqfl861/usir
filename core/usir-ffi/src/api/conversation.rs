@@ -417,12 +417,14 @@ pub struct MessageView {
     /// Why it is less certain who wrote it; `None` when this phone checked
     /// that.
     pub unproven: Option<UnprovenReason>,
-    /// How far a message of this account is; `None` for those of others. One
-    /// that was taken back waits for nothing any more: it is
-    /// [`SendState::Sent`] or [`SendState::Delivered`].
+    /// How far a message of this account is; `None` for those of others, and
+    /// in an archive ([`NoSendReason::Archive`]), which does not know what
+    /// became of it. One that was taken back waits for nothing any more: it
+    /// is [`SendState::Sent`] or [`SendState::Delivered`].
     pub sending: Option<SendState>,
     /// Private chats: how it travelled. `None` while it waits on this phone,
-    /// and in channels, whose messages all go through the servers.
+    /// in channels, whose messages all go through the servers, and in an
+    /// archive ([`NoSendReason::Archive`]), which does not know.
     pub path: Option<MessagePath>,
     /// What the user may do with it now. Copying a text and opening an
     /// attachment are always possible and not listed.
@@ -736,8 +738,8 @@ pub enum AttachmentState {
         error: UsirError,
     },
     /// Neither on this phone nor anywhere it could come from: the server
-    /// deleted it, or it went from phone to phone and the user removed it
-    /// here.
+    /// deleted it, it went from phone to phone and the user removed it here,
+    /// or the message is in an archive ([`NoSendReason::Archive`]).
     Gone,
 }
 

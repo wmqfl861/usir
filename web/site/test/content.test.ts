@@ -7,8 +7,9 @@
 // server's own letter says and has the script compared with a release that is signed, and
 // it and the page about appeals give the module's own numbers. The guide calls the pages,
 // buttons and results of the console by the names that they have in its language, and has
-// the sections that the console links to. The page about child safety has what Google Play
-// looks for.
+// the sections that the console links to. The privacy policy and the page about child
+// safety have what the two stores look for, and what the privacy policy and the rules say
+// about how long something takes or stays is what the servers do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -110,6 +111,11 @@ describe.each([
     }
   });
 
+  it("leaves the same open in both languages", () => {
+    const gaps = (text: Document, start: RegExp) => [...text.body.text.matchAll(start)].length;
+    expect(gaps(en, /\(To be decided/g)).toBe(gaps(zh, /（待定/g));
+  });
+
   it("is English in English, apart from the name U社 and what the server's scripts print", () => {
     const english = `${en.title}\n${en.body.text}`
       .replace(CODE, (code, words: string) => (PRINTED.includes(decode(words)) ? "" : code))
@@ -119,13 +125,121 @@ describe.each([
   });
 });
 
+const MODULES = "server/synapse-modules/usir_synapse/";
+
+/** The source of a sub-package of the server's module, where its settings are declared. */
+const sourceOf = (subPackage: string) =>
+  readdirSync(new URL(`${MODULES}${subPackage}/`, ROOT), { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".py"))
+    .map((file) => read(`${MODULES}${subPackage}/${file}`))
+    .join("\n");
+
+/** What `pattern` finds in a source. */
+function found(source: string, pattern: RegExp): string {
+  const [, value] = pattern.exec(source) ?? [];
+  if (value === undefined) {
+    throw new Error(`nothing is written like ${pattern} any more`);
+  }
+  return value;
+}
+
+/** What a setting of the server's module is unless an operator changes it. */
+const byDefault = (subPackage: string, setting: string) =>
+  found(sourceOf(subPackage), new RegExp(`\\b${setting}"?,\\n\\s+(\\d[\\d *]*),`));
+
+const PERIODS = {
+  appeal: byDefault("governance", "APPEAL_PERIOD_DAYS"),
+  closure: byDefault("governance", "CLOSURE_DAYS"),
+  dissolved: byDefault("community", "community.dissolved_days"),
+};
+
 describe("the page about appeals", () => {
-  it("gives the appeal period that the module has unless an operator changes it", () => {
-    const accounts = read("server/synapse-modules/usir_synapse/governance/accounts.py");
-    const days = /APPEAL_PERIOD_DAYS,\n\s+(\d+),/.exec(accounts)?.[1];
-    expect(days).toBeDefined();
-    expect(TEXTS.zh.appeals.body.text).toContain(`从暂停的时候算起 ${days} 天`);
-    expect(TEXTS.en.appeals.body.text).toContain(`${days} days from the suspension`);
+  it("gives the periods that the module has unless an operator changes them", () => {
+    const { appeal, closure } = PERIODS;
+    const [zh, en] = LANGUAGES.map((language) => TEXTS[language].appeals.body.text);
+    expect(zh).toContain(`从暂停的时候算起 ${appeal} 天`);
+    expect(en).toContain(`${appeal} days from the suspension`);
+    expect(zh).toContain(`社群先冻结 ${closure} 天`);
+    expect(en).toContain(`It is frozen for ${closure} days first`);
+  });
+});
+
+describe("the rules of use", () => {
+  it("give the days until a community that is closed is dissolved", () => {
+    const { closure } = PERIODS;
+    expect(TEXTS.zh.rules.body.text).toContain(`当场冻结，${closure} 天以后解散`);
+    expect(TEXTS.en.rules.body.text).toContain(
+      `frozen at once and dissolved ${closure} days later`,
+    );
+  });
+});
+
+describe("the privacy policy", () => {
+  const pages = LANGUAGES.map((language) => TEXTS[language].privacy);
+  const texts = pages.map((page) => page.body.text) as [string, string];
+
+  // https://developer.apple.com/app-store/review/guidelines/#5.1.1
+  // https://support.google.com/googleplay/android-developer/answer/10144311
+  it("has what the App Store and Google Play look for, in both languages", () => {
+    for (const [i, name] of ["隐私政策", "privacy policy"].entries()) {
+      const [first = ""] = /<p>.*?<\/p>/s.exec(texts[i] as string) ?? [];
+      expect(first).toContain("U社");
+      expect(first).toContain(name);
+      expect(pages[i]?.headings.map((h) => h.id)).toEqual(
+        expect.arrayContaining([
+          "controller",
+          "data",
+          "security",
+          "third-parties",
+          "retention",
+          "delete-account",
+          "children",
+          "rights",
+          "contact",
+        ]),
+      );
+    }
+  });
+
+  it("gives the periods of the servers, as they are unless an operator changes them", () => {
+    const dm = byDefault("retention", "retention.dm_days");
+    const channel = byDefault("community", "community.retention_default_days");
+    const shortest = byDefault("community", "community.retention_min_days");
+    expect(byDefault("community", "community.retention_max_days")).toBe("365");
+    const report = byDefault("governance", "REPORT_RETENTION_DAYS");
+    const relay = found(sourceOf("relay"), /^KEEP_DAYS = (\d+)$/m);
+    const baseline = read("server/deploy/dev/synapse/baseline.yaml");
+    const copies = found(baseline, /^ {2}remote_media_lifetime: (\d+)d$/m);
+    expect(found(baseline, /^user_ips_max_age: (\d+)d$/m)).toBe("1");
+    const { closure, dissolved } = PERIODS;
+    for (const [zh, en] of [
+      [`私聊的留 ${dm} 天，频道的默认留 ${channel} 天`, `private chats stay for ${dm} days`],
+      [`文件</td><td>${dm} 天</td>`, `them</td><td>${dm} days</td>`],
+      [`<td>默认 ${channel} 天，`, `<td>${channel} days by default;`],
+      [`可以改成 ${shortest} 天到 1 年`, `can choose from ${shortest} days to 1 year`],
+      [`到社群解散，再留 ${dissolved} 天`, `is dissolved, and ${dissolved} more days`],
+      [`官方服务器上的私聊只留 ${dm} 天`, `private chats go back ${dm} days`],
+      [`答案再留 ${dissolved} 天，好让`, `stay for ${dissolved} more days, so that phones`],
+      [`关闭的社群先冻结 ${closure} 天`, `closes is frozen for ${closure} days first`],
+      [`处理完以后 ${report} 天`, `${report} days after they are dealt with`],
+      [`处理完以后再留 ${report} 天`, `for ${report} days after the report was dealt with`],
+      [`每个账号每天的上限</td><td>${relay} 天`, `limit of each account</td><td>${relay} days`],
+      ["最近一次用的时间最多再留一天", "The time of last use for one more day at most"],
+      [`${copies} 天没有人打开就删掉`, `when nobody has opened them for ${copies} days`],
+    ] as const) {
+      expect(texts[0]).toContain(zh);
+      expect(texts[1]).toContain(en);
+    }
+  });
+
+  it("gives the room for the files of reports, and the shortest recovery password", () => {
+    expect(byDefault("governance", "REPORT_FILES_BYTES")).toBe("1024**3");
+    expect(texts[0]).toContain("最多 1 GB");
+    expect(texts[1]).toContain("take up 1 GB at most");
+    const password = read("core/usir-security/src/password.rs");
+    const characters = found(password, /^pub const MIN_CHARS: usize = (\d+);$/m);
+    expect(texts[0]).toContain(`至少要 ${characters} 个字符`);
+    expect(texts[1]).toContain(`at least ${characters} characters`);
   });
 });
 
@@ -155,17 +269,10 @@ describe("the self-hosting guide", () => {
   const installer = read("server/deploy/install.sh");
   const options = optionsOf("install.sh");
   const backupOptions = optionsOf("backup.sh");
-  const modules = "server/synapse-modules/usir_synapse/";
-  const cli = read(`${modules}auth/admin_cli.py`);
+  const cli = read(`${MODULES}auth/admin_cli.py`);
   const commands = new Set([...cli.matchAll(/add_parser\(\s*"([a-z-]+)"/g)].map((m) => m[1]));
   const flags = new Set([...cli.matchAll(/add_argument\(\s*"(--[a-z-]+)"/g)].map((m) => m[1]));
   flags.add("--help");
-  /** The source of a sub-package of the module, where its settings are declared. */
-  const sourceOf = (subPackage: string) =>
-    readdirSync(new URL(`${modules}${subPackage}/`, ROOT), { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".py"))
-      .map((file) => read(`${modules}${subPackage}/${file}`))
-      .join("\n");
 
   /** The lines of code on a page, inline and in blocks, as they show. */
   const code = (text: Document) =>
@@ -281,9 +388,8 @@ describe("the self-hosting guide", () => {
   });
 
   it("gives the room for the files of reports that the module has by default", () => {
-    const room = /REPORT_FILES_BYTES,\n\s+(?:(\d+) \* )?1024\*\*3,/.exec(sourceOf("governance"));
-    expect(room).not.toBeNull();
-    const amount = `${room?.[1] ?? 1} GB`;
+    expect(byDefault("governance", "REPORT_FILES_BYTES")).toBe("1024**3");
+    const amount = "1 GB";
     const [zh, en] = pages.map((page) => page.body.text);
     expect(zh).toContain(`每个举报人最多 ${amount}`);
     expect(en).toContain(`No more than ${amount} for each account that reports`);
@@ -293,14 +399,12 @@ describe("the self-hosting guide", () => {
     const [zh = "", en = ""] = pages.map(
       (page) => /<h3 id="reports">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0],
     );
-    const governance = sourceOf("governance");
     for (const [setting, name, inZh, inEn] of [
       ["report_retention_days", "REPORT_RETENTION_DAYS", "再留 # 天", "for another # days"],
       ["appeal_period_days", "APPEAL_PERIOD_DAYS", "默认 # 天", "is # days by default"],
       ["closure_days", "CLOSURE_DAYS", "先冻结 # 天", "frozen for # days"],
     ] as const) {
-      const [, days = ""] = new RegExp(`${name},\\n\\s+(\\d+),`).exec(governance) ?? [];
-      expect(days, setting).not.toBe("");
+      const days = byDefault("governance", name);
       expect(zh).toContain(inZh.replace("#", days));
       expect(en).toContain(inEn.replace("#", days));
       for (const text of [zh, en]) {
@@ -446,7 +550,7 @@ describe("the self-hosting guide", () => {
 
   it("upgrades the way the server's letter about a security update says", () => {
     for (const language of LANGUAGES) {
-      const letter = read(`${modules}auth/texts/update_email.${language}.txt`).split("\n");
+      const letter = read(`${MODULES}auth/texts/update_email.${language}.txt`).split("\n");
       const steps = letter.filter((line) => /^(?:curl|sudo) /.test(line));
       expect(steps).toEqual(["sudo usir-admin upgrade"]);
       const page = TEXTS[language]["self-host"];

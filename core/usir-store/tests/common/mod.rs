@@ -37,12 +37,19 @@ impl TestArchive {
         place
     }
 
-    pub async fn open(&self) -> Result<SqlArchive> {
-        let config = ArchiveConfig {
+    pub fn config(&self) -> ArchiveConfig {
+        ArchiveConfig {
             dir: self.dir.path().to_owned(),
             key_name: Self::KEY.to_owned(),
-        };
-        SqlArchive::open(&config, &self.keys, &SeededRng::new(1)).await
+        }
+    }
+
+    pub async fn open(&self) -> Result<SqlArchive> {
+        SqlArchive::open(&self.config(), &self.keys, &SeededRng::new(1)).await
+    }
+
+    pub async fn open_to_read(&self) -> Result<Option<SqlArchive>> {
+        SqlArchive::open_to_read(&self.config(), &self.keys).await
     }
 
     pub fn dir(&self) -> &Path {
@@ -64,6 +71,13 @@ impl TestArchive {
                 (name, std::fs::read(entry.path()).expect("read a file"))
             })
             .collect()
+    }
+
+    /// Puts these files there.
+    pub fn put(&self, files: &BTreeMap<String, Vec<u8>>) {
+        for (name, content) in files {
+            std::fs::write(self.dir.path().join(name), content).expect("write a file");
+        }
     }
 
     /// Fails if `text` stands in one of the files.

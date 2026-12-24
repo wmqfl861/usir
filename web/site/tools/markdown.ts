@@ -20,6 +20,8 @@
 //   \x               x as it is, for any ASCII punctuation x
 //   ::: name         the lines up to the next ::: are only there in a build that knows
 //   :::              `name` (tools/pages.ts), with what it knows in place of {value}
+//   （待定：…）      what somebody still has to decide, in English (To be decided: …):
+//                    only a draft may have it, so that no page goes out with a gap in it
 //
 // Indentation means something only in list items, and tabs are refused, so that what
 // belongs to an item is never in doubt.
@@ -80,6 +82,8 @@ const TABLE_ROW = /^\|.*\|$/;
 const TABLE_RULE = /^\|(?: *-{3,} *\|)+$/;
 const CHOICE = /^::: ([a-z]+(?:-[a-z]+)*)$/;
 const VALUE = /\{([a-z0-9_]+)\}/g;
+/** What is still to be decided, however the rest of it is written. */
+const UNDECIDED = /[（(]待定|\(To be decided/i;
 const PUNCTUATION = /^[!-/:-@[-`{-~]$/;
 /** Where a link may go: a page of this website, or a section of one. */
 const HREF = new RegExp(`^(?:/(?:en/)?(?:${WORD_ID})?(?:#${WORD_ID})?|#${WORD_ID})$`);
@@ -528,6 +532,10 @@ export function markdown(source: string, where: string, known: Known = {}): Docu
       draft = field[1] === "true";
     }
     i = end + 1;
+  }
+  const undecided = all.find((l) => UNDECIDED.test(l.text));
+  if (!draft && undecided !== undefined) {
+    throw parser.error(undecided.number, "still to be decided, so the page is a draft");
   }
   while (i < all.length && (all[i] as Line).text === "") {
     i += 1;

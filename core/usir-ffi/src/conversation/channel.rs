@@ -61,19 +61,41 @@ const ASKED_AT_ONCE: usize = 4;
 const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Where a channel is.
-#[derive(Clone)]
-struct Place {
-    community: CommunityRef,
-    key: String,
-    room: RoomId,
-    id: ConversationId,
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Place {
+    pub(super) community: CommunityRef,
+    pub(super) key: String,
+    pub(super) room: RoomId,
+    pub(super) id: ConversationId,
+}
+
+impl Place {
+    /// The channel `key` of `community`, which is in `room`.
+    pub(crate) fn new(community: CommunityRef, key: String, room: RoomId) -> Self {
+        let id = ConversationId::of_channel(&room);
+        Self {
+            community,
+            key,
+            room,
+            id,
+        }
+    }
 }
 
 /// What else there is on the phone.
 #[derive(Clone)]
-struct Phone {
-    clock: Arc<dyn Clock>,
-    connection: watch::Receiver<Connection>,
+pub(crate) struct Phone {
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) connection: watch::Receiver<Connection>,
+}
+
+impl Phone {
+    pub(crate) fn of(core: &Core) -> Self {
+        Self {
+            clock: core.clock.clone(),
+            connection: core.online.connection(),
+        }
+    }
 }
 
 /// A channel that the app has open.
@@ -91,13 +113,7 @@ impl Channel {
             .find(|channel| channel.key == key)
             .and_then(|channel| channel.room_id);
         let room = RoomId::new(room.ok_or_else(|| UsirError::not_found("no such channel"))?);
-        let id = ConversationId::of_channel(&room);
-        let place = Place {
-            community,
-            key,
-            room,
-            id,
-        };
+        let place = Place::new(community, key, room);
         Ok(Self { core, place })
     }
 
@@ -107,16 +123,9 @@ impl Channel {
         messages.ok_or_else(UsirError::no_session)
     }
 
-    fn phone(&self) -> Phone {
-        Phone {
-            clock: self.core.clock.clone(),
-            connection: self.core.online.connection(),
-        }
-    }
-
     /// Makes the messages out of whatever there is of the account.
     pub(crate) fn messages(&self) -> impl Fn(Present) -> BoxFuture<'static, Option<Messages>> + Send + use<> {
-        let (place, phone) = (self.place.clone(), self.phone());
+        let (place, phone) = (self.place.clone(), Phone::of(&self.core));
         move |present| Messages::of(present, place.clone(), phone.clone()).boxed()
     }
 
@@ -125,7 +134,7 @@ impl Channel {
     where
         F: Future<Output = Result<T, UsirError>>,
     {
-        let (place, phone) = (self.place.clone(), self.phone());
+        let (place, phone) = (self.place.clone(), Phone::of(&self.core));
         let works = |modules: Modules| async move {
             let channels = modules.channels.clone();
             work(Messages::at_work(modules, place, phone).await, channels).await
@@ -263,7 +272,8 @@ struct May {
 }
 
 impl Messages {
-    async fn of(present: Present, place: Place, phone: Phone) -> Option<Self> {
+    /// Those at `place`, by what there is of the account.
+    pub(crate) async fn of(present: Present, place: Place, phone: Phone) -> Option<Self> {
         match present {
             Present::Nothing => None,
             Present::Kept(Kept { user_id, archive }) => {
@@ -481,10 +491,16 @@ impl Messages {
         matches!(role, Some(CommunityRole::Owner | CommunityRole::Admin))
     }
 
+    /// The message that is `event`, whether or not the archive has it. If not,
+    /// it is there once [`Timeline::news`] says so.
+    pub(crate) async fn of_event(&self, event: &EventId) -> Result<Option<MessageRecord>, UsirError> {
+        let kept = self.archive.message_of_event(&self.place.id, event).await?;
+        Ok(kept.or_else(|| self.elsewhere(event)))
+    }
+
     /// What the answer to `event` shows of it, and which message that is.
     async fn quote(&self, event: &EventId) -> Result<(Quote, MessageId), UsirError> {
-        let kept = self.archive.message_of_event(&self.place.id, event).await?;
-        let message = kept.or_else(|| self.elsewhere(event));
+        let message = self.of_event(event).await?;
         let id = match &message {
             Some(message) => message.id.clone(),
             None => MessageId::of_event(event),
@@ -544,7 +560,7 @@ impl Messages {
     }
 
     /// How a message shows, but for what it quotes.
-    fn view(&self, record: &MessageRecord) -> MessageView {
+    pub(crate) fn view(&self, record: &MessageRecord) -> MessageView {
         let is_vouched = unvouched(record).is_none();
         let outgoing = is_vouched && record.sender == self.me;
         let mut content = content(record);
@@ -790,7 +806,7 @@ fn lock<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// What the server answers to what `asks`, however long it takes until it can
 /// be reached; `None` when it refuses.
-async fn until_answered<T, F>(phone: &Phone, asks: impl Fn() -> F) -> Option<T>
+pub(crate) async fn until_answered<T, F>(phone: &Phone, asks: impl Fn() -> F) -> Option<T>
 where
     F: Future<Output = Result<T, UsirError>>,
 {

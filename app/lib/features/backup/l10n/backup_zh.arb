@@ -467,6 +467,23 @@
   "@backupArchiveEmpty": {
     "description": "In place of the list when a backup file has no messages in it"
   },
+  "backupArchivePart": "文件坏了：坏掉的地方往后的都看不到。",
+  "@backupArchivePart": {
+    "description": "Notice above the list of an archive: only the good part of a damaged file is in it"
+  },
+  "backupArchiveLeftOut": "有 {count} 条读不出来，这里没有。",
+  "@backupArchiveLeftOut": {
+    "description": "Notice above the list of an archive: some of the file could not be read",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupArchiveUpdate": "更新 App 以后，把这个文件再打开一次。",
+  "@backupArchiveUpdate": {
+    "description": "Notice above the list of an archive, below backupImportedUpdate"
+  },
   "backupAgain": "再导出一份",
   "@backupAgain": {
     "description": "Button and heading: writes the messages of an archive to another file"

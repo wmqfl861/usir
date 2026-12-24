@@ -3,8 +3,10 @@
 //! What the app hears of the communities of the account, and has the engine
 //! do with them.
 
+mod files;
 mod notices;
 mod operators;
+mod pinned;
 mod reports;
 
 use std::future::ready;
@@ -16,21 +18,26 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use usir_community::events::{SETTINGS, STATUS};
 use usir_core::SystemClock;
+use usir_core::online::{Connection, Modules};
 use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::Clock;
+use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes::{M_FORBIDDEN, NOT_FOUND};
 use usir_types::matrix::{MatrixGateway, RoomEvent, StateEvent};
 use usir_types::server_api::CommunityFile;
+use usir_types::{Archive, ConversationId, EventId};
 
 use super::*;
+use crate::api::app::NetworkKind;
 use crate::api::communities::{CommunityListDiff, NewCommunity};
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, ChangeEffect, ChannelAccess, ChannelKind, Community,
     CommunityAction, CommunityChange, CommunityHint, CommunityRole, CommunityState, CommunityView, FileUploaders,
-    InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState, ListingStatus, MemberAction, MemberEntry,
-    MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
+    GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState, ListingStatus,
+    MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
 };
+use crate::api::conversation::{MessageContent, MessageView};
 use crate::api::reports::{ReceivedReport, ReceivedReportListDiff};
 
 const CHANNELS: [&str; 3] = ["announcements", "files", "general"];
@@ -58,6 +65,11 @@ impl<T: Send + 'static> Heard<T> {
                 return item;
             }
         }
+    }
+
+    /// The last one of those that have come by now, if there is a new one.
+    fn now(&mut self) -> Option<T> {
+        std::iter::from_fn(|| self.0.try_recv().ok()).last()
     }
 }
 
@@ -91,6 +103,7 @@ diffs! {
     ApplicationListDiff: JoinApplication,
     WaitingListDiff: WaitingMember,
     BannedListDiff: BannedAccount,
+    GroupFileListDiff: MessageView,
     ReceivedReportListDiff: ReceivedReport,
 }
 
@@ -200,6 +213,88 @@ impl App {
         let all = |view: &CommunityView| view.channels.len() == CHANNELS.len() && view.channels.iter().all(joined);
         self.sees(id, all).await
     }
+
+    /// What works for the account that is logged in.
+    async fn modules(&self) -> Modules {
+        let modules = self.phone.core.online.with(|modules| async { Ok(modules) });
+        modules.await.unwrap()
+    }
+
+    /// Sends a message to a channel, whose event this gives.
+    async fn sends(&self, room: &RoomId, content: Value) -> EventId {
+        let matrix = self.modules().await.login.device.matrix;
+        matrix.send_message(room, "m.room.message", content).await.unwrap()
+    }
+
+    /// Waits until the phone has the message.
+    async fn gets(&self, room: &RoomId, event: &EventId) -> MessageRecord {
+        let (archive, channel) = (self.modules().await.archive, ConversationId::of_channel(room));
+        for _ in 0..2000 {
+            if let Some(message) = archive.message_of_event(&channel, event).await.unwrap() {
+                return message;
+            }
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the message does not come");
+    }
+
+    /// The phone has the message like that from now on.
+    async fn keeps(&self, message: &MessageRecord) {
+        let puts = Mutation::PutMessage(message.clone());
+        self.modules().await.archive.commit(vec![puts]).await.unwrap();
+    }
+
+    /// The phone has a network again, or loses it.
+    async fn has_network(&self, has: bool) {
+        let core = &self.phone.core;
+        core.set_network(if has { NetworkKind::Wifi } else { NetworkKind::None });
+        let mut connection = core.online.connection();
+        let is_so = |now: &Connection| (*now == Connection::NoNetwork) != has;
+        connection.wait_for(is_so).await.unwrap();
+    }
+}
+
+/// An encrypted community of Alice with Bob in all of its channels, one of
+/// which a test is about.
+struct Two {
+    world: World,
+    id: String,
+    alice: App,
+    bob: App,
+    room: RoomId,
+}
+
+impl Two {
+    async fn meet_in(channel: &str) -> Self {
+        let world = World::new();
+        let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+        let id = alice.creates("读书会", JoinMode::Approval).await;
+        bob.api.apply_to_community(id.clone(), None).await.unwrap();
+        let mut asking = List::of(applications(&alice.phone.core, &named(&id).unwrap())).await;
+        asking.until(|people| !people.is_empty()).await;
+        let page = alice.opens(&id).await;
+        let invites = page.approve_application(bob.user.clone()).await.unwrap();
+        assert_eq!(invites.wait().await.unwrap(), invited(&bob.user, &CHANNELS));
+        let mut channels = bob.is_in(&id).await.channels.into_iter();
+        let room = channels.find(|view| view.key == channel).unwrap().room_id;
+        Self {
+            world,
+            id,
+            alice,
+            bob,
+            room: RoomId::new(room.unwrap()),
+        }
+    }
+}
+
+/// `message`, of which this phone doubts who wrote it.
+fn doubted(mut message: MessageRecord, doubt: Doubt) -> MessageRecord {
+    let marks = Marks {
+        doubt: Some(doubt),
+        ..Marks::default()
+    };
+    assert!(message.set_marks(&marks));
+    message
 }
 
 /// What the community's server does by itself, where a test has to do it.

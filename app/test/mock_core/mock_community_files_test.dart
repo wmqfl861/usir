@@ -203,13 +203,20 @@ void main() {
             ),
           ),
         );
+      // Of one that nobody vouches for only a text says that it is one.
+      for (final (id, text) in [('u9', null), ('u10', 'u10')]) {
+        const reason = UnvouchedReason.notEncrypted;
+        files.receive(
+          _message(id, MessageContent.unvouched(reason: reason, text: text)),
+        );
+      }
       await pumpEventQueue();
-      expect(page.ids, ['v8', 'i7', 'x6', 'f4', 'f3', 'f1']);
+      expect(page.ids, ['u9', 'v8', 'i7', 'x6', 'f4', 'f3', 'f1']);
       expect(page.used, 100 * 3 + 7 + 8);
 
       files.recallByOther('f3', by: RecalledBy.admin);
       await pumpEventQueue();
-      expect(page.ids, ['v8', 'i7', 'x6', 'f4', 'f1']);
+      expect(page.ids, ['u9', 'v8', 'i7', 'x6', 'f4', 'f1']);
       expect(page.batches.last.single, isA<GroupFileListDiff_Remove>());
       expect(
         await files.openWindow(start: const WindowStart.latest()),
@@ -500,5 +507,19 @@ void main() {
       );
       expect(admin.pinned, isEmpty);
     });
+  });
+
+  test('neither list says what a message answers', () async {
+    const quote = Quote(messageId: 't0');
+    final (:community, files: _, news: _) = _community(
+      files: [_file('f1').copy(quote: quote)],
+      news: [_text('t1').copy(quote: quote)],
+    );
+    community.pinned = ['t1'];
+    final page = _Files(community);
+    final pinned = await community.pinnedAnnouncements().first;
+    await pumpEventQueue();
+    expect(page.items, [_file('f1')]);
+    expect(pinned, [_text('t1')]);
   });
 }

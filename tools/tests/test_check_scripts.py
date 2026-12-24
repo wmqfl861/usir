@@ -46,3 +46,25 @@ def test_changes_reads_paths_and_lists_pipelines(
     assert capsys.readouterr().out.split() == ["app", "bindings"]
     assert changes.main(["--all", "--list"]) == 0
     assert capsys.readouterr().out.split() == list(load_config().pipelines)
+
+
+def test_somebodys_own_flutter_is_left_alone(tmp_path: Path) -> None:
+    """People who build the app from its source run this script as well."""
+    own = tmp_path / "flutter"
+    (own / "bin").mkdir(parents=True)
+    program = own / "bin" / "flutter"
+    program.write_text("#!/bin/sh\necho '{\"frameworkVersion\": \"3.0.0\"}'\n", encoding="utf-8")
+    program.chmod(0o755)
+    # Nor does it download anything first.
+    curl = tmp_path / "curl"
+    curl.write_text(f"#!/bin/sh\ntouch '{tmp_path}/downloaded'\nexit 1\n", encoding="utf-8")
+    curl.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+    script = ROOT / "tools" / "ci" / "install-flutter.sh"
+    result = subprocess.run([script], env=env, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert f"{own} is not Flutter" in result.stderr
+    assert program.exists() and not (tmp_path / "downloaded").exists()
+    # A runner has nothing of anybody's there, only the cache of an older version.
+    subprocess.run([script], env={**env, "GITHUB_ACTIONS": "true"}, capture_output=True)
+    assert (tmp_path / "downloaded").exists()
