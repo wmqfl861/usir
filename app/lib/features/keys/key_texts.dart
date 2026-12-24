@@ -24,7 +24,7 @@ abstract final class KeyErrorCodes {
   /// The clock of this phone is wrong.
   static const clockWrong = 'USIR_SECURITY_CLOCK_WRONG';
 
-  /// The account was deleted.
+  /// The account was deleted, or the operator of the server closed it.
   static const deactivated = 'M_USER_DEACTIVATED';
 
   /// The messages on this phone are of another account.

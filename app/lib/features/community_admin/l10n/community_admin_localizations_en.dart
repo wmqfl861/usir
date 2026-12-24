@@ -964,7 +964,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'Do not dissolve the community yourself before then: an appeal cannot bring a dissolved community back.';
 
   @override
-  String get adminClosingAppealHow => 'Reasons and how to appeal';
+  String get adminAppealHow => 'Reasons and how to appeal';
 
   @override
   String get adminClosingOver => 'It is not being closed any more';

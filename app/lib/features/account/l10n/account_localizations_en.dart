@@ -364,7 +364,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountErrorDeleted =>
-      'This account was deleted. Nobody can log in to it any more.';
+      'This account was deleted, or the operator of the server closed it. Nobody can log in to it any more.';
 
   @override
   String get accountErrorOtherAccount =>
@@ -556,6 +556,14 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'No longer logged in on this phone. You can only read here';
 
   @override
+  String get accountNoticeStopped =>
+      'Most likely closed by the operator. You can only read here';
+
+  @override
+  String get accountNoticeGone =>
+      'The account no longer exists. You can only read what is here';
+
+  @override
   String get accountNoticeDeleted =>
       'The account is deleted. You can only read what is here';
 
@@ -598,7 +606,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountDeviceGoneText =>
-      'Most likely you logged in on another phone: an account is used on one phone at a time. Or somebody removed this phone, replaced the key, or deleted the account. The messages on this phone are still here to read.';
+      'Most likely you logged in on another phone: an account is used on one phone at a time. Or somebody removed this phone, replaced the key or deleted the account, or the operator of the server closed it. The messages on this phone are still here to read.';
 
   @override
   String get accountDeviceGoneNotYou => 'Was none of that you?';
@@ -609,8 +617,22 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'key': 'They have your 12 words or your key file, so replace the key afterwards.',
       'other': 'Afterwards change the password of your mailbox, Google or Apple account. If you log in with codes, set a login passphrase as well.',
     });
-    return 'Then somebody is in your account. Log in again here right away, which logs that phone out. $_temp0';
+    return 'Then somebody is most likely in your account. Log in again here right away, which logs that phone out. $_temp0';
   }
+
+  @override
+  String get accountStoppedHeading => 'The account has most likely been closed';
+
+  @override
+  String get accountStoppedText =>
+      'The operator of your server had suspended this account. Now the time to appeal is over, and the server no longer knows this phone. Most likely the operator has closed the account, which cannot be undone. Or the account has been logged in to on another phone. Log in again to find out. The messages on this phone are still here to read and to export.';
+
+  @override
+  String get accountGoneHeading => 'The account no longer exists';
+
+  @override
+  String get accountGoneText =>
+      'It was deleted, or the operator of the server closed it. Nobody can log in to it or register it again. The messages that stayed on this phone are only there to read. If you do not want them any more, or to use another account, first remove this one from the phone.';
 
   @override
   String get accountDeletedHeading => 'The account is deleted';

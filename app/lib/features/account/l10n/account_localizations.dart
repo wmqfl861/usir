@@ -615,10 +615,10 @@ abstract class AccountLocalizations {
   /// **'口令不对，而且错得太多了，请 {wait}后再试。在那之前输对了也不行。'**
   String accountErrorGuardWait(String wait);
 
-  /// The account was deleted.
+  /// The account was deleted, or the operator closed it: the server does not say which.
   ///
   /// In zh, this message translates to:
-  /// **'这个账号已经注销，不能再登录。'**
+  /// **'这个账号已经注销，或者被服务器的运营者停用了，不能再登录。'**
   String get accountErrorDeleted;
 
   /// The login was for another account than the one on this phone.
@@ -891,6 +891,18 @@ abstract class AccountLocalizations {
   /// **'账号不在这台手机上登录了，现在只能看'**
   String get accountNoticeDeviceGone;
 
+  /// Banner on every tab: the server does not know this phone any more, and most likely the operator closed the account
+  ///
+  /// In zh, this message translates to:
+  /// **'账号多半被运营者停用了，现在只能看'**
+  String get accountNoticeStopped;
+
+  /// Banner on every tab: the server says that the account was deleted or closed
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上没有这个账号了，留下的记录只能看'**
+  String get accountNoticeGone;
+
   /// Banner on every tab: the account was deleted
   ///
   /// In zh, this message translates to:
@@ -966,7 +978,7 @@ abstract class AccountLocalizations {
   /// The same in full: all the possible reasons, the usual one first
   ///
   /// In zh, this message translates to:
-  /// **'多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥，或者注销了账号。这台手机上的聊天记录还在，只能看。'**
+  /// **'多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥、注销了账号，或者服务器的运营者停用了它。这台手机上的聊天记录还在，只能看。'**
   String get accountDeviceGoneText;
 
   /// Title of the note for somebody who did none of that
@@ -978,10 +990,34 @@ abstract class AccountLocalizations {
   /// What to do then; by the kind of account
   ///
   /// In zh, this message translates to:
-  /// **'那就有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
+  /// **'那多半是有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}'**
   String accountDeviceGoneNotYouText(String kind);
 
-  /// Page about an account that was deleted
+  /// Page about an account that the operator has most likely closed
+  ///
+  /// In zh, this message translates to:
+  /// **'账号多半被停用了'**
+  String get accountStoppedHeading;
+
+  /// The same in full: why that is likely, what else it can be, and how to find out
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停过这个账号。现在申诉的时间过了，服务器也不认得这台手机了：多半是运营者停用了它，那就恢复不了了；也可能是账号在另一台手机上登录了。重新登录一次就知道。这台手机上的聊天记录还能看，也能导出。'**
+  String get accountStoppedText;
+
+  /// Page about an account that the server says was deleted or closed
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器上没有这个账号了'**
+  String get accountGoneHeading;
+
+  /// The same in full
+  ///
+  /// In zh, this message translates to:
+  /// **'它已经注销，或者被服务器的运营者停用了，不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。'**
+  String get accountGoneText;
+
+  /// Page about an account that the user deleted on this phone
   ///
   /// In zh, this message translates to:
   /// **'账号已经注销'**

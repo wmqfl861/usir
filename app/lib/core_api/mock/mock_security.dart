@@ -495,7 +495,7 @@ class MockPhone {
   /// one last.
   final Map<String, List<int>> serverKeys;
 
-  /// The accounts that were deleted.
+  /// The accounts that were deleted, or that the operator closed.
   final Set<String> deactivated = {};
 
   /// The accounts that are logged in on another phone, too: logging in to
@@ -615,13 +615,17 @@ class MockPhone {
     );
   }
 
-  /// A suspension that begins now, with the usual time to appeal. Without
-  /// [reason] and [message] the operator has given neither.
-  static AccountSuspension suspension({ReportReason? reason, String? message}) {
-    final now = clock.now();
+  /// A suspension that begins now, or [ago], with the usual time to appeal.
+  /// Without [reason] and [message] the operator has given neither.
+  static AccountSuspension suspension({
+    ReportReason? reason,
+    String? message,
+    Duration ago = Duration.zero,
+  }) {
+    final since = clock.now().subtract(ago);
     return AccountSuspension(
-      sinceMs: now.millisecondsSinceEpoch,
-      appealUntilMs: now.add(const Duration(days: 30)).millisecondsSinceEpoch,
+      sinceMs: since.millisecondsSinceEpoch,
+      appealUntilMs: since.add(const Duration(days: 30)).millisecondsSinceEpoch,
       reason: reason,
       message: message,
     );
@@ -632,13 +636,16 @@ class MockPhone {
   /// login that is over was the first one here or was not to keep them
   /// ([keepMessages]). Its key stays, too: where nothing else does it is the
   /// [waitingKey], as this phone may be the only one that has it. A suspended
-  /// account is the one that stays logged in ([suspend]).
+  /// account is the one that stays logged in ([suspend]). What the operator
+  /// said about that stays where they may have closed the account since.
   void endSession(SessionReason reason, {bool keepMessages = true}) {
     if (reason == SessionReason.accountSuspended) return suspend(suspension());
     final phase = switch (reason) {
       SessionReason.loggedOut ||
       SessionReason.logInAgain ||
       SessionReason.deviceGone ||
+      SessionReason.accountStopped ||
+      SessionReason.accountGone ||
       SessionReason.accountSuspended => SessionPhase.readOnly,
       SessionReason.accountDeleted =>
         keepMessages ? SessionPhase.readOnly : SessionPhase.signedOut,
@@ -668,6 +675,12 @@ class MockPhone {
       phase: phase,
       userId: phase == SessionPhase.readOnly ? session.value.userId : null,
       reason: reason,
+      suspension: switch (reason) {
+        SessionReason.accountStopped =>
+          session.value.suspension ?? suspension(ago: const Duration(days: 31)),
+        SessionReason.accountGone => session.value.suspension,
+        _ => null,
+      },
     );
   }
 
@@ -747,13 +760,22 @@ class MockPhone {
     throwServerError();
     for (final MapEntry(key: userId, value: keys) in serverKeys.entries) {
       if (serverOf(userId) != server || !keys.contains(key)) continue;
-      if (deactivated.contains(userId)) {
-        throw MockLoginErrors.deactivated;
-      }
+      checkExists(userId);
       if (keys.last != key) throw MockKeyIdentityErrors.superseded;
       return signIn(userId, key: key);
     }
     throw MockKeyIdentityErrors.notRegistered;
+  }
+
+  /// Fails when the account [userId] is one of [deactivated]. When it is the
+  /// one here, it can only be read from now on.
+  void checkExists(String userId) {
+    if (!deactivated.contains(userId)) return;
+    final now = session.value;
+    if (now.userId == userId && now.reason != SessionReason.accountDeleted) {
+      endSession(SessionReason.accountGone);
+    }
+    throw MockLoginErrors.deactivated;
   }
 
   /// The server an account is on.

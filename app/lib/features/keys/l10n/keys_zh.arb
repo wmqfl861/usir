@@ -264,9 +264,9 @@
   "@keysErrorClock": {
     "description": "Error when the clock of the phone is wrong."
   },
-  "keysErrorDeleted": "这个账号已经注销。它的密钥以后也不能再注册。",
+  "keysErrorDeleted": "这个账号已经注销，或者被服务器的运营者停用了。它的密钥以后也不能再注册。",
   "@keysErrorDeleted": {
-    "description": "Error when the account of the key was deleted."
+    "description": "Error when the account of the key was deleted, or closed by the operator: the server does not say which."
   },
   "keysErrorNoNew": "这台服务器现在不接受新的密钥身份。密钥还在这台手机里，可以以后再来注册。",
   "@keysErrorNoNew": {

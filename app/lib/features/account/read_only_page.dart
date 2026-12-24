@@ -32,7 +32,9 @@ import 'service_page.dart';
 /// Whether logging in again helps where the account can only be read for
 /// [reason].
 bool canLogInAgain(SessionReason? reason) => switch (reason) {
-  SessionReason.accountDeleted || SessionReason.accountSuspended => false,
+  SessionReason.accountDeleted ||
+  SessionReason.accountGone ||
+  SessionReason.accountSuspended => false,
   _ => true,
 };
 
@@ -206,8 +208,10 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
         intro: text,
         actions: _actions(context, session.reason, server),
         children: [
-          if (session.suspension case final suspension?)
-            ..._suspension(context, suspension, server),
+          if (session.suspension case final suspension?) ...[
+            ..._suspension(context, suspension),
+            if (session.isSuspended) _appeal(context, suspension, server),
+          ],
           if (session.reason == SessionReason.deviceGone && _login != null)
             NoticeCard(
               tone: Tone.warning,
@@ -234,6 +238,14 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
       texts.accountLogInAgainHeading,
       texts.accountLogInAgainText,
     ),
+    SessionReason.accountStopped => (
+      texts.accountStoppedHeading,
+      texts.accountStoppedText,
+    ),
+    SessionReason.accountGone => (
+      texts.accountGoneHeading,
+      texts.accountGoneText,
+    ),
     SessionReason.accountDeleted => (
       texts.accountDeletedHeading,
       texts.accountDeletedText,
@@ -249,19 +261,17 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
     _ => (texts.accountDeviceGoneHeading, texts.accountDeviceGoneText),
   };
 
-  /// Since when and why the account is suspended, and what the user can do
-  /// about it.
+  /// Since when and why the account is suspended, or was before the operator
+  /// closed it.
   static List<Widget> _suspension(
     BuildContext context,
     AccountSuspension suspension,
-    String server,
   ) {
     final texts = AccountLocalizations.of(context);
     final AccountSuspension(:reason, :message) = suspension;
     final why =
         reason?.label(context) ??
         (message == null ? texts.accountSuspendedNoReason : null);
-    final until = fullTime(context, suspension.appealUntil);
     return [
       Section(
         children: [
@@ -281,25 +291,34 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
           title: texts.accountSuspendedWords,
           text: message,
         ),
-      if (suspension.canAppeal)
-        NoticeCard(
-          key: const Key('readOnly.appealing'),
-          title: texts.accountAppeal,
-          text: [
-            _isOfficial(server)
-                ? texts.accountAppealOfficial(until)
-                : texts.accountAppealOwn(until),
-            texts.accountAppealKeep,
-          ].join('\n\n'),
-        )
-      else
-        NoticeCard(
-          key: const Key('readOnly.appealing'),
-          tone: Tone.warning,
-          title: texts.accountAppealOver,
-          text: texts.accountAppealOverText(until),
-        ),
     ];
+  }
+
+  /// What the user can do about that.
+  static Widget _appeal(
+    BuildContext context,
+    AccountSuspension suspension,
+    String server,
+  ) {
+    final texts = AccountLocalizations.of(context);
+    final until = fullTime(context, suspension.appealUntil);
+    return suspension.canAppeal
+        ? NoticeCard(
+            key: const Key('readOnly.appealing'),
+            title: texts.accountAppeal,
+            text: [
+              _isOfficial(server)
+                  ? texts.accountAppealOfficial(until)
+                  : texts.accountAppealOwn(until),
+              texts.accountAppealKeep,
+            ].join('\n\n'),
+          )
+        : NoticeCard(
+            key: const Key('readOnly.appealing'),
+            tone: Tone.warning,
+            title: texts.accountAppealOver,
+            text: texts.accountAppealOverText(until),
+          );
   }
 
   static bool _isOfficial(String server) =>
@@ -370,7 +389,19 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
       rank: ButtonRank.secondary,
       onPressed: () => openPage<void>(context, const BackupPage()),
     );
-    if (reason == SessionReason.accountDeleted) {
+    // Where the operator says for what they suspend and close accounts, and
+    // how to write to them.
+    UsirButton? appeal([ButtonRank rank = ButtonRank.plain]) =>
+        _isOfficial(server)
+        ? UsirButton(
+            key: const Key('readOnly.appeal'),
+            label: texts.accountAppealHow,
+            rank: rank,
+            onPressed: () => openWebsite(context, WebsitePage.appeals),
+          )
+        : null;
+    if (reason == SessionReason.accountDeleted ||
+        reason == SessionReason.accountGone) {
       return [
         export,
         UsirButton(
@@ -379,17 +410,13 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
           rank: ButtonRank.secondary,
           onPressed: () => openPage<void>(context, const RemoveAccountPage()),
         ),
+        if (reason == SessionReason.accountGone) ?appeal(),
       ];
     }
     return [
-      if (reason == SessionReason.accountSuspended) ...[
-        if (_isOfficial(server))
-          UsirButton(
-            key: const Key('readOnly.appeal'),
-            label: texts.accountAppealHow,
-            onPressed: () => openWebsite(context, WebsitePage.appeals),
-          ),
-      ] else if (_keyFailed)
+      if (reason == SessionReason.accountSuspended)
+        ?appeal(ButtonRank.primary)
+      else if (_keyFailed)
         UsirButton(
           key: const Key('readOnly.backup'),
           label: texts.accountLogInWithBackup,
@@ -404,6 +431,7 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
           onPressed: login == null ? null : () => _go(server, login),
         ),
       export,
+      if (reason == SessionReason.accountStopped) ?appeal(),
     ];
   }
 }

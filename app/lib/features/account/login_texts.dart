@@ -32,7 +32,7 @@ abstract final class LoginErrorCodes {
   /// Google or Apple sent the user back without letting them in.
   static const serviceFailed = 'USIR_LOGIN_SERVICE_FAILED';
 
-  /// The account was deleted.
+  /// The account was deleted, or the operator of the server closed it.
   static const deactivated = 'M_USER_DEACTIVATED';
 
   /// The new login passphrase is too easy to guess.

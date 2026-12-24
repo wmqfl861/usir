@@ -103,9 +103,17 @@ pub enum Reason {
     LogInAgain,
     /// The server does not know this phone any more.
     DeviceGone,
-    /// The account has been deleted. Also of [`Phase::SignedOut`], when the
-    /// user learns of that only now, and nothing of it was to stay.
+    /// The same, and most likely the operator of the server has stopped the
+    /// account: they had suspended it, as far as this phone has heard, and the
+    /// time to appeal was over.
+    AccountStopped,
+    /// The user has deleted the account from this phone. Also of
+    /// [`Phase::SignedOut`], when they learn of that only now, and nothing of
+    /// it was to stay.
     AccountDeleted,
+    /// The server says that the account is no more: its owner has deleted it
+    /// from another phone, or the operator has stopped it.
+    AccountGone,
     /// This phone was taking the account over, and that came to nothing.
     TakeoverEnded,
     /// The archive is here, and its key is not.
@@ -117,6 +125,18 @@ pub enum Reason {
     /// A newer version of the app wrote one of the two.
     #[serde(skip)]
     ArchiveTooNew,
+}
+
+impl Reason {
+    /// Whether the account is gone for good, as the server says.
+    fn is_gone(self) -> bool {
+        matches!(self, Self::AccountDeleted | Self::AccountGone)
+    }
+
+    /// Whether the operator of the server may have ended the account.
+    fn may_be_the_operator(self) -> bool {
+        matches!(self, Self::AccountStopped | Self::AccountGone)
+    }
 }
 
 /// The account as it is now, and what is open of it.
@@ -140,6 +160,11 @@ pub struct State {
     /// phone has heard, while it is logged in. The user can still read, log
     /// out, delete the account and see to its keys; nothing is sent for them,
     /// also not from phone to phone.
+    ///
+    /// Without a login nobody knows whether that is still so, and this is
+    /// `None`. Where the operator may have ended the account since
+    /// ([`Reason::AccountStopped`], [`Reason::AccountGone`]), it is what they
+    /// had said before, if this phone has heard of that.
     pub suspension: Option<Suspension>,
 }
 
@@ -216,7 +241,7 @@ impl State {
             reason: Some(reason),
             login: None,
             new_phone: None,
-            suspension: None,
+            suspension: self.suspension.filter(|_| reason.may_be_the_operator()),
             ..self
         }
     }
@@ -553,9 +578,10 @@ impl Account {
         });
     }
 
-    /// The server said that the account `user_id` was deleted
+    /// The server said that the account `user_id` is no more
     /// (`M_USER_DEACTIVATED`). When that is the one here, it can only be read
-    /// from now on.
+    /// from now on: for [`Reason::AccountDeleted`] when the user had it deleted
+    /// from this phone, and else for [`Reason::AccountGone`].
     pub async fn deleted_at_server(&self, user_id: &UserId) -> Result<()> {
         let inner = Arc::clone(&self.inner);
         self.run(inner.account_is_deleted(user_id.clone())).await?
