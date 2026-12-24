@@ -106,6 +106,13 @@ extension JoinModeTexts on JoinMode {
       this == JoinMode.open ? Icons.public : Icons.lock_outline;
 }
 
+/// What the phone has of a community.
+extension ContentOfCommunity on CommunityView {
+  /// Whether the user got into it at some time, so that there can be
+  /// messages: the phone knows the channels only from inside.
+  bool get wasIn => channels.isNotEmpty;
+}
+
 /// Where the user is with [community], in a few words; nothing for a member.
 String? stateText(BuildContext context, CommunityView community) {
   final texts = CommunitiesLocalizations.of(context);
@@ -115,11 +122,8 @@ String? stateText(BuildContext context, CommunityView community) {
     CommunityState_Applied() => texts.communitiesApplied,
     CommunityState_Rejected() => texts.communitiesRejected,
     CommunityState_JoinUndone() => texts.communitiesUndone,
-    // The phone knows the channels of a community only from inside.
     CommunityState_Left() =>
-      community.channels.isEmpty
-          ? texts.communitiesNotJoined
-          : texts.communitiesLeft,
+      community.wasIn ? texts.communitiesLeft : texts.communitiesNotJoined,
     CommunityState_Removed() => texts.communitiesRemoved,
     CommunityState_Blocked() => texts.communitiesBlocked,
     CommunityState_Banned() => texts.communitiesBanned,

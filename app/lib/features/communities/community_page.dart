@@ -36,19 +36,27 @@ class _CommunityPageState extends State<CommunityPage> {
   final _join = UserAction();
   final _leave = UserAction();
   final _block = UserAction();
+  final _delete = UserAction();
+  late final _actions = [_join, _leave, _block, _delete];
 
   @override
   void dispose() {
-    _join.dispose();
-    _leave.dispose();
-    _block.dispose();
+    for (final action in _actions) {
+      action.dispose();
+    }
     super.dispose();
+  }
+
+  /// The user does something else now: what failed before is over.
+  void _clear() {
+    for (final action in _actions) {
+      action.clear();
+    }
   }
 
   Future<void> _onAccept() async {
     final communities = CoreScope.of(context).communities();
-    _leave.clear();
-    _block.clear();
+    _clear();
     await _join.run(
       () => communities.joinCommunity(communityId: widget.communityId),
     );
@@ -71,8 +79,7 @@ class _CommunityPageState extends State<CommunityPage> {
   /// Blocks first: who sent the invitation is known only for as long as it
   /// is there.
   Future<void> _onBlock(CommunityInviter inviter) async {
-    _join.clear();
-    _leave.clear();
+    _clear();
     final blocked = await blockAccount(
       context,
       _block,
@@ -98,12 +105,36 @@ class _CommunityPageState extends State<CommunityPage> {
     toast(context, texts.communitiesWithdrawn);
   }
 
+  /// Deletes what the phone has of [community], which the user is out of.
+  Future<void> _onDelete(CommunityView community) async {
+    final texts = CommunitiesLocalizations.of(context);
+    final communities = CoreScope.of(context).communities();
+    final sure = await confirm(
+      context,
+      title: texts.communitiesDeleteTitle(
+        communityName(context, community.name),
+      ),
+      text: community.wasIn
+          ? texts.communitiesDeleteText
+          : texts.communitiesDeleteRowText,
+      confirmLabel: texts.communitiesDeleteNow,
+      danger: true,
+    );
+    if (!sure || !mounted) return;
+    _clear();
+    final deleted = await _delete.run(
+      () => communities.forgetCommunity(communityId: widget.communityId),
+    );
+    if (!deleted || !mounted) return;
+    toast(context, texts.communitiesDeleted);
+    closePage(context);
+  }
+
   /// Takes the user out of the invitation or the application.
   Future<bool> _out() async {
     if (!mounted) return false;
     final communities = CoreScope.of(context).communities();
-    _join.clear();
-    _block.clear();
+    _clear();
     return _leave.run(
       () => communities.leaveCommunity(communityId: widget.communityId),
     );
@@ -123,10 +154,12 @@ class _CommunityPageState extends State<CommunityPage> {
                 join: _join,
                 leave: _leave,
                 block: _block,
+                delete: _delete,
                 onAccept: _onAccept,
                 onDecline: _onDecline,
                 onBlock: _onBlock,
                 onWithdraw: _onWithdraw,
+                onDelete: () => _onDelete(community),
               ),
             ),
           ),

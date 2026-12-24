@@ -12,7 +12,7 @@ use super::*;
 /// The archive has a record for each of them, in the module of the engine
 /// ([`ARCHIVE_MODULE`]): keyed with this, the room ID of the space, `/` and
 /// the account. A backup or a new phone takes them along, like the messages.
-const PERSON_PREFIX: &str = "person/";
+pub(super) const PERSON_PREFIX: &str = "person/";
 
 /// The most characters of a name that are kept. The app gives nobody one of
 /// more than [`events::MAX_NAME`].
@@ -53,7 +53,7 @@ fn person_key(space: &RoomId, user: &UserId) -> String {
 }
 
 /// Puts `value` into the archive for `user`, or takes them out of it.
-pub(super) fn set_person(space: &RoomId, user: &UserId, value: Option<Vec<u8>>) -> Mutation {
+fn set_person(space: &RoomId, user: &UserId, value: Option<Vec<u8>>) -> Mutation {
     Mutation::SetRecord {
         module: ARCHIVE_MODULE.to_owned(),
         key: person_key(space, user),

@@ -1155,6 +1155,42 @@ abstract class CommunitiesLocalizations {
   /// **'看留在手机上的内容'**
   String get communitiesKeptOpen;
 
+  /// Button on the page of a community that the user is out of: deletes everything that the phone has of it, and takes it off the list. Nothing changes for anybody else.
+  ///
+  /// In zh, this message translates to:
+  /// **'从手机上删除'**
+  String get communitiesDelete;
+
+  /// Title of the question before that.
+  ///
+  /// In zh, this message translates to:
+  /// **'从手机上删除“{name}”？'**
+  String communitiesDeleteTitle(String name);
+
+  /// Explains communitiesDeleteTitle for a community that the user was in.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊天记录会从这台手机上删掉，找不回来。别的成员不受影响。'**
+  String get communitiesDeleteText;
+
+  /// Explains communitiesDeleteTitle for a community that the user never got into, for example because the application was turned down.
+  ///
+  /// In zh, this message translates to:
+  /// **'它会从你的社群列表里去掉。这台手机上没有它的聊天记录。'**
+  String get communitiesDeleteRowText;
+
+  /// Button that deletes the community from the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get communitiesDeleteNow;
+
+  /// Shown for a moment after the user deleted a community from the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除'**
+  String get communitiesDeleted;
+
   /// In place of the field for writing in the channels of a community that the user was in.
   ///
   /// In zh, this message translates to:

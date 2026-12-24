@@ -74,7 +74,7 @@ fn elsewhere_service() -> UserId {
 impl Member {
     /// Where the app shows the user with the community; `None` if it does
     /// not list it.
-    fn state(&self, c: &Community) -> Option<CommunityState> {
+    pub(super) fn state(&self, c: &Community) -> Option<CommunityState> {
         self.engine.view(&c.space).map(|view| view.state)
     }
 
