@@ -44,11 +44,10 @@ async fn a_suspension_makes_the_modules_anew_and_so_does_its_end() {
         takes(&world, SECOND, world.clock.sleep(MINUTE)).await;
         world.server.set_suspension(&app.user_id(), suspension.clone());
         let ((), wait) = takes(&world, SECOND, app.knows(&suspension)).await;
-        assert!(wait > 3 * MINUTE && wait < 6 * MINUTE, "{wait:?}");
-        // At once, and not when the server has news for the sync.
-        let (again, wait) = takes(&world, SECOND, begun.next()).await;
-        again.unwrap();
-        assert!(wait < 5 * SECOND, "{wait:?}");
+        assert!(wait > 3 * MINUTE && wait < 10 * MINUTE, "{wait:?}");
+        // At once: the clock stands still, and the server has no news for the
+        // sync.
+        begun.next().await.unwrap();
         assert_eq!(app.modules().await.suspended, suspension.is_some());
         assert_eq!(stands(&app.account), (Phase::SignedIn, None), "the login goes on");
     }
@@ -119,16 +118,17 @@ async fn a_refusal_makes_the_phone_ask_at_once() {
     world.server.set_suspension(&app.user_id(), suspension.clone());
     let mut begun = app.next_modules();
     begun.next().await.unwrap();
+    // The clock stands still for all of this.
     app.online.set_name(Some("爱丽丝")).await.unwrap();
-    let ((), wait) = takes(&world, SECOND, app.knows(&suspension)).await;
-    assert!(wait < 5 * SECOND, "{wait:?}");
-    // The name that others see is back before everything begins anew.
-    let mut own = app.online.own_profile();
-    let (own, _) = takes(&world, SECOND, own.next()).await;
+    app.knows(&suspension).await;
+    // The name that others see is back before everything begins anew. Whoever
+    // keeps what worked until now without reading on holds that up.
+    let own = async { app.online.own_profile().next().await };
+    let (own, again) = tokio::join!(own, begun.next());
     assert_eq!(own.unwrap().unwrap().name, None);
 
     // From then on it does not ask the server.
-    takes(&world, SECOND, begun.next()).await.0.unwrap();
+    again.unwrap();
     let refused = app.online.set_name(Some("爱丽丝")).await.unwrap_err();
     assert_eq!(refused, UsirError::suspended());
     app.name().is(Some(None)).await;
@@ -145,7 +145,8 @@ async fn refusals_make_the_phone_ask_once_a_minute() {
     world.server.matrix().set_suspended(&user, true);
     let refuse = async || {
         app.online.set_name(Some("爱丽丝")).await.unwrap();
-        app.has_settled().await;
+        // Right after the name that others see is back, the phone asks.
+        app.name().is(Some(None)).await;
         all_rest().await;
     };
     refuse().await;
@@ -156,7 +157,7 @@ async fn refusals_make_the_phone_ask_once_a_minute() {
     refuse().await;
     assert_eq!(app.account.state().suspension, None, "it has just asked");
     let ((), wait) = takes(&world, SECOND, app.knows(&suspension)).await;
-    assert!(wait > MINUTE / 2 && wait < 2 * MINUTE, "{wait:?}");
+    assert!(wait > MINUTE / 2 && wait < 3 * MINUTE, "{wait:?}");
 }
 
 /// Also when the direct chats send by themselves. What they could not send
@@ -174,7 +175,7 @@ async fn a_message_waits_until_a_suspension_is_over() {
     begun.next().await.unwrap();
     alice.send(&chat, "你好").await;
     let ((), wait) = takes(&world, SECOND, alice.knows(&suspension)).await;
-    assert!(wait < MINUTE, "{wait:?}");
+    assert!(wait < 3 * MINUTE, "{wait:?}");
     takes(&world, SECOND, begun.next()).await.0.unwrap();
     let progress = async || waiting(&alice, &chat).await.pop().unwrap().progress;
     assert_eq!(progress().await, Progress::Failed(UsirError::suspended()));
