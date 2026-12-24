@@ -336,6 +336,7 @@ fn what_came_before_an_import_comes_from_the_server_again() {
             .await
             .expect("the identity of the account");
         old.matrix.log_out().await.expect("log the old phone out");
+        bob.knows(&new).await;
         let id = bob.send(&chat, "to the new phone").await;
         bob.until_progress(&chat, &[Progress::Sent]).await;
         let event = bob.outgoing(&chat, &id).await.events.remove(0);
@@ -527,6 +528,26 @@ impl App {
         };
         if let Either::Right(_) = select(pin!(gets_there), DevClock.sleep(STEP)).await {
             panic!("{} waited {STEP:?} for {expected:?}", self.phone.id);
+        }
+    }
+
+    /// Waits until this phone knows `device`, and that the identity of its
+    /// account vouches for it. Nothing that is sent before can be read there.
+    async fn knows(&self, device: &Phone) {
+        let device_id = device.matrix.session().expect("logged in").device_id;
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let known = self.phone.matrix.devices(&device.id).await.expect("the devices");
+            let mut known = known.iter().filter(|known| known.device_id == device_id);
+            if known.any(|known| known.signed_by.is_some()) {
+                return;
+            }
+            assert!(
+                DevClock.now() < deadline,
+                "{} waited {STEP:?} for {device_id}",
+                self.phone.id
+            );
+            DevClock.sleep(Duration::from_millis(50)).await;
         }
     }
 
