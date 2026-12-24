@@ -252,7 +252,7 @@ impl Inner {
     fn shown(&self) -> Vec<TimelineItem> {
         let mut ids = HashSet::new();
         let shown = self.entries.iter().filter_map(|entry| entry.shown.as_ref());
-        // One that gets another ID may be there twice for a moment.
+        // One that moves or gets another ID may be there twice for a moment.
         let once = shown.filter(|shown| ids.insert(item_id(&shown.item)));
         once.map(|shown| match &shown.item {
             TimelineItem::Gap { id, state } => TimelineItem::Gap {
@@ -613,10 +613,11 @@ impl<T: Timeline> Look<'_, T> {
     /// that as there are others.
     async fn around(&self, target: MessageRecord) -> Result<Stretch, UsirError> {
         let limit = self.size.batch;
+        // If it goes away just now, the first look of the run finds the rest.
         let anchor = target.id.clone();
-        let mut older = self.read(Part::Before { anchor, limit }).await?;
+        let mut older = none_if_gone(self.read(Part::Before { anchor, limit }).await)?;
         let anchor = target.id.clone();
-        let mut newer = self.read(Part::After { anchor, limit }).await?;
+        let mut newer = none_if_gone(self.read(Part::After { anchor, limit }).await)?;
         let others = limit - 1;
         let behind = newer.len().min(others / 2);
         let ahead = older.len().min(others - behind);
@@ -677,18 +678,14 @@ impl<T: Timeline> Look<'_, T> {
                 (Err(error), _) | (_, Err(error)) if error.kind == ErrorKind::NotFound => continue,
                 (Err(error), _) | (_, Err(error)) => return Err(error),
             };
-            let has_older = older.len() == limit || older.first().is_some_and(|first| !is_in(first));
-            let has_newer = newer.len() == limit || newer.last().is_some_and(|last| !is_in(last));
-            // A commit in between can have moved one.
-            let mut ids = HashSet::new();
+            let has_newer = newer.last().is_some_and(|last| !is_in(last));
             let all = older.into_iter().chain([now]).chain(newer);
-            let mut records: Vec<_> = all
-                .filter(|record| is_in(record) && ids.insert(record.id.clone()))
-                .collect();
+            let mut records: Vec<_> = all.filter(is_in).collect();
+            // It cuts at every end at which there is more than this has read.
             let (cuts_older, cuts_newer) = cut(&mut records, before, self.size.limit);
             return Ok(Stretch {
                 records,
-                older: match has_older || cuts_older {
+                older: match cuts_older {
                     true => Beyond::Something,
                     false => Beyond::AsBefore,
                 },

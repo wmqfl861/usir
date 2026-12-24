@@ -343,10 +343,10 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        let audio = json!({ "duration": 7, "waveform": [0, 512, 1024, 5000, -3, "x"] });
+        let audio = json!({ "duration": 7, "waveform": [0, 512, 1024, 2000, u64::MAX, -3, "x"] });
         assert_eq!(
             voice(json!({ "duration": 1500 }), audio.clone()),
-            (Some(1500), vec![0, 50, 100, 100, 0, 0])
+            (Some(1500), vec![0, 50, 100, 100, 100, 0, 0])
         );
         assert_eq!(voice(json!({}), audio).0, Some(7));
         assert_eq!(voice(json!({ "duration": u64::MAX }), json!(null)), (None, Vec::new()));
@@ -389,6 +389,7 @@ mod tests {
         refused("@a", &[mention(1, 1, "a")]);
         refused("@a", &[mention(2, 5, "a")]);
         refused("👍@a", &[mention(1, 4, "a")]);
+        refused("@a👍", &[mention(0, 3, "a")]);
         refused("@a@b", &[mention(0, 3, "a"), mention(2, 4, "b")]);
         refused("@a@b", &[mention(2, 4, "b"), mention(0, 2, "a")]);
     }

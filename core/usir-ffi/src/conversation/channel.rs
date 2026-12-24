@@ -23,15 +23,16 @@ use usir_store::SqlArchive;
 use usir_types::archive::{Archive, ArchiveChange, MessageRecord};
 use usir_types::{Clock, CommunityRef, ConversationId, MessageId, RoomId, UserId, UsirError};
 
-use super::Backend;
 use super::content::{content, quoted};
 use super::mentions::{self, Target};
 use super::timeline::{Anew, Shown, Timeline, each_unread};
 use super::window::Window;
+use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
-    ConversationState, GapState, HistoryStart, Mention, MentionTarget, MessageAction, MessageContent, MessageSender,
-    MessageView, MuteState, NoSendReason, Quote, SendState, TimelineItem, UnprovenReason, WaitReason, WindowStart,
+    ConversationState, Draft, GapState, HistoryStart, Mention, MentionTarget, MessageAction, MessageContent,
+    MessageSender, MessageView, MuteState, NoSendReason, Quote, SendState, TimelineItem, UnprovenReason, WaitReason,
+    WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -80,6 +81,12 @@ impl Channel {
         Ok(Self { core, place })
     }
 
+    /// The messages by what there is of the account right now.
+    async fn now(&self) -> Result<Messages, UsirError> {
+        let messages = self.messages()(self.core.online.present().await?).await;
+        messages.ok_or_else(UsirError::no_session)
+    }
+
     /// Makes the messages out of whatever there is of the account.
     fn messages(&self) -> impl Fn(Present) -> BoxFuture<'static, Option<Messages>> + Send + use<> {
         let (place, clock) = (self.place.clone(), self.core.clock.clone());
@@ -89,10 +96,6 @@ impl Channel {
 
 #[async_trait]
 impl Backend for Channel {
-    fn id(&self) -> &ConversationId {
-        &self.place.id
-    }
-
     fn state(&self) -> BoxStream<'static, ConversationState> {
         let messages = self.messages();
         let states = self.core.online.follow(move |present| {
@@ -109,10 +112,23 @@ impl Backend for Channel {
     }
 
     async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError> {
-        let messages = self.messages()(self.core.online.present().await?).await;
-        let messages = messages.ok_or_else(UsirError::no_session)?;
-        let found = messages.find(message_id).await?;
+        let found = self.now().await?.find(message_id).await?;
         found.ok_or_else(|| UsirError::not_found("no such message"))
+    }
+
+    async fn draft(&self) -> Result<Option<Draft>, UsirError> {
+        let now = self.now().await?;
+        draft::read(now.archive(), &self.place.id, |user| now.handle(user)).await
+    }
+
+    async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
+        let place = self.place.clone();
+        let saves = |modules: Modules| async move {
+            let engine = modules.communities.engine().await;
+            let account = |handle: &str| engine.member(&place.community.space_id, handle);
+            draft::write(&*modules.archive, &place.id, draft, account).await
+        };
+        self.core.online.with(saves).await
     }
 }
 
@@ -222,20 +238,20 @@ impl Messages {
     /// How the channel is now, and after every change.
     fn states(self) -> BoxStream<'static, ConversationState> {
         // From before the first look, which so misses nothing.
-        let (of_archive, of_community) = (self.clone(), self.clone());
-        let counts = self.archive.changes().map(move |changes| {
-            let ours = &of_archive.place.id;
-            changes.iter().any(|change| may_count_anew(change, ours))
+        let (in_archive, in_community) = (self.clone(), self.clone());
+        let counts = self.archive.changes().filter_map(move |changes| {
+            let ours = &in_archive.place.id;
+            ready(changes.iter().any(|change| may_count_anew(change, ours)).then_some(()))
         });
         let views = match &*self.known {
             Known::AtWork(communities, _) => {
                 let updates = communities.updates();
-                updates.map(move |updates| of_community.concerns(&updates)).boxed()
+                let is_another = move |updates: Vec<Update>| ready(in_community.concerns(&updates).then_some(()));
+                updates.filter_map(is_another).boxed()
             }
             Known::Kept(_) => pending().into_stream().boxed(),
         };
-        let news = select(counts, views).ready_chunks(AT_ONCE);
-        let news = news.filter(|news| ready(news.contains(&true))).map(drop);
+        let news = select(counts, views).ready_chunks(AT_ONCE).map(drop);
         let looks = once(ready(())).chain(news);
         looks
             .then(move |()| {
@@ -290,18 +306,20 @@ impl Messages {
     /// Whom a text mentions, as the app shows it.
     fn mentions(&self, record: &MessageRecord, text: &str) -> Vec<Mention> {
         let entries = mentions::read(&record.content, text).into_iter();
-        let shown = entries.filter_map(|entry| {
-            let target = match entry.target {
-                Target::Room(_) => self.is_from_admin(record).then_some(MentionTarget::Everyone)?,
-                Target::UserId(user) if user == self.me => MentionTarget::Me,
-                Target::UserId(user) => MentionTarget::Member {
-                    member_id: self.sender(&user).member_id,
-                },
-            };
-            let (start, end) = (entry.start, entry.end);
-            Some(Mention { start, end, target })
+        let shown = entries.filter_map(|entry| match &entry.target {
+            Target::Room(_) if !self.is_from_admin(record) => None,
+            Target::UserId(user) if *user == self.me => Some(Mention {
+                start: entry.start,
+                end: entry.end,
+                target: MentionTarget::Me,
+            }),
+            _ => Some(entry.show(|user| self.handle(user))),
         });
         shown.collect()
+    }
+
+    fn handle(&self, user: &UserId) -> String {
+        self.sender(user).member_id
     }
 
     fn is_from_admin(&self, record: &MessageRecord) -> bool {

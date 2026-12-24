@@ -39,6 +39,34 @@ pub(super) enum Target {
     Room(bool),
 }
 
+impl Entry {
+    /// A mention that the app wants. `account` says who a member is, by the
+    /// handle that the app has for them.
+    pub(super) fn of(mention: Mention, account: impl Fn(&str) -> Option<UserId>) -> Result<Self, UsirError> {
+        let target = match mention.target {
+            MentionTarget::Everyone => Some(Target::Room(true)),
+            MentionTarget::Member { member_id } => account(&member_id).map(Target::UserId),
+            // Nobody mentions themselves.
+            MentionTarget::Me => None,
+        };
+        let target = target.ok_or_else(|| UsirError::invalid_input("nobody whom a text can mention"))?;
+        let (start, end) = (mention.start, mention.end);
+        Ok(Self { start, end, target })
+    }
+
+    /// The same for the app. `handle` gives the handle of a member.
+    pub(super) fn show(self, handle: impl Fn(&UserId) -> String) -> Mention {
+        let target = match self.target {
+            Target::Room(_) => MentionTarget::Everyone,
+            Target::UserId(user) => MentionTarget::Member {
+                member_id: handle(&user),
+            },
+        };
+        let (start, end) = (self.start, self.end);
+        Mention { start, end, target }
+    }
+}
+
 /// Whether a message mentions `user` by name.
 pub(super) fn names(content: &Value, user: &UserId) -> bool {
     let users = content[WHO]["user_ids"].as_array();
@@ -87,24 +115,15 @@ pub(super) fn write(
     mentions: Vec<Mention>,
     account: impl Fn(&str) -> Option<UserId>,
 ) -> Result<(), UsirError> {
-    let mut entries = Vec::with_capacity(mentions.len());
+    let entries = mentions.into_iter().map(|mention| Entry::of(mention, &account));
+    let entries: Vec<Entry> = entries.collect::<Result<_, _>>()?;
     let (mut users, mut is_everyone) = (Vec::new(), false);
-    for Mention { start, end, target } in mentions {
-        let target = match target {
-            MentionTarget::Everyone => {
-                is_everyone = true;
-                Target::Room(true)
-            }
-            MentionTarget::Member { member_id } => {
-                let user = account(&member_id).ok_or_else(|| UsirError::invalid_input("no such member"))?;
-                if !users.contains(&user) {
-                    users.push(user.clone());
-                }
-                Target::UserId(user)
-            }
-            MentionTarget::Me => return Err(UsirError::invalid_input("nobody mentions themselves")),
-        };
-        entries.push(Entry { start, end, target });
+    for entry in &entries {
+        match &entry.target {
+            Target::Room(_) => is_everyone = true,
+            Target::UserId(user) if !users.contains(user) => users.push(user.clone()),
+            Target::UserId(_) => {}
+        }
     }
     // Matrix wants it with every message: without it a server would look for
     // names in the text.
@@ -216,10 +235,12 @@ mod tests {
         let (all, first) = (shown(json!([ada(7, 8), ada(5, 8), ada(3, 7)])), there);
         assert_eq!(all, [first, at(7, 8, Target::UserId(user("ada")))]);
 
-        let content =
-            json!({ "m.mentions": { "room": false }, "org.usir.mentions": [{ "start": 0, "end": 1, "room": false }] });
-        assert_eq!(read(&content, "@all"), []);
-        assert!(!names_everyone(&content));
+        for (told, says) in [(false, true), (false, false), (true, false)] {
+            let everyone = json!([{ "start": 0, "end": 1, "room": says }]);
+            let content = json!({ "m.mentions": { "room": told }, "org.usir.mentions": everyone });
+            assert_eq!(read(&content, "@all"), []);
+            assert_eq!(names_everyone(&content), told);
+        }
     }
 
     #[test]

@@ -911,14 +911,13 @@ impl Conversation {
 
     /// The text that the user began here and has not sent.
     pub async fn draft(&self) -> Result<Option<Draft>, UsirError> {
-        Err(self.not_yet())
+        self.backend.draft().await
     }
 
     /// Keeps what the user has begun to write, on this phone only; `None`
     /// forgets it. Sending does not touch it: the app sets it.
     pub async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
-        let _ = draft;
-        Err(self.not_yet())
+        self.backend.save_draft(draft).await
     }
 
     /// Turns the notifications off or on: of the private chat, or of the

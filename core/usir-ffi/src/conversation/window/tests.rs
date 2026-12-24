@@ -136,6 +136,8 @@ struct World {
     refuses: usize,
     /// How often it was asked for something older.
     asked: usize,
+    /// There is something older, but none of it comes.
+    withholds: bool,
     /// A name that every item shows.
     name: usize,
     /// How far messages are.
@@ -377,6 +379,9 @@ impl Timeline for Fake {
         self.answer()?;
         let came = {
             let mut world = self.world();
+            if world.withholds {
+                return Ok(());
+            }
             let left = world.older.len().saturating_sub(self.archive.dice.throw(4) + 1);
             world.older.split_off(left)
         };
@@ -456,10 +461,11 @@ struct Bench {
 
 impl Bench {
     fn open(fake: &Fake, start: WindowStart, size: Size) -> Self {
-        Self::try_open(fake, start, size).unwrap()
+        Self::try_open(fake, start, size, || {}).unwrap()
     }
 
-    fn try_open(fake: &Fake, start: WindowStart, size: Size) -> Result<Self, UsirError> {
+    /// Opens a window, with whatever else happens `meanwhile`.
+    fn try_open(fake: &Fake, start: WindowStart, size: Size, mut meanwhile: impl FnMut()) -> Result<Self, UsirError> {
         let bell = Arc::new(Bell::default());
         let mut open = Box::pin(Shared::open(fake, start, size));
         let waker = Waker::from(bell.clone());
@@ -467,6 +473,7 @@ impl Bench {
             if let Poll::Ready(opened) = open.as_mut().poll(&mut Context::from_waker(&waker)) {
                 break opened?;
             }
+            meanwhile();
         };
         let mut bench = Self {
             fake: fake.clone(),
@@ -491,7 +498,8 @@ impl Bench {
         });
         let screen = self.screen.clone();
         self.shared.edges(move |edges| {
-            screen.lock().unwrap().edges = Some(edges);
+            let before = screen.lock().unwrap().edges.replace(edges.clone());
+            assert_ne!(before, Some(edges), "nothing is new");
             true
         });
     }
@@ -580,6 +588,11 @@ impl Bench {
             }
             WindowEdge::Loading => panic!("nobody loads"),
             WindowEdge::More | WindowEdge::Failed { .. } => {}
+        }
+        for edge in [&edges.older, &edges.newer] {
+            if let WindowEdge::Failed { error } = edge {
+                assert_ne!(error.kind, ErrorKind::NotFound, "a message that is gone is no reason");
+            }
         }
         match &edges.newer {
             WindowEdge::End { start } => assert_eq!((to, start), (all.len(), &None)),
@@ -736,10 +749,34 @@ fn it_opens_where_the_user_has_not_read() {
     let (place, first_unread, numbers) = opened(message("m0020"));
     assert_eq!((place, first_unread), (some("m0020"), some("m0000")));
     assert_eq!(numbers, Vec::from_iter(0..100));
-    let nowhere = Bench::try_open(&fake, message("m9999"), SIZE).err().unwrap();
+    let nowhere = Bench::try_open(&fake, message("m9999"), SIZE, || {}).err().unwrap();
     assert_eq!(nowhere.kind, ErrorKind::NotFound);
     fake.commit([Mutation::DeleteConversation(fake.id.clone())]);
     assert_eq!(opened(WindowStart::FirstUnread), (None, None, vec![]));
+}
+
+#[test]
+fn it_opens_whatever_goes_away_in_between() {
+    for seed in 0..60 {
+        let (dice, fake) = (Dice(SeededRng::new(seed)), Fake::new(seed));
+        fake.put(0..20);
+        let mut mention = fake.message(15);
+        mention.content["to_me"] = true.into();
+        fake.commit([Mutation::PutMessage(mention)]);
+        set_unread(&fake, 12);
+        for start in [LATEST, WindowStart::FirstUnread, WindowStart::FirstMention] {
+            let goes_away = || {
+                let gone = dice.one_of(&fake.all()).map(|record| Mutation::DeleteMessage {
+                    conversation: fake.id.clone(),
+                    id: record.id.clone(),
+                });
+                fake.commit(gone);
+            };
+            let mut bench = Bench::try_open(&fake, start, SMALL, goes_away).unwrap();
+            bench.settle();
+            bench.check();
+        }
+    }
 }
 
 #[test]
@@ -774,6 +811,14 @@ fn what_the_phone_does_not_have_comes_from_the_server() {
         (bench.numbers(), bench.edges().older),
         (Vec::from_iter(0..6), end(BEGINNING))
     );
+    // One answer without any is enough for once.
+    fake.world().older = vec![fake.record("older", -1, json!({ "n": 0 }))];
+    fake.world().withholds = true;
+    let mut bench = Bench::open(&fake, message("m0000"), SMALL);
+    let asked = fake.world().asked;
+    bench.load(Side::Older);
+    bench.settle();
+    assert_eq!((bench.edges().older, fake.world().asked), (WindowEdge::More, asked + 1));
 }
 
 #[test]
@@ -804,7 +849,10 @@ fn what_is_missing_comes_in_at_its_gap() {
     assert_eq!(bench.calls.len(), 1);
     bench.settle();
     let error = UsirError::network("no answer");
-    assert_eq!(gap_is(&bench), [GapState::Failed { error }]);
+    let failed = [GapState::Failed { error }];
+    assert_eq!(gap_is(&bench), failed);
+    bench.shared.refuse(&UsirError::no_session());
+    assert_eq!(gap_is(&bench), failed, "nobody has asked again");
     bench.check();
     while !gap_is(&bench).is_empty() {
         bench.fill_gap("gap".to_owned());
@@ -835,6 +883,38 @@ fn what_comes_in_the_middle_pushes_out_what_is_far_away() {
         assert_eq!((bench.edges().older, bench.edges().newer), edge);
         bench.check();
     }
+}
+
+/// The same for what comes before the beginning.
+#[test]
+fn what_comes_at_an_end_of_a_full_window_stays_outside() {
+    let fake = Fake::new(13);
+    fake.put(10..16);
+    let mut bench = Bench::open(&fake, LATEST, Size { limit: 6, batch: 6 });
+    assert_eq!(bench.edges().older, end(BEGINNING));
+    fake.put(7..10);
+    bench.settle();
+    assert_eq!(bench.numbers(), Vec::from_iter(10..16));
+    assert_eq!(bench.edges().older, WindowEdge::More);
+    bench.check();
+}
+
+#[test]
+fn a_window_stays_where_it_is_when_its_first_message_moves_away() {
+    let fake = Fake::new(14);
+    fake.put(0..100);
+    let mut bench = Bench::open(&fake, message("m0040"), SMALL);
+    for side in [Side::Older, Side::Newer] {
+        bench.load(side);
+        bench.settle();
+    }
+    assert_eq!(bench.numbers(), Vec::from_iter(37..43));
+    let mut first = fake.message(37);
+    first.timestamp = Timestamp::from_millis(at(100));
+    fake.commit([Mutation::PutMessage(first)]);
+    bench.settle();
+    assert_eq!(bench.numbers(), Vec::from_iter(38..43));
+    bench.check();
 }
 
 #[test]
@@ -912,6 +992,22 @@ fn a_message_can_get_another_id() {
     let moves = [TimelineDiff::Remove { index: 2 }, TimelineDiff::Insert { index, item }];
     assert_eq!(last(&bench), moves);
     bench.check();
+    // Both are there for a moment.
+    let batches = bench.screen.lock().unwrap().batches.len();
+    let before = own.id.clone();
+    own.id = MessageId::new("e3");
+    fake.commit([Mutation::PutMessage(own.clone())]);
+    bench.settle();
+    fake.commit([Mutation::DeleteMessage {
+        conversation: fake.id.clone(),
+        id: before,
+    }]);
+    bench.settle();
+    assert_eq!(bench.screen.lock().unwrap().batches.len(), batches);
+    bench.check();
+    // The app knows it by its first ID.
+    let bench = Bench::open(&fake, message("e3"), SIZE);
+    assert_eq!(bench.place.message_id.as_deref(), Some("m0005"));
 }
 
 /// Everything ends when the user logs out, and begins anew afterwards.
@@ -955,6 +1051,11 @@ fn it_goes_on_when_something_else_works_for_the_account() {
 fn it_ends_with_the_core_library() {
     let fake = Fake::new(10);
     fake.put(0..100);
+    fake.commit([Mutation::PutMessage(fake.record(
+        "gap",
+        at(100),
+        json!({ "gap": true }),
+    ))]);
     let mut bench = Bench::open(&fake, LATEST, SMALL);
     bench.settle();
     bench.run = None;
@@ -966,8 +1067,15 @@ fn it_ends_with_the_core_library() {
     assert!(bench.calls.is_empty());
     assert_eq!(Arc::strong_count(&bench.screen), 1, "nobody tells it anything");
     bench.load(Side::Older);
+    bench.fill_gap("gap".to_owned());
     bench.settle();
     assert!(bench.calls.is_empty());
+    // Whoever listens now hears how it was.
+    let items = bench.items();
+    bench.screen = Arc::default();
+    bench.listen();
+    assert_eq!((bench.items(), items.len()), (items, 2));
+    assert_eq!(Arc::strong_count(&bench.screen), 1);
 }
 
 #[test]
@@ -991,10 +1099,10 @@ fn an_archive_that_cannot_be_read_is_read_again() {
     bench.clock.advance(READ_AGAIN);
     bench.settle();
     assert_eq!(bench.numbers(), [8, 9, 10]);
-    let failed = Bench::try_open(&fake, message("m0003"), SMALL);
+    let failed = Bench::try_open(&fake, message("m0003"), SMALL, || {});
     assert!(failed.is_ok());
     fake.archive.fails.store(true, Ordering::Relaxed);
-    assert!(Bench::try_open(&fake, LATEST, SMALL).is_err());
+    assert!(Bench::try_open(&fake, LATEST, SMALL, || {}).is_err());
 }
 
 /// When there is a lot that the app does not show, it does not have to ask

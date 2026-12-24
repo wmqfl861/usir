@@ -14,6 +14,7 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
+    draft_record,
 };
 use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Timestamp, UserId};
 
@@ -438,10 +439,13 @@ pub async fn changes_follow_commits(harness: &dyn ArchiveHarness) {
     }
 }
 
-/// Deleting a conversation removes its messages and unread count.
+/// Deleting a conversation removes its messages, its unread count and what the
+/// user has begun to write there.
 pub async fn delete_conversation_removes_its_messages(harness: &dyn ArchiveHarness) {
     let archive = harness.open().await;
     let c = ConversationId::new("c");
+    let (module, draft) = draft_record(&c);
+    let (_, other) = draft_record(&ConversationId::new("c2"));
     archive
         .commit(vec![
             Mutation::PutConversation(conversation("c", 1)),
@@ -450,6 +454,8 @@ pub async fn delete_conversation_removes_its_messages(harness: &dyn ArchiveHarne
                 conversation: c.clone(),
                 count: 2,
             },
+            record(module, &draft, 1),
+            record(module, &other, 1),
         ])
         .await
         .unwrap();
@@ -457,9 +463,21 @@ pub async fn delete_conversation_removes_its_messages(harness: &dyn ArchiveHarne
         .commit(vec![Mutation::DeleteConversation(c.clone())])
         .await
         .unwrap();
-    assert_eq!(changes, [ArchiveChange::ConversationDeleted { id: c.clone() }]);
+    let no_draft = |key: &str| ArchiveChange::RecordChanged {
+        module: module.to_owned(),
+        key: key.to_owned(),
+    };
+    assert_eq!(
+        changes,
+        [no_draft(&draft), ArchiveChange::ConversationDeleted { id: c.clone() }]
+    );
     assert_eq!(archive.message(&c, &MessageId::new("m1")).await.unwrap(), None);
     assert_eq!(archive.total_unread().await.unwrap(), 0);
+    let drafts = archive.records(module, "").await.unwrap();
+    assert_eq!(drafts, [(other.clone(), vec![1])]);
+    // It can have a draft before there is anything else of it.
+    let gone = Mutation::DeleteConversation(ConversationId::new("c2"));
+    assert_eq!(archive.commit(vec![gone]).await.unwrap(), [no_draft(&other)]);
 
     // Put back, it starts empty.
     archive

@@ -12,14 +12,15 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 #[cfg(doc)]
 use usir_core::Online;
+use usir_types::UsirError;
 use usir_types::archive::MessageRecord;
-use usir_types::{ConversationId, UsirError};
 
-use crate::api::conversation::{ConversationState, FileRoute, NewMessage, WindowStart};
+use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
 
 mod channel;
 mod content;
+mod draft;
 mod mentions;
 pub(crate) mod timeline;
 pub(crate) mod window;
@@ -38,9 +39,6 @@ pub(crate) use self::channel::Channel;
 /// [`Conversation`]: crate::api::conversation::Conversation
 #[async_trait]
 pub(crate) trait Backend: Send + Sync {
-    /// Which one it is in the archive.
-    fn id(&self) -> &ConversationId;
-
     /// What the app shows besides the messages: now, and after every change.
     fn state(&self) -> BoxStream<'static, ConversationState>;
 
@@ -50,7 +48,16 @@ pub(crate) trait Backend: Send + Sync {
     /// The message as the archive has it.
     async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError>;
 
+    /// The draft that [`draft::read`] gives.
+    async fn draft(&self) -> Result<Option<Draft>, UsirError>;
+
     // What is in a backup file stays as it is.
+
+    /// Keeps the draft with [`draft::write`].
+    async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
+        let _ = draft;
+        Err(not_here())
+    }
 
     async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
         let _ = message_id;
