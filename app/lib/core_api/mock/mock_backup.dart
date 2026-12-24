@@ -214,7 +214,8 @@ class MockBackup {
   /// What opening it fails with, for example [MockBackupErrors.newerFormat].
   final UsirError? openError;
 
-  /// What importing it gives.
+  /// What importing it gives. What is left out then is missing when it is
+  /// opened to be read as well.
   final TransferReport report;
 
   /// What is in it.
@@ -362,6 +363,13 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
 
   @override
   BackupInfo info() => _info;
+
+  @override
+  MissingParts missing() => MissingParts(
+    damaged: file.damaged,
+    leftOut: file.report.leftOut,
+    needsUpdate: file.report.needsUpdate,
+  );
 
   @override
   Future<List<ArchivedConversation>> conversations() async =>

@@ -17,7 +17,7 @@ pub(super) struct Pane {
 }
 
 impl Pane {
-    pub(super) async fn of(conversation: &impl Backend, start: WindowStart) -> Self {
+    pub(super) async fn of(conversation: &(impl Backend + ?Sized), start: WindowStart) -> Self {
         let window = conversation.open_window(start).await.unwrap();
         let (shown, screen) = watch::channel(None);
         window.items(move |batch| {

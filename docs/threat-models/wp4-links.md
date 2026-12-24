@@ -60,7 +60,7 @@ Rust 的测试在 `core/usir-security`（`src/links.rs` 的单元测试和 `test
 | T7 | 同一网络里的人发错误的握手消息让二维码作废，或者重放旧手机的第一条消息让新手机接下没人能用的通道 | B | 只能捣乱：新手机换一张二维码；等不到签名的第一帧就当作失败。连着三张都被别人用掉就结束，告诉用户换一个网络 | WP5 的 `connections_without_a_whole_message_do_not_count`、`connections_from_outside_the_local_networks_are_turned_away`；Rust `somebody_else_who_used_the_code_is_not_the_old_phone` |
 | T8 | 别的应用抢到回调链接，或者回调页被攻破，拿走身份令牌 | G、H | 令牌本身登录不了：C3 同时要求 `server_nonce`，它只在 App 手里，令牌里的 `nonce` 只是它的哈希；回调尽量不经过 `usir://` 和网页（Auth Tab，App 认领的 https 回调，写明包名的 intent 链接） | `oidc-nonce/nonce.json`；WP1 的服务器测试（`USIR_AUTH_OIDC_NONCE_MISMATCH`）；回到 App 的方式由 WP9 测 |
 | T9 | 账号调包：看得到回调的一方用同一个 `nonce` 给自己的账号要一个令牌，换进回调交给 App，用户登进他的账号 | G、H | 同 T8 少给他看到回调的机会；提交之前显示令牌里的账号（Google 的邮箱）请用户确认；`new_account` 为真时明说这是新注册的账号 | `app/test/features/account/service_page_test.dart`（“goes no further with the account of somebody else”）；剩下的见 R3 |
-| T10 | 别人发来的回调链接起作用，或者 `state` 不对的回调打断正在进行的登录 | E | 只在入口是点开的链接、有一次登录正在进行、`state` 相同时处理；`state` 不同直接忽略，登录照常等待 | `oidc-*` 的解析样例；入口：Rust `a_link_does_what_belongs_where_it_came_in`、Mock；没有登录在等的，界面不理会：`app/test/shell/opened_links_test.dart`（“says why a link leads nowhere”）；`state` 的核对随登录的实现补 |
+| T10 | 别人发来的回调链接起作用，或者 `state` 不对的回调打断正在进行的登录 | E | 只在入口是点开的链接、有一次登录正在进行、`state` 相同时处理；`state` 不同直接忽略，登录照常等待 | `oidc-*` 的解析样例；入口：Rust `a_link_does_what_belongs_where_it_came_in`、Mock；没有登录在等的，界面不理会：`app/test/shell/opened_links_test.dart`（“says why a link leads nowhere”）；`state` 的核对，和只认第一个回答：`core/usir-core/src/login/service/tests.rs` 的 `only_the_first_answer_with_the_right_state_counts`，从点开的链接一直到登录：`core/usir-ffi/src/api/app.rs` 的 `the_answer_of_a_login_service_comes_with_a_link` |
 | T11 | 回调页把参数漏出去：查询参数、Referer、缓存、日志、第三方资源 | H | 只从井号后面取参数，查询里的不转交；先去掉地址栏里的内容；严格的内容安全策略、`no-store`、`no-referrer`，不加载第三方资源 | WP10 的 `web/site/test/oidc.test.ts`、`web/site/test/rules.test.ts`，真浏览器里的 `tests/e2e/wp10/browser/site.mjs` |
 | T12 | 打开链接就让自己的服务器去联系链接里的服务器，对方由此认出是谁点开的 | A、E | 通用扫码、点开的链接和粘贴进来的，服务器不是用户自己的时，先显示服务器名和编号，确认后才请求（C1 的 `LinkTarget` 里的 `ask_first`） | Rust `another_server_than_ones_own_is_asked_only_when_the_user_agrees`；界面由 WP7 和 WP8 测 |
 | T13 | 认不出的链接：危险的协议，和官网域名只差几个字符的地址 | E | 只有 `http` 和 `https` 才提示打开，先显示完整地址、突出域名，确认后用浏览器打开；显示的和打开的是同一个地址，按浏览器的读法整理过，全是 ASCII：看着像官网的别的文字写成 `xn--`，能打乱顺序的字符写成百分号编码；别的协议一律不打开 | `other-domain`、`subdomain`、`user-info`、`full-width-scheme`；Rust `an_address_is_shown_as_the_browser_opens_it`；Mock；界面：`app/test/features/scan/scan_page_test.dart`（“opens a web address only when the user says so”）；消息里的地址由 WP8 测 |
@@ -87,5 +87,5 @@ Rust 的测试在 `core/usir-security`（`src/links.rs` 的单元测试和 `test
 
 ## 以后补进来的部分
 
-- 真实的核心库接上账号时：当面核对比对账号（T19）和主公钥（T1），登录的回调核对 `state`（T10）。
+- 真实的核心库接上联系人时：当面核对比对账号（T19）和主公钥（T1）。
 - `verify_in_person` 按当前密钥核对链（T17），没有声明时也记下扫到的当前密钥，之后出现的声明按它比较：随 #294 的后续 PR。

@@ -444,6 +444,8 @@ def backup_body() -> dict[str, Any]:
         ("user-id-of-no-account", [_manifest("@alice:hs1.usir.test")], None),
         ("user-id-without-server", [_manifest("@uaaaaaaaaaaaaaaaa")], None),
         ("created-negative", [_manifest(REGULAR, created_ts=-1)], None),
+        ("created-on-the-last-date", [_manifest(REGULAR, created_ts=8_640_000_000_000_000)], None),
+        ("created-after-the-last-date", [_manifest(REGULAR, created_ts=8_640_000_000_000_001)], "Nobody can show it."),
         ("created-text", [_manifest(REGULAR, created_ts=str(T0))], None),
         ("created-float", [("manifest.json", _manifest(REGULAR)[1].replace(str(T0).encode(), b"1.5"))], None),
         # The seed and the chain.

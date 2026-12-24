@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Between C1 and the backup files of `usir-core`.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use futures::future::BoxFuture;
+use usir_community::KeptCommunities;
+use usir_core::backup_files::{Progress, Stage};
+use usir_dm::view;
+use usir_security::backup::body::Front;
+use usir_security::backup::export::Exported;
+use usir_security::backup::file::NewFileError;
+use usir_security::backup::import::Imported;
+use usir_security::backup::origin::Origin;
+use usir_security::password::Password;
+use usir_types::archive::{Archive, ConversationKind, Window};
+use usir_types::error::codes;
+use usir_types::{CommunityRef, ConversationId, DeviceId, Timestamp, UserId, UsirError};
+use zeroize::Zeroizing;
+
+use crate::api::backup::{ArchivedConversation, ArchivedKind, BackupOrigin, MissingParts, TransferReport};
+use crate::api::task::{TaskHandle, TaskProgress};
+use crate::chats::name_of;
+use crate::core::Core;
+use crate::task::{TaskReporter, cancelled_error};
+
+/// What a task gives once it has ended well.
+pub(crate) type Given<T> = Arc<Mutex<Option<T>>>;
+
+pub(crate) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Does `work` as a task. It goes on until it has ended, whether or not the
+/// app keeps the task, so it must not keep the core library.
+pub(crate) fn run<T: Send + 'static>(
+    core: &Core,
+    work: impl for<'a> FnOnce(&'a TaskReporter) -> BoxFuture<'a, Result<T, UsirError>> + Send + 'static,
+) -> (TaskHandle, Given<T>) {
+    let (task, reporter) = TaskHandle::start();
+    let given = Given::default();
+    let result = Arc::clone(&given);
+    core.runtime.spawn(async move {
+        let outcome = work(&reporter).await;
+        reporter.finish(outcome.map(|gives| *lock(&result) = Some(gives)));
+    });
+    (task, given)
+}
+
+/// Tells the app how far a task is, and stops it once the app wants that.
+/// Nothing else stops it: when it ends, the file that it had begun is gone.
+pub(crate) fn steps(reporter: &TaskReporter) -> impl Fn(Progress) -> Result<(), UsirError> {
+    |progress| {
+        if reporter.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        reporter.progress(progress.into());
+        Ok(())
+    }
+}
+
+impl From<Progress> for TaskProgress {
+    fn from(progress: Progress) -> Self {
+        let Progress { stage, done, total } = progress;
+        let stage = match stage {
+            Stage::Keys => "keys",
+            Stage::Messages => "messages",
+        };
+        Self {
+            done,
+            total,
+            stage: stage.to_owned(),
+        }
+    }
+}
+
+/// How many there are, for the app.
+fn count(many: u64) -> u32 {
+    many.try_into().unwrap_or(u32::MAX)
+}
+
+impl From<Exported> for TransferReport {
+    fn from(exported: Exported) -> Self {
+        Self {
+            conversations: count(exported.conversations),
+            messages: count(exported.messages),
+            message_keys: count(exported.room_keys),
+            left_out: count(exported.left_out),
+            needs_update: false,
+            unsent: 0,
+            no_message_keys: false,
+        }
+    }
+}
+
+impl From<Imported> for MissingParts {
+    fn from(imported: Imported) -> Self {
+        Self {
+            damaged: imported.damaged,
+            left_out: count(imported.left_out),
+            needs_update: imported.needs_update,
+        }
+    }
+}
+
+/// The password that the user typed for a new file. Fails with
+/// `USIR_SECURITY_PASSWORD_WEAK` when it will not do.
+pub(crate) fn new_password(typed: String) -> Result<Password, UsirError> {
+    let password = Password::new(&Zeroizing::new(typed));
+    match password.weakness() {
+        Some(weakness) => Err(NewFileError::WeakPassword(weakness).into()),
+        None => Ok(password),
+    }
+}
+
+/// Who wrote the file that begins with `front`, and the login that says so;
+/// `None` when nobody is logged in.
+pub(crate) async fn origin(core: &Core, front: &Front) -> Result<Option<(DeviceId, Origin)>, UsirError> {
+    match core.online.backup_origin(front).await {
+        Err(error) if error.code == codes::NO_SESSION => Ok(None),
+        origin => origin.map(Some),
+    }
+}
+
+impl From<Origin> for BackupOrigin {
+    fn from(origin: Origin) -> Self {
+        match origin {
+            Origin::Own => Self::Own,
+            Origin::BeforeRotation => Self::BeforeKeyReplacement,
+            Origin::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// A channel, as the communities in a file have it.
+pub(crate) struct ArchivedChannel {
+    pub(crate) community: CommunityRef,
+    pub(crate) key: String,
+    name: String,
+    community_name: String,
+}
+
+/// The channels of the communities that `archive` has, which is of `user`.
+pub(crate) async fn channels(
+    archive: &dyn Archive,
+    user: &UserId,
+    now: Timestamp,
+) -> Result<HashMap<ConversationId, ArchivedChannel>, UsirError> {
+    let kept = KeptCommunities::read(archive, user.clone()).await?;
+    let mut channels = HashMap::new();
+    for view in kept.communities(now) {
+        for channel in view.channels {
+            let Some(room) = channel.room else {
+                continue;
+            };
+            let known = ArchivedChannel {
+                community: view.community.clone(),
+                key: channel.key,
+                name: channel.name,
+                community_name: view.name.clone(),
+            };
+            channels.insert(ConversationId::of_channel(&room), known);
+        }
+    }
+    Ok(channels)
+}
+
+/// The conversations that `archive` has, which is of `user`: the one with the
+/// latest message first. Whatever else somebody wrote into it, all of them are
+/// there, except for channels without a message: the account was in them, and
+/// there is nothing to read.
+pub(crate) async fn conversations(
+    archive: &dyn Archive,
+    user: &UserId,
+    now: Timestamp,
+) -> Result<Vec<ArchivedConversation>, UsirError> {
+    let mut channels = channels(archive, user, now).await?;
+    let mut conversations = Vec::new();
+    for record in archive.conversations().await? {
+        // Where messages are missing there is one that stands for them, never
+        // two in a row.
+        let latest = archive.messages(&record.id, Window::Latest { limit: 2 }).await?;
+        let last = latest.iter().rfind(|message| message.marks().gap.is_none());
+        if record.kind == ConversationKind::Channel && last.is_none() && latest.len() < 2 {
+            continue;
+        }
+        let (kind, name, community_name) = match record.kind {
+            ConversationKind::Direct => {
+                let chat = view::read_chat(archive, &record.id).await?;
+                (ArchivedKind::Chat, chat.as_ref().and_then(name_of).cloned(), None)
+            }
+            ConversationKind::Channel => {
+                let channel = channels.remove(&record.id);
+                let names = channel.map(|channel| (channel.name, channel.community_name));
+                let (name, community_name) = names.unzip();
+                (ArchivedKind::Channel, name, community_name)
+            }
+        };
+        conversations.push(ArchivedConversation {
+            conversation_id: record.id.into_string(),
+            kind,
+            name,
+            community_name,
+            last_activity_at_ms: last.map(|message| message.timestamp.as_millis()),
+        });
+    }
+    conversations.sort_by_key(|conversation| Reverse(conversation.last_activity_at_ms));
+    Ok(conversations)
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

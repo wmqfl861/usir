@@ -690,6 +690,24 @@ abstract class BackupLocalizations {
   /// **'里面没有聊天记录'**
   String get backupArchiveEmpty;
 
+  /// Notice above the list of an archive: only the good part of a damaged file is in it
+  ///
+  /// In zh, this message translates to:
+  /// **'文件坏了：坏掉的地方往后的都看不到。'**
+  String get backupArchivePart;
+
+  /// Notice above the list of an archive: some of the file could not be read
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条读不出来，这里没有。'**
+  String backupArchiveLeftOut(int count);
+
+  /// Notice above the list of an archive, below backupImportedUpdate
+  ///
+  /// In zh, this message translates to:
+  /// **'更新 App 以后，把这个文件再打开一次。'**
+  String get backupArchiveUpdate;
+
   /// Button and heading: writes the messages of an archive to another file
   ///
   /// In zh, this message translates to:

@@ -75,7 +75,6 @@ pub(crate) fn content(message: &MessageRecord) -> MessageContent {
 }
 
 /// The file that belongs to it.
-#[expect(dead_code, reason = "used once WP3 has files")]
 pub(crate) fn file_of(content: &mut MessageContent) -> Option<&mut AttachmentInfo> {
     match content {
         MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => {

@@ -15,8 +15,8 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'backup.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`, `not_yet`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupApi>>
 abstract class BackupApi implements RustOpaqueInterface {
@@ -32,7 +32,8 @@ abstract class BackupApi implements RustOpaqueInterface {
   ///   (`SecurityApi::reset_identity`), and deletes the old file;
   /// - the file can later only be read, while this phone does not hold the
   ///   encryption identity (`EncryptionState::NotHeld`): the user better
-  ///   brings that back first.
+  ///   brings that back first. So it is with a regular account that is not
+  ///   logged in here any more: its keys went with the login.
   ///
   /// It does not put the account ID into the file's name.
   ///
@@ -58,7 +59,9 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// Fails with `USIR_BACKUP_NOT_A_BACKUP`, `USIR_BACKUP_WRONG_PASSWORD`,
   /// `USIR_BACKUP_DAMAGED`, `USIR_BACKUP_MALFORMED` and
   /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
-  /// there is no such file.
+  /// there is no such file. While this phone does not hold the encryption
+  /// identity of the account that is logged in, it asks the server for it,
+  /// to tell whose file it is, and fails when that cannot be reached.
   Future<BackupFile> openBackup({
     required String path,
     required String password,
@@ -137,8 +140,10 @@ abstract class BackupFile implements RustOpaqueInterface {
 
   /// Opens the file as an archive that can only be read, whosever it is
   /// and with or without an account on this phone. Nothing in it reaches
-  /// the account, and nothing goes to the network. Large files take a
-  /// while; the task gives the archive.
+  /// the account, and nothing goes to the network. Of a file that is
+  /// damaged it has what comes before the damage
+  /// ([`ReadOnlyArchive::missing`]). Large files take a while; the task
+  /// gives the archive.
   Future<ReadOnlyTask> openReadOnly();
 }
 
@@ -166,7 +171,7 @@ abstract class Migration implements RustOpaqueInterface {
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ReadOnlyArchive>>
 abstract class ReadOnlyArchive implements RustOpaqueInterface {
   /// Everything in it, the one with the latest activity first; empty for
-  /// a key file.
+  /// a key file. Channels without a message are not among them.
   Future<List<ArchivedConversation>> conversations();
 
   /// Writes the messages to the new backup file `path` with a password of
@@ -184,9 +189,14 @@ abstract class ReadOnlyArchive implements RustOpaqueInterface {
   /// about who wrote a message.
   BackupInfo info();
 
+  /// What of the file is not in it.
+  MissingParts missing();
+
   /// A conversation in it. It shows messages like any other, fetches
   /// nothing, and everything that sends or changes something fails with
-  /// `USIR_CLIENT_UNSUPPORTED`.
+  /// `USIR_CLIENT_UNSUPPORTED`. It has neither files nor the pictures of
+  /// the members. Fails with `USIR_CLIENT_NOT_FOUND` for one that is not
+  /// in it.
   Future<Conversation> openConversation({required String conversationId});
 }
 
@@ -455,6 +465,40 @@ sealed class MigrationState with _$MigrationState {
     /// phone.
     required UsirError error,
   }) = MigrationState_Failed;
+}
+
+/// What a backup file has, or had, and its [`ReadOnlyArchive`] does not. The
+/// app says so above the conversations.
+class MissingParts {
+  /// The file is damaged. What comes after the damage is not here: the
+  /// latest messages of one conversation, or whole conversations.
+  final bool damaged;
+
+  /// Entries that could not be read.
+  final int leftOut;
+
+  /// There are things in it that this version of the app does not know. The
+  /// app asks the user to update it and to open the file once more.
+  final bool needsUpdate;
+
+  const MissingParts({
+    required this.damaged,
+    required this.leftOut,
+    required this.needsUpdate,
+  });
+
+  @override
+  int get hashCode =>
+      damaged.hashCode ^ leftOut.hashCode ^ needsUpdate.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MissingParts &&
+          runtimeType == other.runtimeType &&
+          damaged == other.damaged &&
+          leftOut == other.leftOut &&
+          needsUpdate == other.needsUpdate;
 }
 
 /// What came over, or went out, in a [`TransferTask`] or a [`Migration`].

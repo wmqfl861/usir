@@ -1,29 +1,71 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // BackupApi against the core library built for this machine (`cargo build
-// -p usir-ffi` in core/ first). Only opening a file is implemented, which
-// security_test.dart does with a key file; the other functions say that they
-// are not, and the streams of their tasks cannot be reached before that.
+// -p usir-ffi` in core/ first), without an account and without a server: a
+// file is opened, read and written once more. What only an account can do
+// has its tests in core/usir-ffi/ and core/usir-core/. What is not
+// implemented yet says so, and the streams of its tasks cannot be reached
+// before that. A key file is opened in security_test.dart.
 @Tags(['host-core'])
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/backup.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 
 import '../support/core_harness.dart';
 
-final _throwsUnsupported = throwsA(
-  isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.unsupported),
+const _wait = Duration(seconds: 30);
+const _password = 'correct horse battery';
+
+/// The files that every implementation of the format has to read.
+final _vectors = File('../contracts/testvectors/backup/file.json');
+
+/// The account that they are of, and when they were written.
+const _user = '@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test';
+const _created = 1797465600000;
+
+Matcher _fails(String code, ErrorKind kind) => throwsA(
+  isA<UsirError>()
+      .having((e) => e.code, 'code', code)
+      .having((e) => e.kind, 'kind', kind),
 );
+
+final _throwsUnsupported = _fails(
+  'USIR_CLIENT_UNSUPPORTED',
+  ErrorKind.unsupported,
+);
+
+/// What the messages of a conversation of [archive] say.
+Future<List<MessageContent>> _contents(
+  ReadOnlyArchive archive,
+  String conversationId,
+) async {
+  final conversation = await archive.openConversation(
+    conversationId: conversationId,
+  );
+  final window = await conversation.openWindow(
+    start: const WindowStart.latest(),
+  );
+  final first = await window.items().first.timeout(_wait);
+  return [
+    for (final item in (first.single as TimelineDiff_Reset).items)
+      if (item case TimelineItem_Message(:final message)) message.content,
+  ];
+}
 
 void main() {
   setUpAll(loadHostCore);
 
-  test('the functions fail as the caller can catch', () async {
-    final dir = await Directory.systemTemp.createTemp('usir-host-core-');
+  late BackupApi backup;
+  late Directory dir;
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('usir-host-core-');
     addTearDown(() => dir.delete(recursive: true));
     final core = await UsirApp.open(
       config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
@@ -35,21 +77,76 @@ void main() {
       ),
     );
     addTearDown(core.dispose);
+    backup = core.backup();
+  });
 
-    final backup = core.backup();
-    final path = '${dir.path}/backup';
-    const password = 'correct horse battery';
+  test('a file is read and written once more without an account', () async {
+    final vectors = jsonDecode(await _vectors.readAsString());
+    final samples = (vectors['samples'] as List).cast<Map<String, dynamic>>();
+    final sample = samples.singleWhere((sample) => sample['id'] == 'complete');
+    final path = '${dir.path}/U.usir';
+    final password = sample['password'] as String;
+    await File(path).writeAsBytes(base64Decode(sample['file_base64']));
+
     await expectLater(
-      backup.exportBackup(path: path, password: password),
+      backup.openBackup(path: path, password: _password),
+      _fails('USIR_BACKUP_WRONG_PASSWORD', ErrorKind.invalidInput),
+    );
+    final file = await backup.openBackup(path: path, password: password);
+    const info = BackupInfo(
+      userId: _user,
+      createdAtMs: _created,
+      keyFile: false,
+      origin: BackupOrigin.unknown,
+      canLogIn: true,
+    );
+    expect(file.info(), info);
+    await expectLater(
+      file.importIntoAccount(acceptDamaged: false),
       _throwsUnsupported,
     );
+
+    final archive = await (await file.openReadOnly()).wait().timeout(_wait);
+    expect(archive.info(), info);
+    expect(
+      archive.missing(),
+      const MissingParts(damaged: false, leftOut: 0, needsUpdate: false),
+    );
+    final chat = (await archive.conversations()).single;
+    expect(chat.kind, ArchivedKind.chat);
+    expect(chat.lastActivityAtMs, _created + 2);
+    const contents = [
+      MessageContent.text(text: '你好 👋', mentions: []),
+      MessageContent.text(text: 'hello', mentions: []),
+    ];
+    expect(await _contents(archive, chat.conversationId), contents);
+
+    final copy = '${dir.path}/copy.usir';
     await expectLater(
-      backup.openBackup(path: path, password: password),
-      throwsA(
-        isA<UsirError>()
-            .having((e) => e.kind, 'kind', ErrorKind.notFound)
-            .having((e) => e.code, 'code', 'USIR_CLIENT_NOT_FOUND'),
-      ),
+      archive.exportAgain(path: copy, password: '123456789012'),
+      _fails('USIR_SECURITY_PASSWORD_WEAK', ErrorKind.invalidInput),
+    );
+    final writing = await archive.exportAgain(path: copy, password: _password);
+    final report = await writing.wait().timeout(_wait);
+    expect((report.conversations, report.messages), (1, 2));
+
+    final written = await backup.openBackup(path: copy, password: _password);
+    expect(written.info().userId, _user);
+    // It can only be read.
+    expect(written.info().canLogIn, isFalse);
+    final again = await (await written.openReadOnly()).wait().timeout(_wait);
+    expect(await _contents(again, chat.conversationId), contents);
+  });
+
+  test('the other functions fail as the caller can catch', () async {
+    final path = '${dir.path}/backup';
+    await expectLater(
+      backup.openBackup(path: path, password: _password),
+      _fails('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
+    );
+    await expectLater(
+      backup.exportBackup(path: path, password: _password),
+      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
     );
     await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
     await expectLater(
