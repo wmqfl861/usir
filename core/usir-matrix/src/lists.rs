@@ -196,7 +196,7 @@ impl Lists {
         if room.are_members_synced() {
             return Ok(());
         }
-        self.request(room).answer.await
+        self.request(room, |_| true).answer.await
     }
 
     /// Has the list of `room`, which the account is in, tell everybody of
@@ -212,9 +212,7 @@ impl Lists {
         if self.has(room, who).await? {
             return Ok(());
         }
-        let last = self.with(room, |list| list.last.clone());
-        let last = last.filter(|last| last.has_failed() && !self.is_over(last));
-        let request = last.unwrap_or_else(|| self.request(room));
+        let request = self.request(room, |last| self.is_over(last));
         let Some(clock) = &self.clock else {
             return request.answer.await;
         };
@@ -250,7 +248,7 @@ impl Lists {
             }
         }
         for room in needed {
-            self.request(&room);
+            self.request(&room, |last| self.is_over(last));
         }
     }
 
@@ -287,15 +285,18 @@ impl Lists {
 
     /// The request for the list of `room` that is on its way, or a new one. It
     /// goes on when whoever waits for it gives up: over a slow network nobody
-    /// would get the list otherwise.
-    fn request(&self, room: &Room) -> Request {
+    /// would get the list otherwise. After one that has failed there is a new
+    /// one if it `is_over`. Its answer can come at any moment, so whoever looks
+    /// at it before asking here can be too late.
+    fn request(&self, room: &Room, is_over: impl FnOnce(&Request) -> bool) -> Request {
         let made_at = self.now();
         self.with(room, |list| {
             list.is_missed = false;
-            let pause = match &list.last {
-                Some(last) if last.outcome().is_none() => return last.clone(),
-                Some(last) if last.has_failed() => LONGEST_PAUSE.min(last.pause * 2),
-                _ => PAUSE,
+            let pause = match list.last.as_ref().map(|last| (last, last.outcome())) {
+                Some((last, None)) => return last.clone(),
+                Some((last, Some(Err(_)))) if !is_over(last) => return last.clone(),
+                Some((last, Some(Err(_)))) => LONGEST_PAUSE.min(last.pause * 2),
+                Some((_, Some(Ok(())))) | None => PAUSE,
             };
             let has_come = self.has_come.clone();
             let asks = ask(room.clone(), Arc::clone(&self.told));
