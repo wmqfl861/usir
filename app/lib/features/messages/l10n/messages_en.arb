@@ -13,7 +13,7 @@
   "messagesRequested": "Request sent, waiting for an answer",
   "messagesDeclined": "Request not accepted",
   "messagesPeerLeft": "They left",
-  "messagesEnded": "Over",
+  "messagesEnded": "Ended",
   "messagesServerBlocked": "Your server no longer deals with theirs",
   "messagesBlocked": "Blocked",
   "messagesExtraAccount": "Another account was added",

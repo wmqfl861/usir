@@ -12,7 +12,7 @@ use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError
 use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatRequest, ChatState, has_extra, has_left};
+use crate::chat::{Change, Chat, ChatRequest, ChatState, has_left, others};
 use crate::events::{POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
 
 fn is_membership(event: &RoomEvent, membership: &str) -> bool {
@@ -121,7 +121,7 @@ impl Core {
         }
         // Of a room that it is only invited to this phone knows few members.
         let members = self.deps.matrix.members(room).await.unwrap_or_default();
-        if has_extra(&members, [&self.me, peer]) {
+        if !others(&members, [&self.me, peer]).is_empty() {
             return Some(false);
         }
         self.is_room_of(room, starter).await
@@ -234,7 +234,7 @@ impl Core {
             return;
         };
         let change = chat.change(&self.me, &members);
-        let extra = has_extra(&members, [&self.me, &chat.peer]);
+        let others = others(&members, [&self.me, &chat.peer]);
         let membership = if change == Change::Joined { "join" } else { "leave" };
         let says_when = |event: &&RoomEvent| {
             event.state_key.as_deref() == Some(chat.peer.as_str()) && is_membership(event, membership)
@@ -250,8 +250,8 @@ impl Core {
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        if chat.extra_account != extra || (display_name.is_some() && chat.display_name != display_name) {
-            chat.extra_account = extra;
+        if chat.others != others || (display_name.is_some() && chat.display_name != display_name) {
+            chat.others = others;
             chat.display_name = display_name.or(chat.display_name.take());
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
