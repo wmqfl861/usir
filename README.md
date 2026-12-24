@@ -112,11 +112,11 @@ iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios 任务�
 - 改 C1 接口时才需要：flutter_rust_bridge 的代码生成器和它调用的 cargo-expand，版本固定，`cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked` 和 `cargo install cargo-expand --version 1.0.130 --locked`。
 - 截图测试的字体已经提交在 `app/test/fonts/`，平常不用做；要加字时的做法见那里的 README。
 
-本地检查，与 CI 的 app 流水线相同，只少了 Gradle 依赖的许可证名单（要 Android SDK）：
+本地检查，与 CI 的 app 和 bindings 流水线相同：App 自己的，和它同核心库合在一起的：
 
 ```sh
 export PATH="${FLUTTER_HOME:-$HOME/flutter}/bin:$PATH"
-tools/check.sh app   # 格式、静态检查、绑定和文案是否过期、对着两种核心的测试、截图比对、许可证名单
+tools/check.sh app bindings   # 格式、静态检查、绑定和文案是否过期、对着两种核心的测试、截图比对
 ```
 
 Android 的打包要 Android SDK 和 NDK 27.3.13750724，iOS 要 macOS 和 Xcode，模拟器要硬件虚拟化，开发容器里都做不了。它们在 CI 的 mobile-build 流水线里跑：Android 和 iOS 的安装包，以及两个平台的模拟器上的核心库自检和冒烟测试。改了 `core/`、`app/` 或打包用的脚本的 PR 合并到主干后它自动运行，也可以在自己的分支上手动触发，只选一个平台。做法和理由见架构决定记录 [0006](docs/adr/0006-three-target-build.md)。

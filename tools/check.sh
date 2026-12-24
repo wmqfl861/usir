@@ -182,42 +182,67 @@ check_integration() {
   skip integration "needs the dev environment: tools/dev/env.sh up (again after a change), then in core/: cargo test --workspace --locked --features usir-matrix/devserver --test devserver"
 }
 
-check_app() {
-  if [ ! -f app/pubspec.yaml ]; then
-    echo "== app: no Flutter app yet"
-    return
-  fi
+# flutter_ok <pipeline>: Flutter is there, and the app has its packages.
+flutter_ok() {
   if ! have flutter; then
-    skip app "install Flutter 3.50.3"
-    return
+    skip "$1" "install Flutter $(cat app/.flutter-version)"
+    return 1
   fi
   step "app pub get" bash -c "cd app && flutter pub get >/dev/null"
+}
+
+check_app() {
+  flutter_ok app || return 0
   step "app format" bash -c \
     "cd app && dart format --output=none --set-exit-if-changed lib test integration_test"
   step "app analyze" bash -c "cd app && flutter analyze"
-  if have flutter_rust_bridge_codegen && have cargo-expand; then
-    step "app bindings" tools/gen_ffi.sh --check
-  else
-    skip "app bindings" "cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked, and cargo-expand 1.0.130"
-  fi
   step "app text classes" tools/gen_l10n.sh --check
   step "app texts in both languages" python3 tools/ci/app_checks.py l10n
   step "app calls the mock can stand in for" python3 tools/ci/app_checks.py ffi-calls
+  step "app tests that need the core library are in one place" python3 tools/ci/app_checks.py host-core
   if py_has fontTools; then
     step "app test font has every character" python3 tools/fonts/golden_font.py coverage
   else
     skip "app test font has every character" "pip install -r tools/requirements.txt"
   fi
   step "app tests on the mock core" bash -c "cd app && flutter test --exclude-tags host-core"
-  if have cargo; then
-    step "app tests on the core library" bash -c \
-      "(cd core && cargo build -p usir-ffi --locked) && cd app && flutter test --tags host-core"
+}
+
+check_bindings() {
+  flutter_ok bindings || return 0
+  if have flutter_rust_bridge_codegen && have cargo-expand; then
+    step "app bindings" tools/gen_ffi.sh --check
   else
-    skip "app tests on the core library" "install Rust with rustup"
+    skip "app bindings" "cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked, and cargo-expand 1.0.130"
   fi
+  if have cargo; then
+    step "app tests with the core library" bash -c \
+      "(cd core && cargo build -p usir-ffi --locked) && cd app && flutter test test/host_core"
+  else
+    skip "app tests with the core library" "install Rust with rustup"
+  fi
+}
+
+check_licenses() {
+  flutter_ok licenses || return 0
   step "app Dart licenses" python3 tools/ci/app_licenses.py dart
   step "app CocoaPods licenses" python3 tools/ci/app_licenses.py pods
   skip "app Gradle licenses" "they need the Android SDK, CI runs them"
+}
+
+check_font() {
+  local missing made
+  missing=$(first_missing fontTools zstandard)
+  if [ -n "$missing" ]; then
+    skip font "pip install -r tools/requirements.txt (no module $missing)"
+    return
+  fi
+  made=$(mktemp -d)
+  step "the font of the screenshot tests" bash -c \
+    "python3 tools/fonts/golden_font.py fetch '$made/package' && \
+     python3 tools/fonts/golden_font.py build '$made/package' '$made/font' && \
+     python3 tools/fonts/golden_font.py check '$made/font'"
+  rm -rf "$made"
 }
 
 # node_ok <dir>: the Node on PATH suits the project in <dir>: the major version

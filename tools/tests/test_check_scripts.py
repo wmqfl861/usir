@@ -43,6 +43,6 @@ def test_changes_reads_paths_and_lists_pipelines(
     paths = tmp_path / "paths.txt"
     paths.write_text("app/lib/main.dart\n\ndocs/status/wp3.md\n", encoding="utf-8")
     assert changes.main(["--paths", str(paths), "--list"]) == 0
-    assert capsys.readouterr().out.split() == ["app"]
+    assert capsys.readouterr().out.split() == ["app", "bindings"]
     assert changes.main(["--all", "--list"]) == 0
     assert capsys.readouterr().out.split() == list(load_config().pipelines)
