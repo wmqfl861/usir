@@ -86,6 +86,8 @@ use usir_types::UsirError;
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
 use crate::api::task::TaskProgress;
+use crate::conversation::Backend;
+use crate::conversation::window::Window;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -832,35 +834,37 @@ pub struct Draft {
 #[frb(opaque)]
 pub struct Conversation {
     core: Arc<Core>,
+    backend: Arc<dyn Backend>,
 }
 
 impl Conversation {
+    #[cfg_attr(not(test), expect(dead_code, reason = "until the first kind is there"))]
+    pub(crate) fn new(core: Arc<Core>, backend: Arc<dyn Backend>) -> Self {
+        Self { core, backend }
+    }
+
     fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("conversations are not implemented yet")
+        UsirError::unsupported("this is not implemented yet")
     }
 
     /// What the app shows besides the messages: the current state first,
     /// then every change.
     pub fn state(&self, sink: StreamSink<ConversationState>) -> Result<(), UsirError> {
-        // Not reachable before the engines are wired in: no conversation
-        // opens.
-        let _ = sink;
+        self.core.forward(self.backend.state(), sink);
         Ok(())
     }
 
     /// Opens a window on the messages. A page has one at a time: to go
     /// somewhere else it opens another one and disposes of the first.
     pub async fn open_window(&self, start: WindowStart) -> Result<MessageWindow, UsirError> {
-        let _ = start;
-        Err(self.not_yet())
+        let window = self.backend.open_window(start).await?;
+        Ok(MessageWindow { window })
     }
 
     /// The user has seen this message and everything before it. Nobody else
     /// learns that.
     pub async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.backend.mark_read(message_id).await
     }
 
     /// Sends a message and gives its ID; see "Sending" above. When the window
@@ -871,15 +875,13 @@ impl Conversation {
     /// [`ConversationState::no_send`] has a reason other than
     /// [`NoSendReason::ChatAlert`].
     pub async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
-        let _ = message;
-        Err(self.not_yet())
+        self.backend.send(message).await
     }
 
     /// Sends a message of [`SendState::Failed`] or [`WaitReason::FromBackup`]
     /// now. Does nothing for one that went meanwhile.
     pub async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.backend.send_now(message_id).await
     }
 
     /// Takes a message of this account back. One that never left this phone
@@ -889,16 +891,14 @@ impl Conversation {
     /// binds only the official app: who has seen or kept the message still
     /// has it.
     pub async fn recall(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.backend.recall(message_id).await
     }
 
     /// Deletes a message of a channel for everyone, as the owner or an admin
     /// ([`MessageAction::Delete`]). Waits for the server; what
     /// [`Self::recall`] says about who has kept it holds here too.
     pub async fn delete(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        self.backend.delete(message_id).await
     }
 
     /// Sends the content of a message as a new one, without the quote and
@@ -1006,7 +1006,7 @@ impl Conversation {
     /// for the peer's phone, which can take a few seconds. A file above the
     /// limit is not sent: the message ends as [`SendState::Failed`].
     pub async fn file_route(&self) -> Result<FileRoute, UsirError> {
-        Err(self.not_yet())
+        self.backend.file_route().await
     }
 
     /// Private chats: the user's answer to [`SendState::AsksForServer`], for
@@ -1016,8 +1016,7 @@ impl Conversation {
     /// with `USIR_CHAT_WRONG_STATE` when the peer keeps messages off the
     /// server by now.
     pub async fn answer_server_question(&self, message_id: String, allow: bool) -> Result<(), UsirError> {
-        let _ = (message_id, allow);
-        Err(self.not_yet())
+        self.backend.answer_server_question(message_id, allow).await
     }
 
     /// Private chats: the user says who of
@@ -1028,8 +1027,7 @@ impl Conversation {
     /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
     /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
     pub async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
-        let _ = user_id;
-        Err(self.not_yet())
+        self.backend.choose_peer(user_id).await
     }
 }
 
@@ -1037,20 +1035,19 @@ impl Conversation {
 /// above. The app disposes of it when the page closes.
 #[frb(opaque)]
 pub struct MessageWindow {
-    place: WindowPlace,
+    window: Window,
 }
 
 impl MessageWindow {
     /// Where the user starts to read; does not change.
     #[frb(sync)]
     pub fn place(&self) -> WindowPlace {
-        self.place.clone()
+        self.window.place().clone()
     }
 
     /// The items: up to 100 around [`Self::place`] first, then every change.
     pub fn items(&self, sink: StreamSink<Vec<TimelineDiff>>) -> Result<(), UsirError> {
-        // Not reachable before the engines are wired in: no window opens.
-        let _ = sink;
+        self.window.items(move |batch| sink.add(batch).is_ok());
         Ok(())
     }
 
@@ -1058,18 +1055,22 @@ impl MessageWindow {
     /// change. A change that goes with one of [`Self::items`] comes after
     /// it.
     pub fn edges(&self, sink: StreamSink<WindowEdges>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.window.edges(move |edges| sink.add(edges).is_ok());
         Ok(())
     }
 
     /// Brings up to 100 older items. Returns when they are here or did not
     /// come; [`WindowEdges::older`] says which. Does nothing while they are
     /// on their way and at the end.
-    pub async fn load_older(&self) {}
+    pub async fn load_older(&self) {
+        self.window.load_older().await;
+    }
 
     /// Brings up to 100 newer items, as [`Self::load_older`] does at the
     /// other end.
-    pub async fn load_newer(&self) {}
+    pub async fn load_newer(&self) {
+        self.window.load_newer().await;
+    }
 
     /// Asks the server for the messages that are missing at a
     /// [`TimelineItem::Gap`], up to 100 of them, the newest first: those
@@ -1077,6 +1078,6 @@ impl MessageWindow {
     /// are here or did not come; the item says which, and stays while
     /// some are still missing.
     pub async fn fill_gap(&self, gap_id: String) {
-        let _ = gap_id;
+        self.window.fill_gap(gap_id).await;
     }
 }

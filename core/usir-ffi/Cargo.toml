@@ -20,6 +20,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 doctest = false
 
 [dependencies]
+async-trait.workspace = true
 usir-types.workspace = true
 usir-core.workspace = true
 usir-store.workspace = true
@@ -48,7 +49,6 @@ futures.workspace = true
 rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
-async-trait.workspace = true
 tempfile.workspace = true
 usir-testkit.workspace = true
 
