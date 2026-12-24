@@ -27,7 +27,7 @@ use super::online::App;
 use super::reset::log_in;
 use super::*;
 
-const PASSWORD: &str = "a boat on the lake";
+pub(super) const PASSWORD: &str = "a boat on the lake";
 
 /// The messages of the old phone on the new one. Their keys came from the
 /// backup or the old phone, so nobody vouches for who wrote them.
@@ -76,7 +76,7 @@ async fn says_the_same(phone: Arc<dyn DeviceVerification>) -> Emoji {
 }
 
 /// The user logs out on `old`, and the server has heard of it.
-async fn log_out(old: &App) {
+pub(super) async fn log_out(old: &App) {
     let login = old.account.state().login.unwrap();
     old.account.log_out(true).await.unwrap();
     eventually("the server still has the old phone", async || {

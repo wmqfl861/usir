@@ -1,6 +1,6 @@
 # WP5 私聊引擎与直连
 
-- 阶段：第三阶段，做完了四种传送设置、逐条询问和对某个人的“隐藏 IP”，向自己的服务器要中继，撤回，来源社群，叫对方上线，从备份文件和旧手机导入私聊（先登录、后导入的，中间漏掉的也补上），只从服务器恢复时按对方记录登记对方，最近几天的消息也看得到。C1 的私聊列表和会话页都接上了真的引擎，免打扰由 WP9 接上（#1215），第二阶段的都做完了。第一阶段还差验证 2 的真实网络数据
+- 阶段：第三阶段，做完了四种传送设置、逐条询问和对某个人的“隐藏 IP”，向自己的服务器要中继，撤回，来源社群，叫对方上线，从备份文件和旧手机导入私聊（先登录、后导入的，中间漏掉的也补上），只从服务器恢复时按对方记录登记对方，最近几天的消息也看得到；第 18 条的两组对抗测试都在两台真实服务器上通过。C1 的私聊列表和会话页都接上了真的引擎，免打扰由 WP9 接上（#1215），第二阶段的都做完了。第一阶段还差验证 2 的真实网络数据
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -241,7 +241,7 @@
 
 同一个 PR 里还改了一处：接受私聊请求时，发请求的账号已经注销或者被删除的，服务器答“找不到”，以前请求一直留在列表里、怎么点都接受不了，现在从列表里去掉，和对方撤回了请求一样。
 
-证据：`core/usir-dm/tests/engine/restored.rs`（58 个场景），`peers.rs`、`backup.rs` 和 `requests.rs` 里另加的 6 个，整个引擎的固定场景 489 个、随机测试 2 组；从 App 的接口走，用真实的身份模块和模拟的服务器：`core/usir-ffi/src/conversation/chat/tests.rs::a_chat_from_the_server_goes_on`、`the_user_says_who_the_peer_of_a_chat_from_the_server_is`；接受已经没有人的房间，模拟的服务器和真实的过同一个测试（`core/usir-testkit/src/matrix/conformance.rs::nobody_joins_a_room_that_everybody_left`）。两台真实服务器上的第二组对抗测试和 WP3、WP4 一起另做。
+证据：`core/usir-dm/tests/engine/restored.rs`（58 个场景），`peers.rs`、`backup.rs` 和 `requests.rs` 里另加的 6 个，整个引擎的固定场景 489 个、随机测试 2 组；从 App 的接口走，用真实的身份模块和模拟的服务器：`core/usir-ffi/src/conversation/chat/tests.rs::a_chat_from_the_server_goes_on`、`the_user_says_who_the_peer_of_a_chat_from_the_server_is`；接受已经没有人的房间，模拟的服务器和真实的过同一个测试（`core/usir-testkit/src/matrix/conformance.rs::nobody_joins_a_room_that_everybody_left`）。两台真实服务器上的第二组对抗测试见第九部分。
 
 两台真实服务器上也走过一遍最平常的情形（`core/usir-dm/tests/devserver/apps.rs::a_new_phone_goes_on_with_nothing_but_what_the_server_has`）：一方丢了手机，没有备份，新手机凭恢复密钥拿回账号的身份，私聊照对方记录回到列表里，没有告警；对方的手机自己认出新手机，双方接着收发。当时看到一处不足：新手机的第一批回执要晚十几秒才经服务器发出，因为服务器上还有发给旧手机的消息，新手机打不开，先重试了几次。第八部分起这些消息不拖住回执。
 
@@ -264,6 +264,15 @@
 逐条拿掉过这一部分的 72 处规则，看测试发不发现：21 处起先没有。其中一处是错的（换回原来的手机，看过的那条前面冒出来、谁也没有看过的，原来不算新消息），一处多余，都去掉了；一处和后面的核对重复，留着是为了写明白；其余补了测试，现在都有。补的时候另外改好两处：备份文件断在半路时，没有带过来的“来得晚的消息”不算进未读数；在新手机上拉黑过对方、后来取消的，以前的消息也取得回来。以后为未读数加的 5 处，拿掉任何一处也都有场景发现。
 
 证据：`core/usir-dm/tests/engine/past.rs`（19 个场景），`backup.rs`、`timeline.rs` 和 `notes.rs` 里另加的 6 个，`core/usir-dm/src/delivery/tests.rs`、`core/usir-dm/src/chat.rs`，整个引擎的固定场景 522 个、随机测试 3 组；存档的导入，真实的和模拟的过同一个测试（`core/usir-testkit/src/archive/conformance.rs::imports_know_who_wrote_a_message`）；从 App 的接口走：`core/usir-ffi/src/conversation/chat/tests.rs::a_new_phone_shows_what_was_said_before`；两台真实服务器上，丢了手机、没有备份的一方凭恢复密钥回来，看得到双方以前写的，带着标记，也不算未读，然后接着聊（`core/usir-dm/tests/devserver/apps.rs::a_new_phone_goes_on_with_nothing_but_what_the_server_has`）。
+
+第三阶段的第九部分：第二组对抗测试，和 WP3、WP4 一起，在两台真实服务器上（`core/usir-core/tests/devserver/operator.rs`）。跑的是 WP3 组装的整个 App，新手机用 WP4 的“从服务器恢复”，除了服务器给的什么都没有。测试扮演两边服务器的运营者：
+
+- 对方的服务器，在这一方没有手机的时候，给对方的账号换上新的交叉签名身份，登上一台属于它的设备。恢复的一方从对方记录知道原来是谁，会话里提示身份变了，要发的都等着；不经过引擎、直接请网关发，也被拒绝。那台设备收不到任何设备间消息，一条都解不开。用户确认以后，同一个调用就发得出去，它也读得到，可见前面收不到是规则在管。
+- 自己的服务器，把三段私聊的对方记录清空、改掉一个字符、换成另一个房间的（换了的那一段里还没有人写过什么）；第四段的也清空，再关掉两人的规则，塞进第三个账号。两部新手机先后从服务器恢复，每一次前三段都提示对方没有经过本机确认，第四段列出两个账号请用户选。用户说话之前，对方什么都收不到，新手机也不去改运营者留下的记录。用户确认和选定以后双方照常收发，第三个账号从头到尾什么都没有得到。
+
+把该管住的四条规则各改坏一次，都有场景认得出来：身份变了照发，没有登记的当成第一次见面，多于一个账号时手机自己挑一个，网关不核对主公钥。
+
+整个 App 的场景，结束前要等关掉的 App 收完尾（`apps::run`）：直连的通道在后台关，来不及关的，中继的端口要占 10 分钟，而开发环境的中继每台只有 40 个。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 
@@ -320,7 +329,7 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 
 证据：`core/usir-ffi/src/conversation/chat/tests.rs`（两部手机从接口走的 14 个场景：双方看到的一样、等什么、未读、多出的账号、结束和删除、免打扰、退出登录以后、账号被暂停时、没有人担保的、不能发的、页面关掉以后不再找对方、只从服务器恢复以后接着聊、看得到换手机以前的消息、由用户选定对方；送达状态、能做什么、为什么不能发各列成一张表来测），`core/usir-dm/tests/engine/peers.rs::an_account_that_the_server_adds_shows_as_an_alert`，`core/usir-dm/tests/engine/timeline.rs::the_app_knows_whether_the_beginning_of_a_chat_is_there`。
 
-需求追踪表（`docs/trace/`）：WP5 牵头的 52 行首版都填了。38 行已经有测试或验证报告；14 行做到了一部分，剩下的写成计划，其中文件只有界面，在第三阶段做。
+需求追踪表（`docs/trace/`）：WP5 牵头的 52 行首版都填了。40 行已经有测试或验证报告；12 行做到了一部分，剩下的写成计划，其中文件只有界面，在第三阶段做。
 
 ## 下一步
 
@@ -328,7 +337,7 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 2. 引擎由 WP3 组装（ADR 0029，#887）：连接器的地址来源是 `OwnRelay`，同步循环每次同步之后调 `Engine::synced`，等它完成再丢掉这一批。换手机等接管的时候，引擎先建好、不运行，接管完成并导入之后再运行。等的时候 App 被系统结束也不丢什么：一次同步带来的，要等各模块都存好才算收下（WP3 的 #933），没有存好的下次打开时再给一次。所以同一样东西可能给两次，引擎认得出来。
 
    引擎还缺的几处，在第三阶段做：服务器上的忽略名单（等 C2 的接口；Synapse 对名单里的人发来的频道邀请也会丢掉，写之前先和 WP6 定）。牵线消息经 Matrix 的耗时接进 App 以后测，写进验证 2。
-3. 第三阶段的其余部分：第二组对抗测试（在两台真实服务器上，和 WP3、WP4 一起）、文件续传、服务器上的忽略名单、服务器从备份恢复以后自己重新进私聊（#969）。
+3. 第三阶段的其余部分：文件续传、服务器上的忽略名单、服务器从备份恢复以后自己重新进私聊（#969）。
 4. 验证 2：测量 App 的数据回来以后，对照两个门槛写出第一批的结论。
 
 ## 已经达到的验收标准
@@ -349,7 +358,7 @@ C1 的 `Conversation`（`core/usir-ffi/src/api/conversation.rs`）接上了真�
 
 第 14 条：传送设置只在加密的设备间消息里，请求和 `org.usir.dm.policy` 两种；测试核对引擎写进房间和账号数据的每一样东西，都没有传送设置（`core/usir-dm/tests/engine/settings.rs::the_server_cannot_read_the_settings_anywhere`）。通道上的设置在 `Hello` 和 `Policy` 帧里，服务器看不到通道。
 
-第 18 条的第一组对抗测试，G1 要求的部分已经有了（见上）；整个引擎在两台真实服务器上也走了一遍：第三个账号进来以后，双方的会话都有告警，它发的消息两边都不显示，双方照常收发。用备份文件恢复以后，登记和恢复前一致，没有确认过的身份一样都收不到（`core/usir-dm/tests/engine/backup.rs::a_backup_file_brings_the_chats_back_as_they_were`、`an_identity_that_the_server_showed_before_the_import_has_to_be_confirmed`）。只从服务器恢复以后，对方记录读得到的按它登记，照常可用；读不到、改过或者换成别的房间的，先请用户确认，多于一个账号的由用户选定，之前什么都发不出去，确认之前再恢复一次仍然要问；恢复的一方不向新设备发房间密钥，会话里提示身份变了。服务器上还有的旧消息标着“核实不了是谁写的”（`core/usir-dm/tests/engine/past.rs`）。这些在模拟的服务器上都有测试（`core/usir-dm/tests/engine/restored.rs`），第二组在两台真实服务器上跑过，才算整条达到。
+第 18 条的第一组对抗测试，G1 要求的部分已经有了（见上）；整个引擎在两台真实服务器上也走了一遍：第三个账号进来以后，双方的会话都有告警，它发的消息两边都不显示，双方照常收发。用备份文件恢复以后，登记和恢复前一致，没有确认过的身份一样都收不到（`core/usir-dm/tests/engine/backup.rs::a_backup_file_brings_the_chats_back_as_they_were`、`an_identity_that_the_server_showed_before_the_import_has_to_be_confirmed`）。只从服务器恢复以后，对方记录读得到的按它登记，照常可用；读不到、改过或者换成别的房间的，先请用户确认，多于一个账号的由用户选定，之前什么都发不出去，确认之前再恢复一次仍然要问；恢复的一方不向新设备发房间密钥，会话里提示身份变了。服务器上还有的旧消息标着“核实不了是谁写的”（`core/usir-dm/tests/engine/past.rs`）。这些在模拟的服务器上都有测试（`core/usir-dm/tests/engine/restored.rs`）。第二组对抗测试用整个 App 在两台真实服务器上又走了一遍（`core/usir-core/tests/devserver/operator.rs`），这一条达到。
 
 ## 没有解决的问题
 
