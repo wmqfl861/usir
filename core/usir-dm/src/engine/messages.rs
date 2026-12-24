@@ -53,8 +53,8 @@ const NOTES_KEPT: usize = 5;
 /// When a watch goes to the peer's phone again while messages still wait. It
 /// is valid for a day.
 const WATCH_AGAIN: Duration = Duration::from_secs(23 * 60 * 60);
-/// How many messages are read at once to count the unread ones.
-const COUNTED_AT_ONCE: usize = 100;
+/// How many messages of a chat are read at once.
+const READ_AT_ONCE: usize = 100;
 
 /// The settings of the user that the engine goes by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,33 +184,36 @@ impl Core {
     }
 
     fn load_line(&mut self, id: &ConversationId, record: Option<Vec<u8>>) {
-        let of = self.delivery_of(&self.chats[id]);
-        let loaded = record.and_then(|record| Delivery::load(of, self.deps.delivery, &record, self.now()).ok());
-        match loaded {
-            Some((line, step)) => {
-                self.lines.insert(id.clone(), line);
-                self.keep(id, step);
-            }
-            None => self.open_line(id),
-        }
+        let (of, config, now) = (self.delivery_of(&self.chats[id]), self.deps.delivery, self.now());
+        let loaded = record.and_then(|record| Delivery::load(of.clone(), config, &record, now).ok());
+        let (line, step) = loaded.unwrap_or_else(|| (Delivery::without_state(of, config, now), Step::default()));
+        self.lines.insert(id.clone(), line);
+        self.keep(id, step);
     }
 
     /// Compares what a backup brought of a chat with the messages in the
     /// archive.
     async fn compare_line(&mut self, id: &ConversationId) -> Result<()> {
-        let Some(line) = self.lines.get(id).filter(|line| line.has_backup()) else {
+        let line = &self.lines[id];
+        let Some(written_at) = line.backup_written_at() else {
             return Ok(());
         };
         let messages = line.unconfirmed().map(|message| message.id);
         let recalls = line.unconfirmed_recalls().cloned();
         let mut open: BTreeSet<_> = messages.chain(recalls).collect();
+        let mut later = self.own_after(id, written_at).await?;
         let prefix = Delivery::outgoing_prefix(id);
         for (key, status) in self.deps.archive.records(RECORD_MODULE, &prefix).await? {
-            let is_confirmed = |status: OutgoingStatus| status.state == OutgoingState::Delivered;
-            if !serde_json::from_slice(&status).is_ok_and(is_confirmed) {
-                open.extend(Delivery::message_of(&key).map(|(_, message)| message));
+            let Some((_, message)) = Delivery::message_of(&key) else {
+                continue;
+            };
+            later.remove(&message);
+            let is_unconfirmed = |status: OutgoingStatus| status.state != OutgoingState::Delivered;
+            if serde_json::from_slice(&status).is_ok_and(is_unconfirmed) {
+                open.insert(message);
             }
         }
+        open.append(&mut later);
         let mut found = Vec::new();
         for message in open {
             found.push(Found {
@@ -221,6 +224,27 @@ impl Core {
         }
         self.deliver(id, |line, _| line.compare(found));
         Ok(())
+    }
+
+    /// The messages of this account after `time` that stand.
+    async fn own_after(&self, id: &ConversationId, time: Timestamp) -> Result<BTreeSet<MessageId>> {
+        let stands = |message: &MessageRecord| {
+            let is_told = message.is_note() || message.is_from_old_backup() || message.recalled_by().is_some();
+            message.sender == self.me && !is_told
+        };
+        let limit = READ_AT_ONCE;
+        let (mut own, mut window) = (BTreeSet::new(), Window::Latest { limit });
+        loop {
+            let mut messages = self.deps.archive.messages(id, window).await?;
+            messages.retain(|message| message.timestamp > time);
+            let goes_on = messages.len() == limit;
+            let first = messages.first().map(|message| message.id.clone());
+            own.extend(messages.into_iter().filter(stands).map(|message| message.id));
+            match first.filter(|_| goes_on) {
+                Some(anchor) => window = Window::Before { anchor, limit },
+                None => return Ok(own),
+            }
+        }
     }
 
     /// Gives a chat its delivery, unless it has one.
@@ -720,7 +744,7 @@ impl Core {
             |message: &MessageRecord| message.sender == peer && !message.is_note() && message.recalled_by().is_none();
         let (mut count, mut anchor) = (0, anchor.clone());
         loop {
-            let limit = COUNTED_AT_ONCE;
+            let limit = READ_AT_ONCE;
             let messages = self.deps.archive.messages(id, Window::After { anchor, limit }).await?;
             count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
             match messages.last() {
@@ -831,7 +855,13 @@ impl Core {
         {
             // Nobody vouches for that one. This one takes its place.
             let (conversation, message) = (id.clone(), msg.id.clone());
-            self.write(id, [Mutation::DeleteMessage { conversation, id: message }]);
+            self.write(
+                id,
+                [Mutation::DeleteMessage {
+                    conversation,
+                    id: message,
+                }],
+            );
         }
         self.deliver(id, |line, now| line.on_msg(msg, path, now));
         if known.is_some() {

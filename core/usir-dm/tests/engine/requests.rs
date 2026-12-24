@@ -330,7 +330,7 @@ fn the_phone_that_takes_the_place_of_the_requesters_sends_the_request_again() {
     assert_eq!(bob.chats(), []);
 
     let mut alice = world.move_to(new, alice);
-    world.sync(&bob);
+    world.sync_all(&[&alice, &bob]);
     let view = bob.view(&chat).unwrap();
     assert_eq!(note_of(&view), Some("Hello"));
     alice.network.take_calls();

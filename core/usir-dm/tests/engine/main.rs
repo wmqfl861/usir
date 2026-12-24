@@ -4,6 +4,7 @@
 //! registered peer, messages and settings through the server, and what
 //! happens when the network, the disk or the app fails in between.
 
+mod backup;
 mod channels;
 mod choices;
 mod communities;

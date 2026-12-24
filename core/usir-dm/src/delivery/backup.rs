@@ -26,7 +26,7 @@ use usir_types::{DeviceId, EventId, MessageId, Timestamp};
 
 use super::outgoing::{Message, Outgoing, Slot, What, note_copy};
 use super::wire::split_fields;
-use super::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, State, Step};
+use super::{Chat, Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, State, Step, timestamp};
 
 /// The saved state of a delivery ([`Delivery::record_key`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -64,7 +64,8 @@ impl Saved {
 
     /// The next start compares this with the messages in the archive.
     pub fn compare_later(&mut self) {
-        self.0.from_backup = true;
+        let clock = self.0.clock;
+        self.0.from_backup.get_or_insert(clock);
     }
 
     /// Brings what a backup has of a chat, `theirs`, together with what this
@@ -87,6 +88,8 @@ impl Saved {
             Self(state)
         });
         let theirs = theirs.0;
+        let written_at = [state.from_backup, theirs.from_backup, Some(theirs.clock)];
+        state.from_backup = written_at.into_iter().flatten().min();
         state.clock = state.clock.max(theirs.clock);
         state.earliest = state.earliest.max(theirs.earliest);
         state.ends.add_start(theirs.ends);
@@ -112,7 +115,6 @@ impl Saved {
         state.outgoing.sort_by_key(|entry| entry.clock);
         copies.retain(|copy| !state.redactions.contains(copy));
         state.redactions.append(&mut copies);
-        state.from_backup = true;
         (Self(state), statuses)
     }
 
@@ -200,22 +202,33 @@ pub(crate) struct Found {
 }
 
 impl Delivery {
-    /// Whether a backup added something since the last start, which
-    /// [`Delivery::compare`] has to see.
-    pub(crate) fn has_backup(&self) -> bool {
-        self.state.from_backup
+    /// The delivery of a chat that may have messages, although this phone has
+    /// no state of it that it can read. [`Delivery::compare`] has to see all of
+    /// them.
+    pub(crate) fn without_state(chat: Chat, config: DeliveryConfig, now: Timestamp) -> Self {
+        let mut delivery = Self::new(chat, config, now);
+        delivery.state.from_backup = Some(0);
+        delivery
+    }
+
+    /// When the backup was written that added something since the last start,
+    /// which [`Delivery::compare`] has to see: what is later came while the
+    /// app wrote it.
+    pub(crate) fn backup_written_at(&self) -> Option<Timestamp> {
+        self.state.from_backup.map(timestamp)
     }
 
     /// Brings what came with a backup in line with the messages that came
     /// with it. `found` are the messages and recalls that the peer has not
-    /// confirmed, and all others whose record does not say that it did.
+    /// confirmed, all others whose record does not say that it did, and those
+    /// after [`Delivery::backup_written_at`] that have none.
     ///
     /// The app may have gone on while it wrote the backup, so that a message
     /// was written or taken back in between. An import that ended early has
     /// left messages out: what the user cannot see does not go.
     pub(crate) fn compare(&mut self, found: Vec<Found>) -> Step {
         let mut step = Step::default();
-        self.state.from_backup = false;
+        self.state.from_backup = None;
         for found in found {
             self.compare_one(found, &mut step);
         }
@@ -261,9 +274,10 @@ impl Delivery {
     /// Nothing says what became of `message`: the user decides whether it
     /// goes.
     fn take_up(&mut self, message: &MessageRecord, status: Option<OutgoingStatus>) {
-        let (Some(status), Some((clock, reply_to, content))) = (status, split_fields(&message.content)) else {
+        let Some((clock, reply_to, content)) = split_fields(&message.content) else {
             return;
         };
+        let (paths, events) = status.map(|status| (status.paths, status.events)).unwrap_or_default();
         self.touched.insert(message.id.clone());
         self.state.outgoing.push(Outgoing {
             id: message.id.clone(),
@@ -275,8 +289,8 @@ impl Delivery {
                 content,
                 reply_to,
                 exception: None,
-                paths: status.paths,
-                events: status.events,
+                paths,
+                events,
                 had_elsewhere: true,
             }),
         });

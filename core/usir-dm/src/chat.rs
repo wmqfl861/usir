@@ -130,7 +130,11 @@ impl Registration {
         let declared = |registration: &Self| registration.declared.as_ref().map(|(_, ts)| *ts);
         let weight = |registration: &Self| {
             let at = registration.updated.as_millis();
-            let time = if registration.confirmed { at } else { at.saturating_neg() };
+            let time = if registration.confirmed {
+                at
+            } else {
+                at.saturating_neg()
+            };
             (registration.confirmed, time)
         };
         let (mut more, less) = if weight(&other) > weight(&self) {
@@ -560,6 +564,8 @@ pub(crate) fn wrong_state() -> UsirError {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::identity::IdentityPublicKey;
+
     use super::*;
 
     #[test]
@@ -595,29 +601,147 @@ mod tests {
         assert_eq!(others(&members, [&me, &peer]), expected.collect::<Vec<_>>());
     }
 
+    /// Who is registered `at` that time.
+    fn registered(key: &str, at: i64, confirmed: bool) -> Registration {
+        Registration {
+            master_key: MasterKey::new(key),
+            declared: None,
+            confirmed,
+            updated: Timestamp::from_millis(at),
+        }
+    }
+
+    fn policy(clock: i64) -> Policy {
+        Policy {
+            never_server: false,
+            hide_ip: false,
+            clock: Timestamp::from_millis(clock),
+        }
+    }
+
+    /// A chat with `@peer`, whose request came `at` that time.
+    fn chat(state: ChatState, registration: Registration, at: i64) -> Chat {
+        let request = ChatRequest {
+            note: None,
+            source: None,
+            at: Timestamp::from_millis(at),
+        };
+        let (room, peer) = (RoomId::new("!room:hs1.usir.test"), UserId::new("@peer:hs1.usir.test"));
+        Chat::new(room, peer, state, registration, request, policy(0))
+    }
+
+    #[test]
+    fn which_of_two_registrations_counts() {
+        let first = registered("genuine", 1, false);
+        let later = registered("impostor", 2, false);
+        let met = registered("met", 3, true);
+        let met_again = registered("met again", 4, true);
+        // The one behind counts more than all before it.
+        let by_weight = [&later, &first, &met, &met_again];
+        for (place, more) in by_weight.iter().enumerate() {
+            for less in &by_weight[..=place] {
+                assert_eq!((*more).clone().or((*less).clone()), **more);
+                assert_eq!((*less).clone().or((*more).clone()), **more);
+            }
+        }
+    }
+
+    #[test]
+    fn a_registration_keeps_the_latest_declaration_of_its_identity() {
+        let end = ChainEnd {
+            length: 0,
+            key: IdentityPublicKey::new("key"),
+        };
+        let declared = |key: &str, at, ts| Registration {
+            declared: Some((end.clone(), ts)),
+            ..registered(key, at, false)
+        };
+        let (first, later) = (declared("key", 1, 5), declared("key", 2, 6));
+        let expected = declared("key", 1, 6);
+        assert_eq!(first.clone().or(later.clone()), expected);
+        assert_eq!(later.or(first.clone()), expected);
+        assert_eq!(first.clone().or(registered("key", 2, false)), first);
+        assert_eq!(first.clone().or(declared("another", 2, 6)), first);
+    }
+
+    #[test]
+    fn a_chat_takes_in_what_a_backup_knows_more() {
+        use ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+        let at = |state, at| chat(state, registered("key", 1, false), at);
+        // What this phone has stays, unless the chat came further.
+        for (ours, theirs, stays) in [
+            (Requested, Requested, true),
+            (Requested, Declined, false),
+            (Requested, Active, false),
+            (Incoming, Active, false),
+            (Incoming, PeerLeft, false),
+            (Declined, Requested, true),
+            (Declined, Active, false),
+            (Active, Incoming, true),
+            (Active, PeerLeft, true),
+            (PeerLeft, Active, true),
+        ] {
+            let mut chat = at(ours, 1);
+            chat.take_in(at(theirs, 2));
+            let expected = if stays { (ours, 1) } else { (theirs, 2) };
+            let request = chat.request.unwrap();
+            assert_eq!((chat.state, request.at.as_millis()), expected, "{ours:?} {theirs:?}");
+            assert_eq!(chat.last_activity.as_millis(), 2);
+        }
+
+        // The choices of the user, and what the peer told last.
+        let mut ours = at(Active, 1);
+        let mut theirs = at(Active, 1);
+        ours.never_server = Some(false);
+        (theirs.never_server, theirs.hide_ip) = (Some(true), Some(true));
+        (ours.name, theirs.name) = (Some("Bob".to_owned()), Some("Rob".to_owned()));
+        theirs.display_name = Some("bob".to_owned());
+        ours.take_in(theirs.clone());
+        assert_eq!((ours.never_server, ours.hide_ip), (Some(false), Some(true)));
+        assert_eq!(
+            (ours.name.as_deref(), ours.display_name.as_deref()),
+            (Some("Bob"), Some("bob"))
+        );
+        for (here, there, later) in [
+            (None, None, None),
+            (None, Some(1), Some(1)),
+            (Some(2), Some(1), Some(2)),
+            (Some(2), Some(3), Some(3)),
+            (Some(2), None, Some(2)),
+        ] {
+            (ours.peer_policy, theirs.peer_policy) = (here.map(policy), there.map(policy));
+            ours.take_in(theirs.clone());
+            assert_eq!(ours.peer_policy, later.map(policy));
+        }
+    }
+
+    #[test]
+    fn a_chat_that_goes_by_another_registration_forgets_the_devices_of_the_former() {
+        for (state, tells) in [(ChatState::Requested, true), (ChatState::Incoming, false)] {
+            for (theirs, is_new) in [("key", false), ("another", true)] {
+                let mut ours = chat(state, registered("key", 2, false), 1);
+                ours.requested.insert(DeviceKey::new("device"));
+                ours.looked = Some(Timestamp::UNIX_EPOCH);
+                ours.take_in(chat(state, registered(theirs, 1, false), 1));
+                assert_eq!(ours.registration, registered(theirs, 1, false));
+                assert_eq!(ours.requested.is_empty(), is_new);
+                assert_eq!((ours.looked, ours.record_due), (None, tells));
+            }
+        }
+        // The same registration once more is nothing new.
+        let mut ours = chat(ChatState::Requested, registered("key", 1, false), 1);
+        ours.looked = Some(Timestamp::UNIX_EPOCH);
+        let before = ours.clone();
+        ours.take_in(chat(ChatState::Requested, registered("another", 2, false), 1));
+        assert_eq!(ours, before);
+    }
+
     #[test]
     fn what_the_members_of_the_room_mean() {
         use Membership::{Invite, Join, Leave};
         let (me, peer) = (UserId::new("@me:hs1.usir.test"), UserId::new("@peer:hs1.usir.test"));
-        let request = ChatRequest {
-            note: None,
-            source: None,
-            at: Timestamp::UNIX_EPOCH,
-        };
-        let registration = Registration {
-            master_key: MasterKey::new("key"),
-            declared: None,
-            confirmed: false,
-            updated: Timestamp::UNIX_EPOCH,
-        };
         let change = |state, accepted, mine: Option<Membership>, theirs: Option<Membership>| {
-            let room = RoomId::new("!room:hs1.usir.test");
-            let policy = Policy {
-                never_server: false,
-                hide_ip: false,
-                clock: Timestamp::UNIX_EPOCH,
-            };
-            let mut chat = Chat::new(room, peer.clone(), state, registration.clone(), request.clone(), policy);
+            let mut chat = chat(state, registered("key", 0, false), 0);
             chat.accepted = accepted;
             let listed = [(&me, mine), (&peer, theirs)];
             let members: Vec<_> = listed

@@ -1302,7 +1302,7 @@ impl Run {
                         Progress::Waits(WaitsFor::PeerChoice) => !own && peer == Some(true),
                         Progress::Waits(WaitsFor::BothChoices) => own && peer == Some(true),
                         Progress::Waits(WaitsFor::PeerChoiceUnknown) => peer.is_none(),
-                        Progress::Waits(WaitsFor::Network | WaitsFor::PeerIdentity) => false,
+                        Progress::Waits(WaitsFor::Network | WaitsFor::PeerIdentity | WaitsFor::FromBackup) => false,
                         Progress::Failed(error) => match &*error.code {
                             codes::PEER_BLOCKED => chat.blocked,
                             codes::WRONG_STATE => chat.state != ChatState::Active,

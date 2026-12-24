@@ -350,10 +350,11 @@ struct State {
     /// nothing from an earlier run is taken for the current channel or post.
     channels: u64,
     posts: u64,
-    /// A backup added something, and nobody has compared that with the
-    /// messages in the archive yet ([`Delivery::compare`]).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    from_backup: bool,
+    /// A backup that was written at this clock added something, and nobody has
+    /// compared that with the messages in the archive yet
+    /// ([`Delivery::compare`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from_backup: Option<u64>,
 }
 
 impl State {
@@ -377,7 +378,7 @@ impl State {
             redactions: Vec::new(),
             channels: 0,
             posts: 0,
-            from_backup: false,
+            from_backup: None,
         }
     }
 }

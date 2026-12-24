@@ -30,11 +30,11 @@ use usir_types::archive::{
 };
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
+use super::Block;
 use super::incoming::{Invite, Waiting};
 use super::messages::Later;
 use super::peers::Known;
 use super::rooms::Leaving;
-use super::Block;
 use super::state::{Core, Entry, Kept, keys_where};
 use crate::chat::{Chat, ChatState, Registration};
 use crate::delivery::{Delivery, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Saved};
@@ -192,6 +192,10 @@ impl Import<'_> {
         let Some(theirs) = Saved::from_bytes(value) else {
             return Ok(false);
         };
+        if self.delivery_of(chat).await?.is_none() && self.at(&Delivery::record_key(chat)).await?.is_some() {
+            // From a later version of the app.
+            return Ok(true);
+        }
         let ours = self.delivery_of(chat).await?.take();
         let mut out_of_date = BTreeSet::new();
         for (message, is_recall) in theirs.unconfirmed() {
@@ -252,7 +256,11 @@ impl Import<'_> {
     /// Takes in a chat. Gives how many of its messages wait for the user;
     /// `None` for one that this phone does not take.
     async fn conversation(&mut self, theirs: ConversationRecord) -> Result<Option<u64>> {
-        let Some(room) = theirs.room_id.as_ref().filter(|_| theirs.kind == ConversationKind::Direct) else {
+        let Some(room) = theirs
+            .room_id
+            .as_ref()
+            .filter(|_| theirs.kind == ConversationKind::Direct)
+        else {
             return Ok(None);
         };
         let ours = self.archive.conversation(&theirs.id).await?;
@@ -264,7 +272,10 @@ impl Import<'_> {
         // A backup from before the account replaced its key says nothing
         // about whose a chat is.
         let is_bare = |record: &ConversationRecord| record.data == json!({});
-        let chat = match (ours.as_ref().map(|ours| (Chat::from_record(ours), ours)), Chat::from_record(&theirs)) {
+        let chat = match (
+            ours.as_ref().map(|ours| (Chat::from_record(ours), ours)),
+            Chat::from_record(&theirs),
+        ) {
             (Some((Some(ours), _)), Some(theirs)) if ours.peer != theirs.peer => return Ok(None),
             (Some((Some(mut ours), _)), Some(theirs)) => {
                 ours.take_in(theirs);
