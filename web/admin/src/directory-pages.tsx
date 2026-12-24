@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The directory's pages in the official server's backend (docs/adr/0007, point 6): the
 // communities the directory knows, the review queue, the directory's reports, refused
-// servers, keywords and categories. Each calls the directory's /admin/v1 through
-// DirectoryApi (contracts/http/directory.yaml). Text from the directory (names,
-// descriptions, notes, reported messages) is only ever rendered as text. The files in
-// reported messages come from this server, which asks their own server when it has to.
+// servers, keywords, categories and what operators did (directory-log.tsx). Each calls the
+// directory's /admin/v1 through DirectoryApi (contracts/http/directory.yaml). Text from the
+// directory (names, descriptions, notes, reported messages) is only ever rendered as text.
+// The files in reported messages come from this server, which asks their own server when it
+// has to.
 
 import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -13,6 +14,7 @@ import {
   type Categories,
   type Category,
   type DirectoryApi,
+  DirectoryError,
   type DirectoryReport,
   LISTING_STATUSES,
   type ListingEntry,
@@ -20,9 +22,11 @@ import {
   type Page,
   type StringList,
 } from "./directory.ts";
+import { DirectoryLog } from "./directory-log.tsx";
 import { EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
-import { blockedServerEntry } from "./governance.ts";
+import { blockedServerEntry, withoutPort } from "./governance.ts";
+import type { Go } from "./places.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
   DIRECTORY_TEXT as D,
@@ -37,17 +41,27 @@ const MAX_ITEM = 255;
 const MAX_NAME = 64;
 const CATEGORY_KEY_RE = /^[a-z][a-z0-9_]{0,31}$/;
 
-export interface DirectoryPageProps {
-  page: DirectoryPath;
+interface CallProps {
   directory: DirectoryApi;
-  /** This server's admin API, for the files in reported messages. */
-  api: AdminApi;
   /** The backend session ended while a call was made: back to the login notice. */
   onSessionEnded: () => void;
 }
 
-export function DirectoryPage({ page, directory, api, onSessionEnded }: DirectoryPageProps) {
-  const props = { directory, onSessionEnded };
+/** For the pages that lead to others, and that others lead to. */
+interface PlaceProps extends CallProps {
+  /** The ID of a community or a report, or the name of a server, to begin with. */
+  about?: string | undefined;
+  onNavigate: Go;
+}
+
+export interface DirectoryPageProps extends PlaceProps {
+  page: DirectoryPath;
+  /** This server's admin API, for the files in reported messages and for the log's names. */
+  api: AdminApi;
+}
+
+export function DirectoryPage({ page, api, ...props }: DirectoryPageProps) {
+  const { directory, onSessionEnded, about } = props;
   switch (page) {
     case "directory":
       return <Listings {...props} review={false} />;
@@ -56,17 +70,29 @@ export function DirectoryPage({ page, directory, api, onSessionEnded }: Director
     case "directory/reports":
       return <Reports {...props} api={api} />;
     case "directory/servers":
-      return <StringListPage {...props} path="/rejected_servers" kind="server" />;
+      return (
+        <StringListPage
+          directory={directory}
+          onSessionEnded={onSessionEnded}
+          path="/rejected_servers"
+          kind="server"
+          first={about}
+        />
+      );
     case "directory/keywords":
-      return <StringListPage {...props} path="/keywords" kind="keyword" />;
+      return (
+        <StringListPage
+          directory={directory}
+          onSessionEnded={onSessionEnded}
+          path="/keywords"
+          kind="keyword"
+        />
+      );
     case "directory/categories":
-      return <CategoriesPage {...props} />;
+      return <CategoriesPage directory={directory} onSessionEnded={onSessionEnded} />;
+    case "directory/log":
+      return <DirectoryLog {...props} api={api} />;
   }
-}
-
-interface CallProps {
-  directory: DirectoryApi;
-  onSessionEnded: () => void;
 }
 
 /** The notice of the last failed call to the directory. */
@@ -114,8 +140,17 @@ function listingPath(entry: { server_name: string; space_id: string }): string {
   return `/listings/${segment(entry.server_name)}/${segment(entry.space_id)}`;
 }
 
-function Listings({ directory, onSessionEnded, review }: CallProps & { review: boolean }) {
+function Listings({
+  directory,
+  onSessionEnded,
+  about,
+  onNavigate,
+  review,
+}: PlaceProps & { review: boolean }) {
   const [status, setStatus] = useState<ListingStatus | "">("");
+  const [draft, setDraft] = useState(about ?? "");
+  /** What the list is limited to; empty for all. */
+  const [find, setFind] = useState(about ?? "");
   const [items, setItems] = useState<ListingEntry[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -125,6 +160,9 @@ function Listings({ directory, onSessionEnded, review }: CallProps & { review: b
     const query = new URLSearchParams();
     if (!review && status !== "") {
       query.set("status", status);
+    }
+    if (!review && find !== "") {
+      query.set("find", find);
     }
     if (cursor !== null) {
       query.set("cursor", cursor);
@@ -155,7 +193,7 @@ function Listings({ directory, onSessionEnded, review }: CallProps & { review: b
     return () => {
       cancelled = true;
     };
-  }, [directory, review, status, round]);
+  }, [directory, review, status, find, round]);
 
   const more = async () => {
     if (next === null) {
@@ -175,6 +213,42 @@ function Listings({ directory, onSessionEnded, review }: CallProps & { review: b
 
   return (
     <Fragment>
+      {!review && (
+        <form
+          class="add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setFind(draft.trim());
+            setRound(round + 1);
+          }}
+        >
+          <label>
+            {D.findLabel}{" "}
+            <input
+              value={draft}
+              maxLength={MAX_ITEM}
+              autocomplete="off"
+              spellcheck={false}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+            />
+          </label>{" "}
+          <button type="submit">{D.find}</button>
+        </form>
+      )}
+      {find !== "" && (
+        <p class="filters">
+          <span>{D.onlyFound(find)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setDraft("");
+              setFind("");
+            }}
+          >
+            {D.showAll}
+          </button>
+        </p>
+      )}
       {!review && (
         <p class="filters">
           <label>
@@ -201,10 +275,13 @@ function Listings({ directory, onSessionEnded, review }: CallProps & { review: b
       <Failure text={failure} />
       <EntryList
         items={items}
+        none={find === "" ? D.empty : D.noMatch}
         directory={directory}
         fail={fail}
         clear={clear}
         onChanged={replace}
+        // Back from elsewhere, the review queue shows all of it again, as it is short.
+        onGo={(to, what, entry) => onNavigate(to, what, review ? undefined : entry.space_id)}
       />
       {next !== null && (
         <button type="button" onClick={more}>
@@ -221,18 +298,22 @@ function sameListing(a: ListingEntry, b: ListingEntry): boolean {
 
 interface EntryListProps {
   items: ListingEntry[] | null;
+  /** What to say when there are none. */
+  none: string;
   directory: DirectoryApi;
   fail: (error: unknown) => void;
   clear: () => void;
   onChanged: (entry: ListingEntry) => void;
+  /** Opens the page ``to`` about ``what``, which belongs to the entry. */
+  onGo: (to: DirectoryPath, what: string, entry: ListingEntry) => void;
 }
 
-function EntryList({ items, ...rest }: EntryListProps) {
+function EntryList({ items, none, ...rest }: EntryListProps) {
   if (items === null) {
     return <p class="state">{D.loading}</p>;
   }
   if (items.length === 0) {
-    return <p>{D.empty}</p>;
+    return <p>{none}</p>;
   }
   return (
     <ul class="entries">
@@ -251,7 +332,8 @@ function Entry({
   fail,
   clear,
   onChanged,
-}: Omit<EntryListProps, "items"> & { entry: ListingEntry }) {
+  onGo,
+}: Omit<EntryListProps, "items" | "none"> & { entry: ListingEntry }) {
   const [acting, setActing] = useState<Action | null>(null);
   const submit = async (action: Action, note: string) => {
     const body: { v: 1; listed: boolean; note?: string } = {
@@ -280,6 +362,11 @@ function Entry({
               {ACTION_LABELS[action]}
             </button>
           ))}
+          <CommunityLinks
+            entry={entry}
+            history={D.history}
+            onGo={(to, what) => onGo(to, what, entry)}
+          />
         </p>
       ) : (
         <NoteForm
@@ -290,6 +377,33 @@ function Entry({
         />
       )}
     </article>
+  );
+}
+
+/** The pages that have more of a community: the list of refused servers, to put its server
+ * there, and what operators did with it before (directory.yaml, DirectoryAction). */
+function CommunityLinks({
+  entry: { server_name, space_id, status },
+  history,
+  onGo,
+}: {
+  entry: ListingEntry;
+  /** What the button for the latter says. */
+  history: string;
+  onGo: (to: DirectoryPath, what: string) => void;
+}) {
+  const server = withoutPort(server_name);
+  return (
+    <Fragment>
+      {status !== "rejected_server" && (
+        <button type="button" onClick={() => onGo("directory/servers", server)}>
+          {D.refuse(server)}
+        </button>
+      )}
+      <button type="button" onClick={() => onGo("directory/log", `${server_name} ${space_id}`)}>
+        {history}
+      </button>
+    </Fragment>
   );
 }
 
@@ -332,13 +446,33 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
 
 // ---- The directory's reports ---------------------------------------------------------
 
-function Reports({ directory, api, onSessionEnded }: CallProps & { api: AdminApi }) {
+function Reports({
+  directory,
+  api,
+  onSessionEnded,
+  about,
+  onNavigate,
+}: PlaceProps & { api: AdminApi }) {
   const [state, setState] = useState<"open" | "resolved">("open");
+  /** The only report to show, which another page led to. */
+  const [only, setOnly] = useState<string | undefined>(about);
   const [items, setItems] = useState<DirectoryReport[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const { failure, fail, clear } = useFailure(onSessionEnded);
 
-  const read = (cursor: string | null) => {
+  const read = async (cursor: string | null): Promise<Page<DirectoryReport>> => {
+    if (only !== undefined) {
+      try {
+        const report = await directory.call<DirectoryReport>("GET", `/reports/${segment(only)}`);
+        return { v: 1, items: [report] };
+      } catch (error) {
+        // Not a failure: it was resolved some time ago.
+        if (error instanceof DirectoryError && error.status === 404 && !error.noDirectory) {
+          return { v: 1, items: [] };
+        }
+        throw error;
+      }
+    }
     const query = new URLSearchParams({ state });
     if (cursor !== null) {
       query.set("cursor", cursor);
@@ -367,7 +501,7 @@ function Reports({ directory, api, onSessionEnded }: CallProps & { api: AdminApi
     return () => {
       cancelled = true;
     };
-  }, [directory, state]);
+  }, [directory, state, only]);
 
   const more = async () => {
     if (next === null) {
@@ -387,25 +521,34 @@ function Reports({ directory, api, onSessionEnded }: CallProps & { api: AdminApi
 
   return (
     <Fragment>
-      <p class="filters">
-        <label>
-          {D.state}{" "}
-          <select
-            value={state}
-            onChange={(event) =>
-              setState((event.currentTarget as HTMLSelectElement).value as "open" | "resolved")
-            }
-          >
-            <option value="open">{D.open}</option>
-            <option value="resolved">{D.resolved}</option>
-          </select>
-        </label>
-      </p>
+      {only !== undefined ? (
+        <p class="filters">
+          <span>{D.onlyReport(only)}</span>
+          <button type="button" onClick={() => setOnly(undefined)}>
+            {D.showAll}
+          </button>
+        </p>
+      ) : (
+        <p class="filters">
+          <label>
+            {D.state}{" "}
+            <select
+              value={state}
+              onChange={(event) =>
+                setState((event.currentTarget as HTMLSelectElement).value as "open" | "resolved")
+              }
+            >
+              <option value="open">{D.open}</option>
+              <option value="resolved">{D.resolved}</option>
+            </select>
+          </label>
+        </p>
+      )}
       <Failure text={failure} />
       {items === null ? (
         <p class="state">{D.loading}</p>
       ) : items.length === 0 ? (
-        <p>{D.empty}</p>
+        failure === null && <p>{only === undefined ? D.empty : D.reportGone}</p>
       ) : (
         <ul class="entries">
           {items.map((report) => (
@@ -418,6 +561,7 @@ function Reports({ directory, api, onSessionEnded }: CallProps & { api: AdminApi
                 fail={fail}
                 clear={clear}
                 onChanged={replace}
+                onGo={(to, what) => onNavigate(to, what, report.id)}
               />
             </li>
           ))}
@@ -442,6 +586,7 @@ function ReportEntry({
   fail,
   clear,
   onChanged,
+  onGo,
 }: {
   report: DirectoryReport;
   directory: DirectoryApi;
@@ -450,6 +595,7 @@ function ReportEntry({
   fail: (error: unknown) => void;
   clear: () => void;
   onChanged: (report: DirectoryReport) => void;
+  onGo: (to: DirectoryPath, what: string) => void;
 }) {
   const [acting, setActing] = useState<ReportAction | null>(null);
   const listing = report.listing;
@@ -531,6 +677,14 @@ function ReportEntry({
               {labels[action]}
             </button>
           ))}
+          {listing !== undefined && (
+            <CommunityLinks entry={listing} history={D.communityHistory} onGo={onGo} />
+          )}
+          {(report.state === "resolved" || report.note !== undefined) && (
+            <button type="button" onClick={() => onGo("directory/log", report.id)}>
+              {D.reportHistory}
+            </button>
+          )}
         </p>
       ) : (
         <NoteForm
@@ -551,9 +705,15 @@ function StringListPage({
   onSessionEnded,
   path,
   kind,
-}: CallProps & { path: "/rejected_servers" | "/keywords"; kind: "server" | "keyword" }) {
+  first = "",
+}: CallProps & {
+  path: "/rejected_servers" | "/keywords";
+  kind: "server" | "keyword";
+  /** What stands in the form to begin with. */
+  first?: string | undefined;
+}) {
   const [items, setItems] = useState<string[] | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(first);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [round, setRound] = useState(0);

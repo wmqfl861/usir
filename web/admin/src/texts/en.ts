@@ -60,6 +60,7 @@ export const DIRECTORY_TITLES = {
   "directory/servers": "Refused servers",
   "directory/keywords": "Keywords",
   "directory/categories": "Categories",
+  "directory/log": "The directory's log",
 } as const;
 
 /** Texts of the calls to this server's admin API (admin-governance.yaml). */
@@ -915,6 +916,18 @@ export const DIRECTORY_TEXT = {
     "Every category needs a key that no other has, and a name in Chinese and in English, neither empty nor longer than 64 characters.",
   categoriesHint:
     "When you delete a category, the communities that use it stay in the directory. Never change a key that was used: the app and the servers remember a category by its key.",
+  findLabel: "Name, server name or space ID",
+  find: "Find",
+  onlyFound: (text: string) =>
+    `Only those that have “${text}” in their name, or as their server name or space ID.`,
+  noMatch: "The directory has no such community.",
+  history: "What was done to it",
+  communityHistory: "What was done to this community",
+  reportHistory: "What was done to this report",
+  refuse: (server: string) => `Refuse the server ${server}`,
+  onlyReport: (id: string) => `Only the report ${id}.`,
+  reportGone:
+    "The directory does not have this report any more. Resolved ones are deleted after some time.",
   noDirectory:
     "This server's console does not manage the directory. Only that of the official server has these pages.",
   unreachable:
@@ -926,6 +939,36 @@ export const DIRECTORY_TEXT = {
   badRequest: "The directory does not take this. Check what you entered.",
   failed: "Something went wrong in the directory. Try again later.",
 } as const;
+
+/** What operators did in the directory (directory-log.tsx). */
+export const DIRECTORY_LOG_TEXT = {
+  hint: "Every change that an operator makes in the directory is kept here, the newest first. It is kept for good and cannot be changed or deleted here. The directory only knows which sign-in a change came from; this page looks up in this server's governance log who signed in.",
+  asking: "Looking up who…",
+  failed: "Could not look up who it was; reload",
+  /** For a session that this server's governance log does not have. */
+  unknown: (session: string) =>
+    `Nobody knows who: the governance log does not have the sign-in ${session}`,
+  sameSession: "Everything from this sign-in",
+  onlySession: (session: string) => `Only what came from the sign-in ${session}.`,
+  report: (id: string) => `The directory's report ${id}`,
+  keywords: (count: string) => `How many there were then: ${count}`,
+  categories: (version: string) => `Version ${version} of the list`,
+} as const;
+
+/** Every action that directory.yaml names; one it does not is shown by its name. */
+export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "listing.remove": "Took a community off",
+  "listing.restore": "Restored a community",
+  "listing.approve": "Approved a community",
+  "listing.note": "Changed the note on a community",
+  "report.resolve": "Resolved a report",
+  "report.reopen": "Reopened a report",
+  "report.note": "Changed the note on a report",
+  "rejected_server.add": "Refused a server",
+  "rejected_server.remove": "Stopped refusing a server",
+  "keywords.set": "Changed the keywords",
+  "categories.set": "Changed the categories",
+};
 
 /** The states of a community in the directory (``ListingStatus`` in directory.ts). */
 export const STATUS_LABELS = {

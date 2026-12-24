@@ -15,7 +15,7 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, FromRequest, Reque
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -131,7 +131,10 @@ pub fn router(state: AppState) -> Router {
             get(admin::rejected_servers).put(admin::set_rejected_servers),
         )
         .route("/admin/v1/reports", get(admin::reports))
-        .route("/admin/v1/reports/{id}", put(admin::resolve_report))
+        .route(
+            "/admin/v1/reports/{id}",
+            get(admin::report).put(admin::resolve_report),
+        )
         .route("/admin/v1/review_queue", get(admin::review_queue))
         .route(
             "/admin/v1/keywords",
@@ -141,6 +144,7 @@ pub fn router(state: AppState) -> Router {
             "/admin/v1/categories",
             get(admin::categories).put(admin::set_categories),
         )
+        .route("/admin/v1/actions", get(admin::actions))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             admin::authenticate,

@@ -39,7 +39,15 @@ afterEach(() => {
   root.remove();
 });
 
-function show(page: DirectoryPath, server: FakeServer, onSessionEnded: () => void = () => {}) {
+/** Where the page led: the page, what it is about, and what this one is about afterwards. */
+const went = vi.fn<(to: string, about?: string, here?: string) => void>();
+
+function show(
+  page: DirectoryPath,
+  server: FakeServer,
+  onSessionEnded: () => void = () => {},
+  about?: string,
+) {
   if (server.callsTo("POST", ASSERTION).length === 0 && !signsNothing.has(server)) {
     server.answer("POST", ASSERTION, 200, {
       v: 1,
@@ -54,6 +62,8 @@ function show(page: DirectoryPath, server: FakeServer, onSessionEnded: () => voi
       page={page}
       directory={new DirectoryApi(api, server.fetch)}
       api={api}
+      about={about}
+      onNavigate={went}
       onSessionEnded={onSessionEnded}
     />,
     root,
@@ -178,7 +188,8 @@ describe("the communities the directory knows", () => {
     );
     show("directory", server);
     await shows("夜跑团");
-    expect(buttons()).toEqual([D.reload, D.remove, D.editNote]);
+    const lead = [D.refuse("hs1.usir.test"), D.history];
+    expect(buttons()).toEqual([D.find, D.reload, D.remove, D.editNote, ...lead]);
 
     click(button(D.remove));
     await note("  广告  ");
@@ -226,7 +237,65 @@ describe("the communities the directory knows", () => {
     });
     show("directory", server);
     await shows(D.rejectedHint);
-    expect(buttons(root.querySelector("article") as Element)).toEqual([]);
+    expect(buttons(root.querySelector("article") as Element)).toEqual([D.history]);
+  });
+
+  it("are found by name, by server and by space ID, whatever their state", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items: [entry()], next_cursor: "c2" });
+    const found = `${A}/listings?${new URLSearchParams({ find: "夜跑 & 团" }).toString()}`;
+    const other = entry({ space_id: OTHER, status: "removed" });
+    server.answer("GET", found, 200, { v: 1, items: [other], next_cursor: "c3" });
+    server.answer("GET", `${found}&cursor=c3`, 200, { v: 1, items: [entry()] });
+    const none = found.replace("?", "?status=pending&");
+    server.answer("GET", none, 200, { v: 1, items: [] });
+    show("directory", server);
+    await shows("夜跑团");
+
+    type(root.querySelector("form.add input"), "  夜跑 & 团 ");
+    click(button(D.find));
+    await shows(OTHER);
+    expect(root.textContent).toContain(D.onlyFound("夜跑 & 团"));
+    expect(root.querySelectorAll("article")).toHaveLength(1);
+    click(button(D.more));
+    await vi.waitFor(() => expect(root.querySelectorAll("article")).toHaveLength(2));
+
+    choose("pending");
+    await shows(D.noMatch);
+    choose("");
+    await shows(OTHER);
+    click(button(D.showAll));
+    await vi.waitFor(() => expect(root.textContent).not.toContain(OTHER));
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("");
+    expect(await called(server, "GET", `${A}/listings`, 2)).toBeUndefined();
+  });
+
+  it("begin with the one that another page led to", async () => {
+    const server = new FakeServer();
+    const only = `${A}/listings?${new URLSearchParams({ find: SPACE }).toString()}`;
+    server.answer("GET", only, 200, { v: 1, items: [entry()] });
+    show("directory", server, undefined, SPACE);
+    await shows("夜跑团");
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe(SPACE);
+    expect(server.callsTo("GET", `${A}/listings`)).toHaveLength(0);
+  });
+
+  it("lead to what was done to them before, and to refusing their server", async () => {
+    const server = new FakeServer();
+    const items = [entry({ server_name: "hs2.usir.test:8448" })];
+    server.answer("GET", `${A}/listings`, 200, { v: 1, items });
+    server.answer("GET", `${A}/review_queue`, 200, { v: 1, items });
+    // Back from there, the page shows this community; the queue shows all of it.
+    for (const [page, here] of [["directory", SPACE] as const, ["directory/review"] as const]) {
+      show(page, server);
+      await shows("夜跑团");
+      click(button(D.history));
+      expect(went).toHaveBeenLastCalledWith("directory/log", `hs2.usir.test:8448 ${SPACE}`, here);
+      // Refused on every port.
+      click(button(D.refuse("hs2.usir.test")));
+      expect(went).toHaveBeenLastCalledWith("directory/servers", "hs2.usir.test", here);
+      render(null, root);
+    }
   });
 
   it("wait for review in their own queue, and are approved there", async () => {
@@ -239,7 +308,7 @@ describe("the communities the directory knows", () => {
     show("directory/review", server);
     await shows(D.reviewReason("博彩"));
     // A note on an entry under review would approve it, so there is no note alone.
-    expect(buttons()).toEqual([D.approve, D.remove]);
+    expect(buttons()).toEqual([D.approve, D.remove, D.refuse("hs1.usir.test"), D.history]);
 
     click(button(D.approve));
     await note("");
@@ -398,6 +467,59 @@ describe("the directory's reports", () => {
     await shows(STATUS_LABELS.removed);
     expect(buttons()).not.toContain(D.removeCommunity);
   });
+
+  it("lead to what was done to the community and to the report, and to refusing the server", async () => {
+    const server = new FakeServer();
+    const { listing: _listing, ...gone } = report({ id: "dr_BBBBBBBBBBBBBBBBBBBBBB" });
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [report(), gone] });
+    server.answer("GET", `${A}/reports?state=resolved`, 200, {
+      v: 1,
+      items: [report({ state: "resolved" })],
+    });
+    show("directory/reports", server);
+    await shows(reasonLabel("scam"));
+    const id = report().id;
+    const [first, second] = root.querySelectorAll("article") as Iterable<Element>;
+    click(button(D.communityHistory, first));
+    expect(went).toHaveBeenLastCalledWith("directory/log", `hs1.usir.test ${SPACE}`, id);
+    click(button(D.refuse("hs1.usir.test"), first));
+    expect(went).toHaveBeenLastCalledWith("directory/servers", "hs1.usir.test", id);
+    // Nothing was done to it yet; and of the other one the directory has no community.
+    expect(buttons(first)).not.toContain(D.reportHistory);
+    expect(buttons(second)).toEqual([D.resolve, D.editNote]);
+    choose("resolved");
+    await shows(D.reportHistory);
+    click(button(D.reportHistory));
+    expect(went).toHaveBeenLastCalledWith("directory/log", id, id);
+  });
+
+  it("show the one that another page led to, and then all of them", async () => {
+    const server = new FakeServer();
+    server.answer("GET", REPORT, 200, report({ state: "resolved", note: "已下架" }));
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [] });
+    show("directory/reports", server, undefined, report().id);
+    await shows(D.note("已下架"));
+    expect(root.textContent).toContain(D.onlyReport(report().id));
+    expect(root.querySelector("select")).toBeNull();
+    expect(server.callsTo("GET", `${A}/reports?state=open`)).toHaveLength(0);
+    click(button(D.showAll));
+    await shows(D.empty);
+    expect(root.querySelector("select")).not.toBeNull();
+    expect(root.textContent).not.toContain(D.onlyReport(report().id));
+  });
+
+  it("say that one is gone, which is no failure", async () => {
+    const server = new FakeServer();
+    server.answer("GET", REPORT, 404, { errcode: "M_NOT_FOUND" });
+    show("directory/reports", server, undefined, report().id);
+    await shows(D.reportGone);
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    render(null, root);
+    server.answer("GET", REPORT, 500, { errcode: "M_UNKNOWN" });
+    show("directory/reports", server, undefined, report().id);
+    await shows(D.failed);
+    expect(root.textContent).not.toContain(D.reportGone);
+  });
 });
 
 describe("refused servers and keywords", () => {
@@ -440,6 +562,19 @@ describe("refused servers and keywords", () => {
     );
     click(button(D.delete, row as Element));
     expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["*.spam.example"] });
+  });
+
+  it("have the server that another page led to in the form, and wait for the operator", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/rejected_servers`;
+    server.answer("GET", LIST, 200, { v: 1, items: [] });
+    server.answer("PUT", LIST, 200, { v: 1, items: ["hs2.usir.test"] });
+    show("directory/servers", server, undefined, "hs2.usir.test");
+    await shows(D.empty);
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("hs2.usir.test");
+    expect(server.callsTo("PUT", LIST)).toHaveLength(0);
+    click(button(D.add));
+    expect(await called(server, "PUT", LIST)).toEqual({ v: 1, items: ["hs2.usir.test"] });
   });
 
   it("include keywords, kept the same way", async () => {
