@@ -451,6 +451,27 @@ void main() {
     await seen.cancel();
   });
 
+  test('the own server ends chats and requests', () async {
+    final api = MockChatsApi(chats: [_active('a', _alice)]);
+    final requested = await api.startChat(
+      chat: _to(const ChatTarget.user(userId: _bob)),
+    );
+    api
+      ..serverBlocksPeer('a')
+      ..serverBlocksPeer(requested);
+    expect(
+      [for (final chat in api.chats) (chat.state, chat.ended)],
+      [
+        (ChatState.declined, ChatEnd.serverBlocked),
+        (ChatState.peerLeft, ChatEnd.serverBlocked),
+      ],
+    );
+    expect(
+      () => api.serverBlocksPeer('a'),
+      _throwsUsir('USIR_CHAT_WRONG_STATE', ErrorKind.conflict),
+    );
+  });
+
   test('accepting with "hide IP" needs a relay', () async {
     final api = MockChatsApi(relayAvailable: false);
     final id = api.receiveRequest(from: _alice)!;

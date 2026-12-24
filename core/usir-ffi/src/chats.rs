@@ -18,7 +18,7 @@ use usir_dm::view::{self, ChatRow, ChatView, LatestMessage};
 use usir_types::{CommunityRef, ConversationId, UserId, UsirError};
 
 use crate::api::chats::{
-    BlockedAccount, ChatAlert, ChatListDiff, ChatPreview, ChatRequest, ChatSettings, ChatState, ChatSummary,
+    BlockedAccount, ChatAlert, ChatEnd, ChatListDiff, ChatPreview, ChatRequest, ChatSettings, ChatState, ChatSummary,
     ChatTarget, MessagePath, NewChat,
 };
 use crate::communities;
@@ -181,6 +181,7 @@ impl From<ChatRow> for ChatSummary {
             peer_user_id: (!is_through_community(&chat)).then(|| chat.peer.to_string()),
             chat_id: chat.id.into_string(),
             state: chat.state.into(),
+            ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
             request: chat.request.map(Into::into),
             last_message: latest.map(Into::into),
             unread_count: unread,
@@ -289,6 +290,8 @@ impl From<ListChange<ChatSummary>> for ChatListDiff {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::Timestamp;
+
     use super::*;
 
     #[test]
@@ -301,5 +304,38 @@ mod tests {
         ] {
             assert_eq!(mark(&paths.iter().copied().collect()), marked);
         }
+    }
+
+    #[test]
+    fn the_app_learns_who_ended_a_chat() {
+        let chat = ChatView {
+            id: ConversationId::new("dm/!room"),
+            peer: UserId::new("@bob:peer.test"),
+            name: None,
+            display_name: None,
+            state: engine::ChatState::PeerLeft,
+            server_blocked: false,
+            request: None,
+            blocked: false,
+            alerts: Vec::new(),
+            settings: view::ChatSettings {
+                never_server: None,
+                never_server_on: false,
+                hide_ip: None,
+                hide_ip_on: false,
+                peer_never_server: None,
+            },
+            last_activity: Timestamp::from_millis(1),
+        };
+        let ended = |server_blocked| {
+            let chat = ChatView {
+                server_blocked,
+                ..chat.clone()
+            };
+            let (latest, unread) = (None, 0);
+            ChatSummary::from(ChatRow { chat, latest, unread }).ended
+        };
+        assert_eq!(ended(false), None);
+        assert_eq!(ended(true), Some(ChatEnd::ServerBlocked));
     }
 }

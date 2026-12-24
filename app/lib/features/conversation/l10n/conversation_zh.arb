@@ -60,6 +60,10 @@
   "@conversationPeerLeft": {
     "description": "A line in a private chat."
   },
+  "conversationServerBlocked": "你的服务器不再和对方的服务器来往，这段私聊结束了",
+  "@conversationServerBlocked": {
+    "description": "A line in a private chat: the operator of the user's server blocked the server of the peer."
+  },
   "conversationPeerConfirmed": "你确认了对方的新身份，之后的消息都发给新的身份",
   "@conversationPeerConfirmed": {
     "description": "A line in a private chat."

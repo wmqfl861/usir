@@ -2,7 +2,8 @@
 
 // The smoke test of an app build on the Android emulator and the iOS
 // simulator: on the mock core, sign up in two ways, go through the three
-// tabs, change settings and log out, the same scenarios as in test/.
+// tabs, change settings, log out and delete an account, the same scenarios
+// as in test/.
 //
 //   flutter test integration_test/smoke_test.dart -d <device>
 
@@ -13,6 +14,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 import '../test/scenarios/change_settings.dart';
+import '../test/scenarios/delete_account.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
@@ -36,7 +38,8 @@ void main() {
     await logOutAndDelete(tester);
   });
 
-  testWidgets('signs up with a key identity', (tester) async {
+  testWidgets('signs up with a key identity and deletes it', (tester) async {
     await keySignUp(tester, MockUsirApp());
+    await deleteKeyIdentity(tester);
   });
 }

@@ -15,6 +15,7 @@
   "conversationGapFailed": "Some messages are missing here. Tap to try again",
   "conversationChatStarted": "The chat is open. You can write to each other now",
   "conversationPeerLeft": "They left the chat",
+  "conversationServerBlocked": "Your server no longer deals with their server, so this chat is over",
   "conversationPeerConfirmed": "You confirmed their new identity. From here on messages go to it",
   "conversationMemberJoined": "{name} joined the community",
   "conversationMemberLeft": "{name} left the community",

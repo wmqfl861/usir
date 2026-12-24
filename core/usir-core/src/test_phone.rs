@@ -5,10 +5,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::join;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -19,11 +21,13 @@ use usir_testkit::matrix::{FakeDevices, FakeMatrix};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_testkit::server_api::{FakeServer, FakeServers, solve};
 use usir_types::archive::Mutation;
+use usir_types::crypto::ReauthCredential;
 use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, ServerAddress};
 use usir_types::{
-    Archive, Clock, DeviceId, Result, SecretAccess, SecretBytes, SecretStore, ServerApi, Servers, UserId, UsirError,
+    Archive, Clock, DeviceId, ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, ServerApi, Servers, UserId,
+    UsirError,
 };
 
 use crate::SystemClock;
@@ -380,6 +384,43 @@ pub(crate) async fn code_for(world: &World, reauth: &Reauth) -> String {
     reauth.send_code().await.unwrap();
     let mail = CodeAddress::Email(ALICE.to_owned());
     world.server.last_code(&mail).unwrap()
+}
+
+/// Does `action`, for which time passes whenever something waits for that.
+pub(crate) async fn in_time<T>(world: &World, action: impl Future<Output = T>) -> T {
+    let mut action = pin!(action);
+    loop {
+        tokio::select! {
+            biased;
+            done = &mut action => return done,
+            () = eventually(|| world.clock.pending_sleeps() > 0) => {
+                world.clock.advance_to_next();
+            }
+        }
+    }
+}
+
+/// A credential that no server has given.
+pub(crate) fn no_credential() -> ReauthCredential {
+    ReauthCredential::new("none".to_owned())
+}
+
+/// Has the server delete the account with `deletion`, without the phone
+/// hearing of it: the answer to the request that comes after `answered` others
+/// gets lost, and nothing reaches the server until the phone gives up.
+pub(crate) async fn delete_unheard<T>(world: &World, answered: u32, deletion: impl Future<Output = Result<T>>) {
+    let clock = &world.clock;
+    world.server.lose_answer_after(answered);
+    let (failed, ()) = join(deletion, async {
+        for wait in [1, 2, 4].map(Duration::from_secs) {
+            eventually(|| clock.next_deadline() == Some(clock.now().saturating_add(wait))).await;
+            world.server.set_reachable(false);
+            clock.advance_to_next();
+        }
+    })
+    .await;
+    assert_eq!(failed.err().unwrap().kind, ErrorKind::Network);
+    world.server.set_reachable(true);
 }
 
 /// Waits for something that happens in the background.

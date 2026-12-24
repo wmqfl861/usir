@@ -58,6 +58,10 @@
   "@accountTakeoverEnded": {
     "description": "Notice on the first page after a takeover from another phone ended early."
   },
+  "accountDeletedHere": "账号已经注销，这台手机上的聊天记录也删掉了。",
+  "@accountDeletedHere": {
+    "description": "Notice on the first page: the server had deleted the account at the wish of the user, who only learns of it now"
+  },
   "accountMethodEmail": "邮箱",
   "@accountMethodEmail": {
     "description": "A way to sign up and log in."

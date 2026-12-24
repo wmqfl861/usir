@@ -118,6 +118,36 @@ void main() {
     expect(find.text(ben), findsOneWidget);
   });
 
+  testWidgets('says of a chat that is over whose doing it was', (tester) async {
+    const byServer = ChatEnd.serverBlocked;
+    final rows = [
+      (ChatState.peerLeft, null, '对方已退出'),
+      (ChatState.peerLeft, byServer, '已结束'),
+      (ChatState.declined, null, '对方没有接受请求'),
+      (ChatState.declined, byServer, '你的服务器不再和对方的服务器来往'),
+    ];
+    await pumpPage(
+      tester,
+      signedIn(
+        MockChatsApi(
+          chats: [
+            for (final (index, (state, ended, _)) in rows.indexed)
+              chatWith(id: '$index', state: state, ended: ended),
+          ],
+        ),
+      ),
+      const MessagesPage(),
+    );
+    for (final (index, (_, _, text)) in rows.indexed) {
+      final row = key('chat.$index');
+      expect(
+        find.descendant(of: row, matching: find.textContaining(text)),
+        findsOneWidget,
+        reason: text,
+      );
+    }
+  });
+
   testWidgets('a request is a notice until it is accepted', (tester) async {
     final chats = MockChatsApi();
     await pumpPage(tester, signedIn(chats), const MessagesPage());

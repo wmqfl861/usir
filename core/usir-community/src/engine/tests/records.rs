@@ -47,12 +47,25 @@ async fn what_the_phone_has_can_be_seen_without_a_login() {
         let handles: BTreeSet<_> = members.iter().map(|entry| entry.handle.clone()).collect();
         assert_eq!(handles.len(), members.len());
         assert!(members.iter().all(|entry| entry.actions.is_empty()));
+        // Their messages have the same handles and names.
+        for id in [&user("owner"), &admin.id, &bob.id] {
+            let sender = kept.sender(&c.space, id).unwrap();
+            assert_eq!(handles.contains(&sender.handle), *id != bob.id || member.id == bob.id);
+            let handle = sender.handle.clone();
+            let shown = if handles.contains(&handle) {
+                member.engine.sender(&c.space, id).unwrap()
+            } else {
+                view::sender(&SpaceState::default(), id, String::new())
+            };
+            assert_eq!(sender, view::Sender { handle, ..shown });
+        }
         assert_eq!(members.into_iter().map(without_handles).collect::<Vec<_>>(), expected);
     }
     let kept = kept_by(&bob).await;
     let elsewhere = RoomId::new("!elsewhere");
     assert_eq!(kept.view(&elsewhere, now), None);
     assert_eq!(kept.members(&elsewhere, now), None);
+    assert_eq!(kept.sender(&elsewhere, &bob.id), None);
 }
 
 /// What the account is out of is there as well, with what became of it.

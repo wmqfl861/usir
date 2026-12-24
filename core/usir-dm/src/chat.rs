@@ -239,6 +239,10 @@ pub(crate) struct Chat {
     pub updating: Option<Timestamp>,
     #[serde(default)]
     pub extra_account: bool,
+    /// The server of this account ended the chat, or the request: its
+    /// operator has blocked the server of the peer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_blocked: bool,
     /// The peer's devices that have the request, or for an incoming one the
     /// device that sent it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -324,6 +328,7 @@ impl Chat {
             registration,
             standing: Standing::Proceed,
             extra_account: false,
+            server_blocked: false,
             requested: BTreeSet::new(),
             requested_from: None,
             looked: None,

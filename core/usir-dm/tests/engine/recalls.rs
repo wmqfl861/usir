@@ -79,9 +79,10 @@ fn what_went_through_the_server_is_gone_there_and_on_both_phones() {
         world.outgoing(&alice, &chat, &id),
         through_server(OutgoingState::Delivered)
     );
+    assert_eq!(world.unread(&bob, &chat), 1);
     world.sync(&bob);
     only_the_recall(&mut world, &bob, &chat);
-    assert_eq!(world.unread(&bob, &chat), 1);
+    assert_eq!(world.unread(&bob, &chat), 0, "there is nothing left to read");
     assert_eq!(bob.view(&chat), shown);
 
     // Once is enough.
@@ -800,8 +801,7 @@ fn a_peer_that_takes_back_and_leaves_before_this_phone_hears_of_it_is_understood
         world.pass(HOUR);
         all_is_done(&mut world, &[&alice, &bob]);
         assert_eq!(world.messages(&alice, &chat), said(&[("bob", RECALLED)]));
-        // It counts when it came before the recall.
-        assert_eq!(world.unread(&alice, &chat), u32::from(!late));
+        assert_eq!(world.unread(&alice, &chat), 0);
         assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
     }
 }

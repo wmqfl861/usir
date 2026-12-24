@@ -88,17 +88,17 @@ impl App {
 
     /// What the messages of a conversation say.
     async fn says(&self, conversation: &ConversationId) -> Vec<String> {
-        let latest = Window::Latest { limit: 100 };
-        let messages = self
-            .modules()
-            .await
-            .archive
-            .messages(conversation, latest)
-            .await
-            .unwrap();
-        let body = |content: &Value| content["body"].as_str().unwrap().to_owned();
-        messages.iter().map(|message| body(&message.content)).collect()
+        said(&*self.modules().await.archive, conversation).await
     }
+}
+
+/// What the messages of a conversation in the archive say.
+async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<String> {
+    let latest = Window::Latest { limit: 100 };
+    let messages = archive.messages(conversation, latest).await.unwrap();
+    let messages = messages.iter().filter(|message| !message.is_note());
+    let body = |content: &Value| content["body"].as_str().unwrap().to_owned();
+    messages.map(|message| body(&message.content)).collect()
 }
 
 struct Chats {
@@ -400,7 +400,10 @@ async fn unread_messages_are_counted() {
     in_time(&world, || ready(are(&[0, 1, 2]))).await;
     let read = bob.online.with(|modules| {
         let chat = chat.clone();
-        async move { modules.chats.mark_read(&chat).await }
+        async move {
+            let latest = modules.archive.messages(&chat, Window::Latest { limit: 1 }).await?;
+            modules.chats.mark_read(&chat, &latest[0].id).await
+        }
     });
     read.await.unwrap();
     eventually(|| are(&[0, 1, 2, 0])).await;
@@ -518,8 +521,7 @@ async fn everything_rests_and_goes_on() {
         all_rest().await;
     }
     let archive = bob.account.state().archive.unwrap();
-    let latest = Window::Latest { limit: 100 };
-    assert_eq!(archive.messages(&chat, latest).await.unwrap().len(), 1);
+    assert_eq!(said(&*archive, &chat).await, ["before"]);
     assert!(!bob.is_at_work().await);
 
     rest.go_on().await;

@@ -292,7 +292,7 @@ enum Command {
     },
     SendNow(ConversationId, MessageId, Reply<()>),
     Recall(ConversationId, MessageId, Reply<()>),
-    MarkRead(ConversationId, Reply<()>),
+    MarkRead(ConversationId, MessageId, Reply<()>),
     Nudge(ConversationId, Reply<()>),
     SetNeverServer(ConversationId, Option<bool>, Reply<()>),
     SetHideIp(ConversationId, Option<bool>, Reply<()>),
@@ -542,9 +542,12 @@ impl Engine {
         self.call(|reply| Command::Nudge(chat.clone(), reply)).await
     }
 
-    /// The user has seen the messages of a chat: none is unread.
-    pub async fn mark_read(&self, chat: &ConversationId) -> Result<()> {
-        self.call(|reply| Command::MarkRead(chat.clone(), reply)).await
+    /// The user has seen the messages of a chat up to `last` and including
+    /// it. Unread are only those behind it then. Fails with
+    /// `USIR_CLIENT_NOT_FOUND` when there is no such message.
+    pub async fn mark_read(&self, chat: &ConversationId, last: &MessageId) -> Result<()> {
+        self.call(|reply| Command::MarkRead(chat.clone(), last.clone(), reply))
+            .await
     }
 
     /// Sets the chat's own "never through the server", or with `None` has it

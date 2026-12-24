@@ -55,6 +55,12 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesPeerLeft => '对方已退出';
 
   @override
+  String get messagesEnded => '已结束';
+
+  @override
+  String get messagesServerBlocked => '你的服务器不再和对方的服务器来往';
+
+  @override
   String get messagesBlocked => '已拉黑';
 
   @override
@@ -310,6 +316,13 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesPeerLeftPanel => '对方退出了这段私聊，你发的消息对方收不到。记录还在这台手机上。';
+
+  @override
+  String get messagesServerBlockedPanel =>
+      '你的服务器不再和对方的服务器来往，这段私聊结束了。记录还在这台手机上。';
+
+  @override
+  String get messagesRequestVoidPanel => '你的服务器不再和对方的服务器来往，这个请求作废了。';
 
   @override
   String get messagesBlockedPanel => '你拉黑了对方，收不到对方的消息，也不能发送。';

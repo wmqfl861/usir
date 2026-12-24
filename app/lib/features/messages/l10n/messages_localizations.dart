@@ -177,6 +177,18 @@ abstract class MessagesLocalizations {
   /// **'对方已退出'**
   String get messagesPeerLeft;
 
+  /// State of a private chat in the list: the user's server ended it. A tag.
+  ///
+  /// In zh, this message translates to:
+  /// **'已结束'**
+  String get messagesEnded;
+
+  /// State of a private chat in the list: the request can no longer reach the peer, as the operator of the user's server blocked the server of the peer.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不再和对方的服务器来往'**
+  String get messagesServerBlocked;
+
   /// State of a private chat in the list: the user blocked the peer. A tag.
   ///
   /// In zh, this message translates to:
@@ -638,6 +650,18 @@ abstract class MessagesLocalizations {
   /// In zh, this message translates to:
   /// **'对方退出了这段私聊，你发的消息对方收不到。记录还在这台手机上。'**
   String get messagesPeerLeftPanel;
+
+  /// At the bottom of the page of a chat that the user's server ended.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不再和对方的服务器来往，这段私聊结束了。记录还在这台手机上。'**
+  String get messagesServerBlockedPanel;
+
+  /// At the bottom of the page of a chat whose request the user's server ended before the peer answered.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不再和对方的服务器来往，这个请求作废了。'**
+  String get messagesRequestVoidPanel;
 
   /// At the bottom of the page of a chat whose peer the user blocked.
   ///
