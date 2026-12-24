@@ -164,7 +164,8 @@ enum CommunityGroup {
 extension GroupOfCommunity on CommunityView {
   /// How long an application that was turned down stays in sight, a joining
   /// that a server undid, and a community that ended for the user without
-  /// their doing: nothing else takes them off the page.
+  /// their doing, unless they delete it. After that it leaves the page by
+  /// itself.
   static const inSight = Duration(days: 7);
 
   /// Where it stands.

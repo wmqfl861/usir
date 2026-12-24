@@ -95,6 +95,9 @@ CLOSED = {"join_rule": "invite"}
 PRESENT = frozenset({"join", "invite", "knock"})
 #: When a merge changed something about more members than this, a pass looks at everyone.
 MANY = 100
+#: How often the others are asked for a channel that was lost, while one of them may have it that
+#: does not answer: with the delays above for about an hour. Nobody can use it until then.
+LOST_TRIES = 11
 
 _SPACE_FILTER = [
     *((t, None) for t in sorted(ev.DESIRED_TYPES)),
@@ -168,11 +171,17 @@ class _Community:
     merged: dict[str, int] = field(default_factory=dict)
     #: Those that have to wait until they are put right.
     left_alone: set[str] = field(default_factory=set)
+    #: The rooms of channels that this server lost and may still get back, by key.
+    awaited: dict[str, str] = field(default_factory=dict)
 
     @property
     def arriving(self) -> bool:
         """Whether someone is still to be let in somewhere."""
         return any(self.arrivals.values())
+
+    def merged_since(self, room_id: str, place: int) -> None:
+        """Merges changed something in a channel after this place."""
+        self.merged[room_id] = min(place, self.merged.get(room_id, place))
 
     def decide_anew(self, scope: Scope) -> None:
         """Nobody of ``scope`` is let in before the pass that looks at them."""
@@ -293,13 +302,22 @@ class Reconciler:
             return
         if event.room_id != space_id:
             state = self._communities.setdefault(space_id, _Community())
-            state.merged.setdefault(event.room_id, before)
+            state.merged_since(event.room_id, before)
         members = {user for event_type, user in changed if event_type == plan.MEMBER}
         if len(members) > MANY:
             scope = Scope(everything=True)
         else:
             scope = Scope(settings=len(members) < len(changed), members=members)
         self.schedule(space_id, scope, delay_ms=0)
+
+    def came_back(self, space_id: str, channels: Mapping[str, int]) -> None:
+        """This server has again what it had lost of a community (``recovery``). Look at all of
+        it. Its own events came back too, and nobody looked at what they changed in these
+        channels since a place."""
+        state = self._communities.setdefault(space_id, _Community())
+        for room_id, place in channels.items():
+            state.merged_since(room_id, place)
+        self.schedule(space_id, Scope(everything=True))
 
     async def run(self, space_id: str, *, arrivals: bool = True) -> None:
         """Run passes until no trigger is left and everyone is let into the channels, or
@@ -334,8 +352,8 @@ class Reconciler:
         elif (
             state.retry.empty
             and not state.arriving
-            # That mark stays until another server has answered.
-            and not (self._recovery is not None and self._recovery.behind(space_id))
+            # That mark stays until other servers have told all they can.
+            and not (self._recovery is not None and self._recovery.unfinished(space_id))
         ):
             await self._store.set_pending(space_id, None)
 
@@ -406,13 +424,11 @@ class Reconciler:
             await self._welcome_owner(space_id, desired)
             await self._store.update_space(space_id, now, state=ACTIVE)
         rows = await self._store.channels(space_id)
-        if since > 0:  # own events came back too, and nobody looked at what they changed
-            state.merged |= {room.room_id: since for room in self._listed(rows)}
         await self._put_back_in_channels(space_id, self._listed(rows), state)
         new_rooms: list[plan.ChannelRoom] = []
         if scope.settings or scope.everything or changed or self._needs_rooms(desired, rows):
             rows, new_rooms = await self._sync_channels(
-                space_id, desired, rows, space_state, restored=restored
+                space_id, desired, rows, space_state, state, restored=restored
             )
             cause = _latest_desired(space_state)
             await self._apply_settings(space_id, desired, rows, space_state, cause)
@@ -506,7 +522,8 @@ class Reconciler:
                     del merged[room_id]
         finally:
             state.left_alone = set(merged)
-            state.merged |= merged  # what came meanwhile came after that
+            for room_id, place in merged.items():
+                state.merged_since(room_id, place)
 
     # -- 1. desired state -----------------------------------------------------
 
@@ -691,6 +708,7 @@ class Reconciler:
         desired: Desired,
         rows: list[ChannelRow],
         space_state: Mapping[tuple[str, str], StateEvent],
+        state: _Community,
         *,
         restored: bool = False,
     ) -> tuple[list[ChannelRow], list[plan.ChannelRoom]]:
@@ -704,6 +722,7 @@ class Reconciler:
             if key not in wanted:
                 await self._store.mark_channel(channel_row.channel_id, removed_ts=now)
         new_rooms = []
+        awaited: dict[str, str] = {}
         for spec in desired.channels.channels:
             channel_row = current.get(spec.key)
             if channel_row is not None and channel_row.room_id is not None:
@@ -711,7 +730,15 @@ class Reconciler:
                     continue
                 # Recorded while Synapse created the room, which then failed.
                 await self._store.set_channel_room(channel_row.channel_id, None)
-            room_id = await self._lost_channel(space_id, spec, space_state) if restored else None
+            room_id = None
+            if restored or spec.key in state.awaited:
+                room_id = self._stated_room(spec, space_state)
+            if room_id is not None:
+                is_back = await self._is_back(space_id, room_id)
+                if is_back is None:
+                    awaited[spec.key] = room_id
+                    continue
+                room_id = room_id if is_back else None
             if channel_row is None:
                 created_ts = await self._created_ts(room_id) if room_id is not None else None
                 channel_row = ChannelRow(
@@ -733,6 +760,8 @@ class Reconciler:
                     room_id, spec.key, spec.kind, channel_row.created_ts, channel_row.created_by
                 )
             )
+
+        state.awaited = awaited
 
         async def end(channel_row: ChannelRow) -> None:
             await self._end_channel(space_id, channel_row, created_by)
@@ -774,25 +803,35 @@ class Reconciler:
         logger.info("created a channel room of kind %s", spec.kind)
         return room_id
 
-    async def _lost_channel(
-        self,
-        space_id: str,
-        spec: ev.ChannelSpec,
-        space_state: Mapping[tuple[str, str], StateEvent],
+    @staticmethod
+    def _stated_room(
+        spec: ev.ChannelSpec, space_state: Mapping[tuple[str, str], StateEvent]
     ) -> str | None:
-        """The room of a channel that this server created since the backup and lost, if it could
-        get it back: the space says which one it is."""
+        """The room of a channel that this server created since a backup and does not know any
+        more: the space says which one it is."""
         status = space_state.get((ev.STATUS, ""))
         channels = plain(status.content).get("channels") if status is not None else None
         room_id = channels.get(spec.key) if isinstance(channels, dict) else None
-        if not isinstance(room_id, str) or self._recovery is None:
-            return None
-        if await self._created_ts(room_id) is None:
-            if not await self._recovery.rejoin(space_id, room_id):
-                logger.warning("nobody has a channel any more that was lost; it is created anew")
-                return None
-            logger.info("got a channel back that was lost")
-        return room_id
+        return room_id if isinstance(room_id, str) else None
+
+    async def _is_back(self, space_id: str, room_id: str) -> bool | None:
+        """Whether this server has a channel again that it had lost. None if it may still get it
+        back: until then the space goes on to name that room, or the others would delete it."""
+        if await self._created_ts(room_id) is not None:
+            return True
+        key = (room_id, self.service)
+        tried, until = self._backoff.get(key, (0, 0))
+        if until <= self._clock_ms() and self._recovery is not None:
+            is_back = await self._recovery.rejoin(space_id, room_id)
+            if is_back is not None or tried == LOST_TRIES:
+                self._backoff.pop(key, None)
+                if is_back:
+                    logger.info("got a channel back that was lost")
+                else:
+                    logger.warning("nobody has a channel that was lost; it is created anew")
+                return bool(is_back)
+        self._retry(space_id, Scope(settings=True), self._back_off(key))
+        return None
 
     async def _end_channel(self, space_id: str, row: ChannelRow, cause: str) -> None:
         """From now on nobody can write in this channel, which the space lists no more;
@@ -1278,7 +1317,7 @@ class Reconciler:
         rejected = await self._store.rejected(space_id, STATUS_REJECTED)
         status = ev.Status(
             processed_event_id=processed.event_id,
-            channels={room.key: room.room_id for room in listed},
+            channels={**state.awaited, **{room.key: room.room_id for room in listed}},
             rejected=tuple(
                 ev.Rejected(r.event_id, r.event_type, r.reason, r.state_key) for r in rejected
             ),

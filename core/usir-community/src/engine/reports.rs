@@ -100,8 +100,8 @@ const AT_ONCE: usize = 8;
 /// runs the community. After that the report goes out later.
 const ASKED_WITHIN: Duration = Duration::from_secs(5);
 
-const SENT_PREFIX: &str = "report/sent/";
-const RECEIVED_PREFIX: &str = "report/got/";
+pub(super) const SENT_PREFIX: &str = "report/sent/";
+pub(super) const RECEIVED_PREFIX: &str = "report/got/";
 
 /// Whom or what a member reports to the owner and admins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -611,6 +611,12 @@ impl Reports {
     fn used_key(&self, user: &UserId) -> Option<MasterKey> {
         let went = self.sent.values().filter_map(|out| out.to.get(user)?.went.as_ref());
         went.max_by_key(|went| went.at).map(|went| went.master_key.clone())
+    }
+
+    /// Lets go of those in the community `space`.
+    pub(super) fn forget(&mut self, space: &RoomId) {
+        self.sent.retain(|(of, _), _| of != space);
+        self.received.retain(|(of, _, _), _| of != space);
     }
 
     /// The user confirmed who `user` is: what they have not got yet is due.

@@ -14,7 +14,6 @@ text, and the directory's log and database hold no account IDs and no addresses.
 """
 
 import atexit
-import datetime
 import sys
 import time
 
@@ -25,6 +24,7 @@ from devenv import (
     Results,
     compose,
     directory_said,
+    log_time,
     login,
     logs,
     need,
@@ -37,7 +37,7 @@ from devenv import (
 LISTING = "org.usir.community.listing"
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 tag = str(int(time.time()))
 word = unique_word()
 

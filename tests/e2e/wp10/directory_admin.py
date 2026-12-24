@@ -20,7 +20,6 @@ back as they were.
 
 import atexit
 import base64
-import datetime
 import json
 import sys
 import time
@@ -35,6 +34,7 @@ from devenv import (
     Results,
     admin_session,
     directory_said,
+    log_time,
     login,
     logs,
     need,
@@ -50,7 +50,7 @@ ONE, TWO = "hs1.usir.test", "hs2.usir.test"
 BACKEND = "http://127.0.0.1:8009"  # hs2's public_baseurl: the backend's origin
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 tag = str(int(time.time()))
 word = unique_word()
 notes = [f"备注甲 {tag}", f"备注乙 {tag}", f"备注丙 {tag}"]

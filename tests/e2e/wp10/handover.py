@@ -44,7 +44,6 @@ do with is refused as before.
 
 import atexit
 import base64
-import datetime
 import json
 import secrets
 import sys
@@ -66,6 +65,7 @@ from devenv import (
     handed_to,
     in_directory_queue,
     join,
+    log_time,
     login,
     logs,
     look_kept,
@@ -90,7 +90,7 @@ SILENT = "hs1:8008"
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 
 compose("restart", "hs1", "hs2")
 wait_healthy(HS1)

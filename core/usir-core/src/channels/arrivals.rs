@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use usir_community::KeptCommunity;
 use usir_types::archive::{Mutation, Window};
 use usir_types::matrix::{KeyRule, RoomEvent, SyncItem, TimelineGap};
 use usir_types::{ConversationId, MessageId, Result, RoomId, Timestamp, UserId};
@@ -107,18 +108,26 @@ impl Inner {
     }
 
     /// The account is not in `room` any more. What it had of it stays, but
-    /// nothing of that waits to be read.
+    /// nothing of that waits to be read. When the user has deleted the
+    /// community meanwhile ([`Channels::forget`](super::Channels::forget)),
+    /// nothing stays: this is the last that comes of the channel.
     async fn leave(&self, room: &RoomId) -> Result<()> {
         let _writing = self.writing.lock().await;
         let id = ConversationId::of_channel(room);
         let Some(conversation) = self.archive.conversation(&id).await? else {
             return Ok(());
         };
+        let mut about = About::of(&conversation);
+        if let Some(space) = &about.space
+            && !KeptCommunity::is_there(&*self.archive, space).await?
+        {
+            self.archive.commit(self.without(room).await?).await?;
+            return Ok(());
+        }
         if self.archive.unread(&id).await? == 0 {
             return Ok(());
         }
         let last = messages(&*self.archive, &id, Window::Latest { limit: 1 }).await?;
-        let mut about = About::of(&conversation);
         about.read = about.read.max(last.first().map(|message| message.timestamp));
         let changes = vec![
             Mutation::PutConversation(about.into_record(room, conversation.last_activity)?),

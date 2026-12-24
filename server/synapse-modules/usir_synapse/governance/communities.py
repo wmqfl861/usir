@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from usir_synapse.common.rooms import RoomKinds
     from usir_synapse.common.router import Router
     from usir_synapse.common.tunables import Tunables
-    from usir_synapse.governance.actions import ActionLog
+    from usir_synapse.governance.actions import ActionLog, Entry
 
 logger = logging.getLogger(__name__)
 
@@ -190,26 +190,33 @@ class Closures:
     def __init__(self, db: DatabaseRunner) -> None:
         self._db = db
 
-    async def close(self, closure: Closure) -> tuple[Closure, Closure | None]:
+    async def close(
+        self, closure: Closure, *, along: DatabaseRunner | None = None
+    ) -> tuple[Closure, Closure | None]:
         """What is on the list now, and what was: a community that is being closed already
-        keeps its times, and only what is written about it changes."""
-        return await self._db.run_db_interaction("usir_governance_close", _close_txn, closure)
+        keeps its times, and only what is written about it changes. ``along``: what logs the
+        change with it (``ActionLog.along``), as for ``write`` and ``reopen``."""
+        return await (along or self._db).run_db_interaction(
+            "usir_governance_close", _close_txn, closure
+        )
 
     async def write(
-        self, space_id: str, note: str | None, told: Told
+        self, space_id: str, note: str | None, told: Told, *, along: DatabaseRunner | None = None
     ) -> tuple[Closure, Closure] | None:
         """How it is after and before only what is written about it has changed. None when it
         is not being closed: this never closes anything."""
-        return await self._db.run_db_interaction(
+        return await (along or self._db).run_db_interaction(
             "usir_governance_closure_write", _write_txn, space_id, note, told
         )
 
     async def get(self, space_id: str) -> Closure | None:
         return await self._db.run_db_interaction("usir_governance_closure_get", _get, space_id)
 
-    async def reopen(self, space_id: str, now: int) -> Closure | None:
+    async def reopen(
+        self, space_id: str, now: int, *, along: DatabaseRunner | None = None
+    ) -> Closure | None:
         """None when it is not being closed, or its time has come."""
-        return await self._db.run_db_interaction(
+        return await (along or self._db).run_db_interaction(
             "usir_governance_reopen", _reopen_txn, space_id, now
         )
 
@@ -297,6 +304,23 @@ def _write(txn: Any, before: Closure, note: str | None, told: Told) -> Closure:
         (note, told.reason, told.message, before.space_id),
     )
     return replace(before, note=note, told=told)
+
+
+def _what_changed(done: tuple[Closure, Closure | None] | None) -> list[Entry]:
+    """What the log gets of ``Closures.close`` and ``write``."""
+    if done is None:
+        return []
+    closure, before = done
+    space_id, note, told = closure.space_id, closure.note, closure.told
+    entries: list[Entry] = []
+    if before is None:
+        entries.append(("community.close", space_id, note))
+        before = replace(closure, told=NOTHING)
+    if note != before.note:
+        entries.append(("community.note", space_id, note))
+    if told != before.told:
+        entries.append(("community.tell", space_id, told.for_the_log()))
+    return entries
 
 
 def _reopen_txn(txn: Any, space_id: str, now: int) -> Closure | None:
@@ -387,38 +411,31 @@ class CommunitiesAdmin:
             if await self._space_of_another_server(space_id):
                 raise UsirError(USIR_GOVERNANCE_NOT_LOCAL)
             raise UsirError(USIR_COMMUNITY_NOT_FOUND)
-        name = (await self._api.get_room_state(space_id, [(NAME, "")])).get((NAME, ""))
+        state = await self._api.get_room_state(space_id, [(NAME, ""), (DISSOLVED, "")])
+        if (DISSOLVED, "") in state:
+            raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
         async with turn(self._lock):
             now = self._clock_ms()
             days = int(self._tunables.get(CLOSURE_DAYS))
-            closure, before = await self.closures.close(
-                Closure(space_id, CLOSING, name_of(name), note, now, now + days * DAY_MS, told)
+            name = name_of(state.get((NAME, "")))
+            closure, _before = await self.closures.close(
+                Closure(space_id, CLOSING, name, note, now, now + days * DAY_MS, told),
+                along=self._log.along(who, _what_changed),
             )
             if not await self._see_to(closure):
                 raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
-        if before is None:
-            await self._log.record(who, "community.close", space_id, note)
-            before = replace(closure, told=NOTHING)
-        return await self._written(who, closure, before)
+        return 200, {"v": 1, "community": closure.body()}
 
     async def write(self, call: Call) -> tuple[int, dict[str, Any]]:
         """``updateCommunityClosure``."""
         who = actor(call)
         space_id = self._space_id(call)
-        written = await self.closures.write(space_id, *note_and_told(call))
+        written = await self.closures.write(
+            space_id, *note_and_told(call), along=self._log.along(who, _what_changed)
+        )
         if written is None:
             raise SynapseError(404, "not being closed", Codes.NOT_FOUND)
-        return await self._written(who, *written)
-
-    async def _written(
-        self, who: str, closure: Closure, before: Closure
-    ) -> tuple[int, dict[str, Any]]:
-        """The answer, once the log has what is written now and was not before."""
-        space_id, note, told = closure.space_id, closure.note, closure.told
-        if note != before.note:
-            await self._log.record(who, "community.note", space_id, note)
-        if told != before.told:
-            await self._log.record(who, "community.tell", space_id, told.for_the_log())
+        closure, _before = written
         return 200, {"v": 1, "community": closure.body()}
 
     async def for_owner(self, call: Call) -> tuple[int, dict[str, Any]]:
@@ -436,13 +453,14 @@ class CommunitiesAdmin:
     async def reopen(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         space_id = self._space_id(call)
+        entry = ("community.reopen", space_id, None)
+        log = self._log.along(who, lambda closure: [] if closure is None else [entry])
         async with turn(self._lock):
-            closure = await self.closures.reopen(space_id, self._clock_ms())
+            closure = await self.closures.reopen(space_id, self._clock_ms(), along=log)
             if closure is None:
                 raise SynapseError(404, "not being closed", Codes.NOT_FOUND)
             if not await self._see_to(closure):
                 raise UsirError(USIR_COMMUNITY_DISSOLVED, "the community is dissolved")
-        await self._log.record(who, "community.reopen", space_id, None)
         return 200, {"v": 1}
 
     async def list(self, call: Call) -> tuple[int, dict[str, Any]]:

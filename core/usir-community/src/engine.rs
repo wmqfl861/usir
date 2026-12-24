@@ -198,8 +198,9 @@ use manage::Permission;
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
 pub use operator::ByOperator;
 use origin::{Created, read_space};
+pub use outside::Forgetting;
 use outside::at_hand;
-use people::{Person, read_people, read_person, set_person};
+use people::{Person, read_people, read_person};
 use pictures::Pictures;
 pub use pins::{AnnouncementState, MAX_PINNED};
 use profile::{Look, OwnProfile};
@@ -1084,7 +1085,7 @@ impl Engine {
             spaces.iter().filter(over).cloned().collect()
         };
         for space in &ended {
-            self.forget(space).await?;
+            self.forget(space, Vec::new()).await?;
         }
         spaces.retain(|space| !ended.contains(space));
         // Until then the member can write in no channel.
@@ -1231,7 +1232,7 @@ impl Engine {
             Err(e) => return Err(e),
         };
         if self.lock().followed.get(space).is_some_and(|f| self.only_invited(f)) {
-            return self.forget(space).await;
+            return self.forget(space, Vec::new()).await;
         }
         self.set_own_space_membership(space, Membership::Leave);
         if let Some(f) = self.lock().followed.get_mut(space) {
@@ -1912,7 +1913,7 @@ impl Engine {
             return self.follow_up(space).await;
         }
         if own && self.ends_invitation(space, &entry) {
-            return self.forget(space).await;
+            return self.forget(space, Vec::new()).await;
         }
         if own && self.only_taken_back(space, &entry) {
             self.persist(space).await?;

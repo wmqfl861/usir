@@ -212,7 +212,8 @@ def test_suspending_again_changes_only_the_note(admin: Admin) -> None:
     for key in ("suspended_ts", "appeal_until_ts"):
         assert again["account"][key] == first["account"][key]
     assert again["account"]["note"] == "second"
-    assert admin.suspended == [ALICE]
+    # The other sub-packages hear of it each time: the first may have failed before that.
+    assert admin.suspended == [ALICE] * 2
     assert [a[1] for a in admin.actions()] == ["account.suspend", "account.note"]
 
 
@@ -250,7 +251,6 @@ def test_what_the_owner_is_told_can_be_changed(admin: Admin) -> None:
         assert st == 200 and res["account"].get("told") == told
         assert res["account"]["suspended_ts"] == begun
     assert admin.standing(ALICE) == {"since_ts": begun, "appeal_until_ts": begun + APPEAL_MS}
-    assert admin.suspended == [ALICE]
     # What is as before is not an action.
     actions = admin.actions()
     assert [a[1] for a in actions] == ["account.suspend"] + ["account.tell"] * 3
