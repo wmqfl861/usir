@@ -28,9 +28,14 @@ afterEach(() => {
   root.remove();
 });
 
-function show(server: FakeServer, items: BlockedServer[], onSessionEnded: () => void = () => {}) {
+function show(
+  server: FakeServer,
+  items: BlockedServer[],
+  { about, onSessionEnded = () => {} }: { about?: string; onSessionEnded?: () => void } = {},
+) {
   server.answer("GET", LIST, 200, { v: 1, items });
-  render(<ServersPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+  const props = { about, onSessionEnded };
+  render(<ServersPage api={new AdminApi(server.fetch)} {...props} />, root);
 }
 
 function form(): HTMLFormElement {
@@ -94,6 +99,17 @@ describe("the blocked servers", () => {
     await vi.waitFor(() =>
       expect(names()).toEqual(["*.bad.example", "spam.example", "zzz.example"]),
     );
+  });
+
+  it("begin with the server that the page is about in the form, and block nothing yet", async () => {
+    const server = new FakeServer();
+    server.answer("PUT", `${LIST}/spam.example`, 200, { v: 1, server: SPAM });
+    show(server, [], { about: "spam.example" });
+    await page.shows(C.empty);
+    expect((form().querySelector("input") as HTMLInputElement).value).toBe("spam.example");
+    expect(root.querySelector("section .confirm")).toBeNull();
+    block("spam.example");
+    await vi.waitFor(() => expect(names()).toEqual(["spam.example"]));
   });
 
   it("take nothing before the confirmation, and ask again about another entry", async () => {

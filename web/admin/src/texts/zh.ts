@@ -117,6 +117,48 @@ export const REPORT_TEXT = {
   resolveHint:
     "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。备注一直留着，里面不要写举报人是谁。",
   changeResolution: "改处理结果",
+  onlyAbout: (subject: string) => `只列出关于 ${subject} 的举报。`,
+  /** Buttons to the pages of what was reported follow. */
+  goTo: "去处理：",
+  goToCommunity: "这个社群",
+  goToAccount: (user: string) => `账号 ${user}`,
+  goToServer: (server: string) => `服务器 ${server}`,
+  /** What an account has to do with the report. */
+  isReported: "被举报的",
+  isOwner: "群主",
+  hasSent: (n: number) => `证据里有 ${n} 条是它发的`,
+} as const;
+
+/** What an operator sees of a community or an account before they decide (subject.tsx). */
+export const SUBJECT_TEXT = {
+  unnamed: "（没有名称）",
+  createdHere: "建在本服务器上",
+  members: (all: number, here: number) =>
+    all === here ? `${all} 名成员` : `${all} 名成员，其中本服务器的 ${here} 名`,
+  created: (time: string) => `${time} 建立`,
+  listed: "群主上架了",
+  owner: (user: string) => `群主：${user}`,
+  closing: "正在关闭",
+  dissolved: "已经解散",
+  blocked: "已经屏蔽",
+  unknown: "这台服务器不认识这个社群：这里没有人加入过它，或者它已经没有了。",
+  owned: "名下的社群：",
+  reports: "关于它的举报：",
+  actions: "对它做过的操作：",
+  count: (n: number, more: boolean) => (more ? `${n} 条以上` : `${n} 条`),
+  none: "没有",
+  onlyThis: "只有这一条",
+  unavailable: "读不到",
+  look: "去看",
+  ownerAccount: "群主的账号",
+  files: "它在这台服务器上的文件",
+} as const;
+
+/** How to get into a community, in the words of the app. */
+export const JOIN_MODES = {
+  open: "自由加入",
+  approval: "申请后审核",
+  invite: "仅限邀请",
 } as const;
 
 export const ACCOUNT_TEXT = {
@@ -162,6 +204,7 @@ export const ACCOUNT_TEXT = {
   ],
   guardRemoved: "已经关掉。请本人马上登录，再在 App 里设一个新的口令。",
   noGuard: "这个账号没有设登录保护口令。",
+  details: "名下的社群和以前的处理",
 } as const;
 
 export const ACCOUNT_STATES = {
@@ -607,6 +650,7 @@ export const LOG_TEXT = {
   directorySession: (id: string) => `目录的操作记录里的会话编号 ${id}`,
   tunable: (label: string, key: string) => `${label}（${key}）`,
   sessions: (others: string) => (others === "0" ? "没有别人登录着" : `另外 ${others} 个登录`),
+  onlyTarget: (target: string) => `只列出对 ${target} 做过的操作。`,
 } as const;
 
 /** The kinds of the governance log to choose from: an action's name up to its dot. */
@@ -685,6 +729,7 @@ export const COMMON_TEXT = {
   empty: "没有。",
   more: "再读一页",
   all: "全部",
+  showAll: "看全部",
   state: "状态",
   open: "待处理",
   resolved: "已处理",

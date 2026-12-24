@@ -14,6 +14,7 @@ apply plugin: CargoKitPlugin
 class CargoKitExtension {
     String manifestDir; // Relative path to folder containing Cargo.toml
     String libname; // Library name within Cargo.toml. Must be a cdylib
+    String features = ""; // U社: Cargo features to build it with, separated by commas
 }
 
 abstract class CargoKitBuildTask extends DefaultTask {
@@ -86,6 +87,7 @@ abstract class CargoKitBuildTask extends DefaultTask {
             environment "CARGOKIT_MIN_SDK_VERSION", minSdkVersion
             environment "CARGOKIT_TARGET_PLATFORMS", targetPlatforms.join(",")
             environment "CARGOKIT_JAVA_HOME", System.properties['java.home']
+            environment "CARGOKIT_CARGO_FEATURES", project.cargokit.features // U社
         }
     }
 }

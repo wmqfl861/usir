@@ -7,6 +7,7 @@ Between two servers, tests/e2e/wp10/closure.py checks the same in the dev enviro
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,16 @@ import pytest
 from test_synapse import Server, admin_cookie, free_port, run_synapse, write_config
 
 from tests.auth.smtp_sink import SmtpSink
-from tests.community.wp2_synapse import Synapse, User, create, login, module_errors, q, wait_for
+from tests.community.wp2_synapse import (
+    SERVER_NAME,
+    Synapse,
+    User,
+    create,
+    login,
+    module_errors,
+    q,
+    wait_for,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -43,7 +53,7 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
     synapse, cookie = Synapse(server.base, server.log), admin_cookie(server)
     names = ("owner", "member", "leaver", "latecomer")
     owner, member, leaver, latecomer = (login(synapse, name) for name in names)
-    space_id, channels = create(owner)
+    space_id, channels = create(owner, description="每周读一本")
     general = channels["general"]
     for user in (member, leaver):
         assert enter(user, space_id) == 200
@@ -57,6 +67,11 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
         status, answer = admin("GET", "/closing_communities")
         assert status == 200, answer
         return [item["space_id"] for item in answer["items"]]
+
+    def known(room_id: str = space_id) -> dict[str, Any]:
+        """What the operator sees of the community before doing anything about it."""
+        status, answer = admin("GET", f"/communities/{q(room_id)}")
+        return answer["community"] if status == 200 else {"status": status, **answer}
 
     def days(number: int) -> None:
         body = {"v": 1, "values": {"governance.closure_days": number}}
@@ -74,6 +89,27 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
         contents = [state[(kind, "")]["content"] for state in states for kind in kinds]
         return [{k: v for k, v in c.items() if k != "org.usir.cause"} for c in contents]
 
+    community = known()
+    assert abs(community.pop("created_ts") - time.time() * 1000) < 10 * 60_000
+    assert community == {
+        "space_id": space_id,
+        "server_name": SERVER_NAME,
+        "local": True,
+        "state": "active",
+        "listed": False,
+        "blocked": False,
+        "name": "读书会",
+        "description": "每周读一本",
+        "owner": owner.user_id,
+        "join_mode": "open",
+        "member_count": 3,  # and the service account
+        "local_member_count": 3,
+    }
+    assert known(general)["errcode"] == "USIR_COMMUNITY_NOT_FOUND"
+    for user, spaces in ((owner, [space_id]), (member, [])):
+        status, answer = admin("GET", f"/accounts/{q(user.user_id)}/communities")
+        assert status == 200 and [item["space_id"] for item in answer["items"]] == spaces
+
     before = rights()
     messages = [member.send_text(general, text)[1]["event_id"] for text in ("一", "二")]
     closure = f"/communities/{q(space_id)}/closure"
@@ -84,6 +120,7 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
     community = answer["community"]
     assert community["dissolves_ts"] - community["closed_ts"] == 60_000
     assert closing() == [space_id]
+    assert (known()["state"], known()["dissolves_ts"]) == ("closing", community["dissolves_ts"])
     wait_for("the channel frozen", lambda: owner.send_text(general, "还在吗")[0] == 403 or None)
     assert member.send_text(general, "还在吗")[0] == 403
     assert owner.put_state(space_id, "m.room.name", "", {"name": "换个名字"})[0] == 403
@@ -102,6 +139,7 @@ def test_a_community_is_frozen_given_back_and_at_last_dissolved(server: Server) 
     assert member.send_text(general, "又能说话了")[0] == 200
     assert enter(latecomer, space_id) == 200
     assert closing() == []
+    assert (known()["state"], known()["member_count"]) == ("active", 3)
 
     days(3)
     assert admin("POST", closure, {"v": 1})[0] == 200

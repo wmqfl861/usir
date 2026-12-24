@@ -40,6 +40,9 @@ PUSH_VAPID_PUBLIC_KEY: Final = "BPLACEHOLDER-not-the-key-of-the-gateway-0000agjf
 #: Hosts of the web push services that the push gateway sends to; it drops what is for any other (install.sh --push-endpoints).
 PUSH_SERVICES: Final[tuple[str, ...]] = ("updates.push.services.mozilla.com", "fcm.googleapis.com", "ntfy.sh", "up.conversations.im",)
 
+#: Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder.
+ANDROID_RELEASE_KEY: Final = "TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw"
+
 #: Client ID of the project's web client at Google. The app logs in with it on Google's page in the browser, on every server, which has to take the tokens made out to it (install.sh --google-client-ids). A placeholder.
 GOOGLE_WEB_CLIENT_ID: Final = "dev-web.apps.googleusercontent.com"
 

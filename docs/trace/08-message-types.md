@@ -18,7 +18,7 @@
 | R08-12 | 功能：转发；安排：首版；说明：把消息转发到其他私聊或社群 | 首版 | wp8, wp3, wp5 | 长按消息、点开图片，或者在群文件里选转发，再选私聊或频道，发之前看得到发给谁、发什么；文字、图片、语音和文件都能转发，不在手机上的先下载；群公告只给群主和管理员，现在发不了的写明原因 `app/test/features/messages/forward_page_test.dart`、`app/test/features/communities/group_files_test.dart`（对着 Mock 核心，有截图比对）；计划：转发出去的内容由 WP3、WP5 测 |
 | R08-13 | 功能：手机存储空间管理；安排：首版；说明：查看各个聊天占用的空间，清理图片和文件。聊天记录长期保存在手机上，所以需要这项功能 | 首版 | wp7, wp3 | `app/test/features/me/storage_page_test.dart`（对着 Mock 核心：按聊天列出占用，清理图片和文件之前写明有的找不回来、再问一次，消息不动，清理时有进度、可以停下）；计划：接上真实的核心库以后在模拟器上再走一遍 |
 | R08-14 | 功能：界面语言；安排：首版；说明：简体中文和英文 | 首版 | wp7, wp8 | `app/test/shell/languages_test.dart`（跟着手机的语言，两种都没有时用英文）；`tools/ci/app_checks.py` 的 l10n 一项（两种语言齐全）；`app/test/checks/source_rules_test.dart`（代码里没有写死的文字）；每个界面的截图都有中英文（`app/test/support/page_goldens.dart`）；`app/test/features/me/settings_pages_test.dart`（在设置页换语言，整个 App 马上换过去，也可以改回跟随手机）；`core/usir-core/src/phone_file.rs::tests::the_settings_of_the_phone_stay`（重开 App 还是选好的语言） |
-| R08-15 | 功能：安卓安装包的更新；安排：首版；说明：从官网安装的安卓版在 App 内检查并安装更新 | 首版 | wp9 |  |
+| R08-15 | 功能：安卓安装包的更新；安排：首版；说明：从官网安装的安卓版在 App 内检查并安装更新 | 首版 | wp9, wp7 | 看签过名的清单、下载、核对安装包：`core/usir-update/src/website/tests.rs`、`contracts/testvectors/android-release/list.json`（官网的构建也读它，`web/site/test/release.test.ts`）；从旧的一版更新到新的一版，换了包名、换了签名的都装不上：`tests/e2e/wp9/android_update.sh`（安卓模拟器）；商店版里没有这段代码和权限：`app/android/check_release.sh`；计划：“检查更新”的页面由 WP7 测 |
 | R08-16 | 功能：本地消息搜索；安排：后续；说明：搜索手机上的聊天记录 | 后续 | wp3 |  |
 | R08-17 | 功能：链接预览；安排：后续；说明：生成预览会向网站或服务器暴露用户看过的链接，要先设计保护隐私的做法 | 后续 | wp8 |  |
 | R08-18 | 功能：已读回执和输入状态；安排：不做；说明：减少服务器能看到的信息，只显示消息是否送达 | 首版 | wp3, wp5, wp8 | 计划：核心库的测试对发出的请求做断言，没有已读回执和输入状态（Matrix 的 receipt、read_markers 和 typing 三个接口）；`core/clippy.toml` 列出 SDK 里会发它们的方法，一用就报错 |

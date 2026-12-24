@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::{Stream, StreamExt};
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock};
 use usir_notify::push::{Gateway, Registration};
 use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
+use usir_update::{Installed, Updates};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
 use crate::frb_generated::{SseEncode, StreamSink};
@@ -34,6 +35,8 @@ pub(crate) struct Core {
     pub(crate) key_backup: KeyBackup,
     pub(crate) push: Registration,
     _registering: Working,
+    /// Once somebody has asked for them.
+    updates: OnceCell<Arc<Updates>>,
     /// Whether the app is in front, and the network.
     phone: Host,
     /// Syncs for whoever is logged in, and has what works for the account:
@@ -100,6 +103,7 @@ impl Core {
             account,
             push,
             _registering: Working(runtime.spawn(work).abort_handle()),
+            updates: OnceCell::new(),
             phone,
             online,
             phone_file,
@@ -134,6 +138,16 @@ impl Core {
             self.account.refused(&login.device_id, refusal).await;
         }
         answer
+    }
+
+    /// The updates of the app, which is always the same one. Two of these would
+    /// write the same files.
+    pub(crate) async fn updates(&self, installed: Installed) -> Result<Arc<Updates>, UsirError> {
+        let open = async || {
+            let (data, cache) = (Path::new(&self.host.data_dir), Path::new(&self.host.cache_dir));
+            Updates::open(data, cache, installed, self.clock.clone()).map(Arc::new)
+        };
+        self.updates.get_or_try_init(open).await.cloned()
     }
 
     /// Gives `sink` what `shown` brings, for as long as the app listens.

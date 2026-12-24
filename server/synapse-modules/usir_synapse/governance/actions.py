@@ -31,6 +31,8 @@ ACTION_RE = re.compile(r"[a-z]+\.[a-z_]+")
 KIND_RE = re.compile(r"[a-z]{1,32}")
 ACTION_ID_RE = re.compile(r"[0-9]{15}\.[0-9]{6}\.[0-9a-f]{12}")
 PAGE_SIZE = 50
+#: Longer than any: the longest is an mxc:// URI, whose two parts may have 255 characters.
+TARGET_MAX = 600
 
 
 @dataclass(frozen=True)
@@ -78,13 +80,15 @@ class ActionLog:
         await self.record(actor, action, target, note)
 
     async def recent(self, limit: int = 100) -> list[Action]:
-        return await self.page(None, None, limit)
+        return await self.page(None, None, None, limit)
 
-    async def page(self, kind: str | None, before: str | None, limit: int) -> list[Action]:
-        """Newest first: the actions on ``kind``, or all, that are older than the action
-        with the ID ``before``."""
+    async def page(
+        self, kind: str | None, target: str | None, before: str | None, limit: int
+    ) -> list[Action]:
+        """Newest first: the actions on ``kind`` of thing, on exactly ``target``, or all, that
+        are older than the action with the ID ``before``."""
         return await self._db.run_db_interaction(
-            "usir_governance_action_page", _page_txn, kind, before, limit
+            "usir_governance_action_page", _page_txn, kind, target, before, limit
         )
 
 
@@ -96,13 +100,18 @@ def _insert_txn(txn: Any, row: Action) -> None:
     )
 
 
-def _page_txn(txn: Any, kind: str | None, before: str | None, limit: int) -> list[Action]:
+def _page_txn(
+    txn: Any, kind: str | None, target: str | None, before: str | None, limit: int
+) -> list[Action]:
     sql = "SELECT action_id, ts, actor, action, target, note FROM usir_governance_actions"
     conditions: list[str] = []
     values: list[Any] = []
     if kind is not None:
         conditions.append("action LIKE ?")
         values.append(f"{kind}.%")  # KIND_RE: no wildcards in it
+    if target is not None:
+        conditions.append("target = ?")
+        values.append(target)
     if before is not None:
         conditions.append("action_id < ?")
         values.append(before)
@@ -130,10 +139,13 @@ class ActionsAdmin:
         kind = call.query("kind")
         if kind is not None and KIND_RE.fullmatch(kind) is None:
             raise invalid("kind")
+        target = call.query("target")
+        if target is not None and not 0 < len(target) <= TARGET_MAX:
+            raise invalid("target")
         before = call.query("cursor")
         if before is not None and ACTION_ID_RE.fullmatch(before) is None:
             raise invalid("cursor")
-        rows = await self._log.page(kind, before, PAGE_SIZE + 1)
+        rows = await self._log.page(kind, target, before, PAGE_SIZE + 1)
         answer: dict[str, Any] = {"v": 1, "items": [row.body() for row in rows[:PAGE_SIZE]]}
         if len(rows) > PAGE_SIZE:
             answer["next_cursor"] = rows[PAGE_SIZE - 1].action_id

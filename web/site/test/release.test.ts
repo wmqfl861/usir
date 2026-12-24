@@ -20,6 +20,18 @@ const SCHEMA = JSON.parse(
     "utf8",
   ),
 );
+interface ListCase {
+  id: string;
+  trusted: string;
+  text: string;
+  error?: string;
+}
+const VECTORS: ListCase[] = JSON.parse(
+  readFileSync(
+    new URL("../../../contracts/testvectors/android-release/list.json", import.meta.url),
+    "utf8",
+  ),
+).read;
 const PACKAGE = Buffer.from("PK\u0003\u0004 not really a package");
 
 const HERE = `https://${WEBSITE_DOMAIN}`;
@@ -48,6 +60,17 @@ const signed = (by: TestKey, fields: object = {}) =>
 const read = (text: string, trusted: TestKey = first) => readRelease(text, trusted.publicKey);
 
 describe("the list", () => {
+  // The app also reads the lists of a later version of the format, by what it knows of
+  // them. The website has nobody publish one before the build knows it as well.
+  it.each(VECTORS)("$id: what the app refuses does not get onto the website", (vector) => {
+    const read = () => readRelease(vector.text, vector.trusted);
+    if (vector.error !== undefined || vector.id.endsWith("later-version")) {
+      expect(read).toThrow();
+    } else {
+      expect(read).not.toThrow();
+    }
+  });
+
   it("gives what the page shows", () => {
     expect(read(signed(first))).toEqual({
       versionCode: 12,
@@ -83,6 +106,15 @@ describe("the list", () => {
   it("may have fields from later, and languages the website does not have", () => {
     const text = signed(first, { extra: 1, notes: { ...VERSION.notes, ja: "修正" } });
     expect(read(text).versionName).toBe("1.2.0");
+  });
+
+  it("is no longer than the app reads", () => {
+    const padded = (bytes: number) => {
+      const text = signed(first);
+      return text + " ".repeat(bytes - Buffer.byteLength(text));
+    };
+    expect(read(padded(64 * 1024)).versionCode).toBe(12);
+    expect(() => read(padded(64 * 1024 + 1))).toThrow("64 KiB");
   });
 
   it.each<[string, object]>([

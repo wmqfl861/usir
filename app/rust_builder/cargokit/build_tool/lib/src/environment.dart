@@ -47,6 +47,10 @@ class Environment {
   static List<String> get targetPlatforms =>
       _getEnv("CARGOKIT_TARGET_PLATFORMS").split(',');
 
+  // U社: Cargo features to build the library with, separated by commas.
+  static String get cargoFeatures =>
+      _getEnvOptional("CARGOKIT_CARGO_FEATURES") ?? '';
+
   static String? get ohosSdkHome => _getEnvOptional("CARGOKIT_OHOS_SDK_HOME");
 
   // CMAKE

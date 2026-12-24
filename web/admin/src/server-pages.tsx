@@ -13,6 +13,8 @@ import { Confirm, Failure, GuideLink, MAX_NOTE, NoteForm, useFailure } from "./u
 export interface ServersPageProps {
   api: AdminApi;
   onSessionEnded: () => void;
+  /** The name of a server to begin with in the form. */
+  about?: string | undefined;
 }
 
 interface Answer {
@@ -23,7 +25,7 @@ interface Answer {
 const withNote = (note: string): { v: 1; note?: string } =>
   note === "" ? { v: 1 } : { v: 1, note };
 
-export function ServersPage({ api, onSessionEnded }: ServersPageProps) {
+export function ServersPage({ api, onSessionEnded, about }: ServersPageProps) {
   const [items, setItems] = useState<BlockedServer[] | null>(null);
   const [round, setRound] = useState(0);
   const listing = useFailure(onSessionEnded, serverNotice);
@@ -71,6 +73,7 @@ export function ServersPage({ api, onSessionEnded }: ServersPageProps) {
         <GuideLink section="blocking" />
       </p>
       <AddServer
+        about={about}
         api={api}
         onSessionEnded={onSessionEnded}
         isBlocked={(entry) => (items ?? []).some((item) => item.entry === entry)}
@@ -107,6 +110,7 @@ export function ServersPage({ api, onSessionEnded }: ServersPageProps) {
 }
 
 function AddServer({
+  about,
   api,
   onSessionEnded,
   isBlocked,
@@ -115,7 +119,7 @@ function AddServer({
   isBlocked: (entry: string) => boolean;
   onBlocked: (server: BlockedServer) => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(about ?? "");
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

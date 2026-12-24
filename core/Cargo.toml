@@ -34,6 +34,7 @@ usir-core = { path = "usir-core" }
 usir-notify = { path = "usir-notify" }
 usir-platform = { path = "usir-platform" }
 usir-measure = { path = "usir-measure" }
+usir-update = { path = "usir-update", default-features = false }
 usir-testkit = { path = "usir-testkit" }
 
 # Matrix. Only usir-matrix may depend on these (tools/ci/core_deps.py).
