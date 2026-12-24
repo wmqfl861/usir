@@ -15,17 +15,20 @@
 //! belong to the phone: they are in a small file of their own, as there is
 //! no archive without an account, and logging out keeps them.
 //!
-//! | Setting | Name |
-//! | --- | --- |
-//! | [`Settings::never_server`] | `privacy.never_use_server` |
-//! | [`Settings::hide_ip`] | `privacy.hide_ip` |
-//! | [`Settings::accept_nudges`] | `privacy.accept_nudges` |
-//! | [`Settings::requests_from_communities`] | `privacy.requests_from_communities` |
-//! | [`Settings::notification_content`] | `privacy.notification_content` |
-//! | `AuthApi::login_identity` | `device.login_identity` |
-//! | `Announcement::unread` | `device.read_announcements` |
-//! | [`Settings::language`] | not in the archive |
-//! | [`Settings::app_lock`] | not in the archive |
+//! | Setting | Name | Value |
+//! | --- | --- | --- |
+//! | [`Settings::never_server`] | `privacy.never_use_server` | a boolean |
+//! | [`Settings::hide_ip`] | `privacy.hide_ip` | a boolean |
+//! | [`Settings::accept_nudges`] | `privacy.accept_nudges` | a boolean |
+//! | [`Settings::requests_from_communities`] | `privacy.requests_from_communities` | a boolean |
+//! | [`Settings::notification_content`] | `privacy.notification_content` | `name_only` or `sender_and_text` |
+//! | `AuthApi::login_identity` | `device.login_identity` | |
+//! | `Announcement::unread` | `device.read_announcements` | the ones that the user has seen: the time of each by its ID |
+//! | [`Settings::language`] | not in the archive | |
+//! | [`Settings::app_lock`] | not in the archive | |
+//!
+//! What a newer version of the app has written there and this one does not
+//! know counts as not set.
 //!
 //! Settings that other modules define are functions of theirs, such as
 //! those of one private chat in [`crate::api::chats`], blocked accounts
@@ -47,7 +50,8 @@ use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
 use futures::StreamExt;
-use usir_types::UsirError;
+use usir_core::online::AccountSetting;
+use usir_types::{Timestamp, UsirError};
 
 use crate::api::auth::ServerInfo;
 use crate::api::task::TaskHandle;
@@ -166,23 +170,14 @@ impl SettingsApi {
 
     fn not_yet(&self) -> UsirError {
         let _ = &self.core;
-        UsirError::unsupported("settings are not implemented yet")
+        UsirError::unsupported("this is not implemented yet")
     }
 
     /// The settings: how they are now first, then every change. Without an
     /// account those of the account are as they are at first.
     pub fn settings(&self, sink: StreamSink<Settings>) -> Result<(), UsirError> {
-        // Until the settings are wired in they are as at first, and the
-        // stream ends early, when the sink is dropped.
-        let _ = sink.add(Settings {
-            never_server: false,
-            hide_ip: false,
-            accept_nudges: true,
-            requests_from_communities: true,
-            notification_content: NotificationContent::NameOnly,
-            language: None,
-            app_lock: false,
-        });
+        let settings = self.core.online.settings(&self.core.phone_file);
+        self.core.forward(settings.map(Into::into), sink);
         Ok(())
     }
 
@@ -193,8 +188,7 @@ impl SettingsApi {
     /// online; and when they do not reach each other directly, or with "hide
     /// IP" on, a relay passes the messages on and keeps nothing.
     pub async fn set_never_server(&self, value: bool) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        self.core.online.set(AccountSetting::NeverServer(value)).await
     }
 
     /// Sets [`Settings::hide_ip`]. The app says next to it what it means: a
@@ -202,8 +196,7 @@ impl SettingsApi {
     /// this on, messages go through a relay instead, or through the server.
     /// Turning it on fails with `USIR_CHAT_NO_RELAY`.
     pub async fn set_hide_ip(&self, value: bool) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        self.core.online.set(AccountSetting::HideIp(value)).await
     }
 
     /// Sets [`Settings::accept_nudges`]. It holds on this phone at once, also
@@ -211,33 +204,30 @@ impl SettingsApi {
     /// by a push rule, hears of it as soon as there is one; until then some
     /// can still come.
     pub async fn set_accept_nudges(&self, value: bool) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        self.core.online.set(AccountSetting::AcceptNudges(value)).await
     }
 
     /// Sets [`Settings::requests_from_communities`].
     pub async fn set_requests_from_communities(&self, value: bool) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        let setting = AccountSetting::RequestsFromCommunities(value);
+        self.core.online.set(setting).await
     }
 
     /// Sets [`Settings::notification_content`].
     pub async fn set_notification_content(&self, value: NotificationContent) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        let setting = AccountSetting::NotificationContent(value.into());
+        self.core.online.set(setting).await
     }
 
     /// Sets [`Settings::language`], with or without an account.
     pub async fn set_language(&self, value: Option<AppLanguage>) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        self.core.phone_file.set_language(value.map(Into::into)).await
     }
 
     /// Sets [`Settings::app_lock`], with or without an account. The app has
     /// the user unlock before it turns the lock on or off.
     pub async fn set_app_lock(&self, value: bool) -> Result<(), UsirError> {
-        let _ = value;
-        Err(self.not_yet())
+        self.core.phone_file.set_app_lock(value).await
     }
 
     /// This account's own profile: how it is now first, then every change;
@@ -283,8 +273,8 @@ impl SettingsApi {
     /// changes it later, it is unread again. Does nothing when it is gone or
     /// has changed meanwhile.
     pub async fn mark_announcement_read(&self, announcement_id: String, updated_at_ms: i64) -> Result<(), UsirError> {
-        let _ = (announcement_id, updated_at_ms);
-        Err(self.not_yet())
+        let updated = Timestamp::from_millis(updated_at_ms);
+        self.core.online.mark_seen(&announcement_id, updated).await
     }
 
     /// What takes up space on this phone. Can take seconds when there is a

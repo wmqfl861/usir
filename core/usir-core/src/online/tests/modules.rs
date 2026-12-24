@@ -15,7 +15,7 @@ use usir_dm::engine::{ChatChange, ChatState, ChatView, MessageProgress, StartCha
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
-use usir_types::server_api::{NewCommunity, ServerInfo};
+use usir_types::server_api::NewCommunity;
 use usir_types::{Archive, CommunityRef, ConversationId, IdentityProvider, JoinMode, Result, RoomId, error};
 
 use super::*;
@@ -650,7 +650,7 @@ async fn what_nobody_has_stored_comes_again() {
 async fn what_the_server_says_about_itself_is_remembered() {
     let world = World::new();
     let app = App::open(&world, Phone::new(&world)).await;
-    let days = |info: Option<ServerInfo>| info.map(|info| info.retention.dm_days.unwrap());
+    let days = |server: Option<OwnServer>| server.map(|server| server.info.retention.dm_days.unwrap());
     let mut says = app.online.server_info().map(days);
     assert_eq!(says.next().await, Some(None));
     world.log_in(&app.account, ALICE).await.unwrap();

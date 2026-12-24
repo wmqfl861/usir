@@ -1,7 +1,7 @@
 # WP7 App 框架、账号与设置界面
 
-- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出和换手机接上了，设置、设备和账号的加密等 WP3、WP4；同时做第四阶段的走查
-- 更新时间：2026-12-23
+- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机和“我的”页的设置接上了，接着做自己的名字；头像、占用的空间等 WP3，设备和账号的加密等 WP4。同时做第四阶段的走查
+- 更新时间：2026-12-24
 
 ## 做到哪一步
 
@@ -13,7 +13,9 @@
   - 截图比对 `app/test/support/page_goldens.dart`：一张图里中英文 × 浅色深色，顺带检查点按的大小、读屏的名称、打开时念不念得出标题、对比度，以及在最小的手机（320 × 568）上把字号调到最大（3.1 倍）时有没有溢出、有没有字被手机的时间和按键挡住。
   - 源码检查 `app/test/checks/`：界面代码里没有写死的文字，不访问网络，直接依赖的软件包逐个写明理由。
   - 场景数据 `app/lib/core_api/demo/`：每种状态的私聊和社群、每种通知、两页多的目录。`flutter run -t lib/main_mock.dart` 用它启动 App。
-- C1 的登录和设置：`AuthApi`（密钥身份之外的部分）、`SettingsApi`，和 `UsirApp` 的 `connection`、`picture`、会话结束的原因（`SessionState::reason`）的签名、答 `Unsupported` 的桩和 Mock。真实的部分由 WP3 实现。密钥身份、`SecurityApi` 和 `BackupApi` 是 WP4 的（#601）。
+- C1 的登录和设置：`AuthApi`（密钥身份之外的部分）、`SettingsApi`，和 `UsirApp` 的 `connection`、`picture`、会话结束的原因（`SessionState::reason`）的签名、答 `Unsupported` 的桩和 Mock。登录的真实部分由 WP3 实现。密钥身份、`SecurityApi` 和 `BackupApi` 是 WP4 的（#601）。
+  - 真实的设置由 WP7 写，WP3 评审：账号的几项和看过哪些服务器公告在存档里（`core/usir-core/src/online/settings.rs`），退出但留着记录时照样看得到；语言和 App 锁是这台手机的，在数据目录的 `phone.json` 里（`core/usir-core/src/phone_file.rs`），没有账号也能改，退出以后还在。
+  - 新登录的设备在服务器上只叫 `Android` 或 `iOS`，不写机型和用户给手机起的名字。
   - Mock 里登录、设置、账号安全和备份共用一台 `MockPhone`；它连得到的服务器是 `MockServer`，验证码都是 `246810`，Google 和 Apple 的令牌就是那个账号的邮箱。
 - 首次启动的第一段，对着 Mock 核心：`app/lib/features/account/`。
   - 欢迎页：选官方服务器或者填自建服务器的名称，自建的先显示谁在运营、怎样注册、消息保留多久；服务器公告不登录就能看。退出以后回到这里，还停在刚才那个账号的服务器上。
@@ -97,7 +99,7 @@
 
 - 界面上没有写死的文字，中英文齐全，由 CI 检查：`app/test/checks/source_rules_test.dart` 的 `has no texts in the code`，`tools/ci/app_checks.py` 的 l10n 一项。
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
-- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；退出，把手机上的删掉。
+- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；改通知里显示什么和 App 的语言，回来看还是改过的样子；退出，把手机上的删掉。
   - 对着真实的核心库时，连的是开发环境里真实的服务器（`app/integration_test/server_test.dart`），验证码从它的收件箱里取。电脑上用 `tests/e2e/wp7/app.sh`，编好核心库以后约 1 分钟；安卓模拟器上用 `tests/e2e/wp7/android_app.sh`，用安装包里的核心库。
   - 真实的核心库还没有的两处先不走，做好以后去掉 `isWhole: false`：注册时当场设恢复密钥（先选“以后再说”），“我的”页上自己的名字和头像。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
@@ -120,11 +122,11 @@
 - 移除丢了的手机以后，接着更换密钥或者重新设置加密；重新设置加密之前写明后果，常规账号要再验证一次身份：`app/test/features/security/devices_page_test.dart`、`app/test/features/recovery/reset_identity_page_test.dart`，对着 Mock 核心。
 - 核心库报出来的九种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。
 - 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。
-- “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。
+- “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。这些设置真的记得住、隐藏 IP 真的拦得住：`core/usir-core/src/online/tests/settings.rs`。
 - 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
 - “我的”里有自己的二维码和可以复制的链接：`app/test/features/me/own_code_page_test.dart`；画出来的二维码和编码一致：`app/test/design/qr_code_test.dart`。
 - 开启 App 锁后，冷启动和从后台返回都要求验证，没通过之前看不到内容：`app/test/shell/app_lock_test.dart`、`app/test/features/security/app_lock_switch_test.dart`，对着 `FakeSystem`。指纹、面容和锁屏密码在两个平台的真机上走查，随 WP9 的实现再做。
-- 运营者的公告在 App 启动后显示，之后可以在“我的”里再次查看：`app/test/features/me/new_announcements_test.dart`、`app/test/features/me/me_page_test.dart`。
+- 运营者的公告在 App 启动后显示，之后可以在“我的”里再次查看：`app/test/features/me/new_announcements_test.dart`、`app/test/features/me/me_page_test.dart`；看过的不再弹出，运营者改过的再弹一次：`core/usir-core/src/online/tests/settings.rs`。
 - 查看各个聊天占用的空间，清理图片和文件：`app/test/features/me/storage_page_test.dart`，对着 Mock 核心。
 - 服务器的保留期在注册之前和“我的”里都看得到：`app/test/features/account/server_page_test.dart`、`app/test/features/me/own_server_page_test.dart`。
 
@@ -141,7 +143,7 @@
 
 ## 正在等什么
 
-- WP3 和 WP4 实现设置、设备列表和账号加密的状态（C1 的 `SettingsApi` 和 `SecurityApi` 里剩下的）。界面先对着 Mock 写，不用等。注册、登录、退出、换手机和密钥文件已经对着真实的核心库和开发服务器走过一遍。
+- WP3 的附件上传和存档的占用空间（C1 `SettingsApi` 里的头像、`storage_use`、`clear_files` 和 `clear_cache`），WP4 的设备列表和账号加密的状态（`SecurityApi` 里剩下的）。界面先对着 Mock 写，不用等。注册、登录、退出、换手机、密钥文件和设置已经对着真实的核心库和开发服务器走过一遍。
 - WP9 实现 `SystemServices` 里剩下的手机功能：相机（接口在 `app/lib/shell/code_camera.dart`），Google 和 Apple 的登录组件；还有安卓的提醒走哪条路、怎样换一条。没有实现时，页面写明这台手机做不到，给出别的办法。
 
 ## 需要的真实凭据

@@ -12,10 +12,10 @@
 //! The rules for writing them are in [`api`]. Everything outside `api` is
 //! invisible to the bindings: [`selfcheck`] behind the self-check function,
 //! `core` with the state the interface objects share, `session` between the
-//! login in `usir-core` and that of C1, `communities` between what a server
-//! says about communities and C1, `reports` between C1 and what the
-//! operators get, `task` with the inside of a task handle,
-//! `measure` behind the diagnostics. Owned by WP3.
+//! login in `usir-core` and that of C1, `settings` between its settings and
+//! those of C1, `communities` between what a server says about communities
+//! and C1, `reports` between C1 and what the operators get, `task` with the
+//! inside of a task handle, `measure` behind the diagnostics. Owned by WP3.
 
 pub mod api;
 mod communities;
@@ -26,6 +26,7 @@ mod measure;
 mod reports;
 pub mod selfcheck;
 mod session;
+mod settings;
 mod task;
 
 // Puts the functions into the library that Swift and Kotlin call without
