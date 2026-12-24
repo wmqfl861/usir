@@ -119,6 +119,7 @@ pub mod conformance;
 mod devices;
 mod lists;
 mod logins;
+mod peers;
 mod reports;
 mod secrets;
 mod signals;
@@ -438,6 +439,8 @@ struct Device {
     gaps: BTreeMap<RoomId, Vec<EventId>>,
     /// What it has of the members of the rooms.
     lists: BTreeMap<RoomId, lists::MemberList>,
+    /// What it knows of the devices of the peers of its direct chats.
+    peers: peers::Peers,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that it has heard of.
@@ -1737,6 +1740,7 @@ impl Server {
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
             || device.stand.other_devices != self.other_devices(me)
+            || self.has_other_peers(me)
             || asks_for_rooms && self.gone_from(device).next().is_some()
     }
 
@@ -3124,6 +3128,7 @@ impl MatrixGateway for FakeMatrixClient {
                 server.reset_list(&me, room_id);
             }
         }
+        items.extend(server.peer_devices(&me, &state.key_rules));
         let now = server.clock.now();
         let compared = state.room_list.is_due(now);
         if compared {
@@ -3648,9 +3653,12 @@ impl MatrixGateway for FakeMatrixClient {
                 return Err(UsirError::invalid_input("a direct chat never becomes a community room"));
             }
             Some(earlier) if *earlier != rule => {
-                server.room_mut(room)?.outbound.remove(&(me, device));
+                server.room_mut(room)?.outbound.remove(&(me.clone(), device.clone()));
             }
             _ => {}
+        }
+        if let KeyRule::Direct { peer, .. } = &rule {
+            server.has_peer(&(me, device), peer);
         }
         state.key_rules.insert(room.clone(), rule);
         state.alerted.retain(|alert| alert_room(alert) != room);
@@ -3786,21 +3794,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.acquaint(&me, user);
-        let Some(account) = server.accounts.get(user) else {
-            return Ok(Vec::new());
-        };
-        Ok(account
-            .devices
-            .iter()
-            .filter(|(_, device)| !device.hidden)
-            .map(|(device_id, device)| DeviceInfo {
-                user_id: user.clone(),
-                device_id: device_id.clone(),
-                key: Some(device.key()),
-                display_name: device.name.clone(),
-                signed_by: server.signed_by(user, device_id).cloned(),
-            })
-            .collect())
+        Ok(server.shown_devices(user))
     }
 
     async fn send_to_device(
@@ -4361,7 +4355,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
         | SyncItem::Gone { room_id }
         | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
         SyncItem::KeyRuleAlert(alert) => Some(alert_room(alert)),
-        SyncItem::ToDevice(_) | SyncItem::OwnDevices => None,
+        SyncItem::ToDevice(_) | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => None,
     }
 }
 

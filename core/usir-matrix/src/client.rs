@@ -263,8 +263,16 @@ struct LastSync {
     /// The last answer, until somebody gets what it brings: the SDK has taken
     /// it in and does not ask for it again.
     kept: Option<Answer>,
-    /// The rooms whose member lists were replaced, until somebody knows.
-    replaced: BTreeSet<OwnedRoomId>,
+    untold: Untold,
+}
+
+/// What happened beside the answers of the syncs, until somebody knows.
+#[derive(Default)]
+struct Untold {
+    /// The rooms whose member lists were replaced.
+    lists: BTreeSet<OwnedRoomId>,
+    /// The peers of direct chats whose devices changed.
+    peers: BTreeSet<OwnedUserId>,
 }
 
 /// What the server answered to a sync.
@@ -622,13 +630,7 @@ impl MatrixClient {
 
     /// What `answer` brings; `is_first` after the start. When this fails it
     /// can be asked again.
-    async fn news(
-        &self,
-        own_user: &OwnedUserId,
-        answer: &Answer,
-        is_first: bool,
-        replaced: &mut BTreeSet<OwnedRoomId>,
-    ) -> Result<News> {
+    async fn news(&self, own_user: &OwnedUserId, answer: &Answer, is_first: bool, untold: &mut Untold) -> Result<News> {
         let Answer {
             response,
             since,
@@ -660,6 +662,10 @@ impl MatrixClient {
         if devices != *before.devices {
             items.push(SyncItem::OwnDevices);
         }
+        untold.peers.extend(self.rules.take_changed_peers());
+        items.extend(untold.peers.iter().map(|peer| SyncItem::PeerDevices {
+            user_id: UserId::new(peer.as_str()),
+        }));
         let is_left_out = |room: &&OwnedRoomId| !rooms.iter_all_room_ids().any(|known| known == *room);
         let mut gone: BTreeSet<&OwnedRoomId> = unlisted.iter().flatten().filter(is_left_out).collect();
         for room in &gone {
@@ -681,8 +687,8 @@ impl MatrixClient {
         self.follow(unknown_senders(written)).await;
         let alerts = self.key_rule_alerts(own_user).await?;
         // After those: they can need whole lists as well.
-        replaced.extend(self.lists.replaced());
-        items.extend(replaced.iter().map(|room| SyncItem::Members {
+        untold.lists.extend(self.lists.replaced());
+        items.extend(untold.lists.iter().map(|room| SyncItem::Members {
             room_id: RoomId::new(room.as_str()),
         }));
         items.extend(alerts.iter().cloned().map(SyncItem::KeyRuleAlert));
@@ -1493,7 +1499,7 @@ impl MatrixGateway for MatrixClient {
             has_begun,
             has_failed,
             kept,
-            replaced,
+            untold,
         } = &mut *last;
         let answer = match kept {
             Some(answer) => answer,
@@ -1508,13 +1514,13 @@ impl MatrixGateway for MatrixClient {
                 kept.insert(answer?)
             }
         };
-        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun, replaced).await?;
+        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun, untold).await?;
         self.syncs.give(&self.crypto_store, stand, &items).await?;
         self.verifier.advance(&answer.response.to_device).await;
         self.alerted().extend(alerts);
         room_list.synced(self.now(), answer.unlisted.is_some());
         (*has_begun, *kept) = (true, None);
-        replaced.clear();
+        *untold = Untold::default();
         self.lists.catch_up(&self.client);
         self.repeat(&items);
         Ok(items)

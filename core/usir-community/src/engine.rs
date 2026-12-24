@@ -1300,7 +1300,7 @@ impl Engine {
             } => self.on_account_data(room_id, event_type, content).await?,
             SyncItem::Members { room_id } => self.on_members(room_id).await?,
             SyncItem::Gone { room_id } => self.on_gone(room_id).await?,
-            SyncItem::Gap { .. } | SyncItem::OwnDevices => Vec::new(),
+            SyncItem::Gap { .. } | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => Vec::new(),
         };
         self.finish(updates).await
     }

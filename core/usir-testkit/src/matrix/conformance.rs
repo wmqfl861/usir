@@ -334,6 +334,7 @@ macro_rules! matrix_conformance_tests {
             logged_in_devices_are_listed_until_they_log_out,
             another_device_is_logged_out_after_a_second_verification,
             other_devices_of_the_account_are_noticed,
+            new_phones_of_the_peer_are_noticed,
             waiting_syncs_can_be_given_up,
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,

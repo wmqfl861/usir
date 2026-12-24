@@ -1006,6 +1006,21 @@ pub enum SyncItem {
     /// soon after its login; [`MatrixGateway::logged_in_devices`] has the
     /// others as well.
     OwnDevices,
+    /// A device of another account came or went. Only of an account that the
+    /// [`KeyRule::Direct`] of a room names, not of the thousands of people in
+    /// a community. As with [`SyncItem::OwnDevices`], only devices that show
+    /// encryption keys count.
+    ///
+    /// The server tells it of accounts that are in a room with this one. As
+    /// long as the peer has not come into the direct chat, and shares no
+    /// community either, nothing says that they have another phone.
+    ///
+    /// It is lost when the app ends before anybody has it, and can come once
+    /// more for devices that [`MatrixGateway::devices`] has shown already.
+    PeerDevices {
+        /// The account.
+        user_id: UserId,
+    },
     /// A decrypted to-device message for this device.
     ToDevice(ToDeviceEvent),
     /// A key rule guarded against something; comes after the other items of

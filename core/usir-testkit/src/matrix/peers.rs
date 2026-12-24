@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the syncs say of the devices of other accounts
+//! ([`SyncItem::PeerDevices`]): only of the peers of direct chats, and only
+//! while they are in a room with the account.
+
+use std::collections::{BTreeMap, HashMap};
+
+use usir_types::matrix::{DeviceInfo, KeyRule, Membership, SyncItem};
+use usir_types::{DeviceId, RoomId, UserId};
+
+use super::{Room, Server};
+
+/// The peers of the direct chats of a device, each with the devices of theirs
+/// that it knows.
+#[derive(Default)]
+pub(super) struct Peers(BTreeMap<UserId, Vec<DeviceInfo>>);
+
+impl Server {
+    /// The devices of `user` as other accounts see them.
+    pub(super) fn shown_devices(&self, user: &UserId) -> Vec<DeviceInfo> {
+        let devices = self.accounts.get(user).into_iter().flat_map(|account| &account.devices);
+        let shown = devices.filter(|(_, device)| !device.hidden);
+        let info = |(device_id, device): (&DeviceId, &super::Device)| DeviceInfo {
+            user_id: user.clone(),
+            device_id: device_id.clone(),
+            key: Some(device.key()),
+            display_name: device.name.clone(),
+            signed_by: self.signed_by(user, device_id).cloned(),
+        };
+        shown.map(info).collect()
+    }
+
+    /// `me` has a direct chat with `peer`, whose devices it knows by now.
+    pub(super) fn has_peer(&mut self, me: &(UserId, DeviceId), peer: &UserId) {
+        let devices = self.shown_devices(peer);
+        if let Some(device) = self.device_mut(me) {
+            device.peers.0.entry(peer.clone()).or_insert(devices);
+        }
+    }
+
+    /// The peers of `me` that a sync would tell of, with the devices that they
+    /// have now.
+    fn changed_peers(&self, me: &(UserId, DeviceId)) -> Vec<(UserId, Vec<DeviceInfo>)> {
+        let account = self.accounts.get(&me.0);
+        let known = account.and_then(|account| account.devices.get(&me.1));
+        let known = known.into_iter().flat_map(|device| &device.peers.0);
+        let now = known.map(|(peer, devices)| (peer, devices, self.shown_devices(peer)));
+        now.filter(|(peer, before, now)| *before != now && self.are_together(&me.0, peer))
+            .map(|(peer, _, now)| (peer.clone(), now))
+            .collect()
+    }
+
+    /// Whether the next sync of `me` has something to tell of its peers.
+    pub(super) fn has_other_peers(&self, me: &(UserId, DeviceId)) -> bool {
+        !self.changed_peers(me).is_empty()
+    }
+
+    /// What a sync of `me`, which keeps to `rules`, says of its peers' devices.
+    pub(super) fn peer_devices(&mut self, me: &(UserId, DeviceId), rules: &HashMap<RoomId, KeyRule>) -> Vec<SyncItem> {
+        let changed = self.changed_peers(me);
+        if let Some(device) = self.device_mut(me) {
+            device.peers.0.extend(changed.iter().cloned());
+        }
+        let is_peer = |user: &UserId| {
+            let mut rules = rules.values();
+            rules.any(|rule| matches!(rule, KeyRule::Direct { peer, .. } if peer == user))
+        };
+        let told = changed.into_iter().map(|(peer, _)| peer).filter(is_peer);
+        told.map(|user_id| SyncItem::PeerDevices { user_id }).collect()
+    }
+
+    /// Whether both accounts are in a room together.
+    fn are_together(&self, one: &UserId, other: &UserId) -> bool {
+        let is_in = |room: &Room, user| room.members.get(user) == Some(&Membership::Join);
+        let mut rooms = self.rooms.values();
+        rooms.any(|room| is_in(room, one) && is_in(room, other))
+    }
+}
