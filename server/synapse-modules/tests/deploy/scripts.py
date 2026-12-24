@@ -20,6 +20,7 @@ BASH = shutil.which("bash")
 NO_OFFICIAL_SETTINGS = {
     "OPERATOR_EMAIL": "",
     "UPDATE_CHECK": "yes",
+    "DELAYED_EVENTS": "",
     "GOOGLE_CLIENT_IDS": "",
     "APPLE_CLIENT_IDS": "",
     "SMS_URL": "",
