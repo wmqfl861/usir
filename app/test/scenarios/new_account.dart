@@ -14,24 +14,12 @@ import 'three_tabs.dart';
 
 /// The account is there: keeps a recovery key, then goes through the three
 /// tabs.
-///
-/// Without [keepsRecoveryKey] that is left for later: the real core library
-/// cannot make one yet.
-Future<void> startUsing(
-  WidgetTester tester, {
-  required bool keepsRecoveryKey,
-}) async {
+Future<void> startUsing(WidgetTester tester) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
   await pumpUntilFound(tester, find.text('账号建好了'));
   await tap('newAccount.next');
-
-  if (keepsRecoveryKey) {
-    await _keepRecoveryKey(tester);
-  } else {
-    await tap('recovery.later');
-    await tap('dialog.confirm');
-  }
+  await _keepRecoveryKey(tester);
 
   // The pages above the tabs close.
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));

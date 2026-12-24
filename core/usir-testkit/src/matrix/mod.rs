@@ -373,6 +373,10 @@ struct Device {
     /// Shown to other accounts. False once the server has replaced the
     /// account's devices; the device itself still works.
     hidden: bool,
+    /// The name it gave itself.
+    name: Option<String>,
+    /// When the server last heard from it, as far as that says so.
+    last_seen: Option<Timestamp>,
     /// What the next sync returns.
     inbox: Vec<SyncItem>,
     /// What other devices of the account have sent it about a verification,
@@ -2703,6 +2707,26 @@ impl FakeMatrix {
         self.lock().write_secret(user, key_id, recovery, name, text)
     }
 
+    /// Test control: `device` of `user` has given itself the name `name`, and
+    /// the server says that it last heard from it at `last_seen`.
+    pub fn describe_device(
+        &self,
+        user: &UserId,
+        device: &DeviceId,
+        name: Option<&str>,
+        last_seen: Option<Timestamp>,
+    ) -> Result<()> {
+        let mut server = self.lock();
+        let device = server
+            .accounts
+            .get_mut(user)
+            .and_then(|account| account.devices.get_mut(device))
+            .ok_or_else(unknown_token)?;
+        device.name = name.map(ToOwned::to_owned);
+        device.last_seen = last_seen;
+        Ok(())
+    }
+
     /// Test control: the next upload of room keys from `device` of `user`
     /// to the key backup fails, as on a network error. A sync still
     /// succeeds; [`CryptoGateway::finish_key_rotation`] answers `Network`
@@ -3009,11 +3033,11 @@ impl MatrixGateway for FakeMatrixClient {
         self.server.over_network(|| {
             let server = self.server.lock();
             let (user, _) = self.me(&server)?;
-            let devices = server.account(&user)?.devices.keys();
-            let listed = devices.map(|device_id| LoggedInDevice {
+            let devices = server.account(&user)?.devices.iter();
+            let listed = devices.map(|(device_id, device)| LoggedInDevice {
                 device_id: device_id.clone(),
-                display_name: None,
-                last_seen: None,
+                display_name: device.name.clone(),
+                last_seen: device.last_seen,
             });
             Ok(listed.collect())
         })
@@ -3696,7 +3720,7 @@ impl MatrixGateway for FakeMatrixClient {
                 user_id: user.clone(),
                 device_id: device_id.clone(),
                 key: Some(device.key()),
-                display_name: None,
+                display_name: device.name.clone(),
                 signed_by: server.signed_by(user, device_id).cloned(),
             })
             .collect())
@@ -4002,10 +4026,20 @@ impl CryptoGateway for FakeMatrixClient {
         Ok(self.server.lock().generate_recovery_key())
     }
 
+    fn read_recovery_key(&self, text: &str) -> Result<Option<RecoveryKey>> {
+        Ok(secrets::is_recovery_key(text).then(|| RecoveryKey::new(text.to_owned())))
+    }
+
     async fn recovery_state(&self) -> Result<RecoveryState> {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         Ok(server.recovery_state(&me))
+    }
+
+    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        Ok(server.recovery_takes_passphrase(&me))
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {

@@ -8,8 +8,9 @@ The three kinds of ``EvidenceSubmission`` (contracts/http/client-governance.yaml
   docs/adr/0003-report-evidence-decryption.md says (``megolm.check_event``). The keys
   serve only that check and are never stored or logged.
 - ``room``: events of an unencrypted room, read from this server's own copy.
-- ``direct``: messages that went over a direct connection. No server has them, so
-  they stay ``unverified``, a lead only.
+- ``direct``: messages of a private chat that only the reporter's phone can still tell
+  about: they went over a direct connection, the server has deleted them since, or
+  the phone has no key. Nobody can check them, so they stay ``unverified``, a lead only.
 
 The checks give one ``EvidenceResult`` (contracts/http/public-governance.yaml) per
 cited event or message, in request order. A check that fails is no error: the result

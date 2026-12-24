@@ -18,6 +18,7 @@ Pod::Spec.new do |s|
 
   s.source           = { :path => '.' }
   s.source_files     = 'Core/**/*'
+  s.resources        = 'PrivacyInfo.xcprivacy'
   s.platform         = :ios, '15.0'
   s.swift_version    = '5.0'
 

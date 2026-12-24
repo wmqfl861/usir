@@ -366,7 +366,7 @@ abstract class SecurityLocalizations {
   /// Why the recovery key cannot be changed on this phone.
   ///
   /// In zh, this message translates to:
-  /// **'这台手机上还没有这个账号的加密密钥。用旧手机、备份文件或者恢复密钥把它带过来以后，才能在这里换恢复密钥。'**
+  /// **'这台手机上还没有这个账号的加密密钥。先用旧手机、备份文件、恢复密钥或者恢复密码把它带过来，才能在这里换新的。'**
   String get securityRecoveryNotHeld;
 
   /// Title of a section: the 12 words and the key file of a key identity.

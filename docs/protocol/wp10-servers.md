@@ -472,9 +472,9 @@ U社 的模块用 Synapse 的联邦客户端向别的服务器发请求，所以
 
 证据有三种：
 
-| 字段 | `megolm`：端到端加密的消息 | `room`：不加密的房间里的消息 | `direct`：直连传的消息 |
+| 字段 | `megolm`：端到端加密的消息 | `room`：不加密的房间里的消息 | `direct`：私聊里只有举报人的手机上还有的（直连传的，服务器过了保留期已经删掉的，手机没有密钥的） |
 | --- | --- | --- | --- |
-| `status` | `verified`、`failed` 或 `not_found` | 一样 | 总是 `unverified`：没有一台服务器有它，只能当线索 |
+| `status` | `verified`、`failed` 或 `not_found` | 一样 | 总是 `unverified`：没有一台服务器核对得了，只能当线索 |
 | `verified_by` | 核对它的服务器 | 一样 | 没有 |
 | `room_id`、`event_id` | 有 | 有 | 没有 |
 | `sender`、`origin_server_ts` | 找到了事件时有 | 一样 | 没有 |

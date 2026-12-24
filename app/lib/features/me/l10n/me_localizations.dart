@@ -276,6 +276,12 @@ abstract class MeLocalizations {
   /// **'正在更换密钥，换好了这里就有新的二维码。'**
   String get meCodeUnderWay;
 
+  /// “我的二维码”页：手机的安全存储读不出密钥，或者密钥是更新版本的 App 存的。页面顶上的提醒说怎么办
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机现在读不出这个账号的密钥，所以没有二维码。'**
+  String get meCodeUnreadable;
+
   /// In place of the QR code while the core library renews it
   ///
   /// In zh, this message translates to:

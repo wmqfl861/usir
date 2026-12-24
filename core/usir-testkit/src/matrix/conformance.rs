@@ -3400,19 +3400,28 @@ async fn recovery_state(account: &TestAccount) -> RecoveryState {
     account.crypto.recovery_state().await.expect("the recovery state")
 }
 
+/// Whether the account is recovered with a passphrase.
+async fn takes_passphrase(account: &TestAccount) -> bool {
+    let takes = account.crypto.recovery_takes_passphrase().await;
+    takes.expect("what recovers the account")
+}
+
 /// C7 recovery with a passphrase: secret storage set up on one device gives
 /// a new device of the account the private cross-signing keys, with which
 /// it signs itself.
 pub async fn recovery_restores_cross_signing_on_a_new_device(harness: &dyn MatrixHarness) {
     let alice = cross_signed_account(harness).await;
     assert_eq!(recovery_state(&alice).await, RecoveryState::Disabled);
+    assert!(!takes_passphrase(&alice).await, "nothing recovers it yet");
     let secret = passphrase("correct horse battery staple");
     alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
     assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    assert!(takes_passphrase(&alice).await);
     let master_key = alice.crypto.own_cross_signing().await.expect("own state").master_key;
     assert_eq!(held_master_key(&alice).await, master_key);
 
     let second = harness.new_device(&alice).await;
+    assert!(takes_passphrase(&second).await);
     let before = second.crypto.own_cross_signing().await.expect("before recovery");
     assert_eq!(before.master_key, master_key);
     assert!(!before.has_private_keys);
@@ -3456,11 +3465,25 @@ pub async fn recovery_keys_open_secret_storage(harness: &dyn MatrixHarness) {
     );
     let other = alice.crypto.generate_recovery_key().expect("another recovery key");
     assert_ne!(other.expose(), text, "recovery keys are random");
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let spread = format!(" {}\n", text.replace(' ', "  "));
+    for (typed, is_one) in [
+        (text.as_str(), true),
+        (&compact, true),
+        (&spread, true),
+        (&compact[1..], false),
+        ("correct horse battery staple", false),
+        ("", false),
+    ] {
+        let read = alice.crypto.read_recovery_key(typed).expect("no request");
+        assert_eq!(read, is_one.then(|| RecoveryKey::new(typed.to_owned())), "{typed:?}");
+    }
     alice
         .crypto
         .enable_recovery(&RecoverySecret::Key(key))
         .await
         .expect("enable recovery");
+    assert!(!takes_passphrase(&alice).await);
 
     let second = harness.new_device(&alice).await;
     assert_refused(
@@ -3502,7 +3525,6 @@ pub async fn recovery_keys_open_secret_storage(harness: &dyn MatrixHarness) {
     assert!(!unchanged.has_private_keys);
     assert!(!unchanged.device_signed);
 
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let outcome = second
         .crypto
         .recover(&RecoverySecret::Key(RecoveryKey::new(compact)))
@@ -3536,6 +3558,7 @@ pub async fn secret_storage_needs_the_app_parameters(harness: &dyn MatrixHarness
         changed["passphrase"] = json!({ "algorithm": "m.pbkdf2", "salt": "salt", "iterations": iterations });
         harness.put_account_data(&alice, &event_type, changed).await;
         assert_eq!(recovery_state(&second).await, RecoveryState::Enabled, "{iterations}");
+        assert!(takes_passphrase(&second).await, "{iterations}");
     }
 
     let mut tampered = Vec::new();
@@ -3562,6 +3585,7 @@ pub async fn secret_storage_needs_the_app_parameters(harness: &dyn MatrixHarness
     for changed in &tampered {
         harness.put_account_data(&alice, &event_type, changed.clone()).await;
         assert_eq!(recovery_state(&second).await, RecoveryState::Disabled, "{changed}");
+        assert!(!takes_passphrase(&second).await, "{changed}");
         for secret in [key.clone(), passphrase("a passphrase to derive")] {
             assert_refused(
                 second.crypto.recover(&secret).await,
