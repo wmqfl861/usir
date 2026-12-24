@@ -4,6 +4,7 @@
 //! the network, the server and the app: none gets lost, and none is there
 //! twice.
 
+mod places;
 mod random;
 
 use std::future::pending;

@@ -3725,7 +3725,11 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
-        let (earlier, later) = (Gap::from_text(earlier)?, Gap::from_text(later)?);
+        let later = Gap::from_text(later)?;
+        let earlier = match *earlier == TimelineGap::whole_timeline() {
+            true => Gap { first: 0, ..later },
+            false => Gap::from_text(earlier)?,
+        };
         let both = Gap {
             refused: earlier.refused.min(later.refused),
             first: earlier.first,

@@ -108,9 +108,8 @@ impl Work<'_> {
     }
 
     /// The last message that stays in front of what comes now, and the own
-    /// ones after it that go along behind that, the oldest first. `has_gap`
-    /// says that something is missing before what comes.
-    pub(super) async fn tail(&self, has_gap: bool) -> Result<(Option<MessageRecord>, Vec<MessageRecord>)> {
+    /// ones after it that go along behind that, the oldest first.
+    pub(super) async fn tail(&self) -> Result<(Option<MessageRecord>, Vec<MessageRecord>)> {
         let mut tail = Vec::new();
         let mut window = Window::Latest { limit: 1 };
         loop {
@@ -127,7 +126,7 @@ impl Work<'_> {
                 if self.echoes.values().any(|echo| echo.id == message.id) {
                     continue;
                 }
-                if !self.goes_along(&message, has_gap) {
+                if !self.goes_along(&message) {
                     tail.reverse();
                     return Ok((Some(message), tail));
                 }
@@ -137,14 +136,14 @@ impl Work<'_> {
     }
 
     /// Whether `message` goes behind what comes now: one that is to go does,
-    /// and one that went, if its event can only come later.
-    fn goes_along(&self, message: &MessageRecord, has_gap: bool) -> bool {
+    /// and one that went only just now.
+    fn goes_along(&self, message: &MessageRecord) -> bool {
         let is_to_go = |id: &MessageId| self.outs.iter().any(|out| out.message == *id && out.waits());
-        let comes_later = || {
+        let went_just_now = || {
             let (queue, now) = (&self.inner.queue, self.inner.clock.now());
-            message.marks().unplaced && queue.is_behind(self.room, &message.id, has_gap, now)
+            message.marks().unplaced && queue.is_behind(self.room, &message.id, now)
         };
-        is_to_go(&message.id) || comes_later()
+        is_to_go(&message.id) || went_just_now()
     }
 
     /// Moves `tail` behind `last`.

@@ -24,7 +24,8 @@ const SAME_FOR: Duration = Duration::from_secs(23 * 60 * 60);
 /// knows whether it passes.
 const TRIES: u32 = 5;
 
-/// How old the answer to a sync can be when it is taken in.
+/// How old the answer to a sync can be when it is taken in. What the server
+/// got since then is not in it.
 const A_SYNC: Duration = Duration::from_secs(60);
 
 /// How many messages of a channel are remembered that went just now.
@@ -239,16 +240,15 @@ impl Queue {
         self.note(room, |row| row.went.clear());
     }
 
-    /// Whether an own message whose event has not come yet is behind what
-    /// comes now, as far as anybody can tell. `has_gap` says that something is
-    /// missing before that.
-    pub(super) fn is_behind(&self, room: &RoomId, message: &MessageId, has_gap: bool, now: Timestamp) -> bool {
+    /// Whether an own message that the server has, and whose event has not
+    /// come yet, is behind what comes now. One that went earlier may never
+    /// come, because it is among what is missing or because somebody has
+    /// deleted it.
+    pub(super) fn is_behind(&self, room: &RoomId, message: &MessageId, now: Timestamp) -> bool {
         let rows = self.rows.borrow();
         let mut went = rows.get(room).into_iter().flat_map(|row| &row.went);
         let went = went.find(|(id, _)| id == message);
-        // One that went just now is not missing: the server did not have it
-        // yet when it put the answer together.
-        went.is_some_and(|(_, at)| !has_gap || now.saturating_duration_since(*at) < A_SYNC)
+        went.is_some_and(|(_, at)| now.saturating_duration_since(*at) < A_SYNC)
     }
 
     /// Changes something that nobody waits to hear of.

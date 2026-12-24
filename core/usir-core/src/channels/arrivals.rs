@@ -172,7 +172,7 @@ impl Work<'_> {
 
         // What the user has sent stays behind what comes, for as long as it
         // is not among that.
-        let (mut last, tail) = self.tail(gap.is_some()).await?;
+        let (mut last, tail) = self.tail().await?;
         if gap.is_some() {
             self.inner.queue.has_gap(self.room);
         }

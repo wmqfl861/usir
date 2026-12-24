@@ -1979,7 +1979,15 @@ impl MatrixGateway for MatrixClient {
     }
 
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
-        Some(Gap::from_text(earlier)?.up_to(Gap::from_text(later)?).to_text())
+        let later = Gap::from_text(later)?;
+        let earlier = match *earlier == TimelineGap::whole_timeline() {
+            true => Gap {
+                to: None,
+                ..later.clone()
+            },
+            false => Gap::from_text(earlier)?,
+        };
+        Some(earlier.up_to(later).to_text())
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
