@@ -43,6 +43,6 @@
 
 - WP3：`client.rs` 的 `sync_once` 开头先发队列里的，收完同步再走一步；换私钥的几个方法先停掉核对。同步循环不用多做什么，断线、重试照旧。
 - WP7：比对大约有一分钟；旧手机要开着，直到它也说好了；`differed` 要当作有人插手来说，不能只说“没有成功”。
-- 测试：11 条共用用例（`core/usir-testkit/src/matrix/conformance/verification.rs`），替身和真的 Synapse 各跑一遍；`core/usir-matrix/tests/verifying.rs` 是两个真的客户端对着一台会说谎、会断线的服务器。
-- 升级 SDK 时：上面说的 SDK 的做法变了，这两处的测试会失败。它们看不出来的只有一样：SDK 要是自己开始重发请求，或者自己认签名，我们的就成了多余的，看它的更新说明。
+- 测试：12 条共用用例（`core/usir-testkit/src/matrix/conformance/verification.rs`），替身和真的 Synapse 各跑一遍；`core/usir-matrix/tests/verifying/` 是两个真的客户端对着一台会说谎、会断线的服务器。
+- 升级 SDK 时：上面说的 SDK 的做法变了，这两处的测试会失败。它们看不出来的只有一样：SDK 要是自己开始重发请求，或者自己认签名，我们的就成了多余的，看它的更新说明。0.21.0（2026-12-24 升级）对照源码核对过：核对和来要私钥的代码只多了脱水设备的（`unstable-msc3814`，我们没有打开），两处的测试都通过。
 - 威胁和剩下的风险：[wp4-restore.md](../threat-models/wp4-restore.md)。
