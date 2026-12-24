@@ -341,6 +341,17 @@ async fn measure_use(dir: &Path) {
     }
     report("跳到最大的会话的任意一处", &mut times);
 
+    // What a channel does with every message that it receives.
+    let mut times = Vec::new();
+    for number in 0..100 {
+        let event = EventId::new(format!("$new{number}"));
+        let begin = Instant::now();
+        let there = archive.message_of_event(&largest, &event).await.expect("look");
+        times.push(begin.elapsed());
+        assert_eq!(there, None);
+    }
+    report("在最大的会话里看一个事件收过没有", &mut times);
+
     let mut times = receive(&archive, &dice, 1 << 40).await;
     report("收到一条消息（一次提交）", &mut times);
 
