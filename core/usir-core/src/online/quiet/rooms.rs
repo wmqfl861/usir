@@ -116,8 +116,15 @@ pub(super) struct Rooms {
     /// A sync has shown since this was made what the server has.
     has_compared: bool,
     /// What this phone has told the server last about a room since this was
-    /// made, and whether it has answered. No more once a sync shows that.
-    told: BTreeMap<RoomId, (Option<Quiet>, bool)>,
+    /// made. No more once the syncs have caught up with that.
+    told: BTreeMap<RoomId, Told>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Told {
+    quiet: Option<Quiet>,
+    /// How many syncs had ended when the server answered; `None` before that.
+    answered: Option<u64>,
 }
 
 /// What the server has to be told about a room.
@@ -245,15 +252,16 @@ impl Rooms {
         self.tidy();
     }
 
-    /// The last sync has these `rules` of the account. Returns whether a room
-    /// is another way with them than this phone thought.
+    /// The last sync has these `rules` of the account, and it was the one with
+    /// the number `syncs` since this was made: 0 for one from before. Returns
+    /// whether a room is another way with them than this phone thought.
     ///
-    /// `is_new`: the sync was later than whatever this phone told the server
-    /// before this was made. Only then they show that the server has what the
-    /// user has chosen here. Older ones say the same when the user has gone
-    /// back and forth.
-    pub(super) fn take_over(&mut self, rules: &[PushRule], is_new: bool) -> bool {
-        self.has_compared |= is_new;
+    /// They count for what the user has chosen here once they say the same,
+    /// and the sync has ended after the server had answered: the next one only
+    /// begins now. An earlier one can say the same when the user has gone back
+    /// and forth, and the next one then says what was in between.
+    pub(super) fn take_over(&mut self, rules: &[PushRule], syncs: u64) -> bool {
+        self.has_compared |= syncs > 0;
         let mut said = BTreeMap::new();
         for (room, quiet) in rules.iter().filter_map(Quiet::of_rule) {
             said.entry(room.clone())
@@ -265,19 +273,37 @@ impl Rooms {
         let mut has_news = false;
         for room in rooms {
             let quiet = said.get(&room).copied();
-            let is_told = self.told.get(&room).is_none_or(|told| *told == (quiet, true));
+            let has_caught_up = match self.told.get(&room) {
+                Some(told) => told.quiet == quiet && told.answered.is_some_and(|before| syncs > before),
+                None => syncs > 0,
+            };
             let entry = self.entry(&room);
             if entry.by.is_none() {
                 has_news |= entry.quiet != quiet;
                 entry.quiet = quiet;
                 entry.without_mentions &= quiet.is_none();
-            } else if is_new && is_told && entry.quiet == quiet {
+            } else if has_caught_up && entry.quiet == quiet {
                 entry.by = None;
                 self.told.remove(&room);
             }
         }
         self.tidy();
         has_news
+    }
+
+    /// Whether the next sync is worth a look even if no rule is another one.
+    pub(super) fn wait_for_a_sync(&self) -> bool {
+        !self.has_compared || self.entries.values().any(|entry| entry.by.is_some())
+    }
+
+    /// Whether the server has to be told something that it did not have to be
+    /// told when this was as `before`.
+    pub(super) fn say_more_than(&self, before: &Self) -> bool {
+        let is_new = |(room, entry): (&RoomId, &Entry)| {
+            let was = before.entries.get(room);
+            entry.by.is_some() && was.is_none_or(|was| was.by.is_none() || was.quiet != entry.quiet)
+        };
+        self.has_compared && (!before.has_compared || self.entries.iter().any(is_new))
     }
 
     /// What the server has to be told next: about a community first, and about
@@ -290,15 +316,19 @@ impl Rooms {
         let open = self.entries.iter().filter_map(|(room, entry)| {
             let has_failed = match self.told.get(room) {
                 _ if entry.by.is_none() => return None,
-                Some((quiet, true)) if *quiet == entry.quiet => return None,
-                told => told.is_some_and(|(_, has_answered)| !has_answered),
+                Some(told) if told.answered.is_some() && told.quiet == entry.quiet => return None,
+                told => told.is_some_and(|told| told.answered.is_none()),
             };
             let is_channel = matches!(&entry.of, Some(Of::Community(space)) if space != room);
             Some(((has_failed, is_channel), room, entry))
         });
         let (_, room, entry) = open.min_by_key(|(rank, ..)| *rank)?;
         let (room, set) = (room.clone(), entry.quiet);
-        self.told.insert(room.clone(), (set, false));
+        let told = Told {
+            quiet: set,
+            answered: None,
+        };
+        self.told.insert(room.clone(), told);
         self.there.extend(set.map(|quiet| (room.clone(), quiet)));
         let all = [Quiet::ButMentions, Quiet::All].into_iter();
         let remove = all.filter(|quiet| Some(*quiet) != set && self.there.contains(&(room.clone(), *quiet)));
@@ -307,9 +337,14 @@ impl Rooms {
     }
 
     /// The server has done what `order` says, or refuses it for good. That is
-    /// not tried again before the app is opened the next time.
-    pub(super) fn answered(&mut self, order: &Order) {
-        self.told.insert(order.room.clone(), (order.set, true));
+    /// not tried again before the app is opened the next time. `syncs` have
+    /// ended until now, since this was made.
+    pub(super) fn answered(&mut self, order: &Order, syncs: u64) {
+        let told = Told {
+            quiet: order.set,
+            answered: Some(syncs),
+        };
+        self.told.insert(order.room.clone(), told);
         for quiet in &order.remove {
             self.there.remove(&(order.room.clone(), *quiet));
         }
@@ -336,6 +371,8 @@ impl Rooms {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::{Deref, DerefMut};
+
     use usir_testkit::platform::SeededRng;
     use usir_types::Rng;
 
@@ -347,14 +384,38 @@ mod tests {
         RoomId::new(format!("!{name}:hs1.usir.test"))
     }
 
-    fn rooms(kept: &BTreeMap<RoomId, Entry>) -> Rooms {
-        Rooms::new(DeviceId::new(ME), kept.clone())
+    /// The app with these rooms, which has just been opened.
+    struct Phone {
+        rooms: Rooms,
+        /// How many syncs have ended.
+        syncs: u64,
+    }
+
+    fn phone(kept: &BTreeMap<RoomId, Entry>) -> Phone {
+        Phone {
+            rooms: Rooms::new(DeviceId::new(ME), kept.clone()),
+            syncs: 0,
+        }
+    }
+
+    impl Deref for Phone {
+        type Target = Rooms;
+
+        fn deref(&self) -> &Rooms {
+            &self.rooms
+        }
+    }
+
+    impl DerefMut for Phone {
+        fn deref_mut(&mut self) -> &mut Rooms {
+            &mut self.rooms
+        }
     }
 
     /// Nothing is quiet, neither here nor on the server.
-    fn silence_nowhere() -> (Rooms, Server) {
-        let mut mine = rooms(&BTreeMap::new());
-        assert!(!mine.take_over(&[], true));
+    fn silence_nowhere() -> (Phone, Server) {
+        let mut mine = phone(&BTreeMap::new());
+        assert!(!mine.sync(&[]));
         (mine, Server::default())
     }
 
@@ -362,7 +423,22 @@ mod tests {
         names.iter().map(|name| room(name)).collect()
     }
 
-    impl Rooms {
+    impl Phone {
+        /// A sync ends and has these rules.
+        fn sync(&mut self, rules: &[PushRule]) -> bool {
+            self.syncs += 1;
+            self.look(rules)
+        }
+
+        /// It looks at the last sync, which had these rules.
+        fn look(&mut self, rules: &[PushRule]) -> bool {
+            self.rooms.take_over(rules, self.syncs)
+        }
+
+        fn answered(&mut self, order: &Order) {
+            self.rooms.answered(order, self.syncs);
+        }
+
         /// How the rooms with these names are.
         fn are<const N: usize>(&self, names: [&str; N]) -> [Option<Quiet>; N] {
             names.map(|name| self.quiet(&room(name)))
@@ -441,24 +517,72 @@ mod tests {
         mine.mute_chat(&room("chat"), true);
         assert_eq!(mine.are(["chat"]), [Some(All)]);
         // This one says how it was before.
-        assert!(!mine.take_over(&[], true));
+        assert!(!mine.sync(&[]));
         assert_eq!(mine.tell(&mut server), [order("chat", Some(All), &[])]);
-        assert!(!mine.take_over(&[], true));
+        assert!(!mine.sync(&[]));
         assert_eq!(mine.are(["chat"]), [Some(All)]);
-        assert!(!mine.take_over(&server.rules(), true));
+        assert!(!mine.sync(&server.rules()));
 
         // Another device of the account takes it back, and the user mutes it
         // here again.
-        assert!(mine.take_over(&[], true));
+        assert!(mine.sync(&[]));
         assert_eq!((mine.are(["chat"]), mine.entries().len()), ([None], 0));
         server.0.clear();
         mine.mute_chat(&room("chat"), true);
         assert_eq!(mine.tell(&mut server), [order("chat", Some(All), &[])]);
-        assert!(!mine.take_over(&server.rules(), true));
+        assert!(!mine.sync(&server.rules()));
         mine.mute_chat(&room("chat"), false);
         assert_eq!(mine.tell(&mut server), [order("chat", None, &[All])]);
-        assert!(!mine.take_over(&server.rules(), true));
+        assert!(!mine.sync(&server.rules()));
         assert_eq!((mine.entries().len(), server.0.len()), (0, 0));
+    }
+
+    /// The next sync can only bring what the user has chosen last once one has
+    /// ended after the answer of the server.
+    #[test]
+    fn a_sync_from_before_the_answer_settles_nothing() {
+        let (mut mine, mut server) = silence_nowhere();
+        mine.mute_chat(&room("chat"), true);
+        mine.tell(&mut server);
+        let in_between = server.rules();
+        mine.mute_chat(&room("chat"), false);
+        let order = mine.next_order().unwrap();
+        server.take(&order);
+        // The last one says by chance what the user wants now. The one that is
+        // on its way does not.
+        assert!(!mine.look(&[]));
+        mine.answered(&order);
+        assert!(!mine.look(&[]));
+        assert!(mine.wait_for_a_sync());
+        assert!(!mine.sync(&in_between));
+        assert_eq!(mine.are(["chat"]), [None]);
+        assert!(!mine.sync(&server.rules()));
+        assert!(!mine.wait_for_a_sync());
+
+        // Another device of the account has the last word after that.
+        assert!(mine.sync(&in_between));
+        assert_eq!(mine.are(["chat"]), [Some(All)]);
+    }
+
+    #[test]
+    fn the_server_is_only_told_when_there_is_something_new_to_say() {
+        let mut mine = phone(&BTreeMap::new());
+        let more = |phone: &mut Phone, change: &dyn Fn(&mut Phone)| {
+            let before = phone.rooms.clone();
+            change(phone);
+            phone.say_more_than(&before)
+        };
+        // Not before a sync shows what it has.
+        assert!(!more(&mut mine, &|mine| mine.mute_chat(&room("chat"), true)));
+        assert!(more(&mut mine, &|mine| _ = mine.sync(&[])));
+        assert!(!more(&mut mine, &|mine| _ = mine.sync(&[])));
+        assert!(!more(&mut mine, &|mine| mine.mute_chat(&room("chat"), true)));
+        assert!(more(&mut mine, &|mine| mine.mute_chat(&room("chat"), false)));
+        assert!(more(&mut mine, &|mine| mine.mute_chat(&room("other"), true)));
+        let rules = [All.rule(&room("other"))];
+        assert!(!more(&mut mine, &|mine| _ = mine.sync(&rules)));
+        assert_eq!(mine.next_order(), None);
+        assert!(more(&mut mine, &|mine| mine.chat_is_gone(&room("other"))));
     }
 
     #[test]
@@ -467,13 +591,13 @@ mod tests {
         mine.mute_chat(&room("chat"), true);
         mine.tell(&mut server);
 
-        let mut mine = rooms(mine.entries());
+        let mut mine = phone(mine.entries());
         // As the last sync before the end had it. The user could have gone
         // back and forth since.
-        assert!(!mine.take_over(&server.rules(), false));
+        assert!(!mine.look(&server.rules()));
         assert!(mine.entries()[&room("chat")].by.is_some());
         assert_eq!(mine.next_order(), None);
-        assert!(!mine.take_over(&server.rules(), true));
+        assert!(!mine.sync(&server.rules()));
         assert_eq!(mine.next_order(), None);
         assert_eq!(mine.are(["chat"]), [Some(All)]);
     }
@@ -482,9 +606,9 @@ mod tests {
     fn a_choice_from_another_login_does_not_count_any_more() {
         let mut before = Rooms::new(DeviceId::new("BEFORE"), BTreeMap::new());
         before.mute_chat(&room("chat"), true);
-        let mut mine = rooms(before.entries());
+        let mut mine = phone(before.entries());
         assert_eq!((mine.are(["chat"]), mine.next_order()), ([Some(All)], None));
-        assert!(mine.take_over(&[], false));
+        assert!(mine.look(&[]));
         assert_eq!(mine.entries().len(), 0);
     }
 
@@ -500,7 +624,7 @@ mod tests {
         mine.follow(&space, Some(&channels(&["a", "b"])));
         let set = |name| order(name, Some(ButMentions), &[]);
         assert_eq!(mine.tell(&mut server), [set("space"), set("a"), set("b")]);
-        assert!(!mine.take_over(&server.rules(), true));
+        assert!(!mine.sync(&server.rules()));
         // One is new, and one is not there any more.
         mine.follow(&space, Some(&channels(&["b", "new"])));
         assert_eq!(
@@ -522,7 +646,7 @@ mod tests {
         assert_eq!(server.0.len(), 0);
 
         // The choice about mentions stays.
-        assert!(!mine.take_over(&server.rules(), true));
+        assert!(!mine.sync(&server.rules()));
         assert_eq!(mine.entries().len(), 1);
         mine.mute_community(&space, true, false);
         assert_eq!(mine.are(["space"]), [Some(All)]);
@@ -537,13 +661,13 @@ mod tests {
 
     #[test]
     fn an_encrypted_community_has_no_choice_about_mentions() {
-        let (mut mine, space) = (rooms(&BTreeMap::new()), room("space"));
+        let (mut mine, space) = (phone(&BTreeMap::new()), room("space"));
         for _ in 0..2 {
             mine.mute_community(&space, true, true);
             assert_eq!(mine.are(["space"]), [Some(All)]);
             mine.mute_community(&space, false, true);
         }
-        assert!(!mine.take_over(&[], true));
+        assert!(!mine.sync(&[]));
         assert_eq!(mine.entries().len(), 0);
         // It was open when the user muted it.
         mine.mute_community(&space, true, false);
@@ -589,8 +713,8 @@ mod tests {
         let rule = |name, quiet: Quiet| quiet.rule(&room(name));
         // The one before was closed when it had just begun to write this.
         let rules = [rule("space", ButMentions), rule("a", ButMentions), rule("chat", All)];
-        let mut mine = rooms(&BTreeMap::new());
-        assert!(mine.take_over(&rules, true));
+        let mut mine = phone(&BTreeMap::new());
+        assert!(mine.sync(&rules));
         // At first it takes the community for one that the user has left.
         mine.follow(&space, None);
         assert_eq!(
@@ -601,8 +725,8 @@ mod tests {
         assert_eq!(mine.next_order(), Some(order("b", Some(ButMentions), &[])));
 
         // Or when it had just begun to take it back.
-        let mut mine = rooms(&BTreeMap::new());
-        assert!(mine.take_over(&[rule("a", All), rule("a", ButMentions)], true));
+        let mut mine = phone(&BTreeMap::new());
+        assert!(mine.sync(&[rule("a", All), rule("a", ButMentions)]));
         assert_eq!(mine.are(["a"]), [Some(All)]);
         mine.follow(&space, Some(&channels(&["a", "b"])));
         assert_eq!(mine.next_order(), Some(order("a", None, &[ButMentions, All])));
@@ -626,14 +750,18 @@ mod tests {
             byte[0] % most
         };
         let (space, chat, both) = (room("space"), room("chat"), channels(&["a", "b"]));
-        let (mut mine, mut server) = (rooms(&BTreeMap::new()), Server::default());
-        // What a sync has said last, the next one, which only begins after that
-        // and can take long, and whether there was one since the app started.
+        let (mut mine, mut server) = (phone(&BTreeMap::new()), Server::default());
+        // What the last sync has said, and the next one, which begins when that
+        // has ended, and which the server can answer long before it is here.
         let (mut synced, mut on_the_way) = (Server::default(), None);
-        let mut is_new = false;
+        let look = |mine: &mut Phone, synced: &Server| {
+            if mine.look(&synced.rules()) {
+                mine.follow(&space, Some(&both));
+            }
+        };
         let mut chosen = (None, None);
-        for _ in 0..40 {
-            match below(8) {
+        for _ in 0..50 {
+            match below(10) {
                 0 => {
                     let is_muted = below(2) == 0;
                     mine.mute_chat(&chat, is_muted);
@@ -652,44 +780,45 @@ mod tests {
                 3 => on_the_way = on_the_way.or_else(|| Some(server.clone())),
                 4 if on_the_way.is_some() => {
                     synced = on_the_way.take().unwrap_or_default();
-                    is_new = true;
-                    if mine.take_over(&synced.rules(), true) {
-                        mine.follow(&space, Some(&both));
+                    mine.syncs += 1;
+                }
+                5 | 6 => look(&mut mine, &synced),
+                7 | 8 => {
+                    let Some(order) = mine.next_order() else {
+                        continue;
+                    };
+                    // Before the answer comes, which may get lost as well, the
+                    // user may choose something else, and a sync may end.
+                    server.take(&order);
+                    if below(4) == 0 {
+                        mine.mute_chat(&chat, chosen.0.is_none());
+                        chosen.0 = if chosen.0.is_none() { Some(All) } else { None };
+                    }
+                    if below(4) == 0 {
+                        synced = on_the_way.take().unwrap_or_else(|| server.clone());
+                        mine.syncs += 1;
+                        if below(2) == 0 {
+                            look(&mut mine, &synced);
+                        }
+                    }
+                    if below(4) > 0 {
+                        mine.answered(&order);
                     }
                 }
-                5 | 6 if is_new => {
-                    if let Some(order) = mine.next_order() {
-                        // The user may choose something else before the answer
-                        // comes, which may get lost as well.
-                        server.take(&order);
-                        if below(4) == 0 {
-                            mine.mute_chat(&chat, chosen.0.is_none());
-                            chosen.0 = if chosen.0.is_none() { Some(All) } else { None };
-                        }
-                        if below(4) == 0 {
-                            on_the_way = on_the_way.or_else(|| Some(server.clone()));
-                        }
-                        if below(4) > 0 {
-                            mine.answered(&order);
-                        }
-                    }
-                }
-                7 if below(3) == 0 => {
-                    mine = rooms(mine.entries());
+                9 if below(3) == 0 => {
+                    mine = phone(mine.entries());
                     on_the_way = None;
-                    is_new = false;
-                    if mine.take_over(&synced.rules(), false) {
-                        mine.follow(&space, Some(&both));
-                    }
+                    look(&mut mine, &synced);
                 }
                 _ => {}
             }
             assert_eq!((mine.quiet(&chat), mine.quiet(&space)), chosen, "{seed}");
         }
-        for _ in 0..2 {
+        for _ in 0..3 {
             for synced in on_the_way.take().into_iter().chain([server.clone()]) {
-                mine.take_over(&synced.rules(), true);
-                mine.follow(&space, Some(&both));
+                mine.syncs += 1;
+                look(&mut mine, &synced);
+                assert_eq!((mine.quiet(&chat), mine.quiet(&space)), chosen, "{seed}");
             }
             mine.tell(&mut server);
         }

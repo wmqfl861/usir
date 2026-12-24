@@ -208,9 +208,11 @@ pub(super) struct QuietKeeper {
     contact: watch::Receiver<Contact>,
     /// As they are in the archive. Held while that changes.
     rooms: Mutex<Rooms>,
-    /// The last sync may say something else.
+    /// The last sync may have other push rules.
+    other_rules: Notify,
+    /// Another sync has ended.
     synced: Notify,
-    /// The server may have to be told something.
+    /// The server has to be told something more.
     changed: Notify,
 }
 
@@ -228,13 +230,18 @@ impl QuietKeeper {
             archive,
             clock,
             contact,
+            other_rules: Notify::new(),
             synced: Notify::new(),
             changed: Notify::new(),
         }
     }
 
-    /// The push rules may be others with the last sync, or it was the first
-    /// one.
+    /// The last sync has brought other push rules.
+    pub(super) fn has_other_rules(&self) {
+        self.other_rules.notify_one();
+    }
+
+    /// Another sync has ended, which [`Contact`] counts by now.
     pub(super) fn has_synced(&self) {
         self.synced.notify_one();
     }
@@ -254,9 +261,10 @@ impl QuietKeeper {
         loop {
             select! {
                 biased;
+                () = self.other_rules.notified() => self.look(&communities).await,
                 () = self.synced.notified() => {
-                    if self.take_over().await {
-                        self.follow_all(&communities).await;
+                    if self.rooms.lock().await.wait_for_a_sync() {
+                        self.look(&communities).await;
                     }
                 }
                 Some(updates) = updates.next() => {
@@ -282,7 +290,8 @@ impl QuietKeeper {
             return;
         }
         let mut contact = self.contact.clone();
-        let mut due = self.clock.now();
+        // The first time that the server allows, and when to try again.
+        let (mut allowed, mut due) = (self.clock.now(), self.clock.now());
         loop {
             let is_there = select! {
                 still_open = contact.changed() => match still_open {
@@ -290,7 +299,7 @@ impl QuietKeeper {
                     Err(_) => return,
                 },
                 () = self.changed.notified() => {
-                    due = self.clock.now();
+                    due = allowed;
                     false
                 }
             };
@@ -299,9 +308,10 @@ impl QuietKeeper {
             }
             if let Err(refusal) = self.tell().await {
                 account.refused(turn.device(), &refusal).await;
-                let wait = if is_there { PAUSE } else { Duration::ZERO };
+                let now = self.clock.now();
                 let asked = Duration::from_millis(refusal.retry_after_ms.unwrap_or_default());
-                due = self.clock.now().saturating_add(wait.max(asked));
+                allowed = now.saturating_add(asked);
+                due = allowed.max(now.saturating_add(if is_there { PAUSE } else { Duration::ZERO }));
             }
         }
     }
@@ -319,9 +329,8 @@ impl QuietKeeper {
             {
                 return Err(refusal);
             }
-            self.rooms.lock().await.answered(&order);
-            // A sync may have shown it before the answer came.
-            self.has_synced();
+            let syncs = self.contact.borrow().times;
+            self.rooms.lock().await.answered(&order, syncs);
         }
     }
 
@@ -337,18 +346,25 @@ impl QuietKeeper {
         Ok(())
     }
 
+    /// Goes by the last sync, and has the channels follow their communities.
+    async fn look(&self, communities: &Communities) {
+        if self.take_over().await {
+            self.follow_all(communities).await;
+        }
+    }
+
     /// What the last sync says of the push rules. Returns whether that is
     /// something new.
     async fn take_over(&self) -> bool {
         let take_over = || async {
             // Whatever is read after this is from that sync or a later one.
             let mut rooms = self.rooms.lock().await;
-            let is_new = self.contact.borrow().times > 0;
+            let syncs = self.contact.borrow().times;
             let Some(rules) = self.login.device.push_rules.synced_push_rules().await? else {
                 return Ok(false);
             };
             let mut changed = rooms.clone();
-            let has_news = changed.take_over(&rules, is_new);
+            let has_news = changed.take_over(&rules, syncs);
             self.keep(&mut rooms, changed).await?;
             Ok(has_news)
         };
@@ -431,8 +447,11 @@ impl QuietKeeper {
         if !changes.is_empty() {
             self.archive.commit(changes).await?;
         }
+        let is_more = changed.say_more_than(rooms);
         *rooms = changed;
-        self.changed.notify_one();
+        if is_more {
+            self.changed.notify_one();
+        }
         Ok(())
     }
 }

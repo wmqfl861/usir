@@ -380,7 +380,7 @@ impl AtWork {
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
         self.has_devices |= items.contains(&SyncItem::OwnDevices);
         if items.contains(&SyncItem::PushRules) {
-            self.modules.quiet.has_synced();
+            self.modules.quiet.has_other_rules();
         }
         // They want to know of every one.
         let saved = self.modules.chats.synced().boxed();
@@ -412,9 +412,7 @@ impl AtWork {
             contact.changes += u64::from(has_devices);
             contact.returns += u64::from(has_returned);
         });
-        if self.modules.contact.borrow().times == 1 {
-            self.modules.quiet.has_synced();
-        }
+        self.modules.quiet.has_synced();
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,
