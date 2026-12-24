@@ -1304,6 +1304,24 @@ fn a_master_key_that_changed_meanwhile_is_asked_for_again() {
     });
 }
 
+/// A server may refuse to show a profile to who shares no room with the
+/// account. That is an answer: it is there, and so is what it says of the
+/// master key.
+#[test]
+fn a_server_that_shows_no_profile_has_answered() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let bob = setup.regular_account("bob", 512).await;
+        let dave = setup.server.logged_in_client("dave").await;
+        let user = dave.session().unwrap().user_id;
+        harness.network.keep_private(&user);
+        assert_eq!(bob.check(&user).await.master_key, None);
+        dave.bootstrap_cross_signing().await.unwrap();
+        assert!(bob.check(&user).await.master_key.is_some());
+    });
+}
+
 /// Two checks of an account at once: what was fetched last is what the phone
 /// remembers, however long the other answer took.
 #[test]

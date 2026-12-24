@@ -132,8 +132,13 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// The user confirms that the identity they were shown is the contact's:
   /// `shown` is [`ContactIdentity::shown`] of what they saw. Messages and
   /// invitations go to it from now on, and it is what later changes are
-  /// compared with. Gives the identity as it reads now. Fails with
-  /// `USIR_SECURITY_CHECK_CHANGED` and `USIR_SECURITY_NOT_CONFIRMABLE`.
+  /// compared with. Gives the identity as it reads now, and asks no server.
+  ///
+  /// Fails with `USIR_SECURITY_CHECK_CHANGED` when this phone has found
+  /// something else since, and with `USIR_SECURITY_NOT_CONFIRMABLE` when
+  /// that is nothing the user can confirm: the app shows the identity
+  /// anew. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or member is
+  /// gone, or when this phone never checked the account.
   ///
   /// Verifying in person is stronger, and the app offers it next to this:
   /// each scans the QR code on the other's phone
@@ -147,8 +152,9 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// a change. Asks the servers, which tells them that this phone looks at
   /// the account, so the app calls it when the user opens the page, not
   /// for every entry of a list. `link` is the link or the content of the
-  /// QR code that the user came from, if any: what it names is compared
-  /// too ([`ContactIdentity::link_mismatch`]).
+  /// QR code that the user came from, if any: the account, the identity
+  /// and, of a key identity, the current key in it are compared with what
+  /// the servers show ([`ContactIdentity::link_mismatch`]).
   ///
   /// Asks no server about an account that is blocked, or whose message
   /// request the user has not answered: the contact's server could tell
@@ -435,10 +441,13 @@ class ContactIdentity {
   /// person, and not proven otherwise.
   final bool verifiedInPerson;
 
-  /// The link that the app passed along names another identity than the
-  /// servers show. The app warns, whatever `state` is: the link is old, or
-  /// it or the server is not honest. Asking the contact for a new link, or
-  /// meeting in person, settles it.
+  /// The link that the app passed along is not the one of this account with
+  /// the identity that the servers show: it names another identity or
+  /// another account, or is no link to an account at all. The app warns,
+  /// whatever `state` is: the link is old, or it or the server is not
+  /// honest. Asking the contact for a new link, or meeting in person,
+  /// settles it. Always `false` from [`SecurityApi::confirm_contact`],
+  /// which gets no link.
   final bool linkMismatch;
 
   /// What the user was shown, opaque, for
@@ -516,9 +525,11 @@ sealed class ContactIdentityState with _$ContactIdentityState {
   const factory ContactIdentityState.unconfirmed() =
       ContactIdentityState_Unconfirmed;
 
-  /// The contact is replacing its key, and what its server shows does not
-  /// fit together yet, which usually takes seconds. The app says so and
-  /// asks again a minute later; there is nothing to confirm.
+  /// The contact is making a new identity, and what its server shows does
+  /// not fit together yet, which usually takes seconds. The app says so and
+  /// asks again a minute later; there is nothing to confirm. What still
+  /// does not fit a minute after this phone first saw it is a
+  /// [`Self::Warning`], also when the app was closed in between.
   const factory ContactIdentityState.updating() = ContactIdentityState_Updating;
 
   /// A key identity whose app has not published yet that the identity is
@@ -960,9 +971,11 @@ enum WarningReason {
   /// What the servers show is in a format that this version of the app
   /// does not know. The contact may use a newer version, or somebody
   /// tampered with it: the app says both and asks the user to update it.
-  /// Before that, verifying in person fails as well, with
-  /// `USIR_LINK_NEWER_VERSION`. When there is no newer version, it is as
-  /// with [`Self::NotRight`].
+  /// Before that, verifying in person fails as well: with
+  /// `USIR_LINK_NEWER_VERSION` when the account uses the identity in the
+  /// code, so that nothing else is wrong with it, and otherwise with the
+  /// mismatch. When there is no newer version, it is as with
+  /// [`Self::NotRight`].
   updateNeeded,
 
   /// One of the keys that this key identity had replaced itself with two

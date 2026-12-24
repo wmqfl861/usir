@@ -17,14 +17,16 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use url::form_urlencoded;
 use usir_types::constants::{APPLE_SERVICES_ID, GOOGLE_WEB_CLIENT_ID, LINK_SCHEME, WEBSITE_DOMAIN};
+use usir_types::identity::{DeclarationStatus, IdentityCheck, IdentityPublicKey, ScannedIdentity};
 use usir_types::matrix::DeviceTarget;
 use usir_types::server_api::LoginService;
 use usir_types::transport::{LocalInvite, LocalKey, LocalPublicKey, local_address_allowed};
-use usir_types::{DeviceId, ErrorKind, UserId, UsirError};
+use usir_types::{DeviceId, ErrorKind, MasterKey, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::account_id;
 use crate::b64;
+use crate::record_key::encode_master_key;
 
 /// The longest link, in bytes of UTF-8.
 pub const MAX_LINK_BYTES: usize = 8192;
@@ -81,6 +83,41 @@ pub enum Link {
     Migration(MigrationCode),
     /// The hand-back of a third-party login.
     OidcCallback(OidcCallback),
+}
+
+impl Link {
+    /// Whether it is the user link of the account that `check` is about, and
+    /// names the identity that this found: the same master key and, where the
+    /// declaration of a key identity holds and so shows it, the same current
+    /// key. A link that does not is an old one, or not an honest one, or the
+    /// server is not.
+    pub fn names(&self, check: &IdentityCheck) -> bool {
+        let Self::User {
+            user_id,
+            master_key,
+            current_key,
+        } = self
+        else {
+            return false;
+        };
+        let named = named(master_key, current_key.as_ref());
+        let declared = match check.key_identity.as_ref().map(|key| &key.declaration) {
+            Some(DeclarationStatus::Valid { presented, .. }) => Some(&presented.key),
+            _ => None,
+        };
+        *user_id == check.user_id.as_str()
+            && check.master_key.as_ref() == Some(&named.master_key)
+            && declared.is_none_or(|declared| named.current_key.as_ref() == Some(declared))
+    }
+}
+
+/// The identity that a user link with these keys names, as the identity
+/// provider compares it.
+fn named(master_key: &[u8; 32], current_key: Option<&[u8; 32]>) -> ScannedIdentity {
+    ScannedIdentity {
+        master_key: MasterKey::new(encode_master_key(master_key)),
+        current_key: current_key.map(|key| IdentityPublicKey::new(b64::encode(key))),
+    }
 }
 
 /// The code of a face-to-face migration: who the new phone is, the public
@@ -723,6 +760,10 @@ fn is_oauth_error(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::identity::{
+        AccountKind, ChainComparison, ChainEnd, KeyIdentityCheck, KnownAccounts, MasterKeyBinding,
+    };
+
     use super::*;
 
     const SITE: Site<'static> = Site {
@@ -775,6 +816,69 @@ mod tests {
         assert_eq!(link.split('/').count(), 8, "{}", link.as_str());
         assert_eq!(SITE.parse(&link), Ok(Link::Migration(code())));
         assert_eq!(code().public_key(), &[5; 32]);
+    }
+
+    /// What a check of `user` found, with the master key and the declared key
+    /// of these bytes.
+    fn found(user: &str, master_key: Option<u8>, declared: Option<u8>) -> IdentityCheck {
+        let end = |byte: u8| ChainEnd {
+            length: 1,
+            key: IdentityPublicKey::new(b64::encode(&[byte; 32])),
+        };
+        let declaration = match declared {
+            Some(byte) => DeclarationStatus::Valid {
+                chain: ChainComparison::New,
+                presented: end(byte),
+                ts: 1,
+                master_key: MasterKeyBinding::New,
+            },
+            None => DeclarationStatus::Missing,
+        };
+        let is_key_identity = is_key_identity(user);
+        IdentityCheck {
+            user_id: UserId::new(user),
+            kind: if is_key_identity {
+                AccountKind::Key
+            } else {
+                AccountKind::Regular
+            },
+            master_key: master_key.map(|byte| MasterKey::new(encode_master_key(&[byte; 32]))),
+            verified: false,
+            verified_in_person: false,
+            accepted: None,
+            accepted_in_person: false,
+            key_identity: is_key_identity.then_some(KeyIdentityCheck {
+                declaration,
+                remembered: None,
+                accounts: KnownAccounts::None,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_user_link_names_one_identity_of_one_account() {
+        let link = |user: &str, master_key: u8, current_key: Option<u8>| {
+            let current_key = current_key.map(|byte| [byte; 32]);
+            let link = SITE.user_link(user, &[master_key; 32], current_key.as_ref()).unwrap();
+            SITE.parse(&link).unwrap()
+        };
+        let regular = link(USER, 9, None);
+        assert!(regular.names(&found(USER, Some(9), None)));
+        assert!(!regular.names(&found(USER, Some(8), None)));
+        assert!(!regular.names(&found(USER, None, None)));
+        assert!(!regular.names(&found("@bob:hs1.usir.test", Some(9), None)));
+
+        let key_identity = link(KEY_USER, 9, Some(3));
+        assert!(key_identity.names(&found(KEY_USER, Some(9), Some(3))));
+        // From before the key was replaced, or of another chain.
+        assert!(!key_identity.names(&found(KEY_USER, Some(9), Some(4))));
+        assert!(!key_identity.names(&found(KEY_USER, Some(8), Some(3))));
+        // No server shows a current key, so there is nothing to compare.
+        assert!(key_identity.names(&found(KEY_USER, Some(9), None)));
+
+        let space = format!("!{}", "A".repeat(43));
+        let community = SITE.community_link("hs1.usir.test", &space).unwrap();
+        assert!(!SITE.parse(&community).unwrap().names(&found(USER, Some(9), None)));
     }
 
     #[test]

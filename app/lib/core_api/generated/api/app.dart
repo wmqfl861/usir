@@ -93,10 +93,11 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
   /// (`Unsupported`) for the QR code of a new phone whose app is newer or
   /// older: the app asks the user to update both. The same code comes with
-  /// [`LinkEntry::InPersonScan`] when what the servers show of the contact
-  /// is in a format that this app does not know
-  /// (`WarningReason::UpdateNeeded`): the app asks the user to update it
-  /// and to scan again. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
+  /// [`LinkEntry::InPersonScan`] when the account does use the identity in
+  /// the code and only what it has published about it is in a format that
+  /// this app does not know (`WarningReason::UpdateNeeded`): the app asks
+  /// the user to update it and to scan again. With another identity it
+  /// stays the mismatch. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
   /// member that the user came from is gone, and with
   /// `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`) when the login service
   /// that the user is logging in with right now sent them back without an

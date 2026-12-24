@@ -3072,9 +3072,16 @@ pub async fn a_profile_that_cannot_be_fetched_is_not_a_missing_declaration<H: Id
     }
     // Regular accounts have no declaration to fetch.
     assert_eq!(bob.check(&carol.user_id()).await.kind, AccountKind::Regular);
+    // Nobody can say yet that this one has no master key.
+    let dave = setup.server.logged_in_client(&regular("dave")).await;
+    let dave = dave.session().unwrap().user_id;
+    let error = bob.identity.check_contact(&dave).await.unwrap_err();
+    assert_eq!(code(error), (ErrorKind::Network, client_codes::NETWORK.into()));
+    assert_eq!(bob.identity.last_check(&dave).await, Ok(None));
 
     setup.harness.set_reachable(SERVER, true);
     assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::NoObjection);
+    assert_eq!(bob.check(&dave).await.master_key, None);
     assert!(drain(&mut events).is_empty());
 }
 

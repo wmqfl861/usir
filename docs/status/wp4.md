@@ -179,10 +179,17 @@
   - 文件坏了、有几条读不出来、有新版本才认得的内容，存档的页面写在列表上面（`ReadOnlyArchive.missing()`）。
   - 测试：`usir-core` 和 `usir-ffi` 里从登录走到文件，再从文件走到页面；`app/test/host_core/backup_test.dart` 从 Dart 调真的核心库，打开样例里的文件，翻看，再导出一份。
   - 还没有的：导入到账号、面对面迁移、从服务器恢复（下一步第 1 条）。
+- 联系人的身份、用户的确认和当面扫码接进了核心库和 App（C1 `SecurityApi` 的 `contact_identity`、`confirm_contact`，`UsirApp::open_link` 的 `InPersonScan`；`usir-ffi` 的 `contacts.rs`）：
+  - 核对的结论、用户认可过的主公钥和私聊登记的那一把，怎样合成页面上的一种情形，写在一处，每一种都有测试。确认的是页面显示的那一个，中间又换过就不算，请用户重新看。确认以后，私聊和社群都照它继续，不用再问。
+  - 拉黑的人和还没有回答的请求，只给最近一次核对的结果，不问服务器，不然他的服务器看得出这部手机正在用。服务器不回答是错误，不说成对方没有加密身份：SDK 问不到对方的密钥时不报错，再问一次资料才分得出来（真实的核对和替身都这样改了）。社群的成员不给账号 ID。
+  - 对方刚重置完的几秒里显示“正在更新”，从这部手机第一次看到起满一分钟还对不上就是警告，中间关过 App 也接着算（identity.md“核对的结论”）。
+  - 从链接打开资料时，核心库比对链接里的账号、主公钥和当前密钥（links.md“从链接打开资料”）。当面扫码只认用户从谁的页面进来的那个人；声明的格式比这个版本新时，请用户先更新 App，但是主公钥对不上的仍然警告。
+  - 威胁模型：`wp4-identity.md` 加 T42、R22，`wp4-links.md` 的 T1、T17、T19 有了测试。
+  - 还没有的：当面扫码对不上时由核心库记住（R22，WP8 提出），要在 C1 里加一种警告的原因。
 
 ## 下一步
 
-1. C1 里归 WP4 的部分其余的实现，按这个次序：从服务器恢复和旧手机验证的几个函数；导入到账号和面对面迁移，等 WP5 的私聊导入（`BackupImport`）；联系人的身份和确认、当面核对，接上时补 `wp4-links.md` 的 T1、T19 剩下的测试；更换密钥。移除设备、重新设置加密、检查 12 个词和密钥文件由 WP7 写，WP4 评审。
+1. C1 里归 WP4 的部分其余的实现，按这个次序：从服务器恢复和旧手机验证的几个函数；导入到账号和面对面迁移（WP5 的私聊导入 `BackupImport` 已经有了，#1057）；当面扫码对不上时记住；更换密钥。移除设备、重新设置加密、检查 12 个词和密钥文件由 WP7 写，WP4 评审。
 2. `IdentityProvider` 的真实实现还差的：
    - 更换密钥，凭新助记词恢复更换过的身份：WP3 的 C2 方法有了（#560）。恢复时要带上账号 ID，更换过密钥的身份从种子算不出来。
    - 更换通知，设备变化的事件（C2 还不报）。
@@ -196,7 +203,7 @@
 ## 已经达到的验收标准
 
 - 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 65 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 和备份文件的样例 `backup/` 各由 Python 的两套实现和 Rust（`usir-security` 的 `sealed`、`backup`）核对，结果一致。
-- 第 4 条的格式部分：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`）。App 里的显示还没做。
+- 第 4 条：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`），联系人的页面上是警告或者“正在更新”（`core/usir-ffi/src/contacts/tests.rs`）。没有声明的密钥身份，当面扫码之前不能私聊（`core/usir-dm/tests/engine/peers.rs::a_key_identity_without_a_declaration_has_to_be_verified_in_person`）、不能邀请（`core/usir-community/src/engine/tests/identity.rs::a_key_identity_without_a_declaration_is_approved_only_after_meeting`），隔着网络比对过表情的仍然不能（`core/usir-types/src/identity.rs` 的 `verdicts_and_actions`）。
 
 ## 没有解决的问题
 

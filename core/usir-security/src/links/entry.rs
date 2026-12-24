@@ -10,8 +10,10 @@
 //! what a [`Step`] still needs from a server is up to the caller.
 
 use url::Url;
+use usir_types::UserId;
+use usir_types::identity::ScannedIdentity;
 
-use super::{Link, LinkError, MigrationCode, OidcCallback, Site};
+use super::{Link, LinkError, MigrationCode, OidcCallback, Site, named};
 
 /// Where a link or QR code came into the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,11 +86,10 @@ pub enum Step {
     /// what the servers show.
     VerifyInPerson {
         /// The account.
-        user_id: String,
-        /// Its cross-signing master key.
-        master_key: [u8; 32],
-        /// The current key of a key identity.
-        current_key: Option<[u8; 32]>,
+        user_id: UserId,
+        /// What the code names, for
+        /// [`IdentityProvider::verify_in_person`](usir_types::IdentityProvider::verify_in_person).
+        scanned: ScannedIdentity,
     },
     /// The code of a new phone. It counts only if the account's server names
     /// the same phone as the one taking the account over.
@@ -131,9 +132,8 @@ impl Site<'_> {
                     current_key,
                 },
             ) => Step::VerifyInPerson {
-                user_id,
-                master_key,
-                current_key,
+                user_id: UserId::new(user_id),
+                scanned: named(&master_key, current_key.as_ref()),
             },
             (Entry::MigrationScan, Link::Migration(code)) => Step::Migrate(code),
             (Entry::Opened, Link::OidcCallback(callback)) => Step::LoginCallback(callback),
@@ -228,10 +228,9 @@ mod tests {
             state: "A".repeat(43),
             outcome: OidcOutcome::Error("access_denied".to_owned()),
         };
-        let in_person = |user_id: &str, current_key| Step::VerifyInPerson {
-            user_id: user_id.to_owned(),
-            master_key: [9; 32],
-            current_key,
+        let in_person = |user_id: &str, current_key: Option<[u8; 32]>| Step::VerifyInPerson {
+            user_id: UserId::new(user_id),
+            scanned: named(&[9; 32], current_key.as_ref()),
         };
         let preview = Step::Preview {
             server_name: "hs2.usir.test".to_owned(),
