@@ -86,7 +86,6 @@ jobs:
         # crate's tests run, also after another crate's have failed: they belong to
         # different work packages.
         run: ../tools/ci/cargo_test.py 2 --workspace --locked --features usir-matrix/devserver --test devserver
-      # WP7: signs up by email and with a new key, goes through the three tabs and logs out.
       - uses: actions/cache/restore@v6
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         with:
@@ -94,16 +93,23 @@ jobs:
           key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
       - name: Flutter
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: tools/ci/install-flutter.sh
-      - name: the app against the development server (WP7)
+        run: |
+          tools/ci/install-flutter.sh
+          (cd app && flutter pub get)
+      # WP7: one person signs up in every way, goes through the three tabs and logs out. WP8: two
+      # people meet in two communities, one of them with an approval, and begin a private chat.
+      # At once: the first one waits for a minute until the server sends a second code.
+      - name: the app against the development servers (WP7, WP8)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
-          (cd app && flutter pub get)
-          tests/e2e/wp7/app.sh
-      # WP8: they meet in two communities, one of them with an approval, and begin a private chat.
-      - name: two people with the app on two servers (WP8)
-        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: tests/e2e/wp8/app.sh --no-pub
+          tests/e2e/wp8/app.sh --no-pub > "$RUNNER_TEMP/two-people.log" 2>&1 &
+          tests/e2e/wp7/app.sh || one=$?
+          wait $! || two=$?
+          echo "=== two people (tests/e2e/wp8/app.sh)"
+          cat "$RUNNER_TEMP/two-people.log"
+          [ -z "${one:-}" ] || echo "::error::tests/e2e/wp7/app.sh failed (WP7)"
+          [ -z "${two:-}" ] || echo "::error::tests/e2e/wp8/app.sh failed (WP8)"
+          exit $(( ${one:-0} | ${two:-0} ))
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color

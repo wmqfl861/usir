@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# A trial that is not merged: the integration pipeline on this branch.
+
+name: try-side-by-side
+
+on:
+  push:
+    branches: ["claude/wp0-try-side-by-side-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    uses: ./.github/workflows/integration.yml
