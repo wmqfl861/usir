@@ -53,6 +53,7 @@ mod outside;
 mod people;
 mod pins;
 mod profile;
+mod recipients;
 mod records;
 mod reports;
 mod server;
@@ -776,6 +777,7 @@ fn sort_by_room(items: &mut [SyncItem], me: &UserId) {
     let of = |room: &RoomId| (u8::from(left.contains(room)), Some(room.clone()));
     items.sort_by_key(|item| match item {
         SyncItem::Gap { room_id, .. } | SyncItem::RoomAccountData { room_id, .. } => of(room_id),
+        SyncItem::Members { .. } => (8, None),
         SyncItem::State(e) | SyncItem::Timeline(e) => of(&e.room_id),
         SyncItem::Invited { room_id, .. } => (2, Some(room_id.clone())),
         SyncItem::Knocked { room_id } => (3, Some(room_id.clone())),

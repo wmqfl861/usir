@@ -116,6 +116,7 @@ mod held;
 mod history;
 mod http;
 mod key_rules;
+mod lists;
 mod pause;
 mod push_rules;
 mod pushers;

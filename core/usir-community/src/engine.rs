@@ -1256,11 +1256,12 @@ impl Engine {
         Ok(out)
     }
 
-    /// Takes in one sync item: state changes of followed spaces, the
-    /// member's own memberships in their channels, invitations, the
-    /// account's applications, key rule alerts, the notice that an
-    /// application ended, and that the server deleted a room. May wait out
-    /// rate limits while it accepts invitations or joins channels.
+    /// Takes in one sync item: state changes of followed spaces, that the
+    /// device has their members anew, the member's own memberships in their
+    /// channels, invitations, the account's applications, key rule alerts,
+    /// the notice that an application ended, and that the server deleted a
+    /// room. May wait out rate limits while it accepts invitations or joins
+    /// channels.
     pub async fn handle(&self, item: &SyncItem) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         let updates = match item {
@@ -1276,6 +1277,7 @@ impl Engine {
                 event_type,
                 content,
             } => self.on_account_data(room_id, event_type, content).await?,
+            SyncItem::Members { room_id } => self.on_members(room_id).await?,
             SyncItem::Gone { room_id } => self.on_gone(room_id).await?,
             SyncItem::Gap { .. } | SyncItem::OwnDevices => Vec::new(),
         };
@@ -1829,6 +1831,21 @@ impl Engine {
             updates.extend(self.follow_up(space).await?);
         }
         Ok(updates)
+    }
+
+    /// The device has the members of a room anew, those of a space among
+    /// others before a message in one of its channels.
+    async fn on_members(&self, room: &RoomId) -> Result<Vec<Update>> {
+        let own = |f: &Followed| f.space.membership_of(&self.me);
+        if self.lock().followed.get(room).and_then(own) != Some(Membership::Join) {
+            return Ok(Vec::new());
+        }
+        let members = self.members_here(room).await?;
+        if let Some(f) = self.lock().followed.get_mut(room) {
+            members.iter().for_each(|member| f.space.apply(member));
+        }
+        self.persist(room).await?;
+        Ok(vec![Update::Changed(room.clone())])
     }
 
     /// Whether this event of the member's own membership is one this device
@@ -2881,7 +2898,17 @@ impl Engine {
     async fn load_from_server(&self, space: &RoomId) -> Result<()> {
         match self.matrix.room_state(space).await {
             Ok(state) => {
-                self.take_space(space, read_space(space, &state), Known::Server);
+                let mut read = read_space(space, &state);
+                // Whoever gets the room keys shows, also when the server does
+                // not name them here.
+                let is_in = |membership| matches!(membership, Some(Membership::Join | Membership::Invite));
+                for member in self.members_here(space).await.unwrap_or_default() {
+                    let user = UserId::new(member.state_key.as_str());
+                    if is_in(membership(&member.content)) && !is_in(read.membership_of(&user)) {
+                        read.apply(&member);
+                    }
+                }
+                self.take_space(space, read, Known::Server);
                 Ok(())
             }
             Err(e) => {

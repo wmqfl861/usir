@@ -937,6 +937,19 @@ pub enum SyncItem {
     /// In a room with a [`KeyRule::Direct`], only the events of the
     /// account itself and of the peer.
     Timeline(RoomEvent),
+    /// The list of a room's members that this device keeps
+    /// ([`MatrixGateway::members`], and [`MatrixGateway::state_events`] of
+    /// `m.room.member`) was replaced as a whole: whoever uses it reads it
+    /// again. By that list goes who gets the room keys, and it can have
+    /// accounts that no sync has shown. Comes after all other items but the
+    /// alerts.
+    ///
+    /// It is lost when the app ends before anybody has it. So whoever starts
+    /// with a list of their own reads this one first.
+    Members {
+        /// The room.
+        room_id: RoomId,
+    },
     /// The account is not in a room any more in which this device still had
     /// it, and no sync said so: the server deleted the room with everyone in
     /// it, as it does with the rooms of a dissolved community. The device
@@ -945,7 +958,7 @@ pub enum SyncItem {
     /// Found by comparing with the server's list of the account's rooms, at
     /// most once in [`ROOM_LIST_INTERVAL`]. The first sync after a start or a
     /// pause does not wait for this, the next one does. Comes after all other
-    /// items but the alerts.
+    /// items but [`SyncItem::Members`] and the alerts.
     Gone {
         /// The room.
         room_id: RoomId,
@@ -1402,13 +1415,19 @@ pub trait MatrixGateway: Send + Sync {
     /// The member list of `room` as of the last sync: every account that
     /// has a membership there, including those that left or were banned,
     /// ordered by account. Not narrowed by the key rule.
+    ///
+    /// Also accounts that this device has only from a whole list
+    /// ([`Self::complete_members`]). They stay in it when a later one leaves
+    /// them out, until a sync says that they are out.
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>>;
 
     /// The member list of `room` like [`Self::members`], but complete: when
     /// something may be missing in it, as after a sync that left events out
     /// or after inviting someone, this asks the server for all of it first,
     /// and fails when there is no answer. It is the list that decides who
-    /// gets the room keys, before the key rule narrows it.
+    /// gets the room keys, before the key rule narrows it. A message to a
+    /// community has the device do the same for its space. The next sync says
+    /// so ([`SyncItem::Members`]).
     ///
     /// Fails with `Forbidden` (`M_FORBIDDEN`) in a room that the account is
     /// not in, and with `NotFound` for one that this device does not know.

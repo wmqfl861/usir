@@ -90,6 +90,32 @@ fn an_account_that_the_server_adds_shows_as_an_alert() {
     assert_eq!(alice.view(&chat).unwrap().alerts, []);
 }
 
+/// Before a message goes through the server the phone asks for the whole list
+/// of the members, and that says more than the syncs did.
+#[test]
+fn the_whole_list_of_the_members_tells_what_no_sync_did() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let mallory = world.device("mallory").session().unwrap().user_id;
+    let chat = world.chat(&bob, &alice);
+    let room = room_of(&chat);
+    for user in [&bob.user, &mallory] {
+        world.server.hide_member(&room, user).unwrap();
+    }
+    world.server.force_join(&room, &mallory).unwrap();
+    world.delete(&bob, &chat).unwrap();
+    world.sync(&alice);
+    let shown = || {
+        let view = alice.view(&chat).unwrap();
+        (view.state, view.alerts)
+    };
+    assert_eq!(shown(), (ChatState::Active, vec![]));
+
+    world.send(&alice, &chat, "Are you there?").unwrap();
+    world.sync(&alice);
+    assert_eq!(shown(), (ChatState::PeerLeft, vec![ChatAlert::ExtraAccount]));
+}
+
 #[test]
 fn a_swapped_identity_stops_the_chat_until_the_user_confirms_it() {
     let mut world = World::new();
