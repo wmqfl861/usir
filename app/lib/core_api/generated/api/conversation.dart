@@ -854,6 +854,15 @@ sealed class NoSendReason with _$NoSendReason {
     required PlatformInt64 untilMs,
   }) = NoSendReason_Muted;
 
+  /// The operator of the community's server is closing the community:
+  /// nobody sends anything there any more, and everybody can still delete
+  /// their own messages.
+  const factory NoSendReason.communityClosing({
+    /// When the community will be dissolved, milliseconds since the Unix
+    /// epoch (`CommunityView::dissolves_at_ms`).
+    required PlatformInt64 dissolvesAtMs,
+  }) = NoSendReason_CommunityClosing;
+
   /// The user is not in the channel: not yet, or not any more. The
   /// community's view says why (`CommunityView::state`,
   /// `ChannelView::access`).

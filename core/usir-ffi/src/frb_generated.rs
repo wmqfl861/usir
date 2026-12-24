@@ -12181,6 +12181,7 @@ impl SseDecode for crate::api::communities::CommunityPreview {
         let mut var_maxMembers = <Option<u32>>::sse_decode(deserializer);
         let mut var_joinMode = <crate::api::community::JoinMode>::sse_decode(deserializer);
         let mut var_joinQuestion = <Option<String>>::sse_decode(deserializer);
+        let mut var_dissolvesAtMs = <Option<i64>>::sse_decode(deserializer);
         return crate::api::communities::CommunityPreview {
             community_id: var_communityId,
             server_name: var_serverName,
@@ -12190,6 +12191,7 @@ impl SseDecode for crate::api::communities::CommunityPreview {
             max_members: var_maxMembers,
             join_mode: var_joinMode,
             join_question: var_joinQuestion,
+            dissolves_at_ms: var_dissolvesAtMs,
         };
     }
 }
@@ -12293,6 +12295,7 @@ impl SseDecode for crate::api::community::CommunityView {
         let mut var_invitedBy = <Option<crate::api::community::CommunityInviter>>::sse_decode(deserializer);
         let mut var_sinceMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_reason = <Option<String>>::sse_decode(deserializer);
+        let mut var_dissolvesAtMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_role = <crate::api::community::CommunityRole>::sse_decode(deserializer);
         let mut var_nickname = <Option<String>>::sse_decode(deserializer);
         let mut var_ownAvatar = <Option<String>>::sse_decode(deserializer);
@@ -12315,6 +12318,7 @@ impl SseDecode for crate::api::community::CommunityView {
             invited_by: var_invitedBy,
             since_ms: var_sinceMs,
             reason: var_reason,
+            dissolves_at_ms: var_dissolvesAtMs,
             role: var_role,
             nickname: var_nickname,
             own_avatar: var_ownAvatar,
@@ -14389,12 +14393,18 @@ impl SseDecode for crate::api::conversation::NoSendReason {
                 return crate::api::conversation::NoSendReason::Muted { until_ms: var_untilMs };
             }
             6 => {
-                return crate::api::conversation::NoSendReason::NotInChannel;
+                let mut var_dissolvesAtMs = <i64>::sse_decode(deserializer);
+                return crate::api::conversation::NoSendReason::CommunityClosing {
+                    dissolves_at_ms: var_dissolvesAtMs,
+                };
             }
             7 => {
-                return crate::api::conversation::NoSendReason::AccountReadOnly;
+                return crate::api::conversation::NoSendReason::NotInChannel;
             }
             8 => {
+                return crate::api::conversation::NoSendReason::AccountReadOnly;
+            }
+            9 => {
                 return crate::api::conversation::NoSendReason::Archive;
             }
             _ => {
@@ -17731,6 +17741,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::communities::CommunityPreview
             self.max_members.into_into_dart().into_dart(),
             self.join_mode.into_into_dart().into_dart(),
             self.join_question.into_into_dart().into_dart(),
+            self.dissolves_at_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -17836,6 +17847,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::CommunityView {
             self.invited_by.into_into_dart().into_dart(),
             self.since_ms.into_into_dart().into_dart(),
             self.reason.into_into_dart().into_dart(),
+            self.dissolves_at_ms.into_into_dart().into_dart(),
             self.role.into_into_dart().into_dart(),
             self.nickname.into_into_dart().into_dart(),
             self.own_avatar.into_into_dart().into_dart(),
@@ -19424,9 +19436,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::NoSendReason {
             crate::api::conversation::NoSendReason::Muted { until_ms } => {
                 [5.into_dart(), until_ms.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::conversation::NoSendReason::NotInChannel => [6.into_dart()].into_dart(),
-            crate::api::conversation::NoSendReason::AccountReadOnly => [7.into_dart()].into_dart(),
-            crate::api::conversation::NoSendReason::Archive => [8.into_dart()].into_dart(),
+            crate::api::conversation::NoSendReason::CommunityClosing { dissolves_at_ms } => {
+                [6.into_dart(), dissolves_at_ms.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::conversation::NoSendReason::NotInChannel => [7.into_dart()].into_dart(),
+            crate::api::conversation::NoSendReason::AccountReadOnly => [8.into_dart()].into_dart(),
+            crate::api::conversation::NoSendReason::Archive => [9.into_dart()].into_dart(),
             _ => {
                 unimplemented!("");
             }
@@ -22400,6 +22415,7 @@ impl SseEncode for crate::api::communities::CommunityPreview {
         <Option<u32>>::sse_encode(self.max_members, serializer);
         <crate::api::community::JoinMode>::sse_encode(self.join_mode, serializer);
         <Option<String>>::sse_encode(self.join_question, serializer);
+        <Option<i64>>::sse_encode(self.dissolves_at_ms, serializer);
     }
 }
 
@@ -22491,6 +22507,7 @@ impl SseEncode for crate::api::community::CommunityView {
         <Option<crate::api::community::CommunityInviter>>::sse_encode(self.invited_by, serializer);
         <Option<i64>>::sse_encode(self.since_ms, serializer);
         <Option<String>>::sse_encode(self.reason, serializer);
+        <Option<i64>>::sse_encode(self.dissolves_at_ms, serializer);
         <crate::api::community::CommunityRole>::sse_encode(self.role, serializer);
         <Option<String>>::sse_encode(self.nickname, serializer);
         <Option<String>>::sse_encode(self.own_avatar, serializer);
@@ -24272,14 +24289,18 @@ impl SseEncode for crate::api::conversation::NoSendReason {
                 <i32>::sse_encode(5, serializer);
                 <i64>::sse_encode(until_ms, serializer);
             }
-            crate::api::conversation::NoSendReason::NotInChannel => {
+            crate::api::conversation::NoSendReason::CommunityClosing { dissolves_at_ms } => {
                 <i32>::sse_encode(6, serializer);
+                <i64>::sse_encode(dissolves_at_ms, serializer);
             }
-            crate::api::conversation::NoSendReason::AccountReadOnly => {
+            crate::api::conversation::NoSendReason::NotInChannel => {
                 <i32>::sse_encode(7, serializer);
             }
-            crate::api::conversation::NoSendReason::Archive => {
+            crate::api::conversation::NoSendReason::AccountReadOnly => {
                 <i32>::sse_encode(8, serializer);
+            }
+            crate::api::conversation::NoSendReason::Archive => {
+                <i32>::sse_encode(9, serializer);
             }
             _ => {
                 unimplemented!("");

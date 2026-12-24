@@ -2931,7 +2931,7 @@ extension NoSendReasonPatterns on NoSendReason {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( NoSendReason_ChatNotActive value)?  chatNotActive,TResult Function( NoSendReason_PeerBlocked value)?  peerBlocked,TResult Function( NoSendReason_ChatAlert value)?  chatAlert,TResult Function( NoSendReason_AdminsOnly value)?  adminsOnly,TResult Function( NoSendReason_MutedAll value)?  mutedAll,TResult Function( NoSendReason_Muted value)?  muted,TResult Function( NoSendReason_NotInChannel value)?  notInChannel,TResult Function( NoSendReason_AccountReadOnly value)?  accountReadOnly,TResult Function( NoSendReason_Archive value)?  archive,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( NoSendReason_ChatNotActive value)?  chatNotActive,TResult Function( NoSendReason_PeerBlocked value)?  peerBlocked,TResult Function( NoSendReason_ChatAlert value)?  chatAlert,TResult Function( NoSendReason_AdminsOnly value)?  adminsOnly,TResult Function( NoSendReason_MutedAll value)?  mutedAll,TResult Function( NoSendReason_Muted value)?  muted,TResult Function( NoSendReason_CommunityClosing value)?  communityClosing,TResult Function( NoSendReason_NotInChannel value)?  notInChannel,TResult Function( NoSendReason_AccountReadOnly value)?  accountReadOnly,TResult Function( NoSendReason_Archive value)?  archive,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case NoSendReason_ChatNotActive() when chatNotActive != null:
@@ -2940,7 +2940,8 @@ return peerBlocked(_that);case NoSendReason_ChatAlert() when chatAlert != null:
 return chatAlert(_that);case NoSendReason_AdminsOnly() when adminsOnly != null:
 return adminsOnly(_that);case NoSendReason_MutedAll() when mutedAll != null:
 return mutedAll(_that);case NoSendReason_Muted() when muted != null:
-return muted(_that);case NoSendReason_NotInChannel() when notInChannel != null:
+return muted(_that);case NoSendReason_CommunityClosing() when communityClosing != null:
+return communityClosing(_that);case NoSendReason_NotInChannel() when notInChannel != null:
 return notInChannel(_that);case NoSendReason_AccountReadOnly() when accountReadOnly != null:
 return accountReadOnly(_that);case NoSendReason_Archive() when archive != null:
 return archive(_that);case _:
@@ -2961,7 +2962,7 @@ return archive(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( NoSendReason_ChatNotActive value)  chatNotActive,required TResult Function( NoSendReason_PeerBlocked value)  peerBlocked,required TResult Function( NoSendReason_ChatAlert value)  chatAlert,required TResult Function( NoSendReason_AdminsOnly value)  adminsOnly,required TResult Function( NoSendReason_MutedAll value)  mutedAll,required TResult Function( NoSendReason_Muted value)  muted,required TResult Function( NoSendReason_NotInChannel value)  notInChannel,required TResult Function( NoSendReason_AccountReadOnly value)  accountReadOnly,required TResult Function( NoSendReason_Archive value)  archive,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( NoSendReason_ChatNotActive value)  chatNotActive,required TResult Function( NoSendReason_PeerBlocked value)  peerBlocked,required TResult Function( NoSendReason_ChatAlert value)  chatAlert,required TResult Function( NoSendReason_AdminsOnly value)  adminsOnly,required TResult Function( NoSendReason_MutedAll value)  mutedAll,required TResult Function( NoSendReason_Muted value)  muted,required TResult Function( NoSendReason_CommunityClosing value)  communityClosing,required TResult Function( NoSendReason_NotInChannel value)  notInChannel,required TResult Function( NoSendReason_AccountReadOnly value)  accountReadOnly,required TResult Function( NoSendReason_Archive value)  archive,}){
 final _that = this;
 switch (_that) {
 case NoSendReason_ChatNotActive():
@@ -2970,7 +2971,8 @@ return peerBlocked(_that);case NoSendReason_ChatAlert():
 return chatAlert(_that);case NoSendReason_AdminsOnly():
 return adminsOnly(_that);case NoSendReason_MutedAll():
 return mutedAll(_that);case NoSendReason_Muted():
-return muted(_that);case NoSendReason_NotInChannel():
+return muted(_that);case NoSendReason_CommunityClosing():
+return communityClosing(_that);case NoSendReason_NotInChannel():
 return notInChannel(_that);case NoSendReason_AccountReadOnly():
 return accountReadOnly(_that);case NoSendReason_Archive():
 return archive(_that);}
@@ -2987,7 +2989,7 @@ return archive(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( NoSendReason_ChatNotActive value)?  chatNotActive,TResult? Function( NoSendReason_PeerBlocked value)?  peerBlocked,TResult? Function( NoSendReason_ChatAlert value)?  chatAlert,TResult? Function( NoSendReason_AdminsOnly value)?  adminsOnly,TResult? Function( NoSendReason_MutedAll value)?  mutedAll,TResult? Function( NoSendReason_Muted value)?  muted,TResult? Function( NoSendReason_NotInChannel value)?  notInChannel,TResult? Function( NoSendReason_AccountReadOnly value)?  accountReadOnly,TResult? Function( NoSendReason_Archive value)?  archive,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( NoSendReason_ChatNotActive value)?  chatNotActive,TResult? Function( NoSendReason_PeerBlocked value)?  peerBlocked,TResult? Function( NoSendReason_ChatAlert value)?  chatAlert,TResult? Function( NoSendReason_AdminsOnly value)?  adminsOnly,TResult? Function( NoSendReason_MutedAll value)?  mutedAll,TResult? Function( NoSendReason_Muted value)?  muted,TResult? Function( NoSendReason_CommunityClosing value)?  communityClosing,TResult? Function( NoSendReason_NotInChannel value)?  notInChannel,TResult? Function( NoSendReason_AccountReadOnly value)?  accountReadOnly,TResult? Function( NoSendReason_Archive value)?  archive,}){
 final _that = this;
 switch (_that) {
 case NoSendReason_ChatNotActive() when chatNotActive != null:
@@ -2996,7 +2998,8 @@ return peerBlocked(_that);case NoSendReason_ChatAlert() when chatAlert != null:
 return chatAlert(_that);case NoSendReason_AdminsOnly() when adminsOnly != null:
 return adminsOnly(_that);case NoSendReason_MutedAll() when mutedAll != null:
 return mutedAll(_that);case NoSendReason_Muted() when muted != null:
-return muted(_that);case NoSendReason_NotInChannel() when notInChannel != null:
+return muted(_that);case NoSendReason_CommunityClosing() when communityClosing != null:
+return communityClosing(_that);case NoSendReason_NotInChannel() when notInChannel != null:
 return notInChannel(_that);case NoSendReason_AccountReadOnly() when accountReadOnly != null:
 return accountReadOnly(_that);case NoSendReason_Archive() when archive != null:
 return archive(_that);case _:
@@ -3016,7 +3019,7 @@ return archive(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  chatNotActive,TResult Function()?  peerBlocked,TResult Function( ChatAlert alert)?  chatAlert,TResult Function()?  adminsOnly,TResult Function()?  mutedAll,TResult Function( PlatformInt64 untilMs)?  muted,TResult Function()?  notInChannel,TResult Function()?  accountReadOnly,TResult Function()?  archive,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  chatNotActive,TResult Function()?  peerBlocked,TResult Function( ChatAlert alert)?  chatAlert,TResult Function()?  adminsOnly,TResult Function()?  mutedAll,TResult Function( PlatformInt64 untilMs)?  muted,TResult Function( PlatformInt64 dissolvesAtMs)?  communityClosing,TResult Function()?  notInChannel,TResult Function()?  accountReadOnly,TResult Function()?  archive,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case NoSendReason_ChatNotActive() when chatNotActive != null:
 return chatNotActive();case NoSendReason_PeerBlocked() when peerBlocked != null:
@@ -3024,7 +3027,8 @@ return peerBlocked();case NoSendReason_ChatAlert() when chatAlert != null:
 return chatAlert(_that.alert);case NoSendReason_AdminsOnly() when adminsOnly != null:
 return adminsOnly();case NoSendReason_MutedAll() when mutedAll != null:
 return mutedAll();case NoSendReason_Muted() when muted != null:
-return muted(_that.untilMs);case NoSendReason_NotInChannel() when notInChannel != null:
+return muted(_that.untilMs);case NoSendReason_CommunityClosing() when communityClosing != null:
+return communityClosing(_that.dissolvesAtMs);case NoSendReason_NotInChannel() when notInChannel != null:
 return notInChannel();case NoSendReason_AccountReadOnly() when accountReadOnly != null:
 return accountReadOnly();case NoSendReason_Archive() when archive != null:
 return archive();case _:
@@ -3045,7 +3049,7 @@ return archive();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  chatNotActive,required TResult Function()  peerBlocked,required TResult Function( ChatAlert alert)  chatAlert,required TResult Function()  adminsOnly,required TResult Function()  mutedAll,required TResult Function( PlatformInt64 untilMs)  muted,required TResult Function()  notInChannel,required TResult Function()  accountReadOnly,required TResult Function()  archive,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  chatNotActive,required TResult Function()  peerBlocked,required TResult Function( ChatAlert alert)  chatAlert,required TResult Function()  adminsOnly,required TResult Function()  mutedAll,required TResult Function( PlatformInt64 untilMs)  muted,required TResult Function( PlatformInt64 dissolvesAtMs)  communityClosing,required TResult Function()  notInChannel,required TResult Function()  accountReadOnly,required TResult Function()  archive,}) {final _that = this;
 switch (_that) {
 case NoSendReason_ChatNotActive():
 return chatNotActive();case NoSendReason_PeerBlocked():
@@ -3053,7 +3057,8 @@ return peerBlocked();case NoSendReason_ChatAlert():
 return chatAlert(_that.alert);case NoSendReason_AdminsOnly():
 return adminsOnly();case NoSendReason_MutedAll():
 return mutedAll();case NoSendReason_Muted():
-return muted(_that.untilMs);case NoSendReason_NotInChannel():
+return muted(_that.untilMs);case NoSendReason_CommunityClosing():
+return communityClosing(_that.dissolvesAtMs);case NoSendReason_NotInChannel():
 return notInChannel();case NoSendReason_AccountReadOnly():
 return accountReadOnly();case NoSendReason_Archive():
 return archive();}
@@ -3070,7 +3075,7 @@ return archive();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  chatNotActive,TResult? Function()?  peerBlocked,TResult? Function( ChatAlert alert)?  chatAlert,TResult? Function()?  adminsOnly,TResult? Function()?  mutedAll,TResult? Function( PlatformInt64 untilMs)?  muted,TResult? Function()?  notInChannel,TResult? Function()?  accountReadOnly,TResult? Function()?  archive,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  chatNotActive,TResult? Function()?  peerBlocked,TResult? Function( ChatAlert alert)?  chatAlert,TResult? Function()?  adminsOnly,TResult? Function()?  mutedAll,TResult? Function( PlatformInt64 untilMs)?  muted,TResult? Function( PlatformInt64 dissolvesAtMs)?  communityClosing,TResult? Function()?  notInChannel,TResult? Function()?  accountReadOnly,TResult? Function()?  archive,}) {final _that = this;
 switch (_that) {
 case NoSendReason_ChatNotActive() when chatNotActive != null:
 return chatNotActive();case NoSendReason_PeerBlocked() when peerBlocked != null:
@@ -3078,7 +3083,8 @@ return peerBlocked();case NoSendReason_ChatAlert() when chatAlert != null:
 return chatAlert(_that.alert);case NoSendReason_AdminsOnly() when adminsOnly != null:
 return adminsOnly();case NoSendReason_MutedAll() when mutedAll != null:
 return mutedAll();case NoSendReason_Muted() when muted != null:
-return muted(_that.untilMs);case NoSendReason_NotInChannel() when notInChannel != null:
+return muted(_that.untilMs);case NoSendReason_CommunityClosing() when communityClosing != null:
+return communityClosing(_that.dissolvesAtMs);case NoSendReason_NotInChannel() when notInChannel != null:
 return notInChannel();case NoSendReason_AccountReadOnly() when accountReadOnly != null:
 return accountReadOnly();case NoSendReason_Archive() when archive != null:
 return archive();case _:
@@ -3350,6 +3356,76 @@ class _$NoSendReason_MutedCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? untilMs = null,}) {
   return _then(NoSendReason_Muted(
 untilMs: null == untilMs ? _self.untilMs : untilMs // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class NoSendReason_CommunityClosing extends NoSendReason {
+  const NoSendReason_CommunityClosing({required this.dissolvesAtMs}): super._();
+  
+
+/// When the community will be dissolved, milliseconds since the Unix
+/// epoch (`CommunityView::dissolves_at_ms`).
+ final  PlatformInt64 dissolvesAtMs;
+
+/// Create a copy of NoSendReason
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$NoSendReason_CommunityClosingCopyWith<NoSendReason_CommunityClosing> get copyWith => _$NoSendReason_CommunityClosingCopyWithImpl<NoSendReason_CommunityClosing>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is NoSendReason_CommunityClosing&&(identical(other.dissolvesAtMs, dissolvesAtMs) || other.dissolvesAtMs == dissolvesAtMs));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,dissolvesAtMs);
+}
+
+@override
+String toString() {
+    return 'NoSendReason.communityClosing(dissolvesAtMs: $dissolvesAtMs)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $NoSendReason_CommunityClosingCopyWith<$Res> implements $NoSendReasonCopyWith<$Res> {
+  factory $NoSendReason_CommunityClosingCopyWith(NoSendReason_CommunityClosing value, $Res Function(NoSendReason_CommunityClosing) _then) = _$NoSendReason_CommunityClosingCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 dissolvesAtMs
+});
+
+
+
+
+}
+/// @nodoc
+class _$NoSendReason_CommunityClosingCopyWithImpl<$Res>
+    implements $NoSendReason_CommunityClosingCopyWith<$Res> {
+  _$NoSendReason_CommunityClosingCopyWithImpl(this._self, this._then);
+
+  final NoSendReason_CommunityClosing _self;
+  final $Res Function(NoSendReason_CommunityClosing) _then;
+
+/// Create a copy of NoSendReason
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? dissolvesAtMs = null,}) {
+  return _then(NoSendReason_CommunityClosing(
+dissolvesAtMs: null == dissolvesAtMs ? _self.dissolvesAtMs : dissolvesAtMs // ignore: cast_nullable_to_non_nullable
 as PlatformInt64,
   ));
 }

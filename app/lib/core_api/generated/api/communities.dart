@@ -25,7 +25,8 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// first. The approver's invitation is accepted on its own. While the
   /// application waits, applying again only replaces the answer; after a
   /// refusal, a withdrawal or a removal it is a new application. A banned
-  /// account may not apply.
+  /// account may not apply, and nobody to a community that is being
+  /// closed.
   Future<void> applyToCommunity({required String communityId, String? answer});
 
   /// The communities: the whole list first, then every change. Never
@@ -59,7 +60,9 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// Joins an open community, or accepts an invitation to a community.
   /// Joining a community the account is a member of does nothing. A
   /// removed account may join an open community again; a banned one may
-  /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+  /// not. While a community is being closed ([`CommunityPreview`]), it
+  /// lets in only those whom it has invited.
+  /// `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
   /// many communities as its server allows or that the community is full;
   /// which of the two, the app cannot tell yet (see the module
   /// documentation). Where the community is on another server the call may
@@ -160,6 +163,12 @@ class CommunityPreview {
   /// takes applications ([`JoinMode::Approval`]) and has one.
   final String? joinQuestion;
 
+  /// When the community will be dissolved, while the operator of its
+  /// server is closing it (see [`crate::api::community`]): until then
+  /// nobody joins or applies, whatever `join_mode` says, but for somebody
+  /// who was invited before.
+  final PlatformInt64? dissolvesAtMs;
+
   const CommunityPreview({
     required this.communityId,
     required this.serverName,
@@ -169,6 +178,7 @@ class CommunityPreview {
     this.maxMembers,
     required this.joinMode,
     this.joinQuestion,
+    this.dissolvesAtMs,
   });
 
   @override
@@ -180,7 +190,8 @@ class CommunityPreview {
       memberCount.hashCode ^
       maxMembers.hashCode ^
       joinMode.hashCode ^
-      joinQuestion.hashCode;
+      joinQuestion.hashCode ^
+      dissolvesAtMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -194,7 +205,8 @@ class CommunityPreview {
           memberCount == other.memberCount &&
           maxMembers == other.maxMembers &&
           joinMode == other.joinMode &&
-          joinQuestion == other.joinQuestion;
+          joinQuestion == other.joinQuestion &&
+          dissolvesAtMs == other.dissolvesAtMs;
 }
 
 /// What [`CommunitiesApi::create_community`] sends.

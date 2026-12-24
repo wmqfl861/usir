@@ -11985,8 +11985,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityPreview dco_decode_community_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return CommunityPreview(
       communityId: dco_decode_String(arr[0]),
       serverName: dco_decode_String(arr[1]),
@@ -11996,6 +11996,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       maxMembers: dco_decode_opt_box_autoadd_u_32(arr[5]),
       joinMode: dco_decode_join_mode(arr[6]),
       joinQuestion: dco_decode_opt_String(arr[7]),
+      dissolvesAtMs: dco_decode_opt_box_autoadd_i_64(arr[8]),
     );
   }
 
@@ -12060,8 +12061,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CommunityView dco_decode_community_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 21)
-      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
+    if (arr.length != 22)
+      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
     return CommunityView(
       communityId: dco_decode_String(arr[0]),
       serverName: dco_decode_String(arr[1]),
@@ -12073,17 +12074,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       invitedBy: dco_decode_opt_box_autoadd_community_inviter(arr[7]),
       sinceMs: dco_decode_opt_box_autoadd_i_64(arr[8]),
       reason: dco_decode_opt_String(arr[9]),
-      role: dco_decode_community_role(arr[10]),
-      nickname: dco_decode_opt_String(arr[11]),
-      ownAvatar: dco_decode_opt_String(arr[12]),
-      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[13]),
-      settings: dco_decode_opt_box_autoadd_community_settings(arr[14]),
-      channels: dco_decode_list_channel_view(arr[15]),
-      unread: dco_decode_u_32(arr[16]),
-      mute: dco_decode_opt_box_autoadd_mute_state(arr[17]),
-      actions: dco_decode_list_community_action(arr[18]),
-      applications: dco_decode_u_32(arr[19]),
-      hints: dco_decode_list_community_hint(arr[20]),
+      dissolvesAtMs: dco_decode_opt_box_autoadd_i_64(arr[10]),
+      role: dco_decode_community_role(arr[11]),
+      nickname: dco_decode_opt_String(arr[12]),
+      ownAvatar: dco_decode_opt_String(arr[13]),
+      joinMode: dco_decode_opt_box_autoadd_join_mode(arr[14]),
+      settings: dco_decode_opt_box_autoadd_community_settings(arr[15]),
+      channels: dco_decode_list_channel_view(arr[16]),
+      unread: dco_decode_u_32(arr[17]),
+      mute: dco_decode_opt_box_autoadd_mute_state(arr[18]),
+      actions: dco_decode_list_community_action(arr[19]),
+      applications: dco_decode_u_32(arr[20]),
+      hints: dco_decode_list_community_hint(arr[21]),
     );
   }
 
@@ -13420,10 +13422,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 5:
         return NoSendReason_Muted(untilMs: dco_decode_i_64(raw[1]));
       case 6:
-        return NoSendReason_NotInChannel();
+        return NoSendReason_CommunityClosing(
+          dissolvesAtMs: dco_decode_i_64(raw[1]),
+        );
       case 7:
-        return NoSendReason_AccountReadOnly();
+        return NoSendReason_NotInChannel();
       case 8:
+        return NoSendReason_AccountReadOnly();
+      case 9:
         return NoSendReason_Archive();
       default:
         throw Exception("unreachable");
@@ -17022,6 +17028,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_maxMembers = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_joinMode = sse_decode_join_mode(deserializer);
     var var_joinQuestion = sse_decode_opt_String(deserializer);
+    var var_dissolvesAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     return CommunityPreview(
       communityId: var_communityId,
       serverName: var_serverName,
@@ -17031,6 +17038,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       maxMembers: var_maxMembers,
       joinMode: var_joinMode,
       joinQuestion: var_joinQuestion,
+      dissolvesAtMs: var_dissolvesAtMs,
     );
   }
 
@@ -17114,6 +17122,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     var var_sinceMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_reason = sse_decode_opt_String(deserializer);
+    var var_dissolvesAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_role = sse_decode_community_role(deserializer);
     var var_nickname = sse_decode_opt_String(deserializer);
     var var_ownAvatar = sse_decode_opt_String(deserializer);
@@ -17138,6 +17147,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       invitedBy: var_invitedBy,
       sinceMs: var_sinceMs,
       reason: var_reason,
+      dissolvesAtMs: var_dissolvesAtMs,
       role: var_role,
       nickname: var_nickname,
       ownAvatar: var_ownAvatar,
@@ -18927,10 +18937,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_untilMs = sse_decode_i_64(deserializer);
         return NoSendReason_Muted(untilMs: var_untilMs);
       case 6:
-        return NoSendReason_NotInChannel();
+        var var_dissolvesAtMs = sse_decode_i_64(deserializer);
+        return NoSendReason_CommunityClosing(dissolvesAtMs: var_dissolvesAtMs);
       case 7:
-        return NoSendReason_AccountReadOnly();
+        return NoSendReason_NotInChannel();
       case 8:
+        return NoSendReason_AccountReadOnly();
+      case 9:
         return NoSendReason_Archive();
       default:
         throw UnimplementedError('');
@@ -23200,6 +23213,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_32(self.maxMembers, serializer);
     sse_encode_join_mode(self.joinMode, serializer);
     sse_encode_opt_String(self.joinQuestion, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.dissolvesAtMs, serializer);
   }
 
   @protected
@@ -23270,6 +23284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_community_inviter(self.invitedBy, serializer);
     sse_encode_opt_box_autoadd_i_64(self.sinceMs, serializer);
     sse_encode_opt_String(self.reason, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.dissolvesAtMs, serializer);
     sse_encode_community_role(self.role, serializer);
     sse_encode_opt_String(self.nickname, serializer);
     sse_encode_opt_String(self.ownAvatar, serializer);
@@ -24793,12 +24808,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case NoSendReason_Muted(untilMs: final untilMs):
         sse_encode_i_32(5, serializer);
         sse_encode_i_64(untilMs, serializer);
-      case NoSendReason_NotInChannel():
+      case NoSendReason_CommunityClosing(dissolvesAtMs: final dissolvesAtMs):
         sse_encode_i_32(6, serializer);
-      case NoSendReason_AccountReadOnly():
+        sse_encode_i_64(dissolvesAtMs, serializer);
+      case NoSendReason_NotInChannel():
         sse_encode_i_32(7, serializer);
-      case NoSendReason_Archive():
+      case NoSendReason_AccountReadOnly():
         sse_encode_i_32(8, serializer);
+      case NoSendReason_Archive():
+        sse_encode_i_32(9, serializer);
     }
   }
 
@@ -26873,7 +26891,8 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// first. The approver's invitation is accepted on its own. While the
   /// application waits, applying again only replaces the answer; after a
   /// refusal, a withdrawal or a removal it is a new application. A banned
-  /// account may not apply.
+  /// account may not apply, and nobody to a community that is being
+  /// closed.
   Future<void> applyToCommunity({
     required String communityId,
     String? answer,
@@ -26919,7 +26938,9 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// Joins an open community, or accepts an invitation to a community.
   /// Joining a community the account is a member of does nothing. A
   /// removed account may join an open community again; a banned one may
-  /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+  /// not. While a community is being closed ([`CommunityPreview`]), it
+  /// lets in only those whom it has invited.
+  /// `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
   /// many communities as its server allows or that the community is full;
   /// which of the two, the app cannot tell yet (see the module
   /// documentation). Where the community is on another server the call may

@@ -383,6 +383,7 @@ fn preview() -> CommunityPreview {
         max_members: None,
         join_mode: JoinMode::Open,
         join_question: None,
+        dissolves: None,
     }
 }
 

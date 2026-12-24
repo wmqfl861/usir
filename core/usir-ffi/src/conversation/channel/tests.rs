@@ -16,7 +16,7 @@ use usir_types::{EventId, JoinMode, Timestamp};
 use super::*;
 use crate::api::chats::PreviewKind;
 use crate::api::communities::{CommunitiesApi, NewCommunity};
-use crate::api::community::{ChannelAccess as Access, Community, CommunityView as Page};
+use crate::api::community::{ChannelAccess as Access, Community, CommunityChange, CommunityView as Page};
 use crate::api::conversation::{QuotedMessage, TimelineDiff};
 use crate::session::tests::{Phone, World};
 
@@ -350,6 +350,69 @@ async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
     assert_eq!((hello.outgoing, hello.actions), (false, vec![Answer, Forward, Report]));
 }
 
+/// Nobody writes there any more, or deletes what others wrote; all but the
+/// muted can still take their own messages back.
+#[tokio::test]
+async fn while_a_community_is_being_closed_its_messages_can_only_go() {
+    use MessageAction::{Delete, Forward, Quote as Answer, Recall, Report};
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会").await;
+    bob.joins(&alice, &id, "小波").await;
+    let (hers, his) = (alice.channel(&id, "general").await, bob.channel(&id, "general").await);
+    let messages = vec![
+        message(&hers, 1, &bob.user, text("Hi")),
+        message(&hers, 2, &alice.user, text("Hello")),
+    ];
+    alice.has(&hers, messages.clone(), 0).await;
+    bob.has(&his, messages, 0).await;
+    let (mut her_state, mut his_state) = (Screen::of(hers.state()), Screen::of(his.state()));
+    let mut to_her = Pane::of(&hers, WindowStart::Latest).await;
+    let mut to_him = Pane::of(&his, WindowStart::Latest).await;
+    to_her
+        .shows("$1", |view| view.actions == [Answer, Forward, Delete, Report])
+        .await;
+    to_him
+        .shows("$1", |view| view.actions == [Answer, Forward, Recall])
+        .await;
+
+    let space = communities::named(&id).unwrap().space_id;
+    let dissolves = Timestamp::from_millis(1_798_070_400_000);
+    world.server.close_community(&space, Some(dissolves)).unwrap();
+    let is_closing = |state: &ConversationState| {
+        let dissolves_at_ms = dissolves.as_millis();
+        state.no_send == Some(NoSendReason::CommunityClosing { dissolves_at_ms }) && !state.may_mention_everyone
+    };
+    her_state.shows(is_closing).await;
+    his_state.shows(is_closing).await;
+    to_her.shows("$1", |view| view.actions == [Forward, Report]).await;
+    to_her.shows("$2", |view| view.actions == [Forward, Recall]).await;
+    to_him.shows("$1", |view| view.actions == [Forward, Recall]).await;
+    to_him.shows("$2", |view| view.actions == [Forward, Report]).await;
+
+    // The operator takes it back, and then does it again to one who is muted.
+    world.server.close_community(&space, None).unwrap();
+    her_state
+        .shows(|state| state.no_send.is_none() && state.may_mention_everyone)
+        .await;
+    his_state.shows(|state| state.no_send.is_none()).await;
+    to_her
+        .shows("$1", |view| view.actions == [Answer, Forward, Delete, Report])
+        .await;
+    let mute = CommunityChange::Mute {
+        user_id: bob.user.to_string(),
+        until_ms: world.clock.now().as_millis() + 3_600_000,
+    };
+    let page = alice.opens(&id).await;
+    // Which waits for the reconciler, and there is none here.
+    tokio::spawn(async move { page.change(mute).await.map(drop) });
+    to_him.shows("$1", |view| view.actions == [Forward]).await;
+    world.server.close_community(&space, Some(dissolves)).unwrap();
+    his_state.shows(is_closing).await;
+    let mut to_him = Pane::of(&his, WindowStart::Latest).await;
+    assert_eq!(to_him.shows("$1", |_| true).await.actions, [Forward]);
+}
+
 #[tokio::test]
 async fn a_name_that_changes_does_so_everywhere() {
     let world = World::new();
@@ -678,6 +741,7 @@ fn community(role: Role, actions: &[Action]) -> CommunityView {
         unread: 0,
         actions: actions.to_vec(),
         applications: 0,
+        dissolves: None,
         hints: Vec::new(),
     }
 }
@@ -689,7 +753,7 @@ fn reasons(community: &CommunityView) -> [Option<NoSendReason>; 3] {
 
 #[test]
 fn a_channel_says_why_the_user_cannot_send() {
-    use NoSendReason::{AdminsOnly, Muted, MutedAll, NotInChannel};
+    use NoSendReason::{AdminsOnly, CommunityClosing, Muted, MutedAll, NotInChannel};
     let all = [Action::PostAnnouncement, Action::UploadFile, Action::PostInChat];
     let admin = community(Role::Admin, &all);
     assert_eq!(reasons(&admin), [None, None, None]);
@@ -711,6 +775,13 @@ fn a_channel_says_why_the_user_cannot_send() {
     muted.hints.push(Hint::Muted { until });
     let own = Some(Muted { until_ms: 5 });
     assert_eq!(reasons(&muted), [Some(AdminsOnly), own, own]);
+
+    let mut closing = admin.clone();
+    closing.dissolves = Some(Timestamp::from_millis(9));
+    closing.channels[2].access = ChannelAccess::Invited;
+    let until = Some(CommunityClosing { dissolves_at_ms: 9 });
+    assert_eq!(reasons(&closing), [until, until, Some(NotInChannel)]);
+    assert!(!manages(&closing));
 
     let mut out = admin.clone();
     out.channels[2].access = ChannelAccess::Invited;
