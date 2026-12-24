@@ -390,7 +390,7 @@ mod tests {
         let mut files = Files::default();
         files.ask(which.clone(), Lane::Other, Asks::User);
         let old = files.next(Lane::Other, now).unwrap();
-        files.give_up(&which);
+        assert!(files.give_up(&which) && !files.give_up(&which));
         assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
         files.ask(which.clone(), Lane::Other, Asks::User);
         let new = files.next(Lane::Other, now).unwrap();
@@ -398,5 +398,21 @@ mod tests {
         assert_eq!(files.state(&which), Some(State::Coming));
         assert!(files.settle(&which, new.number(), Outcome::Gone, now));
         assert_eq!(files.state(&which), Some(State::Gone));
+    }
+
+    #[test]
+    fn one_that_is_forgotten_has_changed() {
+        let chat = ConversationId::new("chat");
+        let mut files = Files::default();
+        let mut ask = |number: usize| {
+            let message = MessageId::new(format!("{number}"));
+            let before = files.changes();
+            files.ask(Which::of(&chat, &message, false), Lane::InSight, Asks::List);
+            files.changed_since(before, &chat)
+        };
+        for number in 1..=FOR_LISTS_WAITING {
+            assert_eq!(ask(number), [MessageId::new(format!("{number}"))]);
+        }
+        assert_eq!(ask(100), ["1", "100"].map(MessageId::new));
     }
 }

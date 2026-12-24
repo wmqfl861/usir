@@ -953,6 +953,11 @@ fn the_app_also_hears_of_what_is_as_it_was() {
     assert_eq!(phone.state(&file), None);
     assert_eq!(all(&mut news), std::slice::from_ref(&file));
 
+    phone.fetch(&file);
+    assert_eq!(all(&mut news), std::slice::from_ref(&file));
+    phone.media.cancel(&phone.chat, &file);
+    assert_eq!(all(&mut news), std::slice::from_ref(&file));
+
     phone.server.stop_files_after(None);
     phone.server.lose_file(&MediaUri::parse(&address("notes")).unwrap());
     phone.fetch(&file);
