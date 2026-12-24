@@ -154,7 +154,7 @@ impl World {
         });
         let import = phone.stores.archive.commit(records.collect()).await;
         import.expect("import the backup");
-        phone.engine.start().await.expect("start from the backup");
+        phone.begins().await;
         phone
     }
 
@@ -517,6 +517,13 @@ impl Device {
         self.engine.start().await.expect("start from the archive");
     }
 
+    /// The engine reads the archive and then asks the servers, as it does
+    /// whenever the app starts.
+    async fn begins(&self) {
+        self.engine.start().await.expect("start from the archive");
+        self.engine.tick().await.expect("ask the servers");
+    }
+
     /// Creates a community, which the engine follows from then on.
     async fn creates(&self, name: &str, join_mode: JoinMode) -> CommunityRef {
         let new = NewCommunity {
@@ -699,7 +706,7 @@ impl Device {
             &self.id,
             self.ahead,
         );
-        self.engine.start().await.expect("start from the archive");
+        self.begins().await;
     }
 
     /// The same device after a restart: the client on the same stores with

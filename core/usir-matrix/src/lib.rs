@@ -100,6 +100,9 @@
 //! development server: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
 
+// The futures of matrix-sdk have more inside one another than the usual 128.
+#![recursion_limit = "256"]
+
 mod client;
 mod convert;
 mod error;

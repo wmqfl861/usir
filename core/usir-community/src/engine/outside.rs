@@ -228,15 +228,27 @@ impl Engine {
         }
         let creator = self.matrix.room_creator(room).await.ok()??;
         let server_name = creator.server_name()?.to_owned();
-        let picture = (membership == Membership::Knock).then_some("m.room.avatar");
+        let mut shown = vec![events::SETTINGS, "m.room.name", "m.room.topic"];
+        if membership == Membership::Knock {
+            shown.push("m.room.avatar");
+        }
+        let state = self.state_here(room, &creator, &shown).await.ok()?;
+        Some((server_name, state))
+    }
+
+    /// What this device has of the state of `room` of these types since the
+    /// last sync. Who sent it when it cannot tell: that counts as `creator`.
+    pub(super) async fn state_here(
+        &self,
+        room: &RoomId,
+        creator: &UserId,
+        event_types: &[&str],
+    ) -> Result<Vec<StateEntry>> {
         let mut state = Vec::new();
-        for event_type in [events::SETTINGS, "m.room.name", "m.room.topic"]
-            .into_iter()
-            .chain(picture)
-        {
-            if let Some(content) = self.matrix.state(room, event_type, "").await.ok()? {
+        for event_type in event_types {
+            if let Some(content) = self.matrix.state(room, event_type, "").await? {
                 state.push(StateEntry {
-                    event_type: event_type.to_owned(),
+                    event_type: (*event_type).to_owned(),
                     state_key: String::new(),
                     sender: creator.clone(),
                     event_id: None,
@@ -245,7 +257,7 @@ impl Engine {
                 });
             }
         }
-        Some((server_name, state))
+        Ok(state)
     }
 
     /// Whether `room` is a community's space by what this device has of its

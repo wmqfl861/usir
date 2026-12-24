@@ -76,7 +76,7 @@ impl Community {
 
     /// `localpart` is in the community and an admin, on a device with its
     /// app.
-    async fn admin_app(&self, localpart: &str) -> Member {
+    pub(super) async fn admin_app(&self, localpart: &str) -> Member {
         let admin = self.joined(localpart).await;
         self.service
             .send_state(
@@ -105,7 +105,7 @@ impl Community {
     }
 
     /// `localpart` is in the community, on a device with its app.
-    async fn joined(&self, localpart: &str) -> Member {
+    pub(super) async fn joined(&self, localpart: &str) -> Member {
         let member = self.member(localpart).await;
         self.server.force_join(&self.space, &member.id).unwrap();
         self.reconcile_join(&member.id);
@@ -467,6 +467,38 @@ async fn members_are_muted_for_a_while() {
     applied(&c, &admin, Change::MuteAll(false)).await;
 }
 
+/// No event comes when a mute ends.
+#[tokio::test]
+async fn the_end_of_a_mute_shows_by_itself() {
+    let c = Community::new("open").await;
+    let (dave, fred) = (c.joined("dave").await, c.joined("fred").await);
+    let admin = c.admin_app("erin").await;
+    let [first, second] = [600, 900].map(|s| c.clock.now().saturating_add(Duration::from_secs(s)));
+    for (user, until) in [(&dave.id, first), (&fred.id, second)] {
+        let user = user.clone();
+        applied(&c, &admin, Change::Mute { user, until }).await;
+    }
+    dave.settle().await;
+    let muted = || {
+        let members = dave.engine.members(&c.space).unwrap().into_iter();
+        let members = members.filter_map(|member| member.muted_until);
+        members.collect::<BTreeSet<_>>()
+    };
+    let ends_at = async |time, left: &[Timestamp]| {
+        assert_eq!(dave.engine.next_deadline(), Some(time));
+        c.clock.set(time);
+        let updates = dave.engine.tick().await.unwrap();
+        assert_eq!(updates, [Update::Changed(c.space.clone())]);
+        assert_eq!(muted(), BTreeSet::from_iter(left.iter().copied()));
+    };
+    assert_eq!(muted(), BTreeSet::from([first, second]));
+    ends_at(first, &[second]).await;
+    assert!(!dave.view(&c).hints.contains(&Hint::Muted { until: first }));
+    ends_at(second, &[]).await;
+    assert_eq!(dave.engine.next_deadline(), None);
+    assert_eq!(dave.engine.tick().await.unwrap(), []);
+}
+
 #[tokio::test]
 async fn the_directory_and_the_join_question() {
     let c = Community::new("approval").await;
@@ -673,7 +705,7 @@ async fn the_owner_who_asks_for_approval_writes_nothing_readable_from_then_on() 
     assert_eq!(owner.rules(&c), c.encrypted_rules());
     let restarted = owner.restart(&c).await;
     c.show_settings(settings("open")).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert!(restarted.shown_encrypted(&c));
 }
 
@@ -698,7 +730,7 @@ async fn a_dissolved_community_offers_nothing_more() {
     assert_eq!(owner.engine.banned(&c.space), Some(Vec::new()));
     let restarted = owner.restart(&c).await;
     c.service.kick(&c.space, &owner.id, None).await.unwrap();
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     restarted.settle().await;
     assert_eq!(restarted.view(&c).state, CommunityState::Dissolved { at: Some(at) });
 }

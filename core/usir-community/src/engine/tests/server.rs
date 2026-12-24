@@ -97,8 +97,9 @@ async fn a_new_community_is_there_at_once() {
 
     // It is there after a restart, too.
     let restarted = alice.restart(&c).await;
-    restarted.engine.start().await.unwrap();
-    assert_eq!(restarted.engine.communities(), alice.engine.communities());
+    restarted.engine.begin().await.unwrap();
+    let before: Vec<_> = alice.engine.communities().into_iter().map(without_warning).collect();
+    assert_eq!(restarted.engine.communities(), before);
 
     // A blank description is none.
     let mut new = new_community(JoinMode::Open);
@@ -181,7 +182,7 @@ async fn a_community_that_is_over_is_not_taken_for_the_new_one() {
             let marker = StateEvent::new(events::DISSOLVED, marker);
             c.service.send_state(&first, marker).await.unwrap();
         } else {
-            alice.engine.leave(&first).await.unwrap();
+            c.service.kick(&first, &alice.id, None).await.unwrap();
         }
         alice.settle().await;
         let ended = alice.engine.view(&first).unwrap();
@@ -336,6 +337,33 @@ async fn the_view_says_when_the_server_of_a_community_does_not_answer() {
     assert_eq!(c.script.questions(), 0);
 }
 
+/// Nobody looks at the community any more, and so nobody asks.
+#[tokio::test]
+async fn that_a_server_does_not_answer_holds_for_two_minutes() {
+    let c = Community::new("open").await;
+    let bob = c.member("bob").await;
+    bob.join_uninvited(&c).await;
+    let hint = |bob: &Member| bob.view(&c).hints.contains(&Hint::ServerUnreachable);
+    let changed = [Update::Changed(c.space.clone())];
+    let asked = c.clock.now();
+    assert_eq!(bob.engine.check_server(&c.space).await.unwrap(), changed);
+    let until = asked.saturating_add(Duration::from_secs(120));
+    assert_eq!(bob.engine.next_deadline(), Some(until));
+
+    // Asked again, it holds for longer.
+    c.clock.advance(Duration::from_secs(60));
+    assert_eq!(bob.engine.check_server(&c.space).await.unwrap(), []);
+    let until = until.saturating_add(Duration::from_secs(60));
+    assert_eq!(bob.engine.next_deadline(), Some(until));
+    c.clock.set(until.saturating_sub(Duration::from_millis(1)));
+    assert_eq!(bob.engine.tick().await.unwrap(), []);
+    assert!(hint(&bob));
+    c.clock.set(until);
+    assert_eq!(bob.engine.tick().await.unwrap(), changed);
+    assert!(!hint(&bob));
+    assert_eq!(bob.engine.next_deadline(), None);
+}
+
 /// A community that `bob`'s server had and has no longer, without a word
 /// why. The community is on another server.
 async fn vanished(c: &Community, bob: &Member) {
@@ -397,7 +425,7 @@ async fn the_server_of_a_vanished_community_says_what_became_of_it() {
         there(&c);
         // The app was closed before it could ask.
         let bob = bob.restart(&c).await;
-        bob.engine.start().await.unwrap();
+        bob.engine.begin().await.unwrap();
         assert!(bob.engine.next_deadline() <= Some(c.clock.now()), "{case}");
         let updates = bob.engine.tick().await.unwrap();
         assert_eq!(updates, [Update::Changed(c.space.clone())], "{case}");
@@ -405,7 +433,7 @@ async fn the_server_of_a_vanished_community_says_what_became_of_it() {
         assert_eq!(bob.engine.next_deadline(), None, "{case}");
         assert_eq!(bob.engine.tick().await.unwrap(), [], "{case}");
         let bob = bob.restart(&c).await;
-        bob.engine.start().await.unwrap();
+        bob.engine.begin().await.unwrap();
         assert_eq!(bob.view(&c).state, state, "{case}");
         assert_eq!(bob.engine.next_deadline(), None, "{case}");
         assert_eq!(c.script.questions(), 1, "{case}");
@@ -451,7 +479,7 @@ async fn a_login_that_is_over_says_nothing_about_a_community() {
 
     let login = c.server.logged_in_client("bob").await;
     let bob = Member::new(&c, login, bob.archive.clone(), bob.id.clone());
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     bob.engine.tick().await.unwrap();
     assert_eq!(bob.view(&c).state, CommunityState::Left);
 }

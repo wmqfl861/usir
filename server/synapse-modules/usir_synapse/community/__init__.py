@@ -21,6 +21,8 @@ message content.
 - ``departures``: who is out of another server's community leaves its channels as well.
 - ``removals``, ``reminders``: the server of a removed member can make sense of the
   removal, and is told again when it does not know of it.
+- ``recovery``, ``catch_up``: what this server lost of its communities by going back to a backup
+  comes back from the other servers in them.
 - ``held_back``: a message goes out as soon as it is its turn.
 - ``restricted_joins``: joining a channel takes no longer the more members it has.
 - ``withdrawals``: tells a community's server that someone here took back an application.
@@ -71,6 +73,7 @@ from usir_synapse.community.preview import (
 )
 from usir_synapse.community.reachability import ReachabilityEndpoint, synapse_probe
 from usir_synapse.community.reconciler import Reconciler, Scope
+from usir_synapse.community.recovery import Recovery
 from usir_synapse.community.remote import RemoteRooms
 from usir_synapse.community.rules import Limits, desired_from_state
 from usir_synapse.community.store import Store
@@ -224,6 +227,18 @@ class Community:
             left_elsewhere=self.departures.out,
         )
         self.under_way = crossings.JoinsUnderWay(ctx.clock_ms)
+        self.recovery = Recovery(
+            getattr(ctx.api, "_hs", None),
+            self.store,
+            ctx.service.user_id,
+            started=ctx.gate.wait,
+            space_of=lambda room_id: self.reconciler.space_of(room_id),
+            rooms_with=self.rooms_with,
+            server_allowed=ctx.policy.server_allowed,
+            clock_ms=ctx.clock_ms,
+            later=ctx.tasks.later,
+            look_again=lambda space_id: self.reconciler.schedule(space_id, Scope(everything=True)),
+        )
         self.reconciler = Reconciler(
             self.rooms,
             self.store,
@@ -236,6 +251,7 @@ class Community:
             on_applicant_removed=self.applications.dissolved,
             on_members=self.joins.sync,
             joining=self.under_way.wait_ms,
+            recovery=self.recovery,
         )
         #: The accounts with a community being created, and the number of the request.
         creating: dict[str, str | None] = {}
@@ -374,6 +390,9 @@ class Community:
             clock_ms=ctx.clock_ms,
             later=ctx.tasks.later,
         )
+        ctx.api.register_spam_checker_callbacks(
+            check_event_for_spam=self.recovery.check_event_for_spam
+        )
         ctx.api.register_third_party_rules_callbacks(
             check_event_allowed=self.callbacks.check_event_allowed,
             on_new_event=self.callbacks.on_new_event,
@@ -389,6 +408,7 @@ class Community:
 
     async def start(self) -> None:
         await self.reconciler.load()
+        await self.recovery.load()
         if self.ctx.tasks.runs_periodic_tasks:
             self.ctx.tasks.every("community_full_pass", FULL_PASS_TICK_MS, self.full_pass_tick)
             self.ctx.tasks.every(

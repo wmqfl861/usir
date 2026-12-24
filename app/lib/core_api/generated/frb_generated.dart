@@ -26787,9 +26787,9 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   /// its join question. The answer is not encrypted: the reviewers and
   /// the servers involved see it, which the app tells the applicant
   /// first. The approver's invitation is accepted on its own. While the
-  /// application waits, applying again does nothing; after a refusal, a
-  /// withdrawal or a removal it is a new application. A banned account
-  /// may not apply.
+  /// application waits, applying again only replaces the answer; after a
+  /// refusal, a withdrawal or a removal it is a new application. A banned
+  /// account may not apply.
   Future<void> applyToCommunity({
     required String communityId,
     String? answer,
@@ -26866,7 +26866,9 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
         communityId: communityId,
       );
 
-  /// One community of the list.
+  /// One community of the list. As long as it is open, the phone asks
+  /// about once a minute whether the community's server answers
+  /// ([`crate::api::community::CommunityHint::ServerUnreachable`]).
   Future<Community> openCommunity({required String communityId}) =>
       RustLib.instance.api.crateApiCommunitiesCommunitiesApiOpenCommunity(
         that: this,

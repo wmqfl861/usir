@@ -45,3 +45,10 @@ INSERT INTO device_lists_remote_resync (user_id, added_ts)
 SELECT user_id, (extract(epoch FROM now()) * 1000)::bigint
 FROM device_lists_remote_extremeties
 ON CONFLICT DO NOTHING;
+
+-- What happened since the backup in the communities of this server, the other servers in
+-- them still have: who came, who was banned, which channels there are. Before it takes
+-- anybody for a stranger, this server asks them about each community that is marked here
+-- (usir_synapse/community/recovery.py). The mark is the place in the stream of events, as
+-- moved ahead above: what is stored from now on lies behind it.
+UPDATE usir_community_spaces SET pending_since = -(SELECT last_value FROM events_stream_seq);

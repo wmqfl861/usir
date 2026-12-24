@@ -35,8 +35,8 @@ pub mod roles;
 pub mod view;
 
 pub use engine::{
-    Change, DirectContacts, Effect, Engine, FileUsage, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget,
-    SentReport, SentReportState, Update,
+    Change, DirectContacts, Effect, Engine, FileUsage, KeptCommunities, Parts, ReceivedReport, Registered,
+    ReportDelivery, ReportTarget, SentReport, SentReportState, Update,
 };
 pub use events::{ChannelKind, ChannelSpec, FileUploaders, Report, ReportedMessage, Settings, Status};
 pub use flows::{Joined, Progress, Sent, join_channels, send_invites};
