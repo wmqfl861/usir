@@ -233,6 +233,15 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesSendRequest => '发送请求';
 
   @override
+  String get messagesOwnNameless => '你还没有名字';
+
+  @override
+  String get messagesOwnNamelessText => '对方只看得到你的账号 ID，认不出是谁。可以先起一个名字。';
+
+  @override
+  String get messagesOwnNameChoose => '起一个名字';
+
+  @override
   String get messagesAlreadyChatting => '你们已经有一段私聊，没有再发请求。';
 
   @override

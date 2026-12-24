@@ -263,6 +263,16 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesSendRequest => 'Send request';
 
   @override
+  String get messagesOwnNameless => 'You have no name yet';
+
+  @override
+  String get messagesOwnNamelessText =>
+      'They only see your account ID, and cannot tell who it is. You can choose a name first.';
+
+  @override
+  String get messagesOwnNameChoose => 'Choose a name';
+
+  @override
   String get messagesAlreadyChatting =>
       'You already have a chat with them. No new request was sent.';
 

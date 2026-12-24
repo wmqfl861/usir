@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
+import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_reports.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
@@ -32,8 +33,12 @@ MockUsirApp signedIn(
   Map<String, LinkTarget>? links,
   MockSecurityApi? security,
   MockReportsApi? reports,
+  String? ownName = '小雨',
 }) => MockUsirApp(
-  session: SessionState(phase: phase, userId: me),
+  phone: MockPhone(
+    session: SessionState(phase: phase, userId: me),
+    profile: OwnProfile(userId: me, name: ownName),
+  ),
   chats: chats,
   links: links,
   security: security,

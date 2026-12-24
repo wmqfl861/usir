@@ -17,6 +17,7 @@ import 'blocked_page.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
+import 'nameless_note.dart';
 import 'private_chat_page.dart';
 import 'verify_in_person_page.dart';
 
@@ -192,16 +193,21 @@ class _ComposeRequestPageState extends State<ComposeRequestPage> {
                             ),
                         ],
                       ),
-                    UsirButton(
-                      key: const Key('compose.send'),
-                      label: texts.messagesSendRequest,
-                      busy: _send.running,
-                      onPressed: over > 0 || readOnly
-                          ? null
-                          : () => _onSend({
-                              for (final chat in chats ?? const <ChatSummary>[])
-                                chat.chatId,
-                            }),
+                    NamelessNote(
+                      text: texts.messagesOwnNamelessText,
+                      readOnly: readOnly || _send.running,
+                      child: UsirButton(
+                        key: const Key('compose.send'),
+                        label: texts.messagesSendRequest,
+                        busy: _send.running,
+                        onPressed: over > 0 || readOnly
+                            ? null
+                            : () => _onSend({
+                                for (final chat
+                                    in chats ?? const <ChatSummary>[])
+                                  chat.chatId,
+                              }),
+                      ),
                     ),
                   ],
                 ),
