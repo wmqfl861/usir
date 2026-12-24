@@ -3,6 +3,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:ui' show Size;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
@@ -17,6 +19,11 @@ import 'pages.dart';
 
 const _page = ChatInfoPage(chatId: 'chat');
 
+/// A chat that came back from the server, before the user has chosen who the
+/// peer is.
+ChatSummary _unchosen() =>
+    chatWith(name: null, user: null, alerts: [ChatAlert.peerChoiceNeeded]);
+
 void main() {
   setUpGoldens();
 
@@ -24,6 +31,12 @@ void main() {
     'chat_info',
     page: () => _page,
     core: () => signedIn(MockChatsApi(chats: [chatWith()])),
+  );
+
+  pageGolden(
+    'chat_info_unchosen',
+    page: () => _page,
+    core: () => signedIn(MockChatsApi(chats: [_unchosen()])),
   );
 
   // "Hide IP" stays on although the server has no relay any more.
@@ -77,23 +90,30 @@ void main() {
     expect(find.byType(ContactPage), findsOneWidget);
 
     // It has no peer yet.
-    await pumpPage(
-      tester,
-      signedIn(
-        MockChatsApi(
-          chats: [
-            chatWith(
-              name: null,
-              user: null,
-              alerts: [ChatAlert.peerChoiceNeeded],
-            ),
-          ],
-        ),
-      ),
-      _page,
-    );
+    await pumpPage(tester, signedIn(MockChatsApi(chats: [_unchosen()])), _page);
     await tapOn(tester, key('info.identity'));
     expect(find.byType(ChoosePeerPage), findsOneWidget);
+  });
+
+  testWidgets('blocks and reports nobody before the user chose the peer', (
+    tester,
+  ) async {
+    // All of the page at once.
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(400, 1600);
+    addTearDown(tester.view.reset);
+    final chats = MockChatsApi(chats: [_unchosen()]);
+    await pumpPage(tester, signedIn(chats), _page);
+    expect(find.text('还没有选定对方'), findsOneWidget);
+    expect(key('info.block'), findsNothing);
+    expect(key('info.report'), findsNothing);
+    expect(key('info.delete'), findsOneWidget);
+
+    chats.updateChat(chatWith());
+    await settle(tester);
+    expect(key('info.block'), findsOneWidget);
+    expect(key('info.report'), findsOneWidget);
   });
 
   testWidgets('each setting can be on, off or as the default', (tester) async {
