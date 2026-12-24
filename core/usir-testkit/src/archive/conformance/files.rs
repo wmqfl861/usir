@@ -357,6 +357,50 @@ pub async fn made_up_files_do_not_get_to_the_message_itself(harness: &dyn Archiv
     assert!(is_gone(&*archive, &old).await);
 }
 
+/// Nobody could tell who wrote a message. What the phone fetched for it goes
+/// when it turns out to say something else, and else stays.
+pub async fn files_of_a_message_in_doubt_stay_when_it_is_the_same(harness: &dyn ArchiveHarness) {
+    let archive = with_messages(harness, &["c"]).await;
+    let says = |body, doubt| {
+        let mut message = message("c", "m1", 1, body);
+        assert!(message.set_marks(&Marks {
+            doubt,
+            ..Marks::default()
+        }));
+        Mutation::PutMessage(message)
+    };
+    let in_doubt = |body| says(body, Some(Doubt::HandedOver));
+    let picture = of("c", "m1", FileRole::Picture);
+
+    archive.commit(vec![in_doubt("one")]).await.unwrap();
+    let file = file_of(&*archive, picture.clone()).await;
+    // Nobody vouches for either.
+    archive.commit(vec![in_doubt("another")]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, std::slice::from_ref(&file));
+    archive.commit(vec![says("another", None)]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, std::slice::from_ref(&file));
+    // It came with one that somebody vouches for: a later doubt changes
+    // nothing about that.
+    archive.commit(vec![in_doubt("another")]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, std::slice::from_ref(&file));
+    let changes = archive.commit(vec![says("itself", None)]).await.unwrap();
+    assert_eq!(changes, [updated("c", "m1")]);
+    assert!(is_gone(&*archive, &file).await);
+
+    // A backup of the account brings it in the same way.
+    let itself = |body| {
+        let mut message = message("c", "m1", 1, body);
+        message.event_id = None;
+        ArchiveRow::Message(message)
+    };
+    for (body, stays) in [("one", true), ("itself", false)] {
+        archive.commit(vec![in_doubt("one")]).await.unwrap();
+        let file = file_of(&*archive, picture.clone()).await;
+        archive.import(vec![itself(body)]).await.unwrap();
+        assert_eq!(is_gone(&*archive, &file).await, !stays, "{body}");
+    }
+}
+
 /// Adds the rest of `content` to a file, and says that it is complete.
 async fn add_rest(mut writer: Box<dyn FileWriter>, content: &[u8]) {
     let there = usize::try_from(writer.size()).unwrap();

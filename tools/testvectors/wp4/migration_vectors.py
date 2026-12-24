@@ -365,7 +365,7 @@ CHANNEL = f"channel/!aaaaaaaaaaaaaaaaaa:{SERVER}"
 
 
 def _name(role: str) -> bytes:
-    return mref.file_name("direct", DIRECT, "m1", None, role)
+    return mref.file_name("direct", DIRECT, "m1", None, role, None)
 
 
 def migration_files() -> dict[str, Any]:
@@ -378,21 +378,25 @@ def migration_files() -> dict[str, Any]:
             message=message,
             event_id=event_id,
             role=role,
-            name=mref.file_name(kind, conversation, message, event_id, role).hex(),
+            unproven=unproven,
+            name=mref.file_name(kind, conversation, message, event_id, role, unproven).hex(),
         )
-        for case_id, note, kind, conversation, message, event_id, role in [
-            ("direct", None, "direct", DIRECT, "m1", None, "picture"),
-            ("direct-small", "A message has two at most.", "direct", DIRECT, "m1", None, "small"),
-            ("direct-voice", "The message says which it is.", "direct", DIRECT, "m1", None, "voice"),
-            ("direct-document", None, "direct", DIRECT, "m1", None, "document"),
-            ("direct-with-event", "Both phones have the ID, and the server names the event.", "direct", DIRECT, "m1", "$event", "picture"),
-            ("direct-other-message", None, "direct", DIRECT, "m2", None, "picture"),
-            ("direct-other-conversation", None, "direct", "dm-2", "m1", None, "picture"),
-            ("channel", None, "channel", CHANNEL, "m1", "$event", "picture"),
-            ("channel-other-id", "The same message on the phone that sent it, and on another one.", "channel", CHANNEL, "$event", "$event", "picture"),
-            ("channel-small", None, "channel", CHANNEL, "m1", "$event", "small"),
-            ("channel-not-sent-yet", None, "channel", CHANNEL, "m1", None, "picture"),
-            ("escapes", "Canonical JSON, in UTF-8.", "direct", "\"\\\n会话", "消息\u2028\U0001f600", None, "picture"),
+        for case_id, note, kind, conversation, message, event_id, role, unproven in [
+            ("direct", None, "direct", DIRECT, "m1", None, "picture", None),
+            ("direct-small", "A message has two at most.", "direct", DIRECT, "m1", None, "small", None),
+            ("direct-voice", "The message says which it is.", "direct", DIRECT, "m1", None, "voice", None),
+            ("direct-document", None, "direct", DIRECT, "m1", None, "document", None),
+            ("direct-with-event", "Both phones have the ID, and the server names the event.", "direct", DIRECT, "m1", "$event", "picture", None),
+            ("direct-other-message", None, "direct", DIRECT, "m2", None, "picture", None),
+            ("direct-other-conversation", None, "direct", "dm-2", "m1", None, "picture", None),
+            ("channel", None, "channel", CHANNEL, "m1", "$event", "picture", None),
+            ("channel-other-id", "The same message on the phone that sent it, and on another one.", "channel", CHANNEL, "$event", "$event", "picture", None),
+            ("channel-small", None, "channel", CHANNEL, "m1", "$event", "small", None),
+            ("channel-not-sent-yet", None, "channel", CHANNEL, "m1", None, "picture", None),
+            ("direct-in-doubt", "Where somebody vouches for the message, it may have another file.", "direct", DIRECT, "m1", None, "picture", "doubt"),
+            ("direct-from-an-old-backup", None, "direct", DIRECT, "m1", None, "picture", "old_backup"),
+            ("channel-in-doubt", None, "channel", CHANNEL, "m1", "$event", "small", "doubt"),
+            ("escapes", "Canonical JSON, in UTF-8.", "direct", "\"\\\n会话", "消息\u2028\U0001f600", None, "picture", None),
         ]
     ]
     return vector_file(

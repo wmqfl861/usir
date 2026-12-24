@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use usir_testkit::archive::MemoryArchive;
-use usir_types::archive::{ArchiveRow, ConversationKind, FileOwner, FileRole, FileWriter, codes as archive_codes};
+use usir_types::archive::{
+    ArchiveRow, ConversationKind, Doubt, FileOwner, FileRole, FileWriter, Marks, codes as archive_codes,
+};
 use usir_types::{ConversationId, EventId, FileId, MessageId};
 
 use super::moving::{
@@ -15,7 +17,7 @@ use super::moving::{
 use super::*;
 use crate::backup::body::{BackupReader, BackupWriter};
 use crate::backup::export::{Export, Exported};
-use crate::backup::files::{FileItem, OwnFiles, PIECE_BYTES};
+use crate::backup::files::{FileItem, OwnFiles, PIECE_BYTES, Unproven};
 use crate::backup::import::{Import, Imported};
 use crate::backup::origin::Origin;
 
@@ -401,6 +403,66 @@ fn files_from_before_a_rotation_go_only_to_messages_from_there() {
     });
 }
 
+/// A message as a phone may know it, and why nobody vouches for it there.
+pub(super) fn known(conversation: &str, n: i64, unproven: Option<Unproven>) -> Mutation {
+    let Mutation::PutMessage(mut message) = message(conversation, n) else {
+        unreachable!("a message");
+    };
+    let doubt = Marks {
+        doubt: Some(Doubt::HandedOver),
+        ..Marks::default()
+    };
+    assert!(match unproven {
+        None => true,
+        Some(Unproven::Doubt) => message.set_marks(&doubt),
+        Some(Unproven::OldBackup) => message.mark_from_old_backup(),
+    });
+    Mutation::PutMessage(message)
+}
+
+/// The phone that wrote the backup was not certain about some messages, and
+/// their files may be made up. Where the user would not see that, they stay
+/// away.
+#[test]
+fn files_go_to_no_message_that_is_more_certain() {
+    const HOW: [Option<Unproven>; 3] = [None, Some(Unproven::Doubt), Some(Unproven::OldBackup)];
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(1315).await;
+        let archive = &*alice.identity.archive;
+        let channel = conversation("a-channel", ConversationKind::Channel, json!({}));
+        archive.commit(vec![channel.clone()]).await.unwrap();
+        for (n, how) in HOW.into_iter().enumerate() {
+            archive.commit(vec![known("a-channel", n as i64, how)]).await.unwrap();
+            put(archive, "a-channel", &format!("{n:06}"), FileRole::Picture, &[n as u8]).await;
+        }
+        let (body, _) = backup(&alice).await;
+        for (here, expected) in [
+            // It has them from the backup alone.
+            (None, vec![0, 1, 2]),
+            // Somebody vouches for the first one in the backup, so that one
+            // counts here too.
+            (Some(None), vec![0]),
+            (Some(Some(Unproven::Doubt)), vec![0, 1]),
+            (Some(Some(Unproven::OldBackup)), vec![0, 1, 2]),
+        ] {
+            let new = next_phone(&setup, &alice.user_id(), 1316).await;
+            if let Some(here) = here {
+                let mut there = vec![channel.clone()];
+                there.extend((0..3).map(|n| known("a-channel", n, here)));
+                new.archive.commit(there).await.unwrap();
+            }
+            new.restore_from_backup(&front_of(&body)).await.unwrap();
+            let taken = take(&new, &body, Origin::Own).await.unwrap();
+            let there = contents(&*new.archive).await.into_values();
+            assert_eq!(there.map(|file| file[0]).collect::<Vec<_>>(), expected, "{here:?}");
+            assert_eq!((taken.files, taken.left_out), (expected.len() as u64, 0), "{here:?}");
+            assert_eq!(memory(&harness.archive(&new)).files_of_nobody(), 0);
+        }
+    });
+}
+
 /// In a channel the phone may have the message under another ID, as the same
 /// event. In a direct chat the server says what is an event, and no file
 /// goes by that.
@@ -443,6 +505,7 @@ fn a_file_finds_its_message_by_the_event_in_a_channel_only() {
                 event_id: event_id.map(EventId::new),
                 role: FileRole::Document,
                 size: 1,
+                unproven: None,
             };
             assert!(writer.file(&item));
             writer.piece(b"1");

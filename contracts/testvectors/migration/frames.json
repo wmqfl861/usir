@@ -228,14 +228,14 @@
       "id": "have",
       "sent": [
         {
-          "hex": "0bb930608565928226cb2340bbdbc317dc5d0ceb826522c835afc493096ffe4e2a"
+          "hex": "0ba7ac6415e31c6ae653fdc82ff83e9c9b72bc82f0f0efc14db3876d9d3b62007e"
         }
       ],
       "frame": {
         "type": "have",
         "bytes": [
           {
-            "hex": "b930608565928226cb2340bbdbc317dc5d0ceb826522c835afc493096ffe4e2a"
+            "hex": "a7ac6415e31c6ae653fdc82ff83e9c9b72bc82f0f0efc14db3876d9d3b62007e"
           }
         ]
       }
@@ -652,7 +652,7 @@
       "id": "have-half-a-name",
       "sent": [
         {
-          "hex": "0bb930608565928226cb2340bbdbc317dc5d0ceb826522c835"
+          "hex": "0ba7ac6415e31c6ae653fdc82ff83e9c9b72bc82f0f0efc14d"
         }
       ]
     }

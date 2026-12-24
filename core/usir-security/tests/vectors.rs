@@ -15,7 +15,7 @@ use hkdf::Hkdf;
 use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
 use usir_security::account_id::{self, AccountKind};
-use usir_security::backup::files::FileItem;
+use usir_security::backup::files::{FileItem, Unproven};
 use usir_security::backup::import::Imported;
 use usir_security::canonical_json::{self, Value};
 use usir_security::declaration::{self, ChainComparison};
@@ -1166,6 +1166,11 @@ fn names_of_files_in_a_migration() {
                 other => panic!("no such role: {other}"),
             },
             size: 1,
+            unproven: case["unproven"].as_str().map(|why| match why {
+                "doubt" => Unproven::Doubt,
+                "old_backup" => Unproven::OldBackup,
+                other => panic!("no such reason: {other}"),
+            }),
         };
         assert_eq!(to_hex(&file.name(kind)), text(case, "name"), "{}", id(case));
         names.insert(file.name(kind));

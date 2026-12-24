@@ -10,7 +10,7 @@ use std::sync::Arc;
 use futures::future::try_join_all;
 use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
-use usir_types::archive::{Archive, ConversationKind, FileOwner, FileRecord, FileRole};
+use usir_types::archive::{Archive, ConversationKind, FileOwner, FileRecord, FileRole, MessageRecord};
 use usir_types::{ConversationId, EventId, FileId, MessageId, Result};
 
 use super::body::read_object;
@@ -50,6 +50,47 @@ pub struct FileItem {
     pub role: FileRole,
     /// How many bytes it has.
     pub size: u64,
+    /// Why nobody vouches for who wrote the message on the phone that wrote
+    /// the backup. `None` when somebody does.
+    pub unproven: Option<Unproven>,
+}
+
+/// Why nobody vouches for who wrote the message of a file. A file never goes
+/// to a message of which this phone is more certain than the one that wrote
+/// the backup: what is later here is less certain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unproven {
+    /// It is not certain who did (`Marks::doubt`).
+    Doubt,
+    /// It is from a backup from before a change of the key. Whoever had the
+    /// old key may have made it up, with its files.
+    OldBackup,
+}
+
+impl Unproven {
+    /// What this phone knows about `message`.
+    pub(super) fn of(message: &MessageRecord) -> Option<Self> {
+        if message.is_from_old_backup() {
+            return Some(Self::OldBackup);
+        }
+        message.is_unproven().then_some(Self::Doubt)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Doubt => "doubt",
+            Self::OldBackup => "old_backup",
+        }
+    }
+
+    /// What this version does not know is trusted least.
+    fn from_name(name: &str) -> Self {
+        if name == Self::Doubt.name() {
+            Self::Doubt
+        } else {
+            Self::OldBackup
+        }
+    }
 }
 
 /// What the two phones of a migration call a file of a message, so that the
@@ -68,6 +109,10 @@ impl FileItem {
             ("conversation".to_owned(), Value::from(self.conversation.as_str())),
             ("message".to_owned(), Value::from(message)),
             ("small".to_owned(), Value::Bool(self.role == FileRole::Small)),
+            (
+                "unproven".to_owned(),
+                self.unproven.map_or(Value::Null, |why| Value::from(why.name())),
+            ),
         ]);
         let named = Value::from(named).to_canonical().expect("texts are canonical JSON");
         let digest = Sha256::digest(named.as_bytes());
@@ -91,6 +136,7 @@ impl FileItem {
             ),
             ("role", role_name(self.role).into()),
             ("size", self.size.into()),
+            ("unproven", self.unproven.map_or(Json::Null, |why| why.name().into())),
         ];
         let object = fields.into_iter().map(|(name, value)| (name.to_owned(), value));
         Json::Object(object.collect()).to_string()
@@ -127,6 +173,7 @@ impl Description {
                 event_id: line.text_or_null("event_id")?.map(EventId::new),
                 role,
                 size: line.0.get("size")?.as_u64().filter(|size| *size <= MAX_SIZE)?,
+                unproven: line.text_or_null("unproven")?.map(|why| Unproven::from_name(&why)),
             })
         };
         read().map_or(Self::Unreadable, Self::Of)
@@ -236,7 +283,10 @@ impl OwnFiles {
             let files = try_join_all(found.iter().map(|record| self.look_up(record))).await?;
             self.after = Some(last.id.clone());
             self.found = files.into_iter().flatten().collect();
-            let kinds = self.found.iter().map(|file| (file.item.conversation.clone(), file.kind));
+            let kinds = self
+                .found
+                .iter()
+                .map(|file| (file.item.conversation.clone(), file.kind));
             self.kinds.extend(kinds);
         }
         Ok(self.found.pop_front())
@@ -260,6 +310,7 @@ impl OwnFiles {
             item: FileItem {
                 conversation: conversation.clone(),
                 message: id.clone(),
+                unproven: Unproven::of(&message),
                 event_id: message.event_id,
                 role: *role,
                 size,

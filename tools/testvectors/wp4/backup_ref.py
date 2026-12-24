@@ -263,6 +263,8 @@ ARCHIVE_KINDS = {"setting", "record", "conversation", "unread", "message"}
 PIECE_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 2**53 - 1
 ROLES = {"picture", "document", "voice", "small"}
+# Why nobody vouches for the message of a file, the worst last.
+UNPROVEN = [None, "doubt", "old_backup"]
 
 
 def _is_int(value: Any) -> bool:
@@ -400,15 +402,16 @@ class _Files:
             self.unknown.add(role)
             return
         texts = [said.get(name) for name in ("conversation", "message", "role")]
-        event_id, size = said.get("event_id"), said.get("size")
+        event_id, unproven, size = said.get("event_id"), said.get("unproven"), said.get("size")
         if (
             all(isinstance(text, str) for text in texts)
-            and (event_id is None or isinstance(event_id, str))
+            and all(text is None or isinstance(text, str) for text in (event_id, unproven))
             and _is_int(size)
             and 0 <= size <= MAX_FILE_BYTES
         ):
             fields = ("conversation", "message", "event_id", "role", "size")
-            self._open = ({name: said.get(name) for name in fields}, b"")
+            file = {name: said.get(name) for name in fields}
+            self._open = ({**file, "unproven": unproven if unproven in UNPROVEN else UNPROVEN[-1]}, b"")
             self._look()
         else:
             self.unreadable += 1

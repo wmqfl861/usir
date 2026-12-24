@@ -13,7 +13,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest as _, Sha256};
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front, LineKind};
 use usir_security::backup::file::{FileWriter, HEADER_BYTES, Header, NewFileError};
-use usir_security::backup::files::{FileItem, PIECE_BYTES};
+use usir_security::backup::files::{FileItem, PIECE_BYTES, Unproven};
 use usir_security::backup::import::{Check, Import};
 use usir_security::backup::{BackupError, codes, tar};
 use usir_security::declaration::DeclarationError;
@@ -177,6 +177,7 @@ fn outcome(mut reader: BackupReader, data: &[u8], part: usize) -> (Vec<Entry>, J
                 "event_id": file.event_id.as_ref().map(EventId::as_str),
                 "role": role_name(file.role),
                 "size": file.size,
+                "unproven": file.unproven.map(unproven_name),
                 "sha256": sha256(&content),
             })
         })
@@ -243,6 +244,13 @@ fn files_of(entries: &[Entry]) -> Vec<(FileItem, Vec<u8>)> {
     }
     files.pop_if(|last| !is_whole(last));
     files
+}
+
+fn unproven_name(why: Unproven) -> &'static str {
+    match why {
+        Unproven::Doubt => "doubt",
+        Unproven::OldBackup => "old_backup",
+    }
 }
 
 fn role_name(role: FileRole) -> &'static str {
@@ -606,6 +614,7 @@ fn picture(message: &str, size: u64) -> FileItem {
         event_id: None,
         role: FileRole::Picture,
         size,
+        unproven: None,
     }
 }
 

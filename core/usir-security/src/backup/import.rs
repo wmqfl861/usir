@@ -25,7 +25,7 @@ use usir_types::{ConversationId, ErrorKind, Result, Timestamp, UsirError};
 
 use self::files::Files;
 use super::body::{BackupReader, Entry, Front, JsonObject, LineKind};
-use super::files::FileItem;
+use super::files::{FileItem, Unproven};
 use super::origin::Origin;
 use super::rows::{from_line, is_to_be_read};
 use super::{BackupError, codes};
@@ -245,8 +245,10 @@ impl Import {
 
     fn new(reader: BackupReader, archive: Arc<dyn Archive>, account: Option<Account>, accept_damaged: bool) -> Self {
         let files = account.as_ref().map(|account| {
-            let only_unproven = account.origin != Origin::Own;
-            Files::new(archive.clone(), only_unproven)
+            // Whoever had the old key may have written them, and what they say
+            // about their messages.
+            let at_least = (account.origin != Origin::Own).then_some(Unproven::OldBackup);
+            Files::new(archive.clone(), at_least)
         });
         Self {
             reader,

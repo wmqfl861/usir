@@ -8,7 +8,7 @@ use usir_types::archive::{Archive, ConversationKind, FileOwner, FileRole, FileWr
 use usir_types::{ErrorKind, Result};
 
 use super::BYTES;
-use crate::backup::files::{FileItem, counted};
+use crate::backup::files::{FileItem, Unproven, counted};
 
 /// How many files go to their messages at a time, unless they have [`BYTES`]
 /// together before that.
@@ -20,9 +20,9 @@ const SPARE_BYTES: u64 = 200 * 1024 * 1024;
 /// Takes the files of one backup in. Their messages are here before them.
 pub(super) struct Files {
     archive: Arc<dyn Archive>,
-    /// Whoever had the old key may have written them: they go to no message
-    /// that somebody vouches for.
-    only_unproven: bool,
+    /// Whatever a file says about its message, it goes to none of which this
+    /// phone is more certain.
+    at_least: Option<Unproven>,
     /// `None` between two files, and while one passes that is not taken.
     open: Option<OpenFile>,
     /// Those that are whole and wait to go to their messages, as
@@ -42,10 +42,10 @@ struct OpenFile {
 }
 
 impl Files {
-    pub(super) fn new(archive: Arc<dyn Archive>, only_unproven: bool) -> Self {
+    pub(super) fn new(archive: Arc<dyn Archive>, at_least: Option<Unproven>) -> Self {
         Self {
             archive,
-            only_unproven,
+            at_least,
             open: None,
             whole: Vec::new(),
             whole_bytes: 0,
@@ -60,7 +60,10 @@ impl Files {
         let Some(message) = message_of(&file, &*self.archive).await? else {
             return Ok(());
         };
-        if message.recalled_by().is_some() || (self.only_unproven && !message.is_from_old_backup()) {
+        // It may be made up where nobody vouches for the message, and on this
+        // phone nothing would say so.
+        let is_more_certain = Unproven::of(&message) < file.unproven.max(self.at_least);
+        if message.recalled_by().is_some() || is_more_certain {
             return Ok(());
         }
         if has_file(&message, file.role, &*self.archive).await? {

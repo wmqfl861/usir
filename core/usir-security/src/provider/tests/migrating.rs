@@ -16,14 +16,14 @@ use usir_types::archive::{
 use usir_types::transport::{LocalChannel, LocalConnector, LocalInvite, LocalListening, codes as transport_codes};
 use zeroize::Zeroizing;
 
-use super::files::{COUNTED, FILES, SPARE, bytes, contents, fill_with_files, memory, owner, put};
+use super::files::{COUNTED, FILES, SPARE, bytes, contents, fill_with_files, known, memory, owner, put};
 use super::moving::{
     ALL, Chats, Old, backup_of, conversation, fill, is_of_contacts, lock, message, next_phone, old_phone, private_keys,
     record, restored, room_keys, rows, send,
 };
 use super::*;
 use crate::backup::body::{BackupReader, BackupWriter, Entry};
-use crate::backup::files::{FileName, OwnFiles, PIECE_BYTES};
+use crate::backup::files::{FileName, OwnFiles, PIECE_BYTES, Unproven};
 use crate::backup::import::Imported;
 use crate::links::{Link, MigrationCode, Site};
 use crate::migration::frame::{Frame, MAX_DATA_BYTES, MAX_NAMES, StopReason};
@@ -1526,6 +1526,42 @@ fn what_the_new_phone_has_does_not_come_again() {
         // The first time one long file and small ones, then none.
         let piece = PIECE_BYTES as u64;
         assert!((piece..2 * piece).contains(&taken[0]) && taken[1] < piece, "{taken:?}");
+    });
+}
+
+/// The new phone has a made-up message with a made-up picture, from a backup
+/// from before a change of the key, or one that a server gave it. The old
+/// phone has the message itself, and that comes with its own picture.
+#[test]
+fn what_the_new_phone_is_not_certain_of_comes_again() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1430).await;
+        let old = &*nearby.old.archive;
+        for n in 1..4 {
+            put(old, "c-chat", &format!("{n:06}"), FileRole::Picture, b"its own").await;
+        }
+        let new = &*nearby.new.archive;
+        let mut there = vec![conversation("c-chat", ConversationKind::Direct, json!({}))];
+        for (n, why) in [(1, Unproven::OldBackup), (2, Unproven::Doubt)] {
+            let Mutation::PutMessage(mut message) = known("c-chat", n, Some(why)) else {
+                unreachable!("a message");
+            };
+            message.content["body"] = json!("made up");
+            there.push(Mutation::PutMessage(message));
+        }
+        // This one is the same, so its picture is as well.
+        there.push(known("c-chat", 3, Some(Unproven::Doubt)));
+        new.commit(there).await.unwrap();
+        for (n, content) in [(1, b"made up"), (2, b"made up"), (3, b"its own")] {
+            put(new, "c-chat", &format!("{n:06}"), FileRole::Picture, content).await;
+        }
+        let mut new = nearby.receive();
+        let mut old = nearby.send(new.code().await);
+        let all = Imported { files: 3, ..ALL };
+        assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
+        assert!(contents(&*nearby.new.archive).await == contents(&*nearby.old.archive).await);
     });
 }
 

@@ -370,7 +370,7 @@ ARCHIVE = (
 def _said(message: str, role: str, size: Any, **changes: Any) -> dict[str, Any]:
     """What a backup says about a file."""
     said = {"conversation": "dm-1", "message": message, "event_id": None, "role": role, "size": size}
-    return {**said, **changes}
+    return {**said, "unproven": None, **changes}
 
 
 def _file(number: int, said: Any, *content: bytes) -> Items:
@@ -543,6 +543,11 @@ def backup_body() -> dict[str, Any]:
         ("file-more-fields", files({**picture(3), "name": "a.jpg"}, b"abc"), None),
         ("file-not-canonical", files(b'{ "size": 3, "role": "picture",\n "message": "m1", "event_id": null, "conversation": "dm-1" }', b"abc"), None),
         ("file-without-an-event", files(without("event_id"), b"abc"), "The same as null."),
+        ("file-without-a-doubt", files(without("unproven"), b"abc"), "The same as null."),
+        ("file-in-doubt", files(picture(3, unproven="doubt"), b"abc"), "It is not certain who wrote the message."),
+        ("file-from-an-old-backup", files(picture(3, unproven="old_backup"), b"abc"), "Whoever had the old key may have made it up."),
+        ("file-in-a-doubt-of-later", files(picture(3, unproven="handed over"), b"abc"), "What this version does not know is trusted least."),
+        ("file-doubt-not-text", files(picture(3, unproven=True), b"abc"), None),
         ("file-role-of-later", [*files(_said("m1", "sticker", "?"), b"abc"), *_file(2, picture(1), b"b")], "Skipped with its pieces, and named to the user."),
         ("file-not-json", [*files(b"{", b"abc"), *_file(2, picture(1), b"b")], "Only this file is lost."),
         ("file-not-an-object", files(b"[1]", b"abc"), None),

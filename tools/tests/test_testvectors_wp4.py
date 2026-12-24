@@ -1765,13 +1765,19 @@ def _backup_files(files: list[tuple[bytes, list[bytes]]]) -> tuple[list[dict], l
         if isinstance(role, str) and role not in ("picture", "document", "voice", "small"):
             later.add(role)
             continue
-        texts = {name: said.get(name) for name in ("conversation", "message", "event_id", "role")}
-        if {name for name, text in texts.items() if not isinstance(text, str)} - {"event_id"}:
+        texts = {name: said.get(name) for name in ("conversation", "message", "event_id", "role", "unproven")}
+        may_be_missing = {"event_id", "unproven"}
+        if {name for name, text in texts.items() if not isinstance(text, str)} - may_be_missing:
             lost += 1
             continue
-        if not isinstance(texts["event_id"], str | None) or type(size) is not int or not 0 <= size < 1 << 53:
+        if not all(isinstance(texts[name], str | None) for name in may_be_missing):
             lost += 1
             continue
+        if type(size) is not int or not 0 <= size < 1 << 53:
+            lost += 1
+            continue
+        if texts["unproven"] not in (None, "doubt"):
+            texts["unproven"] = "old_backup"
         needed = (size + (1 << 20) - 1) >> 20
         in_place = [len(piece) == min(1 << 20, size - (at << 20)) for at, piece in enumerate(content[:needed])]
         if len(in_place) == needed and all(in_place):
@@ -2146,9 +2152,9 @@ def test_the_names_of_files_agree_with_a_second_count() -> None:
     names = {}
     for case in _load("migration/files.json")["cases"]:
         message = case["event_id"] if case["kind"] == "channel" and case["event_id"] else case["message"]
-        fields = [case["conversation"], message, case["role"] == "small"]
+        fields = [case["conversation"], message, case["role"] == "small", case["unproven"]]
         texts = [json.dumps(field, ensure_ascii=False) for field in fields]
-        text = '{{"conversation":{},"message":{},"small":{}}}'.format(*texts)
+        text = '{{"conversation":{},"message":{},"small":{},"unproven":{}}}'.format(*texts)
         assert case["name"] == hashlib.sha256(text.encode()).hexdigest()[:32], case["id"]
         names[case["id"]] = case["name"]
     # One name for what a message has only one of, on both phones, and else a name of its own.

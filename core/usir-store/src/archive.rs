@@ -586,19 +586,22 @@ fn apply(
         }
         Mutation::PutMessage(record) => {
             let key = require_conversation(tx, &record.conversation)?;
-            match message(tx, key, &record.conversation, &record.id).map_err(failed)? {
-                Some(before) if before == record => None,
-                Some(before) => {
-                    replace_message(tx, key, &record).map_err(failed)?;
-                    if !record.keeps_files_of(&before) {
-                        files::delete_of_message(tx, key, &record.id, moves)?;
-                    }
-                    Some(ArchiveChange::MessageUpdated {
-                        conversation: record.conversation,
-                        id: record.id,
-                    })
+            let before = message(tx, key, &record.conversation, &record.id).map_err(failed)?;
+            if before.as_ref() == Some(&record) {
+                None
+            } else if insert_message(tx, key, &record).map_err(failed)? {
+                Some(added(record))
+            } else {
+                replace_message(tx, key, &record).map_err(failed)?;
+                // There may be one that cannot be read. What its files are
+                // nobody knows.
+                if before.is_none_or(|before| !record.keeps_files_of(&before)) {
+                    files::delete_of_message(tx, key, &record.id, moves)?;
                 }
-                None => insert_message(tx, key, &record).map_err(failed)?.then(|| added(record)),
+                Some(ArchiveChange::MessageUpdated {
+                    conversation: record.conversation,
+                    id: record.id,
+                })
             }
         }
         Mutation::DeleteMessage { conversation, id } => {
@@ -1136,7 +1139,7 @@ mod tests {
     use futures::poll;
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_types::SecretBytes;
-    use usir_types::archive::FileOwner;
+    use usir_types::archive::{FileOwner, FileRole};
 
     use super::*;
 
@@ -1337,7 +1340,16 @@ mod tests {
             ])
             .await
             .unwrap();
-            drop(kept);
+            let mut writer = kept.create_file(Some(0)).await.unwrap();
+            writer.finish().await.unwrap();
+            let owner = FileOwner::Message {
+                conversation: ConversationId::new("a"),
+                id: MessageId::new("m2"),
+                role: FileRole::Picture,
+            };
+            let id = writer.id().clone();
+            kept.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
+            drop((writer, kept));
             let conn = file(&config, &secrets).await;
             let deep = "[".repeat(200) + &"]".repeat(200);
             conn.execute("UPDATE archive_message SET content = ?1 WHERE id = 'm2'", [&deep])
@@ -1377,10 +1389,12 @@ mod tests {
                     ArchiveRow::Message(message("m3", 3)),
                 ]
             );
-            // Something else can take its place.
+            // Something else can take its place, but not with its file.
+            assert_eq!(kept.message_files(None, 5).await.unwrap().len(), 1);
             let changes = kept.commit(vec![Mutation::PutMessage(message("m2", 2))]).await.unwrap();
             assert_eq!(changes.len(), 1);
             assert_eq!(kept.message(&a, &anchor).await.unwrap(), Some(message("m2", 2)));
+            assert_eq!(kept.message_files(None, 5).await.unwrap(), []);
         });
     }
 

@@ -442,11 +442,24 @@ impl MessageRecord {
 
     /// Whether it keeps the files of `before` when it takes its place
     /// ([`Mutation::PutMessage`]). Not when it is taken back now, and not when
-    /// somebody vouches for it and nobody did for `before`: whoever wrote the
-    /// old backup may have made up its files too, and nothing would say so
-    /// any more.
+    /// nobody vouched for who wrote `before` and somebody does for this one:
+    /// nothing would say any more that somebody may have made up those files.
+    /// They stay where it is certain that they are those of this message:
+    /// when `before` said the same, and is not from an old backup, whose
+    /// files are whatever its writer put there.
     pub fn keeps_files_of(&self, before: &Self) -> bool {
-        self.recalled_by().is_none() && (self.is_from_old_backup() || !before.is_from_old_backup())
+        if self.recalled_by().is_some() {
+            return false;
+        }
+        if before.is_from_old_backup() {
+            return self.is_from_old_backup();
+        }
+        let says = |message: &Self| {
+            let mut message = message.clone();
+            message.remove_marks();
+            message.content
+        };
+        !before.is_unproven() || self.is_unproven() || says(self) == says(before)
     }
 }
 

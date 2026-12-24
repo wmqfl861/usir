@@ -213,9 +213,11 @@ def typed_digits(text: str) -> str | None:
 # Section 5: the files that the new phone has already
 
 
-def file_name(kind: str, conversation: str, message: str, event_id: str | None, role: str) -> bytes:
+def file_name(
+    kind: str, conversation: str, message: str, event_id: str | None, role: str, unproven: str | None
+) -> bytes:
     """What both phones call the file of a message. kind is the conversation's: in a
     channel the two may have the same message under two IDs, and only its event is the same."""
     of = event_id if kind == "channel" and event_id is not None else message
-    said = ref.canonical_json({"conversation": conversation, "message": of, "small": role == "small"})
-    return hashlib.sha256(said).digest()[:FILE_NAME_BYTES]
+    said = {"conversation": conversation, "message": of, "small": role == "small", "unproven": unproven}
+    return hashlib.sha256(ref.canonical_json(said)).digest()[:FILE_NAME_BYTES]

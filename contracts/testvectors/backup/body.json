@@ -53,7 +53,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"small\",\"size\":9}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"small\",\"size\":9,\"unproven\":null}"
             }
           ]
         },
@@ -69,7 +69,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m2\",\"role\":\"voice\",\"size\":5}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m2\",\"role\":\"voice\",\"size\":5,\"unproven\":null}"
             }
           ]
         },
@@ -85,7 +85,7 @@
           "name": "attachments/000000003.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":7}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":7,\"unproven\":null}"
             }
           ]
         },
@@ -124,6 +124,7 @@
           "event_id": null,
           "role": "small",
           "size": 9,
+          "unproven": null,
           "sha256": "80f61f96184524ba54db767ed49487392430ad26bf5cf2ef689905f3400325d7"
         },
         {
@@ -132,6 +133,7 @@
           "event_id": null,
           "role": "voice",
           "size": 5,
+          "unproven": null,
           "sha256": "c57d7e92019708b614c90fa3685cd644f543a60153fb99ec9b67c381a245fb2a"
         },
         {
@@ -140,6 +142,7 @@
           "event_id": null,
           "role": "picture",
           "size": 7,
+          "unproven": null,
           "sha256": "2cea274d0bedc39ec4ab6ba9e59ec889e3ed6fb56a1cf088a64d9b383378dc97"
         }
       ],
@@ -3483,7 +3486,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048576}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048576,\"unproven\":null}"
             }
           ]
         },
@@ -3517,6 +3520,7 @@
           "event_id": null,
           "role": "picture",
           "size": 1048576,
+          "unproven": null,
           "sha256": "ee78cd29d3a534713b36e6ff6fa3668c8a8f851a542d5eb2401c25ca4e057d02"
         }
       ],
@@ -3555,7 +3559,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":2097155}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":2097155,\"unproven\":null}"
             }
           ]
         },
@@ -3606,6 +3610,7 @@
           "event_id": null,
           "role": "picture",
           "size": 2097155,
+          "unproven": null,
           "sha256": "064ac5b8320703912bacf007bdbcd2d5795ed2297a7d33c4a06a3229e0fdd9f6"
         }
       ],
@@ -3644,7 +3649,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":0}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":0,\"unproven\":null}"
             }
           ]
         },
@@ -3652,7 +3657,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m2\",\"role\":\"document\",\"size\":1}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m2\",\"role\":\"document\",\"size\":1,\"unproven\":null}"
             }
           ]
         },
@@ -3685,6 +3690,7 @@
           "event_id": null,
           "role": "picture",
           "size": 0,
+          "unproven": null,
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         },
         {
@@ -3693,6 +3699,7 @@
           "event_id": null,
           "role": "document",
           "size": 1,
+          "unproven": null,
           "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
         }
       ],
@@ -3731,7 +3738,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"channel-1\",\"event_id\":\"$event\",\"message\":\"m9\",\"role\":\"document\",\"size\":3}"
+              "text": "{\"conversation\":\"channel-1\",\"event_id\":\"$event\",\"message\":\"m9\",\"role\":\"document\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -3764,6 +3771,7 @@
           "event_id": "$event",
           "role": "document",
           "size": 3,
+          "unproven": null,
           "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         }
       ],
@@ -3795,7 +3803,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -3822,6 +3830,7 @@
           "event_id": null,
           "role": "picture",
           "size": 3,
+          "unproven": null,
           "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         }
       ],
@@ -3860,7 +3869,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"name\":\"a.jpg\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"name\":\"a.jpg\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -3893,6 +3902,7 @@
           "event_id": null,
           "role": "picture",
           "size": 3,
+          "unproven": null,
           "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         }
       ],
@@ -3964,6 +3974,7 @@
           "event_id": null,
           "role": "picture",
           "size": 3,
+          "unproven": null,
           "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         }
       ],
@@ -4003,7 +4014,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -4036,6 +4047,7 @@
           "event_id": null,
           "role": "picture",
           "size": 3,
+          "unproven": null,
           "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         }
       ],
@@ -4049,6 +4061,360 @@
         "room_keys": 0,
         "archive": 0,
         "files": 0
+      }
+    },
+    {
+      "id": "file-without-a-doubt",
+      "note": "The same as null.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001.json",
+          "content": [
+            {
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001/000001",
+          "content": [
+            {
+              "text": "abc"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "files": [
+        {
+          "conversation": "dm-1",
+          "message": "m1",
+          "event_id": null,
+          "role": "picture",
+          "size": 3,
+          "unproven": null,
+          "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }
+      ],
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": [],
+        "files": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0,
+        "files": 0
+      }
+    },
+    {
+      "id": "file-in-doubt",
+      "note": "It is not certain who wrote the message.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001.json",
+          "content": [
+            {
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":\"doubt\"}"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001/000001",
+          "content": [
+            {
+              "text": "abc"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "files": [
+        {
+          "conversation": "dm-1",
+          "message": "m1",
+          "event_id": null,
+          "role": "picture",
+          "size": 3,
+          "unproven": "doubt",
+          "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }
+      ],
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": [],
+        "files": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0,
+        "files": 0
+      }
+    },
+    {
+      "id": "file-from-an-old-backup",
+      "note": "Whoever had the old key may have made it up.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001.json",
+          "content": [
+            {
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":\"old_backup\"}"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001/000001",
+          "content": [
+            {
+              "text": "abc"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "files": [
+        {
+          "conversation": "dm-1",
+          "message": "m1",
+          "event_id": null,
+          "role": "picture",
+          "size": 3,
+          "unproven": "old_backup",
+          "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }
+      ],
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": [],
+        "files": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0,
+        "files": 0
+      }
+    },
+    {
+      "id": "file-in-a-doubt-of-later",
+      "note": "What this version does not know is trusted least.",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001.json",
+          "content": [
+            {
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":\"handed over\"}"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001/000001",
+          "content": [
+            {
+              "text": "abc"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "files": [
+        {
+          "conversation": "dm-1",
+          "message": "m1",
+          "event_id": null,
+          "role": "picture",
+          "size": 3,
+          "unproven": "old_backup",
+          "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }
+      ],
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": [],
+        "files": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0,
+        "files": 0
+      }
+    },
+    {
+      "id": "file-doubt-not-text",
+      "items": [
+        {
+          "name": "manifest.json",
+          "content": [
+            {
+              "text": "{\"created_ts\":1797465600000,\"user_id\":\"@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test\",\"v\":1}"
+            }
+          ]
+        },
+        {
+          "name": "archive/000001.jsonl",
+          "content": [
+            {
+              "text": "{\"setting\":{\"key\":\"privacy.never_use_server\",\"value\":true}}\n{\"record\":{\"key\":\"peer/dm-1\",\"module\":\"dm\",\"value\":\"e30\"}}\n{\"conversation\":{\"data\":{},\"id\":\"dm-1\",\"kind\":\"direct\",\"last_activity\":1797465600000,\"room_id\":\"!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t\"}}\n{\"unread\":{\"conversation\":\"dm-1\",\"count\":2}}\n{\"message\":{\"content\":{\"body\":\"你好 👋\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m1\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600001}}\n{\"message\":{\"content\":{\"body\":\"hello\",\"msgtype\":\"m.text\"},\"conversation\":\"dm-1\",\"event_id\":null,\"id\":\"m2\",\"sender\":\"@kdulr2yuqpbk5oapsgfmdcuocuqpc74au:hs1.usir.test\",\"timestamp\":1797465600002}}\n"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001.json",
+          "content": [
+            {
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":true}"
+            }
+          ]
+        },
+        {
+          "name": "attachments/000000001/000001",
+          "content": [
+            {
+              "text": "abc"
+            }
+          ]
+        }
+      ],
+      "result": "valid",
+      "user_id": "@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test",
+      "created_ts": 1797465600000,
+      "identity": null,
+      "secrets": [],
+      "room_keys": 0,
+      "archive": {
+        "setting": 1,
+        "record": 1,
+        "conversation": 1,
+        "unread": 1,
+        "message": 2
+      },
+      "files": [],
+      "unknown": {
+        "items": [],
+        "secrets": [],
+        "archive": [],
+        "files": []
+      },
+      "unreadable": {
+        "room_keys": 0,
+        "archive": 0,
+        "files": 1
       }
     },
     {
@@ -4075,7 +4441,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"sticker\",\"size\":\"?\"}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"sticker\",\"size\":\"?\",\"unproven\":null}"
             }
           ]
         },
@@ -4091,7 +4457,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1,\"unproven\":null}"
             }
           ]
         },
@@ -4124,6 +4490,7 @@
           "event_id": null,
           "role": "picture",
           "size": 1,
+          "unproven": null,
           "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
         }
       ],
@@ -4181,7 +4548,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1,\"unproven\":null}"
             }
           ]
         },
@@ -4214,6 +4581,7 @@
           "event_id": null,
           "role": "picture",
           "size": 1,
+          "unproven": null,
           "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
         }
       ],
@@ -4314,7 +4682,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -4376,7 +4744,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -4438,7 +4806,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -4500,7 +4868,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\"}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"unproven\":null}"
             }
           ]
         },
@@ -4562,7 +4930,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":1,\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":1,\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -4624,7 +4992,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":1,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":1,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -4686,7 +5054,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":\"3\"}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":\"3\",\"unproven\":null}"
             }
           ]
         },
@@ -4748,7 +5116,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3.0}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3.0,\"unproven\":null}"
             }
           ]
         },
@@ -4810,7 +5178,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":-1}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":-1,\"unproven\":null}"
             }
           ]
         }
@@ -4865,7 +5233,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":9007199254740991}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":9007199254740991,\"unproven\":null}"
             }
           ]
         },
@@ -4928,7 +5296,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":9007199254740992}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":9007199254740992,\"unproven\":null}"
             }
           ]
         },
@@ -4991,7 +5359,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579,\"unproven\":null}"
             }
           ]
         },
@@ -5008,7 +5376,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1,\"unproven\":null}"
             }
           ]
         },
@@ -5041,6 +5409,7 @@
           "event_id": null,
           "role": "picture",
           "size": 1,
+          "unproven": null,
           "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
         }
       ],
@@ -5079,7 +5448,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579,\"unproven\":null}"
             }
           ]
         },
@@ -5142,7 +5511,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         }
@@ -5197,7 +5566,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":5}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":5,\"unproven\":null}"
             }
           ]
         },
@@ -5267,7 +5636,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5329,7 +5698,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048577}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048577,\"unproven\":null}"
             }
           ]
         },
@@ -5392,7 +5761,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":8388609}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":8388609,\"unproven\":null}"
             }
           ]
         },
@@ -5432,7 +5801,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5464,7 +5833,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1,\"unproven\":null}"
             }
           ]
         },
@@ -5497,6 +5866,7 @@
           "event_id": null,
           "role": "picture",
           "size": 3,
+          "unproven": null,
           "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         },
         {
@@ -5505,6 +5875,7 @@
           "event_id": null,
           "role": "picture",
           "size": 1,
+          "unproven": null,
           "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
         }
       ],
@@ -5543,7 +5914,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":0}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":0,\"unproven\":null}"
             }
           ]
         },
@@ -5572,6 +5943,7 @@
           "event_id": null,
           "role": "picture",
           "size": 0,
+          "unproven": null,
           "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         }
       ],
@@ -5610,7 +5982,7 @@
           "name": "attachments/000000000.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5648,7 +6020,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5686,7 +6058,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5702,7 +6074,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5740,7 +6112,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5756,7 +6128,7 @@
           "name": "attachments/000000003.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5810,7 +6182,7 @@
           "name": "attachments/000000003.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5878,7 +6250,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5916,7 +6288,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5924,7 +6296,7 @@
           "name": "attachments/000000002.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -5962,7 +6334,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -6000,7 +6372,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -6038,7 +6410,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579,\"unproven\":null}"
             }
           ]
         },
@@ -6124,7 +6496,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":3,\"unproven\":null}"
             }
           ]
         },
@@ -6170,7 +6542,7 @@
           "name": "attachments/000000001.json",
           "content": [
             {
-              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579}"
+              "text": "{\"conversation\":\"dm-1\",\"event_id\":null,\"message\":\"m1\",\"role\":\"picture\",\"size\":1048579,\"unproven\":null}"
             }
           ]
         },
@@ -6220,6 +6592,7 @@
           "event_id": null,
           "role": "picture",
           "size": 1048579,
+          "unproven": null,
           "sha256": "a0beec44f5915d575c04b3f13e8cdd2359f08ab60783d626ac7d2980930e7f57"
         }
       ],
