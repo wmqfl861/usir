@@ -28,7 +28,7 @@ impl Phone {
 
     /// Makes a key identity on this phone and signs up with it. Gives its
     /// words.
-    pub(super) async fn sign_up(&self) -> Vec<String> {
+    pub(crate) async fn sign_up(&self) -> Vec<String> {
         let key = self.new_key().await;
         let words = key.words().await.unwrap();
         let answer = words_at(&words, &key.quiz().await.unwrap());
@@ -43,12 +43,12 @@ impl Phone {
             .await
     }
 
-    fn backup(&self) -> BackupApi {
+    pub(crate) fn backup(&self) -> BackupApi {
         BackupApi::new(self.core.clone())
     }
 
     /// A path on this phone.
-    fn file(&self, name: &str) -> String {
+    pub(crate) fn file(&self, name: &str) -> String {
         self._dir.path().join(name).to_string_lossy().into_owned()
     }
 }
@@ -233,10 +233,9 @@ async fn only_a_key_logs_in() {
     assert!(!file.info().can_log_in && !file.info().key_file);
     assert_eq!(code(file.log_in().await), backup_codes::NO_KEY);
 
-    // Whose a file is that is opened now, nobody can tell yet.
     phone.log_in(&world, "alice@mail.test").await;
-    let refused = backup.open_backup(path, PASSWORD.to_owned()).await;
-    assert_eq!(refused.err().unwrap().kind, ErrorKind::Unsupported);
+    let file = backup.open_backup(path, PASSWORD.to_owned()).await.unwrap();
+    assert_eq!(file.info().origin, BackupOrigin::Unknown);
 }
 
 #[tokio::test]

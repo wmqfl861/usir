@@ -20,7 +20,7 @@ use super::file::{FileReader, FileWriter, NewFileError};
 use super::{BackupError, tar};
 use crate::account_id::{self, AccountKind};
 use crate::b64;
-use crate::canonical_json::{self, MAX_SAFE_INTEGER, Object, Value};
+use crate::canonical_json::{self, Object, Value};
 use crate::declaration::DeclarationError;
 use crate::own_chain::{self, OwnChain};
 use crate::password::{KdfParams, Password};
@@ -28,6 +28,10 @@ use crate::seed::{IdentitySeed, SEED_BYTES};
 
 /// The version of the content.
 const VERSION: i64 = 1;
+
+/// The last moment that a date of the app can be, in milliseconds after 1970;
+/// the first is as long before. A page that shows a later one breaks.
+pub(super) const LAST_DATE: i64 = 8_640_000_000_000_000;
 
 /// The most a known item holds: a reader keeps a whole one in memory.
 const MAX_ITEM_BYTES: usize = 8 * 1024 * 1024;
@@ -283,7 +287,7 @@ fn read_manifest(content: &[u8]) -> Result<(UserId, Timestamp), BackupError> {
     }
     let user_id = manifest.get("user_id").and_then(Value::as_str);
     let user_id = user_id.filter(|user_id| account_id::parse(user_id).is_ok());
-    let created = number("created_ts").filter(|created| *created >= 0);
+    let created = number("created_ts").filter(|created| (0..=LAST_DATE).contains(created));
     match (user_id, created) {
         (Some(user_id), Some(created)) => Ok((UserId::new(user_id), Timestamp::from_millis(created))),
         _ => Err(BackupError::Malformed),
@@ -291,7 +295,7 @@ fn read_manifest(content: &[u8]) -> Result<(UserId, Timestamp), BackupError> {
 }
 
 fn write_manifest(user_id: &UserId, created: Timestamp) -> String {
-    let created = created.as_millis().clamp(0, MAX_SAFE_INTEGER);
+    let created = created.as_millis().clamp(0, LAST_DATE);
     let user_id = Value::from(user_id.as_str());
     let user_id = user_id.to_canonical().expect("an account ID is canonical JSON");
     format!(r#"{{"created_ts":{created},"user_id":{user_id},"v":{VERSION}}}"#)

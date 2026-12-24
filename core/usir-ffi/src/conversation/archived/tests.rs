@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What a backup file holds of the conversations, as the pages show it.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use usir_community::KeptCommunities;
+use usir_core::SystemClock;
+use usir_core::backup_files::BackupFile;
+use usir_testkit::platform::SeededRng;
+use usir_types::archive::{ConversationRecord, Mutation, RecalledBy};
+use usir_types::{Clock as _, ErrorKind, EventId, MessageId, Timestamp, UserId};
+
+use super::*;
+use crate::api::chats::PreviewKind;
+use crate::api::community::CommunityRole;
+use crate::api::conversation::{
+    GapState, MentionTarget, MessageContent, MessageView, TimelineNote, UnprovenReason, WindowEdge, WindowEdges,
+};
+use crate::backup::tests::{PASSWORD, change, talk};
+use crate::conversation::tests::Pane;
+use crate::session::tests::{Phone, World};
+
+/// A file that is open to be read, on a phone without an account.
+struct Reader {
+    phone: Phone,
+    dir: TempDir,
+    contents: Arc<FileArchive>,
+}
+
+impl Reader {
+    /// Reads what `phone` has now.
+    async fn of(world: &World, phone: &Phone) -> Self {
+        let path = phone.writes_a_backup("a.usir").await;
+        let file = BackupFile::open(path.into(), PASSWORD).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let contents = file.read(dir.path(), &SeededRng::new(3), |_| Ok(())).await.unwrap();
+        Self {
+            phone: world.phone().await,
+            dir,
+            contents: Arc::new(contents),
+        }
+    }
+
+    async fn opens(&self, id: &ConversationId) -> Result<Arc<dyn Backend>, UsirError> {
+        open(&self.phone.core, &self.contents, id.clone()).await
+    }
+}
+
+/// How many archives of files there are in a data directory.
+fn archives(dir: &TempDir) -> usize {
+    std::fs::read_dir(dir.path().join("reading")).unwrap().count()
+}
+
+/// The conversation `id` with these messages in it, each sent by somebody and
+/// with an ID, the time being its place.
+async fn has(phone: &Phone, id: &ConversationId, kind: ConversationKind, messages: Vec<(&UserId, Value)>) {
+    let present = phone.core.online.present().await.unwrap();
+    let archive = present.archive().unwrap();
+    let mut all = Vec::new();
+    if archive.conversation(id).await.unwrap().is_none() {
+        all.push(Mutation::PutConversation(ConversationRecord {
+            id: id.clone(),
+            kind,
+            room_id: None,
+            last_activity: Timestamp::from_millis(0),
+            data: json!({}),
+        }));
+    }
+    for (at, (sender, content)) in (1..).zip(messages) {
+        all.push(Mutation::PutMessage(record(id, at, sender, content)));
+    }
+    archive.commit(all).await.unwrap();
+}
+
+/// The message `$at`.
+fn record(id: &ConversationId, at: i64, sender: &UserId, content: Value) -> MessageRecord {
+    let event = EventId::new(format!("${at}"));
+    MessageRecord {
+        conversation: id.clone(),
+        id: MessageId::of_event(&event),
+        sender: sender.clone(),
+        timestamp: Timestamp::from_millis(at),
+        event_id: Some(event),
+        content,
+    }
+}
+
+fn text(body: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": body })
+}
+
+/// Nobody can do anything with it, and nothing of it comes from the network.
+fn leads_nowhere(view: &MessageView) {
+    assert!(view.actions.is_empty() && view.sending.is_none(), "{view:?}");
+    assert!(view.sender.as_ref().is_some_and(|sender| sender.avatar.is_none()));
+}
+
+#[tokio::test]
+async fn a_chat_shows_as_it_was() {
+    let world = World::new();
+    let [alice, bob] = talk(&world).await;
+    let [alice_id, bob_id] = [&alice, &bob].map(|phone| UserId::new(phone.core.user_id().unwrap()));
+    let present = alice.core.online.present().await.unwrap();
+    let archive = present.archive().unwrap();
+    let [chat] = &archive.conversations().await.unwrap()[..] else {
+        panic!("one chat");
+    };
+    let id = &chat.id;
+    let answer = json!({ "msgtype": "m.text", "body": "Fine", "org.usir.dm": { "reply_to": "$1" } });
+    let info = json!({ "size": 5, "mimetype": "application/pdf" });
+    let file = json!({ "msgtype": "m.file", "body": "plan.pdf", "url": "mxc://peer.test/plan", "info": info });
+    let messages = vec![
+        (&bob_id, text("How are you?")),
+        (&alice_id, answer),
+        (&bob_id, file),
+        (&bob_id, text("Oh")),
+    ];
+    has(&alice, id, ConversationKind::Direct, messages).await;
+    let mut gone = record(id, 4, &bob_id, text("Oh"));
+    gone.recall(RecalledBy::Sender);
+    let mut unproven = record(id, 5, &alice_id, text("Hm"));
+    assert!(unproven.mark_from_old_backup());
+    let more = [gone, unproven].map(Mutation::PutMessage);
+    archive.commit(more.into()).await.unwrap();
+
+    let reader = Reader::of(&world, &alice).await;
+    let page = reader.opens(id).await.unwrap();
+    let state = ConversationState {
+        no_send: Some(NoSendReason::Archive),
+        unread: 0,
+        unread_mentions: 0,
+        mute: MuteState {
+            muted: false,
+            mentions: None,
+        },
+        may_mention_everyone: false,
+        other_accounts: Vec::new(),
+    };
+    assert_eq!(page.state().collect::<Vec<_>>().await, [state]);
+    for start in [WindowStart::Latest, WindowStart::FirstUnread, WindowStart::FirstMention] {
+        let window = page.open_window(start).await.unwrap();
+        let place = window.place();
+        assert_eq!((&place.message_id, &place.first_unread), (&None, &None));
+    }
+
+    let mut pane = Pane::of(&*page, WindowStart::Latest).await;
+    let hers = pane.shows("$1", |_| true).await;
+    let peer = hers.sender.as_ref().unwrap();
+    assert_eq!((hers.outgoing, peer.name.as_deref()), (false, Some("Bob")));
+    let fine = pane.shows("$2", |_| true).await;
+    let quoted = fine.quote.as_ref().unwrap().quoted.as_ref().unwrap();
+    assert_eq!((fine.outgoing, quoted.text.as_deref()), (true, Some("How are you?")));
+    let mut plan = pane.shows("$3", |_| true).await;
+    assert_eq!(file_of(&mut plan.content).unwrap().state, AttachmentState::Gone);
+    let gone = pane.shows("$4", |_| true).await;
+    assert!(matches!(gone.content, MessageContent::Recalled { .. }));
+    let unproven = pane.shows("$5", |_| true).await;
+    assert_eq!(unproven.unproven, Some(UnprovenReason::OldBackup));
+    for view in [&hers, &fine, &plan, &gone, &unproven] {
+        leads_nowhere(view);
+    }
+    let items = pane.items.shows(|_| true).await;
+    let has_started = |item: &TimelineItem| {
+        matches!(
+            item,
+            TimelineItem::Note {
+                note: TimelineNote::ChatStarted,
+                ..
+            }
+        )
+    };
+    assert!(items.len() == 7 && items.iter().any(has_started), "{items:?}");
+    let ends = WindowEdges {
+        older: WindowEdge::End {
+            start: Some(HistoryStart::Archive),
+        },
+        newer: WindowEdge::End { start: None },
+    };
+    pane.edges.shows(|edges| *edges == ends).await;
+
+    let at = WindowStart::Message {
+        message_id: "$1".to_owned(),
+    };
+    let window = page.open_window(at).await.unwrap();
+    assert_eq!(window.place().message_id.as_deref(), Some("$1"));
+    assert_eq!(page.message("$2").await.unwrap().sender, alice_id);
+    assert_eq!(page.message("$9").await.unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(
+        page.recall("$2".to_owned()).await.unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+/// The files that belong to an archive are there as long as a page shows it.
+#[tokio::test]
+async fn an_archive_goes_with_the_last_page() {
+    let world = World::new();
+    let [alice, bob] = talk(&world).await;
+    let bob_id = UserId::new(bob.core.user_id().unwrap());
+    let id = ConversationId::of_channel(&RoomId::new("!books"));
+    let many = vec![(&bob_id, text("Hi")); 250];
+    has(&alice, &id, ConversationKind::Channel, many).await;
+    let reader = Reader::of(&world, &alice).await;
+    let page = reader.opens(&id).await.unwrap();
+    let Reader { phone, dir, contents } = reader;
+    drop(contents);
+    let mut pane = Pane::of(&*page, WindowStart::Latest).await;
+    drop(page);
+    pane.items.shows(|items| items.len() == 100).await;
+    pane.window.load_older().await;
+    pane.items.shows(|items| items.len() == 200).await;
+    pane.window.load_older().await;
+    let first = pane.shows("$1", |_| true).await;
+    // Nobody knows the community, and so nobody in it.
+    let sender = first.sender.unwrap();
+    assert_eq!((sender.name, sender.role), (None, None));
+    assert_eq!(archives(&dir), 1);
+    drop((pane, phone));
+    for _ in 0..2000 {
+        if archives(&dir) == 0 {
+            return;
+        }
+        SystemClock.sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the archive is still there");
+}
+
+/// Whoever wrote the file says where the pictures are, and would learn that
+/// somebody looks at it.
+#[tokio::test]
+async fn a_channel_shows_who_is_who_without_pictures() {
+    let world = World::new();
+    let [alice, _bob] = talk(&world).await;
+    let alice_id = UserId::new(alice.core.user_id().unwrap());
+    let (community, room) = alice.creates_a_community().await;
+    let id = ConversationId::of_channel(&room);
+    let mut to_alice = text("@all: look");
+    to_alice["m.mentions"] = json!({ "user_ids": [], "room": true });
+    let place = json!({ "start": 0, "end": 4, "room": true });
+    to_alice["org.usir.mentions"] = json!({ "v": 1, "places": [place] });
+    let mut answer = text("Where?");
+    answer["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$1" } });
+    let messages = vec![
+        (&alice_id, to_alice),
+        (&alice_id, json!({ "org.usir.gap": {} })),
+        (&alice_id, answer),
+    ];
+    has(&alice, &id, ConversationKind::Channel, messages).await;
+    alice.auth.log_out(true).await.unwrap();
+    let present = alice.core.online.present().await.unwrap();
+    let archive = present.archive().unwrap();
+    let key = format!("space/{}", community.space_id);
+    let space = archive.record("community", &key).await.unwrap().unwrap();
+    let mut space: Value = serde_json::from_slice(&space).unwrap();
+    let picture = "mxc://peer.test/picture";
+    space["space"]["members"][alice_id.as_str()]["avatar"] = picture.into();
+    let with_a_picture = Mutation::SetRecord {
+        module: "community".to_owned(),
+        key,
+        value: Some(serde_json::to_vec(&space).unwrap()),
+    };
+    archive.commit(vec![with_a_picture]).await.unwrap();
+
+    let reader = Reader::of(&world, &alice).await;
+    let kept = KeptCommunities::read(&**reader.contents.archive(), alice_id.clone())
+        .await
+        .unwrap();
+    let owner = kept.sender(&community.space_id, &alice_id).unwrap();
+    assert_eq!(owner.avatar.as_deref(), Some(picture));
+    let page = reader.opens(&id).await.unwrap();
+    let mut pane = Pane::of(&*page, WindowStart::Latest).await;
+    let look = pane.shows("$1", |_| true).await;
+    leads_nowhere(&look);
+    let sender = look.sender.unwrap();
+    assert_eq!(
+        (sender.name, sender.role),
+        (owner.display_name, Some(CommunityRole::Owner))
+    );
+    let MessageContent::Text { mentions, .. } = look.content else {
+        panic!("a text");
+    };
+    assert_eq!(mentions[0].target, MentionTarget::Everyone);
+    let where_to = pane.shows("$3", |_| true).await;
+    let quoted = where_to.quote.unwrap().quoted.unwrap();
+    assert_eq!(
+        (quoted.kind, quoted.text.as_deref()),
+        (PreviewKind::Text, Some("@all: look"))
+    );
+
+    // What was missing then nobody fetches now.
+    let gap = |state: GapState| TimelineItem::Gap {
+        id: "$2".to_owned(),
+        state,
+    };
+    let items = pane.items.shows(|items| items.len() == 3).await;
+    assert_eq!(items[1], gap(GapState::Open));
+    pane.window.fill_gap("$2".to_owned()).await;
+    let is_refused = |item: &TimelineItem| match item {
+        TimelineItem::Gap {
+            state: GapState::Failed { error },
+            ..
+        } => error.kind == ErrorKind::Unsupported,
+        _ => false,
+    };
+    pane.items.shows(|items| is_refused(&items[1])).await;
+}
+
+/// Anybody can have written the file, and anything can be in it.
+#[tokio::test]
+async fn no_message_keeps_the_others_from_the_user() {
+    const MANY: i64 = 2000;
+    let world = World::new();
+    let [alice, _bob] = talk(&world).await;
+    let alice_id = UserId::new(alice.core.user_id().unwrap());
+    let (_, room) = alice.creates_a_community().await;
+    let present = alice.core.online.present().await.unwrap();
+    let chat = present.archive().unwrap().conversations().await.unwrap().remove(0);
+    let of_her = json!({ "start": 0, "end": 3, "user_id": alice_id });
+    let whole = json!({
+        "body": "Hi! 👋",
+        "filename": "a.png",
+        "url": "mxc://peer.test/a",
+        "info": { "w": 640, "h": 480, "size": 5, "duration": 5, "mimetype": "image/png" },
+        "org.matrix.msc3245.voice": {},
+        "org.matrix.msc1767.audio": { "duration": 5, "waveform": [0, 1024] },
+        "org.usir.dm": { "reply_to": "$1" },
+        "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } },
+        "m.mentions": { "user_ids": [alice_id], "room": true },
+        "org.usir.mentions": { "v": 1, "places": [of_her] },
+    });
+    let alone = [
+        json!({ "org.usir.note": { "type": "peer_left" } }),
+        json!({ "org.usir.gap": {} }),
+        json!({ "org.usir.recalled": "sender", "org.usir.unproven": "old_backup" }),
+    ];
+    let types = ["m.text", "m.image", "m.audio", "m.video", "m.file", "m.poll"];
+    let rng = SeededRng::new(7);
+    let channel = ConversationId::of_channel(&room);
+    for (id, kind) in [
+        (&chat.id, ConversationKind::Direct),
+        (&channel, ConversationKind::Channel),
+    ] {
+        let contents = (0..MANY as usize).map(|round| {
+            let mut content = match alone.get(round % 9) {
+                Some(content) => content.clone(),
+                None => whole.clone(),
+            };
+            if round % 9 >= alone.len() {
+                content["msgtype"] = types[round % types.len()].into();
+            }
+            for _ in 0..round % 5 {
+                change(&mut content, &rng);
+            }
+            (&alice_id, content)
+        });
+        has(&alice, id, kind, contents.collect()).await;
+    }
+
+    let reader = Reader::of(&world, &alice).await;
+    for id in [&chat.id, &channel] {
+        let page = reader.opens(id).await.unwrap();
+        let mut shown = 0;
+        // Each of these is a message.
+        for at in (6..MANY).step_by(99) {
+            let start = WindowStart::Message {
+                message_id: format!("${at}"),
+            };
+            let mut pane = Pane::of(&*page, start).await;
+            shown += pane.items.shows(|_| true).await.len();
+        }
+        // Not everything shows, such as a note that nobody knows.
+        assert!(shown > 1000, "{shown}");
+    }
+}

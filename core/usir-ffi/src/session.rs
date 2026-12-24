@@ -389,7 +389,11 @@ pub(crate) mod tests {
         }
 
         pub(crate) async fn phone(&self) -> Phone {
-            let dir = tempfile::tempdir().unwrap();
+            self.phone_in(tempfile::tempdir().unwrap()).await
+        }
+
+        /// A phone with the app's data directory `dir`.
+        pub(crate) async fn phone_in(&self, dir: TempDir) -> Phone {
             let parts = Parts {
                 data_dir: dir.path().to_owned(),
                 servers: Arc::new(self.servers.clone()),

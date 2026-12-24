@@ -18,6 +18,7 @@ use usir_types::archive::MessageRecord;
 use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
 
+pub(crate) mod archived;
 mod channel;
 mod chat;
 mod content;

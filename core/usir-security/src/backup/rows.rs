@@ -7,7 +7,7 @@ use serde_json::Value as Json;
 use usir_types::archive::{ArchiveRow, ConversationKind, ConversationRecord, MessageRecord};
 use usir_types::{ConversationId, EventId, MessageId, RoomId, Timestamp, UserId};
 
-use super::body::{JsonObject, LineKind};
+use super::body::{JsonObject, LAST_DATE, LineKind};
 use crate::b64;
 
 /// The line for `row`.
@@ -138,7 +138,9 @@ impl Line {
     }
 
     fn time(&self, field: &str) -> Option<Timestamp> {
-        self.0.get(field)?.as_i64().map(Timestamp::from_millis)
+        let time = self.0.get(field)?.as_i64();
+        let is_date = |millis: &i64| (-LAST_DATE..=LAST_DATE).contains(millis);
+        time.filter(is_date).map(Timestamp::from_millis)
     }
 }
 
@@ -242,9 +244,11 @@ mod tests {
             (2, "room_id", json!(1)),
             (2, "last_activity", json!("1")),
             (2, "last_activity", json!(1.5)),
+            (2, "last_activity", json!(-LAST_DATE - 1)),
             (4, "count", json!(-1)),
             (4, "count", json!(u64::from(u32::MAX) + 1)),
             (5, "timestamp", json!(1e30)),
+            (5, "timestamp", json!(LAST_DATE + 1)),
             (5, "event_id", json!({})),
         ] {
             assert_eq!(changed(row, field, value.clone()), None, "{field} {value}");
@@ -253,6 +257,9 @@ mod tests {
             let (kind, mut line) = to_line(rows().remove(row));
             line.remove(field);
             assert_eq!(from_line(kind, line), None, "{field}");
+        }
+        for last in [-LAST_DATE, LAST_DATE] {
+            assert!(changed(5, "timestamp", json!(last)).is_some(), "{last}");
         }
         // One that a later version adds.
         assert_eq!(changed(5, "edited", json!(true)), Some(rows().remove(5)));

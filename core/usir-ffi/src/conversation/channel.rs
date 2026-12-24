@@ -55,10 +55,10 @@ const READ_AGAIN: Duration = Duration::from_secs(5);
 
 /// Where a channel is.
 #[derive(Clone)]
-struct Place {
-    community: CommunityRef,
-    key: String,
-    id: ConversationId,
+pub(super) struct Place {
+    pub(super) community: CommunityRef,
+    pub(super) key: String,
+    pub(super) id: ConversationId,
 }
 
 /// A channel that the app has open.
@@ -134,7 +134,7 @@ impl Backend for Channel {
 
 /// The messages of a channel, by whatever there is of the account.
 #[derive(Clone)]
-struct Messages {
+pub(super) struct Messages {
     place: Place,
     archive: Arc<SqlArchive>,
     /// The account.
@@ -167,7 +167,7 @@ struct May {
 }
 
 impl Messages {
-    async fn of(present: Present, place: Place, clock: Arc<dyn Clock>) -> Option<Self> {
+    pub(super) async fn of(present: Present, place: Place, clock: Arc<dyn Clock>) -> Option<Self> {
         let (me, archive, known) = match present {
             Present::Nothing => return None,
             Present::Kept(Kept { user_id, archive }) => {
