@@ -324,7 +324,7 @@ Do not download the installer again to upgrade. The one that set up the server s
 
 The same command changes options: write them after it. If there is a newer version, it is installed as well.
 
-When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept, until a later backup finds them 29 days old and deletes them. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
 
 ::: server-release
 ### A server that cannot reach GitHub {#without-github}

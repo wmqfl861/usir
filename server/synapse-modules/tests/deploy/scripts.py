@@ -70,6 +70,7 @@ CONSTANTS = {
         "FORMAT",
         "FORMAT_OFFICIAL",
         "MARGIN_KB",
+        "BEFORE_UPGRADE_DAYS",
         "LOCK_WAIT",
         "KNOWN_OWNERS",
         "KNOWN_GROUPS",
