@@ -46,7 +46,7 @@ use usir_types::server_api::{
     DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard, LoginMethod,
     LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
     ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
-    ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
+    ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
 };
 use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, RoomId, ServerApi, Servers, Timestamp, UserId};
 
@@ -123,6 +123,7 @@ patient! {
     async fn server_reachability(&self, server_name: &str) -> Reachability;
     async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Vec<ReportOperator>;
     async fn submit_report(&self, report: &NewReport) -> ReportReceipt;
+    async fn suspension(&self) -> Option<Suspension>;
 }
 
 struct SynapseHarness {

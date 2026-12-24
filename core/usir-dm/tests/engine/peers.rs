@@ -12,7 +12,7 @@ use usir_dm::engine::{ChatAlert, ChatState, OtherAccount, Registered};
 use usir_testkit::identity::FakeDeclaration;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{KeyRule, MatrixGateway};
-use usir_types::{ConversationId, ErrorKind, MasterKey, UserId, UsirError};
+use usir_types::{Clock, ConversationId, ErrorKind, MasterKey, UserId, UsirError};
 
 use crate::network::{Call, Fault, Network};
 use crate::world::{Phone, World, room_of, start, start_with, written};
@@ -61,14 +61,8 @@ fn an_account_that_the_server_adds_shows_as_an_alert() {
         };
         assert_eq!(view.others, [other]);
         assert_eq!(view.state, ChatState::Active, "the two go on");
-        assert_eq!(
-            view.peer,
-            if phone.user == alice.user {
-                bob.user.clone()
-            } else {
-                alice.user.clone()
-            }
-        );
+        let peer = if phone.user == alice.user { &bob } else { &alice };
+        assert_eq!(view.peer.as_ref(), Some(&peer.user));
     }
     let others = |phone: &Phone| {
         let others = phone.view(&chat).unwrap().others;
@@ -130,6 +124,31 @@ fn a_swapped_identity_stops_the_chat_until_the_user_confirms_it() {
     assert_eq!(registered(&alice, &chat), swapped);
     let record = world.peer_record(&alice, &chat).unwrap();
     assert_eq!(record["peer_master_key"], written(&swapped));
+}
+
+/// What the app tells the user of it has a time.
+#[test]
+fn a_chat_knows_when_the_identity_changed() {
+    let mut world = World::new();
+    let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    let changed = |alice: &Phone| alice.view(&chat).unwrap().identity_changed;
+    assert_eq!(changed(&alice), None);
+    for _ in 0..2 {
+        world.pass(DAY);
+        world.server.replace_identity(&bob.user).unwrap();
+        world.sync(&alice);
+        let found = world.clock.now();
+        assert_eq!(changed(&alice), Some(found));
+        // Another look finds the same.
+        world.pass(DAY);
+        world.check_peer(&alice, &chat).unwrap();
+        assert!(has_checked(&alice));
+        world.restart(&mut alice);
+        assert_eq!(changed(&alice), Some(found));
+        world.confirm(&alice, &bob.user);
+        assert_eq!(changed(&alice), None);
+    }
 }
 
 #[test]
@@ -431,7 +450,7 @@ fn declare(world: &mut World, phone: &Phone) {
 }
 
 /// The user of `phone` rotates the key, all steps of it.
-fn rotate(world: &mut World, phone: &Phone) {
+pub fn rotate(world: &mut World, phone: &Phone) {
     let identity = phone.identity.clone();
     world.call(async move { identity.rotate_key(MnemonicLanguage::English).await.unwrap() });
     world.reset_identity(&phone.client());
@@ -748,6 +767,84 @@ fn the_peer_records_are_written_again_under_another_record_key() {
     let last = written(&mut world, &alice);
     assert_ne!(last[0], after[0]);
     assert_eq!([&last[1], &last[2]], [&last[0], &None]);
+}
+
+/// The phone does not hear that the server has taken it.
+#[test]
+fn a_peer_record_that_is_there_is_not_written_again() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    alice.network.fault(Call::WriteRecord, Fault::AnswerLost);
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    let written = world.server_record(&alice, &chat);
+    assert!(written.is_some());
+    alice.network.take_calls();
+    world.pass(MINUTE);
+    assert_eq!(alice.network.take_calls(), [Call::ReadRecord]);
+    assert_eq!(world.server_record(&alice, &chat), written);
+}
+
+/// The user confirms another identity while the record of the last one is on
+/// its way.
+#[test]
+fn the_peer_record_names_the_identity_that_was_confirmed_last() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    let answer = alice.network.hold_answer(Call::WriteRecord);
+    for _ in 0..2 {
+        confirm_another(&mut world, &alice, &bob);
+    }
+    answer.open();
+    world.run();
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+}
+
+/// Bob resets his identity, and the user of `phone` confirms the new one.
+fn confirm_another(world: &mut World, phone: &Phone, bob: &Phone) {
+    world.pass(SECOND);
+    reset(world, bob);
+    world.check_elsewhere(phone, &bob.user);
+    world.confirm(phone, &bob.user);
+}
+
+/// The account has two phones while it moves from one to the other.
+#[test]
+fn a_later_record_of_another_phone_stays() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    let other = world.second_phone(&alice);
+    world.sync(&other);
+    // This one is about to look what is there.
+    let gate = alice.network.hold(Call::ReadRecord);
+    confirm_another(&mut world, &alice, &bob);
+    confirm_another(&mut world, &other, &bob);
+    let last = world.server_record(&other, &chat);
+    gate.open();
+    world.run();
+    assert_eq!(world.server_record(&alice, &chat), last);
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+}
+
+/// The identity provider says it when the record key changes. When nobody was
+/// listening, a start finds out, but not each of them.
+#[test]
+fn a_start_compares_the_record_key_once_a_day() {
+    let mut world = World::new();
+    let mut alice = world.phone("alice");
+    assert_eq!(alice.network.take_seals(), 1);
+    let start_after = |world: &mut World, phone: &mut Phone, closed: Duration| {
+        world.close(phone);
+        world.pass(closed);
+        world.open(phone);
+        phone.network.take_seals()
+    };
+    assert_eq!(start_after(&mut world, &mut alice, MINUTE), 0);
+    assert_eq!(start_after(&mut world, &mut alice, DAY), 1);
+    assert_eq!(start_after(&mut world, &mut alice, MINUTE), 0);
 }
 
 #[test]

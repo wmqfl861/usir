@@ -33,6 +33,9 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNameless => '没有名字的账号';
 
   @override
+  String get messagesUnchosen => '还没有选定对方';
+
+  @override
   String get messagesMuted => '免打扰';
 
   @override
@@ -275,7 +278,8 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
       '找不到这个账号，或者对方还没有设好加密。请核对账号 ID，或者请对方打开一次 App。';
 
   @override
-  String get messagesErrorIdentityChanged => '对方的身份变了，要先确认是本人。什么都没有发出去。';
+  String get messagesErrorUnconfirmed =>
+      '要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。';
 
   @override
   String messagesErrorIdentityUpdating(String wait) {

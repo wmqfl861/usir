@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -22,7 +22,8 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{
-    BackupImport, Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat,
+    BackupImport, Block, ChatAlert, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, Registered,
+    StartChat,
 };
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
@@ -84,6 +85,11 @@ pub struct Phone {
     rng: Arc<SeededRng>,
     /// Whether the account's server has a relay.
     relay: Arc<AtomicBool>,
+    /// What the app tells the engine when it opens: whether the account is
+    /// suspended.
+    pub suspended: bool,
+    /// How often the engine said that the server refuses something for that.
+    refusals: Arc<AtomicUsize>,
     app: Option<App>,
 }
 
@@ -289,6 +295,12 @@ impl World {
         self.call(async move { provider.receive_record_key(&secret).await.unwrap() });
     }
 
+    /// The account of `phone` gets its first record key there.
+    pub fn set_up_record_key(&mut self, phone: &Phone) {
+        let (provider, secret) = (phone.identity.clone(), self.recovery[&phone.user].clone());
+        self.call(async move { provider.set_up_record_key(Some(&secret)).await.unwrap() });
+    }
+
     /// The user of `old` moves to the phone that `client` is the Matrix
     /// client of, and takes the archive along.
     pub fn move_to(&mut self, client: Arc<FakeMatrixClient>, mut old: Phone) -> Phone {
@@ -303,12 +315,16 @@ impl World {
         let client = self.second_device(&old.client);
         self.close(&mut old);
         let new = self.phone_with(client, true, Arc::new(backup));
+        self.retire(&old, others);
+        new
+    }
+
+    fn retire(&mut self, old: &Phone, others: &[&Phone]) {
         self.log_out(&old.client);
         for other in others {
             other.identity.devices_changed(&old.user);
         }
         self.run();
-        new
     }
 
     /// The rows that a backup of `phone` has.
@@ -358,6 +374,16 @@ impl World {
         self.replace_phone(old, Disk::default(), others)
     }
 
+    /// The same, while the account's record key has not come to the new phone
+    /// yet: as long as the user has not entered the recovery key there.
+    pub fn locked_phone(&mut self, mut old: Phone, others: &[&Phone]) -> Phone {
+        let client = self.second_device(&old.client);
+        self.close(&mut old);
+        let new = self.phone_without_record_key(client);
+        self.retire(&old, others);
+        new
+    }
+
     /// Another phone of the user of `first`, with what that one has in the
     /// archive. The account has both.
     pub fn second_phone(&mut self, first: &Phone) -> Phone {
@@ -397,6 +423,8 @@ impl World {
             lifecycle: Arc::new(ManualLifecycle::new(LifecycleState::Background)),
             rng,
             relay: Arc::new(AtomicBool::new(true)),
+            suspended: false,
+            refusals: Arc::default(),
             app: None,
         };
         self.open(&mut phone);
@@ -465,6 +493,13 @@ impl World {
             signaling,
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
+            suspended: phone.suspended,
+            on_suspended: {
+                let refusals = phone.refusals.clone();
+                Arc::new(move || {
+                    refusals.fetch_add(1, Ordering::SeqCst);
+                })
+            },
         })
         .unwrap();
         let list = RefCell::new(List {
@@ -491,6 +526,15 @@ impl World {
     pub fn restart(&mut self, phone: &mut Phone) {
         self.close(phone);
         self.open(phone);
+    }
+
+    /// The operator of the server suspends the account of `phone`, or lifts
+    /// that, and the app hears of it: another engine takes the place of the
+    /// one that runs.
+    pub fn suspend(&mut self, phone: &mut Phone, suspended: bool) {
+        self.server.set_suspended(&phone.user, suspended);
+        phone.suspended = suspended;
+        self.restart(phone);
     }
 
     /// A sync gives the Matrix client of `phone` what is there, and none of
@@ -805,6 +849,12 @@ impl World {
         });
     }
 
+    /// The user says that `peer` is whom `chat` is with.
+    pub fn choose(&mut self, phone: &Phone, chat: &ConversationId, peer: &UserId) -> Result<()> {
+        let (engine, chat, peer) = (phone.engine(), chat.clone(), peer.clone());
+        self.call(async move { engine.choose_peer(&chat, &peer).await })
+    }
+
     /// Another module of the app checks `user`.
     pub fn check_elsewhere(&mut self, phone: &Phone, user: &UserId) {
         let (identity, user) = (phone.identity.clone(), user.clone());
@@ -925,11 +975,17 @@ impl World {
     }
 
     /// The master key that `phone` registered the peer of `chat` with, once
-    /// the archive has the chat.
+    /// the archive has the chat; `None` also when the registration is lost.
     pub fn registered(&mut self, phone: &Phone, chat: &ConversationId) -> Option<MasterKey> {
         let (disk, chat) = (phone.disk.clone(), chat.clone());
         let record = self.call(async move { disk.conversation(&chat).await.unwrap() })?;
-        Some(serde_json::from_value(record.data["registration"]["master_key"].clone()).unwrap())
+        serde_json::from_value(record.data["registration"]["master_key"].clone()).ok()
+    }
+
+    /// What the chats of `phone` go by for `user`.
+    pub fn goes_by(&mut self, phone: &Phone, user: &UserId) -> Registered {
+        let (engine, user) = (phone.engine(), user.clone());
+        self.call(async move { engine.registered(user).await.unwrap() })
     }
 
     /// The key of the device that `client` is.
@@ -1061,11 +1117,22 @@ impl World {
         self.call(async move { disk.commit(vec![Mutation::SetSetting { key, value }]).await.unwrap() });
     }
 
-    /// The records of the engine in the archive of `phone` under `prefix`.
+    /// The chats that `phone` found on the server, and that it has nothing of
+    /// from before.
+    pub fn found(&mut self, phone: &Phone) -> BTreeSet<ConversationId> {
+        let disk = phone.disk.clone();
+        let chats = self.call(async move { disk.conversations().await.unwrap() });
+        let found = chats.into_iter().filter(|chat| chat.data["is_found"] == true);
+        found.map(|chat| chat.id).collect()
+    }
+
+    /// The records of the engine in the archive of `phone` under `prefix`,
+    /// but for the two about the phone itself.
     pub fn kept(&mut self, phone: &Phone, prefix: &str) -> Vec<String> {
         let (disk, prefix) = (phone.disk.clone(), prefix.to_owned());
         let records = self.call(async move { disk.records("dm", &prefix).await.unwrap() });
-        records.into_iter().map(|(key, _)| key).collect()
+        let keys = records.into_iter().map(|(key, _)| key);
+        keys.filter(|key| key != "device" && key != "record_key").collect()
     }
 }
 
@@ -1114,8 +1181,18 @@ impl Phone {
     /// The chats in it, by ID.
     pub fn chats(&self) -> Vec<ChatView> {
         let mut chats: Vec<_> = self.list().into_iter().map(|row| row.chat).collect();
+        for chat in &chats {
+            let is_changed = chat.alerts.contains(&ChatAlert::IdentityChanged);
+            assert_eq!(chat.identity_changed.is_some(), is_changed, "{chat:?}");
+        }
         chats.sort_by(|one, other| one.id.cmp(&other.id));
         chats
+    }
+
+    /// How often the engine has said that the server refuses something
+    /// because the account is suspended.
+    pub fn refusals(&self) -> usize {
+        self.refusals.load(Ordering::SeqCst)
     }
 
     /// Whether the account's server has a relay.
@@ -1234,6 +1311,11 @@ pub fn written(master_key: &MasterKey) -> String {
 /// The room of a direct chat.
 pub fn room_of(chat: &ConversationId) -> RoomId {
     RoomId::new(chat.as_str().strip_prefix("dm/").expect("a direct chat"))
+}
+
+/// The peer of a chat in which the user has none to choose.
+pub fn peer_of(chat: &ChatView) -> &UserId {
+    chat.peer.as_ref().expect("a chat with a peer")
 }
 
 // --- Messages ---------------------------------------------------------------

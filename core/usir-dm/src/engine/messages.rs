@@ -37,6 +37,7 @@ use crate::delivery::{
 };
 use crate::events::{POLICY, Policy, PolicyMessage, RECALL, RECEIPT, clock_after};
 use crate::frame::Body;
+use crate::view;
 
 /// How often this phone asks again for what only the peer can give: a phone,
 /// while it has none, and its delivery settings, until it tells them.
@@ -442,16 +443,16 @@ impl Core {
     pub fn sends_watch(&self, id: &ConversationId) -> Option<(&DeviceKey, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
         // With the settings, messages may turn out to go through the server.
-        let may = self.is_live(chat) && !self.settings_due;
+        let may = self.is_live(chat) && !self.settings_due && !self.deps.suspended;
         let waits = self.lines.get(id).is_some_and(Delivery::waits_for_peer);
         self.phone(id).filter(|_| may && waits && !self.waits_for_channel(id))
     }
 
     /// The phone of the peer that has to hear that this app is open: it
-    /// asked for that, and did not hear it yet.
+    /// asked for that, and did not hear it yet. It would set up a channel.
     pub fn answers_watch(&self, id: &ConversationId) -> Option<(&Watcher, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
-        let may = self.foreground && self.is_live(chat);
+        let may = self.foreground && self.is_live(chat) && !self.deps.suspended;
         let watcher = chat
             .watcher
             .as_ref()
@@ -480,7 +481,8 @@ impl Core {
     /// What of a chat may go through the server now. Nothing, unless both are
     /// in it, this phone knows whom it sends to, and nothing waits for a
     /// channel; and only that the user took a message back, unless nothing
-    /// stands against the peer and this phone knows what both sides want.
+    /// stands against the peer and this phone knows what both sides want. No
+    /// messages while the account is suspended.
     pub fn server_use(&self, id: &ConversationId) -> ServerUse {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.is_open()) else {
             return ServerUse::Nothing;
@@ -492,6 +494,9 @@ impl Core {
         let Some(peer_never) = peer_never_server(chat).filter(|_| ready) else {
             return ServerUse::Recalls;
         };
+        if self.deps.suspended {
+            return ServerUse::Receipts;
+        }
         match (chat.policy.never_server, peer_never) {
             (_, true) => ServerUse::Receipts,
             (true, false) => ServerUse::Exceptions,
@@ -505,7 +510,7 @@ impl Core {
     /// `None` when this phone has to ask for them.
     pub fn phones_of(&self, chat: &Chat) -> Option<&Phones> {
         let phones = self.phones.get(&chat.peer)?;
-        (phones.identity == chat.registration.master_key).then_some(phones)
+        (Some(&phones.identity) == chat.master_key()).then_some(phones)
     }
 
     /// The phone that a chat sends to: the one it knows, as long as the
@@ -522,12 +527,13 @@ impl Core {
     pub fn know_phone(&mut self, id: &ConversationId, device: &DeviceKey, phone: DeviceTarget) {
         let chat = &self.chats[id];
         let known = self.phones_of(chat);
-        if known.is_some_and(|phones| phones.devices.contains_key(device)) {
+        let is_known = known.is_some_and(|phones| phones.devices.contains_key(device));
+        let Some(identity) = chat.master_key().filter(|_| !is_known) else {
             return;
-        }
+        };
         let peer = chat.peer.clone();
         let mut phones = known.cloned().unwrap_or_else(|| Phones {
-            identity: chat.registration.master_key.clone(),
+            identity: identity.clone(),
             devices: BTreeMap::new(),
         });
         phones.devices.insert(device.clone(), phone);
@@ -654,7 +660,17 @@ impl Core {
         if self.blocks.contains_key(&chat.peer) {
             return Err(peer_blocked());
         }
+        self.unless_suspended()?;
         Ok(chat)
+    }
+
+    /// Fails while the operator of the account's server has suspended the
+    /// account.
+    pub fn unless_suspended(&self) -> Result<()> {
+        if self.deps.suspended {
+            return Err(UsirError::suspended());
+        }
+        Ok(())
     }
 
     /// Whether the peer's phone still has to confirm a message. Fails when it
@@ -726,25 +742,12 @@ impl Core {
         Ok(())
     }
 
-    /// How many messages are behind `anchor` that count as unread until the
-    /// user has seen them: those of the peer that it did not take back.
-    /// `most` are enough.
+    /// See [`view::count_behind`].
     async fn count_behind(&mut self, id: &ConversationId, anchor: &MessageId, most: u32) -> Result<u32> {
         let peer = self.chat(id)?.peer.clone();
         // The archive has to have them.
         self.save().await?;
-        let counts =
-            |message: &MessageRecord| message.sender == peer && !message.is_note() && message.recalled_by().is_none();
-        let (mut count, mut anchor) = (0, anchor.clone());
-        loop {
-            let limit = READ_AT_ONCE;
-            let messages = self.deps.archive.messages(id, Window::After { anchor, limit }).await?;
-            count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
-            match messages.last() {
-                Some(last) if messages.len() == limit && count < most => anchor = last.id.clone(),
-                _ => return Ok(count),
-            }
-        }
+        view::count_behind(&*self.deps.archive, id, &peer, anchor, most).await
     }
 
     /// The unread messages of a chat, those that wait to be saved included.
@@ -780,7 +783,10 @@ impl Core {
         if self.blocks.contains_key(&chat.peer) {
             return;
         }
-        let registered = &chat.registration.master_key;
+        let Some(registered) = chat.master_key() else {
+            // It comes with all the others once the user confirms the peer.
+            return;
+        };
         match &event.encryption {
             // The server can write such a one itself.
             EventEncryption::Plain => return,
@@ -1085,7 +1091,9 @@ impl Core {
         let room = note.content.get("room_id")?.as_str()?;
         let id = Chat::id_of(&RoomId::new(room));
         let chat = self.chats.get(&id)?;
-        (chat.peer == note.sender).then_some(id)
+        // The phone that asked may still change its settings, whoever it is.
+        let is_known = chat.registration.is_some() || chat.state == ChatState::Incoming;
+        (chat.peer == note.sender && is_known).then_some(id)
     }
 
     /// Whether the registered identity of the peer vouches for `device`,
@@ -1097,7 +1105,7 @@ impl Core {
         };
         let asks = chat.state == ChatState::Incoming && chat.requested.contains(device);
         let is_vouched_for = || match vouched_by {
-            Some(master_key) => *master_key == chat.registration.master_key,
+            Some(master_key) => Some(master_key) == chat.master_key(),
             None => {
                 let phones = self.phones_of(chat);
                 phones.is_some_and(|phones| phones.devices.contains_key(device))
@@ -1217,7 +1225,9 @@ impl Core {
                 "the server of the account has no relay",
             ));
         }
-        for id in self.with_peer(&peer) {
+        let mut chats = BTreeSet::from_iter(self.with_peer(&peer));
+        chats.insert(id.clone());
+        for id in chats {
             self.choose(&id, |chat| chat.hide_ip = choice)?;
         }
         Ok(())
@@ -1270,7 +1280,7 @@ impl Core {
     }
 
     /// Works out the settings of a chat anew.
-    fn apply_settings(&mut self, id: &ConversationId) {
+    pub fn apply_settings(&mut self, id: &ConversationId) {
         let (now, settings) = (self.now(), self.settings);
         let Some(chat) = self.chats.get_mut(id) else {
             return;

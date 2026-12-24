@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::task::Poll;
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -49,6 +49,7 @@ mod frozen;
 mod gone;
 mod identity;
 mod manage;
+mod members;
 mod origin;
 mod outside;
 mod people;
@@ -874,6 +875,11 @@ struct Knobs {
     /// The server's answer about the whole state of a room does not come
     /// while set.
     states_unanswered: Arc<AtomicBool>,
+    /// The device does not have the members of any room while set, and the
+    /// server's answer about all of them does not come.
+    members_unanswered: Arc<AtomicBool>,
+    /// Nor does its answer about one of them.
+    member_unanswered: Arc<AtomicBool>,
     /// The rooms that the device asked the server for the whole state of, in
     /// order.
     states_read: Arc<std::sync::Mutex<Vec<RoomId>>>,
@@ -948,6 +954,8 @@ impl Default for Knobs {
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
             states_unanswered: Arc::default(),
+            members_unanswered: Arc::default(),
+            member_unanswered: Arc::default(),
             states_read: Arc::default(),
             held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
@@ -1277,6 +1285,9 @@ impl MatrixGateway for Flaky {
             return Err(usir_types::UsirError::internal("read state: the store failed"));
         }
         let own = self.is_own(event_type, Some(state_key));
+        if event_type == "m.room.member" && !own && self.knobs.member_unanswered.load(Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
         let told = self.inner.state(room, event_type, state_key).await;
         match told {
             Err(e) if own && e.kind == usir_types::ErrorKind::Forbidden => {
@@ -1301,6 +1312,9 @@ impl MatrixGateway for Flaky {
     async fn state_events(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Vec<RoomEvent>> {
         if self.knobs.unreadable.lock().unwrap().contains(event_type) {
             return Err(usir_types::UsirError::internal("read state events: the store failed"));
+        }
+        if event_type == "m.room.member" && self.knobs.members_unanswered.load(Ordering::SeqCst) {
+            return std::future::pending().await;
         }
         let mut events = self.inner.state_events(room, event_type).await?;
         for event in &mut events {
@@ -1467,20 +1481,29 @@ async fn one_message_each(c: &Community, sender: &Member, body: &str) -> Vec<(St
     out
 }
 
-/// A reporter that does something, once, when the announcements are out.
-struct Midway<F>(std::sync::Mutex<Option<F>>);
+/// A reporter that does something, once, when a batch has come so far.
+struct Midway<F> {
+    at: (Step, usize),
+    act: std::sync::Mutex<Option<F>>,
+}
 
 impl<F: FnOnce() + Send> Midway<F> {
+    /// When the announcements are out.
     fn new(act: F) -> Self {
-        Self(std::sync::Mutex::new(Some(act)))
+        Self::at((Step::Channels, 2), act)
+    }
+
+    fn at(at: (Step, usize), act: F) -> Self {
+        let act = std::sync::Mutex::new(Some(act));
+        Self { at, act }
     }
 }
 
 #[async_trait]
 impl<F: FnOnce() + Send> Reporter for Midway<F> {
     fn progress(&self, progress: Progress) {
-        if (progress.step, progress.done) == (Step::Channels, 2)
-            && let Some(act) = self.0.lock().unwrap().take()
+        if (progress.step, progress.done) == self.at
+            && let Some(act) = self.act.lock().unwrap().take()
         {
             act();
         }
@@ -2784,19 +2807,32 @@ async fn an_invitation_taken_back_does_not_keep_a_member_out() {
     }
 }
 
+/// Whether a future said that it can go on.
+#[derive(Default)]
+struct GoesOn(AtomicBool);
+
+impl Wake for GoesOn {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Lets `future` finish, with the clock going on whenever it waits. It may
-/// also let others go first, a few times in a row.
+/// also let others go first, which takes no time unless it does nothing else.
 async fn with_time<T>(clock: &ManualClock, future: impl Future<Output = T>) -> T {
     let mut future = Box::pin(future);
+    let goes_on = Arc::new(GoesOn::default());
     let mut turns = 0;
     loop {
-        if let Some(out) = (&mut future).now_or_never() {
+        let waker = Waker::from(goes_on.clone());
+        if let Poll::Ready(out) = future.as_mut().poll(&mut Context::from_waker(&waker)) {
             return out;
         }
         // Whatever it lets go first is told so by the runtime.
         tokio::task::yield_now().await;
         turns += 1;
-        if clock.advance_to_next().is_some() {
+        let waits = !goes_on.0.swap(false, Ordering::SeqCst) || turns > 50;
+        if waits && clock.advance_to_next().is_some() {
             turns = 0;
         }
         assert!(turns < 100, "stuck without a sleep");
@@ -4094,14 +4130,18 @@ async fn a_member_who_leaves_or_waits_a_month_is_let_go() {
     // her go.
     carol.engine.leave(&c.space).await.unwrap();
     owner.settle().await;
-    let waiting = owner.engine.waiting(&c.space).unwrap();
-    assert_eq!(
-        waiting
-            .iter()
-            .map(|w| (&w.user_id, w.continued_here))
-            .collect::<Vec<_>>(),
-        [(&carol.id, false), (&dave.id, true)]
-    );
+    let restarted = owner.restart(&c).await;
+    restarted.engine.begin().await.unwrap();
+    for phone in [&owner, &restarted] {
+        let waiting = phone.engine.waiting(&c.space).unwrap();
+        assert_eq!(
+            waiting
+                .iter()
+                .map(|w| (&w.user_id, w.continued_here))
+                .collect::<Vec<_>>(),
+            [(&carol.id, false), (&dave.id, true)]
+        );
+    }
 
     // dave's invitations still do not go out a month later: the phone
     // stops going on with them.

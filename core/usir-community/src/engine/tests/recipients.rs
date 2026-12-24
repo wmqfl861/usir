@@ -71,7 +71,7 @@ async fn who_can_read_along_shows_among_the_members() {
     much_goes_on(&c).await;
     bob.settle().await;
     assert!(bob.is_read_by(&c, &mallory).await);
-    assert_eq!(bob.settle().await, [Update::Changed(c.space.clone())]);
+    assert_eq!(bob.settle().await, [], "it has nobody new");
     assert!(bob.sees(&c, &mallory.id));
 }
 
@@ -87,7 +87,7 @@ async fn a_whole_list_corrects_who_is_a_member() {
     bob.settle().await;
     let whole = |room: &RoomId| SyncItem::Members { room_id: room.clone() };
     let changed = [Update::Changed(c.space.clone())];
-    assert_eq!(bob.engine.handle(&whole(&c.space)).await.unwrap(), changed);
+    assert_eq!(bob.engine.handle(&whole(&c.space)).await.unwrap(), [], "no news");
     assert!(bob.sees(&c, &eve.id));
 
     // The sync that said so is lost.

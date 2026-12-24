@@ -190,6 +190,16 @@ struct Channel {
     _connectors: [WebRtcConnector; 2],
 }
 
+impl Channel {
+    /// Closes it on both phones, which gives their relays the ports back. A
+    /// relay of the development environment has 40 of them, and keeps those of
+    /// a phone that just goes away for ten minutes.
+    async fn close(self) {
+        within(STEP, async { tokio::join!(self.alice.close(), self.bob.close()) }).await;
+        assert!(!self.alice.is_open() && !self.bob.is_open());
+    }
+}
+
 /// Alice offers with `alice_servers`, bob answers with `bob_servers`;
 /// `relay_only` is alice's wish.
 async fn channel(alice_servers: Vec<IceServer>, bob_servers: Vec<IceServer>, relay_only: bool) -> Channel {
@@ -343,6 +353,7 @@ async fn accounts_of_two_servers_meet_through_their_own_relays() {
     assert_eq!(channel.bob.connection_kind(), ConnectionKind::Relayed);
     only_relays(&channel.candidates);
     exchange(&channel, "two relays", 8).await;
+    channel.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -356,6 +367,7 @@ async fn accounts_of_one_server_meet_through_its_relay() {
     assert_eq!(channel.bob.connection_kind(), ConnectionKind::Relayed);
     only_relays(&channel.candidates);
     exchange(&channel, "one relay", 8).await;
+    channel.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -368,6 +380,7 @@ async fn the_relays_also_work_over_tcp() {
     assert_eq!(channel.bob.connection_kind(), ConnectionKind::Relayed);
     only_relays(&channel.candidates);
     exchange(&channel, "two relays over TCP", 4).await;
+    channel.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -380,4 +393,5 @@ async fn with_relays_allowed_the_phones_still_connect_directly() {
     assert_eq!(channel.bob.connection_kind(), ConnectionKind::Direct);
     assert!(channel.candidates.iter().any(|line| line.contains(" typ host")));
     exchange(&channel, "direct", 8).await;
+    channel.close().await;
 }

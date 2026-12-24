@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use futures::stream::{BoxStream, ReadyChunks, unfold};
 use futures::{FutureExt, StreamExt, select_biased};
-use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRecord, Window};
+use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
 use usir_types::matrix::KeyRule;
-use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
+use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId, UsirError};
 
 use crate::chat::Chat;
 use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
@@ -27,14 +27,17 @@ use crate::engine::{Block, ChatAlert, ChatRequest, ChatState, Entry, OtherAccoun
 const AT_ONCE: usize = 64;
 /// How long after a failure to read the archive it is read again.
 const READ_AGAIN: Duration = Duration::from_secs(5);
+/// How many messages are read at once to count them.
+const COUNT_AT_ONCE: usize = 100;
 
 /// A direct chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatView {
     /// The conversation in the archive.
     pub id: ConversationId,
-    /// The peer.
-    pub peer: UserId,
+    /// The peer; `None` while the user has to say which of the
+    /// [`ChatView::others`] it is ([`ChatAlert::PeerChoiceNeeded`]).
+    pub peer: Option<UserId>,
     /// The name that the app gave when it sent the request, or the one that
     /// the sender of the request has in the community which that names.
     pub name: Option<String>,
@@ -52,8 +55,10 @@ pub struct ChatView {
     pub blocked: bool,
     /// What the user should know, in the order of [`ChatAlert`].
     pub alerts: Vec<ChatAlert>,
+    /// With [`ChatAlert::IdentityChanged`]: when this phone found that.
+    pub identity_changed: Option<Timestamp>,
     /// The accounts in the room that do not belong there, up to twenty of
-    /// them.
+    /// them; or, without a [`ChatView::peer`], those that can be the peer.
     pub others: Vec<OtherAccount>,
     /// How many messages of the peer the user has not read.
     pub unread: u32,
@@ -101,16 +106,19 @@ impl ChatView {
     }
 
     fn of(chat: &Chat, blocked: bool, unread: u32) -> Self {
+        let alerts = chat.alerts();
+        let is_changed = alerts.contains(&ChatAlert::IdentityChanged);
         Self {
             id: chat.id(),
-            peer: chat.peer.clone(),
+            peer: chat.has_peer().then(|| chat.peer.clone()),
             name: chat.name.clone(),
             display_name: chat.display_name.clone(),
             state: chat.state,
             server_blocked: chat.server_blocked,
             request: chat.request.clone(),
             blocked,
-            alerts: chat.alerts(),
+            alerts,
+            identity_changed: chat.asks_since.filter(|_| is_changed),
             others: chat.others.clone(),
             unread,
             settings: ChatSettings {
@@ -130,7 +138,7 @@ impl ChatView {
 pub struct ChatRow {
     /// The chat.
     pub chat: ChatView,
-    /// Its latest message.
+    /// Its latest message; `None` as long as nobody knows who the peer is.
     pub latest: Option<LatestMessage>,
 }
 
@@ -178,6 +186,48 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
     Ok(Some(ChatView::of(&chat, is_blocked, archive.unread(id).await?)))
 }
 
+/// Marks the messages of a direct chat up to `last` as read, for an account
+/// whose login is over: no engine works for it that could do that
+/// ([`crate::Engine::mark_read`]), and what waits to be read is in the archive.
+pub async fn mark_read(archive: &dyn Archive, id: &ConversationId, last: &MessageId) -> Result<()> {
+    let record = archive.conversation(id).await?;
+    let chat = record.as_ref().and_then(Chat::from_record);
+    let chat = chat.ok_or_else(|| UsirError::not_found("no such direct chat"))?;
+    let unread = archive.unread(id).await?;
+    let count = count_behind(archive, id, &chat.peer, last, unread).await?;
+    if count < unread {
+        let conversation = id.clone();
+        archive
+            .commit(vec![Mutation::SetUnread { conversation, count }])
+            .await?;
+    }
+    Ok(())
+}
+
+/// How many messages are behind `anchor` that count as unread until the user
+/// has seen them: those of the peer that it did not take back. `most` are
+/// enough.
+pub(crate) async fn count_behind(
+    archive: &dyn Archive,
+    id: &ConversationId,
+    peer: &UserId,
+    anchor: &MessageId,
+    most: u32,
+) -> Result<u32> {
+    let counts =
+        |message: &MessageRecord| message.sender == *peer && !message.is_note() && message.recalled_by().is_none();
+    let (mut count, mut anchor) = (0, anchor.clone());
+    loop {
+        let limit = COUNT_AT_ONCE;
+        let messages = archive.messages(id, Window::After { anchor, limit }).await?;
+        count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
+        match messages.last() {
+            Some(last) if messages.len() == limit && count < most => anchor = last.id.clone(),
+            _ => return Ok(count),
+        }
+    }
+}
+
 /// Whether the user has blocked `user`.
 async fn is_blocked(archive: &dyn Archive, user: &UserId) -> Result<bool> {
     let key = format!("{}{user}", Block::PREFIX);
@@ -201,13 +251,14 @@ pub async fn hides_from(archive: &dyn Archive, user: &UserId) -> Result<bool> {
 
 /// The rule that the engine has set for the room keys of a chat, for whoever
 /// reads one of its messages while the app is not open. `None` when it has
-/// not set any: there is no such chat, the user has not accepted it, or this
-/// phone has not seen yet that the room is the chat's.
+/// not set any: there is no such chat, the user has not accepted it, this
+/// phone has not seen yet that the room is the chat's, or nobody knows who the
+/// peer is.
 pub async fn read_key_rule(archive: &dyn Archive, id: &ConversationId) -> Result<Option<KeyRule>> {
     let record = archive.conversation(id).await?;
     let chat = record.as_ref().and_then(Chat::from_record);
     let has_one = |chat: &Chat| chat.room_checked && chat.state != ChatState::Incoming;
-    Ok(chat.filter(has_one).map(|chat| chat.key_rule()))
+    Ok(chat.filter(has_one).and_then(|chat| chat.key_rule()))
 }
 
 /// The accounts that the user has blocked now.
@@ -382,8 +433,8 @@ impl Shown for List {
         if self.blocks_due {
             let blocks = read_blocks(archive).await?;
             self.blocked = blocks.into_iter().map(|block| block.user).collect();
-            for row in self.rows.values_mut() {
-                row.chat.blocked = self.blocked.contains(&row.chat.peer);
+            for ChatRow { chat, .. } in self.rows.values_mut() {
+                chat.blocked = chat.peer.as_ref().is_some_and(|peer| self.blocked.contains(peer));
             }
             self.blocks_due = false;
         }
@@ -420,7 +471,8 @@ impl List {
         let Some(chat) = Chat::from_record(record) else {
             return Ok(None);
         };
-        let latest = match latest_message(archive, &record.id).await? {
+        let latest = latest_message(archive, &record.id).await?;
+        let latest = match latest.filter(|_| chat.has_peer()) {
             Some(message) => {
                 let is_own = message.sender != chat.peer;
                 Some(LatestMessage {

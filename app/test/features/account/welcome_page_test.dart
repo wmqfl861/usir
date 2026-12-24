@@ -111,7 +111,7 @@ void main() {
     }
   });
 
-  testWidgets('leads to the rules and the privacy notice', (tester) async {
+  testWidgets('leads to the rules and the privacy policy', (tester) async {
     final system = FakeSystem();
     await startApp(tester, newPhone(), system: system);
     await tapOn(tester, key('welcome.rules'));

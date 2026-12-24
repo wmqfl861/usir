@@ -120,12 +120,15 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("dm", "block/", true),
     record("dm", "declined/", false),
     record("dm", "delivery/", true),
+    record("dm", "device", false),
+    record("dm", "found/", false),
     record("dm", "in/", true),
     record("dm", "invite/", true),
     record("dm", "known/", true),
     record("dm", "later/", true),
     record("dm", "leaving/", true),
     record("dm", "out/", true),
+    record("dm", "record_key", false),
     record("dm", "request/", true),
     // The communities (WP6).
     record("community", "device/", false),
@@ -139,8 +142,10 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("channel", "waits/", true),
     // What the user has begun to write in a conversation (WP8).
     record("conversation", "draft/", false),
-    // The account's server (WP3), and how the account shows there (WP7).
+    // The account's server (WP3), what its operator has done to the account
+    // (WP10), and how the account shows there (WP7).
     record("server", "info", false),
+    record("server", "suspension", false),
     record("profile", "own", false),
 ];
 
@@ -729,6 +734,23 @@ pub enum ArchiveChange {
         /// The key.
         key: String,
     },
+}
+
+impl ArchiveChange {
+    /// Adds to the `changes` of a commit, for the archive that makes it, that
+    /// a file of this message came, was completed or went. Not when the last
+    /// one says already that the message is new or another one: a message and
+    /// its files that come in one commit are one change.
+    pub fn files_changed(changes: &mut Vec<Self>, conversation: ConversationId, id: MessageId) {
+        let is_known = matches!(
+            changes.last(),
+            Some(Self::MessageAdded { conversation: c, id: i } | Self::MessageUpdated { conversation: c, id: i })
+                if (c, i) == (&conversation, &id)
+        );
+        if !is_known {
+            changes.push(Self::MessageUpdated { conversation, id });
+        }
+    }
 }
 
 /// The local archive.

@@ -21,6 +21,7 @@
   "commonErrorRateLimitedWait": "Too many tries. Try again in {wait}.",
   "commonErrorUnauthorized": "You are no longer logged in. Log in again.",
   "commonErrorForbidden": "This account cannot do that.",
+  "commonErrorSuspended": "The operator of your server has suspended your account, so it cannot do that now.",
   "commonErrorNotFound": "Not found. It may have been deleted.",
   "commonErrorConflict": "This did not go through because something changed meanwhile. Check how things are now and try again.",
   "commonErrorInvalidInput": "Something you entered is not valid. Check it and try again.",

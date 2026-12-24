@@ -64,15 +64,15 @@ void main() {
   ) async {
     await openCore();
 
-    /// For how many seconds the app goes on once nobody sees it any more.
-    Future<int?> stayAway() async {
+    /// How long the app goes on once nobody sees it any more.
+    Future<Duration?> stayAway() async {
       DateTime? left;
       Duration? wentOn;
       final lifecycle = AppLifecycleListener(
         onPause: () => left ??= DateTime.now(),
       );
       var last = DateTime.now();
-      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
         final now = DateTime.now();
         if (left case final left?
             when now.difference(last) > const Duration(seconds: 5)) {
@@ -83,20 +83,24 @@ void main() {
       await outside('stay-away');
       timer.cancel();
       lifecycle.dispose();
-      return wentOn?.inSeconds;
+      return wentOn;
     }
 
-    // Without BackgroundChannel.swift it is about two seconds. When nobody says
-    // that the app is done, the system waits for about 30.
-    bool isRight(int? seconds) =>
-        seconds != null && seconds >= 15 && seconds <= 22;
+    // The core library rests after 15 seconds, which can begin a little before
+    // the app hears that nobody sees it. Without BackgroundChannel.swift it is
+    // about two seconds. When nobody says that the app is done, the system
+    // waits for about 30.
+    bool isRight(Duration? time) =>
+        time != null &&
+        time >= const Duration(seconds: 14) &&
+        time <= const Duration(seconds: 22);
     // Just after the simulator has started, the computer can be too busy for
     // the app to do anything in time.
-    final wentOn = <int?>[];
+    final wentOn = <Duration?>[];
     while (wentOn.length < 3 && !wentOn.any(isRight)) {
       wentOn.add(await stayAway());
     }
-    debugPrint('went on for $wentOn seconds');
+    debugPrint('went on for $wentOn');
     expect(isRight(wentOn.last), isTrue, reason: '$wentOn');
   });
 

@@ -284,7 +284,8 @@ impl Engine {
         if allowed { Ok(()) } else { Err(not_allowed()) }
     }
 
-    fn membership_in(&self, space: &RoomId, user: &UserId) -> Option<Membership> {
+    /// The membership of `user` in `space`, if this device has it.
+    pub(super) fn membership_in(&self, space: &RoomId, user: &UserId) -> Option<Membership> {
         self.lock().followed.get(space)?.space.membership_of(user)
     }
 

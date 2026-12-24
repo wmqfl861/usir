@@ -86,6 +86,12 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
+//! - Without a backup the first sync still brings the rooms of the chats.
+//!   The peer record of each, once this phone has the account's record key,
+//!   says who the peer is and which identity it had, and the chat goes on by
+//!   that. When there is none that this phone can read, nothing goes out in
+//!   the chat, and nothing comes in, until the user confirms the peer, or
+//!   says which account it is.
 //! - What a backup has comes in while the engine rests ([`BackupImport`]),
 //!   and what this phone has stays. Of two registrations of a peer the one
 //!   counts that the user confirmed, then the one that was seen first. A
@@ -115,12 +121,20 @@
 //!   it hears of later too. The peer's phone goes by what this phone says,
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
+//! - While the operator of the account's server has suspended the account
+//!   ([`Deps::suspended`]), nothing that the user says goes to a peer: no
+//!   message, no request and no answer to one, no nudge. The server refuses
+//!   those that reach it, so there are no channels either, which would go
+//!   past it. What waits stays, and goes from the engine that starts after
+//!   the suspension. What the peers write comes in meanwhile, and they get
+//!   receipts, settings and the word on what the user takes back.
 //!
-//! Still to come: restoring the registration from peer records, files, and
-//! the block list on the server (C2 has no call for it yet).
+//! Still to come: the messages from before a new phone that has no backup,
+//! files, and the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
+mod found;
 mod gaps;
 mod import;
 mod incoming;
@@ -148,7 +162,7 @@ use serde_json::{Map, Value};
 use usir_types::archive::ArchiveChange;
 #[cfg(doc)]
 use usir_types::archive::MessageRecord;
-use usir_types::identity::IdentityEvent;
+use usir_types::identity::{self, IdentityEvent};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
 use usir_types::signaling::IncomingSignal;
@@ -222,6 +236,14 @@ pub struct Deps {
     /// How long messages wait for a channel, and how often this phone tries
     /// to set one up.
     pub link: LinkConfig,
+    /// The operator of the account's server has suspended the account. An
+    /// engine goes by this for as long as it runs: when a suspension begins
+    /// or ends, another one takes its place.
+    pub suspended: bool,
+    /// Hears that the server refused what the engine sent by itself because
+    /// the account is suspended, while [`Self::suspended`] says otherwise.
+    /// Such a refusal of a call is in its answer.
+    pub on_suspended: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// What [`Engine::start_chat`] sends.
@@ -278,6 +300,17 @@ pub enum Registered {
     Lost,
 }
 
+impl Registered {
+    /// The same for a check of the account's identity.
+    fn as_registration(&self) -> identity::Registration<'_> {
+        match self {
+            Self::Nothing => identity::Registration::None,
+            Self::Asked(master_key) | Self::Key(master_key) => identity::Registration::Key(master_key),
+            Self::Lost => identity::Registration::Lost,
+        }
+    }
+}
+
 type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
@@ -314,6 +347,7 @@ enum Command {
     },
     Unblock(UserId, Reply<()>),
     Registered(UserId, Reply<Registered>),
+    ChoosePeer(ConversationId, UserId, Reply<()>),
     Follow(ConversationId, mpsc::UnboundedSender<Vec<MessageProgress>>),
 }
 
@@ -398,11 +432,12 @@ impl Engine {
     /// account itself, something that is no account, or a note that is too
     /// long, and with [`codes::PEER_BLOCKED`], [`codes::NOTE_UNCONFIRMED`],
     /// [`codes::PEER_UNAVAILABLE`], [`codes::IDENTITY_UNCONFIRMED`],
-    /// [`codes::IDENTITY_UPDATING`] or [`codes::IDENTITY_REFUSED`]. The
-    /// server's refusals, such as `USIR_DM_REQUEST_LIMIT_EXCEEDED`, are
-    /// passed on; the user decides whether to try again. When the archive
-    /// cannot keep the new chat, its failure is passed on too: the peer gets
-    /// no request then, and the room is given up.
+    /// [`codes::IDENTITY_UPDATING`] or [`codes::IDENTITY_REFUSED`], and with
+    /// `M_USER_SUSPENDED` while the account is suspended. The server's
+    /// refusals, such as `USIR_DM_REQUEST_LIMIT_EXCEEDED`, are passed on; the
+    /// user decides whether to try again. When the archive cannot keep the
+    /// new chat, its failure is passed on too: the peer gets no request then,
+    /// and the room is given up.
     pub async fn start_chat(&self, start: StartChat) -> Result<ConversationId> {
         self.call(|reply| Command::Start(start, reply)).await
     }
@@ -458,9 +493,10 @@ impl Engine {
     ///
     /// Fails, with nothing sent or kept, with `USIR_CLIENT_NOT_FOUND`, with
     /// [`codes::WRONG_STATE`] for a chat that is not active, with
-    /// [`codes::PEER_BLOCKED`], and with `USIR_CLIENT_INVALID_INPUT` for
-    /// content that is no message, that is too long, or of which the server
-    /// could read something.
+    /// [`codes::PEER_BLOCKED`], with `M_USER_SUSPENDED` while the account is
+    /// suspended, and with `USIR_CLIENT_INVALID_INPUT` for content that is no
+    /// message, that is too long, or of which the server could read
+    /// something.
     pub async fn send(
         &self,
         chat: &ConversationId,
@@ -579,6 +615,21 @@ impl Engine {
     /// [`codes::NO_RELAY`] when the account's server has no relay.
     pub async fn set_hide_ip(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         self.call(|reply| Command::SetHideIp(chat.clone(), choice, reply)).await
+    }
+
+    /// The user says which of [`ChatView::others`] the peer of a chat is, as
+    /// [`ChatAlert::PeerChoiceNeeded`] asks. The chat goes on with that
+    /// account: by what this phone knows of it from another chat, or else by
+    /// the identity that its server shows. When that fails its check, or is
+    /// not the one that this phone knows, the chat has the alert for that.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not one of
+    /// them, with [`codes::WRONG_STATE`] when there is nothing to choose, and
+    /// with [`codes::PEER_UNAVAILABLE`] when nobody can say which identity the
+    /// account has.
+    pub async fn choose_peer(&self, chat: &ConversationId, peer: &UserId) -> Result<()> {
+        self.call(|reply| Command::ChoosePeer(chat.clone(), peer.clone(), reply))
+            .await
     }
 
     /// Blocks an account; does nothing when it is blocked. `name` and

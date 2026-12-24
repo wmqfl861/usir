@@ -167,12 +167,13 @@ impl Core {
 
     /// What the channel of a chat has to be like now; `None` when it may
     /// have none: the two are not in the chat, something stands against the
-    /// peer, or this phone does not know the peer's. An app that is not open
-    /// has no channels, so that a peer who sees one knows that somebody is
-    /// there.
+    /// peer, this phone does not know the peer's, or the account is
+    /// suspended. An app that is not open has no channels, so that a peer who
+    /// sees one knows that somebody is there.
     fn goal(&self, id: &ConversationId) -> Option<Goal> {
         let chat = self.chats.get(id)?;
-        if !self.is_live(chat) || !self.foreground || !self.network.is_online() || self.settings_due {
+        let may = self.is_live(chat) && !self.deps.suspended;
+        if !may || !self.foreground || !self.network.is_online() || self.settings_due {
             return None;
         }
         let (key, phone) = self.phone(id)?;
@@ -182,7 +183,7 @@ impl Core {
             .flatten();
         Some(Goal {
             phone: (key.clone(), phone.clone()),
-            signed_by: chat.registration.master_key.clone(),
+            signed_by: chat.master_key()?.clone(),
             relay_only: policies.any(|policy| policy.hide_ip),
         })
     }
@@ -630,7 +631,10 @@ impl Core {
     /// peer. What comes of an attempt is up to the connector.
     fn heeds(&self, signal: &IncomingSignal) -> bool {
         let chat = self.chats.get(&Chat::id_of(&signal.signal.room_id));
-        let is_theirs = |chat: &Chat| chat.peer == signal.sender && (chat.state.is_wanted() || chat.accepted);
+        let is_theirs = |chat: &Chat| {
+            let is_wanted = chat.state.is_wanted() || chat.accepted;
+            chat.peer == signal.sender && is_wanted && chat.registration.is_some()
+        };
         chat.is_some_and(is_theirs)
             && !self.blocks.contains_key(&signal.sender)
             && !matches!(signal.signal.body, SignalBody::Candidates(_))
@@ -655,7 +659,7 @@ impl Core {
             }
             return;
         }
-        signal.sender_master_key = Some(chat.registration.master_key.clone());
+        signal.sender_master_key = chat.master_key().cloned();
         let (key, phone) = (signal.sender_key.clone(), signal.sender_target());
         self.know_phone(&id, &key, phone);
         match &signal.signal.body {

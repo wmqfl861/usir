@@ -52,7 +52,6 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
     fun onResume() {
         inFront = true
-        MessageNotice.remove(context)
     }
 
     fun onPause() {
@@ -94,9 +93,12 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 result.success(null)
             }
             "badge" -> {
-                val number = (call.arguments as Number).toInt()
-                Badge.set(context, number)
-                if (number == 0) MessageNotice.remove(context)
+                Badge.set(context, (call.arguments as Number).toInt())
+                result.success(null)
+            }
+            "shown" -> result.success(MessageNotice.rooms(context))
+            "remove" -> {
+                MessageNotice.remove(context, call.arguments<List<String>>()!!)
                 result.success(null)
             }
             "worksAsleep" -> result.success(worksAsleep())

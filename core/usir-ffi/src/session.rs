@@ -12,7 +12,7 @@ use usir_core::login::{CodeSent, HumanCheck, LoginOutcome, ServicePrompt};
 use usir_core::online;
 use usir_types::{Clock, Timestamp, identity, server_api};
 
-use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
+use crate::api::app::{AccountSuspension, Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
 use crate::api::task::TaskProgress;
 use crate::task::TaskReporter;
@@ -47,8 +47,12 @@ pub(crate) async fn follow<S, T: Clone + PartialEq>(
 }
 
 pub(crate) fn session_state(state: &State) -> SessionState {
+    // To the app a suspended account is one to read. A phone that is still
+    // taking it over goes on with that first.
+    let suspension = state.suspension.as_ref().filter(|_| state.phase == Phase::SignedIn);
     SessionState {
         phase: match state.phase {
+            Phase::SignedIn if suspension.is_some() => SessionPhase::ReadOnly,
             Phase::SignedOut => SessionPhase::SignedOut,
             Phase::SignedIn => SessionPhase::SignedIn,
             Phase::TakeoverPending => SessionPhase::TakeoverPending,
@@ -56,20 +60,35 @@ pub(crate) fn session_state(state: &State) -> SessionState {
             Phase::ArchiveUnavailable => SessionPhase::ArchiveUnavailable,
         },
         user_id: state.account.as_ref().map(|known| known.user_id.as_str().to_owned()),
-        reason: state.reason.map(|reason| match reason {
-            Reason::LoggedOut => SessionReason::LoggedOut,
-            Reason::LogInAgain => SessionReason::LogInAgain,
-            Reason::DeviceGone => SessionReason::DeviceGone,
-            Reason::AccountDeleted => SessionReason::AccountDeleted,
-            Reason::TakeoverEnded => SessionReason::TakeoverEnded,
-            Reason::ArchiveKeyMissing => SessionReason::ArchiveKeyMissing,
-            Reason::ArchiveDamaged => SessionReason::ArchiveDamaged,
-            Reason::ArchiveTooNew => SessionReason::ArchiveTooNew,
+        reason: state
+            .reason
+            .map(Into::into)
+            .or(suspension.map(|_| SessionReason::AccountSuspended)),
+        suspension: suspension.map(|suspension| AccountSuspension {
+            since_ms: suspension.since.as_millis(),
+            appeal_until_ms: suspension.appeal_until.as_millis(),
+            reason: suspension.reason.map(Into::into),
+            message: suspension.message.clone(),
         }),
         new_phone: state.new_phone.as_ref().map(|phone| NewPhone {
             device_id: phone.device_id.as_str().to_owned(),
             name: phone.name.clone(),
         }),
+    }
+}
+
+impl From<Reason> for SessionReason {
+    fn from(reason: Reason) -> Self {
+        match reason {
+            Reason::LoggedOut => Self::LoggedOut,
+            Reason::LogInAgain => Self::LogInAgain,
+            Reason::DeviceGone => Self::DeviceGone,
+            Reason::AccountDeleted => Self::AccountDeleted,
+            Reason::TakeoverEnded => Self::TakeoverEnded,
+            Reason::ArchiveKeyMissing => Self::ArchiveKeyMissing,
+            Reason::ArchiveDamaged => Self::ArchiveDamaged,
+            Reason::ArchiveTooNew => Self::ArchiveTooNew,
+        }
     }
 }
 
@@ -284,12 +303,13 @@ pub(crate) mod tests {
     use usir_types::clock::timeout;
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{Clock, ErrorKind, JoinMode};
+    use usir_types::{Clock, ErrorKind, JoinMode, UserId};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
     use crate::api::auth::AuthApi;
     use crate::api::push::{NoticePlace, PushApi, PushTarget};
+    use crate::api::reports::ReportReason;
     use crate::core::Core;
 
     pub(crate) mod chats;
@@ -372,6 +392,18 @@ pub(crate) mod tests {
             world.servers.add(&world.server);
             world.devices.add(&world.matrix);
             world
+        }
+
+        /// The operator suspends the account `user`, or lifts that.
+        pub(crate) fn suspend(&self, user: &UserId, suspended: bool) {
+            let since = self.clock.now();
+            let suspension = server_api::Suspension {
+                since,
+                appeal_until: since.saturating_add(Duration::from_secs(30 * 24 * 60 * 60)),
+                reason: Some(usir_types::ReportReason::Spam),
+                message: Some("三次了。\n再有就删掉。".to_owned()),
+            };
+            self.server.set_suspension(user, suspended.then_some(suspension));
         }
 
         /// Waits for `what` while the time goes on, by `step` every few
@@ -479,6 +511,7 @@ pub(crate) mod tests {
             phase,
             user_id: user_id.map(str::to_owned),
             reason,
+            suspension: None,
             new_phone: None,
         }
     }
@@ -524,6 +557,58 @@ pub(crate) mod tests {
         new.auth.log_out(true).await.unwrap();
         let kept = Some(SessionReason::LoggedOut);
         new.hears(state(SessionPhase::ReadOnly, user.as_deref(), kept)).await;
+    }
+
+    /// To the app it is an account to read, although its login goes on.
+    #[tokio::test]
+    async fn the_operator_suspends_an_account() {
+        let step = Duration::from_secs(10);
+        let world = World::new();
+        let old = world.phone().await;
+        let (_, user) = old.log_in(&world, "alice@mail.test").await;
+        let signed_in = state(SessionPhase::SignedIn, user.as_deref(), None);
+        old.hears(signed_in.clone()).await;
+
+        let account = UserId::new(user.clone().unwrap());
+        let since_ms = world.clock.now().as_millis();
+        world.suspend(&account, true);
+        let suspended = SessionState {
+            suspension: Some(AccountSuspension {
+                since_ms,
+                appeal_until_ms: since_ms + 2_592_000_000,
+                reason: Some(ReportReason::Spam),
+                message: Some("三次了。\n再有就删掉。".to_owned()),
+            }),
+            ..state(
+                SessionPhase::ReadOnly,
+                user.as_deref(),
+                Some(SessionReason::AccountSuspended),
+            )
+        };
+        world.meanwhile(step, old.hears(suspended.clone())).await;
+        assert!(!format!("{suspended:?}").contains("三次"));
+
+        // It moves to another phone all the same, which takes it over first.
+        let new = world.phone().await;
+        new.log_in(&world, "alice@mail.test").await;
+        new.hears(state(SessionPhase::TakeoverPending, user.as_deref(), None))
+            .await;
+        let taking_over = NewPhone {
+            device_id: new.core.account.state().login.unwrap().device_id.into_string(),
+            name: None,
+        };
+        old.hears(SessionState {
+            new_phone: Some(taking_over),
+            ..suspended.clone()
+        })
+        .await;
+        new.auth.complete_takeover().await.unwrap();
+        let gone = Some(SessionReason::DeviceGone);
+        old.hears(state(SessionPhase::ReadOnly, user.as_deref(), gone)).await;
+        world.meanwhile(step, new.hears(suspended)).await;
+
+        world.suspend(&account, false);
+        world.meanwhile(step, new.hears(signed_in)).await;
     }
 
     #[tokio::test]

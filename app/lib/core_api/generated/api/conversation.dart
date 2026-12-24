@@ -42,9 +42,14 @@ abstract class Conversation implements RustOpaqueInterface {
   /// [`ConversationState::other_accounts`] the peer is, for
   /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
   /// account alone. Only what the server shows speaks for it, so the app
-  /// advises to verify the peer in person first. Fails with
-  /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
-  /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+  /// advises to verify the peer in person first. One that has left the room
+  /// is among them too, and choosing it ends the chat
+  /// (`ChatState::PeerLeft`).
+  ///
+  /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not among
+  /// them, with `USIR_CHAT_WRONG_STATE` without that alert, and with
+  /// `USIR_CHAT_PEER_UNAVAILABLE` for one that has no identity. Asks a
+  /// server for that identity, so it also fails without a network.
   Future<void> choosePeer({required String userId});
 
   /// Deletes a message of a channel for everyone, as the owner or an admin
@@ -85,7 +90,8 @@ abstract class Conversation implements RustOpaqueInterface {
   Future<void> forward({required String messageId, required ForwardTarget to});
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that.
+  /// learns that. A private chat takes it in as well when the account can
+  /// only be read.
   Future<void> markRead({required String messageId});
 
   /// The bytes of an image or a voice message that is on this phone. One
@@ -879,7 +885,9 @@ sealed class NoSendReason with _$NoSendReason {
   const factory NoSendReason.notInChannel() = NoSendReason_NotInChannel;
 
   /// The account can only be read on this phone
-  /// (`SessionPhase::ReadOnly`).
+  /// (`SessionPhase::ReadOnly`). While the operator of the server has
+  /// suspended it (`SessionReason::AccountSuspended`), the user can still
+  /// take back what they said.
   const factory NoSendReason.accountReadOnly() = NoSendReason_AccountReadOnly;
 
   /// The conversation is from a backup file.

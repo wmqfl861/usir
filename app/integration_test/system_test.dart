@@ -339,8 +339,13 @@ void main() {
     core.pushApi.onScreen.add('!seen:usir.test');
     await user('push-seen');
     expect(core.pushApi.signals, [('!seen:usir.test', r'$1')]);
+    core.pushApi.unreadRooms.add('!other:usir.test');
+    core.pushApi.unread.value = 1;
     await user('push-other');
     expect(core.pushApi.signals.last, ('!other:usir.test', r'$2'));
+    core.pushApi.unreadRooms.clear();
+    core.pushApi.unread.value = 0;
+    await user('see-no-notice');
 
     // Nothing of what comes behind the app's back goes through Dart.
     await user('push-behind-and-tap');

@@ -63,6 +63,9 @@
 //!   something in a conversation of a backup file;
 //! - `USIR_CLIENT_NO_SESSION`: for the same while the account can only be
 //!   read (`SessionPhase::ReadOnly`);
+//! - `M_USER_SUSPENDED`: the operator of the server suspended the account
+//!   (`SessionReason::AccountSuspended`), whose login goes on: only for what
+//!   would say something to others;
 //! - `M_FORBIDDEN`: the account may not do this in the channel (any more);
 //! - `USIR_CHAT_WRONG_STATE`, `USIR_CHAT_PEER_BLOCKED`: the private chat is
 //!   not one to send in ([`NoSendReason::ChatNotActive`],
@@ -157,7 +160,9 @@ pub enum NoSendReason {
     /// `ChannelView::access`).
     NotInChannel,
     /// The account can only be read on this phone
-    /// (`SessionPhase::ReadOnly`).
+    /// (`SessionPhase::ReadOnly`). While the operator of the server has
+    /// suspended it (`SessionReason::AccountSuspended`), the user can still
+    /// take back what they said.
     AccountReadOnly,
     /// The conversation is from a backup file.
     Archive,
@@ -891,7 +896,8 @@ impl Conversation {
     }
 
     /// The user has seen this message and everything before it. Nobody else
-    /// learns that.
+    /// learns that. A private chat takes it in as well when the account can
+    /// only be read.
     pub async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
         self.backend.mark_read(message_id).await
     }
@@ -1048,9 +1054,14 @@ impl Conversation {
     /// [`ConversationState::other_accounts`] the peer is, for
     /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
     /// account alone. Only what the server shows speaks for it, so the app
-    /// advises to verify the peer in person first. Fails with
-    /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
-    /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+    /// advises to verify the peer in person first. One that has left the room
+    /// is among them too, and choosing it ends the chat
+    /// (`ChatState::PeerLeft`).
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not among
+    /// them, with `USIR_CHAT_WRONG_STATE` without that alert, and with
+    /// `USIR_CHAT_PEER_UNAVAILABLE` for one that has no identity. Asks a
+    /// server for that identity, so it also fails without a network.
     pub async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
         self.backend.choose_peer(user_id).await
     }

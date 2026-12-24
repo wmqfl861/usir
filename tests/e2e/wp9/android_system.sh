@@ -276,10 +276,11 @@ do_step() {
       for _ in 1 2 3; do
         sleep 2
         shell 'input keyevent BACK'
-        # The first time can be for the keyboard only.
-        until_true 5 in_front "$package/" && break
+        # The first time can be for the keyboard only. Not looked at again: nothing is in
+        # front for a moment while the windows change.
+        until_true 5 in_front "$package/" && return
       done
-      in_front "$package/" || fail 'the dialog is still there'
+      fail 'the dialog is still there'
       ;;
     save-file) choose save ;;
     choose-file) choose 'U社 test\.backup' ;;
@@ -344,13 +345,16 @@ do_step() {
     push-other)
       push '!other:usir.test' 2
       until_true 20 has_notice || fail 'no notification'
-      ;;
-    push-behind-and-tap)
-      # It is gone once the user is back in the app.
+      # Coming back to the app is not reading.
       shell 'input keyevent HOME'
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
       shell "am start -n $package/.MainActivity" >/dev/null
-      until_true 20 has_no_notice || fail 'the notification is still there'
+      until_true 20 in_front "$package/" || fail 'the app does not open'
+      sleep 5
+      has_notice || fail 'the notification is gone before the user has read the message'
+      ;;
+    see-no-notice) until_true 20 has_no_notice || fail 'the notification is still there' ;;
+    push-behind-and-tap)
       shell 'input keyevent HOME'
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
       push '!behind:usir.test' 3

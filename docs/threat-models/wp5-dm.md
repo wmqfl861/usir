@@ -89,7 +89,9 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 | T25 | 请求里写一个自己没有加入的社群，让用户以为是群友；或者编一个房间当社群 | D、A | 来源社群只是发起人说的，手机核对过才显示：房间编号证明得了它的建房事件（C2 `room_creation`），建房的账号在请求写的那台服务器上，类型是空间，双方现在都是成员。成员名单只问自己的服务器。有一条不成立，请求照常显示，但不提社群；服务器没有回答就先不显示，过一会儿再核对。界面上只写社群的名字和他在那里的昵称，昵称也取自成员名单，不用请求里的字；不说这个人可信。自己的服务器能编出成员名单，那样只会多显示一个社群的名字，对方是谁仍然看他的主公钥（T11） | `tests/engine/communities.rs::a_request_names_the_community_that_both_are_in`、`a_request_shows_the_name_that_its_sender_has_in_the_community`、`a_request_does_not_name_what_is_not_true`、`a_lookup_that_fails_is_done_again_and_one_that_is_refused_says_no`；随机测试 `tests/engine/random.rs` 每一步都查 |
 | T26 | 冒充对方叫用户上线，或者不停地叫；把这种提醒发进几千人的频道，让所有人的手机一起响；从提醒看出对方在不在、关没关 | A、C、D | 提醒不加密，服务器和对方都编得出来，所以手机什么也不凭它做：不改状态，不回应，不去查谁；通知里只说谁在叫，名字用本机登记的，对方写的字一个也不显示（WP9）。响不响由用户决定：关掉以后账号里的推送规则就删掉，服务器不再为它叫醒手机，设成免打扰的私聊也不响。规则只在正好两个人的房间里算数，别人的服务器发进频道的不响。自己的服务器本来就能给手机发假的推送，多出来的只是响几声。叫人的一方只知道服务器收下没有，App 不说对方在不在线、关没关；对方自己的服务器知道他关了 | `tests/engine/nudges.rs::a_nudge_asks_the_peer_and_changes_nothing_else`、`a_blocked_account_nudges_in_vain`、`the_server_wakes_the_phone_for_nudges_while_the_user_wants_it`、`the_server_hears_of_the_setting_as_soon_as_it_can`；两台真实服务器各为谁叫醒手机 `tests/devserver/apps.rs::a_nudge_wakes_only_who_wants_it`；推送规则的写法 `conformance/push.rs::push_rules_hold_for_the_whole_account` |
 | T27 | 让会话里显示没有发生过的事：对方同意了、退出了，用户确认过一个新身份，或者是用户自己的服务器结束了私聊 | A、C、F | 这几行只由手机自己写。收到的消息存下之前去掉这个标记（C2 `MessageRecord::remove_marks`），更换密钥之前的备份里带来的不显示。“同意了”和“退出了”跟着私聊的状态，和状态一样来自房间的成员：对方的服务器能让他真的进来或离开，编不出别的。“你的服务器不再和对方的服务器来往”只认自己的账号发出的、说自己离开的事件里写的原因，别的服务器替这个账号写不出来。自己的服务器可以在这里说谎，但是它本来就能让账号离开 | `usir-types` 的 `a_sender_cannot_set_the_marks_of_this_phone`、`a_line_between_the_messages_is_no_message`；`tests/engine/timeline.rs::nobody_else_writes_a_line`、`the_chat_says_when_the_own_server_ended_it`、`a_peer_cannot_blame_the_own_server` |
-| T28 | 旧备份把私聊改回从前：登记退回对方早就换掉的主公钥，关掉用户后来打开的“绝不使用服务器”和“隐藏 IP”，放出拉黑的账号，带回正在退出的私聊。或者服务器抢在导入之前，让新手机先见到冒充者的身份，指望导入之后以手机上的为准 | A、F | 备份里的登记、设置和待发的消息只由私聊引擎并进来，规则在 [backup.md](../../contracts/formats/backup.md)“私聊怎样并进来”。两份登记里，用户确认过的、晚确认的算数，都没有确认过的取先见到的；算数的和对方现在的不同，先问用户，问过之前什么都不发。设置只能被备份打开，不能关掉。哪一边拉黑的都算，正在退出的私聊不回来。新手机上除了旧备份什么都没有，服务器又和拿着对方旧密钥的人串通时，手机看不出登记是旧的；计划：和服务器上的对方记录比较（第二点） | `src/chat.rs` 的 `which_of_two_registrations_counts`、`a_chat_takes_in_what_a_backup_knows_more`；`tests/engine/backup.rs::an_identity_that_the_server_showed_before_the_import_has_to_be_confirmed`、`an_identity_that_the_user_confirmed_on_the_new_phone_counts`、`who_is_blocked_on_either_phone_stays_blocked`、`whom_to_hide_the_address_from_holds_for_all_chats_with_a_peer`、`a_chat_that_the_phone_is_leaving_does_not_come_back`；随机测试 `tests/engine/random.rs::nothing_goes_to_an_identity_that_the_user_did_not_confirm`；计划 |
+| T28 | 旧备份把私聊改回从前：登记退回对方早就换掉的主公钥，关掉用户后来打开的“绝不使用服务器”和“隐藏 IP”，放出拉黑的账号，带回正在退出的私聊。或者服务器抢在导入之前，让新手机先见到冒充者的身份，指望导入之后以手机上的为准 | A、F | 备份里的登记、设置和待发的消息只由私聊引擎并进来，规则在 [backup.md](../../contracts/formats/backup.md)“私聊怎样并进来”。两份登记里，用户确认过的、晚确认的算数，都没有确认过的取先见到的；算数的和对方现在的不同，先问用户，问过之前什么都不发。设置只能被备份打开，不能关掉。对方在导入之前告诉新手机的（撤回了哪一条、改了什么设置）那时落空了，导入以后手机向对方再问一次。哪一边拉黑的都算，正在退出的私聊不回来。新手机上除了旧备份什么都没有，服务器又和拿着对方旧密钥的人串通时，手机凭备份看不出登记是旧的，所以导入以后再读一遍服务器上的对方记录，里面写明用户后来确认过的算数。服务器连记录也扣下，就看不出来（R18） | `src/chat.rs` 的 `which_of_two_registrations_counts`、`a_chat_takes_in_what_a_backup_knows_more`；`tests/engine/backup.rs::an_identity_that_the_server_showed_before_the_import_has_to_be_confirmed`、`an_identity_that_the_user_confirmed_on_the_new_phone_counts`、`who_is_blocked_on_either_phone_stays_blocked`、`whom_to_hide_the_address_from_holds_for_all_chats_with_a_peer`、`a_chat_that_the_phone_is_leaving_does_not_come_back`、`what_the_peer_told_before_the_import_it_tells_again`；`tests/engine/restored.rs::an_old_backup_learns_from_the_record_what_the_user_confirmed_since`、`a_record_from_before_the_backup_gives_way_to_it`、`a_backup_answers_who_the_peer_is`；随机测试 `tests/engine/random.rs::nothing_goes_to_an_identity_that_the_user_did_not_confirm` |
+| T29 | 只从服务器恢复的新手机上，服务器换掉对方：删掉、弄坏或者调换对方记录，往房间里多加账号，把别的房间说成私聊；或者趁用户还没有确认，让手机去查、去发，由此知道些什么 | A | 见下文“必须写明的三点”第二点。记录绑定房间、账号和用途，读不到的先问用户，问过之前不发、不查历史、不写记录。对方建的房间只认建房的账号，自己建的房间里多于一个别人时由用户选。只有新手机第一次同步带来的房间和读得出记录的房间才算私聊。还没有确认的对方，之后发来的请求、和他新发起的私聊，也都先问。确认过的写回记录，里面写明用户确认过，下次恢复不用再问 | `tests/engine/restored.rs::chats_go_on_by_their_records`、`an_identity_that_the_record_does_not_name_gets_nothing`、`without_its_record_a_chat_does_nothing_before_the_user_confirmed_the_peer`、`a_chat_without_its_record_asks_the_server_for_nothing_else`、`every_new_phone_asks_until_the_user_confirmed_the_peer`、`with_several_others_in_a_room_of_this_account_the_user_says_who_the_peer_is`、`in_a_room_of_another_account_only_that_one_can_be_the_peer`、`a_record_that_cannot_be_right_does_not_count`、`what_only_looks_like_a_chat_stays_out`、`a_phone_in_use_takes_in_no_room_without_a_record`、`a_chat_without_its_record_asks_although_another_one_knows_the_account`、`a_request_of_a_peer_that_nobody_confirmed_waits_for_that_too`；随机测试 `tests/engine/random.rs`：只从服务器恢复以后，有记录的私聊都在，对方和他的身份与恢复之前一样；计划：第二组对抗测试，在两台真的服务器上 |
+| T30 | 运营者暂停了一个骚扰别人的账号，它却经两部手机之间的通道接着说：那些消息不经过服务器，服务器拦不住 | C、D | 官方 App 知道自己的账号被暂停以后，不建通道，开着的也关掉；消息、请求、接受和提醒都不发，等着的留到暂停解除以后。它每几分钟问一次服务器，有一样被服务器用 `M_USER_SUSPENDED` 拒绝时马上问，问到的记在存档里，所以没有网络、关掉重开时也算数。改过的客户端可以不理会，对方拉黑它，马上就收不到了，见 [wp10-governance](wp10-governance.md) 的 R9 | `tests/engine/suspended.rs::a_suspended_account_says_nothing`、`nothing_goes_past_the_server`、`nobody_is_asked_for_a_channel`、`what_waits_goes_once_the_suspension_is_over`、`the_app_hears_what_the_server_refuses`；随机测试 `tests/engine/random.rs`；`usir-core` 的 `src/online/tests/standing.rs` |
 
 ## 必须写明的三点
 
@@ -107,15 +109,18 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 
 只从服务器恢复时，新手机没有本机的登记，SDK 也不记得任何人原来的身份。对方记录（`org.usir.dm.peer`，WP4 的加密记录封装）补上这一块：
 
-- 新手机先取回记录密钥（恢复密钥、恢复密码和身份备份都能取回），再读每个私聊房间的对方记录。
-- 校验通过的，按记录登记对方，并拿记录里的主公钥和服务器现在给出的比对：一致就照常使用；不一致就按身份变化处理，用户确认之前不发密钥。对方是密钥身份的，出示的更换链必须包含记录里的末端。
+- 新手机的第一次同步带来账号所在的全部房间。带着私聊标记（`org.usir.dm`）的，或者账号数据里有对方记录的，就是这台手机上还没有的私聊。用了一阵的手机只凭读得出的对方记录才添一段自己没有的私聊（搬家途中旧手机上刚开始的那一段）：服务器说账号进了某个房间，证明不了什么。属于社群的房间、建房事件核对不了的房间都不算（T23）。
+- 新手机先取回记录密钥（恢复密钥、恢复密码和身份备份都能取回），再读这些房间的对方记录。
+- 校验通过的，按记录登记对方，并拿记录里的主公钥和服务器现在给出的比对：一致就照常使用；不一致就按身份变化处理，用户确认之前不发密钥。对方是密钥身份的，出示的更换链必须包含记录里的末端。记录里的对方不是自己，房间也得是自己或者他建的，否则算没有记录。
 - 记录的认证范围包括房间编号和自己的账号，所以挪不到别的房间或别的账号下。
-- 已有历史的私聊读不到记录时（没有这份记录；`unseal` 答 `Unreadable`、`NewerFormat`、`OtherRecordKey`；或者 `unseal` 报 `USIR_SECURITY_NO_RECORD_KEY`：账号的记录密钥没有了，或者更换密钥之后还没有新的），App 以前认识这个对方，服务器这时给出的不算第一次见到：服务器删掉或弄坏记录（或者删掉记录密钥那个秘密），再换上自己的主公钥，正是这个样子。这时按房间里的成员找对方，但用户在这台手机上确认之前什么都不发（项目方 2026-12-17 的决定：先确认对方再发）。“已有历史”看自己在不在房间里，不看房间里有没有消息：直连和经中继传的消息本来就不在服务器上，选了“绝不使用服务器”的私聊房间里一条也没有，服务器也可以把消息扣下。本机没有登记、自己已经加入（`join`）的私聊房间都算，对方还没有接受的也算：登记对方的时候就会写对方记录，所以已经加入却读不到，就是丢了、弄坏了或者被扣下了。这时：
-  - 除自己以外只有一个账号的，登记它为对方，标明没有经过本机确认。用户确认之前，这段私聊不发房间密钥，不发也不应答牵线，不发请求和回执，也不回填历史。这就是 WP4 的 `IdentityCheck::action` 收到 `Registration::Lost` 时答 `Ask` 的情形：核对的结论是“没有异议”也先问，除非这把主公钥已经核对过（`verified`：当面核对过，或者 Matrix 的用户验证）；结论是警告的照旧拒绝，“没有绑定”的只有当面核对过才到得了这一步。
-  - 多于一个的，和以前一样由用户选定对方，选定之前不发送任何东西。
-  - 用户确认之前不写对方记录（WP4 的 `identity.md`“对方记录”）。确认之后按确认的结果登记、开始发送，写一份 `source` 是 `confirmed` 的记录：原来没有记录、是 `Unreadable` 或者 `source` 是 `membership` 的写，`NewerFormat` 和 `OtherRecordKey` 的始终不改写（WP4 的 `sealed-record.md`）；账号还没有记录密钥时，等有了再写。所以确认之前再只从服务器恢复一次，或者这几种记录的私聊每次只从服务器恢复，都要再确认一次。
+- 已有历史的私聊读不到记录时（没有这份记录；`unseal` 答 `Unreadable`、`NewerFormat`、`OtherRecordKey`；或者 `unseal` 报 `USIR_SECURITY_NO_RECORD_KEY`：账号的记录密钥没有了，或者更换密钥之后还没有新的），App 以前认识这个对方，服务器这时给出的不算第一次见到：服务器删掉或弄坏记录（或者删掉记录密钥那个秘密），再换上自己的主公钥，正是这个样子。这时按房间找对方，但用户在这台手机上确认之前什么都不发（项目方 2026-12-17 的决定：先确认对方再发）。“已有历史”看自己在不在房间里，不看房间里有没有消息：直连和经中继传的消息本来就不在服务器上，选了“绝不使用服务器”的私聊房间里一条也没有，服务器也可以把消息扣下。本机没有登记、自己已经加入（`join`）的私聊房间都算，对方还没有接受的也算：登记对方的时候就会写对方记录，所以已经加入却读不到，就是丢了、弄坏了或者被扣下了。这时：
+  - 对方是谁，先看房间是谁建的，这由房间编号证明，服务器改不了（T23）。对方建的房间，对方只能是建房的那个账号：用户当初接受的就是它的请求。服务器往这样的房间里再加账号，也骗不到用户去选，只提示多出了一个账号。
+  - 自己建的房间，当初邀请了谁只有服务器说得出，它藏得起原来的对方，也添得上别人，所以看成员：除自己以外只有一个账号的，对方就是它；多于一个的，由用户选定对方，选定之前不发送任何东西，也不登记谁。选定时先核对那个账号的身份，没有身份的选不了。
+  - 这样找到的对方标明没有经过本机确认。用户确认之前，这段私聊不发房间密钥，不发也不应答牵线，不发请求和回执，也不回填历史。这就是 WP4 的 `IdentityCheck::action` 收到 `Registration::Lost` 时答 `Ask` 的情形：核对的结论是“没有异议”也先问，除非这把主公钥已经核对过（`verified`：当面核对过，或者 Matrix 的用户验证）；结论是警告的照旧拒绝，“没有绑定”的只有当面核对过才到得了这一步。
+  - 每一段各自确认。同一个账号还有别的私聊、那边的记录读得到，也不拿来替这一段作证：这一段的对方是不是他，仍然只有服务器说过。没有确认完之前，和他新发起或接受一段私聊，同样先问用户。
+  - 用户确认之前不写对方记录（WP4 的 `identity.md`“对方记录”）。确认之后按确认的结果登记、开始发送，写一份 `source` 是 `confirmed` 的记录：原来没有记录、是 `Unreadable` 或者 `source` 是 `membership` 的写；`OtherRecordKey` 的也写，因为这台手机刚拿到记录密钥，别的那把封的谁也读不了了（WP4 的 `sealed-record.md`“换了之后重新封装”）；`NewerFormat` 的始终不改写；账号还没有记录密钥时，等有了再写。所以确认之前再只从服务器恢复一次，要再确认一次；记录是更新的 App 写的，每次都要。
   - 读到 `source` 是 `membership` 的对方记录（按成员找到、没有经过确认的登记，现在的版本不写），和读不到一样处理：不交给 WP4 的 `remember_peer_record`，交给 `IdentityCheck::action` 的是 `Registration::Lost`，不是 `Registration::Key`。这样的记录打得开也不说明什么：里面的主公钥是服务器当时给出的，没有人确认过。WP4 的 `RecordedIdentity` 没有 `source`，交给 `remember_peer_record` 就成了接受的身份；当成 `Registration::Key` 交给 `action`，服务器一直给出同一把冒充的主公钥，`action` 就答 `Proceed`。
-- 记录密钥还在取回时（`unseal` 报 `USIR_SECURITY_RECORD_KEY_PENDING`），等它取回再读记录，不算读不到；这之前这段私聊也不发送。
+- 记录密钥还在取回时（`unseal` 报 `USIR_SECURITY_RECORD_KEY_PENDING`），等它取回再读记录，不算读不到。这之前这些私聊不显示，也什么都不做；它们的对方发来请求，或者用户找他们发起私聊，先问用户。
 - 只有还没有接受的私聊请求（自己在房间里还是 `invite`）按第一次联系处理（上面第一点和 R1）：App 还没有登记过对方，也没有写过对方记录，用户接受的时候才登记。
 
 剩下的限制（R2）：
@@ -123,6 +128,8 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 1. 自己账号所在服务器的运营者可以扣下或弄坏对方记录，或者删掉记录密钥那个秘密。这段私聊就退回到按成员找对方，对方是谁、身份密钥是什么都只有服务器给出的；用户在这台手机上确认之前什么都不发，所以服务器换上的身份要等用户确认才用得上，界面在确认时说明对方没有经过本机确认，最好当面核对。他还可以把这个房间说成还没有接受的邀请，或者整个藏起来（WP4 威胁模型的 R11 是同一类）：用户看到的是熟人重新发来请求，或者这段私聊不见了，要自己再接受或者再发起一次，这时按第一次联系处理（R1）。
 2. 他也可以拿出一条旧的记录。这只有在对方早先的身份密钥已经落到他手里时才有用。
 3. 社群里其他成员的身份不在记录里。只从服务器恢复后要重新记，相当于重新首次见到；其中当面核对过的成员，身份被换掉时也只是显示成没有核对过，没有提示。
+4. 只在原来那台手机上的，服务器给不回来：拉黑了谁（等做了服务器上的忽略名单才有），“绝不使用服务器”和“隐藏 IP”（它们从不写到服务器上，R07-11），等着回答的请求的附言和来源社群。所以恢复以后两个传送设置都是关的，要用户重新打开；手机登记了对方就告诉他新的设置，在这之前对方照旧的来。App 要在恢复以后提醒用户重新设置。
+5. 用户在原来的手机上删掉了的私聊，自己账号所在的服务器能把它摆回来：房间、标记和旧的对方记录都在它手里。新手机上又会出现这段私聊，对方仍然是记录里的那个人。对方记录被它删掉的，也只会多出一个等用户确认的对方。
 
 对方账号所在服务器的运营者碰不到这条记录。
 
@@ -149,7 +156,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 ## 接受的剩余风险
 
 - R1 首次联系时信任服务器转交的身份（见上文第一点）。当面核对或身份声明之后才不依赖服务器。
-- R2 只从服务器恢复之后的三点限制（见上文第二点）。
+- R2 只从服务器恢复之后的五点限制（见上文第二点）。
 - R3 双方的服务器知道两个账号在什么时候牵过线、发过请求和提醒，能从探测的往返推断对方是否在线；中继知道自己一侧用户什么时候在通信、流量多大。内容看不到（R07-19、R07-25、R07-36）。
 - R4 直连时对方看得到本机各个接口的地址和公网地址。只在对方同意之后，接受时 App 提示这一点，并可以当场选择隐藏 IP（R07-27）。
 - R5 中继看得到自己一侧用户的地址。开启“隐藏 IP”的用户的地址只有自己账号所在的服务器知道（R07-40）。
@@ -169,6 +176,7 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 - R16 已经同意的对方看得出我的 App 什么时候开着：开着才应答他的邀请和 `watch`，才有通道。官方 App 不把这个状态给用户看，改过的客户端可以记下来。两部手机要直接连上，就得互相知道这一点；不想让他知道，只能拉黑他或者删掉私聊。
 - R17 撤回以后，这条消息还可能留在几个地方（R08-09）：
   - 对方的手机上，直到它听到撤回为止：它可能离线，服务器也可能把撤回扣下。看过的、截了图的、用修改过的客户端存下的，收不回来。
+  - 对方的手机上，一直留着：对方还没有听到撤回，用户就换了手机，而新手机上没有这条消息（没有备份，只从服务器恢复，或者备份做在这条消息之前）。撤回只记在旧手机上，没有人再去告诉对方。
   - 撤回之前做的备份里，不论是哪一方的。恢复了这样的备份，这条消息又会显示。
   - 服务器的数据库里。删除以后 Synapse 谁也不给，但是密文默认再留 7 天才抹掉（`redaction_retention_period`）。它没有密钥，读不出内容。
   - 手机不知道的一份。服务器收下了消息而回答丢了，App 又正好在同步带回这一份时退出；或者消息还在发送，用户撤回后马上删掉了私聊。这一份密文留到保留期结束，对方的手机听过撤回，不会显示它。
@@ -177,6 +185,6 @@ Rust 的测试在 `core/usir-p2p`（`src/webrtc/tests.rs`、`src/session/tests.r
 
 ## 第一阶段之内补进来的部分
 
-- 私聊引擎：请求和同意、登记和写对方记录、经服务器收发消息、传送设置的交换、在线探测、直连和经中继、撤回、从备份文件和旧手机导入已经有了，测试写在上面的表里。按对方记录恢复登记还没有，标“计划”的应对随它的测试补上测试一栏。
-- 与 WP3 的第一组对抗测试：告警变成会话的状态在 `core/usir-dm/tests/devserver/apps.rs`。用备份文件恢复后登记和恢复前一致：`tests/engine/backup.rs::a_backup_file_brings_the_chats_back_as_they_were`。还没有的是只从服务器恢复时按对方记录登记。G1 的部分在 `core/usir-dm/tests/devserver/main.rs`：邀请由这一方自己的客户端发出，和服务器以它的名义编出的事件相同。开发环境不给测试管理员账号，管理接口也只能再加一个账号进来，所以不用它。
-- 第二组对抗测试（只从服务器恢复，G3 之前；其中一条：自己已经加入的私聊房间里一条消息都没有，又读不到对方记录，核对的结论是“没有异议”，发送之前仍然先问用户）、文件、服务器上的忽略名单的威胁，随第三阶段的实现补进来。
+- 私聊引擎：请求和同意、登记和写对方记录、经服务器收发消息、传送设置的交换、在线探测、直连和经中继、撤回、从备份文件和旧手机导入、只从服务器恢复时按对方记录登记，都已经有了，测试写在上面的表里。
+- 与 WP3 的第一组对抗测试：告警变成会话的状态在 `core/usir-dm/tests/devserver/apps.rs`。用备份文件恢复后登记和恢复前一致：`tests/engine/backup.rs::a_backup_file_brings_the_chats_back_as_they_were`。只从服务器恢复时按对方记录登记：`tests/engine/restored.rs`。G1 的部分在 `core/usir-dm/tests/devserver/main.rs`：邀请由这一方自己的客户端发出，和服务器以它的名义编出的事件相同。开发环境不给测试管理员账号，管理接口也只能再加一个账号进来，所以不用它。
+- 第二组对抗测试（只从服务器恢复，G3 之前）的每一条在 `tests/engine/restored.rs` 里都有，对着假的服务器跑；在两台真的服务器上的，和 WP3、WP4 一起另做，其中一条：自己已经加入的私聊房间里一条消息都没有，又读不到对方记录，核对的结论是“没有异议”，发送之前仍然先问用户。文件、服务器上的忽略名单的威胁，随它们的实现补进来。

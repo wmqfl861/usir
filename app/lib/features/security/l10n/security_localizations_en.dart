@@ -361,6 +361,10 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'First hand over or dissolve every community you own.';
 
   @override
+  String get securityDeleteOwnsSuspended =>
+      'First hand over or dissolve every community you own. While the account is suspended you can do neither: if you do not want to wait until that is over, ask the operator of your server to close them.';
+
+  @override
   String get securityDeleteOwnsError =>
       'This account still owns communities. First hand over or dissolve them.';
 

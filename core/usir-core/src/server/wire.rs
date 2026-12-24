@@ -6,6 +6,7 @@
 
 pub(super) mod communities;
 pub(super) mod reports;
+pub(super) mod standing;
 
 use std::time::Duration;
 

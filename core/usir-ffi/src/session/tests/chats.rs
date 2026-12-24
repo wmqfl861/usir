@@ -11,11 +11,14 @@ use usir_types::archive::{Archive, Mutation};
 use usir_types::{CommunityRef, ConversationId, UserId, UsirError};
 
 use super::*;
+use crate::api::app::{Notice, NoticeKind};
 use crate::api::chats::{
     BlockedAccount, ChatListDiff, ChatPreview, ChatRequest, ChatSettings, ChatState, ChatSummary, ChatTarget, ChatsApi,
     MessagePath, NewChat, PreviewKind,
 };
+use crate::api::security::{ContactRef, SecurityApi};
 use crate::chats;
+use crate::notices::notices;
 
 const ALICE: &str = "alice@mail.test";
 const BOB: &str = "bob@mail.test";
@@ -233,6 +236,49 @@ async fn a_request_becomes_a_chat_on_both_phones() {
     let gone = bob.chats().delete_chat(chat.clone()).await;
     assert_eq!(kind_and_code(gone).0, ErrorKind::NotFound);
     alices.shows(|list| list[0].state == ChatState::PeerLeft).await;
+}
+
+#[tokio::test]
+async fn what_waits_in_the_chats_is_among_the_notices() {
+    let world = World::new();
+    let (alice, bob) = (world.phone().await, world.phone().await);
+    let (mut hers, mut his) = (Screen::of(notices(&alice.core)), Screen::of(notices(&bob.core)));
+    alice.chats_as(&world, ALICE).await;
+    let b = bob.chats_as(&world, BOB).await;
+    assert_eq!(his.shows(|_| true).await, []);
+    let asked_at = world.clock.now().as_millis();
+    let chat = alice.chats().start_chat(request(by_id(&b), "Hello")).await.unwrap();
+    let there = his.shows(|notices| !notices.is_empty()).await;
+    let request = Notice {
+        id: format!("request/{chat}"),
+        kind: NoticeKind::DmRequest,
+        subject_id: chat.clone(),
+        created_at_ms: asked_at,
+    };
+    assert_eq!(there, [request]);
+    bob.chats().accept_request(chat.clone(), false).await.unwrap();
+    his.shows(Vec::is_empty).await;
+
+    // Another identity is shown for him. Alice has to say that it is him.
+    let (user, contact) = (UserId::new(b), ContactRef::Chat { chat_id: chat.clone() });
+    let security = SecurityApi::new(alice.core.clone());
+    let mut shown = async || {
+        let there = hers.shows(|notices| !notices.is_empty()).await;
+        there
+            .into_iter()
+            .map(|notice| (notice.kind, notice.subject_id))
+            .collect::<Vec<_>>()
+    };
+    world.matrix.replace_identity(&user).unwrap();
+    assert_eq!(shown().await, [(NoticeKind::IdentityChanged, chat.clone())]);
+    let seen = security.contact_identity(contact.clone(), None).await.unwrap();
+    security.confirm_contact(contact, seen.shown.unwrap()).await.unwrap();
+    hers.shows(Vec::is_empty).await;
+    // Without a login she could not.
+    world.matrix.replace_identity(&user).unwrap();
+    hers.shows(|notices| !notices.is_empty()).await;
+    alice.auth.log_out(true).await.unwrap();
+    hers.shows(Vec::is_empty).await;
 }
 
 #[tokio::test]

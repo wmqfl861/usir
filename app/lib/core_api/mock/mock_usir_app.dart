@@ -16,6 +16,7 @@ import '../generated/api/reports.dart';
 import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
 import '../generated/api/updates.dart';
+import '../session.dart';
 import 'mock_auth.dart';
 import 'mock_backup.dart';
 import 'mock_chats.dart';
@@ -126,11 +127,11 @@ class MockUsirApp with MockOpaque implements UsirApp {
   MockValue<SessionState> get session => phone.session;
 
   /// What [connection] streams.
-  late final connectionNow = MockValue(
-    phone.session.value.phase == SessionPhase.signedIn
-        ? Connection.connected
-        : Connection.idle,
-  );
+  late final connectionNow = MockValue(switch (phone.session.value) {
+    SessionState(phase: SessionPhase.signedIn) ||
+    SessionState(isSuspended: true) => Connection.connected,
+    _ => Connection.idle,
+  });
 
   /// What [notices] streams.
   final MockValue<List<Notice>> noticeList;

@@ -2392,22 +2392,28 @@ fn a_report_reaches_an_admin_who_changed_phones() {
     });
 }
 
+/// The large community that the two tests below print figures of: the
+/// localpart of its owner, and its space. `python3 tests/e2e/wp2/scale.py ops
+/// --members 5000 --keep` makes one; then `USIR_DEV_LARGE_COMMUNITY="<its
+/// owner's localpart> <its space>" cargo test --release -p usir-community
+/// --features usir-matrix/devserver --test devserver -- --ignored --nocapture
+/// <the name of the test>`.
+fn large_community() -> (String, RoomId) {
+    let large = std::env::var("USIR_DEV_LARGE_COMMUNITY").expect("a large community");
+    let (owner, space) = large.split_once(' ').expect("its owner and its space");
+    (owner.to_owned(), RoomId::new(space))
+}
+
 /// What a community at the limit of its size costs a phone, printed for
 /// `docs/status/wp6.md`: the first sync of a new phone, opening the app
-/// again, and each message. `python3 tests/e2e/wp2/scale.py ops --members
-/// 5000 --keep` makes such a community; then `USIR_DEV_LARGE_COMMUNITY="<its
-/// owner's localpart> <its space>" cargo test --release -p usir-community
-/// --features usir-matrix/devserver --test devserver -- --ignored
-/// --nocapture what_a_large_community_costs`.
+/// again, and each message.
 #[test]
 #[ignore = "prints figures of a community that has to be made first"]
 fn what_a_large_community_costs_a_phone() {
     usir_testkit::block_on(async {
-        let large = std::env::var("USIR_DEV_LARGE_COMMUNITY").expect("a large community");
-        let (owner, space) = large.split_once(' ').expect("its owner and its space");
-        let space = RoomId::new(space);
+        let (owner, space) = large_community();
         let world = World::new();
-        let login = world.first.login_as(owner).await.expect("log in on a new phone");
+        let login = world.first.login_as(&owner).await.expect("log in on a new phone");
         let phone = world.new_device(&world.first, login).await;
 
         let first = measured("the first sync", phone.matrix.sync_once(SYNC_TIMEOUT)).await;
@@ -2436,6 +2442,63 @@ fn what_a_large_community_costs_a_phone() {
             let sync = measured("a sync with one message", phone.matrix.sync_once(SYNC_TIMEOUT)).await;
             measured("the engine takes it", phone.takes(&sync.expect("sync"))).await;
         }
+    });
+}
+
+/// How soon the same community shows for somebody on another server, who is
+/// the first there to join it, and how soon their phone has all members. To
+/// measure it again the server has to forget the rooms (`DELETE
+/// /_synapse/admin/v2/rooms/{room_id}` with `purge`): one that still has them
+/// from before takes some seconds more for the join itself.
+#[test]
+#[ignore = "prints figures of a community that has to be made first"]
+fn how_soon_a_large_community_shows_on_another_server() {
+    usir_testkit::block_on(async {
+        let (owner, space) = large_community();
+        let world = World::new();
+        // It is full, so one of those whom the script let in makes room.
+        let leaver = world.first.login_as(&format!("{owner}x0")).await.expect("log in");
+        let leaver = world.new_device(&world.first, leaver).await;
+        leaver.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
+        match leaver.matrix.leave(&space).await {
+            // They did so the last time.
+            Err(error) if error.kind == ErrorKind::NotFound => {}
+            left => left.expect("leave"),
+        }
+
+        let community = CommunityRef {
+            server_name: leaver.id.server_name().expect("an account").to_owned(),
+            space_id: space.clone(),
+        };
+        let phone = world.device(&world.second).await;
+        phone.step().await;
+        let joins = async {
+            let mut joins = pin!(phone.engine.join(community));
+            loop {
+                match select(joins.as_mut(), pin!(phone.step())).await {
+                    Either::Left((joined, step)) => {
+                        step.await;
+                        return joined;
+                    }
+                    Either::Right(((), _)) => {}
+                }
+            }
+        };
+        measured("joining it", joins).await.expect("join");
+        let view = phone.view(&space);
+        assert_eq!(view.state, CommunityState::Member);
+        println!("it shows as {} with {} channels", view.name, view.channels.len());
+        let members = || phone.engine.members(&space).expect("followed").len();
+        let everybody = async {
+            while members() < 1000 {
+                // The app waits as long for news.
+                let items = phone.matrix.sync_once(Duration::from_secs(30)).await;
+                phone.takes(&items.expect("sync")).await;
+            }
+        };
+        measured("until it has all members", everybody).await;
+        println!("{} members", members());
+        phone.engine.leave(&space).await.expect("leave");
     });
 }
 

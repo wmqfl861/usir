@@ -19,9 +19,10 @@ use usir_testkit::archive::conformance::ArchiveHarness;
 use usir_testkit::block_on;
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
+    ArchiveChange, ArchiveRow, ConversationRecord, FileReader, FileRecord, FileSpace, FileWriter, Imported,
+    MessageRecord, Mutation, Window, codes,
 };
-use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Result, SecretBytes, SecretStore};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, FileId, MessageId, Result, SecretBytes, SecretStore};
 
 /// What the app writes, read through another archive that is open beside it.
 struct Beside {
@@ -89,6 +90,50 @@ impl Archive for Beside {
 
     async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
         self.app.import(rows).await
+    }
+
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        self.app.create_file(size).await
+    }
+
+    async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
+        self.app.resume_file(id).await
+    }
+
+    /// Only the app knows of a file that belongs to nothing.
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        match self.look.open_file(id).await {
+            Err(e) if e.kind == ErrorKind::NotFound => self.app.open_file(id).await,
+            opened => opened,
+        }
+    }
+
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        self.look.files_of(conversation, messages).await
+    }
+
+    async fn copied_file(&self, name: &str) -> Result<Option<FileRecord>> {
+        self.look.copied_file(name).await
+    }
+
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        self.look.noted_files(module).await
+    }
+
+    async fn message_files(&self, after: Option<&FileId>, limit: usize) -> Result<Vec<FileRecord>> {
+        self.look.message_files(after, limit).await
+    }
+
+    async fn bytes(&self) -> Result<u64> {
+        self.look.bytes().await
+    }
+
+    async fn file_space(&self) -> Result<Vec<FileSpace>> {
+        self.look.file_space().await
+    }
+
+    async fn copied_bytes(&self) -> Result<u64> {
+        self.look.copied_bytes().await
     }
 }
 
@@ -159,7 +204,9 @@ fn a_visitor() {
         let key = (0..key.len() / 2).map(digits).collect();
         let keys = MemorySecretStore::default();
         keys.put(&config.key_name, SecretBytes::new(key)).await.unwrap();
-        SqlArchive::open(&config, &keys, &SeededRng::new(1)).await.unwrap();
+        SqlArchive::open(&config, &keys, Arc::new(SeededRng::new(1)))
+            .await
+            .unwrap();
     });
 }
 

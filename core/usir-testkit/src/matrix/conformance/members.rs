@@ -4,6 +4,8 @@
 //! what it brings of a room that is new to a device, and those who come and
 //! go from then on. The device asks for the others when somebody needs them.
 
+use futures::future::join;
+
 use super::community::lists_until;
 use super::gaps::gap_in;
 use super::*;
@@ -128,6 +130,30 @@ pub async fn members_come_when_somebody_needs_them(harness: &dyn MatrixHarness) 
         carol.matrix.leave(&room).await.expect("leave");
         sees_own(harness, &carol, &room, "leave").await;
     }
+}
+
+/// A sync that waits for news does not go on waiting once a whole list has
+/// come. It tells of the list.
+pub async fn a_whole_list_is_news(harness: &dyn MatrixHarness) {
+    let (alice, bob) = (harness.new_account().await, harness.new_account().await);
+    let room = named_room(&alice, false).await;
+    comes_to(harness, &bob, &room, &alice).await;
+    much_goes_on(&alice, &room, "before").await;
+    let device = harness.new_device(&alice).await;
+    first_items_of(harness, &device, &room).await;
+
+    let list = SyncItem::Members { room_id: room.clone() };
+    let tells = async {
+        for _ in 0..harness.max_syncs() {
+            let items = device.matrix.sync_once(Duration::from_secs(60)).await.expect("sync");
+            if items.contains(&list) {
+                return;
+            }
+        }
+        panic!("no sync tells of the list");
+    };
+    let ((), found) = join(tells, by_event(&device, &room, &bob)).await;
+    assert_eq!(found, Some(Membership::Join));
 }
 
 /// Whoever left a room while the account was not in it is not there when the

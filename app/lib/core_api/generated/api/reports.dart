@@ -23,6 +23,9 @@ abstract class ReportsApi implements RustOpaqueInterface {
   /// again when the user turns `forward` on or off. Asks the account's
   /// server, which may first have to ask the other one, so it can take as
   /// long as joining a community there. Sends nothing.
+  ///
+  /// Fails with `USIR_CHAT_IDENTITY_UNCONFIRMED` for a private chat in which
+  /// the user has to choose the peer first (`ChatAlert::PeerChoiceNeeded`).
   Future<List<OperatorRecipient>> recipients({
     required OperatorReportTarget target,
     required bool forward,
@@ -35,7 +38,8 @@ abstract class ReportsApi implements RustOpaqueInterface {
   ///
   /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
   /// comment that is too long, for more than 20 messages, and for a
-  /// message or a note of the user's own.
+  /// message or a note of the user's own; and with
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` like [`Self::recipients`].
   Future<OperatorReceipt> submit({required OperatorReport report});
 }
 

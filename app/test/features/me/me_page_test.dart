@@ -68,7 +68,7 @@ void main() {
     }
   });
 
-  testWidgets('the rules and the privacy notice open in the browser', (
+  testWidgets('the rules and the privacy policy open in the browser', (
     tester,
   ) async {
     await showOn(tester, demoPhone(), const MePage());
@@ -182,6 +182,26 @@ void main() {
     await settle(tester);
     expect(key('me.logIn'), findsNothing);
     expect(key('me.remove'), findsOneWidget);
+  });
+
+  testWidgets('a suspended account has everything that its login takes', (
+    tester,
+  ) async {
+    final phone = MockPhone.regular()..suspend(MockPhone.suspension());
+    await showOn(tester, phone, const MePage());
+    expect(find.text('没有恢复密钥'), findsOneWidget);
+    for (final (row, page) in [
+      ('banner.readOnly', ReadOnlyPage),
+      ('me.devices', DevicesPage),
+      ('me.logOut', LogOutPage),
+      ('me.delete', DeleteAccountPage),
+    ]) {
+      await tapOn(tester, key(row));
+      expect(find.byType(page), findsOneWidget, reason: row);
+      await goBack(tester);
+    }
+    expect(key('me.logIn'), findsNothing);
+    expect(key('me.remove'), findsNothing);
   });
 
   testWidgets('shows the licences of what is in the app', (tester) async {

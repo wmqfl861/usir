@@ -25,11 +25,14 @@ void main() {
   );
 
   /// What the native side was asked, with what; without the question for the
-  /// ways, which comes before all others, and without [badges].
+  /// ways, which comes before all others, and without [badges] and [notices].
   final asked = <(String, Object?)>[];
 
   /// The numbers that it was to put on the icon.
   final badges = <Object?>[];
+
+  /// The rooms of the notices that it shows, each by what it calls the notice.
+  final notices = <String, String>{};
   late bool allowed;
   late bool worksAsleep;
   late List<String> possible;
@@ -41,6 +44,7 @@ void main() {
   setUp(() {
     asked.clear();
     badges.clear();
+    notices.clear();
     allowed = true;
     worksAsleep = false;
     possible = ['google'];
@@ -53,6 +57,11 @@ void main() {
       }
       if (call.method == 'badge') {
         badges.add(call.arguments);
+        return null;
+      }
+      if (call.method == 'shown') return Map.of(notices);
+      if (call.method == 'remove') {
+        (call.arguments as List<Object?>).forEach(notices.remove);
         return null;
       }
       asked.add((
@@ -400,11 +409,54 @@ void main() {
     expect(badges, [0, 3]);
   });
 
+  test('a notice stays until its conversation is read', () async {
+    notices.addAll({
+      'a': '!a:usir.test',
+      'a mention': '!a:usir.test',
+      'b': '!b:usir.test',
+      'nudge': '!nudge:usir.test',
+    });
+    final core = MockUsirApp(session: signedIn);
+    core.pushApi.unreadRooms.addAll(['!a:usir.test', '!b:usir.test']);
+    await start(core);
+    expect(notices.keys, ['a', 'a mention', 'b']);
+
+    core.pushApi.unreadRooms.remove('!a:usir.test');
+    core.pushApi.unread.value = 1;
+    await settle();
+    expect(notices.keys, ['b']);
+
+    // That came while the app was not in front, and changes no number.
+    notices['nudge'] = '!nudge:usir.test';
+    await comeBack();
+    expect(notices.keys, ['b']);
+  });
+
+  test('a notice that comes while the app looks what is read stays', () async {
+    notices['1'] = '!a:usir.test';
+    final push = _NewsMeanwhile(() => notices['2'] = '!a:usir.test');
+    await start(MockUsirApp(session: signedIn, push: push));
+    expect(notices.keys, ['2']);
+  });
+
   test('a tap waits until somebody listens', () async {
     final push = await start(MockUsirApp(session: signedIn));
     await say('tapped', {'room': '!a:usir.test'});
     expect(await push.tapped.first, '!a:usir.test');
   });
+}
+
+/// Something comes while it answers.
+class _NewsMeanwhile extends MockPushApi {
+  _NewsMeanwhile(this.comes);
+
+  final void Function() comes;
+
+  @override
+  Future<List<String>> unreadAmong({required List<String> roomIds}) {
+    comes();
+    return super.unreadAmong(roomIds: roomIds);
+  }
 }
 
 class _NoMessages extends MockPushApi {

@@ -311,7 +311,7 @@ impl BackupFile {
         let (file, rng) = (Arc::clone(&self.file), Arc::clone(&self.core.rng));
         let cache_dir = PathBuf::from(&self.core.host.cache_dir);
         let (task, contents) = backup::run(&self.core, move |reporter| {
-            async move { file.read(&cache_dir, &*rng, steps(reporter)).await }.boxed()
+            async move { file.read(&cache_dir, rng, steps(reporter)).await }.boxed()
         });
         Ok(ReadOnlyTask {
             core: Arc::clone(&self.core),

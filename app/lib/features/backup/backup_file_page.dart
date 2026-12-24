@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/backup.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -276,12 +277,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
           texts.backupUnknownOther,
         SessionState(reason: SessionReason.accountDeleted) =>
           texts.backupUnknownDeleted,
-        // Whoever is suspended is still logged in, and can import.
-        SessionState(
-          phase: SessionPhase.readOnly,
-          reason: != SessionReason.accountSuspended,
-        ) =>
-          texts.backupUnknownLoggedOut,
+        SessionState(isLoggedIn: false) => texts.backupUnknownLoggedOut,
         _ => texts.backupUnknownKeys,
       },
     ),

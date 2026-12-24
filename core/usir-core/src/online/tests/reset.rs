@@ -8,8 +8,9 @@ use usir_types::identity::{DeclarationStatus, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, IdentityProvider, MasterKey};
 
-use super::modules::{TENTH, in_time, takes};
+use super::modules::{SECOND, TENTH, in_time, takes};
 use super::security::Heard;
+use super::standing::suspended;
 use super::*;
 use crate::login::Logins;
 use crate::reauth::Reauth;
@@ -129,6 +130,36 @@ async fn a_key_identity_starts_over_at_once() {
         matches!(declaration, DeclarationStatus::Valid { .. })
     };
     in_time(&world, vouches).await;
+}
+
+/// The server would not let a key identity whose account is suspended declare
+/// the new identity in its profile. A regular account declares nothing.
+#[tokio::test]
+async fn a_suspended_key_identity_cannot_start_over() {
+    let world = World::new();
+    let (phone, account, _) = keys_phone(&world).await;
+    phone.close(account).await;
+    let (keys, alice) = (App::open(&world, phone).await, App::of_careful_alice(&world).await);
+    keys.has_set_up(SetUp::Ready).await;
+    let (kept, held) = (keys.holds().await, alice.holds().await);
+    let suspension = Some(suspended(&world));
+    for app in [&keys, &alice] {
+        world.server.set_suspension(&app.user_id(), suspension.clone());
+        takes(&world, SECOND, app.knows(&suspension)).await;
+    }
+    assert_eq!(keys.refuses(None).await, error_codes::M_USER_SUSPENDED);
+    assert_eq!(keys.holds().await, kept);
+
+    let reauth = alice.starts_over(NEW).await;
+    let code = code_for(&world, &reauth).await;
+    reauth.verify_code(&code, None).await.unwrap();
+    assert_ne!(alice.holds().await, held);
+
+    world.server.set_suspension(&keys.user_id(), None);
+    takes(&world, SECOND, keys.knows(&None)).await;
+    let started = keys.online.reset_identity(&keys.logins(), None).await;
+    assert!(started.unwrap().is_none());
+    assert_ne!(keys.holds().await, kept);
 }
 
 /// Nothing brings the keys to a new phone. It starts over before it has the

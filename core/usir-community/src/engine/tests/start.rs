@@ -6,7 +6,7 @@
 use super::*;
 
 /// A member of an open community on their own server, in every channel.
-async fn reader(c: &Community, localpart: &str) -> Member {
+pub(super) async fn reader(c: &Community, localpart: &str) -> Member {
     let member = c.member(localpart).await;
     member.engine.join(c.here()).await.unwrap();
     c.reconcile_join(&member.id);
@@ -59,7 +59,7 @@ async fn a_start_waits_for_no_server() {
     assert_eq!(knobs.states_read(), []);
 }
 
-fn name(name: &str) -> StateEvent {
+pub(super) fn name(name: &str) -> StateEvent {
     StateEvent::new("m.room.name", json!({ "name": name }))
 }
 

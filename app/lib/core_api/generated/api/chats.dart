@@ -41,7 +41,9 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// requests, and the server no longer delivers what it sends, in
   /// communities too. A block is per account: it holds in every chat with
   /// the peer, and after they all left the list. The peer is not told.
-  /// Doing it again does nothing.
+  /// Doing it again does nothing. Fails with
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` for a chat in which the user has to
+  /// choose the peer first ([`ChatAlert::PeerChoiceNeeded`]).
   Future<void> blockPeer({required String chatId});
 
   /// The accounts this one blocked, in no set order: the whole list, and
@@ -197,12 +199,14 @@ enum ChatAlert {
 
   /// Restored from the server only, this phone has more than one account
   /// besides itself in the room and none on record as the peer. Nothing
-  /// is sent until the user chooses the peer.
+  /// is sent, and no message of the others shows, until the user chooses
+  /// the peer. No other alert comes with this one.
   peerChoiceNeeded,
 
   /// Restored from the server only, this phone took the peer from the
   /// room's members, and the user has not confirmed it on this phone.
-  /// Nothing is sent until the user confirms the peer.
+  /// Nothing is sent, and no message of the peer shows, until the user
+  /// confirms it.
   peerUnconfirmed,
 }
 
@@ -423,6 +427,8 @@ class ChatSummary {
   /// that came through a community's member list waits or was declined:
   /// the app shows no account IDs of community members, so that the
   /// member list does not hand out what a request by account ID needs.
+  /// `None` as well, without a name, for as long as the user has to choose
+  /// the peer ([`ChatAlert::PeerChoiceNeeded`]).
   final String? peerUserId;
 
   /// Where the chat stands.

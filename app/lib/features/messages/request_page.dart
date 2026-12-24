@@ -191,8 +191,8 @@ class _RequestPageState extends State<RequestPage> {
             ListenableBuilder(
               listenable: Listenable.merge(_actions),
               builder: (context, _) {
-                final free =
-                    !readOnly && !_actions.any((action) => action.running);
+                final busy = _actions.any((action) => action.running);
+                final free = !readOnly && !busy;
                 return Column(
                   spacing: Gaps.s,
                   children: [
@@ -223,20 +223,29 @@ class _RequestPageState extends State<RequestPage> {
                             )
                           : null,
                     ),
-                    UsirButton(
-                      key: const Key('request.decline'),
-                      label: texts.messagesDecline,
-                      rank: ButtonRank.secondary,
-                      busy: _decline.running,
-                      onPressed: free ? () => _onDecline(chat) : null,
+                    // To refuse takes no more than a login.
+                    LoggedInValue(
+                      builder: (context, loggedIn) => UsirButton(
+                        key: const Key('request.decline'),
+                        label: texts.messagesDecline,
+                        rank: ButtonRank.secondary,
+                        busy: _decline.running,
+                        onPressed: loggedIn && !busy
+                            ? () => _onDecline(chat)
+                            : null,
+                      ),
                     ),
-                    UsirButton(
-                      key: const Key('request.block'),
-                      label: texts.messagesBlock,
-                      rank: ButtonRank.plain,
-                      danger: true,
-                      busy: _block.running,
-                      onPressed: free ? () => _onBlock(chat) : null,
+                    LoggedInValue(
+                      builder: (context, loggedIn) => UsirButton(
+                        key: const Key('request.block'),
+                        label: texts.messagesBlock,
+                        rank: ButtonRank.plain,
+                        danger: true,
+                        busy: _block.running,
+                        onPressed: loggedIn && !busy
+                            ? () => _onBlock(chat)
+                            : null,
+                      ),
                     ),
                     UsirButton(
                       key: const Key('request.report'),

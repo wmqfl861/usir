@@ -130,6 +130,10 @@
   "@commonErrorForbidden": {
     "description": "Error: the account has no right to do this."
   },
+  "commonErrorSuspended": "服务器的运营者暂停了你的账号，现在不能这样做。",
+  "@commonErrorSuspended": {
+    "description": "Error: the operator of the user's server has suspended the account, and this is one of the things that it cannot do meanwhile."
+  },
   "commonErrorNotFound": "没有找到，可能已经被删除。",
   "@commonErrorNotFound": {
     "description": "Error: the thing asked for does not exist (any more)."

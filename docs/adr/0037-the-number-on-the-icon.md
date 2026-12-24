@@ -22,7 +22,8 @@ App 里的未读数由存档照“看到了哪里”算（`Archive::total_unread
 7. **@ 了用户的消息，另外出一条通知**，只被下一条 @ 用户的顶掉，不会被后面的闲聊盖住。默认写“有人 @ 你”，不写谁、不写内容；用户在设置里打开以后，写“某某 @ 你：……”。@ 所有人的也算，规则和 App 里的一样：只有群主和管理员的才算数。
 8. **用户正开着的会话不出通知。** App 在前台，那段会话的页面又开着，就不出。上面盖着别的页（例如资料页），或者用户正往回翻、没看到最新的一条，也算开着。会话页打开和关闭时核心库都知道（`usir-ffi` 的 `Core::is_on_screen`），所以收到推送当场就答得出。
 9. **安卓上谁来写图标**：原生安卓和小米、三星由桌面照通知自己数。华为、荣耀和 vivo 的桌面要 App 告诉它，走系统桌面的 `change_badge`；只告诉手机自带的程序，别的 App 占用同一个名字也收不到。不支持的手机只有圆点，或者什么都没有。
-10. **iOS** 上，扩展把数字写进通知，App 在前台时由 App 写。数字变成 0 时，通知栏里留着的也收走。
+10. **iOS** 上，扩展把数字写进通知，App 在前台时由 App 写。
+11. **通知留到那段会话读完。** 打开 App 不等于读过：图标上还有数字，照通知数数的桌面（第 9 条）也要数得出一样的。未读数变了，或者 App 回到前台时，App 问核心库通知栏里那几段会话哪几段还有没读的（`PushApi.unreadAmong`），其余的收走。通知说过的还没有都进存档时，一条也不收；问的那一会儿里又来的也留着。
 
 ## 理由
 
@@ -43,6 +44,7 @@ App 里的未读数由存档照“看到了哪里”算（`Archive::total_unread
 - `core/usir-ffi/src/conversation/on_screen.rs`、`conversation/channel/tests/flows.rs`：哪段会话开着，App 在不在前台。
 - `core/usir-notify/src/notice/tests.rs`：算不算、代表几条、@ 了用户怎样写。
 - `tests/e2e/wp9/android_notice.sh` 在安卓模拟器上从系统里读出每条通知代表几条；`tests/e2e/wp9/ios_notice.sh` 在 iOS 模拟器上从桌面读出图标上的数字，读完以后没有了。
+- 通知读完才收走：`app/test/platform/push_test.dart`，和两个模拟器上的 `android_system.sh`、`ios_notice.sh`；`android_notice.sh` 装的是 App 本身，登录失效以后打开它，通知都不见了。
 - 华为、荣耀、vivo、小米、三星、OPPO 的图标要在真机上看（G3），写进[验证报告 12](../verification/12-android-push-china.md)。各家怎样要这个数字，华为有[说明](https://dev.to/hmscore/how-to-implement-app-icon-badges-4c0d)，荣耀和 vivo 是从推送厂商的文档里查到的（[阿里云](https://help.aliyun.com/document_detail/2841265.html)、[极光](https://docs.jiguang.cn/en/jpush/practice/set_badge)）。
 
 ## 影响

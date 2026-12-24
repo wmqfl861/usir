@@ -1028,6 +1028,15 @@ impl Question {
     fn times(&self) -> usize {
         self.asked.lock().expect("the questions").len()
     }
+
+    /// Waits until the server has it (again).
+    async fn is_asked(self: &Arc<Self>) {
+        let question = Arc::clone(self);
+        let waits = tokio::task::spawn_blocking(move || question.is_there.wait());
+        waits.await.expect("wait for the client");
+        assert!(self.is_there.is_set(), "the client does not ask");
+        self.is_there.clear();
+    }
 }
 
 /// A homeserver with one room, for a client that asks who is in it, or what
@@ -1096,11 +1105,7 @@ impl Members {
 
     /// Waits until the client asks for the whole list.
     async fn asked(&self) {
-        let list = Arc::clone(&self.list);
-        let waits = tokio::task::spawn_blocking(move || list.is_there.wait());
-        waits.await.expect("wait for the client");
-        assert!(self.list.is_there.is_set(), "the client does not ask");
-        self.list.is_there.clear();
+        self.list.is_asked().await;
     }
 
     /// Takes a sync in.
@@ -1429,6 +1434,70 @@ fn a_list_can_come_after_nobody_waits_for_it_any_more() {
         let all = ids(&[(ALICE, "$list"), (BOB, "$list")]);
         assert_eq!((test.everybody().await, test.list.times()), (all, 2));
         assert!(test.syncs(no_news("s4")).await);
+    });
+}
+
+/// A sync does not wait for other news when a list has come, before it or
+/// meanwhile. One that waits asks for the same again.
+#[test]
+fn a_list_that_comes_is_news() {
+    usir_testkit::block_on(async {
+        const LONG: Duration = Duration::from_secs(30);
+        let test = Members::new().await;
+        // What the syncs have asked for since the last call.
+        let asked = || {
+            let mut asked = test.sync.asked.lock().expect("the questions");
+            let asked = asked.drain(..).map(|url| {
+                let values: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+                (values["since"].clone(), values["timeout"].clone())
+            });
+            asked.collect::<Vec<_>>()
+        };
+        let [waits, waits_not] = ["30000", "0"].map(ToOwned::to_owned);
+        let list = SyncItem::Members {
+            room_id: Members::room(),
+        };
+        assert!(!test.syncs(came_to_the_room(2)).await);
+        test.sync.asked.lock().expect("the questions").clear();
+
+        // Nothing has come after an error.
+        test.list
+            .gets(403, r#"{"errcode":"M_FORBIDDEN","error":"Not now"}"#.to_owned());
+        assert_eq!(test.everybody().await.len(), 1);
+        test.sync.gets(200, no_news("s2"));
+        assert_eq!(test.client.sync_once(LONG).await, Ok(Vec::new()));
+        assert_eq!(asked(), [("s1".to_owned(), waits.clone())]);
+
+        test.clock.advance(Duration::from_secs(30));
+        test.has(&[ALICE, BOB].map(|user| member(user, "$list", "join")));
+        test.sync.gets(200, no_news("s3"));
+        for question in [&test.sync, &test.list] {
+            question.is_there.clear();
+            question.goes_on.clear();
+        }
+        let (items, everybody, ()) = futures::join!(test.client.sync_once(LONG), test.everybody(), async {
+            test.sync.is_asked().await;
+            test.list.is_asked().await;
+            test.list.goes_on.set();
+            test.sync.is_asked().await;
+            test.sync.goes_on.set();
+        });
+        assert_eq!(items, Ok(vec![list.clone()]));
+        assert_eq!(everybody, ids(&[(ALICE, "$list"), (BOB, "$list")]));
+        let before = "s2".to_owned();
+        assert_eq!(asked(), [(before.clone(), waits.clone()), (before, waits_not.clone())]);
+
+        // Something was left out, so that a message needs another list.
+        let mut news = changes(2, &[]);
+        news["timeline"]["limited"] = json!(true);
+        assert!(!test.syncs(sync_with("s4", news)).await);
+        let complete = test.client.complete_members(&Members::room()).await;
+        assert_eq!((complete.expect("the whole list").len(), test.list.times()), (2, 3));
+        asked();
+        test.sync.gets(200, no_news("s5"));
+        assert_eq!(test.client.sync_once(LONG).await, Ok(vec![list]));
+        assert_eq!(test.client.sync_once(LONG).await, Ok(Vec::new()));
+        assert_eq!(asked(), [("s4".to_owned(), waits_not), ("s5".to_owned(), waits)]);
     });
 }
 

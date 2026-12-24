@@ -135,6 +135,7 @@ macro_rules! server_conformance_tests {
             a_login_passphrase_is_asked_for,
             a_login_passphrase_can_be_removed,
             the_relay_has_credentials,
+            a_new_account_is_in_good_standing,
             some_calls_need_a_login,
             a_community_is_created_once,
             a_server_says_why_there_is_no_community,
@@ -740,11 +741,20 @@ pub async fn the_relay_has_credentials<H: ServerHarness>(h: &H) {
     assert_eq!(code(refused), M_FORBIDDEN);
 }
 
+/// Only the operator can suspend an account, and the suite is none. What the
+/// server says then is in `tests/e2e/wp10/`.
+pub async fn a_new_account_is_in_good_standing<H: ServerHarness>(h: &H) {
+    let key = h.new_key();
+    let (_, account) = log_in(h, &sign_up_with_key(h, &*key).await).await;
+    assert_eq!(account.suspension().await, Ok(None));
+}
+
 pub async fn some_calls_need_a_login<H: ServerHarness>(h: &H) {
     let server = h.server();
     assert_eq!(code(server.takeover().await), NO_SESSION);
     assert_eq!(code(server.relay_credentials().await), NO_SESSION);
     assert_eq!(code(server.login_guard().await), NO_SESSION);
+    assert_eq!(code(server.suspension().await), NO_SESSION);
     let over = h.with_login(&Session {
         user_id: UserId::new(format!("@nobody:{}", server.address().name)),
         device_id: DeviceId::new("NOBODY"),

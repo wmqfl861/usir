@@ -5,6 +5,7 @@
 
 mod communities;
 mod reports;
+mod standing;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

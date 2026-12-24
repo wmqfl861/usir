@@ -4,8 +4,9 @@
 //! open. It syncs for whoever is logged in, gets the connection back when
 //! that breaks, pauses while the app is in the background or the phone has
 //! no network, and says how it stands ([`Connection`]). On the way it notices
-//! when another phone is taking the account over. Before a system suspends
-//! the app everything comes to rest ([`Online::rest_in_background`]).
+//! when another phone is taking the account over, and when the operator of
+//! the server has suspended it. Before a system suspends the app everything
+//! comes to rest ([`Online::rest_in_background`]).
 //!
 //! For each login it makes the modules that work for it ([`Modules`]): who
 //! the account is, the direct chats, the communities and the messages in
@@ -34,6 +35,7 @@ mod security;
 mod set_up;
 mod settings;
 mod signals;
+mod standing;
 mod syncing;
 #[cfg(test)]
 mod tests;
@@ -58,7 +60,7 @@ use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
 pub use self::own_server::OwnServer;
-pub use self::present::{Kept, Present, changes_only};
+pub use self::present::{Kept, Present, changes_only, together};
 pub use self::profile::OwnProfile;
 use self::rest::Resting;
 pub use self::restoring::RoomKeys;

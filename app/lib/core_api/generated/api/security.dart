@@ -309,7 +309,10 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
   /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
   /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
-  /// or was replaced before.
+  /// or was replaced before. For a key identity whose account is suspended
+  /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
+  /// the server would not let it tell its contacts that the new identity is
+  /// its own.
   ///
   /// Once the server has taken the new identity, this phone does the rest
   /// on its own, also after the network broke in between. When the app is
@@ -571,7 +574,9 @@ sealed class ContactRef with _$ContactRef {
   }) = ContactRef_Member;
 
   /// The peer of a private chat, whether the chat shows its account ID or
-  /// not.
+  /// not. With `ChatAlert::PeerChoiceNeeded` it has none, and the calls
+  /// fail with `USIR_CHAT_IDENTITY_UNCONFIRMED`: the user chooses the peer
+  /// first (`Conversation::choose_peer`).
   const factory ContactRef.chat({
     /// The chat.
     required String chatId,

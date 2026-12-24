@@ -16,7 +16,8 @@ use usir_types::matrix::codes::{EVENT_NOT_AS_SHOWN, ROOM_KEY_INDEX_UNAVAILABLE};
 use usir_types::server_api::reports::{MAX_COMMENT, MAX_DIRECT_BODY, MAX_EVIDENCE};
 use usir_types::server_api::{DirectMessage, Evidence};
 use usir_types::{
-    Archive, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UsirError, server_api,
+    Archive, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
+    server_api,
 };
 
 use crate::api::reports;
@@ -237,6 +238,7 @@ fn is_message(event: &RoomEvent, message: &MessageRecord) -> bool {
 struct Chat<'a> {
     modules: &'a Modules,
     view: ChatView,
+    peer: UserId,
     room_id: RoomId,
 }
 
@@ -247,6 +249,7 @@ impl<'a> Chat<'a> {
         let room_id = record.and_then(|record| record.room_id);
         Ok(Self {
             modules,
+            peer: view.peer.clone().ok_or_else(chats::no_peer)?,
             view,
             room_id: room_id.ok_or_else(|| UsirError::not_found("the private chat has no room"))?,
         })
@@ -255,7 +258,7 @@ impl<'a> Chat<'a> {
     fn target(&self) -> server_api::ReportTarget {
         server_api::ReportTarget::Chat {
             room_id: self.room_id.clone(),
-            user_id: self.view.peer.clone(),
+            user_id: self.peer.clone(),
         }
     }
 
@@ -268,7 +271,7 @@ impl<'a> Chat<'a> {
         let message = archive.message(&self.view.id, &MessageId::new(id.as_str())).await?;
         let message = message.filter(|message| !message.is_note());
         let message = message.ok_or_else(no_message)?;
-        if message.sender != self.view.peer {
+        if message.sender != self.peer {
             return Err(UsirError::invalid_input(
                 "only messages of the other account can be reported",
             ));
@@ -381,7 +384,7 @@ mod tests {
     use usir_core::SystemClock;
     use usir_types::archive::{Mutation, RecalledBy, TimelineNote};
     use usir_types::error_codes::USIR_GOVERNANCE_TARGET_INVALID;
-    use usir_types::{Clock, JoinMode, UserId};
+    use usir_types::{Clock, JoinMode};
 
     use super::*;
     use crate::api::chats::{ChatTarget, ChatsApi, NewChat};
