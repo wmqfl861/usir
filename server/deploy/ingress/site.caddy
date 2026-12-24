@@ -11,3 +11,12 @@ http://{$USIR_SITE_DOMAIN} {
 	import tls_{$USIR_TLS}
 	import website
 }
+
+# Then whoever types the server's own name into a browser is led here. That one address
+# only: whatever else is none of the server's stays refused there.
+(rest_elsewhere) {
+	handle / {
+		redir https://{$USIR_SITE_DOMAIN}/ 302
+	}
+	import rest_no
+}

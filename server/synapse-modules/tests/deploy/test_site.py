@@ -67,7 +67,7 @@ def test_a_website_under_a_name_of_its_own(tmp_path: Path) -> None:
     # How it is served, and the site that is served so.
     assert site(tmp_path) == f"{RULES}\n{OWN_NAME}"
     stored = env(tmp_path)
-    assert (stored["USIR_SITE_DOMAIN"], stored["USIR_SITE_HERE"]) == (SITE, "no")
+    assert (stored["USIR_SITE_DOMAIN"], stored["USIR_SITE_HERE"]) == (SITE, "elsewhere")
     assert stored["USIR_SITE_GOOGLE_CLIENT_ID"] == GOOGLE
     assert stored["USIR_SITE_APPLE_CLIENT_ID"] == APPLE
     assert re.fullmatch(r"usir-site:[0-9a-f]{12}", stored["USIR_SITE_IMAGE"])
@@ -152,11 +152,25 @@ def test_a_website_of_its_own_name_reaches_nothing_of_the_server() -> None:
     for text in (pages, OWN_NAME):
         lines = [line.split("#")[0] for line in text.splitlines()]
         assert not re.search(r"reverse_proxy|forward_auth|import synapse|\blog\b", "\n".join(lines))
-    assert re.findall(r"^\s*import (.+)$", OWN_NAME, re.M) == [
+    own_site = OWN_NAME[: OWN_NAME.index("(rest_elsewhere)")]
+    assert re.findall(r"^\s*import (.+)$", own_site, re.M) == [
         "to_https",
         "port443",
         "tls_{$USIR_TLS}",
         "website",
+    ]
+
+
+def test_the_servers_name_leads_to_a_website_elsewhere() -> None:
+    rest = OWN_NAME[OWN_NAME.index("(rest_elsewhere) {") :]
+    # The one address without a path, always to the same page; the rest is refused as before.
+    assert [line.strip() for line in rest.splitlines()] == [
+        "(rest_elsewhere) {",
+        "handle / {",
+        "redir https://{$USIR_SITE_DOMAIN}/ 302",
+        "}",
+        "import rest_no",
+        "}",
     ]
 
 
@@ -552,7 +566,7 @@ def test_without_the_option_the_pages_go_and_what_was_given_stays(tmp_path: Path
 def summary(domain: str = SITE, **settings: str) -> str:
     done = bash(
         "install.sh",
-        ("site_summary",),
+        ("built_in", "site_summary"),
         "site_summary",
         env={
             "root": str(ROOT),

@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -26,8 +27,13 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 
-from tests.deploy.scripts import DEPLOY, bash, configure, constants
-from usir_synapse.common.constants import APP_ID, PUSH_SERVICES
+from tests.deploy.scripts import DEPLOY, ROOT, bash, configure, constants
+from usir_synapse.common.constants import (
+    APP_ID,
+    PUSH_GATEWAY_URL,
+    PUSH_SERVICES,
+    PUSH_VAPID_PUBLIC_KEY,
+)
 
 PUSH = "push.example.org"
 VAPID = "secrets/push/vapid_private_key.pem"
@@ -148,6 +154,38 @@ def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
     lost = configure(tmp_path)
     assert lost.returncode == 1 and "USIR_PUSH_VAPID_KEY" in lost.stderr
     assert not (tmp_path / VAPID).exists()
+
+
+def test_the_closing_notes_compare_the_gateway_with_what_the_app_has(tmp_path: Path) -> None:
+    """The app asks every homeserver to push to the gateway that is built into it, and its
+    Android phones bind their addresses to that gateway's key."""
+    elsewhere = configure(tmp_path, "--push-domain", PUSH).stdout
+    assert f"App 里写的地址是 {PUSH_GATEWAY_URL}，和这里的不同" in elsewhere
+
+    here = urlsplit(PUSH_GATEWAY_URL).hostname or ""
+    made = configure(tmp_path, "--push-domain", here).stdout
+    assert "App 里写的地址" not in made and "App 里写的 VAPID 公钥不是这一个" in made
+
+    # What the app of a later version has in it: the key that was printed.
+    (key,) = re.findall(r"VAPID 公钥 +(\S+)$", made, re.M)
+    later = tmp_path / "later/web/shared/constants.ts"
+    later.parent.mkdir(parents=True)
+    now = (ROOT / "web/shared/constants.ts").read_text(encoding="utf-8")
+    later.write_text(now.replace(PUSH_VAPID_PUBLIC_KEY, key), encoding="utf-8")
+    done = bash(
+        "install.sh",
+        ("vapid_public_key", "built_in", "push_summary"),
+        "push_summary",
+        env={
+            "root": str(tmp_path / "later"),
+            "HOME_DIR": str(tmp_path),
+            "PUSH_DOMAIN": here,
+            "PUSH_APP_ID": "",
+            "HAS_APNS": "0",
+        },
+    )
+    assert done.returncode == 0, done.stderr
+    assert key in done.stdout and "App 里写的" not in done.stdout
 
 
 def test_the_android_apps_are_web_push_and_apple_needs_a_key(

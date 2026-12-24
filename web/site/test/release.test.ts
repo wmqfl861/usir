@@ -9,6 +9,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
 import { ReleaseError, readAndroidFiles, readRelease } from "../tools/release.ts";
 import { PUBLIC_KEY, SIGNATURE, SignedError } from "../tools/signed.ts";
 import { TestKey } from "./signing.ts";
@@ -21,6 +22,8 @@ const SCHEMA = JSON.parse(
 );
 const PACKAGE = Buffer.from("PK\u0003\u0004 not really a package");
 
+const HERE = `https://${WEBSITE_DOMAIN}`;
+
 const first = new TestKey(0);
 const second = new TestKey(32);
 const third = new TestKey(64);
@@ -30,7 +33,7 @@ const VERSION = {
   ctx: "usir:android-release:v1",
   version_code: 12,
   version_name: "1.2.0",
-  url: "https://usir.example/android/usir-1.2.0.apk",
+  url: `${HERE}/android/usir-1.2.0.apk`,
   sha256: createHash("sha256").update(PACKAGE).digest("hex"),
   size: PACKAGE.length,
   min_version_code: 3,
@@ -90,18 +93,18 @@ describe("the list", () => {
     ["version_name", { version_name: "1".repeat(65) }],
     ["min_version_code is not", { min_version_code: 0 }],
     ["not there yet", { min_version_code: 13 }],
-    ["url is not an https", { url: "http://usir.example/android/usir-1.2.0.apk" }],
+    ["url is not an https", { url: `http://${WEBSITE_DOMAIN}/android/usir-1.2.0.apk` }],
     ["url is not an https", { url: "https://" }],
     ["url is not an https", { url: "javascript:alert(1)" }],
     ["plain address", { url: "https://user@files.example.net/usir.apk" }],
     ["plain address", { url: "https://files.example.net/usir.apk#now" }],
     ["plain address", { url: "https://files.example.net/a/../usir.apk" }],
-    ["on the website, but not", { url: "https://usir.example/usir-1.2.0.apk" }],
-    ["on the website, but not", { url: "https://usir.example/android/usir-1.1.0.apk" }],
+    ["on the website, but not", { url: `${HERE}/usir-1.2.0.apk` }],
+    ["on the website, but not", { url: `${HERE}/android/usir-1.1.0.apk` }],
     ["on the website, but not", { version_name: "1.2 0" }],
-    ["on the website, but not", { url: "https://usir.example/android/usir-1.2.0.zip" }],
-    ["on the website, but not", { url: "https://usir.example/android/usir-1.2.0.apk?x=1" }],
-    ["on the website, but not", { url: "https://usir.example/android/x/usir-1.2.0.apk" }],
+    ["on the website, but not", { url: `${HERE}/android/usir-1.2.0.zip` }],
+    ["on the website, but not", { url: `${HERE}/android/usir-1.2.0.apk?x=1` }],
+    ["on the website, but not", { url: `${HERE}/android/x/usir-1.2.0.apk` }],
     ["sha256", { sha256: "AB".repeat(32) }],
     ["size", { size: 0 }],
     ["zh-Hans", { notes: { en: "Several fixes" } }],

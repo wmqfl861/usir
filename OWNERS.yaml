@@ -609,6 +609,12 @@ paths:
   - pattern: docs/privacy/
     owner: wp10
 
+  # What to do in which order before the official server opens (WP10); every
+  # work package keeps its own steps up to date.
+  - pattern: docs/launch.md
+    owner: shared
+    note: 各工作包改自己负责的那几步
+
   # Protocol documents and threat models: one file per work package, named wpN-*.
   - pattern: docs/protocol/wp4-*
     owner: wp4
