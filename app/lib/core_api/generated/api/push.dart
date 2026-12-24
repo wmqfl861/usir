@@ -57,6 +57,12 @@ abstract class PushApi implements RustOpaqueInterface {
   /// change.
   Stream<PushState> state();
 
+  /// Which of `room_ids` have messages that the user has not read yet: a
+  /// notice stays until its conversation is read. The app asks after each
+  /// number of [`Self::badge`] and whenever it comes to the front, with the
+  /// rooms that the phone shows notices about, and takes the others away.
+  Future<List<String>> unreadAmong({required List<String> roomIds});
+
   /// No signals go to this phone any more: the system has withdrawn the
   /// target, or the user wants it so. Logging out ends the registration by
   /// itself.

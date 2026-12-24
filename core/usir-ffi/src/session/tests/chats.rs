@@ -67,7 +67,7 @@ impl Phone {
         Screen::of(chats::settings(&self.core, chat.to_owned()))
     }
 
-    async fn send(&self, chat: &str, body: &str) {
+    pub(crate) async fn send(&self, chat: &str, body: &str) {
         let content = Map::from_iter([("msgtype", "m.text"), ("body", body)].map(|(k, v)| (k.to_owned(), v.into())));
         let chat = ConversationId::new(chat);
         let sent = self

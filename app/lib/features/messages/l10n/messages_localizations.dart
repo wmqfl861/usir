@@ -141,6 +141,12 @@ abstract class MessagesLocalizations {
   /// **'没有名字的账号'**
   String get messagesNameless;
 
+  /// Stands for the name of the other person in a private chat that came back from the server with more than one other account, until the user has chosen which of them it is.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有选定对方'**
+  String get messagesUnchosen;
+
   /// What screen readers say for the sign of a chat whose notifications are off.
   ///
   /// In zh, this message translates to:
@@ -579,11 +585,11 @@ abstract class MessagesLocalizations {
   /// **'找不到这个账号，或者对方还没有设好加密。请核对账号 ID，或者请对方打开一次 App。'**
   String get messagesErrorUnavailable;
 
-  /// Error: the peer's identity changed since the user last accepted it.
+  /// Error: the user has to confirm the other person first. Their identity changed since the user last accepted it, or the chat with them came back from the server without what the phone knew. The page of that chat says which, and leads to where the user can confirm.
   ///
   /// In zh, this message translates to:
-  /// **'对方的身份变了，要先确认是本人。什么都没有发出去。'**
-  String get messagesErrorIdentityChanged;
+  /// **'要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。'**
+  String get messagesErrorUnconfirmed;
 
   /// Error: the peer is changing its identity key right now. The placeholder is one of the commonWait texts.
   ///

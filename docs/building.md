@@ -86,7 +86,7 @@ keytool -genkeypair -keystore ~/my-app.p12 -storetype PKCS12 -alias my-app -keya
 
 ## iPhone
 
-苹果只让在苹果电脑上编：Apple 芯片的 Mac，Xcode 16.4 或更新的，[CocoaPods](https://cocoapods.org)（`brew install cocoapods`）。Xcode 装好以后先打开一次，同意它的许可。取源码、装 Rust、装 Flutter 都和“安卓”一节的一样，那三段命令在 Mac 上也能用。
+苹果只让在苹果电脑上编：Apple 芯片的 Mac，Xcode 26 或更新的（流水线用的就是它，App Store 也[只收用它编的](https://developer.apple.com/news/upcoming-requirements?id=07242025a)），[CocoaPods](https://cocoapods.org)（`brew install cocoapods`）。Xcode 装好以后先打开一次，同意它的许可。取源码、装 Rust、装 Flutter 都和“安卓”一节的一样，那三段命令在 Mac 上也能用。
 
 先在模拟器上看看。打开一个模拟器（`open -a Simulator`），然后在源码的目录里：
 

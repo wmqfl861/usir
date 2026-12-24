@@ -3,9 +3,9 @@
 #
 # Android hears of new messages while the app is not running:
 #
-#   tests/e2e/wp9/android_notice.sh <device> <debug apk>
+#   tests/e2e/wp9/android_notice.sh <device>
 #
-# Installs the app, opens it once and ends it. Then:
+# Builds the app and installs it, opens it once and ends it. Then:
 #
 #   1. A push arrives for this phone, encrypted like those of the push gateway
 #      (PushStandIn.kt, in debug builds). It starts the app's process anew,
@@ -21,19 +21,19 @@
 #      screen that hides what is private says no more than that there is a
 #      message. The words are in the language of the app.
 #   4. When the homeserver ends the login, so does the app the connection. All
-#      notifications go when the app opens.
+#      notifications go when the app opens: without a login nothing is unread.
 #
 # At the end the app is gone again.
 
 set -euo pipefail
 
-if [ $# -ne 2 ]; then
-  echo "usage: $0 <device> <debug apk>" >&2
+if [ $# -ne 1 ]; then
+  echo "usage: $0 <device>" >&2
   exit 2
 fi
 serial="$1"
-apk="$2"
-here="$(dirname "$0")"
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
 # Nobody is logged in.
@@ -89,8 +89,10 @@ leave() {
   until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
 }
 
+(cd "$root/app" && flutter build apk --debug --target-platform "$platform")
 # With every permission that a user could give it: to show notifications.
-timeout 120 "$adb" -s "$serial" install -r -t -g "$apk" </dev/null >/dev/null || fail 'the app is not installed'
+timeout 120 "$adb" -s "$serial" install -r -t -g "$root/app/build/app/outputs/flutter-apk/app-debug.apk" \
+  </dev/null >/dev/null || fail 'the app is not installed'
 shell "am start -W -n $package/.MainActivity" >/dev/null
 leave
 until_true 20 has_ended || fail 'the app does not end'
@@ -133,7 +135,7 @@ connection_fails() {
   {
     shell 'dumpsys notification --noredact' | grep -A 70 "NotificationRecord(.*pkg=$package .*id=[13] "
     cat "$homeserver_log"
-    shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60
+    shell 'logcat -d -v time' | grep -E 'usir|flutter|ActivityManager|ForegroundService' | tail -n 60
     its_network
     shell "toybox nc -w 5 10.0.2.2 $port </dev/null" && echo 'the phone itself reaches the homeserver'
   } >&2 || true
@@ -235,7 +237,7 @@ until_true 20 has_no_connection_notice || connection_fails 'the connection does 
 echo 'the connection ended with the login'
 tap_notice 叫你上线
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
-until_true 20 has_no_notice || fail 'a notification is still there'
+until_true 60 has_no_notice || connection_fails 'a notification is still there'
 echo 'the notifications are gone'
 
 for number in $(seq "$messages"); do

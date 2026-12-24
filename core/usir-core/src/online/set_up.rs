@@ -26,14 +26,39 @@ pub(super) struct Contact {
     /// How many times the user had come back to the app by then, or the phone
     /// had got another network: what failed before may work now.
     pub(super) returns: u64,
+    /// How often the user is just bringing the keys of the account to this
+    /// phone ([`Restoring`]).
+    pub(super) restores: u32,
+}
+
+/// While this is there, the user is bringing the keys of the account to this
+/// phone, which leaves them alone until then: it would fetch the room keys at
+/// the same time. Afterwards it sets itself up with what it has got, whichever
+/// way that has ended.
+pub(super) struct Restoring(watch::Sender<Contact>);
+
+impl Restoring {
+    pub(super) fn new(contact: &watch::Sender<Contact>) -> Self {
+        contact.send_modify(|contact| contact.restores += 1);
+        Self(contact.clone())
+    }
+}
+
+impl Drop for Restoring {
+    fn drop(&mut self) {
+        self.0.send_modify(|contact| {
+            contact.restores -= 1;
+            contact.changes += 1;
+        });
+    }
 }
 
 /// Has `identity` set up what it can, once this phone has the account and the
 /// server is there: then, once a day, and after a change of the account's
 /// devices or keys. After a failure it tries again soon, and at once when the
 /// user is back: some of it needs a phone that is unlocked. Not while another
-/// phone is taking the account over, for that one does it then. Tells `says`
-/// how far it is.
+/// phone is taking the account over, for that one does it then, nor during
+/// [`Restoring`]. Tells `says` how far it is.
 pub(super) async fn keep_set_up(
     identity: Arc<DeviceIdentity>,
     turn: Turn,
@@ -48,7 +73,7 @@ pub(super) async fn keep_set_up(
     let mut pace = Pace::new(clock.now(), *contact.borrow());
     while contact.changed().await.is_ok() {
         let now = *contact.borrow_and_update();
-        if !pace.is_due(clock.now(), now) || turn.ends() {
+        if now.times == 0 || now.restores > 0 || !pace.is_due(clock.now(), now) || turn.ends() {
             continue;
         }
         let done = identity.set_up().await;

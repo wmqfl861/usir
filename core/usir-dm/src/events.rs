@@ -11,9 +11,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use usir_types::error_codes::USIR_GOVERNANCE_SERVER_BLOCKED;
-use usir_types::identity::ChainEnd;
+use usir_types::identity::{ChainEnd, RecordedIdentity};
 use usir_types::matrix::{CreateRoom, StateEvent};
-use usir_types::{CommunityRef, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{CommunityRef, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
 use crate::chat::Registration;
 use crate::delivery::is_uuid_v7;
@@ -38,6 +38,9 @@ pub const PEER_RECORD_CTX: &str = "usir:dm-peer:v1";
 /// The field of a member event with which a server says why it acted on the
 /// membership (`field.org.usir.cause`).
 const CAUSE: &str = "org.usir.cause";
+/// The field that the creation of every room of a community has
+/// (`field.org.usir.origin`).
+const ORIGIN: &str = "org.usir.origin";
 
 /// The longest note of a request, in characters.
 pub const MAX_NOTE_CHARS: usize = 500;
@@ -55,6 +58,12 @@ pub fn chat_room(peer: &UserId) -> CreateRoom {
         initial_state: vec![StateEvent::new(MARKER, json!({ "v": VERSION }))],
         ..CreateRoom::default()
     }
+}
+
+/// Whether the content that a room was created with is that of a space, or of
+/// another room of a community.
+pub(crate) fn is_of_community(creation: &Value) -> bool {
+    ["type", ORIGIN].iter().any(|field| creation.get(field).is_some())
 }
 
 /// The note of a request. Once the other account accepted, it is the first
@@ -251,12 +260,12 @@ impl PolicyMessage {
 }
 
 /// The `source` of every peer record: the user confirmed the peer, by starting
-/// or accepting the chat or when asked about a changed identity. No other
+/// or accepting the chat or when asked about its identity. No other
 /// registration is written.
 const CONFIRMED: &str = "confirmed";
 
 /// The peer record before it is sealed ([`PEER_RECORD`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerRecord {
     v: u64,
     room_id: RoomId,
@@ -264,11 +273,17 @@ pub struct PeerRecord {
     /// In base64url, as every key of C4; Matrix and C2 write the same bytes
     /// in the standard alphabet.
     peer_master_key: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     chain_end: Option<ChainEnd>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     declaration_ts: Option<i64>,
-    source: &'static str,
+    source: String,
+    /// `true` when the user met the peer or confirmed this very identity when
+    /// asked, and `null` otherwise. Both are as long as the other: the server
+    /// sees how long the sealed record is, and does not learn from that whom
+    /// the user confirmed.
+    #[serde(default)]
+    identity_confirmed: Option<bool>,
     updated_ts: i64,
 }
 
@@ -284,7 +299,8 @@ impl PeerRecord {
             peer_master_key: registration.master_key.as_str().replace('+', "-").replace('/', "_"),
             chain_end,
             declaration_ts,
-            source: CONFIRMED,
+            source: CONFIRMED.to_owned(),
+            identity_confirmed: registration.confirmed.then_some(true),
             updated_ts: registration.updated.as_millis(),
         }
     }
@@ -293,6 +309,74 @@ impl PeerRecord {
     pub fn to_value(&self) -> Value {
         serde_json::to_value(self).expect("the record serializes")
     }
+
+    /// Whether a later version of the app wrote `record`, whose fields may
+    /// mean something else.
+    pub(crate) fn is_newer(record: &Value) -> bool {
+        record["v"].as_u64() > Some(VERSION)
+    }
+
+    /// Reads the record of the chat in `room` after it was opened. `None` for
+    /// a malformed one, and for one that says nothing: whose registration was
+    /// taken from the members of the room and that no user confirmed. No
+    /// current version writes such a one.
+    pub(crate) fn from_value(room: &RoomId, record: &Value) -> Option<Self> {
+        let record = Self::deserialize(record).ok()?;
+        let is_account = |user: &UserId| {
+            let has = |part: Option<&str>| part.is_some_and(|part| !part.is_empty());
+            has(user.localpart()) && has(user.server_name())
+        };
+        let fits = record.v == VERSION
+            && record.room_id == *room
+            && is_account(&record.peer)
+            && is_key(&record.peer_master_key)
+            && record.chain_end.is_some() == record.declaration_ts.is_some()
+            && record.source == CONFIRMED
+            && is_clock(Timestamp::from_millis(record.updated_ts));
+        fits.then_some(record)
+    }
+
+    /// The account that is the peer.
+    pub(crate) fn peer(&self) -> &UserId {
+        &self.peer
+    }
+
+    /// The registration that it keeps.
+    pub(crate) fn registration(&self) -> Registration {
+        Registration {
+            master_key: MasterKey::new(self.peer_master_key.replace('-', "+").replace('_', "/")),
+            declared: self.chain_end.clone().zip(self.declaration_ts),
+            confirmed: self.identity_confirmed == Some(true),
+            updated: Timestamp::from_millis(self.updated_ts),
+        }
+    }
+
+    /// What it says about a key identity that had declared itself; `None` for
+    /// any other peer.
+    pub(crate) fn recorded_identity(&self) -> Option<RecordedIdentity> {
+        let registration = self.registration();
+        let (chain_end, declaration_ts) = registration.declared?;
+        Some(RecordedIdentity {
+            master_key: registration.master_key,
+            chain_end,
+            declaration_ts,
+            updated_ts: self.updated_ts,
+        })
+    }
+
+    /// Whether `ours` takes the place of this record on the server: it says
+    /// something else, and is not from before it.
+    pub(crate) fn gives_way_to(&self, ours: &Self) -> bool {
+        self != ours && self.updated_ts <= ours.updated_ts
+    }
+}
+
+/// Whether `text` is the base64url of the 32 bytes of a key.
+fn is_key(text: &str) -> bool {
+    let is_letter = |letter: u8| letter.is_ascii_alphanumeric() || letter == b'-' || letter == b'_';
+    // The last letter has bits to spare, which are zero.
+    let ends_well = text.ends_with(|letter| "AEIMQUYcgkosw048".contains(letter));
+    text.len() == 43 && text.bytes().all(is_letter) && ends_well
 }
 
 #[cfg(test)]
@@ -319,6 +403,101 @@ mod tests {
                 assert_eq!(again(example).as_ref(), Ok(example), "{event_type}");
             }
         }
+    }
+
+    /// The first example of the schema before it is sealed is of a peer that
+    /// the user confirmed, and the second one of what no version writes any
+    /// more.
+    #[test]
+    fn a_peer_record_says_whom_the_user_confirmed() {
+        let schema = include_str!("../../../contracts/events/dm/org.usir.dm.peer.schema.json");
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let examples = schema["x-usir"]["plaintext_examples"].as_array().unwrap();
+        let [confirmed, of_the_members] = &examples[..] else {
+            panic!("other examples: {examples:?}")
+        };
+        let room = RoomId::new(confirmed["room_id"].as_str().unwrap());
+        assert_eq!(PeerRecord::from_value(&room, of_the_members), None);
+        let record = PeerRecord::from_value(&room, confirmed).unwrap();
+        assert_eq!(record.peer().as_str(), confirmed["peer"]);
+        let registration = record.registration();
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        assert_eq!(registration.master_key, MasterKey::new(key));
+        assert!(!registration.confirmed, "written by a version that did not say");
+        assert_eq!(json!(registration.updated), confirmed["updated_ts"]);
+        let (end, ts) = registration.declared.clone().unwrap();
+        assert_eq!(
+            (json!(end), json!(ts)),
+            (confirmed["chain_end"].clone(), confirmed["declaration_ts"].clone())
+        );
+
+        // What this version writes says it, and is as long either way.
+        let written = |confirmed| {
+            let registration = Registration {
+                confirmed,
+                ..registration.clone()
+            };
+            let record = PeerRecord::new(room.clone(), record.peer().clone(), &registration);
+            let value = record.to_value();
+            assert_eq!(PeerRecord::from_value(&room, &value), Some(record.clone()));
+            assert_eq!(record.registration(), registration);
+            value
+        };
+        let (asked, unasked) = (written(true), written(false));
+        assert_eq!(asked["identity_confirmed"], true);
+        assert_eq!(asked.to_string().len(), unasked.to_string().len());
+        let mut expected = confirmed.clone();
+        expected["identity_confirmed"] = Value::Null;
+        assert_eq!(unasked, expected);
+    }
+
+    #[test]
+    fn a_peer_record_that_the_schema_excludes_says_nothing() {
+        let room = RoomId::new("!room:s");
+        let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        let end = json!({ "length": 1, "key": key });
+        let record = json!({
+            "v": 1,
+            "room_id": room,
+            "peer": "@peer:s",
+            "peer_master_key": key,
+            "source": "confirmed",
+            "updated_ts": 5,
+        });
+        assert!(PeerRecord::from_value(&room, &record).is_some());
+        for (field, value) in [
+            ("v", json!(0)),
+            ("v", json!(2)),
+            ("room_id", json!("!other:s")),
+            ("peer", json!("peer")),
+            ("peer", json!("@:s")),
+            ("peer", json!("@peer:")),
+            ("peer_master_key", json!(key[1..])),
+            ("peer_master_key", json!(key.replace("Hh8", "Hh9"))),
+            ("peer_master_key", json!(key.replace('E', "+"))),
+            ("chain_end", end.clone()),
+            ("declaration_ts", json!(5)),
+            ("source", json!("somebody")),
+            ("updated_ts", json!(-1)),
+            ("updated_ts", json!(MAX_CLOCK + 1)),
+        ] {
+            let mut other = record.clone();
+            other[field] = value.clone();
+            assert_eq!(PeerRecord::from_value(&room, &other), None, "{field}: {value}");
+        }
+        for field in ["v", "room_id", "peer", "peer_master_key", "source", "updated_ts"] {
+            let mut other = record.clone();
+            other.as_object_mut().unwrap().remove(field);
+            assert_eq!(PeerRecord::from_value(&room, &other), None, "{field}");
+        }
+        let mut of_a_key_identity = record.clone();
+        (of_a_key_identity["chain_end"], of_a_key_identity["declaration_ts"]) = (end, json!(5));
+        assert!(PeerRecord::from_value(&room, &of_a_key_identity).is_some());
+
+        assert!(!PeerRecord::is_newer(&record));
+        let mut newer = record;
+        newer["v"] = json!(2);
+        assert!(PeerRecord::is_newer(&newer));
     }
 
     #[test]

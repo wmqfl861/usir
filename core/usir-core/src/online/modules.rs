@@ -32,7 +32,7 @@ use super::channels;
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
 use super::security::SecurityKeeper;
-use super::set_up::{Contact, keep_set_up};
+use super::set_up::{Contact, Restoring, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
@@ -106,6 +106,11 @@ impl Modules {
     pub(super) async fn keys_may_have_changed(&self) {
         self.keys_have_changed();
         self.security.look().await;
+    }
+
+    /// The user starts to bring the keys of the account to this phone.
+    pub(super) fn start_restoring(&self) -> Restoring {
+        Restoring::new(&self.contact)
     }
 }
 

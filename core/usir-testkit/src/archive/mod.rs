@@ -4,26 +4,29 @@
 //! SQLCipher archive in `usir-store`.
 
 pub mod conformance;
+mod files;
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window,
-    draft_record,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, FileReader, FileRecord, FileSpace, FileWriter,
+    Imported, MessageRecord, Mutation, Window, draft_record,
 };
-use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Timestamp, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, FileId, MessageId, Result, Timestamp, UsirError};
 
+use self::files::{Files, MemoryFileReader, MemoryFileWriter};
 use crate::broadcast::Subscribers;
 
 /// An [`Archive`] in memory. A commit applies to a copy of the data and
 /// replaces the original only when every mutation succeeded, so a failed
 /// commit changes nothing.
 pub struct MemoryArchive {
-    inner: Mutex<Inner>,
+    /// Whoever writes a file has it as well.
+    inner: Arc<Mutex<Inner>>,
 }
 
 struct Inner {
@@ -31,6 +34,19 @@ struct Inner {
     subscribers: Subscribers<Vec<ArchiveChange>>,
     /// The next commit fails.
     fails: bool,
+    /// How many files were begun so far, for their names.
+    files_begun: u64,
+    /// The files that somebody writes.
+    written: HashSet<FileId>,
+}
+
+impl Inner {
+    /// Every subscriber gets the changes, unless there are none.
+    fn tell(&mut self, changes: &Vec<ArchiveChange>) {
+        if !changes.is_empty() {
+            self.subscribers.send(changes);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -39,6 +55,7 @@ struct Data {
     settings: BTreeMap<String, Value>,
     /// Records by module, then by key.
     records: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+    files: Files,
 }
 
 #[derive(Clone)]
@@ -54,11 +71,13 @@ impl MemoryArchive {
     /// An empty archive.
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(Inner {
+            inner: Arc::new(Mutex::new(Inner {
                 data: Data::default(),
                 subscribers: Subscribers::new(),
                 fails: false,
-            }),
+                files_begun: 0,
+                written: HashSet::new(),
+            })),
         }
     }
 
@@ -198,6 +217,7 @@ impl Data {
                 let (module, key) = draft_record(&id);
                 let (module, value) = (module.to_owned(), None);
                 self.apply(Mutation::SetRecord { module, key, value }, changes)?;
+                self.files.go_with(&id, None);
                 if self.conversations.remove(&id).is_some() {
                     changes.push(ArchiveChange::ConversationDeleted { id });
                 }
@@ -218,8 +238,12 @@ impl Data {
                 match conversation.messages.get(&id) {
                     Some(existing) if *existing == message => return Ok(()),
                     Some(_) => {
+                        let is_taken_back = message.recalled_by().is_some();
                         conversation.remove(&id);
                         conversation.insert(message);
+                        if is_taken_back {
+                            self.files.go_with(&conversation_id, Some(&id));
+                        }
                         changes.push(ArchiveChange::MessageUpdated {
                             conversation: conversation_id,
                             id,
@@ -240,6 +264,7 @@ impl Data {
             } => {
                 let conversation = self.conversation_mut(&conversation_id)?;
                 if conversation.remove(&id) {
+                    self.files.go_with(&conversation_id, Some(&id));
                     changes.push(ArchiveChange::MessageDeleted {
                         conversation: conversation_id,
                         id,
@@ -278,11 +303,11 @@ impl Data {
                     changes.push(ArchiveChange::RecordChanged { module, key });
                 }
             }
-            Mutation::PutFile { .. }
-            | Mutation::SetFileNote { .. }
-            | Mutation::DeleteFile { .. }
-            | Mutation::ClearFiles { .. }
-            | Mutation::TrimCopies { .. } => return Err(UsirError::unsupported("files")),
+            Mutation::PutFile { id, owner } => self.put_file(id, owner, changes)?,
+            Mutation::SetFileNote { id, module, value } => self.note_file(&id, module, value)?,
+            Mutation::DeleteFile { id } => self.delete_file(&id, changes),
+            Mutation::ClearFiles { conversation, role } => self.clear_files(&conversation, role, changes),
+            Mutation::TrimCopies { bytes } => self.trim_copies(bytes),
         }
         Ok(())
     }
@@ -377,9 +402,7 @@ impl Archive for MemoryArchive {
             data.apply(mutation, &mut changes)?;
         }
         inner.data = data;
-        if !changes.is_empty() {
-            inner.subscribers.send(&changes);
-        }
+        inner.tell(&changes);
         Ok(changes)
     }
 
@@ -513,10 +536,53 @@ impl Archive for MemoryArchive {
             }
             imported.added += u64::from(changes.len() > before);
         }
-        if !changes.is_empty() {
-            inner.subscribers.send(&changes);
-        }
+        inner.tell(&changes);
         Ok(imported)
+    }
+
+    async fn create_file(&self, _size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        Ok(Box::new(MemoryFileWriter::create(&self.inner)))
+    }
+
+    async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
+        Ok(Box::new(MemoryFileWriter::resume(id, &self.inner)?))
+    }
+
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        Ok(Arc::new(MemoryFileReader::open(id, &self.inner)?))
+    }
+
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        Ok(self.lock().data.files.of_messages(conversation, messages))
+    }
+
+    async fn copied_file(&self, name: &str) -> Result<Option<FileRecord>> {
+        Ok(self.lock().data.files.copy(name))
+    }
+
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        Ok(self.lock().data.files.noted(module))
+    }
+
+    async fn message_files(&self, after: Option<&FileId>, limit: usize) -> Result<Vec<FileRecord>> {
+        Ok(self.lock().data.files.after(after, limit))
+    }
+
+    /// What the messages and the records say, and nothing for the rest.
+    async fn bytes(&self) -> Result<u64> {
+        let inner = self.lock();
+        let messages = inner.data.conversations.values().flat_map(|c| c.messages.values());
+        let messages = messages.map(|message| message.content.to_string().len());
+        let records = inner.data.records.values().flat_map(BTreeMap::values).map(Vec::len);
+        Ok(messages.chain(records).sum::<usize>() as u64)
+    }
+
+    async fn file_space(&self) -> Result<Vec<FileSpace>> {
+        Ok(self.lock().data.files.space())
+    }
+
+    async fn copied_bytes(&self) -> Result<u64> {
+        Ok(self.lock().data.files.copied_bytes())
     }
 }
 
@@ -527,8 +593,8 @@ pub struct MemoryArchiveHarness;
 
 #[async_trait]
 impl conformance::ArchiveHarness for MemoryArchiveHarness {
-    async fn open(&self) -> std::sync::Arc<dyn Archive> {
-        std::sync::Arc::new(MemoryArchive::new())
+    async fn open(&self) -> Arc<dyn Archive> {
+        Arc::new(MemoryArchive::new())
     }
 }
 

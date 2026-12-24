@@ -11,7 +11,7 @@ use usir_security::provider::SetUp;
 use usir_types::archive::{self, ConversationKind, ConversationRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes;
-use usir_types::{Archive, ConversationId, Timestamp};
+use usir_types::{Archive, ConversationId, RoomId, Timestamp};
 
 use super::modules::{Spot, in_time, request_to, start_chat};
 use super::*;
@@ -134,6 +134,39 @@ async fn only_whom_the_user_wants_is_a_contact() {
         .with(|modules| async move { modules.chats.block(user, None, true).await });
     blocked.await.unwrap();
     assert_eq!(alice.writes_contacts().await, (text, listed));
+}
+
+/// After a restore from the server alone, the user has yet to say whether they
+/// know the peer of a chat, or even which account it is.
+#[tokio::test]
+async fn a_contact_that_the_user_has_to_confirm_has_no_link() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let chat = |room: &str, peer: &str| {
+        let data = json!({
+            "v": 1,
+            "room_id": room,
+            "peer": peer,
+            "state": "active",
+            "room_checked": true,
+            "checked": 0,
+            "policy": { "never_server": false, "hide_ip": false, "clock": 0 },
+            "last_activity": 0,
+        });
+        let room = RoomId::new(room);
+        Mutation::PutConversation(ConversationRecord {
+            id: ConversationId::of_direct_chat(&room),
+            kind: ConversationKind::Direct,
+            room_id: Some(room),
+            last_activity: Timestamp::from_millis(0),
+            data,
+        })
+    };
+    let chats = vec![chat("!one", "@ben:example.org"), chat("!two", "")];
+    alice.modules().await.archive.commit(chats).await.unwrap();
+    let (text, listed) = alice.writes_contacts().await;
+    assert_eq!(text, "usir-contacts-v1\n\n2026-12-24\n\n联系人\n\n@ben:example.org\n");
+    assert_eq!(listed.contacts, 1);
 }
 
 /// The user hears of it at once, rather than getting some of them as if that

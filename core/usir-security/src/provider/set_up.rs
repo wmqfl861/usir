@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState};
 use usir_types::identity::{IdentityProvider as _, OwnDeclaration, codes};
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{ErrorKind, Result, Timestamp, UsirError};
+use usir_types::{ErrorKind, MasterKey, Result, Timestamp, UsirError};
 
 use super::record_key::{Owner, not_held};
 use super::{DeviceIdentity, is_not_readable, master_key_bytes};
@@ -132,6 +132,7 @@ impl DeviceIdentity {
         set_up.and_then(|set_up| fetched.map(|()| set_up))
     }
 
+    /// Fails while a key rotation pauses this device.
     pub(super) fn check_not_rotating(&self) -> Result<()> {
         if !self.crypto.paused_for_key_rotation()? {
             return Ok(());
@@ -195,12 +196,7 @@ impl DeviceIdentity {
         if shown.has_private_keys {
             return Ok(Holding::Before);
         }
-        // Not when the account shows another identity than the one that this
-        // device held: the user may have reset it on another phone, and the
-        // server may have brought back the one from before a reset, whose keys
-        // are under the same seed.
-        let last = self.crypto.last_held_master_key().await?;
-        if own.is_none() || last.is_some() && last != shown.master_key {
+        if own.is_none() || self.held_another_than(shown.master_key.as_ref()).await? {
             return Ok(Holding::Not(SetUp::NotHeld));
         }
         let recovery = self.recovery_secret().await?;
@@ -211,6 +207,16 @@ impl DeviceIdentity {
             }
         }
         Ok(missing)
+    }
+
+    /// Whether this device held another identity of the account than `shown`,
+    /// which the server shows. A key identity's device takes none back then:
+    /// the user may have reset it on another phone, and the server may have
+    /// brought back the one from before a reset, whose keys are under the same
+    /// seed.
+    pub(super) async fn held_another_than(&self, shown: Option<&MasterKey>) -> Result<bool> {
+        let last = self.crypto.last_held_master_key().await?;
+        Ok(last.is_some() && last.as_ref() != shown)
     }
 
     /// What this device takes from secret storage with `recovery`; `None`
@@ -252,6 +258,15 @@ impl DeviceIdentity {
         self.make_record_key(None).await?;
         done.stored = Some(now.as_millis());
         self.keep_done(done).await
+    }
+
+    /// Whether this device has done that within a day, for the identity that it
+    /// holds: then it has all that secret storage has for it.
+    pub(super) async fn has_filled_secret_storage(&self) -> Result<bool> {
+        let Some(owner) = self.account().await?.owner() else {
+            return Ok(false);
+        };
+        Ok(self.done(&owner).await?.is_stored(self.clock.now()))
     }
 
     /// Fetches the room keys of the key backup, once.

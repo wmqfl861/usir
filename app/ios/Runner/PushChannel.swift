@@ -43,11 +43,6 @@ final class PushChannel: NSObject {
     tell("none")
   }
 
-  /// The app shows what is new itself.
-  func didBecomeActive() {
-    UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-  }
-
   private func answer(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
     case "allowed":
@@ -76,6 +71,15 @@ final class PushChannel: NSObject {
     case "badge":
       setBadge(call.arguments as? Int ?? 0)
       result(nil)
+    case "shown":
+      UNUserNotificationCenter.current().getDeliveredNotifications { shown in
+        let rooms = Dictionary(shown.map { ($0.request.identifier, $0.request.room) }) { $1 }
+        DispatchQueue.main.async { result(rooms) }
+      }
+    case "remove":
+      UNUserNotificationCenter.current().removeDeliveredNotifications(
+        withIdentifiers: call.arguments as? [String] ?? [])
+      result(nil)
     case "openSettings":
       openSettings()
       result(nil)
@@ -84,15 +88,13 @@ final class PushChannel: NSObject {
     }
   }
 
-  /// The number on the app's icon. At 0 there is nothing left to tell of.
+  /// The number on the app's icon.
   private func setBadge(_ number: Int) {
-    let center = UNUserNotificationCenter.current()
     if #available(iOS 16, *) {
-      center.setBadgeCount(number)
+      UNUserNotificationCenter.current().setBadgeCount(number)
     } else {
       UIApplication.shared.applicationIconBadgeNumber = number
     }
-    if number == 0 { center.removeAllDeliveredNotifications() }
   }
 
   /// Where the user allows the app to show notifications. Before iOS 16 that
@@ -148,6 +150,11 @@ final class PushChannel: NSObject {
       return entitlements["aps-environment"] as? String == "development"
     #endif
   }()
+}
+
+extension UNNotificationRequest {
+  /// The room that it is about: every push names one.
+  fileprivate var room: String { content.userInfo["room_id"] as? String ?? "" }
 }
 
 extension PushChannel: @preconcurrency FlutterStreamHandler {

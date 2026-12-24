@@ -55,6 +55,7 @@
 - 登录的网页在 App 里打开，不跳到浏览器：苹果[认为](https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion/)跳出去不合适。iOS 上用的是系统的登录窗口。
 - 相机、麦克风、相册和本地网络都写了用来做什么，用到时才问；不给也能用别的功能。
 - 商店版里没有自己更新的代码（[0032](../adr/0032-updates-of-the-website-app.md)）。
+- 苹果从 2026 年 4 月 28 日起[只收用 Xcode 26 编的](https://developer.apple.com/news/upcoming-requirements?id=07242025a)：流水线用的就是它。
 - 谷歌从 2026 年 8 月 31 日起要新的 App [以安卓 16 为目标](https://support.google.com/googleplay/android-developer/answer/11926878)，已经是。
 
 ## 要项目方和律师看的：未成年人的法律

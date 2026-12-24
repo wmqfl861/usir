@@ -5,6 +5,12 @@
 //! One thread writes and a few read, each with its own connection. In WAL
 //! mode the readers see the last commit and never wait for the writer, so
 //! the UI scrolls while a long history comes in.
+//!
+//! What is in the files of messages lies beside the database, each file with a
+//! key that only the database has (docs/adr/0038-files-of-messages.md).
+
+mod contents;
+mod files;
 
 use std::fs;
 use std::io;
@@ -18,19 +24,21 @@ use futures::stream::BoxStream;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
-    draft_record,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, FileReader, FileRecord, FileSpace, FileWriter,
+    Imported, MessageRecord, Mutation, Window, codes, draft_record,
 };
 use usir_types::secret_store::codes::LOST;
 use usir_types::{
-    Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp, UserId,
-    UsirError,
+    Archive, ConversationId, ErrorKind, EventId, FileId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp,
+    UserId, UsirError,
 };
 
+use self::contents::{Contents, SqlFileWriter};
+use self::files::Moves;
 use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
 use crate::migrate::{Module, is_current, migrate};
-use crate::worker::{Occupied, Workers};
+use crate::worker::{Handle, Occupied, Workers};
 
 /// Every module with tables in the archive.
 const MODULES: &[Module] = &[Module {
@@ -38,12 +46,15 @@ const MODULES: &[Module] = &[Module {
     scripts: &[
         include_str!("schema/archive_1.sql"),
         include_str!("schema/archive_2.sql"),
+        include_str!("schema/archive_3.sql"),
     ],
 }];
 
-/// The archive's file in its directory. SQLite keeps `-wal` and `-shm`
-/// files next to it.
+/// The archive's file in its directory.
 const FILE_NAME: &str = "archive.db";
+
+/// What SQLite puts behind the name for the files that it keeps next to it.
+const BESIDE: [&str; 2] = ["-wal", "-shm"];
 
 /// One for a window that the user waits for, one for whatever else reads.
 const READERS: usize = 2;
@@ -62,18 +73,27 @@ pub struct ArchiveConfig {
 pub struct SqlArchive {
     /// Closed before the writer: the last connection to close moves the WAL
     /// into the file, which only the writer may do.
-    readers: Workers,
+    readers: Workers<Connection>,
     /// `None` when it is open only to be read ([`Self::open_to_read`]).
-    writer: Option<Workers>,
+    writing: Option<Writing>,
+    contents: Contents,
     subscribers: Subscribers,
-    /// Given up once both are closed.
+    /// Given up once everything is closed.
     claim: Claim,
+}
+
+/// What it takes to change an archive.
+struct Writing {
+    writer: Workers<Connection>,
+    /// Closed after the writer, which hands over the files to delete.
+    _files: Workers<()>,
+    rng: Arc<dyn Rng>,
 }
 
 type Subscribers = Arc<Mutex<Vec<UnboundedSender<Vec<ArchiveChange>>>>>;
 
-/// Nothing is written into the archive as long as this is here, which keeps
-/// it open.
+/// The database is not written as long as this is here, which keeps the
+/// archive open.
 pub struct Paused {
     /// Dropped first: the archive waits for its writer.
     _writer: Occupied,
@@ -83,7 +103,8 @@ pub struct Paused {
 impl SqlArchive {
     /// Opens the archive of `config`, and brings its tables up to date. If
     /// there is none, creates it with a new key from `rng`, which goes into
-    /// `secrets` first.
+    /// `secrets` first. Files that belong to nothing since an earlier run go
+    /// soon after, as long as everything can be read that says so.
     ///
     /// Fails, and leaves the files as they are:
     /// - with [`codes::KEY_MISSING`] when there is an archive but no key, or
@@ -95,12 +116,12 @@ impl SqlArchive {
     /// - with [`codes::BUSY`] while it is open, in this process at once and in
     ///   another one after some seconds;
     /// - with the error of `secrets` when the key cannot be read right now.
-    pub async fn open(config: &ArchiveConfig, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<Self> {
+    pub async fn open(config: &ArchiveConfig, secrets: &dyn SecretStore, rng: Arc<dyn Rng>) -> Result<Self> {
         let dir = fs::create_dir_all(&config.dir).and_then(|()| config.dir.canonicalize());
         let dir = dir.map_err(|e| file_error("create the directory", &e))?;
         let path = config.dir.join(FILE_NAME);
         let claim = Claim::take(dir, Access::Write, || connection::check_header(&path))?;
-        let key = archive_key(&path, &config.key_name, secrets, rng).await?;
+        let key = archive_key(&path, &config.key_name, secrets, &*rng).await?;
         let writer = {
             let (path, key) = (path.clone(), key.clone());
             Workers::start("archive-write", 1, move || {
@@ -114,9 +135,18 @@ impl SqlArchive {
             connection::open(&path, &key, Access::Read)
         })
         .await?;
+        let files = Workers::start("archive-files", 1, || Ok(())).await?;
+        let contents = Contents::new(&config.dir, files.clone());
+        contents.sweep(&readers);
+        let writing = Writing {
+            writer,
+            _files: files,
+            rng,
+        };
         Ok(Self {
             readers,
-            writer: Some(writer),
+            writing: Some(writing),
+            contents,
             subscribers: Subscribers::default(),
             claim,
         })
@@ -160,7 +190,8 @@ impl SqlArchive {
         }
         Ok(Some(Self {
             readers,
-            writer: None,
+            writing: None,
+            contents: Contents::new(&config.dir, Handle::closed()),
             subscribers: Subscribers::default(),
             claim,
         }))
@@ -172,43 +203,41 @@ impl SqlArchive {
         self.claim.dir()
     }
 
-    fn writer(&self) -> Result<&Workers> {
-        let writer = self.writer.as_ref();
-        writer.ok_or_else(|| UsirError::unsupported("archive: it is open only to be read"))
+    fn writing(&self) -> Result<&Writing> {
+        let writing = self.writing.as_ref();
+        writing.ok_or_else(|| UsirError::unsupported("archive: it is open only to be read"))
+    }
+
+    fn commits(&self) -> Result<Commits> {
+        Ok(Commits {
+            writer: self.writing()?.writer.clone(),
+            contents: self.contents.clone(),
+            subscribers: Arc::clone(&self.subscribers),
+        })
     }
 
     /// Moves the log of the last commits into the archive's file and empties
     /// it. For when the app goes to the background: a damaged log loses
     /// commits, and what was deleted stands in the file until then.
     pub async fn settle(&self) -> Result<()> {
-        self.writer()?
+        let writer = &self.writing()?.writer;
+        writer
             .run(|conn| empty_log(conn).map_err(|e| error("empty the log", &e)))
             .await
     }
 
-    /// Does what [`Self::settle`] does, and then writes nothing until the
-    /// answer is dropped; what is handed over waits for that. For a system
-    /// that freezes the app and ends it when that happens in the middle of a
-    /// write, as iOS does.
+    /// Does what [`Self::settle`] does, and then writes nothing into the
+    /// database until the answer is dropped; what is handed over waits for
+    /// that. For a system that freezes the app and ends it when it has a lock
+    /// on a database then, as iOS does. The files have none.
     pub async fn pause(self: &Arc<Self>) -> Result<Paused> {
         // A log that stays as it is does no harm.
-        let writer = self.writer()?.occupy(|conn| drop(empty_log(conn)));
+        let writer = &self.writing()?.writer;
+        let writer = writer.occupy(|conn| drop(empty_log(conn)));
         Ok(Paused {
             _writer: writer.await?,
             _archive: Arc::clone(self),
         })
-    }
-
-    /// Hands `changes` to every subscriber. On the writer's thread, so that
-    /// they get the commits in their order.
-    fn publish(subscribers: &Subscribers, changes: &[ArchiveChange]) {
-        if changes.is_empty() {
-            return;
-        }
-        subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|subscriber| subscriber.unbounded_send(changes.to_vec()).is_ok());
     }
 
     /// Runs `read` in a transaction, so that all its queries see the same
@@ -222,6 +251,43 @@ impl SqlArchive {
                 conn.transaction()
                     .and_then(|tx| read(&tx))
                     .map_err(|e| error("read", &e))
+            })
+            .await
+    }
+}
+
+/// Changes an archive. Does not keep it open: once that is closed, everything
+/// fails.
+#[derive(Clone)]
+struct Commits {
+    writer: Handle<Connection>,
+    contents: Contents,
+    subscribers: Subscribers,
+}
+
+impl Commits {
+    /// Runs `work` in a transaction. Then every subscriber gets the changes,
+    /// and the files go that nobody needs any more.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>, &mut Moves<'_>, &mut Vec<ArchiveChange>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (contents, subscribers) = (self.contents.clone(), Arc::clone(&self.subscribers));
+        self.writer
+            .run(move |conn| {
+                let tx = conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|e| error("begin", &e))?;
+                let (mut moves, mut changes) = (Moves::new(&contents), Vec::new());
+                let answer = work(&tx, &mut moves, &mut changes)?;
+                tx.commit().map_err(|e| error("commit", &e))?;
+                moves.come_true();
+                // On this thread, so that they get the commits in their order.
+                if !changes.is_empty() {
+                    let mut subscribers = subscribers.lock().unwrap_or_else(PoisonError::into_inner);
+                    subscribers.retain(|subscriber| subscriber.unbounded_send(changes.clone()).is_ok());
+                }
+                Ok(answer)
             })
             .await
     }
@@ -272,22 +338,15 @@ fn file_error(step: &str, err: &io::Error) -> UsirError {
 #[async_trait]
 impl Archive for SqlArchive {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
-        let subscribers = Arc::clone(&self.subscribers);
-        self.writer()?
-            .run(move |conn| {
+        self.commits()?
+            .run(move |tx, moves, changes| {
                 for mutation in &mutations {
                     mutation.check()?;
                 }
-                let tx = conn
-                    .transaction_with_behavior(TransactionBehavior::Immediate)
-                    .map_err(|e| error("begin", &e))?;
-                let mut changes = Vec::new();
                 for mutation in mutations {
-                    apply(&tx, mutation, &mut changes)?;
+                    apply(tx, mutation, moves, changes)?;
                 }
-                tx.commit().map_err(|e| error("commit", &e))?;
-                Self::publish(&subscribers, &changes);
-                Ok(changes)
+                Ok(changes.clone())
             })
             .await
     }
@@ -412,21 +471,14 @@ impl Archive for SqlArchive {
     }
 
     async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
-        let subscribers = Arc::clone(&self.subscribers);
-        self.writer()?
-            .run(move |conn| {
-                let tx = conn
-                    .transaction_with_behavior(TransactionBehavior::Immediate)
-                    .map_err(|e| error("begin", &e))?;
-                let mut changes = Vec::new();
+        self.commits()?
+            .run(move |tx, _, changes| {
                 let mut skipped = 0;
                 for row in rows {
-                    if !row.is_carried() || !add(&tx, row, &mut changes).map_err(|e| error("import", &e))? {
+                    if !row.is_carried() || !add(tx, row, changes).map_err(|e| error("import", &e))? {
                         skipped += 1;
                     }
                 }
-                tx.commit().map_err(|e| error("commit", &e))?;
-                Self::publish(&subscribers, &changes);
                 Ok(Imported {
                     added: changes.len() as u64,
                     skipped,
@@ -434,10 +486,79 @@ impl Archive for SqlArchive {
             })
             .await
     }
+
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        let rng = Arc::clone(&self.writing()?.rng);
+        Ok(Box::new(SqlFileWriter::create(self.commits()?, rng, size).await?))
+    }
+
+    async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
+        let rng = Arc::clone(&self.writing()?.rng);
+        let readers = self.readers.clone();
+        Ok(Box::new(
+            SqlFileWriter::resume(id, self.commits()?, readers, rng).await?,
+        ))
+    }
+
+    async fn open_file(&self, id: &FileId) -> Result<Arc<dyn FileReader>> {
+        Ok(Arc::new(self.contents.open(id, self.readers.clone()).await?))
+    }
+
+    async fn files_of(&self, conversation: &ConversationId, messages: &[MessageId]) -> Result<Vec<FileRecord>> {
+        let (conversation, messages) = (conversation.clone(), messages.to_vec());
+        self.read(move |tx| files::of_messages(tx, &conversation, &messages))
+            .await
+    }
+
+    async fn copied_file(&self, name: &str) -> Result<Option<FileRecord>> {
+        let name = name.to_owned();
+        self.read(move |tx| files::copy(tx, &name)).await
+    }
+
+    async fn noted_files(&self, module: &str) -> Result<Vec<FileRecord>> {
+        let module = module.to_owned();
+        self.read(move |tx| files::noted(tx, &module)).await
+    }
+
+    async fn message_files(&self, after: Option<&FileId>, limit: usize) -> Result<Vec<FileRecord>> {
+        // No name is empty, so that stands for the start.
+        let after = after.map_or("", FileId::as_str).to_owned();
+        self.read(move |tx| files::after(tx, &after, limit)).await
+    }
+
+    async fn bytes(&self) -> Result<u64> {
+        let files = ["", BESIDE[0], BESIDE[1]].map(|end| self.dir().join(format!("{FILE_NAME}{end}")));
+        self.readers
+            .run(move |_| {
+                let mut bytes = 0;
+                for path in files {
+                    match fs::metadata(path) {
+                        Ok(file) => bytes += file.len(),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(file_error("see how large it is", &e)),
+                    }
+                }
+                Ok(bytes)
+            })
+            .await
+    }
+
+    async fn file_space(&self) -> Result<Vec<FileSpace>> {
+        self.read(|tx| files::space(tx)).await
+    }
+
+    async fn copied_bytes(&self) -> Result<u64> {
+        self.read(|tx| files::copied_bytes(tx)).await
+    }
 }
 
 /// Applies one mutation. What changes nothing adds no change.
-fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChange>) -> Result<()> {
+fn apply(
+    tx: &Transaction<'_>,
+    mutation: Mutation,
+    moves: &mut Moves<'_>,
+    changes: &mut Vec<ArchiveChange>,
+) -> Result<()> {
     let failed = |e| error("write", &e);
     let change = match mutation {
         Mutation::PutConversation(record) => put_conversation(tx, &record)
@@ -449,6 +570,7 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
                 let module = module.to_owned();
                 changes.push(ArchiveChange::RecordChanged { module, key });
             }
+            files::delete_of_conversation(tx, &id, moves)?;
             tx.prepare_cached("DELETE FROM archive_conversation WHERE id = ?1")
                 .and_then(|mut delete| delete.execute([id.as_str()]))
                 .map_err(failed)?
@@ -471,6 +593,9 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
                 Some(added(record))
             } else {
                 replace_message(tx, key, &record).map_err(failed)?;
+                if record.recalled_by().is_some() {
+                    files::delete_of_message(tx, key, &record.id, moves)?;
+                }
                 Some(ArchiveChange::MessageUpdated {
                     conversation: record.conversation,
                     id: record.id,
@@ -479,6 +604,7 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
         }
         Mutation::DeleteMessage { conversation, id } => {
             let key = require_conversation(tx, &conversation)?;
+            files::delete_of_message(tx, key, &id, moves)?;
             tx.prepare_cached("DELETE FROM archive_message WHERE conversation = ?1 AND id = ?2")
                 .and_then(|mut delete| delete.execute(params![key, id.as_str()]))
                 .map_err(failed)?
@@ -502,11 +628,11 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
         Mutation::SetRecord { module, key, value } => set_record(tx, &module, &key, value.as_deref())
             .map_err(failed)?
             .then_some(ArchiveChange::RecordChanged { module, key }),
-        Mutation::PutFile { .. }
-        | Mutation::SetFileNote { .. }
-        | Mutation::DeleteFile { .. }
-        | Mutation::ClearFiles { .. }
-        | Mutation::TrimCopies { .. } => return Err(UsirError::unsupported("files")),
+        Mutation::PutFile { id, owner } => return files::put(tx, id, owner, moves, changes),
+        Mutation::SetFileNote { id, module, value } => return files::note(tx, &id, &module, value.as_ref(), moves),
+        Mutation::DeleteFile { id } => return files::delete(tx, id, moves, changes),
+        Mutation::ClearFiles { conversation, role } => return files::clear(tx, &conversation, role, moves, changes),
+        Mutation::TrimCopies { bytes } => return files::trim(tx, bytes, moves),
     };
     changes.extend(change);
     Ok(())
@@ -635,9 +761,13 @@ fn message(
 
 /// Selects the message of the conversation `?1` that is the event `?2` but
 /// has another ID.
+///
+/// This query and [`stamped_query`] name their index: on its own SQLite takes
+/// every conversation for one of a few messages, and reads all of it.
 fn event_query() -> String {
     format!(
-        "SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 AND event_id = ?2 AND event_id <> id"
+        "SELECT {MESSAGE_COLUMNS} FROM archive_message INDEXED BY archive_message_event
+         WHERE conversation = ?1 AND event_id = ?2 AND event_id <> id"
     )
 }
 
@@ -659,7 +789,7 @@ fn message_of_event(
 fn stamped_query() -> String {
     let stamp = "json_extract(content, '$.\"org.usir.local\".stamp')";
     format!(
-        "SELECT {MESSAGE_COLUMNS} FROM archive_message
+        "SELECT {MESSAGE_COLUMNS} FROM archive_message INDEXED BY archive_message_stamp
          WHERE conversation = ?1 AND {stamp} = ?2 AND {stamp} IS NOT NULL ORDER BY timestamp, id"
     )
 }
@@ -989,12 +1119,20 @@ fn invalid(column: usize, why: &'static str) -> rusqlite::Error {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
+    use futures::poll;
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
     use usir_types::SecretBytes;
+    use usir_types::archive::FileOwner;
 
     use super::*;
 
     const KEY: &str = "key";
+
+    fn rng() -> Arc<dyn Rng> {
+        Arc::new(SeededRng::new(1))
+    }
 
     /// A new archive in a directory of its own.
     async fn archive() -> (tempfile::TempDir, ArchiveConfig, MemorySecretStore) {
@@ -1004,7 +1142,7 @@ mod tests {
             key_name: KEY.to_owned(),
         };
         let secrets = MemorySecretStore::default();
-        SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+        SqlArchive::open(&config, &secrets, rng()).await.unwrap();
         (dir, config, secrets)
     }
 
@@ -1038,7 +1176,7 @@ mod tests {
                     .unwrap()
             };
             set_version(version + 1);
-            let refused = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await;
+            let refused = SqlArchive::open(&config, &secrets, rng()).await;
             let err = refused.err().expect("a newer archive");
             assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Unsupported, codes::TOO_NEW));
             assert!(look(&config, &secrets).await.is_none());
@@ -1046,7 +1184,7 @@ mod tests {
             assert!(look(&config, &secrets).await.is_none());
             set_version(version);
             assert!(look(&config, &secrets).await.is_some());
-            assert!(SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.is_ok());
+            assert!(SqlArchive::open(&config, &secrets, rng()).await.is_ok());
         });
     }
 
@@ -1075,7 +1213,7 @@ mod tests {
         usir_testkit::block_on(async {
             let (_dir, config, secrets) = archive().await;
             assert!(!is_locked(&config));
-            let app = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+            let app = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
             assert!(is_locked(&config));
             for _ in 0..2 {
                 look(&config, &secrets).await.unwrap();
@@ -1087,7 +1225,7 @@ mod tests {
             let look = look(&config, &secrets).await.unwrap();
             assert!(is_locked(&config));
             for _ in 0..2 {
-                let app = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+                let app = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
                 assert!(is_locked(&config));
                 drop(app);
                 assert!(is_locked(&config));
@@ -1117,7 +1255,7 @@ mod tests {
             return usir_testkit::block_on(async {
                 let secrets = MemorySecretStore::default();
                 secrets.put(KEY, key).await.unwrap();
-                let opened = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await;
+                let opened = SqlArchive::open(&config, &secrets, rng()).await;
                 println!("it says {}", opened.err().map_or("yes".to_owned(), |err| err.code));
             });
         }
@@ -1136,8 +1274,8 @@ mod tests {
                 String::from_utf8(run.stdout).unwrap()
             };
             let look = look(&config, &secrets).await.unwrap();
-            let app = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
-            let writer = app.writer().unwrap();
+            let app = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            let writer = &app.writing().unwrap().writer;
             let commit = writer.occupy(|conn| conn.execute_batch("BEGIN IMMEDIATE").unwrap());
             let commit = commit.await.unwrap();
             assert!(others().contains(&format!("it says {}", codes::BUSY)));
@@ -1155,7 +1293,7 @@ mod tests {
     fn a_value_that_cannot_be_read_takes_nothing_with_it() {
         usir_testkit::block_on(async {
             let (_dir, config, secrets) = archive().await;
-            let open = async || SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+            let open = async || SqlArchive::open(&config, &secrets, rng()).await.unwrap();
             let conversation = |id: &str| ConversationRecord {
                 id: ConversationId::new(id),
                 kind: ConversationKind::Channel,
@@ -1234,14 +1372,164 @@ mod tests {
         });
     }
 
+    /// When the phone is full, whoever writes a file hears it and stops. What
+    /// there was before of a file that belongs to something stays.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_storage_ends_a_writer() {
+        usir_testkit::block_on(async {
+            let (dir, config, secrets) = archive().await;
+            let kept = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            let rng = rng();
+            let begin = async || {
+                let begun = SqlFileWriter::create(kept.commits().unwrap(), Arc::clone(&rng), None);
+                begun.await.unwrap()
+            };
+            let full = |result: Result<()>| {
+                let err = result.unwrap_err();
+                assert_eq!(
+                    (err.kind, err.code.as_str()),
+                    (ErrorKind::Conflict, codes::STORAGE_FULL)
+                );
+            };
+            let content = vec![1; 600_000];
+
+            let mut writer = begin().await;
+            writer.write(&content).await.unwrap();
+            let id = writer.id().clone();
+            let owner = FileOwner::Copy { name: "one".to_owned() };
+            kept.commit(vec![Mutation::PutFile { id: id.clone(), owner }])
+                .await
+                .unwrap();
+            writer.fill_storage();
+            full(writer.write(&content).await);
+            assert_eq!(writer.finish().await.unwrap_err().kind, ErrorKind::Internal);
+            drop(writer);
+            let mut writer = kept.resume_file(&id).await.unwrap();
+            assert_eq!(writer.size(), 524_288);
+            writer.write(&content[524_288..]).await.unwrap();
+            writer.finish().await.unwrap();
+            let there = kept.open_file(&id).await.unwrap().read_at(0, usize::MAX).await;
+            assert!(there.unwrap() == content);
+
+            // The last bytes are the ones that do not fit.
+            let mut writer = begin().await;
+            writer.write(b"few").await.unwrap();
+            writer.fill_storage();
+            full(writer.finish().await);
+            drop(writer);
+            drop(kept);
+            assert_eq!(fs::read_dir(dir.path().join("files")).unwrap().count(), 1);
+        });
+    }
+
+    /// Whoever goes on with a file may find its row, and open it only when it
+    /// was deleted. That makes the file anew; it does not stay.
+    #[test]
+    fn a_file_that_is_deleted_while_it_is_opened_does_not_stay() {
+        usir_testkit::block_on(async {
+            let (dir, config, secrets) = archive().await;
+            let kept = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            let writer = kept.create_file(None).await.unwrap();
+            let id = writer.id().clone();
+            let owner = FileOwner::Copy { name: "one".to_owned() };
+            kept.commit(vec![Mutation::PutFile { id: id.clone(), owner }])
+                .await
+                .unwrap();
+            drop(writer);
+
+            let files = &kept.writing().unwrap()._files;
+            let written = async || files.run(|()| Ok(())).await.unwrap();
+            let occupied = async || (kept.readers.occupy(|_| ()).await, kept.readers.occupy(|_| ()).await);
+            let readers = occupied().await;
+            let mut resumed = kept.resume_file(&id);
+            assert!(poll!(&mut resumed).is_pending());
+            written().await;
+            // It has its turn, and asks for the row.
+            assert!(poll!(&mut resumed).is_pending());
+            drop(readers);
+            drop(occupied().await);
+            // It has the row, and is about to open the file.
+            kept.commit(vec![Mutation::DeleteFile { id: id.clone() }])
+                .await
+                .unwrap();
+            written().await;
+            let mut writer = resumed.await.unwrap();
+            assert_eq!(writer.write(b"more").await.unwrap_err().kind, ErrorKind::NotFound);
+            assert!(dir.path().join("files").join(id.as_str()).exists());
+            drop(writer);
+            drop(kept);
+            assert_eq!(fs::read_dir(dir.path().join("files")).unwrap().count(), 0);
+        });
+    }
+
+    /// Whoever writes a file does not wait until all those of a long
+    /// conversation are deleted. Whoever closes the archive does, and none of
+    /// them is left.
+    #[test]
+    fn many_files_go_some_at_a_time() {
+        usir_testkit::block_on(async {
+            let (dir, config, secrets) = archive().await;
+            let kept = SqlArchive::open(&config, &secrets, rng()).await.unwrap();
+            let files = Handle::clone(&kept.writing().unwrap()._files);
+            let dir = dir.path().join("files");
+            let there = async || {
+                let dir = dir.clone();
+                let count = files.run(move |()| Ok(fs::read_dir(dir).unwrap().count()));
+                count.await.unwrap()
+            };
+            // Nothing happens to the files until the answer is dropped.
+            let delete_all = async || {
+                let mut deletions = Vec::new();
+                for number in 0..150 {
+                    let writer = kept.create_file(None).await.unwrap();
+                    let id = writer.id().clone();
+                    deletions.push(Mutation::DeleteFile { id: id.clone() });
+                    let name = format!("copy {number}");
+                    let owner = FileOwner::Copy { name };
+                    kept.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
+                }
+                assert_eq!(there().await, 150);
+                let occupied = files.occupy(|_| ()).await.unwrap();
+                kept.commit(deletions).await.unwrap();
+                occupied
+            };
+
+            let occupied = delete_all().await;
+            let (mut first, mut second) = (pin!(there()), pin!(there()));
+            assert!(poll!(&mut first).is_pending());
+            assert!(poll!(&mut second).is_pending());
+            drop(occupied);
+            assert_eq!((first.await, second.await), (86, 86));
+            // The last ones may go before this is asked.
+            assert!([22, 0].contains(&there().await));
+            assert_eq!(there().await, 0);
+
+            let occupied = delete_all().await;
+            let closed = std::thread::spawn(move || drop(kept));
+            while files.begin(|()| Ok(())) {
+                std::thread::yield_now();
+            }
+            drop(occupied);
+            closed.join().unwrap();
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        });
+    }
+
     /// Every query that a screen waits for goes straight to its rows: it
     /// looks at no others and sorts nothing. So does each step of an export.
+    /// A value that does not lead to the rows only picks from those that are
+    /// read anyway, which may be all of a conversation.
     #[test]
     fn windows_are_read_in_place() {
         usir_testkit::block_on(async {
             let (_dir, config, secrets) = archive().await;
             let conn = file(&config, &secrets).await;
-            for sql in [
+            let whole = |sql: String| {
+                let all = sql.matches('?').count();
+                (sql, all)
+            };
+            let queries = [
                 window_query(false, true),
                 window_query(true, true),
                 window_query(true, false),
@@ -1255,7 +1543,8 @@ mod tests {
                 SETTINGS_AFTER.to_owned(),
                 RECORDS_AFTER.to_owned(),
                 CONVERSATION_AFTER.to_owned(),
-            ] {
+            ];
+            for (sql, leading) in queries.map(whole).into_iter().chain(files::queries()) {
                 let mut explain = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
                 let nulls = vec![rusqlite::types::Null; explain.parameter_count()];
                 let plan: Vec<String> = explain
@@ -1263,10 +1552,11 @@ mod tests {
                     .unwrap()
                     .collect::<rusqlite::Result<_>>()
                     .unwrap();
-                assert!(!plan.is_empty(), "{sql}");
-                for step in plan {
-                    assert!(step.starts_with("SEARCH "), "{sql}: {step}");
-                }
+                // The steps of a query inside of this one stand behind its name.
+                let is_name = |step: &str| step.starts_with("CORRELATED SCALAR SUBQUERY");
+                let is_search = |step: &String| step.starts_with("SEARCH ") || is_name(step);
+                assert!(plan.iter().all(is_search), "{sql}: {plan:?}");
+                assert_eq!(plan[0].matches('?').count(), leading, "{sql}: {plan:?}");
             }
         });
     }

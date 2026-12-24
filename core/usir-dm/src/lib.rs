@@ -45,7 +45,9 @@ pub mod codes {
     /// register the peer by. Kind `NotFound`.
     pub const PEER_UNAVAILABLE: &str = "USIR_CHAT_PEER_UNAVAILABLE";
     /// The peer's identity changed since this phone last accepted it, and
-    /// the user has to confirm it first. Kind `Conflict`.
+    /// the user has to confirm it first; or the user has to say first who
+    /// the peer is, in a chat that came back from the server only. Kind
+    /// `Conflict`.
     pub const IDENTITY_UNCONFIRMED: &str = "USIR_CHAT_IDENTITY_UNCONFIRMED";
     /// The peer is changing its identity: its declaration still names its
     /// former master key, which takes the peer's app seconds to mend. When

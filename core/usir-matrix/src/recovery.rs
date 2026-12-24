@@ -1038,14 +1038,18 @@ impl Recovery<'_> {
         let Some((key_id, _)) = self.usable_default_key().await? else {
             return Ok(RecoveryState::Disabled);
         };
-        let mut needed: Vec<&str> = CROSS_SIGNING.to_vec();
-        if self.current_backup().await?.is_some() {
-            needed.push(BACKUP);
-        }
-        for name in needed {
+        for name in CROSS_SIGNING {
             if !copies(self.client, name).await?.contains_key(&key_id) {
                 return Ok(RecoveryState::Incomplete);
             }
+        }
+        let backup = self.current_backup().await?;
+        let backs_up = self.held_backup_key(backup.as_ref()).await?.is_some();
+        if backup.is_none()
+            || !backs_up && self.held_identity().await?.is_some()
+            || !copies(self.client, BACKUP).await?.contains_key(&key_id)
+        {
+            return Ok(RecoveryState::WithoutKeyBackup);
         }
         Ok(RecoveryState::Enabled)
     }

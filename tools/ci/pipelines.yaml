@@ -64,8 +64,12 @@ pipelines:
     - contracts/http/
     - contracts/events/
     - contracts/testvectors/
-    # WP10's servers protocol doc, which a governance test (#821) checks against the code.
+    # The protocol documents of the communities (WP2) and of the servers (WP10), which
+    # tests of the modules check against the code, the first also against the texts of
+    # its error codes.
+    - docs/protocol/wp2-*
     - docs/protocol/wp10-*
+    - contracts/errors/community.yaml
     # The steps of the launch, which a deployment test (WP10) checks against the scripts'
     # options, the settings' defaults and the constants that nobody has decided yet.
     - docs/launch.md

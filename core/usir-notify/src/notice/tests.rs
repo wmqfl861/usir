@@ -421,7 +421,13 @@ fn what_the_user_has_seen_or_does_not_want_is_no_news() {
             in_chat(),
             false,
         ),
-        ("blocked", vec![chat(), blocked], in_chat(), false),
+        ("blocked", vec![chat(), blocked.clone()], in_chat(), false),
+        (
+            "blocked instead of confirmed",
+            vec![chat_with(json!({ "registration": null })), blocked],
+            in_chat(),
+            false,
+        ),
         ("seen in a channel", with(vec![put(read)]), in_channel(), false),
         (
             "after what was seen",
@@ -503,9 +509,13 @@ fn knows_only_what_the_app_left() {
         Outcome::NotSetUp
     );
 
-    // A request that the user has not accepted, and a room that this phone
-    // has not seen to be the chat's.
-    for changes in [json!({ "state": "incoming" }), json!({ "room_checked": false })] {
+    // A request that the user has not accepted, a chat whose peer they have
+    // not confirmed, and a room that this phone has not seen to be the chat's.
+    for changes in [
+        json!({ "state": "incoming" }),
+        json!({ "registration": null }),
+        json!({ "room_checked": false }),
+    ] {
         let phone = Phone::new([chat_with(changes)], Ok(of_chat(text("hello"))));
         let notice = phone.notice();
         assert!(notice.outcome == Outcome::NotSetUp && notice.text == Text::default());

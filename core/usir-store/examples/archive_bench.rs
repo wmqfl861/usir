@@ -10,19 +10,25 @@
 //! cargo run --release -p usir-store --example archive_bench -- start DIR
 //! cargo run --release -p usir-store --example archive_bench -- killed DIR
 //! cargo run --release -p usir-store --example archive_bench -- use DIR
+//! cargo run --release -p usir-store --example archive_bench -- files DIR
 //! ```
 
 #![allow(clippy::disallowed_methods, reason = "it measures real time")]
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
-use usir_types::archive::{ArchiveRow, ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
-use usir_types::{Archive, ConversationId, EventId, MessageId, Rng, SecretBytes, SecretStore, Timestamp, UserId};
+use usir_types::archive::{
+    ArchiveRow, ConversationKind, ConversationRecord, FileOwner, FileRole, MessageRecord, Mutation, Window,
+};
+use usir_types::{
+    Archive, ConversationId, EventId, FileId, MessageId, Rng, SecretBytes, SecretStore, Timestamp, UserId,
+};
 
 const CONVERSATIONS: usize = 500;
 /// Messages that a screen shows at once, and that one step up brings.
@@ -44,7 +50,8 @@ fn main() {
         ["start", dir] => block_on(start(dir.as_ref(), started)),
         ["killed", dir] => block_on(killed(dir.as_ref())),
         ["use", dir] => block_on(measure_use(dir.as_ref())),
-        _ => panic!("fill DIR MESSAGES | start DIR | killed DIR | use DIR"),
+        ["files", dir] => block_on(measure_files(dir.as_ref())),
+        _ => panic!("fill DIR MESSAGES | start DIR | killed DIR | use DIR | files DIR"),
     }
 }
 
@@ -59,7 +66,7 @@ async fn open(dir: &Path) -> SqlArchive {
         dir: dir.to_owned(),
         key_name: "archive".to_owned(),
     };
-    SqlArchive::open(&config, &keys, &SeededRng::new(1))
+    SqlArchive::open(&config, &keys, Arc::new(SeededRng::new(1)))
         .await
         .expect("open the archive")
 }
@@ -341,6 +348,17 @@ async fn measure_use(dir: &Path) {
     }
     report("跳到最大的会话的任意一处", &mut times);
 
+    // What a channel does with every message that it receives.
+    let mut times = Vec::new();
+    for number in 0..100 {
+        let event = EventId::new(format!("$new{number}"));
+        let begin = Instant::now();
+        let there = archive.message_of_event(&largest, &event).await.expect("look");
+        times.push(begin.elapsed());
+        assert_eq!(there, None);
+    }
+    report("在最大的会话里看一个事件收过没有", &mut times);
+
     let mut times = receive(&archive, &dice, 1 << 40).await;
     report("收到一条消息（一次提交）", &mut times);
 
@@ -389,7 +407,119 @@ async fn copy_to(archive: &SqlArchive, other: &SqlArchive) {
     println!("导入一个空的存档，每批 1000 行: {}", rate(count, importing));
 }
 
+// -- files ------------------------------------------------------------------------
+
+/// The largest file that goes through a server.
+const LARGE: usize = 100 << 20;
+/// As much of a file as comes from the network at once.
+const PIECE: usize = 16 << 10;
+/// The pictures of a conversation, each as large as a compressed photo.
+const PICTURES: usize = 2000;
+const PICTURE: usize = 300_000;
+
+/// A large file and many small ones, in a new archive.
+async fn measure_files(dir: &Path) {
+    let archive = open(dir).await;
+    let dice = Dice(SeededRng::new(5));
+    let chat = conversation_id(1);
+    let start = (0..CONVERSATIONS).map(|n| Mutation::PutConversation(conversation(n, START)));
+    let messages = (0..PICTURES).map(|n| Mutation::InsertMessage(message(&dice, 1, n, START + n as i64)));
+    archive.commit(start.chain(messages).collect()).await.expect("fill it");
+
+    let before = most_memory();
+    let begin = Instant::now();
+    let large = write_file(&archive, LARGE).await;
+    println!("写入一个 100 MB 的文件: {}", speed(LARGE, begin.elapsed()));
+    let reader = archive.open_file(&large).await.expect("open it");
+    let begin = Instant::now();
+    for offset in (0..LARGE).step_by(1 << 20) {
+        reader.read_at(offset as u64, 1 << 20).await.expect("read it");
+    }
+    println!("从头读到尾，每次 1 MB: {}", speed(LARGE, begin.elapsed()));
+    let mut times = Vec::new();
+    for _ in 0..500 {
+        let offset = dice.below(LARGE - PIECE) as u64;
+        let begin = Instant::now();
+        reader.read_at(offset, PIECE).await.expect("read it");
+        times.push(begin.elapsed());
+    }
+    report("从任意一处读 16 KB", &mut times);
+    println!("内存的峰值多了 {:.1} MB", (most_memory() - before) as f64 / 1024.0);
+
+    // Messages come in while a file does.
+    let mut times = receive(&archive, &dice, 1 << 40).await;
+    report("收到一条消息（一次提交）", &mut times);
+    let (_, mut times) = futures::join!(write_file(&archive, LARGE), receive(&archive, &dice, 1 << 41));
+    report("同上，同时写着一个 100 MB 的文件", &mut times);
+
+    let begin = Instant::now();
+    let window = Window::Latest { limit: usize::MAX };
+    let ids: Vec<MessageId> = page(&archive, &chat, window).await.into_iter().map(|m| m.id).collect();
+    for id in &ids[..PICTURES] {
+        let owner = FileOwner::Message {
+            conversation: chat.clone(),
+            id: id.clone(),
+            role: FileRole::Picture,
+        };
+        let id = write_file(&archive, PICTURE).await;
+        archive
+            .commit(vec![Mutation::PutFile { id, owner }])
+            .await
+            .expect("put it");
+    }
+    let each = begin.elapsed() / PICTURES as u32;
+    println!("写入 {PICTURES} 张各 300 KB 的图片，每张: {}", millis(each));
+    let mut times = Vec::new();
+    for ids in ids.chunks(PAGE) {
+        let begin = Instant::now();
+        archive.files_of(&chat, ids).await.expect("the files of a page");
+        times.push(begin.elapsed());
+    }
+    report("一页消息（50 条）各有什么文件", &mut times);
+    let begin = Instant::now();
+    archive.file_space().await.expect("the space");
+    println!("算出每个会话占了多少空间: {}", millis(begin.elapsed()));
+    let begin = Instant::now();
+    let role = FileRole::Picture;
+    let clear = Mutation::ClearFiles {
+        conversation: chat,
+        role,
+    };
+    archive.commit(vec![clear]).await.expect("clear them");
+    println!("清理这 {PICTURES} 张图片: {}", millis(begin.elapsed()));
+    let begin = Instant::now();
+    drop(archive);
+    println!("关闭（等文件删完）: {}", millis(begin.elapsed()));
+}
+
+/// Writes a file in pieces, as they come from the network.
+async fn write_file(archive: &SqlArchive, len: usize) -> FileId {
+    let piece = vec![7; PIECE];
+    let mut writer = archive.create_file(Some(len as u64)).await.expect("begin a file");
+    let mut left = len;
+    while left > 0 {
+        let now = left.min(PIECE);
+        writer.write(&piece[..now]).await.expect("write a file");
+        left -= now;
+    }
+    writer.finish().await.expect("finish a file");
+    writer.id().clone()
+}
+
 // -- numbers ----------------------------------------------------------------------
+
+/// How much memory this process had at most so far, in KB.
+fn most_memory() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("Linux");
+    let most = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let most = most.and_then(|most| most.trim().strip_suffix(" kB")).expect("the peak");
+    most.parse().expect("a number")
+}
+
+fn speed(bytes: usize, time: Duration) -> String {
+    let seconds = time.as_secs_f64();
+    format!("{seconds:.2} 秒，每秒 {:.0} MB", bytes as f64 / 1e6 / seconds)
+}
 
 /// How often this process has read from a file so far, a page of 4 KB each
 /// time: how much a step costs says more about another phone than how long

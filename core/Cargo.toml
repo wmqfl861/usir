@@ -50,7 +50,7 @@ matrix-sdk-base = { version = "=0.21.0", default-features = false, features = ["
 # SQLCipher. The same rusqlite as matrix-sdk-sqlite, so there is exactly one
 # libsqlite3-sys (links = "sqlite3"). Android adds the vendored OpenSSL feature
 # in usir-ffi; see docs/adr/0006.
-rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.43.0", features = ["bundled-sqlcipher", "fallible_uint"] }
 
 # WebRTC, pinned exactly. The default features would pull in ring, which wins
 # over aws-lc-rs whenever it is enabled.

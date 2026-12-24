@@ -349,7 +349,7 @@ pub(crate) mod tests {
         }
 
         /// Waits until nothing can come any more, and gives what came last.
-        async fn ends(mut self) -> Option<T> {
+        pub(crate) async fn ends(mut self) -> Option<T> {
             let ends = async { while self.0.changed().await.is_ok() {} };
             let ended = timeout(&SystemClock, Duration::from_secs(20), ends).await;
             ended.expect("it goes on");

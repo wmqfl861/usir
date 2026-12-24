@@ -44,10 +44,6 @@ trap cleanup EXIT
 
 # --- the packages
 
-case "$(shell 'getprop ro.product.cpu.abi')" in
-  arm64*) platform=android-arm64 ;;
-  *) platform=android-x64 ;;
-esac
 for version in 1 2; do
   (cd "$root/app" && flutter build apk --debug --target-platform "$platform" -t integration_test/update_app.dart \
     --dart-define=USIR_WEBSITE=true --build-name "1.$version.0" --build-number "$version")

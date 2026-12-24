@@ -29,7 +29,7 @@ fn text(body: &str) -> Value {
 }
 
 /// `body` as the message number `seq` of its sender's phone.
-fn numbered(body: &str, seq: u64) -> Value {
+pub(super) fn numbered(body: &str, seq: u64) -> Value {
     json!({ "msgtype": "m.text", "body": body, "org.usir.number": { "v": 1, "epoch": 1, "seq": seq } })
 }
 
@@ -58,7 +58,7 @@ impl App {
     }
 
     /// The channel of `community` in which everybody writes.
-    async fn general(&self, community: &CommunityRef) -> RoomId {
+    pub(super) async fn general(&self, community: &CommunityRef) -> RoomId {
         let space = &community.space_id;
         let find = self.online.with(|modules| async move {
             let view = modules.communities.engine().await.view(space);
@@ -72,7 +72,7 @@ impl App {
     }
 
     /// Sends a message, once this phone knows the channel and who gets it.
-    async fn writes(&self, room: &RoomId, content: Value) -> EventId {
+    pub(super) async fn writes(&self, room: &RoomId, content: Value) -> EventId {
         let matrix = self.matrix();
         let sends = async {
             loop {
@@ -106,7 +106,12 @@ impl App {
 
     /// Waits until `room` stands like that.
     #[track_caller]
-    fn comes_to<'a>(&'a self, room: &'a RoomId, messages: &[&str], unread: u32) -> impl Future<Output = ()> + 'a {
+    pub(super) fn comes_to<'a>(
+        &'a self,
+        room: &'a RoomId,
+        messages: &[&str],
+        unread: u32,
+    ) -> impl Future<Output = ()> + 'a {
         let expected = (messages.iter().map(|&message| message.to_owned()).collect(), unread);
         let caller = std::panic::Location::caller();
         async move {
