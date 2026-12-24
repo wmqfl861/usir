@@ -5,9 +5,11 @@
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
+use usir_types::DeviceId;
 use usir_types::error::codes;
 use usir_types::identity::codes as identity_codes;
 
+use super::reauth::verify;
 use super::settings::shows;
 use super::*;
 use crate::api::security::{
@@ -126,7 +128,7 @@ async fn the_app_shows_the_link_of_the_account() {
 }
 
 #[tokio::test]
-async fn the_app_lists_the_devices() {
+async fn the_app_lists_the_devices_and_removes_one() {
     let world = World::new();
     let phone = world.phone().await;
     let api = SecurityApi::new(phone.core.clone());
@@ -163,4 +165,12 @@ async fn the_app_lists_the_devices() {
         },
     ];
     assert_eq!(api.devices().await.unwrap(), expected);
+
+    // The user has not logged in on another phone: somebody else has.
+    let remove = async |device: &DeviceId| api.remove_device(device.as_str().to_owned()).await;
+    assert_eq!(remove(&here).await.err().unwrap().code, codes::INVALID_INPUT);
+    let reauth = remove(&there).await.unwrap().unwrap();
+    verify(&world, &reauth).await;
+    assert_eq!(api.devices().await.unwrap(), expected[..1]);
+    assert_eq!(remove(&there).await.err().unwrap().code, codes::NOT_FOUND);
 }

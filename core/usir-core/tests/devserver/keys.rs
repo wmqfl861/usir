@@ -46,12 +46,12 @@ async fn new_key(account: &Account, server_name: &str, path: PathBuf) -> (UserId
     (user, words.join(" "))
 }
 
-/// The other phone keeps the account: this one hears that its device is gone.
-async fn lose_takeover(account: &Account) {
-    let login = account.state().login.unwrap();
-    login.device.matrix.log_out().await.unwrap();
+/// The user of `old` stops `new`, which hears that its device is gone.
+async fn stop_takeover(old: &Logins, new: &Account) {
+    let login = new.state().login.unwrap();
+    assert!(old.remove_device(&login.device_id).await.unwrap().is_none());
     let refusal = login.server.takeover().await.unwrap_err();
-    account.refused(&login.device_id, &refusal).await;
+    new.refused(&login.device_id, &refusal).await;
 }
 
 #[test]
@@ -87,7 +87,9 @@ fn a_key_made_on_the_phone_is_an_account_on_every_phone() {
         on_new.log_in_with_key(key).await.unwrap();
         assert_eq!(stands(&new.state()), (Phase::TakeoverPending, None));
         assert_eq!(devices_of(&old.state()).await.len(), 2);
-        lose_takeover(&new).await;
+        stop_takeover(&on_old, &new).await;
+        let on_server = old.state().login.unwrap().server;
+        assert_eq!(on_server.takeover().await.unwrap(), None);
         assert_eq!(stands(&new.state()), (Phase::SignedOut, Some(Reason::TakeoverEnded)));
         let waiting = new.waiting_key().await.unwrap().unwrap();
         assert!(*waiting.user_id() == user && !waiting.is_new());

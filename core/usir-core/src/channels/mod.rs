@@ -391,6 +391,14 @@ pub async fn start(archive: &dyn Archive, room: &RoomId) -> Result<Option<Start>
     Ok(start.or(Some(Start::Deleted)))
 }
 
+/// The place in the channel `room` up to which the user has seen everything.
+/// Of what is after that, the messages that [`counts_as_unread`] has are new to
+/// them. `None` while the phone has not heard of the channel from the server.
+pub async fn read_up_to(archive: &dyn Archive, room: &RoomId) -> Result<Option<Timestamp>> {
+    let conversation = archive.conversation(&ConversationId::of_channel(room)).await?;
+    Ok(conversation.and_then(|conversation| About::of(&conversation).read))
+}
+
 /// The first message that `archive` has of a conversation.
 async fn first_of(archive: &dyn Archive, conversation: &ConversationId) -> Result<Option<MessageRecord>> {
     let first = Window::Since {

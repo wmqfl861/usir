@@ -19,6 +19,7 @@ mod deletion;
 mod guard;
 mod human_check;
 mod key;
+mod removal;
 mod sent_codes;
 mod service;
 #[cfg(test)]

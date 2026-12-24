@@ -551,12 +551,19 @@ class MockBackupApi with MockOpaque implements BackupApi {
     if (security.keyReplacement == KeyReplacement.underWay) {
       throw MockSecurityErrors.keyRotationUnderWay;
     }
+    // The encryption keys go with the login. A suspended account still has
+    // that.
+    final session = phone.session.value;
+    final isLoggedIn =
+        session.phase != SessionPhase.readOnly ||
+        session.reason == SessionReason.accountSuspended;
     return _transfer(() {
       phone.files[path] = MockBackup(
         userId: phone.session.value.userId!,
         password: password,
         key: phone.key,
-        encryptionIdentity: security.encryption == EncryptionState.ready
+        encryptionIdentity:
+            isLoggedIn && security.encryption == EncryptionState.ready
             ? phone.encryptionIdentity
             : null,
       );

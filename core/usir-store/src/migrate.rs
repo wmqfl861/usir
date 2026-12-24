@@ -76,6 +76,14 @@ fn run(conn: &mut Connection, modules: &[Module]) -> Result<()> {
     tx.commit().map_err(|e| error("finish the upgrade", &e))
 }
 
+/// Whether the file of `conn` has the tables of `modules` that [`migrate`]
+/// leads to, and no others. Changes nothing in it.
+pub(crate) fn is_current(conn: &Connection, modules: &[Module]) -> Result<bool> {
+    let current = modules.iter().map(|module| (module.name.to_owned(), version(module)));
+    let installed = versions(conn).map_err(|e| error("read the versions", &e))?;
+    Ok(installed == current.collect())
+}
+
 /// The version that the scripts of `module` lead to.
 fn version(module: &Module) -> i64 {
     i64::try_from(module.scripts.len()).unwrap_or(i64::MAX)
@@ -89,7 +97,15 @@ fn installed(tx: &Transaction<'_>) -> rusqlite::Result<HashMap<String, i64>> {
              version INTEGER NOT NULL
          ) STRICT, WITHOUT ROWID",
     )?;
-    let mut statement = tx.prepare("SELECT module, version FROM schema_version")?;
+    versions(tx)
+}
+
+/// The same, without making the table for them; none where that is missing.
+fn versions(conn: &Connection) -> rusqlite::Result<HashMap<String, i64>> {
+    if !conn.table_exists(None, "schema_version")? {
+        return Ok(HashMap::new());
+    }
+    let mut statement = conn.prepare("SELECT module, version FROM schema_version")?;
     let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     rows.collect()
 }

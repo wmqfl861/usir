@@ -664,7 +664,7 @@ async fn what_a_server_says_about_itself() {
     about["relay"] = json!({ "available": true, "max_file_bytes": 209_715_200 });
     let id = |n: usize| format!("{n:022}");
     let mut announcements = vec![
-        json!({ "id": id(1), "ts": 20, "title": "Title", "body": "Text", "lang": "zh" }),
+        json!({ "id": id(1), "ts": i64::MAX, "title": "Title", "body": "Text", "lang": "zh" }),
         json!({ "id": id(2), "ts": 19 }),
         json!({ "id": "no id of ours", "ts": 18, "body": "Text" }),
         json!({
@@ -702,6 +702,10 @@ async fn what_a_server_says_about_itself() {
     };
     assert_eq!((plain.title.as_deref(), plain.body.as_str()), (Some("Title"), "Text"));
     assert_eq!(plain.language.as_deref(), Some("zh"));
+    assert_eq!(
+        (plain.updated, long.updated),
+        (Timestamp::LAST_DATE, Timestamp::from_millis(17))
+    );
     assert_eq!(long.title.as_ref().unwrap(), &"Title".repeat(40));
     assert!(long.body.starts_with("One\n\tTwo[1m\u{7532}"), "{}", long.body);
     assert_eq!((long.body.chars().count(), &long.language), (10_000, &None));

@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../scenarios/change_settings.dart';
+import '../scenarios/check_backup.dart';
 import '../scenarios/delete_account.dart';
 import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
@@ -75,8 +76,9 @@ void main() {
   testWidgets('signs up with a key identity and deletes it', variant: _phones, (
     tester,
   ) async {
-    await keySignUp(tester, MockUsirApp());
+    final words = await keySignUp(tester, MockUsirApp());
     await seeOwnCode(tester);
+    await checkWords(tester, words);
     await deleteKeyIdentity(tester);
   });
 
