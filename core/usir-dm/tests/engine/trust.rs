@@ -15,7 +15,7 @@ use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{DeviceTarget, EventEncryption, MatrixGateway, RoomEvent, SyncItem, ToDeviceEvent};
 use usir_types::{
-    Clock, ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, Timestamp, UserId, UsirError,
+    Clock, ConversationId, DeviceKey, ErrorKind, EventId, MasterKey, MessageId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 use crate::network::{Call, Fault};
@@ -384,6 +384,7 @@ fn only_a_message_that_is_missing_is_asked_for() {
             encryption: EventEncryption::Decrypted {
                 sender_device: None,
                 sender_master_key: identity.cloned(),
+                room_key: RoomKeyId::new("session"),
             },
         }));
         world.run();

@@ -6,26 +6,88 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
+import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../../scenarios/messages.dart';
 import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
+import 'pages.dart' show chatWith;
 
 /// The app of an account that has [name], if any.
-MockUsirApp _app(String userId, {String? name}) => MockUsirApp(
-  phone: MockPhone(
-    session: SessionState(phase: SessionPhase.signedIn, userId: userId),
-    profile: OwnProfile(userId: userId, name: name),
-  ),
-);
+MockUsirApp _app(String userId, {String? name, MockChatsApi? chats}) =>
+    MockUsirApp(
+      phone: MockPhone(
+        session: SessionState(phase: SessionPhase.signedIn, userId: userId),
+        profile: OwnProfile(userId: userId, name: name),
+      ),
+      chats: chats,
+    );
 
 /// Shows the app of somebody else than before, from the tabs on.
 Future<void> _show(WidgetTester tester, UsirApp core) async {
   await tester.pumpWidget(const SizedBox());
   await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
+}
+
+/// Two people who have a private chat. What one of them writes gets to the
+/// other at once.
+class _TwoPeople {
+  _TwoPeople() {
+    _connect(ada.conversation, ben.conversation, sender: '小艾');
+    _connect(ben.conversation, ada.conversation, sender: '小本');
+  }
+
+  final ada = _Person('@ada:usir.test', peer: '小本');
+  final ben = _Person('@ben:other.test', peer: '小艾');
+
+  /// The way it takes.
+  var path = MessagePath.direct;
+
+  void _connect(
+    MockConversation from,
+    MockConversation to, {
+    required String sender,
+  }) => from.onSend = (messageId) {
+    final TimelineItem_Message(message: sent) =
+        from.items.last as TimelineItem_Message;
+    to.receive(
+      MessageView(
+        messageId: messageId,
+        sender: MessageSender(memberId: 'peer', name: sender),
+        outgoing: false,
+        sentAtMs: sent.sentAtMs,
+        content: sent.content,
+        quote: sent.quote,
+        mentionsMe: false,
+        path: path,
+        actions: const [MessageAction.quote, MessageAction.forward],
+      ),
+    );
+    from.setSending(messageId, const SendState.delivered(), path: path);
+  };
+}
+
+/// Somebody with the app, who has a chat with somebody else.
+class _Person {
+  _Person(this.userId, {required this.peer}) {
+    chats.conversations['chat'] = conversation;
+  }
+
+  final String userId;
+
+  /// What they call the other one.
+  final String peer;
+
+  late final conversation = MockConversation(userId);
+  late final chats = MockChatsApi(chats: [chatWith(name: peer)]);
+  late final app = _app(userId, chats: chats);
 }
 
 void main() {
@@ -69,5 +131,37 @@ void main() {
     );
     await _show(tester, ben);
     await enterChat(tester);
+  });
+
+  testWidgets('two people write to each other', (tester) async {
+    const question = '周六去爬山吗？';
+    const answer = '去，几点出发？';
+    const mistake = '这条写错了';
+    const relayed = '八点，在南门见';
+    final people = _TwoPeople();
+    final _TwoPeople(:ada, :ben) = people;
+    await _show(tester, ada.app);
+    await enterChat(tester);
+    await writeMessage(tester, question);
+    await findMarks(tester, question, ['直连', '已送达']);
+
+    await _show(tester, ben.app);
+    await enterChat(tester);
+    await answerMessage(tester, to: question, text: answer);
+    await writeMessage(tester, mistake);
+    final written = ben.conversation.items.last as TimelineItem_Message;
+    await takeMessageBack(tester, mistake);
+    // The other phone hears of it.
+    ada.conversation.recallByOther(written.message.messageId);
+
+    await _show(tester, ada.app);
+    await enterChat(tester);
+    await findAnswer(tester, to: question, text: answer);
+    await findTakenBack(tester, line: '对方撤回了一条消息');
+
+    await hideAddress(tester);
+    people.path = MessagePath.relayed;
+    await writeMessage(tester, relayed);
+    await findMarks(tester, relayed, ['经中继', '已送达']);
   });
 }

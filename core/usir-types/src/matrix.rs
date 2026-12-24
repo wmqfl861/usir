@@ -58,14 +58,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::stream::BoxStream;
+use futures::StreamExt;
+use futures::stream::{self, BoxStream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::string_id;
 use crate::{
     CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
-    Timestamp, UserId, UsirError,
+    RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -517,12 +518,20 @@ pub enum EventEncryption {
         /// identity. A sync asks for the identities of the members it shows
         /// before it gives out their messages, but the server may not
         /// answer. Once a later sync got the answer,
-        /// [`MatrixGateway::event`] gives the same message with it.
+        /// [`MatrixGateway::look_again`] gives the same message with it.
         sender_master_key: Option<MasterKey>,
+        /// The key that it was encrypted with. A server can show the same
+        /// encrypted message once more as another event, and this device
+        /// decrypts that as well: whoever keeps the messages tells such a
+        /// copy by this key together with what its sender's phone put into
+        /// the message to tell it from its others.
+        room_key: RoomKeyId,
     },
     /// Encrypted, and this device has no key for it, for example because the
     /// sender withheld the key from this device. The event type is then
-    /// `m.room.encrypted` and the content is the encrypted content.
+    /// `m.room.encrypted` and the content is the encrypted content, whose
+    /// `session_id` is the [`RoomKeyId`] of the key that is missing. That may
+    /// still come ([`MatrixGateway::room_keys`]).
     UnableToDecrypt,
 }
 
@@ -550,7 +559,8 @@ pub struct RoomEvent {
     pub event_type: String,
     /// The state key of a state event; `None` for other events.
     pub state_key: Option<String>,
-    /// When the sender's server received it.
+    /// When the sender's server received it, as that says: any time that has
+    /// a date ([`Timestamp::said_by_server`]).
     pub origin_server_ts: Timestamp,
     /// The content after decryption.
     pub content: Value,
@@ -847,7 +857,8 @@ pub struct GapPage {
     /// device had after the gap.
     pub events: Vec<RoomEvent>,
     /// What is still missing before `events`, in the place of the gap that
-    /// was asked for; `None` when nothing is.
+    /// was asked for; `None` when nothing is. Servers often say that only
+    /// with one more page, which has no events then.
     pub left: Option<TimelineGap>,
 }
 
@@ -1338,6 +1349,28 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("event"))
     }
 
+    /// `event`, which this device got before from a sync, [`Self::fill_gap`]
+    /// or [`Self::event`], as it sees it now. Nobody is asked. A message that
+    /// it could not decrypt is decrypted if the key has come since, and of a
+    /// decrypted one it says who encrypted it as far as it knows by now
+    /// ([`EventEncryption::Decrypted`]). What it knows no more about is as it
+    /// was. [`Self::room_keys`] tells when another look is worth it.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
+    async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        let _ = event;
+        Err(UsirError::unsupported("look_again"))
+    }
+
+    /// The keys of messages in rooms, each with its room, that this device
+    /// gets from now on, wherever from, and those of which it has learned
+    /// whose they are. They can be used by then: [`Self::look_again`] may
+    /// open messages that waited for one of them, or say who sent them. One
+    /// can come several times, also without any news.
+    fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
+        stream::pending().boxed()
+    }
+
     /// The latest events of what `gap` stands for in the timeline of `room`,
     /// asked of the server with one request: at most `limit`, which counts as
     /// between 1 and 1000. They are as in a sync, state events included; what
@@ -1355,6 +1388,15 @@ pub trait MatrixGateway: Send + Sync {
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
         let _ = (room, gap, limit);
         Err(UsirError::unsupported("fill_gap"))
+    }
+
+    /// One gap in place of two in the same room, `earlier` and `later`, for
+    /// whoever has nothing to show between them: it stands for what is
+    /// missing at both and for the events between them, which come once
+    /// more. `None` for a text that is no gap.
+    fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
+        let _ = (earlier, later);
+        None
     }
 
     /// The creation of `room`, as the ID of the room proves it: which
@@ -1406,7 +1448,8 @@ pub trait MatrixGateway: Send + Sync {
     /// The state events of `event_type` in `room` as of the last sync, one
     /// for each state key, in no set order: what [`Self::room_state`] has of
     /// that type, but from what this device keeps itself, so that it is there
-    /// without a network. [`RoomEvent::replaces`] is always `None`, because
+    /// without a network, also after a restart and whether or not the sync was
+    /// [taken](Self::taken). [`RoomEvent::replaces`] is always `None`, because
     /// the device does not keep what an event took the place of.
     ///
     /// There are none of a room that no sync has shown the account in yet:
@@ -1473,7 +1516,9 @@ pub trait MatrixGateway: Send + Sync {
     /// The key rule of `room`; `None` if it has none.
     fn key_rule(&self, room: &RoomId) -> Option<KeyRule>;
 
-    /// Sends a state event.
+    /// Sends a state event. When what is there already comes from this account
+    /// and says the same, the server makes no new event, and the ID is that of
+    /// the one that is there.
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId>;
 
     /// Sends a message event, encrypted unless the room's [`KeyRule`] is

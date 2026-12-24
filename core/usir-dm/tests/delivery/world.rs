@@ -19,7 +19,7 @@ use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent};
-use usir_types::{Archive, ConversationId, DeviceId, EventId, MessageId, RoomId, Timestamp, UserId};
+use usir_types::{Archive, ConversationId, DeviceId, EventId, MessageId, RoomId, RoomKeyId, Timestamp, UserId};
 
 /// The epoch of the simulated clock.
 pub const T0: i64 = 1_797_465_600_000;
@@ -1082,6 +1082,7 @@ impl World {
                 encryption: EventEncryption::Decrypted {
                     sender_device: Some(self.phones[i].device.clone()),
                     sender_master_key: None,
+                    room_key: RoomKeyId::new("session"),
                 },
                 replaces: None,
             },

@@ -58,6 +58,10 @@ paths:
     owner: wp8
     consumers: [wp3, wp6]
     note: 文字里 @ 的人在哪几个字上，由 WP8 的会话层读写；提醒谁只看标准的 m.mentions
+  - pattern: contracts/events/community/field.org.usir.number.schema.json
+    owner: wp3
+    consumers: [wp6, wp9]
+    note: 频道的消息是发送的手机的第几条，WP3 的 usir_core::channels 写，也由它认出服务器抄来的那份
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]
@@ -533,13 +537,16 @@ paths:
     owner: wp9
   - pattern: app/integration_test/two_people_test.dart
     owner: wp8
-    note: 两个人在两台服务器上的社群里碰头，再开始私聊；由 tests/e2e/wp8/app.sh 跑
+    note: 两个人在两台服务器上的社群里碰头，再私聊；由 tests/e2e/wp8/app.sh 跑
   - pattern: app/test/scenarios/communities.dart
     owner: wp8
     note: 社群的场景，对着 Mock 核心和真实的核心库都跑
   - pattern: app/test/scenarios/private_chats.dart
     owner: wp8
     note: 私聊的场景，对着 Mock 核心和真实的核心库都跑
+  - pattern: app/test/scenarios/messages.dart
+    owner: wp8
+    note: 会话里收发消息的场景，对着 Mock 核心和真实的核心库都跑
   - pattern: app/integration_test/https_test.dart
     owner: wp9
     note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/

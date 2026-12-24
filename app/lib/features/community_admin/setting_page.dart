@@ -14,7 +14,8 @@ import 'changes.dart';
 
 /// A page on which the owner of a community decides one thing: what there is
 /// to choose or to write, and below it the buttons. Once a change went
-/// through it closes with true. Until then it says how things stand.
+/// through it closes with true, unless there is more to see. Until then it
+/// says how things stand.
 class SettingPage extends StatefulWidget {
   const SettingPage({
     super.key,
@@ -67,6 +68,7 @@ class SettingAction {
     required this.changes,
     this.ask,
     required this.done,
+    this.onDone,
     this.rank = ButtonRank.primary,
     this.danger = false,
   });
@@ -86,6 +88,9 @@ class SettingAction {
 
   /// What to say for a moment once it went through.
   final String done;
+
+  /// What to do then in place of closing the page.
+  final VoidCallback? onDone;
 
   /// How much it stands out.
   final ButtonRank rank;
@@ -119,7 +124,11 @@ class _SettingPageState extends State<SettingPage> {
     });
     if (!changed || !mounted) return;
     toast(context, action.done);
-    closePageOf(context, true);
+    if (action.onDone case final onDone?) {
+      onDone();
+    } else {
+      closePageOf(context, true);
+    }
   }
 
   /// Whether what came of the last try is still about what the user wants,

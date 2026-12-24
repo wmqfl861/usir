@@ -79,7 +79,7 @@
   - 文件空间（`file_usage_page.dart`）：每名成员占用多少，占得最多的在最前面，写明只统计账号在本服务器的成员；点一名成员看这名成员上传的群文件，可以删除。空间不来自群文件时说明来自哪里。
   - 成员的操作（`member_actions.dart`），从成员的资料进去，只列出现在能对这个人做的：任命和撤销管理员，禁言（选时间，写明到什么时候）和解除，移出（`reason_page.dart`，可以写理由，写明谁看得到；勾选以后连同拉黑，拒绝申请时也可以）。群主和其他管理员的资料里，管理员看不到这些。禁言的页面（`mute_page.dart`）有全员禁言的开关和正被禁言的成员，拉黑名单（`bans_page.dart`）可以解除。
   - 社群设置（`settings_section.dart`），只有群主看得到，每一项一页，都用 `setting_page.dart`：头像、名称和简介（头像选好马上生效，写明有社群链接的人都看得到）、频道（增加、改名、删除，按住把手拖动排序，读屏时用“上移”“下移”）、加入方式、入群问题、聊天消息保留多久、上架，还有两个开关，新成员能不能看到加入前的聊天，成员能不能上传群文件。改之前写明后果：加入方式改成加密的两种要确认，写明以后关不掉、会不会同时下架、还有几份申请没有审核；保留期改短要确认。端到端加密的社群没有“自由加入”这一项。
-  - 上架（`listing_page.dart`）：兴趣分类由目录给出，还没有取到时等联网以后自己出现，社群已经有的分类先留着；1 到 5 个标签，同一个标签不分大小写只能有一个；主要用的语言。下架以后，填过的资料留着，再上架时不用重填。
+  - 上架（`listing_page.dart`）：兴趣分类由目录给出，还没有取到时等联网以后自己出现，社群已经有的分类先留着；1 到 5 个标签，同一个标签不分大小写只能有一个；主要用的语言。下架以后，填过的资料留着，再上架时不用重填。上架或者改过以后留在这一页，最上面写着目录怎样回答（`listing_answer.dart`）：还没有回答、收下了、连不上、取不到资料，或者不收和为什么不收、该找谁；从什么时候起也写明。收下了不等于搜得到，所以不这样写。没有人推送，所以 App 隔一会儿问一次，越问越少，目录有了结论就不再问。刚下架、目录还不知道的时候，写明别人还可能搜到。
   - 转让（`transfer_page.dart`）只列出账号在同一台服务器上的成员，写明转让以后自己是普通成员；解散（`dissolve_page.dart`）要先勾选“我知道解散以后不能恢复”。做完以后，已经不属于自己的页面自动关掉。
   - 改动发出去以后（`changes.dart`）：社群的服务器在规定时间里没有确认，就写明还没有生效，开关停在现在的样子，确认以后自己更新；服务器后来拒绝的，写明是哪一项、为什么，留到同一项再改时为止，管理页的最上面也看得到。
   - 对方的身份有问题时（`invite_problem.dart`）：六种原因各有说明；身份变了、记录丢了的，问清楚以后可以确认，确认之前什么也不交；拿不出证明的，要当面扫码；证明不对的，只有当面扫码这一条路。
@@ -106,11 +106,11 @@
 ## 下一步
 
 - 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。还没有接上的是会话里的消息、附件、免打扰、邀请成员要用的链接、换头像、置顶公告、群文件的列表和举报，接上一处走一处。
-- 两个人的场景一直走到频道和私聊里互相发消息：先是文字，再是图片。
+- 两个人的场景接着走到频道里互相发消息：先是文字，再是图片；私聊里的图片等上传接上。
 
 ## 已经达到的验收标准
 
-- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群、要审核的社群、群内昵称、私聊的请求、撤回和接受：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`），每晚还在安卓模拟器上跑，用的是安装包里的核心库（`tests/e2e/wp8/android_app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。频道和私聊里的消息还没有走。
+- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群上架以后，对方在公开目录里搜到它、加入，要审核的社群从链接申请，群内昵称、私聊的请求、撤回和接受，再到私聊里互相发文字、引用着回复、撤回，直连、经中继、对方关机时经服务器各走一遍，标的都对：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`），每晚还在安卓模拟器上跑，用的是安装包里的核心库（`tests/e2e/wp8/android_app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`、`messages.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。频道里的消息还没有走。
 - 消息页和会话页的正常、空、加载、出错和只读状态都有截图比对和交互测试：`app/test/features/messages/`、`app/test/features/conversation/`。
 - 一万条消息的会话里，同时存在的消息组件不超过窗口的大小，内存不随滚动的距离增长：`app/test/features/conversation/scroll_test_page_test.dart` 滚完一万条，窗口里最多 300 条，同时存在的消息组件不到 40 个，页面上的组件总数和图片缓存都不再增加。中端真机上超时的帧不超过 1% 还没有量。
 - 频道里可以 @ 成员，群主和管理员可以提醒全体成员：`app/test/features/conversation/mention_test.dart`、`app/test/features/conversation/mentioning_test.dart`、`app/test/features/communities/mention_page_test.dart`。
@@ -130,7 +130,7 @@
 - 群主和管理员按成员查看群文件的占用，删除群文件；空间或者额度用完时写明原因和怎样恢复：`app/test/features/communities/group_files_test.dart`、`app/test/features/community_admin/file_usage_page_test.dart`。
 - 管理员对群主和其他管理员没有移出、拉黑和禁言的入口：`app/test/features/community_admin/member_actions_test.dart`；社群设置、转让和解散只有群主有入口：`app/test/features/community_admin/manage_page_test.dart`。
 - 加密的社群不能改回自由加入，改成加密的两种之前写明后果；保留期只能在服务器允许的范围里选：`app/test/features/community_admin/settings_pages_test.dart`。
-- 群主填写上架资料：`app/test/features/community_admin/listing_page_test.dart`；转让时只列出同一台服务器上的成员：`app/test/features/community_admin/ownership_test.dart`。
+- 群主填写上架资料，看得到目录收了没有、为什么不收：`app/test/features/community_admin/listing_page_test.dart`；转让时只列出同一台服务器上的成员：`app/test/features/community_admin/ownership_test.dart`。
 - 举报成员和频道里的消息，提交之前逐个列出会交给谁，写明他们看得到是谁举报的，之后看得到有没有送到：`app/test/features/reports/report_page_test.dart`、`app/test/features/reports/sent_reports_test.dart`；群主和管理员看得到收到的举报，能到被举报的消息和成员那里处理：`app/test/features/reports/received_reports_test.dart`。
 - 举报社群和私聊，提交之前逐个列出会交给谁、对方知道什么，可以不交给别的服务器；运营者看得到哪几条消息由用户挑，写明看不到别的：`app/test/features/reports/operator_report_test.dart`、`app/test/features/reports/choose_messages_test.dart`；回执写明每一条核对的结果：`app/test/features/reports/operator_receipt_test.dart`；各处的入口：`app/test/features/reports/operator_entries_test.dart`。
 - 每个社群可以用不同的昵称和头像，写明只是显示上的区分：`app/test/features/communities/nickname_page_test.dart`、`app/test/features/communities/own_picture_page_test.dart`；群主更换社群的头像：`app/test/features/community_admin/settings_pages_test.dart`；列表、资料、成员和消息里显示各自的头像，邀请里不去取：`app/test/features/communities/pictures_test.dart`。
@@ -146,8 +146,7 @@
 
 ## 正在等什么
 
-- WP3 的频道消息（收、发、撤回、已读）和附件的上传，WP5 的私聊消息：接上以后，会话页才能对着真实的核心库收发。
-- 目录收了社群没有（#853）：等 WP6 在 C1 里给出来，加在上架的页面上。
+- WP3 的频道消息（收、发、撤回、已读）和附件的上传：接上以后，频道和图片、语音、文件才能对着真实的核心库收发。私聊里的文字已经接上（WP5 的 #1006）。
 
 ## 要在真机上看的
 

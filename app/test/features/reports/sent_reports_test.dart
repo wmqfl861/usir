@@ -7,6 +7,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
@@ -402,6 +403,20 @@ void main() {
     expect(_at('ben', '已离开'), findsOneWidget);
     expect(_at('cleo', '已离开'), findsOneWidget);
     expect(_at('ada', '群主'), findsOneWidget);
+  });
+
+  testWidgets('says nothing like that when the phone cannot know', (
+    tester,
+  ) async {
+    // Without a login only the owner and the admins have a role.
+    final now = Reporting(phase: SessionPhase.readOnly);
+    final id = now.sent();
+    now.community.memberLeft('ben');
+    await pumpPage(tester, now.core, _page(id));
+    expect(key('report.person.ben'), findsOneWidget);
+    expect(find.text('已离开'), findsNothing);
+    expect(_at('ada', '群主'), findsOneWidget);
+    expect(_at('cleo', '管理员'), findsOneWidget);
   });
 
   testWidgets('says when the channel of the message is deleted', (

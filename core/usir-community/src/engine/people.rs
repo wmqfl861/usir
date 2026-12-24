@@ -101,17 +101,20 @@ impl Engine {
     /// messages of theirs calls this before: once it is through, the archive
     /// has them, also those whom this device does not know yet. From then on
     /// the engine keeps up with their names, and [`Self::sender`] gives the
-    /// last one when they are out. It waits for no server, and does nothing
-    /// for a community that the engine does not follow.
+    /// last one when they are out. It waits for no server. For a community
+    /// that the engine does not follow yet, the archive gets them once it
+    /// does.
     pub async fn keep_people(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()> {
         // One after the other, so that the last one written is the latest.
         let _turn = self.people_writes.lock().await;
         let changed: BTreeMap<UserId, Person> = {
-            let inner = self.lock();
-            let Some(f) = inner.followed.get(space) else {
+            let mut inner = self.lock();
+            let Inner { followed, early, .. } = &mut *inner;
+            let Some(f) = followed.get(space) else {
+                early.entry(space.clone()).or_default().extend(people.iter().cloned());
                 return Ok(());
             };
-            let people = people.iter();
+            let people = people.iter().chain(early.get(space).into_iter().flatten());
             people
                 .filter_map(|user| Some((user.clone(), f.person(user)?)))
                 .collect()
@@ -128,6 +131,7 @@ impl Engine {
             inner.unsaved.insert(space.clone());
         } else if let Some(f) = inner.followed.get_mut(space) {
             f.people.extend(changed);
+            inner.early.remove(space);
         }
         written.map(|_| ())
     }

@@ -5,10 +5,13 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/demo/demo_directory.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/directory.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/usir_shell.dart';
@@ -24,17 +27,19 @@ Future<void> _show(WidgetTester tester, UsirApp core) async {
 }
 
 /// The app of an account on another server, whose user has just got [link] to
-/// [community].
+/// [community], or finds [card] in the directory.
 MockUsirApp _guest(
-  String link,
   CommunityView community, {
+  String? link,
+  DirectoryCard? card,
   required String name,
   required JoinMode mode,
   String? question,
 }) => MockUsirApp(
   phone: MockPhone.regular(userId: '@uben:other.test'),
+  directory: MockDirectoryApi(cards: [?card]),
   links: {
-    link: LinkTarget.community(
+    ?link: LinkTarget.community(
       communityId: community.communityId,
       serverName: community.serverName,
       askFirst: true,
@@ -67,8 +72,8 @@ void main() {
     await copyCommunityLink(tester);
 
     final guest = _guest(
-      copied.single,
       owner.communitiesApi.communities.single,
+      link: copied.single,
       name: name,
       mode: JoinMode.open,
     );
@@ -76,6 +81,40 @@ void main() {
     await joinByLink(tester, name: name, asksFirst: true);
     await takeNickname(tester, nickname: '小本');
     await findMember(tester, nickname: '小本');
+  });
+
+  testWidgets('people find a community in the public directory', (
+    tester,
+  ) async {
+    const name = '周末爬山';
+    final owner = MockUsirApp(
+      phone: MockPhone.regular(),
+      directory: MockDirectoryApi(categoryList: demoCategories),
+    );
+    await _show(tester, owner);
+    await makeCommunity(tester, name: name, mode: JoinMode.open);
+    await listCommunity(tester, interest: '户外', tag: '新手友好');
+
+    final made = owner.communitiesApi.communities.single;
+    final listing = made.settings!.listing!;
+    final guest = _guest(
+      made,
+      card: DirectoryCard(
+        communityId: made.communityId,
+        serverName: made.serverName,
+        name: name,
+        category: listing.category!,
+        tags: listing.tags,
+        lang: listing.lang!,
+        joinMode: JoinMode.open,
+        memberCount: 1,
+        updatedAtMs: 0,
+      ),
+      name: name,
+      mode: JoinMode.open,
+    );
+    await _show(tester, guest);
+    await joinFromDirectory(tester, name: name);
   });
 
   testWidgets('an admin lets somebody from another server in', (tester) async {
@@ -93,8 +132,8 @@ void main() {
     final made = owner.communitiesApi.communities.single;
     final id = made.communityId;
     final guest = _guest(
-      copied.single,
       made,
+      link: copied.single,
       name: name,
       mode: mode,
       question: question,

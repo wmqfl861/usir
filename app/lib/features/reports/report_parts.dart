@@ -6,6 +6,7 @@ import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/reports.dart';
 import '../../design/design.dart';
 import '../../shell/core_picture.dart';
+import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
@@ -146,12 +147,18 @@ class ReportPersonRow extends StatelessWidget {
   final String? subtitle;
 
   @override
-  Widget build(BuildContext context) => SectionRow(
+  Widget build(BuildContext context) => ReadOnlyValue(
+    builder: (context, readOnly) => _row(context, readOnly: readOnly),
+  );
+
+  Widget _row(BuildContext context, {required bool readOnly}) => SectionRow(
     key: Key('report.person.${person.handle}'),
     leading: ReportPersonAvatar(person: person, size: 40),
     title: memberName(context, person.displayName),
     subtitle: subtitle ?? person.userId,
     trailing: switch (person.role) {
+      // Without a login the phone does not know either who is still there.
+      null when readOnly => null,
       null => Tag(label: ReportsLocalizations.of(context).reportsLeft),
       CommunityRole.member => null,
       final role => Tag(label: roleText(context, role), tone: Tone.info),
