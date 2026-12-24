@@ -71,7 +71,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--public-ip ADDR` | 中继对外的 IPv4 地址，默认取域名的 A 记录 |
 | `--home DIR` | 安装目录，默认 `/opt/usir`。`usir-admin upgrade` 记得它，不用再给 |
 | `--invites N` | 第一次安装时发放的邀请码个数，默认 5 |
-| `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-port`、`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，下面的 Google 和 Apple 也没有开的话，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
+| `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-port`（不给就用平常的那个，`starttls` 是 587，`tls` 是 465）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，下面的 Google 和 Apple 也没有开的话，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
 | `--operator-email EMAIL` | 缺安全更新、有新的举报，磁盘快满、备份没有做成、证书没有续上，或者短信验证码发不出去时，服务器给这个地址发邮件，见“怎样知道有新版本”、“怎样知道有新的举报”、“磁盘、备份和证书”和“验证码发不出去”。要有 `--smtp-host`。给空的值（`""`）就去掉 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
@@ -349,7 +349,8 @@ usir-admin config set governance.condition_emails=false  # 都不想收，概况
 | --- | --- |
 | 连不上邮件服务器（`TimeoutError`） | 云服务商默认封着发信的端口，25、465 和 587 都有封的：向他们申请放开，或者用 `--smtp-port` 换一个邮件服务商也开着的端口，比如 2525 |
 | 连不上（`gaierror`） | `--smtp-host` 的名字写错了 |
-| 连不上（`ConnectionRefusedError`、`SMTPServerDisconnected` 或者 `SSLError`） | 端口不对，或者和加密的方式对不上：465 用 `--smtp-security tls`，587 和 2525 一般用 `starttls`。`--smtp-port` 和 `--smtp-security` 两样一起给 |
+| 连不上（`ConnectionRefusedError`、`SMTPServerDisconnected`、`SSLError` 或者 `SMTPNotSupportedError`） | 端口不对，或者和加密的方式对不上：465 用 `--smtp-security tls`，587 和 2525 一般用 `starttls`。只换加密的方式时，587 和 465 会跟着换，别的端口用 `--smtp-port` 给 |
+| 连不上（`SSLCertVerificationError`） | 邮件服务器的证书过期了、是自签的，或者不是签给 `--smtp-host` 这个名字的：`--smtp-host` 写证书上的那个名字；邮件服务器是自己的，给它换一张公开信任的证书 |
 | 不让登录（`SMTP 535`） | 密码不对，或者授权码过期了：把新的写进一个文件，运行 `sudo usir-admin upgrade --smtp-password-file <文件>` |
 | 不让用这个发件人的名义发 | 在邮件服务商那里加上 `--mail-from` 里的地址 |
 | 短信发不出去 | 先看短信服务商那里的余额用完了没有，再看网关的地址和令牌对不对：`sudo usir-admin upgrade --sms-url <网址> --sms-token-file <文件>` |

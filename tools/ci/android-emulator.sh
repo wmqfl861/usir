@@ -16,16 +16,18 @@
 # metres wide and high. The emulator draws what the camera sees while an app
 # has it on. Without it there is no such camera.
 #
-# $ANDROID_EMULATOR_API is the version of Android (default 35), and
-# $ANDROID_EMULATOR_IMAGE the kind of its system image: google_apis (default),
-# or default, which has nothing of Google's and is much the faster one with
-# Android 7. $EMULATOR_MEMORY is the memory of the phone in MB (default 4096):
-# Android 7 does not start with so much, and with 2048 it does. For Android 7,
-# start also changes the adb of the SDK, see install_from_file.
+# $ANDROID_EMULATOR_API is the version of Android (default 36, the one that
+# the app is made for, Flutter's targetSdkVersion: Android has rules that hold
+# only for such an app on such a phone), and $ANDROID_EMULATOR_IMAGE the kind
+# of its system image: google_apis (default), or default, which has nothing of
+# Google's and is much the faster one with Android 7. $EMULATOR_MEMORY is the
+# memory of the phone in MB (default 4096): Android 7 does not start with so
+# much, and with 2048 it does. For Android 7, start also changes the adb of the
+# SDK, see install_from_file.
 
 set -euo pipefail
 
-API="${ANDROID_EMULATOR_API:-35}"
+API="${ANDROID_EMULATOR_API:-36}"
 IMAGE="system-images;android-$API;${ANDROID_EMULATOR_IMAGE:-google_apis};x86_64"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?neither ANDROID_HOME nor ANDROID_SDK_ROOT is set}}"
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
