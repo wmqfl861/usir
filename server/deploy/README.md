@@ -324,7 +324,7 @@ usir-admin config set governance.report_emails=false
 
 | 什么时候 | 怎么办 |
 | --- | --- |
-| 磁盘快满了：只剩不到 15%，而且不到 20 GB。只剩不到 5%、而且不到 5 GB 时，写的是“马上就满” | 看看是什么占了地方：`sudo du -xh --max-depth=2 /opt/usir \| sort -h \| tail`。`backups` 里是备份，复制到别的机器上以后，旧的可以删掉。`data/synapse` 里是上传的文件，`data/postgres` 里是消息：这两样多的，加大磁盘，或者在后台把存储额度改小、把保存期改短 |
+| 磁盘快满了：只剩不到 15%，而且不到 20 GB。只剩不到 5%、而且不到 5 GB 时，写的是“马上就满” | 看看是什么占了地方：`sudo du -xh --max-depth=2 /opt/usir \| sort -h \| tail`。`backups` 里是备份，复制到别的机器上以后，旧的可以删掉。`data/synapse` 里是上传的文件，`data/postgres` 里是消息：这两样多的，加大磁盘，或者在后台把存储额度改小、把保存期改短。剩不到 2 GB 时，用户已经打不开别的服务器上还没取过的图片和文件 |
 | 3 天没有用 `bin/backup` 做成备份。装好以后一次也没有做过的也算 | 运行一次 `sudo /opt/usir/bin/backup`，看它说什么。还没有定时的，照下面“备份”里写的设一个 |
 | 证书没有续上：只剩不到六分之一的时间，Let's Encrypt 的 90 天里就是最后 15 天。平时还剩三分之一就续了。推送网关、社群目录和官网各有域名的，每一个都看 | 运行自检，它会说出 Let's Encrypt 为什么没有签发。多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。改好以后在 `/opt/usir` 里运行 `docker compose restart ingress`，入口代理马上再申请一次，断开不到一秒；不运行的话，它最久隔六小时才再试 |
 

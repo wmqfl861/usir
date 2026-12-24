@@ -32,6 +32,7 @@ Of the 20 GB, the system, Docker and the images take about 6 GB; the rest is for
 | A full community (5000 people, 30 channels), on whichever server it was created, as long as someone on yours is in it | About 2.5 GB |
 | A channel of 5000 people on your server with 1000 messages a day | About 4 GB |
 | Files that people upload | No more than the storage limits you set |
+| Pictures and files fetched from other servers | Deleted when nobody has opened them for three days. With less than 2 GB of disk left, no more are fetched until there is room again |
 | Files in reported messages, kept with the report | No more than 1 GB for each account that reports, unless you change it in the console |
 | The backups made before upgrades | The newest 2 are kept, each with the database and all files, so on a server with many files plan for three times their size |
 
@@ -255,7 +256,7 @@ usir-admin config set governance.report_emails=false
 
 When the disk is full, the database stops and nobody can use the server any more. When the backup fails every night, you find out on the day you need one. When the certificate is not renewed, nobody's app can connect from the day it expires. So the server looks at these three every hour. The console's page Overview says how they are, and puts what needs you at the top, with what to run on the server. If you left an address, you also get an email, and again every week about what still needs you:
 
-- The disk is filling up: less than 15% of it is left, and less than 20 GB. Once the old backups are copied to another machine, you can delete them. If files and messages take up the space, get a larger disk, or lower the storage limits and shorten how long things are kept in the console.
+- The disk is filling up: less than 15% of it is left, and less than 20 GB. Once the old backups are copied to another machine, you can delete them. If files and messages take up the space, get a larger disk, or lower the storage limits and shorten how long things are kept in the console. With less than 2 GB left, your people can no longer open pictures and files from other servers that yours has not fetched yet.
 - `/opt/usir/bin/backup` has not made a backup for 3 days, or never since the installation. For how to make one every day, see [Backups](#backup).
 - A certificate was not renewed when it should have been. Usually it renews itself. Run the [self-check](#selfcheck); it says why not. Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. When you have fixed it, run `docker compose restart ingress` in `/opt/usir` to try again at once; otherwise it can take up to six hours.
 
