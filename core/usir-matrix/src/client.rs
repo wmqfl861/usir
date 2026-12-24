@@ -888,6 +888,22 @@ impl MatrixClient {
             .await
             .map_err(|e| sdk("read members", e))?;
         let mut members: Vec<Member> = events.iter().filter_map(member).collect();
+        // When an invitation from another server is over, the sync says that
+        // only in the timeline, and the SDK takes the state from elsewhere: it
+        // then has no members at all.
+        let me = UserId::new(self.own_user()?.as_str());
+        let membership = match room.state() {
+            RoomState::Left => Some(Membership::Leave),
+            RoomState::Banned => Some(Membership::Ban),
+            _ => None,
+        };
+        if let Some(membership) = membership.filter(|_| members.iter().all(|member| member.user_id != me)) {
+            members.push(Member {
+                user_id: me,
+                membership,
+                display_name: None,
+            });
+        }
         members.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         Ok(members)
     }

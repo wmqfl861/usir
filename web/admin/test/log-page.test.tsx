@@ -72,13 +72,17 @@ describe("the governance log page", () => {
       entry("config.set", "auth.something_new", { note: "true" }),
       entry("invite.revoke", "7K3M"),
       entry("directory.session", "c2Vzc2lvbg"),
+      entry("session.end_all", "2"),
+      entry("session.end_all", "0"),
     ]);
-    await vi.waitFor(() => expect(page.entries()).toHaveLength(4));
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(6));
     expect(texts().map((parts) => parts.slice(2))).toEqual([
       ["私聊消息在这台服务器上保存多少天（retention.dm_days）", L.newValue("14")],
       ["auth.something_new", L.newValue("true")],
       [L.invite("7K3M")],
       [L.directorySession("c2Vzc2lvbg")],
+      ["另外 2 个登录"],
+      ["没有别人登录着"],
     ]);
   });
 

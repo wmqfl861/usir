@@ -56,7 +56,10 @@ mod tests {
         let first = stamped("key", json!({ "v": 1, "epoch": 2, "seq": 3 }));
         assert_eq!(first.as_deref(), Some("eVydikxfoSc"));
         // What a later version adds changes nothing.
-        assert_eq!(stamped("key", json!({ "v": 2, "epoch": 2, "seq": 3, "more": 4 })), first);
+        assert_eq!(
+            stamped("key", json!({ "v": 2, "epoch": 2, "seq": 3, "more": 4 })),
+            first
+        );
         for other in [
             stamped("other", json!({ "v": 1, "epoch": 2, "seq": 3 })),
             stamped("key", json!({ "v": 1, "epoch": 3, "seq": 3 })),

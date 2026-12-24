@@ -7,7 +7,10 @@
 //! and passes on what they send, tells either of them something else when it
 //! is told to, and does not answer the requests that the test picks. Both
 //! phones are this crate's client. What they do with an honest server is in
-//! the conformance suite (`usir_testkit::matrix::conformance`).
+//! the conformance suite (`usir_testkit::matrix::conformance`), and what they
+//! do with messages that are late, lost or somebody else's in [`rules`].
+
+mod rules;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -33,6 +36,8 @@ const ALICE: &str = "@alice:example.org";
 const OLD: &str = "OLDPHONE";
 const NEW: &str = "NEWPHONE";
 
+const WAITS: VerificationState = VerificationState::WaitingForOther;
+const DONE: VerificationState = VerificationState::Done;
 const ENDED: VerificationState = VerificationState::Ended { differed: false };
 const DIFFERED: VerificationState = VerificationState::Ended { differed: true };
 
@@ -55,6 +60,7 @@ type Shows = Box<dyn Fn(&mut Keys) + Send>;
 /// A to-device message of a phone.
 #[derive(Clone)]
 struct Sent {
+    from: String,
     to: String,
     event_type: String,
     content: Value,
@@ -94,6 +100,10 @@ struct State {
     breaks: Option<(usize, bool)>,
     /// Requests about this get no answer.
     lost: Option<&'static str>,
+    /// Requests about this are refused.
+    refused: Option<&'static str>,
+    /// Syncs do not tell that the keys of the account have changed.
+    quiet: bool,
 }
 
 /// A homeserver on a local port with one account, which has no rooms.
@@ -237,6 +247,7 @@ impl State {
                         };
                         for to in phones {
                             self.deliver(Sent {
+                                from: ALICE.to_owned(),
                                 to,
                                 event_type: event_type.to_owned(),
                                 content: content.clone(),
@@ -249,12 +260,11 @@ impl State {
             [.., "sync"] => {
                 let is_for = |sent: &Sent| sent.to == request.phone;
                 self.inbox.retain(|(at, sent)| !is_for(sent) || *at > request.since);
-                let events = self
-                    .inbox
-                    .iter()
-                    .filter(|(_, sent)| is_for(sent))
-                    .map(|(_, sent)| json!({ "type": sent.event_type, "sender": ALICE, "content": sent.content }));
-                let changed: &[&str] = if self.keys_changed > request.since {
+                let events =
+                    self.inbox.iter().filter(|(_, sent)| is_for(sent)).map(
+                        |(_, sent)| json!({ "type": sent.event_type, "sender": sent.from, "content": sent.content }),
+                    );
+                let changed: &[&str] = if self.keys_changed > request.since && !self.quiet {
                     &[ALICE]
                 } else {
                     &[]
@@ -324,6 +334,7 @@ impl Server {
             };
             let same = |asked: &&Asked| asked.by == request.phone && asked.what == what;
             let before = state.asked.iter().filter(same).count();
+            let is_refused = state.refused == Some(&*what);
             let breaks = match state.lost == Some(&*what) {
                 true => Some((before, false)),
                 false => state.breaks.filter(|(at, _)| *at == before),
@@ -340,12 +351,13 @@ impl Server {
                     }
                     return;
                 }
-                None => state.answer(&request),
+                None if is_refused => Err((403, "M_FORBIDDEN")),
+                None => state.answer(&request).ok_or((404, "M_NOT_FOUND")),
             }
         };
         let (status, answer) = match answer {
-            Some(answer) => (200, answer),
-            None => (404, json!({ "errcode": "M_NOT_FOUND", "error": "Not found" })),
+            Ok(answer) => (200, answer),
+            Err((status, code)) => (status, json!({ "errcode": code, "error": "No" })),
         };
         let answer = answer.to_string();
         let length = answer.len();
@@ -365,7 +377,13 @@ impl Server {
 
     /// Passes a message on to `to` that no phone sent.
     fn make_up(&self, to: &str, event_type: &str, content: Value) {
+        self.pass_on(ALICE, to, event_type, content);
+    }
+
+    /// Passes a message of the account `from` on to `to`.
+    fn pass_on(&self, from: &str, to: &str, event_type: &str, content: Value) {
         self.state().deliver(Sent {
+            from: from.to_owned(),
             to: to.to_owned(),
             event_type: event_type.to_owned(),
             content,
@@ -379,13 +397,24 @@ impl Server {
 
     /// Lets everything through, and what was held back first.
     fn let_go(&self) {
+        let held = self.state().held.take();
+        self.deliver_again(held.expect("something is held back"));
+    }
+
+    /// Every message of this type that was sent comes, once more if it has
+    /// come already.
+    fn deliver_again(&self, event_type: &str) {
         let mut state = self.state();
-        let held = state.held.take();
-        let of_type = |sent: &&Sent| held == Some(&sent.event_type);
-        let waiting: Vec<Sent> = state.sent.iter().filter(of_type).cloned().collect();
-        for sent in waiting {
+        let of_type = |sent: &&Sent| sent.event_type == event_type;
+        let again: Vec<Sent> = state.sent.iter().filter(of_type).cloned().collect();
+        for sent in again {
             state.deliver(sent);
         }
+    }
+
+    /// How many requests about `what` there were.
+    fn asked(&self, what: &str) -> usize {
+        self.state().asked.iter().filter(|asked| asked.what == what).count()
     }
 
     /// For each message that a phone has sent encrypted, the key of the phone
@@ -498,6 +527,13 @@ impl Phone {
         self.client.verification_requests().next().await.expect("the list")
     }
 
+    /// The only one that it lists.
+    async fn request(&self) -> VerificationRequest {
+        let mut requests = self.requests().await;
+        assert_eq!(requests.len(), 1);
+        requests.remove(0)
+    }
+
     async fn holds_the_identity(&self) -> bool {
         let own = self.client.own_cross_signing().await.expect("the identity");
         own.has_private_keys && own.device_signed
@@ -511,6 +547,7 @@ impl Phone {
 
 /// A verification as each of the two phones has it.
 struct Both {
+    id: String,
     old: Arc<dyn DeviceVerification>,
     new: Arc<dyn DeviceVerification>,
 }
@@ -540,19 +577,24 @@ async fn sync_until(phones: [&Phone; 2], what: &str, so: impl Fn() -> bool) {
     panic!("gave up waiting for {what}");
 }
 
-/// The new phone asks, the old one accepts, and both show the same emoji.
-async fn compare(old: &Phone, new: &Phone) -> Both {
+/// The new phone asks, and the old one accepts, of which the new one has not
+/// heard yet.
+async fn accept(old: &Phone, new: &Phone) -> Both {
     let asking = new.client.request_verification().await.expect("ask");
     old.sync().await;
-    let [request] = &old.requests().await[..] else {
-        panic!("the old phone lists the request");
-    };
+    let request = old.request().await;
     assert_eq!(request.device_id.as_str(), new.id);
     let giving = old.client.accept_verification(&request.id).await.expect("accept");
-    let both = Both {
+    Both {
+        id: request.id,
         old: giving,
         new: asking,
-    };
+    }
+}
+
+/// The new phone asks, the old one accepts, and both show the same emoji.
+async fn compare(old: &Phone, new: &Phone) -> Both {
+    let both = accept(old, new).await;
     let is_shown =
         |verification: &dyn DeviceVerification| matches!(verification.state(), VerificationState::Compare(_));
     sync_until([new, old], "the emoji", || is_shown(&*both.old) && is_shown(&*both.new)).await;
@@ -673,6 +715,32 @@ fn another_phone_under_the_same_id_is_found_out() {
     });
 }
 
+/// The old phone has said what key it will come up with, and the server passes
+/// on another one: that is noticed before anybody compares anything.
+#[test]
+fn a_key_swapped_on_its_way_is_found_out() {
+    const KEY: &str = "m.key.verification.key";
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (old, new) = phones(&server).await;
+        let both = accept(&old, &new).await;
+        // The new phone shows its key first.
+        sync_until([&old, &new], "the key", || server.asked(KEY) == 1).await;
+        server.state().held = Some(KEY);
+        old.sync().await;
+        {
+            let mut state = server.state();
+            state.held = None;
+            let mut key = state.sent.last().expect("a key").clone();
+            assert_eq!((&*key.event_type, &*key.to), (KEY, NEW));
+            key.content["key"] = json!(Ed25519SecretKey::new().public_key().to_base64());
+            state.deliver(key);
+        }
+        sync_until([&new, &old], "the end", || both.states() == (DIFFERED, DIFFERED)).await;
+        assert!(!new.holds_private_keys().await);
+    });
+}
+
 /// Once the old phone has verified the new one the server says that it is
 /// gone, and then shows another one under the same ID, which asks for the
 /// keys.
@@ -686,7 +754,7 @@ fn a_phone_swapped_after_the_comparison_gets_nothing() {
         both.confirm().await;
         // The new phone does not know yet that it is signed.
         sync_until([&new, &old], "the signature", || server.signed(NEW)).await;
-        assert_eq!(both.old.state(), VerificationState::WaitingForOther);
+        assert_eq!(both.old.state(), WAITS);
         let asks = || {
             for name in ["master", "self_signing", "user_signing"] {
                 let content = json!({
@@ -733,9 +801,7 @@ fn a_stolen_login_does_not_answer() {
         new.sync().await;
         let asking = new.client.request_verification().await.expect("ask");
         old.sync().await;
-        let [request] = &old.requests().await[..] else {
-            panic!("the old phone lists the request");
-        };
+        let request = old.request().await;
         let ready = json!({ "from_device": STOLEN, "methods": ["m.sas.v1"], "transaction_id": request.id });
         server.make_up(NEW, "m.key.verification.ready", ready);
         new.sync().await;
@@ -743,6 +809,11 @@ fn a_stolen_login_does_not_answer() {
         old.sync().await;
         assert_eq!(old.requests().await, []);
         assert!(!new.holds_private_keys().await);
+
+        // The next one works.
+        let both = compare(&old, &new).await;
+        both.confirm().await;
+        sync_until([&new, &old], "the end", || both.states() == (DONE, DONE)).await;
     });
 }
 
@@ -758,8 +829,7 @@ fn whoever_gives_up_before_the_keys_come_tells_the_other() {
             server.hold_the_keys_back();
             both.confirm().await;
             sync_until([&new, &old], "the keys", || server.readers().len() == 4).await;
-            let waiting = VerificationState::WaitingForOther;
-            assert_eq!(both.states(), (waiting, waiting));
+            assert_eq!(both.states(), (WAITS, WAITS));
             let (gives_up, other) = match new_phone_gives_up {
                 true => (&both.new, &old),
                 false => (&both.old, &new),
@@ -778,8 +848,7 @@ fn whoever_gives_up_before_the_keys_come_tells_the_other() {
             // The next one works.
             let both = compare(&old, &new).await;
             both.confirm().await;
-            let done = VerificationState::Done;
-            sync_until([&new, &old], "the end", || both.states() == (done, done)).await;
+            sync_until([&new, &old], "the end", || both.states() == (DONE, DONE)).await;
             assert!(new.holds_the_identity().await);
         }
     });
@@ -808,6 +877,16 @@ fn keys_that_come_after_a_restart_are_taken() {
     });
 }
 
+/// Somebody has begun another key backup, and the old phone does not have its
+/// key.
+fn begin_another_backup(server: &Server) {
+    server.state().backup = Some(json!({
+        "version": "2", "etag": "0", "count": 0,
+        "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+        "auth_data": { "public_key": Ed25519SecretKey::new().public_key().to_base64(), "signatures": {} },
+    }));
+}
+
 /// The old phone does not have the key of the key backup, and cannot say so:
 /// the new one waits for it a moment longer than for the others.
 #[test]
@@ -815,17 +894,13 @@ fn a_backup_key_that_nobody_has_is_not_waited_for() {
     usir_testkit::block_on(async {
         let server = Server::start();
         let (old, new) = phones(&server).await;
-        server.state().backup = Some(json!({
-            "version": "2", "etag": "0", "count": 0,
-            "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
-            "auth_data": { "public_key": Ed25519SecretKey::new().public_key().to_base64(), "signatures": {} },
-        }));
+        begin_another_backup(&server);
         let both = compare(&old, &new).await;
         both.confirm().await;
         sync_until([&new, &old], "the other keys", || both.old.state().is_final()).await;
-        assert_eq!(both.old.state(), VerificationState::Done);
+        assert_eq!(both.old.state(), DONE);
         assert!(new.holds_the_identity().await);
-        for (seconds, state) in [(0, VerificationState::WaitingForOther), (10, VerificationState::Done)] {
+        for (seconds, state) in [(0, WAITS), (10, DONE)] {
             new.clock.advance(Duration::from_secs(seconds));
             new.sync().await;
             assert_eq!(both.new.state(), state);
@@ -856,12 +931,12 @@ fn a_backup_key_is_not_forgotten_when_the_connection_breaks() {
             let keys = new.client.export_private_keys().await.expect("keys");
             assert!(keys.key_backup.is_none());
             if !restarts {
-                assert_eq!(both.new.state(), VerificationState::WaitingForOther);
+                assert_eq!(both.new.state(), WAITS);
             }
             server.state().lost = None;
             new.sync().await;
             if !restarts {
-                assert_eq!(both.new.state(), VerificationState::Done);
+                assert_eq!(both.new.state(), DONE);
             }
             let [ours, theirs] = [&new, &old].map(|phone| phone.client.export_private_keys());
             let ours = ours.await.expect("keys");
@@ -920,7 +995,7 @@ fn goes_on_wherever_the_connection_breaks(heard: bool) {
                 std::mem::take(&mut state.asked)
             };
             let states = [&giving, &asking].map(|of| of.as_ref().map(|of| of.state()));
-            assert_eq!(states, [Some(VerificationState::Done); 2], "time {time}: {asked:?}");
+            assert_eq!(states, [Some(DONE); 2], "time {time}: {asked:?}");
             assert_eq!(shown.len(), 2, "time {time}");
             assert_eq!(shown[0], shown[1], "time {time}");
             assert!(new.holds_the_identity().await, "time {time}");

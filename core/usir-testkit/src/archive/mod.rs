@@ -11,7 +11,9 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
-use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
+use usir_types::archive::{
+    ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window, draft_record,
+};
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Timestamp, UsirError};
 
 use crate::broadcast::Subscribers;
@@ -191,6 +193,9 @@ impl Data {
                 changes.push(ArchiveChange::ConversationPut { id });
             }
             Mutation::DeleteConversation(id) => {
+                let (module, key) = draft_record(&id);
+                let (module, value) = (module.to_owned(), None);
+                self.apply(Mutation::SetRecord { module, key, value }, changes)?;
                 if self.conversations.remove(&id).is_some() {
                     changes.push(ArchiveChange::ConversationDeleted { id });
                 }

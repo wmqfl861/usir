@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The conversations as C1 shows them ([`crate::api::conversation`]).
+//!
+//! A private chat, a channel and what a backup file holds each have two
+//! things here. A [`Timeline`] says what a [`Window`] shows of their messages,
+//! and a [`Backend`] does what the user does there.
+//!
+//! [`Timeline`]: timeline::Timeline
+
+#![expect(dead_code, reason = "used once a chat or a channel opens")]
+
+use async_trait::async_trait;
+use futures::stream::BoxStream;
+#[cfg(doc)]
+use usir_core::Online;
+use usir_types::UsirError;
+use usir_types::archive::MessageRecord;
+
+use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
+use crate::conversation::window::Window;
+
+mod content;
+mod draft;
+mod mentions;
+pub(crate) mod timeline;
+pub(crate) mod window;
+
+/// What there is behind a [`Conversation`] of one kind, whose documentation
+/// says what each of these does and how it fails. A message goes by the ID
+/// that the app has for it.
+///
+/// It lasts for as long as the page is open, whoever logs in or out in the
+/// meantime. So it keeps nothing of the account: a call goes through
+/// [`Online::with`], and a stream through [`Online::follow`]. What has to be
+/// there while the page is open ends when this is dropped.
+///
+/// [`Conversation`]: crate::api::conversation::Conversation
+#[async_trait]
+pub(crate) trait Backend: Send + Sync {
+    /// What the app shows besides the messages: now, and after every change.
+    fn state(&self) -> BoxStream<'static, ConversationState>;
+
+    /// Opens a window with [`Window::open`].
+    async fn open_window(&self, start: WindowStart) -> Result<Window, UsirError>;
+
+    /// The message as the archive has it.
+    #[allow(dead_code, reason = "used once messages are sent on")]
+    async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError>;
+
+    /// The draft that [`draft::read`] gives.
+    async fn draft(&self) -> Result<Option<Draft>, UsirError>;
+
+    // What is in a backup file stays as it is.
+
+    /// Keeps the draft with [`draft::write`].
+    async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
+        let _ = draft;
+        Err(not_here())
+    }
+
+    async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
+        let _ = message;
+        Err(not_here())
+    }
+
+    async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn recall(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        let _ = muted;
+        Err(not_here())
+    }
+
+    async fn file_route(&self) -> Result<FileRoute, UsirError> {
+        Err(not_here())
+    }
+
+    // Only in channels.
+
+    async fn delete(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
+        let _ = enabled;
+        Err(not_here())
+    }
+
+    // Only in private chats.
+
+    async fn answer_server_question(&self, message_id: String, allow: bool) -> Result<(), UsirError> {
+        let _ = (message_id, allow);
+        Err(not_here())
+    }
+
+    async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
+        let _ = user_id;
+        Err(not_here())
+    }
+}
+
+fn not_here() -> UsirError {
+    UsirError::unsupported("this conversation does not have that")
+}

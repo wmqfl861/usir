@@ -253,7 +253,9 @@ impl Work<'_> {
         known.retain(|_| seen.next() == Some(&true));
 
         // What is still missing stays ahead of them.
-        let first_time = events.first().map_or(gap.timestamp, |event| just_before(event.origin_server_ts));
+        let first_time = events
+            .first()
+            .map_or(gap.timestamp, |event| just_before(event.origin_server_ts));
         let mut entries = Vec::with_capacity(events.len() + 1);
         if left.is_some() && !events.is_empty() {
             entries.push(Entry {

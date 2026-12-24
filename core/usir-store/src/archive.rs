@@ -19,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use serde_json::Value;
 use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
+    draft_record,
 };
 use usir_types::{
     Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp, UserId,
@@ -350,12 +351,18 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
         Mutation::PutConversation(record) => put_conversation(tx, &record)
             .map_err(failed)?
             .then_some(ArchiveChange::ConversationPut { id: record.id }),
-        Mutation::DeleteConversation(id) => tx
-            .prepare_cached("DELETE FROM archive_conversation WHERE id = ?1")
-            .and_then(|mut delete| delete.execute([id.as_str()]))
-            .map_err(failed)?
-            .gt(&0)
-            .then_some(ArchiveChange::ConversationDeleted { id }),
+        Mutation::DeleteConversation(id) => {
+            let (module, key) = draft_record(&id);
+            if set_record(tx, module, &key, None).map_err(failed)? {
+                let module = module.to_owned();
+                changes.push(ArchiveChange::RecordChanged { module, key });
+            }
+            tx.prepare_cached("DELETE FROM archive_conversation WHERE id = ?1")
+                .and_then(|mut delete| delete.execute([id.as_str()]))
+                .map_err(failed)?
+                .gt(&0)
+                .then_some(ArchiveChange::ConversationDeleted { id })
+        }
         Mutation::InsertMessage(record) => {
             let key = require_conversation(tx, &record.conversation)?;
             insert_message(tx, key, &record).map_err(failed)?.then(|| added(record))

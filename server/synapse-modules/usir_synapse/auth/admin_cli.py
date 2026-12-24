@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The back end on the command line: login links, invite codes, tunables, login
-passphrases, any admin call.
+"""The back end on the command line: login links, the end of every login, invite codes,
+tunables, login passphrases, any admin call.
 
 Run it on the server, where Synapse runs, with Synapse's own config (``-c`` as often as
 Synapse gets it, or ``SYNAPSE_CONFIG_PATH``)::
 
     usir-admin -c /data/homeserver.yaml link --name ak
+    usir-admin -c /data/homeserver.yaml logout-operators
     usir-admin -c /data/homeserver.yaml invite create --max-uses 5 --days 7
     usir-admin -c /data/homeserver.yaml invite list
     usir-admin -c /data/homeserver.yaml invite revoke K7QM-2XRA-9WEH
@@ -314,6 +315,21 @@ def run_link(
     print(f"在浏览器里打开。有效到 {_time(expires_ts)}，只能用一次。", file=err)
 
 
+def run_logout_operators(
+    client: AdminClient, args: argparse.Namespace, out: TextIO, now: int
+) -> None:
+    answer = client.call("DELETE", "/sessions")
+    if args.json:
+        print(_json(answer), file=out)
+        return
+    ended = answer["ended"]
+    print(f"已经结束 {ended} 个后台登录" if ended else "没有人登录着后台", file=out)
+    print(
+        "以前签发的登录链接也都作废了。要再进后台，签发新的：usir-admin link --name <你的名字>",
+        file=out,
+    )
+
+
 def run_invite_create(client: AdminClient, args: argparse.Namespace, out: TextIO, now: int) -> None:
     body: dict[str, Any] = {"v": 1}
     if args.max_uses is not None:
@@ -435,8 +451,8 @@ def _days(value: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="usir-admin",
-        description="U社 服务器后台的命令行：登录链接、邀请码、可调数值、登录保护口令，"
-        "以及任意后台接口。",
+        description="U社 服务器后台的命令行：登录链接、结束后台的登录、邀请码、可调数值、"
+        "登录保护口令，以及任意后台接口。",
     )
     parser.add_argument(
         "-c",
@@ -461,6 +477,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--minutes", type=_minutes, default=LINK_TTL_MS / 60_000, help="有效期，默认 15 分钟"
     )
     link.set_defaults(run=None)
+
+    logout = commands.add_parser(
+        "logout-operators",
+        parents=[acting],
+        help="结束所有人的后台登录，作废以前签发的登录链接；用户的登录不受影响",
+    )
+    logout.set_defaults(run=run_logout_operators)
 
     invite = commands.add_parser("invite", help="邀请码").add_subparsers(
         dest="invite_command", required=True, metavar="操作"

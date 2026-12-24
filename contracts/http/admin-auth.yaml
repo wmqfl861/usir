@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - session, invite codes, configuration, login passphrases and updates
-  version: 0.5.1
+  version: 0.6.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -26,20 +26,26 @@ info:
     sees it: the UI reads it from the fragment, removes it from the address bar
     (history.replaceState) and posts it to POST /_usir/admin/v1/session, which sets the
     session cookie. The session lasts 8 hours and is not extended; after that, or after
-    logging out, a new link is needed. A server without an admin link key starts no
-    session: every call answers 401.
+    logging out, a new link is needed. It ends as well when the server gets another admin
+    link key. A server without one starts no session: every call answers 401.
+
+
+    When somebody else may have got in, endAdminSessions ends every session at once and
+    voids every link made before; users stay logged in. The overview of the UI lists the
+    sessions (listAdminSessions) and has a button for it.
 
 
     The governance log records every change made here, with that name: invite.create
     and invite.revoke with the first group of the code as the target, config.set with
-    each changed key as the target and its new value as the note, and
-    account.remove_login_guard with the account as the target and the operator's note.
+    each changed key as the target and its new value as the note,
+    account.remove_login_guard with the account as the target and the operator's note,
+    and session.end_all with the number of sessions as the target (`ended`).
 
 
-    The same command line can stand in for the UI: `invite create|list|revoke`,
-    `config get|set`, `login-guard remove` and `call <METHOD> <path> [body]` for any
-    /_usir/admin/v1 endpoint log in with a link of their own, make their calls on the
-    local listener and log out.
+    The same command line can stand in for the UI: `logout-operators`,
+    `invite create|list|revoke`, `config get|set`, `login-guard remove` and
+    `call <METHOD> <path> [body]` for any /_usir/admin/v1 endpoint log in with a link of
+    their own, make their calls on the local listener and log out.
 
 
     Requests from other sites are refused (see the adminSession scheme in common.yaml):
@@ -59,8 +65,9 @@ paths:
         The deployer issues the link on the server's command line. Sets the session
         cookie `usir_admin_session` (HttpOnly, Secure, SameSite=Strict, Path=/_usir/admin/,
         Max-Age 8 hours). A link that is forged, made for another server, expired, used
-        already, or reaches a server without an admin link key answers 401
-        USIR_ADMIN_SESSION_INVALID and sets no cookie. Refusals are rate limited (429
+        already, made before every session was ended (endAdminSessions), or reaches a
+        server without an admin link key answers 401 USIR_ADMIN_SESSION_INVALID and sets
+        no cookie. Refusals are rate limited (429
         M_LIMIT_EXCEEDED); good links never are, so the limit cannot lock the deployer
         out. The limit counts per client address where the ingress passes one; the
         standard ingress passes client addresses only under /_usir/client/v1/auth/ and
@@ -136,6 +143,59 @@ paths:
           content:
             application/json:
               schema: {$ref: 'common.yaml#/components/schemas/Ok'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/sessions:
+    get:
+      operationId: listAdminSessions
+      summary: Who is logged in to the backend
+      description: >
+        Every session that still works, the caller's own included, the newest first, at
+        most 100. The command line has one of its own while a command runs.
+      security: [{adminSession: []}]
+      responses:
+        '200':
+          description: The sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: {$ref: '#/components/schemas/OpenSession'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+    delete:
+      operationId: endAdminSessions
+      summary: End every session of the backend and void every login link
+      description: >
+        For when somebody else may have got in. Every session ends at once, the caller's
+        own included, because it may be the one that somebody else has: the answer clears
+        the cookie (Max-Age=0). Links made until then start no session any more, used or
+        not. Whoever is to get in again needs a new link, and only who can run commands on
+        the server makes one. A directory_assertion (admin-governance.yaml) taken before
+        works at the directory until it expires, 5 minutes at most. Users stay logged in.
+        The governance log gets session.end_all.
+      security: [{adminSession: []}]
+      responses:
+        '200':
+          description: All of them are over.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, ended]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  ended:
+                    type: integer
+                    minimum: 0
+                    description: How many still worked, without the caller's own.
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
@@ -353,6 +413,24 @@ components:
         application/json:
           schema: {$ref: 'common.yaml#/components/schemas/Error'}
   schemas:
+    OpenSession:
+      type: object
+      description: >
+        A session of the backend. Nothing in it helps to take the session over, and there
+        is no way to end a single one but logging out in it.
+      required: [actor, created_ts, expires_ts, current]
+      properties:
+        actor:
+          type: string
+          description: The name the login link was issued for.
+          pattern: '^[a-z0-9][a-z0-9_.-]{0,31}$'
+        created_ts:
+          $ref: 'common.yaml#/components/schemas/TsMs'
+          description: When its link was opened.
+        expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        current:
+          type: boolean
+          description: Whether it is the caller's own.
     Release:
       type: integer
       minimum: 1

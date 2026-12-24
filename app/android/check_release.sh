@@ -13,6 +13,9 @@
 #     what app/rust_builder/android/consumer-rules.pro does not keep
 #   - the functions of the library that the Kotlin code finds by name
 #
+# And they must not hold the stand-in for the push services, which only the
+# tests need (app/android/app/src/debug).
+#
 # Needs apkanalyzer from the command-line tools of the Android SDK, and
 # readelf.
 
@@ -27,6 +30,7 @@ apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer
 # As apkanalyzer prints them: the class, then the member with its types.
 members=(
   "org.usir.core.CoreLibrary void setUp(android.content.Context)"
+  "org.usir.core.Notices java.lang.String open(byte[])"
   "org.usir.core.Notices java.lang.String ask(java.lang.String,java.lang.String,java.lang.String,int)"
   "org.usir.core.SecretFiles byte[] get(android.content.Context,java.lang.String)"
   "org.usir.core.SecretFiles void put(android.content.Context,java.lang.String,byte[],boolean)"
@@ -37,6 +41,7 @@ members=(
 )
 functions=(
   Java_org_usir_core_CoreLibrary_setUp
+  Java_org_usir_core_Notices_open
   Java_org_usir_core_Notices_ask
 )
 
@@ -67,6 +72,10 @@ for apk in "$@"; do
       awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
         missing "$name" "function $function in ${library#"$work/"}"
     done
+    if grep -q PushStandIn "$work/dex" "$work/symbols"; then
+      echo "error: $name holds the stand-in for the push services" >&2
+      failed=1
+    fi
   done
   [ "$failed" -ne 0 ] || echo "$name: ok"
 done

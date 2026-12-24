@@ -215,7 +215,10 @@ impl<'a> Work<'a> {
     ) -> Result<Option<SinceJoinedReason>> {
         let state = self.inner.matrix.state(self.room, "m.room.history_visibility", "");
         let visibility = state.await?.unwrap_or_default();
-        if ["joined", "invited"].map(Value::from).contains(&visibility["history_visibility"]) {
+        if ["joined", "invited"]
+            .map(Value::from)
+            .contains(&visibility["history_visibility"])
+        {
             return Ok(Some(SinceJoinedReason::HistoryOff));
         }
         // An invitation brings the keys along. Those whom their server joins

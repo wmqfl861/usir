@@ -5,13 +5,13 @@ package org.usir.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
-import org.usir.core.Notices
+import org.usir.app.push.Arrival
+import org.usir.core.CoreLibrary
 import kotlin.concurrent.thread
 
 /**
- * Takes the place of a push in debug builds: reads the message that the
- * broadcast names and logs the outcome (`tests/e2e/wp9/android_notice.sh`).
+ * Takes the place of the push services in debug builds: a broadcast that names a message has a
+ * push about it arrive, encrypted for this phone (`tests/e2e/wp9/android_notice.sh`).
  */
 class PushStandIn : BroadcastReceiver() {
     override fun onReceive(
@@ -22,16 +22,17 @@ class PushStandIn : BroadcastReceiver() {
         val event = intent.getStringExtra("event_id") ?: return
         val pending = goAsync()
         thread {
-            try {
-                Log.i("usir-notice", Notices.read(context, room, event, LIMIT_MS).outcome)
-            } finally {
-                pending.finish()
-            }
+            CoreLibrary.load(context)
+            Arrival.take(context.applicationContext, seal(room, event)!!, pending)
         }
     }
 
     private companion object {
-        /** Android ends a receiver after about ten seconds. */
-        const val LIMIT_MS = 8_000
+        /** `core/usir-notify/src/android.rs`, only in debug builds. */
+        @JvmStatic
+        external fun seal(
+            room: String,
+            event: String,
+        ): ByteArray?
     }
 }

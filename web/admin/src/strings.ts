@@ -27,14 +27,16 @@ export const TEXT = {
 } as const;
 
 export type Notice =
-  "linkInvalid" | "sessionEnded" | "rateLimited" | "network" | "loggedOut" | "unknown";
+  "linkInvalid" | "sessionEnded" | "rateLimited" | "network" | "loggedOut" | "allEnded" | "unknown";
 
 export const NOTICES: Record<Notice, string> = {
-  linkInvalid: "这个登录链接无效、已经用过或者已经过期，请部署方重新签发一个。",
+  linkInvalid: "这个登录链接无效、已经用过、已经过期或者已经作废，请部署方重新签发一个。",
   sessionEnded: "登录已经过期或者已经退出，请用新的登录链接再进入。",
   rateLimited: "失败的尝试太多，请稍后再试。",
   network: "连不上服务器，请检查网络后重试。",
   loggedOut: TEXT.loggedOut,
+  allEnded:
+    "所有人的后台登录都已经结束，以前签发的登录链接也作废了。请用新的登录链接再进入，进来以后看看“治理日志”，有没有不是你们做的改动。",
   unknown: "出了点问题，请稍后再试。",
 };
 
@@ -581,6 +583,18 @@ export const OVERVIEW_TEXT = {
   waitingOpen: "去看，或者收回",
 } as const;
 
+/** Who is logged in to the backend, and the end of every login (logins.tsx). */
+export const LOGINS_TEXT = {
+  title: "登录着后台的",
+  line: (actor: string, from: string, until: string) => `${actor}：${from} 登录，${until} 到期`,
+  own: "（你现在用的）",
+  hint: "名字是签发登录链接时写的，所以抢先打开你的链接的人，显示的也是你的名字。只要有一个不是你们的，就结束所有人的登录。",
+  end: "结束所有人的登录",
+  warning:
+    "所有人的后台登录马上结束，你自己的也是，因为别人拿到的可能正是它。以前签发的登录链接都作废。用户的登录不受影响。要再进来，在服务器上签发新的链接：usir-admin link --name <你的名字>。",
+  confirm: "全部结束",
+} as const;
+
 /**
  * The version of the server (update-notice.tsx). The steps and the address are those of
  * the letter it sends its operator (usir_synapse/auth/texts/update_email.zh.txt).
@@ -673,6 +687,7 @@ export const LOG_TEXT = {
   invite: (group: string) => `以 ${group} 开头的邀请码`,
   directorySession: (id: string) => `目录的操作记录里的会话编号 ${id}`,
   tunable: (label: string, key: string) => `${label}（${key}）`,
+  sessions: (others: string) => (others === "0" ? "没有别人登录着" : `另外 ${others} 个登录`),
 } as const;
 
 /** The kinds of the governance log to choose from: an action's name up to its dot. */
@@ -686,6 +701,7 @@ export const ACTION_KINDS: Readonly<Record<string, string>> = {
   invite: "邀请码",
   config: "可调数值",
   directory: "目录",
+  session: "后台的登录",
 };
 
 /** Every action that admin-governance.yaml names; one it does not is shown by its name. */
@@ -717,6 +733,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "invite.create": "签发邀请码",
   "invite.revoke": "撤销邀请码",
   "config.set": "改可调数值",
+  "session.end_all": "结束所有人的后台登录",
 };
 
 /** What an action was done to, in words where the bare target would say little. */
@@ -726,6 +743,9 @@ export function actionTarget({ action, target }: Action): string {
   }
   if (action === "directory.session") {
     return LOG_TEXT.directorySession(target);
+  }
+  if (action === "session.end_all") {
+    return LOG_TEXT.sessions(target);
   }
   const label = action === "config.set" ? TUNABLE_LABELS[target] : undefined;
   return label === undefined ? target : LOG_TEXT.tunable(label, target);
