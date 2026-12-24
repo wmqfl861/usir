@@ -265,6 +265,7 @@ impl Logins {
         let new = self.new_code(api, to.method(), request).await?;
         let codes = {
             let mut state = self.state();
+            state.begin();
             match state.under_way.as_deref() {
                 Some(OpenLogin {
                     server: before,
@@ -277,7 +278,6 @@ impl Logins {
                         to,
                         sent: Arc::clone(&sent),
                     };
-                    state.begin();
                     state.under_way = Some(OpenLogin::new(server, way));
                     sent
                 }

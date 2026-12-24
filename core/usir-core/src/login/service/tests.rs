@@ -3,18 +3,20 @@
 //! Logins with a Google or an Apple account on a phone with a fake server,
 //! which knows what the two services say.
 
+use std::pin::pin;
+use std::sync::Mutex;
 use std::time::Duration;
 
-use usir_types::error_codes::{
-    USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_METHOD_DISABLED,
-    USIR_AUTH_OIDC_TOKEN_INVALID,
-};
-use usir_types::server_api::{CodeAddress, LoginMethod};
+use async_trait::async_trait;
+use tokio::sync::Notify;
+use usir_types::error::codes as error_codes;
+use usir_types::error_codes::USIR_AUTH_OIDC_TOKEN_INVALID;
+use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, ServerAddress, ServerInfo, Servers};
 
 use super::*;
 use crate::account::{Account, Phase, Reason};
 use crate::test_phone::{
-    ALICE, BOB, NAME, Phone, Then, World, asked, googles_phone, has_note, link_back, sign_in, stands, take_note,
+    ALICE, BOB, Edge, NAME, Phone, Then, World, asked, googles_phone, has_note, link_back, sign_in, stands, take_note,
 };
 
 const GOOGLE: LoginService = LoginService::Google;
@@ -139,6 +141,62 @@ async fn another_way_to_log_in_takes_its_place() {
     assert!(logins.service_answered(late).unwrap().is_none());
 }
 
+/// The servers of a phone. The first one that it looks for is found late.
+struct LateServers {
+    edge: Arc<Edge>,
+    until: Mutex<Option<Arc<Notify>>>,
+}
+
+#[async_trait]
+impl Servers for LateServers {
+    async fn find(&self, name: &str) -> Result<FoundServer> {
+        let until = self.until.lock().unwrap().take();
+        if let Some(until) = until {
+            until.notified().await;
+        }
+        self.edge.find(name).await
+    }
+
+    fn open(&self, address: &ServerAddress, access_token: Option<&str>) -> Arc<dyn ServerApi> {
+        self.edge.open(address, access_token)
+    }
+}
+
+/// The user has gone back before the server has answered, and logs in in
+/// another way.
+#[tokio::test]
+async fn a_late_beginning_does_not_take_the_place_of_a_later_one() {
+    let mail = CodeAddress::Email(ALICE.to_owned());
+    for with_code in [false, true] {
+        let world = World::new();
+        let phone = Phone::new(&world);
+        let account = phone.open().await;
+        let until = Arc::new(Notify::new());
+        let servers = LateServers {
+            edge: phone.edge.clone(),
+            until: Mutex::new(Some(until.clone())),
+        };
+        let logins = Logins::new(&account, Arc::new(servers), Arc::new(world.clock.clone()));
+        let mut google = pin!(logins.start_service_login(NAME, GOOGLE));
+        assert!(futures::poll!(&mut google).is_pending());
+
+        let apple = logins.start_service_login(NAME, APPLE).await.unwrap();
+        if with_code {
+            logins.send_code(NAME, &mail, None).await.unwrap();
+        }
+        until.notify_one();
+        assert_eq!(google.await.err().unwrap().code, error_codes::CANCELLED);
+        let outcome = if with_code {
+            let code = world.server.last_code(&mail).unwrap();
+            logins.log_in_with_code(&code, None).await
+        } else {
+            email_of(&logins, sign_in(&world, &apple, APPLE, "Alice"));
+            logins.log_in_with_service(None, None).await
+        };
+        assert_eq!(outcome.unwrap(), LoginOutcome::NewAccount);
+    }
+}
+
 #[tokio::test]
 async fn the_same_answer_does_once_the_invite_code_is_right() {
     let world = World::new();
@@ -243,11 +301,23 @@ async fn a_phone_with_an_account_does_not_make_another() {
     let (_phone, account, logins) = googles_phone(&world).await;
     take_note(&account).await;
     account.log_out(true).await.unwrap();
-    // Bob takes the wrong Google account, one that this server does not know.
-    let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
-    email_of(&logins, sign_in(&world, &prompt, GOOGLE, BOB));
-    assert_eq!(refusal(&logins, None).await, codes::OTHER_ACCOUNT);
-    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)));
+    // Bob takes the wrong Google account, one that this server does not know,
+    // whatever it says to those.
+    let info = world.server.api(None).server_info().await.unwrap();
+    let cases: [(fn(&mut ServerInfo), _); 4] = [
+        (|_| {}, None),
+        (|info| info.invite_code_required = true, None),
+        (|_| {}, Some("wrong")),
+        (|info| info.sign_up_methods.clear(), None),
+    ];
+    for (change, invite_code) in cases {
+        world.server.set_info(change);
+        let prompt = logins.start_service_login(NAME, GOOGLE).await.unwrap();
+        email_of(&logins, sign_in(&world, &prompt, GOOGLE, BOB));
+        assert_eq!(refusal(&logins, invite_code).await, codes::OTHER_ACCOUNT);
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)));
+        world.server.set_info(|now| *now = info.clone());
+    }
 
     let (_other_phone, _, elsewhere) = new_phone(&world).await;
     let prompt = elsewhere.start_service_login(NAME, GOOGLE).await.unwrap();
@@ -281,6 +351,7 @@ fn an_address_that_could_mislead_is_not_shown() {
         r"alice@mail.test\nbob",
         r"\u202etset.liam@ecila",
         r"\u0430lice@mail.test",
+        "ａlice@mail.test",
         "",
     ] {
         assert_eq!(shown(&format!(r#"{{"email":"{odd}"}}"#)), None, "{odd:?}");

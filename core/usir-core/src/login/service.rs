@@ -21,16 +21,29 @@ use std::sync::{Arc, OnceLock};
 use serde::Deserialize;
 use usir_security::links::{OidcCallback, OidcOutcome, STATE_BYTES, Site};
 use usir_security::{b64, oidc_nonce};
-use usir_types::error_codes::{USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_OIDC_NONCE_MISMATCH};
+use usir_types::error_codes::{
+    USIR_AUTH_CHALLENGE_REQUIRED, USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_INVITE_CODE_REQUIRED,
+    USIR_AUTH_METHOD_DISABLED, USIR_AUTH_OIDC_NONCE_MISMATCH,
+};
 use usir_types::server_api::{LoginResult, LoginService, ServiceLogin};
 use usir_types::{ErrorKind, Result, ServerApi, UsirError};
 use zeroize::Zeroizing;
 
-use super::{LoginOutcome, Logins, OpenLogin, Way, address, codes, other_account};
+use super::{LoginOutcome, Logins, OpenLogin, Way, address, cancelled, codes, other_account};
 use crate::account::LoginIdentity;
 
 #[cfg(test)]
 mod tests;
+
+/// How a server refuses somebody whom it does not know, although their token
+/// is right: it makes no new accounts, or needs something more for one. Those
+/// that it knows it lets in, as it has given a nonce for their service.
+const UNKNOWN_HERE: [&str; 4] = [
+    USIR_AUTH_METHOD_DISABLED,
+    USIR_AUTH_INVITE_CODE_REQUIRED,
+    USIR_AUTH_INVITE_CODE_INVALID,
+    USIR_AUTH_CHALLENGE_REQUIRED,
+];
 
 /// What the user logs in to Google or Apple with (C1 `ServicePrompt`).
 #[derive(Clone, PartialEq, Eq)]
@@ -79,14 +92,19 @@ impl Visit {
 
 impl Logins {
     /// Starts logging in on `server` with an account at `service`. Fails with
-    /// `USIR_AUTH_METHOD_DISABLED`.
+    /// `USIR_AUTH_METHOD_DISABLED`, and with `Cancelled` when the user has
+    /// begun another login before the server has answered.
     pub async fn start_service_login(&self, server: &str, service: LoginService) -> Result<ServicePrompt> {
+        let begun = self.state().begin();
         let server = self.server(server).await?;
         let server_nonce = server.service_nonce(service).await?.server_nonce;
         let nonce = oidc_nonce::login_nonce(&server_nonce, &server.address().name);
-        let (visit, prompt) = self.begin_visit(service, nonce)?;
+        let (visit, prompt) = self.new_visit(service, nonce)?;
         let mut state = self.state();
-        state.begin();
+        if state.begun != begun {
+            return Err(cancelled());
+        }
+        state.visit = Arc::downgrade(&visit);
         state.under_way = Some(OpenLogin::new(server, Way::Service { visit, server_nonce }));
         Ok(prompt)
     }
@@ -98,6 +116,12 @@ impl Logins {
         service: LoginService,
         nonce: Option<String>,
     ) -> Result<(Arc<Visit>, ServicePrompt)> {
+        let (visit, prompt) = self.new_visit(service, nonce)?;
+        self.state().visit = Arc::downgrade(&visit);
+        Ok((visit, prompt))
+    }
+
+    fn new_visit(&self, service: LoginService, nonce: Option<String>) -> Result<(Arc<Visit>, ServicePrompt)> {
         let nonce = nonce.ok_or_else(|| UsirError::internal("a server without a proper name"))?;
         let mut state = [0; STATE_BYTES];
         self.account().rng().fill_bytes(&mut state);
@@ -108,7 +132,6 @@ impl Logins {
             state,
             answer: OnceLock::new(),
         });
-        self.state().visit = Arc::downgrade(&visit);
         Ok((visit, ServicePrompt { nonce, url }))
     }
 
@@ -169,12 +192,15 @@ impl Logins {
     /// Has `server` look at a token. It asks for the answer to a puzzle only
     /// when the account is new.
     async fn show_token(&self, server: &dyn ServerApi, login: ServiceLogin) -> Result<LoginResult> {
-        match server.log_in_with_service(&login).await {
-            Err(refusal) if refusal.code == USIR_AUTH_CHALLENGE_REQUIRED => {}
+        let refusal = match server.log_in_with_service(&login).await {
+            Err(refusal) if UNKNOWN_HERE.contains(&refusal.code.as_str()) => refusal,
             answer => return answer,
-        }
+        };
         if self.account().state().account.is_some() {
             return Err(other_account());
+        }
+        if refusal.code != USIR_AUTH_CHALLENGE_REQUIRED {
+            return Err(refusal);
         }
         let sign_up = |answer| {
             let login = ServiceLogin {
@@ -203,5 +229,9 @@ fn email_in(token: &str) -> Option<String> {
     }
     let claims = b64::decode(token.split('.').nth(1)?)?;
     let claims: Claims = serde_json::from_slice(&claims).ok()?;
-    address::email(&claims.email).filter(|email| email.is_ascii())
+    // What a user types would be put right, such as full-width letters.
+    if !claims.email.is_ascii() {
+        return None;
+    }
+    address::email(&claims.email)
 }
