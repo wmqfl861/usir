@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use serde_json::{Value, json};
-use usir_media::content::{MAX_IMAGE_PIXELS, MAX_SHOWN_BYTES, file_of, is_image, is_voice, role_of, small_of};
+use usir_media::content::{
+    MAX_IMAGE_PIXELS, MAX_SHOWN_BYTES, SaidFile, file_of, files_of, is_image, is_voice, role_of, small_of,
+};
 use usir_types::archive::FileRole;
 
 const FILE: &str = "mxc://hs2.usir.test/file";
@@ -145,4 +149,54 @@ fn the_app_shows_what_fits_into_the_memory() {
     assert!(is_voice(&voice));
     assert!(!is_voice(&with(voice, &[size(MAX_SHOWN_BYTES + 1)])));
     assert!(!is_voice(&json!({ "msgtype": "m.audio" })));
+}
+
+/// The other phone gives them itself.
+#[test]
+fn a_message_says_what_files_it_has() {
+    let hash = |byte: u8| json!(STANDARD_NO_PAD.encode([byte; 32]));
+    let said = |role, size, byte| SaidFile {
+        role,
+        size,
+        sha256: [byte; 32],
+    };
+    let image = with(
+        image(),
+        &[
+            ("/info/org.usir.sha256", hash(1)),
+            ("/info/thumbnail_info/org.usir.sha256", hash(2)),
+        ],
+    );
+    let own = said(FileRole::Picture, 300_000, 1);
+    let small = said(FileRole::Small, 40_000, 2);
+    let none = Value::Null;
+    assert_eq!(files_of(&image), [own, small]);
+    for (field, value, files) in [
+        ("/url", none.clone(), vec![own, small]),
+        ("/info/thumbnail_url", none.clone(), vec![own, small]),
+        ("/info/size", none.clone(), vec![small]),
+        ("/info/org.usir.sha256", none.clone(), vec![small]),
+        ("/info/org.usir.sha256", json!("AAAA"), vec![small]),
+        ("/info/thumbnail_info/size", none.clone(), vec![own]),
+        ("/info/thumbnail_info/org.usir.sha256", none.clone(), vec![own]),
+        ("/info/thumbnail_info", none, vec![own]),
+        // Nobody has asked for that one.
+        (
+            "/info/thumbnail_info/size",
+            json!(3 << 20),
+            vec![own, said(FileRole::Small, 3 << 20, 2)],
+        ),
+        ("/info/thumbnail_info/size", json!((3 << 20) + 1), vec![own]),
+        // The app does not show these.
+        ("/info/mimetype", json!("image/tiff"), vec![own]),
+        ("/msgtype", json!("m.video"), vec![own]),
+        ("/msgtype", json!("m.file"), vec![said(FileRole::Document, 300_000, 1)]),
+        ("/msgtype", json!("m.text"), vec![]),
+    ] {
+        assert_eq!(
+            files_of(&with(image.clone(), &[(field, value.clone())])),
+            files,
+            "{field}: {value}"
+        );
+    }
 }
