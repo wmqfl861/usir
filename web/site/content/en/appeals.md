@@ -4,22 +4,53 @@ draft: true
 
 # Suspensions and appeals
 
-The reasons for suspending an account are being decided by the project team and will be published here before U社 is released. This page is about the official server; accounts on a self-hosted server are handled by the operator of that server.
+This page says why the official server suspends or deactivates an account, which steps that takes, and how to appeal. Accounts on a self-hosted server are handled by the operator of that server, so please ask them.
 
 ## Reasons {#reasons}
 
-When the official server suspends or deactivates an account.
+You broke the [rules of use](/en/rules#prohibited), or the law requires it. There are no other reasons.
+
+Once it is confirmed, we suspend an account at once for:
+
+- harm to minors;
+- fraud;
+- threatening to hurt somebody, or calling for violence;
+- spreading malware, attacking servers, signing up accounts in bulk;
+- being there only to send spam;
+- coming back with another account after one was deactivated.
+
+In all other cases we look at how serious the content is, whether it happened before, and whether somebody was hurt by it. For lighter ones we deal with the files or the community first and leave the account alone.
+
+These are no reasons: having been reported many times without breaking the rules; criticizing U社; using a key identity, “Hide IP” or “Never through the server”; creating communities that people can only join by invitation.
+
+A person confirms and decides each case. No program bans accounts by itself.
 
 ## The steps {#steps}
 
 A ban takes two steps: the account is suspended first, and deactivated only after the appeal period.
 
-1. Suspended: the account can no longer send messages, join communities, invite people or change its profile. It can still sign in, read, leave communities and delete its own messages. A suspension can be lifted.
+1. Suspended: the account can no longer send messages, join communities, invite people or change its profile. It can still sign in, read, leave communities and take back its own messages. A suspension can be lifted.
 2. The appeal period: 30 days from the suspension. The account is not deactivated during it.
 3. Deactivated: only after the appeal period. Deactivation cannot be undone: the account's profile is erased, and neither the account ID nor its way of signing in can be used to sign up again.
+
+Your chats are on your phone. You can still read them in the app and export them, both while the account is suspended and after it was deactivated.
 
 Do not delete the account yourself while it is suspended. Once it is deleted, it cannot be brought back even if your appeal succeeds, and its way of signing in cannot be used to sign up again either.
 
 ## How to appeal {#appeal}
 
-Send your appeal by email to the appeals mailbox; you will hear back within 14 days. The address will be published here before U社 is released.
+Write to (To be decided: the appeals mailbox). You will hear back within 14 days. Please include:
+
+- your account ID. You find it under “Me” in the app, and it looks like `@name:server`;
+- why you think that the account should not be suspended.
+
+The app only says that the account is suspended, not why. If you want to know the reason, write to us as well: we will tell you which rule it is, and which content it is about.
+
+Do not send identity papers, passwords, recovery keys or recovery words. We never ask for them.
+
+- If the appeal succeeds, we lift the suspension at once. The account, its communities and its private chats are all still there.
+- If it does not, we say why, and deactivate the account once the appeal period is over.
+
+If a community on the official server was closed, write to the same address, with the name of the community and your account ID. It is frozen for 7 days first and then dissolved, which cannot be undone, so please write within these days, and we will answer before it is dissolved. You can also write if a community was taken out of the community directory.
+
+Only we and the company that handles our email see your email address and what you wrote. We delete both (To be decided: how long) after the matter is closed.
