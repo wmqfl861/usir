@@ -22,11 +22,11 @@ for log in "$@"; do
   grep -E '[0-9]+:[0-9]{2} \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: |USIR_SELFCHECK|^== ' "$log" || true
   if [ "$status" != "success" ]; then
     # Gradle writes hundreds of lines after the reason, so the end of the log
-    # does not have it. The tool puts the time before each line, and rustc and
-    # Kotlin use colours.
+    # does not have it. The tool puts the time before each line, rustc and
+    # Kotlin use colours, and Dart writes "Error".
     echo "--- why a build failed, if one did ---"
     sed $'s/\x1b\\[[0-9;]*m//g' "$log" |
-      grep -E -A 12 '^(\[[^]]*\] )?(FAILURE: |\* What went wrong|e: |error(\[E[0-9]+\])?: |[^ ]+: (fatal )?error: )' |
+      grep -E -A 12 '^(\[[^]]*\] )?(FAILURE: |\* What went wrong|e: |error(\[E[0-9]+\])?: |[^ ]+: (fatal )?[Ee]rror: )' |
       head -n 120 || true
     echo "--- the end of $log ---"
     tail -n 150 "$log"
