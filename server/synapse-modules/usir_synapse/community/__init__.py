@@ -241,7 +241,7 @@ class Community:
             server_allowed=ctx.policy.server_allowed,
             clock_ms=ctx.clock_ms,
             later=ctx.tasks.later,
-            look_again=lambda space_id: self.reconciler.schedule(space_id, Scope(everything=True)),
+            came_back=lambda space_id, channels: self.reconciler.came_back(space_id, channels),
         )
         self.reconciler = Reconciler(
             self.rooms,
