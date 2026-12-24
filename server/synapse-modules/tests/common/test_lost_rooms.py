@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import itertools
 import json
+import logging
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -15,9 +16,16 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from signedjson.key import generate_signing_key
+from signedjson.key import (
+    encode_signing_key_base64,
+    encode_verify_key_base64,
+    generate_signing_key,
+    get_verify_key,
+)
 from synapse.api.errors import HttpResponseException, RequestSendFailed, SynapseError
 from synapse.api.room_versions import RoomVersions
+from synapse.app.homeserver import SynapseHomeServer
+from synapse.config.homeserver import HomeServerConfig
 from synapse.crypto.event_signing import add_hashes_and_signatures
 from synapse.events import make_event_from_dict
 from synapse.federation.federation_server import FederationServer
@@ -844,6 +852,31 @@ def test_asked_in_vain_a_server_is_left_alone_for_longer_and_longer(world: World
     assert world.server.store.here == {other.room_id, room.room_id}
 
 
+@pytest.mark.parametrize(("code", "warned"), [(403, False), (404, True), (500, True)])
+def test_that_somebody_is_not_in_there_any_more_is_no_error(
+    world: World, caplog: pytest.LogCaptureFixture, code: int, warned: bool
+) -> None:
+    """Whoever is not in a room is told nothing of it."""
+
+    def change(answer: Any) -> Any:
+        if world.others.asked[-1][1] == "make_join":  # they could come in again
+            return answer
+        raise HttpResponseException(code, "no", b"{}")
+
+    world.others.change = change
+    (space, channel), room = community(), chat()
+    world.in_there_before(space, channel).with_rooms(room)
+    for number in (1, 2):
+        world.hears(channel.says(BOB))
+        world.hears(room.says(BOB))
+        assert [what for _, what in world.others.asked] == ["make_join", "event", "state"] * number
+        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(warnings) == 2 * number * warned
+        world.hears(channel.says(BOB), room.says(BOB))  # it is too early
+        world.api.clock.advance(MINUTE_MS)
+    assert world.back == []
+
+
 def test_once_a_room_is_back_it_is_forgotten_that_it_was_not(world: World) -> None:
     room = chat()
     world.with_rooms(room)
@@ -1049,3 +1082,27 @@ def test_synapse_still_takes_what_it_is_given(world: World) -> None:
     assert "allow_none" in parameters(synapses(DataStore, "get_event"))
     for name in (name for name in vars(Server) if name.startswith("get_")):
         assert callable(getattr(HomeServer, name))
+
+
+def test_a_server_has_none_of_the_keys_that_were_replaced() -> None:
+    """Only as those of before: others still check with them what it signed then."""
+    now, before = generate_signing_key("a_now"), generate_signing_key("a_before")
+    config = HomeServerConfig()
+    config.parse_config_dict(
+        {
+            "server_name": HS1,
+            "report_stats": False,
+            "trusted_key_servers": [],
+            "macaroon_secret_key": "not a secret",
+            "signing_key": f"{now.alg} {now.version} {encode_signing_key_base64(now)}",
+            "old_signing_keys": {
+                f"{before.alg}:{before.version}": {
+                    "key": encode_verify_key_base64(get_verify_key(before)),
+                    "expired_ts": RESTORED_MS,
+                }
+            },
+        },
+        "",
+        "",
+    )
+    assert SynapseHomeServer(HS1, config, reactor=task.Clock()).signing_key == now  # type: ignore[arg-type]
