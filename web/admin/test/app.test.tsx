@@ -568,11 +568,11 @@ describe("the directory's pages", () => {
       return answer;
     });
     await shows("casino");
-    const field = () => root.querySelector<HTMLInputElement>("form.add input");
+    const field = () => root.querySelector<HTMLTextAreaElement>("form.add textarea");
     act(() => {
-      const input = field() as HTMLInputElement;
-      input.value = "poker";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const words = field() as HTMLTextAreaElement;
+      words.value = "poker";
+      words.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => root.querySelector<HTMLButtonElement>("form.add button")?.click());
     await vi.waitFor(() => expect(server.callsTo("PUT", keywords)).toHaveLength(1));

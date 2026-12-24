@@ -1,0 +1,42 @@
+{
+  "operator": {
+    "zh": "（待定：以谁的名义，个人的真实姓名或者公司的全名）",
+    "en": "(To be decided: in whose name, the real name of a person or the full name of a company)"
+  },
+  "operator_place": {
+    "zh": "（待定：负责的人或者公司在哪个国家或地区）",
+    "en": "(To be decided: the country or region of the person or company)"
+  },
+  "server_place": {
+    "zh": "（待定：官方服务器在哪个国家或地区）",
+    "en": "(To be decided: the country or region of the official server)"
+  },
+  "server_host": {
+    "zh": "（待定：官方服务器是向哪家公司租的）",
+    "en": "(To be decided: the company that the official server is rented from)"
+  },
+  "mail": {
+    "zh": "（待定：邮箱）",
+    "en": "(To be decided: an email address)"
+  },
+  "mail_host": {
+    "zh": "（待定：邮箱是哪家公司的）",
+    "en": "(To be decided: the company that runs the mailbox)"
+  },
+  "mail_sender": {
+    "zh": "（待定：发验证码邮件的是哪家公司）",
+    "en": "(To be decided: the company that sends the emails with codes)"
+  },
+  "sms_sender": {
+    "zh": "（待定：发验证码短信的是哪家公司）",
+    "en": "(To be decided: the company that sends the text messages with codes)"
+  },
+  "rules_in_force": {
+    "zh": "（待定：使用规则开始的日期）",
+    "en": "(To be decided: the first day of the rules)"
+  },
+  "privacy_in_force": {
+    "zh": "（待定：隐私说明开始的日期）",
+    "en": "(To be decided: the first day of the privacy policy)"
+  }
+}

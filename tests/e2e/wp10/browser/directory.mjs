@@ -173,8 +173,8 @@ try {
   ]) {
     const row = page.locator("ul.items li", { hasText: entry });
     await open(page, title);
-    await page.locator("form.add input").waitFor({ timeout: WAIT_MS });
-    await page.locator("form.add input").fill(entry);
+    await page.locator("form.add textarea").waitFor({ timeout: WAIT_MS });
+    await page.locator("form.add textarea").fill(entry);
     await page.getByRole("button", { name: "加入", exact: true }).click();
     await page.getByText("已保存。").waitFor({ timeout: WAIT_MS });
     await page.getByRole("button", { name: "刷新", exact: true }).click();

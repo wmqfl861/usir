@@ -24,10 +24,16 @@
       "maxLength": 64
     },
     "avatar_url": {
-      "description": "The picture in this community. No app sets it yet: that needs a kind of media claim of its own (C3). Every app that writes the member events writes it along.",
+      "description": "The picture in this community. The account has uploaded it to its own server for this (declareMedia of client-community.yaml, kind member). It is not encrypted, like the member events.",
       "type": "string",
       "maxLength": 255,
       "pattern": "^mxc://[^/]+/[^/]+$"
+    },
+    "avatar_claim_id": {
+      "description": "The claim by which the account's server keeps the picture, as declareMedia gave it. Nobody can delete a member event, and so the server deletes the file only when the app releases the claim, once another picture or none has taken its place in every room. The device that does so need not be the one that uploaded it. An app that sets avatar_url sets this as well or takes it away; without it, whoever uploaded the picture has to release it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
     }
   },
   "examples": [
@@ -38,7 +44,8 @@
     {
       "v": 1,
       "displayname": "书虫",
-      "avatar_url": "mxc://hs1.usir.test/GCmhgzMPRjqgpODLsNQzVuHZ"
+      "avatar_url": "mxc://hs1.usir.test/GCmhgzMPRjqgpODLsNQzVuHZ",
+      "avatar_claim_id": "mc_8Jt2vQx0RkPz"
     },
     {
       "v": 1

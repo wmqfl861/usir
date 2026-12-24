@@ -1530,8 +1530,12 @@ impl Community {
     /// of their global profile again. See "Pictures" above; otherwise as
     /// [`Self::set_nickname`].
     pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
-        let _ = path;
-        Err(self.not_yet())
+        if path.is_some() {
+            return Err(self.not_yet());
+        }
+        let space = self.space();
+        let none = |engine: InUse| async move { Ok(((), engine.set_avatar(&space, None).await?)) };
+        communities::act(&self.core, none).await
     }
 
     /// Who gets a report of `target`: the owner and the admins, the owner
@@ -1747,11 +1751,10 @@ impl Community {
 
     /// Turns the notifications of the community off or on. It is one setting
     /// for all its channels, the same that [`Conversation::set_muted`] of any
-    /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
-    /// member.
+    /// of them changes, and goes without a network as that does. Fails with
+    /// `M_FORBIDDEN` for somebody who is not a member.
     pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
-        let _ = muted;
-        Err(self.not_yet())
+        self.core.online.mute_community(&self.space(), muted).await
     }
 
     /// Sets [`MuteState::mentions`], as [`Conversation::set_mention_alerts`]
@@ -1759,8 +1762,7 @@ impl Community {
     /// encrypted community, where there is no such choice, and with
     /// `M_FORBIDDEN` for somebody who is not a member.
     pub async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
-        let _ = enabled;
-        Err(self.not_yet())
+        self.core.online.hear_of_mentions(&self.space(), enabled).await
     }
 
     /// The conversation of a channel, by its key. Fails with

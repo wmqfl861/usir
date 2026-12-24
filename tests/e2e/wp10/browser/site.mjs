@@ -123,6 +123,8 @@ try {
     ["/en/", "U社"],
     ["/download", "下载 U社"],
     ["/en/download", "Get U社"],
+    ["/help", "帮助和联系 · U社"],
+    ["/en/help", "Help and contact · U社"],
     ["/announcements", "公告 · U社"],
     ["/en/announcements", "Announcements · U社"],
     ["/rules", "使用规则 · U社"],

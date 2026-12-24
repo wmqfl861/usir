@@ -53,6 +53,7 @@ mod members;
 mod origin;
 mod outside;
 mod people;
+mod pictures;
 mod pins;
 mod profile;
 mod protocol;
@@ -566,6 +567,11 @@ impl DirectContacts for Contacts {
 struct Modules {
     inner: FakeServerApi,
     script: Arc<Script>,
+    /// The account of the device.
+    id: UserId,
+    /// Sees the rooms as the server has them.
+    service: FakeMatrixClient,
+    clock: Arc<ManualClock>,
 }
 
 /// What the server modules were asked to do, and what goes wrong with it.
@@ -580,6 +586,8 @@ struct Script {
     questions: AtomicU32,
     /// What a community shows does not come while set.
     stuck: AtomicBool,
+    /// The pictures that they have.
+    uploads: pictures::Uploads,
 }
 
 #[async_trait]
@@ -618,7 +626,16 @@ impl ServerApi for Modules {
         cursor: Option<&str>,
     ) -> usir_types::Result<CommunityMedia> {
         self.script.questions.fetch_add(1, Ordering::SeqCst);
-        self.inner.community_media(community, cursor).await
+        let page = self.inner.community_media(community, cursor).await?;
+        self.script.uploads.list(page)
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> usir_types::Result<()> {
+        self.script.uploads.confirm(self, claim_id, shown_by).await
+    }
+
+    async fn release_media(&self, claim_id: &str) -> usir_types::Result<()> {
+        self.script.uploads.release(claim_id)
     }
 
     async fn server_reachability(&self, server_name: &str) -> usir_types::Result<Reachability> {
@@ -670,6 +687,9 @@ impl Member {
         let modules = Modules {
             inner: community.modules.api(token.as_deref()),
             script: community.script.clone(),
+            id: id.clone(),
+            service: community.service.clone(),
+            clock: community.clock.clone(),
         };
         let client: Arc<dyn MatrixGateway> = Arc::new(device);
         let parts = Parts {
@@ -806,7 +826,7 @@ fn sort_by_room(items: &mut [SyncItem], me: &UserId) {
         SyncItem::ToDevice(_) => (4, None),
         SyncItem::Gone { .. } => (5, None),
         SyncItem::KeyRuleAlert(_) => (6, None),
-        SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => (7, None),
+        SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => (7, None),
     });
 }
 
@@ -897,6 +917,11 @@ struct Knobs {
     /// The event types that the device cannot read in its own store, which
     /// fails.
     unreadable: Arc<std::sync::Mutex<BTreeSet<&'static str>>>,
+    /// The event types whose newest events no sync has brought yet: the device
+    /// has none of them.
+    unsynced: Arc<std::sync::Mutex<BTreeSet<&'static str>>>,
+    /// What comes of the state events that the device sends.
+    states_sent: Arc<Replies>,
     /// Names set in rooms that go through before the device loses the
     /// network for them, counting down; `u32::MAX`: it keeps it.
     names_until_offline: Arc<AtomicU32>,
@@ -962,6 +987,8 @@ impl Default for Knobs {
             creator: Arc::new(std::sync::Mutex::new(None)),
             unmarked: Arc::default(),
             unreadable: Arc::default(),
+            unsynced: Arc::default(),
+            states_sent: Arc::default(),
             names_until_offline: Arc::new(AtomicU32::new(u32::MAX)),
             account_data_offline: Arc::default(),
             missed: Arc::default(),
@@ -1031,6 +1058,42 @@ impl Knobs {
     fn history_invites(&self) -> u32 {
         self.history_invites.load(Ordering::SeqCst)
     }
+}
+
+/// What comes of a request.
+#[derive(Clone)]
+enum Reply {
+    /// The server does what it was asked.
+    Done,
+    /// It does, but nobody hears of it.
+    Lost,
+    /// It does not.
+    Fails(UsirError),
+}
+
+/// What comes of the next requests of a kind, the first one first; the server
+/// does what the others ask.
+#[derive(Default)]
+struct Replies(std::sync::Mutex<VecDeque<Reply>>);
+
+impl Replies {
+    fn say(&self, replies: impl IntoIterator<Item = Reply>) {
+        self.0.lock().unwrap().extend(replies);
+    }
+
+    /// For the next request: with `Err` the server does nothing, with
+    /// `Ok(Err)` it does, and nobody hears of it.
+    fn next(&self) -> usir_types::Result<usir_types::Result<()>> {
+        match self.0.lock().unwrap().pop_front() {
+            None | Some(Reply::Done) => Ok(Ok(())),
+            Some(Reply::Lost) => Ok(Err(no_network())),
+            Some(Reply::Fails(error)) => Err(error),
+        }
+    }
+}
+
+fn no_network() -> UsirError {
+    UsirError::network("connection reset")
 }
 
 /// How long the server asks to wait for [`Knobs::limited`].
@@ -1316,6 +1379,9 @@ impl MatrixGateway for Flaky {
         if event_type == "m.room.member" && self.knobs.members_unanswered.load(Ordering::SeqCst) {
             return std::future::pending().await;
         }
+        if self.knobs.unsynced.lock().unwrap().contains(event_type) {
+            return Ok(Vec::new());
+        }
         let mut events = self.inner.state_events(room, event_type).await?;
         for event in &mut events {
             if let Some(content) = self.has_instead(room, event_type, event.state_key.as_deref()) {
@@ -1356,7 +1422,9 @@ impl MatrixGateway for Flaky {
         self.inner.key_rule(room)
     }
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> usir_types::Result<EventId> {
-        self.inner.send_state(room, event).await
+        let reply = self.knobs.states_sent.next()?;
+        let sent = self.inner.send_state(room, event).await?;
+        reply.map(|()| sent)
     }
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> usir_types::Result<EventId> {
         self.inner.send_message(room, event_type, content).await

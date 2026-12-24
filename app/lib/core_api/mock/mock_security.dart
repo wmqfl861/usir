@@ -472,6 +472,9 @@ class MockPhone {
   /// answer [MockUsirApp.openLink] takes.
   MockServiceCheck? serviceCheck;
 
+  /// Stands for the login on this phone: another one after every [signIn].
+  Object login = Object();
+
   /// The key of the key identity that is logged in; `null` for a regular
   /// account.
   int? key;
@@ -558,8 +561,8 @@ class MockPhone {
   /// comes with its [key], with which the core library fetches the
   /// account's other keys on its own. A regular account that is not new
   /// ([isNew]) has to bring them over, and [recovery] says what it has set
-  /// up for that. An account whose messages are on this phone already goes
-  /// on as it was.
+  /// up for that. The messages of an account that was here before are still
+  /// there, but its keys were those of that login.
   void signIn(
     String userId, {
     int? key,
@@ -570,6 +573,7 @@ class MockPhone {
     final before = session.value.userId;
     if (before != null && before != userId) throw MockLoginErrors.otherAccount;
     _hadMessages = before != null;
+    login = Object();
     this.key = key;
     keyWithoutArchive = null;
     if (key != null) waitingKey = null;
@@ -580,8 +584,9 @@ class MockPhone {
           : SessionPhase.signedIn,
       userId: userId,
     );
-    if (before != null) return;
-    profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+    if (before == null) {
+      profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+    }
     final onItsOwn = key != null || isNew;
     security.value = SecurityState(
       keyIdentity: key != null,
@@ -829,6 +834,17 @@ class MockPhone {
       throw MockBackupErrors.wrongPassword;
     }
     return file;
+  }
+
+  /// Finds out what [originOf] says, and gives the login that knows it now.
+  /// While this phone does not hold the encryption identity of its regular
+  /// account, it asks the server for that.
+  Object checkOrigin() {
+    requireSession();
+    if (key == null && security.value.encryption != EncryptionState.ready) {
+      throwServerError();
+    }
+    return login;
   }
 
   /// Who wrote [file], as far as this phone can tell: not at all without a
@@ -1091,6 +1107,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// The verifications started or accepted so far, the latest last.
   final List<MockDeviceVerification> verifications = [];
 
+  /// Takes each of them as it begins, for a test with two phones.
+  void Function(MockDeviceVerification verification)? onVerification;
+
   /// The second verifications the app was asked for so far, the latest
   /// last.
   final List<MockReauth> reauths = [];
@@ -1292,6 +1311,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     }
     phone
       ..encryptionIdentity += 1
+      ..account?.encryptionIdentity = phone.encryptionIdentity
       ..updateSecurity(encryption: EncryptionState.ready, recovery: recovery)
       ..settle({SecurityAlert.identityReplaced, SecurityAlert.recoveryMissing});
   }
@@ -1357,6 +1377,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   ) {
     final verification = MockDeviceVerification._(first, onDone: onDone);
     verifications.add(verification);
+    onVerification?.call(verification);
     return verification;
   }
 

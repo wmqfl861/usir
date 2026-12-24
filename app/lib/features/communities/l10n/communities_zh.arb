@@ -32,6 +32,10 @@
   "@communitiesPending": {
     "description": "Heading of the communities that the user applied to, was turned down by, or whose server undid the joining."
   },
+  "communitiesEnded": "不再是成员",
+  "@communitiesEnded": {
+    "description": "Heading of the communities that the user is out of since a few days without having left them: they were removed or banned, a server blocked the community, or it was dissolved. After some days these are in communitiesPast."
+  },
   "communitiesPast": "以前的社群",
   "@communitiesPast": {
     "description": "Row below the communities that opens those the user is no longer in, and the title of that page."
@@ -314,9 +318,25 @@
       }
     }
   },
-  "communitiesBlockedText": "社群里没有人移出你。取消屏蔽以后，才能再加入。",
+  "communitiesBlockedText": "社群里没有人移出你。屏蔽取消以后就能再加入，可以点“{again}”试试。",
   "@communitiesBlockedText": {
-    "description": "Follows the reason why the user is out of a community that a server blocked."
+    "description": "Follows the reason why the user is out of a community that a server blocked. The phone does not hear of the block being lifted. The placeholder is communitiesJoinAgain, the button below.",
+    "placeholders": {
+      "again": {
+        "type": "String",
+        "example": "再次加入"
+      }
+    }
+  },
+  "communitiesBlockedBefore": "你不在里面了，是因为 {server} 不再和你的服务器来往。现在怎么样，要加入时才知道。",
+  "@communitiesBlockedBefore": {
+    "description": "On the page for joining, above the button. That server shows the community to anybody, also while it does not deal with the user's server.",
+    "placeholders": {
+      "server": {
+        "type": "String",
+        "example": "community.example"
+      }
+    }
   },
   "communitiesKept": "以前收到的内容还在这台手机上。",
   "@communitiesKept": {

@@ -136,7 +136,7 @@ impl Online {
         View {
             account: self.account.states(),
             modules: self.modules.clone(),
-            rests: self.resting.is_wanted(),
+            rest_for: self.resting.wanted(),
         }
     }
 }
@@ -245,7 +245,8 @@ fn closing() -> UsirError {
 struct View {
     account: watch::Receiver<State>,
     modules: watch::Receiver<Option<Modules>>,
-    rests: watch::Receiver<bool>,
+    /// For how many everything is to rest.
+    rest_for: watch::Receiver<usize>,
 }
 
 impl View {
@@ -253,7 +254,7 @@ impl View {
     /// works for the account.
     fn now(&mut self) -> Option<Present> {
         let modules = self.modules.borrow_and_update().clone();
-        let rests = *self.rests.borrow_and_update();
+        let rests = *self.rest_for.borrow_and_update() > 0;
         let State {
             account,
             archive,
@@ -284,7 +285,7 @@ impl View {
     async fn changed(&mut self) -> bool {
         tokio::select! {
             Ok(()) = self.account.changed() => true,
-            Ok(()) = self.rests.changed() => true,
+            Ok(()) = self.rest_for.changed() => true,
             changed = self.modules.changed() => changed.is_ok(),
         }
     }
@@ -366,7 +367,7 @@ mod tests {
         let view = View {
             account: account.subscribe(),
             modules: open_app.subscribe(),
-            rests: watch::Sender::new(false).subscribe(),
+            rest_for: watch::Sender::new(0).subscribe(),
         };
         // It panics when it is asked after its end.
         let open = |_| unfold(true, |is_first| ready(is_first.then_some(((), false))));

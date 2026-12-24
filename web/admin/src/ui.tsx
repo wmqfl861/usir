@@ -180,33 +180,38 @@ export function NoteForm({
 
 /**
  * An action that cannot be undone: the warning comes first, and with ``expected`` the
- * operator has to type it again (an account or space ID) before the button works.
+ * operator has to type it again (an account or space ID) before the button works. What else
+ * it asks for, ``children``, comes after that.
  */
 export function ConfirmForm({
   warning,
   expected,
   prompt,
   label,
+  initial = "",
   onSubmit,
   onCancel,
+  children,
 }: {
-  warning: string;
+  warning?: string;
   expected?: string;
   prompt?: string;
   label: string;
+  initial?: string;
   onSubmit: (note: string) => Promise<void>;
   onCancel: () => void;
+  children?: ComponentChildren;
 }) {
   const [typed, setTyped] = useState("");
   return (
     <NoteForm
       label={label}
-      initial=""
+      initial={initial}
       onSubmit={onSubmit}
       onCancel={onCancel}
       ready={expected === undefined || typed.trim() === expected}
     >
-      <p class="confirm">{warning}</p>
+      {warning !== undefined && <p class="confirm">{warning}</p>}
       {expected !== undefined && (
         <label>
           {prompt}
@@ -219,6 +224,7 @@ export function ConfirmForm({
           />
         </label>
       )}
+      {children}
     </NoteForm>
   );
 }

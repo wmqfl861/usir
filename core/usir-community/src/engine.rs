@@ -125,10 +125,12 @@
 //! is no longer accepted on its own. The applicant's server goes on taking
 //! the application for a waiting one, so the engine takes it back there.
 //!
-//! The nickname of the account in a community ([`Engine::set_nickname`]) is
-//! kept in the account data of its space; the engine writes it into the
-//! account's member events in the space and its channels, and again when the
-//! server put the global name there.
+//! The nickname of the account in a community ([`Engine::set_nickname`]) and
+//! its picture there ([`Engine::set_avatar`]) are kept in the account data of
+//! the space; the engine writes them into the account's member events in the
+//! space and its channels, and again when the server put the global ones
+//! there. It has the server keep the pictures that show, and delete those
+//! that do not any more: see [`pictures`].
 //!
 //! What takes the modules of the account's server (C3) it asks through WP3's
 //! [`ServerApi`]: to create a community ([`Engine::create`]), how much space
@@ -182,6 +184,7 @@ mod manage;
 mod origin;
 mod outside;
 mod people;
+mod pictures;
 mod pins;
 mod profile;
 mod records;
@@ -195,6 +198,7 @@ pub use manage::{CONFIRM_WITHIN, Change, Effect};
 use origin::{Created, read_space};
 use outside::at_hand;
 use people::{Person, read_people, read_person, set_person};
+use pictures::Pictures;
 pub use pins::{AnnouncementState, MAX_PINNED};
 use profile::{Look, OwnProfile};
 pub use records::{ARCHIVE_MODULE, KeptCommunities, KeptCommunity};
@@ -414,7 +418,10 @@ struct Followed {
     people: BTreeMap<UserId, Person>,
     /// How the account wants to show in the community.
     profile: OwnProfile,
-    /// When this device sees to it that the account does.
+    /// The pictures that the account has on its server for the community.
+    pictures: Pictures,
+    /// When this device sees to it that the account shows so, and to those
+    /// pictures.
     look: Look,
     /// Whether this device asked what has become of the community, for an
     /// account that is out of it ([`Engine::explain_an_end`]), or whether the
@@ -448,6 +455,7 @@ impl Followed {
             pins: Changes::default(),
             people: BTreeMap::new(),
             profile: OwnProfile::default(),
+            pictures: Pictures::default(),
             look: Look::default(),
             asked: Asked::default(),
             lost: BTreeSet::new(),
@@ -497,6 +505,7 @@ impl Followed {
             view.hints.push(Hint::ServiceDevice);
         }
         view.nickname = self.profile.wanted.displayname.clone();
+        view.own_avatar = self.profile.wanted.avatar_url.clone();
         view
     }
 
@@ -1342,7 +1351,9 @@ impl Engine {
             } => self.on_account_data(room_id, event_type, content).await?,
             SyncItem::Members { room_id } => self.on_members(room_id).await?,
             SyncItem::Gone { room_id } => self.on_gone(room_id).await?,
-            SyncItem::Gap { .. } | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => Vec::new(),
+            SyncItem::Gap { .. } | SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => {
+                Vec::new()
+            }
         };
         self.finish(updates).await
     }
@@ -1867,6 +1878,10 @@ impl Engine {
                 .changes
                 .take_in(&entry, by_service, f.space.status.as_ref(), self.clock.now());
             f.refuse(unheard);
+            if entry.event_type == pictures::AVATAR && !f.pictures.is_empty() {
+                // The account's picture shows now, or another one instead.
+                f.look.by(self.clock.now());
+            }
             if own {
                 Self::mark_closed(f, &me);
             }
@@ -1937,6 +1952,10 @@ impl Engine {
         if let Some(f) = self.lock().followed.get_mut(room) {
             for member in &members {
                 is_news |= f.space.take_in(member);
+            }
+            if f.pictures.unconfirmed().is_some() {
+                // The event that shows it is among them.
+                f.look.by(self.clock.now());
             }
         }
         if !is_news {

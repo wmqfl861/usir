@@ -610,16 +610,6 @@ impl DeviceIdentity {
         let mut peer = self.crypto.fetch_peer_cross_signing(user).await?;
         let mut declaration = Declared::Missing;
         let is_key_identity = contacts::root_id(user).is_some();
-        if peer.master_key.is_none() && !is_key_identity {
-            // The SDK gives no master key either when the account's own server
-            // did not answer. A question about the profile does say so.
-            let profile = self.matrix.profile_field(user, "displayname").await;
-            if let Err(error) = profile
-                && error.is_retryable()
-            {
-                return Err(error);
-            }
-        }
         if is_key_identity && let Some(json) = self.published(user).await? {
             declaration = read_declaration(&json, user, peer.master_key.as_ref());
             if declaration == invalid(DeclarationError::MasterKeyMismatch) {

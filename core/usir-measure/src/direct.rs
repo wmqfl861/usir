@@ -228,10 +228,17 @@ impl Side<'_> {
         let attempt = self.connector.accept(&offer, &other.master_key, false).await?;
         let channel = attempt.connected().await?;
         came_up();
-        while let Some(frame) = channel.recv().await? {
-            channel.send(frame).await?;
-        }
-        Ok(())
+        let back = async {
+            while let Some(frame) = channel.recv().await? {
+                channel.send(frame).await?;
+            }
+            Ok(())
+        };
+        let ended = back.await;
+        // The relay gets its ports back at once. Those of a phone that only
+        // forgets a channel stay taken for ten minutes.
+        channel.close().await;
+        ended
     }
 
     // -- connecting -------------------------------------------------------------

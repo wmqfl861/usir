@@ -170,6 +170,7 @@ class MockAccount {
     this.userId, {
     this.recovery = RecoveryState.missing,
     this.recoverySecret,
+    this.encryptionIdentity = 1,
     this.loginGuard,
     this.guardSetAtMs,
     this.wrongGuards = 0,
@@ -184,6 +185,9 @@ class MockAccount {
 
   /// That recovery key or password, which the server does not know.
   String? recoverySecret;
+
+  /// Which encryption identity it has: another number once it was reset.
+  int encryptionIdentity;
 
   /// Its login passphrase, if it has one.
   String? loginGuard;

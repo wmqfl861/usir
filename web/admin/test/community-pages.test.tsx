@@ -17,6 +17,7 @@ import {
   REPORT_TEXT as R,
   SUBJECT_TEXT as S,
   COMMUNITY_TEXT as T,
+  TOLD_TEXT,
 } from "../src/strings.ts";
 import { called, defined, dom, type Overrides } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
@@ -266,6 +267,7 @@ describe("closing and blocking a community", () => {
       space_id: SPACE,
       name: "转卖群",
       note: "长期发布违法内容",
+      told: { reason: "scam", message: "转卖别人的账号。" },
       closed_ts: NOW,
       dissolves_ts: NOW + 7 * 86_400_000,
     };
@@ -291,12 +293,16 @@ describe("closing and blocking a community", () => {
     const { dissolves_ts } = community;
     server.answer("GET", KNOWN, 200, known({ state: "closing", dissolves_ts }));
     page.type(panel().querySelector("input.confirm-input"), SPACE);
-    page.type(panel().querySelector("textarea"), "长期发布违法内容");
+    expect(panel().textContent).toContain(TOLD_TEXT.community.hint);
+    page.choose(panel().querySelector("select[name=reason]"), "scam");
+    page.type(panel().querySelector("textarea[name=message]"), "转卖别人的账号。");
+    page.type(panel().querySelector("textarea[name=note]"), "长期发布违法内容");
     page.submit(panel().querySelector("form"));
 
     expect(await called(server, "POST", `${API}/communities/${SPACE_PATH}/closure`)).toEqual({
       v: 1,
       note: "长期发布违法内容",
+      told: { reason: "scam", message: "转卖别人的账号。" },
     });
     await page.shows(T.closed(formatTime(dissolves_ts)));
     await vi.waitFor(() => expect(panel().querySelector(".flag")).not.toBeNull());

@@ -746,6 +746,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationReadOnly => '这台手机现在只能查看，不能发送。';
 
   @override
+  String get conversationSuspended => '服务器的运营者暂停了你的账号，现在不能发送。';
+
+  @override
   String get conversationArchive => '这是备份文件里的会话，只能查看。';
 
   @override

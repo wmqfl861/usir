@@ -8,9 +8,11 @@ use usir_community::{
     Action, ChannelAccess, ChannelKind, CommunityState, Effect, FileUploaders, FileUsage, HistoryAccess, MemberAction,
     Role, Waiting,
 };
+use usir_core::online::QuietRooms;
 use usir_security::links::Site;
 use usir_types::{JoinMode, Timestamp};
 
+use super::mute_of;
 use crate::api::community as c1;
 
 /// Makes values of C1 out of those of the engine that have the same names.
@@ -52,6 +54,7 @@ same_names! {
 
 impl From<view::CommunityView> for c1::CommunityView {
     fn from(view: view::CommunityView) -> Self {
+        let mute = mute_of(&view, &QuietRooms::default());
         let community = view.community;
         let link = || Site::OFFICIAL.community_link(&community.server_name, community.space_id.as_str());
         Self {
@@ -68,13 +71,14 @@ impl From<view::CommunityView> for c1::CommunityView {
             dissolves_at_ms: view.dissolves.map(Timestamp::as_millis),
             role: view.role.into(),
             nickname: view.nickname,
-            own_avatar: None,
+            own_avatar: view.own_avatar,
             join_mode: view.join_mode.map(Into::into),
             settings: view.settings.map(Into::into),
             channels: view.channels.into_iter().map(Into::into).collect(),
             // The archive counts them: see [`super::unread`].
             unread: 0,
-            mute: None,
+            // It also knows whether the user has muted it.
+            mute,
             actions: view.actions.into_iter().map(Into::into).collect(),
             applications: view.applications,
             hints: view.hints.into_iter().filter_map(hint).collect(),

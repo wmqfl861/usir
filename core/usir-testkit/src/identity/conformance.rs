@@ -209,6 +209,7 @@ macro_rules! identity_conformance_tests {
             no_user_signature_counts_halfway_through_a_rotation,
             a_retired_key_on_another_account_warns_whoever_saw_the_rotation,
             a_profile_that_cannot_be_fetched_is_not_a_missing_declaration,
+            an_account_whose_server_is_silent_is_not_one_without_an_identity,
             verifying_in_person_is_the_way_past_a_wrong_memory,
             a_rotation_is_declared_only_after_cross_signing_is_reset,
             a_chain_secret_of_a_newer_app_is_left_alone,
@@ -3072,15 +3073,36 @@ pub async fn a_profile_that_cannot_be_fetched_is_not_a_missing_declaration<H: Id
     }
     // Regular accounts have no declaration to fetch.
     assert_eq!(bob.check(&carol.user_id()).await.kind, AccountKind::Regular);
-    // Nobody can say yet that this one has no master key.
-    let dave = setup.server.logged_in_client(&regular("dave")).await;
-    let dave = dave.session().unwrap().user_id;
-    let error = bob.identity.check_contact(&dave).await.unwrap_err();
-    assert_eq!(code(error), (ErrorKind::Network, client_codes::NETWORK.into()));
-    assert_eq!(bob.identity.last_check(&dave).await, Ok(None));
 
     setup.harness.set_reachable(SERVER, true);
     assert_eq!(bob.check(&alice_id).await.verdict(), IdentityVerdict::NoObjection);
+    assert!(drain(&mut events).is_empty());
+}
+
+/// Nobody can say whether an account has an identity whose server does not
+/// answer.
+pub async fn an_account_whose_server_is_silent_is_not_one_without_an_identity<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let bob = setup.regular_account("bob", 135).await;
+    let carol = setup.regular_account("carol", 136).await.user_id();
+    let dave = setup.server.logged_in_client(&regular("dave")).await;
+    let dave = dave.session().unwrap().user_id;
+    let first = bob.check(&carol).await;
+    let mut events = bob.identity.subscribe();
+
+    for user in [&carol, &dave] {
+        setup.server.set_server_answers(user, false);
+        let error = bob.identity.check_contact(user).await.unwrap_err();
+        let silent = (ErrorKind::Unavailable, matrix_codes::OTHER_SERVER_UNREACHABLE.into());
+        assert_eq!(code(error), silent);
+    }
+    assert_eq!(bob.identity.last_check(&carol).await, Ok(Some(first.clone())));
+    assert_eq!(bob.identity.last_check(&dave).await, Ok(None));
+
+    for user in [&carol, &dave] {
+        setup.server.set_server_answers(user, true);
+    }
+    assert_eq!(bob.check(&carol).await, first);
     assert_eq!(bob.check(&dave).await.master_key, None);
     assert!(drain(&mut events).is_empty());
 }

@@ -18,7 +18,7 @@ use super::*;
 use crate::backup_files::BackupFile;
 use crate::test_phone::{BOB, KEY, KEY_NAME, SEED_NAME, code_for, from_words, keys_phone};
 
-const PASSWORD: &str = "correct horse battery";
+pub(super) const PASSWORD: &str = "correct horse battery";
 
 fn chat() -> ConversationId {
     ConversationId::new("dm/!room:fake.usir.test")
@@ -26,7 +26,7 @@ fn chat() -> ConversationId {
 
 impl App {
     /// Has a chat with a message.
-    async fn has_a_message(&self) {
+    pub(super) async fn has_a_message(&self) {
         let sender = UserId::new("@bob:fake.usir.test");
         let conversation = ConversationRecord {
             id: chat(),
@@ -48,7 +48,7 @@ impl App {
     }
 
     /// Writes a backup of what there is now into `dir`.
-    async fn writes_a_backup(&self, dir: &TempDir, name: &str) -> (PathBuf, Exported) {
+    pub(super) async fn writes_a_backup(&self, dir: &TempDir, name: &str) -> (PathBuf, Exported) {
         let backup = self.online.for_backup().await.unwrap();
         let path = dir.path().join(name);
         let exported = write(backup, &path).await.unwrap();
@@ -76,7 +76,7 @@ impl App {
         says
     }
 
-    async fn logs_in_with_the_key(&self, world: &World) {
+    pub(super) async fn logs_in_with_the_key(&self, world: &World) {
         let (server, granted) = (world.address(), world.grant_key());
         let entering = self.account.enter_with_key(&server, &granted, from_words(KEY));
         entering.await.unwrap();
@@ -111,7 +111,7 @@ impl App {
 }
 
 /// The app on the phone of a key identity.
-async fn with_a_key(world: &World) -> App {
+pub(super) async fn with_a_key(world: &World) -> App {
     let (phone, account, _) = keys_phone(world).await;
     phone.close(account).await;
     let app = App::open(world, phone).await;
@@ -125,7 +125,7 @@ async fn write(backup: ForBackup, path: &Path) -> usir_types::Result<Exported> {
     backup.write(path.to_owned(), password, rng, |_| Ok(())).await
 }
 
-async fn open(path: PathBuf) -> BackupFile {
+pub(super) async fn open(path: PathBuf) -> BackupFile {
     BackupFile::open(path, PASSWORD).await.unwrap()
 }
 

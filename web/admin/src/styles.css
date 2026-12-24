@@ -214,11 +214,26 @@ nav section h2 {
   gap: 0.25rem;
 }
 
+/* The title of a field is closer to it than to the one before. */
+.note-form > label {
+  margin-top: 0.75rem;
+}
+
 .note-form textarea {
   min-height: 4rem;
 }
 
+.add textarea {
+  flex: 1 1 20rem;
+  max-width: 40rem;
+}
+
+/* The lists of keywords and refused servers can be long. */
 .items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: 0 1rem;
+  max-width: 60rem;
   padding: 0;
   list-style: none;
 }

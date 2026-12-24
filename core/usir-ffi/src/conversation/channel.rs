@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::channel::mpsc;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, try_join};
 use futures::stream::{BoxStream, iter, once, select, select_all};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -23,7 +23,7 @@ use usir_community::{
 };
 use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
 use usir_core::content::{names, names_everyone};
-use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, changes_only};
+use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
 use usir_store::SqlArchive;
 use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
 use usir_types::error::codes;
@@ -166,7 +166,10 @@ impl Backend for Channel {
         let states = self.core.online.follow(move |present| {
             once(messages(present)).flat_map(|messages| match messages {
                 Some(messages) => messages.states(),
-                None => once(ready(state(None, Some(NoSendReason::NotInChannel), (0, 0)))).boxed(),
+                None => {
+                    let nobody = state(None, Some(NoSendReason::NotInChannel), (0, 0), &QuietRooms::default());
+                    once(ready(nobody)).boxed()
+                }
             })
         });
         changes_only(states)
@@ -233,6 +236,16 @@ impl Backend for Channel {
             }
         };
         self.at_work(deletes).await
+    }
+
+    async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        let space = &self.place.community.space_id;
+        self.core.online.mute_community(space, muted).await
+    }
+
+    async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
+        let space = &self.place.community.space_id;
+        self.core.online.hear_of_mentions(space, enabled).await
     }
 }
 
@@ -437,9 +450,10 @@ impl Messages {
     fn states(self) -> BoxStream<'static, ConversationState> {
         // From before the first look, which so misses nothing.
         let (in_archive, in_community) = (self.clone(), self.clone());
-        let counts = self.archive.changes().filter_map(move |changes| {
+        let kept = self.archive.changes().filter_map(move |changes| {
             let ours = &in_archive.place.id;
-            ready(changes.iter().any(|change| may_count_anew(change, ours)).then_some(()))
+            let is_news = |change: &ArchiveChange| may_count_anew(change, ours) || QuietRooms::are_in(change);
+            ready(changes.iter().any(is_news).then_some(()))
         });
         let views = match &*self.known {
             Known::AtWork { communities, .. } => {
@@ -449,7 +463,7 @@ impl Messages {
             }
             Known::Kept(_) => pending().into_stream().boxed(),
         };
-        let news = select(counts, views).ready_chunks(AT_ONCE).map(drop);
+        let news = select(kept, views).ready_chunks(AT_ONCE).map(drop);
         let looks = once(ready(())).chain(news);
         looks
             .then(move |()| {
@@ -460,14 +474,14 @@ impl Messages {
     }
 
     async fn state(&self) -> ConversationState {
-        let counts = loop {
-            match self.unread().await {
-                Ok(counts) => break counts,
+        let (counts, quiet) = loop {
+            match try_join(self.unread(), QuietRooms::read(&*self.archive)).await {
+                Ok(kept) => break kept,
                 Err(_) => self.phone.clock.sleep(READ_AGAIN).await,
             }
         };
         let community = self.community();
-        state(community.as_ref(), self.no_send(community.as_ref()), counts)
+        state(community.as_ref(), self.no_send(community.as_ref()), counts, &quiet)
     }
 
     /// How many messages the user has not read, and how many of them mention
@@ -887,22 +901,24 @@ fn not_allowed() -> UsirError {
 }
 
 /// How a channel of `community` is, with so many messages that the user has
-/// not read and that mention the user.
+/// not read and that mention the user, and with what they have muted.
 fn state(
     community: Option<&CommunityView>,
     no_send: Option<NoSendReason>,
     (unread, unread_mentions): (u32, u32),
+    quiet: &QuietRooms,
 ) -> ConversationState {
+    let mute = community.and_then(|community| communities::mute_of(community, quiet));
     ConversationState {
         may_mention_everyone: no_send.is_none() && community.is_some_and(manages),
         no_send,
         unread,
         unread_mentions,
-        // Nothing mutes a community yet.
-        mute: MuteState {
+        // Nobody can mute one that they are not a member of.
+        mute: mute.unwrap_or(MuteState {
             muted: false,
             mentions: None,
-        },
+        }),
         other_accounts: Vec::new(),
     }
 }

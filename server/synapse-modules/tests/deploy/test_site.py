@@ -443,6 +443,48 @@ def test_of_the_texts_only_those_that_differ_are_kept(website: Website, tmp_path
     assert website.mounts() == {} and not (website.given / "text").exists()
 
 
+def test_the_facts_are_kept_apart_from_the_texts(website: Website, tmp_path: Path) -> None:
+    """The texts change with every version, who runs the server does not."""
+    place = "/src/site/content/facts.json"
+    facts, mine = tmp_path / "facts.json", tmp_path / "mine"
+    facts.write_text('{"mail": "a@example.org"}\n', encoding="utf-8")
+    write(mine, {"facts.json": "{}\n", "zh/rules.md": "# mine\n", "en/rules.md": "# mine\n"})
+    website.published("--facts", str(facts))
+    facts.unlink()
+    assert website.mounts() == {place: "facts.json"}
+
+    # Those next to the texts are the repository's, which knows none.
+    website.published("--text", str(mine))
+    texts = {f"/src/site/content/{name}/rules.md": f"text/{name}/rules.md" for name in ("zh", "en")}
+    assert website.mounts() == {place: "facts.json", **texts}
+    assert read(website.given / "text") == {"zh/rules.md": "# mine\n", "en/rules.md": "# mine\n"}
+    website.published("--text", "")
+    assert website.mounts() == {place: "facts.json"}
+    assert (website.given / "facts.json").read_text() == '{"mail": "a@example.org"}\n'
+
+    website.published("--facts", "")
+    assert website.mounts() == {} and not (website.given / "facts.json").exists()
+
+
+def test_the_facts_are_where_the_build_reads_them() -> None:
+    pages = (ROOT / "web/site/tools/pages.ts").read_text(encoding="utf-8")
+    assert 'FACTS_FILE = "facts.json"' in pages
+    assert (ROOT / "web/site/content/facts.json").is_file()
+
+
+def test_the_pages_that_are_still_drafts_are_named(website: Website) -> None:
+    mark = '<p class="draft">'
+    assert mark in (ROOT / "web/site/tools/pages.ts").read_text(encoding="utf-8")
+    assert "草稿" not in website.published()
+    write(website.pages, {"rules.html": mark, "en/rules.html": mark, "u.html": "none"})
+    # Also when nothing has changed.
+    for _ in range(2):
+        said = website.published()
+        assert "注明是草稿的：/en/rules /rules\n" in said and "--facts" in said
+    write(website.pages, {"rules.html": "done", "en/rules.html": "done"})
+    assert "草稿" not in website.published()
+
+
 def test_every_text_can_be_given_but_the_guide_for_other_servers() -> None:
     script = (DEPLOY / "publish-site.sh").read_text(encoding="utf-8")
     line = re.search(r'^TEXTS="(.*)"$', script, re.M)
@@ -494,6 +536,7 @@ def test_nothing_changes_when_something_is_wrong(
         (("--app-store-id", "id1234567890"), "--app-store-id"),
         (("--google-play", "maybe"), "--google-play"),
         (("--text",), "--text"),
+        (("--facts",), "--facts"),
         (("--server", DOMAIN), "--server"),
     ],
 )

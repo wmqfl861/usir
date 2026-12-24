@@ -353,9 +353,10 @@ class _ForwardToPageState extends State<ForwardToPage> {
       return switch ((reason, widget.place)) {
         (NoSendReason_ChatAlert(:final alert), ChatPlace(:final chat)) =>
           ChatAlertCard(chat: chat, alert: alert),
-        _ => NoticeCard(
-          key: const Key('forward.closed'),
-          text: noSendText(context, reason),
+        _ => WhyNoSending(
+          reason: reason,
+          builder: (context, text) =>
+              NoticeCard(key: const Key('forward.closed'), text: text),
         ),
       };
     }

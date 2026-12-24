@@ -189,6 +189,35 @@ void main() {
     }
   });
 
+  test('the server has to say whose it is on a phone without keys', () async {
+    final files = (await _exported(MockPhone.regular())).files;
+    final phone = MockPhone.regular(
+      encryption: EncryptionState.notHeld,
+      files: files,
+    )..serverError = MockErrors.offline;
+    final file = await _open(MockUsirApp(phone: phone));
+    expect(file.info().origin, BackupOrigin.notChecked);
+    await expectLater(
+      file.importIntoAccount(acceptDamaged: false),
+      _throwsNotOwn,
+    );
+    await expectLater(file.checkOrigin(), throwsA(MockErrors.offline));
+    expect(file.info().origin, BackupOrigin.notChecked);
+    phone.serverError = null;
+    await file.checkOrigin();
+    expect(file.info().origin, BackupOrigin.own);
+    await (await file.importIntoAccount(acceptDamaged: false)).wait();
+
+    // Each login has to tell anew.
+    phone.endSession(SessionReason.loggedOut);
+    expect(file.info().origin, BackupOrigin.unknown);
+    await expectLater(file.checkOrigin(), throwsA(MockErrors.noSession));
+    phone.signIn(phone.session.value.userId!);
+    expect(file.info().origin, BackupOrigin.notChecked);
+    await file.checkOrigin();
+    expect(file.info().origin, BackupOrigin.own);
+  });
+
   test('a damaged file is imported when the user accepts that', () async {
     final phone = MockPhone.regular();
     phone.files[_path] = MockBackup(

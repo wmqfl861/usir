@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: report and directory endpoints of /_usir/client/v1, and what an account learns
-# about its suspension. Owner: WP10.
+# about its suspension and the closing of its community. Owner: WP10.
 openapi: 3.1.0
 info:
-  title: U社 client API - reports, directory and suspension
-  version: 0.8.1
+  title: U社 client API - reports, directory, suspension and closing
+  version: 0.9.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -250,6 +250,42 @@ paths:
         '403': {$ref: 'common.yaml#/components/responses/Forbidden'}
         '503': {$ref: 'common.yaml#/components/responses/Unavailable'}
       x-usir-errors: [USIR_DIRECTORY_UNAVAILABLE]
+  /_usir/client/v1/communities/{space_id}/closure:
+    get:
+      operationId: getCommunityClosure
+      summary: Why the operator is closing a community, for its owner
+      description: >
+        That an operator of this server is closing the community, and when it will be
+        dissolved, everybody in it sees in its space (org.usir.community.frozen in
+        contracts/events/community/). Why is for its owner: this operation says which rule
+        the operator named and what they wrote, if they did. The answer never says who
+        reported the community. What closing means is written at closeCommunity of
+        admin-governance.yaml.
+
+        The owner may ask until the community is dissolved, also while their account is
+        suspended. Everybody else gets 404 M_NOT_FOUND, and so does the owner of a community
+        that nobody is closing. The app asks when it shows the owner that the community is
+        being closed; nothing is pushed. A server that does not have this operation answers
+        404 M_UNRECOGNIZED; the app then shows what the space says.
+      parameters:
+        - name: space_id
+          in: path
+          required: true
+          schema: {$ref: 'common.yaml#/components/schemas/RoomId'}
+      responses:
+        '200':
+          description: The closing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, closure]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  closure: {$ref: '#/components/schemas/CommunityClosure'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
   /_usir/client/v1/account/standing:
     get:
       operationId: getAccountStanding
@@ -302,8 +338,26 @@ components:
           $ref: '#/components/schemas/ReportReason'
         message:
           description: What the operator wrote to the owner. Absent when they wrote nothing.
-          $ref: '#/components/schemas/SuspensionMessage'
-    SuspensionMessage:
+          $ref: '#/components/schemas/OperatorMessage'
+    CommunityClosure:
+      type: object
+      required: [closed_ts, dissolves_ts]
+      properties:
+        closed_ts:
+          description: When the operator closed it.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        dissolves_ts:
+          description: >
+            When it is dissolved, or a few minutes later, unless the operator gives it back
+            before: until then the owner can appeal.
+          $ref: 'common.yaml#/components/schemas/TsMs'
+        reason:
+          description: The rule that was broken. Absent when the operator named none.
+          $ref: '#/components/schemas/ReportReason'
+        message:
+          description: What the operator wrote to the owner. Absent when they wrote nothing.
+          $ref: '#/components/schemas/OperatorMessage'
+    OperatorMessage:
       type: string
       description: >
         Plain text without U+0000, not only white space, line breaks included. The app

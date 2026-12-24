@@ -896,6 +896,10 @@ void main() {
         its.reports().submit(report: aboutNobody),
         throwsA(MockChatErrors.identityUnconfirmed),
       );
+      expect(
+        shown(its, chat('eve')),
+        throwsA(MockChatErrors.identityUnconfirmed),
+      );
       its.reportsApi.error = MockReportErrors.tooManyToOperators;
       expect(submit(const []), _throwsCode('M_LIMIT_EXCEEDED'));
       its.reportsApi.error = MockErrors.offline;

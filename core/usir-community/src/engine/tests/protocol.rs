@@ -8,9 +8,10 @@
 use serde_json::Value;
 
 use super::*;
+use crate::engine::pictures::REMEMBERED_FOR;
 use crate::engine::profile::{CALM_AFTER, FIRST_LOOK, LOOK_SPREAD, MAX_LOOK_WAIT};
 use crate::engine::reports::{REPORTS_PER_DAY, round_at};
-use crate::events::{MAX_COMMENT, MAX_NAME};
+use crate::events::{MAX_CLAIM_ID, MAX_COMMENT, MAX_NAME, ProfileChange};
 
 const DOCUMENT: &str = include_str!("../../../../../docs/protocol/wp6-communities.md");
 
@@ -57,7 +58,12 @@ fn the_examples_are_what_this_crate_reads_and_writes() {
 
     let profile = example(events::PROFILE);
     let name = events::parse_profile(&profile).displayname;
-    assert_eq!(events::with_nickname(None, name.as_deref()), profile);
+    let picture = events::parse_own_picture(&profile);
+    let named = events::with_change(None, ProfileChange::Nickname(name.as_deref()));
+    assert_eq!(
+        events::with_change(Some(named), ProfileChange::Picture(picture.as_ref())),
+        profile
+    );
 
     let report = example(events::REPORT);
     let read = events::parse_report(&report).expect("a report");
@@ -105,7 +111,7 @@ fn the_numbers_are_those_of_the_code() {
         // 4. Handing over the earlier messages
         format!("重新打开以后接着发，最多 {}", said(CONTINUE_FOR)),
         format!("| {after}以后，每次加倍，最多隔 {} |", said(MAX_BACKOFF)),
-        // 6. The nickname
+        // 6. The nickname and the picture
         format!("名字最多 {MAX_NAME} 个字符"),
         format!("先等 {}，再加上 0 到 {}的随机时间", said(FIRST_LOOK), said(LOOK_SPREAD)),
         format!(
@@ -113,6 +119,8 @@ fn the_numbers_are_those_of_the_code() {
             said(CALM_AFTER),
             said(MAX_LOOK_WAIT)
         ),
+        format!("最多 {MAX_CLAIM_ID} 个字符，和 `avatar_url` 一起写"),
+        format!("{}里没有确认的，服务器自己删掉", said(REMEMBERED_FOR)),
         // 7. Reports
         format!("用户写的说明，最多 {MAX_COMMENT} 个字符"),
         format!(
@@ -130,6 +138,7 @@ fn the_numbers_are_those_of_the_code() {
         ),
         format!("| 接着发没有发完的邀请 | {} |", said(CONTINUE_FOR)),
         format!("| 在一个社群里用的名字 | {MAX_NAME} 个字符 |"),
+        format!("| 头像传上去以后，多久没有确认就删掉 | {} |", said(REMEMBERED_FOR)),
         format!("| 举报的说明 | {MAX_COMMENT} 个字符 |"),
         format!("| 一个账号在一个社群里举报 | 24 小时 {REPORTS_PER_DAY} 次 |"),
         format!("| 举报没有人确认时，一共发多久 | {days} |"),

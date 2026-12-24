@@ -750,6 +750,9 @@ pub struct CommunityView {
     /// there as in their global profile, and until this device knows.
     /// [`compute`] leaves it out.
     pub nickname: Option<String>,
+    /// The picture the user set for this community, an `mxc://` URI; as
+    /// `nickname`.
+    pub own_avatar: Option<String>,
     /// How people join; `None` until the settings are known.
     pub join_mode: Option<JoinMode>,
     /// The other settings; `None` until they are known.
@@ -1010,6 +1013,7 @@ pub fn compute(
         dissolves: space.frozen.filter(|_| is_member),
         role,
         nickname: None,
+        own_avatar: None,
         join_mode: space.settings.as_ref().map(|s| s.join_mode),
         settings: space.settings.as_ref().map(|s| SettingsView {
             retention_days: s.retention_days,

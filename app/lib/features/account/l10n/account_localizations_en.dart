@@ -44,13 +44,16 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountTerms =>
-      'By continuing you agree to the rules of use and confirm that you have read the privacy policy.';
+      'By continuing you confirm that you are at least 16, accept the rules of use and have read the privacy policy.';
 
   @override
   String get accountRules => 'Rules of use';
 
   @override
   String get accountPrivacy => 'Privacy policy';
+
+  @override
+  String get accountHelp => 'Help and contact';
 
   @override
   String get accountTakeoverEnded =>

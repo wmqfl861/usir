@@ -54,9 +54,15 @@ struct Inner {
     ready: watch::Sender<bool>,
     /// Something else may be due now.
     touched: Notify,
-    listeners: Mutex<Vec<mpsc::UnboundedSender<News>>>,
+    listeners: Mutex<Vec<Listener>>,
     host: Host,
     clock: Arc<dyn Clock>,
+}
+
+struct Listener {
+    news: mpsc::UnboundedSender<News>,
+    /// Whether [`Communities::show`] waits for them.
+    is_awaited: bool,
 }
 
 /// What a call of the engine gave, on the way to one who listens.
@@ -116,7 +122,18 @@ impl Communities {
 
     /// What changes from now on.
     pub fn updates(&self) -> Updates {
-        let (listener, news) = mpsc::unbounded();
+        self.listen(true)
+    }
+
+    /// The same for something of which the user sees nothing:
+    /// [`Self::show`] does not wait for that.
+    pub(super) fn updates_aside(&self) -> Updates {
+        self.listen(false)
+    }
+
+    fn listen(&self, is_awaited: bool) -> Updates {
+        let (to, news) = mpsc::unbounded();
+        let listener = Listener { news: to, is_awaited };
         self.listeners().push(listener);
         let pending = Vec::new();
         Updates { news, pending }
@@ -156,13 +173,17 @@ impl Communities {
         if updates.is_empty() {
             return;
         }
-        let updates = updates.into();
-        let news = News { updates, pending };
-        let mut listeners = self.listeners();
-        listeners.retain(|listener| listener.unbounded_send(news.clone()).is_ok());
+        let updates: Arc<[Update]> = updates.into();
+        self.listeners().retain(|listener| {
+            let news = News {
+                updates: updates.clone(),
+                pending: pending.clone().filter(|_| listener.is_awaited),
+            };
+            listener.news.unbounded_send(news).is_ok()
+        });
     }
 
-    fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<News>>> {
+    fn listeners(&self) -> MutexGuard<'_, Vec<Listener>> {
         self.inner.listeners.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

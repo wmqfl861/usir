@@ -20,6 +20,7 @@ import {
   type SiteConfig,
   serverReleaseFromEnv,
 } from "./config.ts";
+import { FactsError } from "./facts.ts";
 import { MarkdownError } from "./markdown.ts";
 import { type Assets, renderPage, type ScriptName, sitePages } from "./pages.ts";
 import { ReleaseError } from "./release.ts";
@@ -33,7 +34,14 @@ export const SITE_DIR = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPTS: readonly ScriptName[] = ["landing", "oidc", "delete-account"];
 
 /** What a build says about the values, the signed lists and the texts it was given. */
-const GIVEN = [ConfigError, ReleaseError, ServerReleaseError, SignedError, MarkdownError];
+const GIVEN = [
+  ConfigError,
+  FactsError,
+  MarkdownError,
+  ReleaseError,
+  ServerReleaseError,
+  SignedError,
+];
 
 /** One script of src/entries/, bundled and minified into a single function. */
 export async function bundleScript(name: ScriptName): Promise<string> {

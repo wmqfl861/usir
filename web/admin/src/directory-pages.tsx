@@ -720,7 +720,8 @@ function StringListPage({
 }) {
   const [items, setItems] = useState<string[] | null>(null);
   const [draft, setDraft] = useState(first);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** What an entry has to be, and the line that is none if there are others. */
+  const [problem, setProblem] = useState<{ text: string; line?: string } | null>(null);
   const [saved, setSaved] = useState(false);
   const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded);
@@ -765,17 +766,21 @@ function StringListPage({
     if (items === null) {
       return;
     }
-    const item = kind === "server" ? blockedServerEntry(draft) : asKeyword(draft);
-    if (item === null) {
-      setProblem(kind === "server" ? D.badServer : D.badKeyword);
+    const read = kind === "server" ? blockedServerEntry : asKeyword;
+    const lines = draft.split("\n").filter((line) => line.trim() !== "");
+    const wrong = lines.find((line) => read(line) === null);
+    if (lines.length === 0 || wrong !== undefined) {
+      const text = kind === "server" ? D.badServer : D.badKeyword;
+      setProblem(wrong !== undefined && lines.length > 1 ? { text, line: wrong } : { text });
       return;
     }
-    if (items.includes(item)) {
-      setProblem(D.duplicate);
+    const next = [...new Set([...items, ...lines.flatMap((line) => read(line) ?? [])])];
+    if (next.length === items.length) {
+      setProblem({ text: D.duplicate });
       return;
     }
     setProblem(null);
-    if (await store([...items, item])) {
+    if (await store(next)) {
       setDraft("");
     }
   };
@@ -790,12 +795,13 @@ function StringListPage({
       ) : (
         <Fragment>
           <form class="add" onSubmit={add}>
-            <input
+            <textarea
               value={draft}
-              maxLength={MAX_ITEM}
+              rows={3}
+              spellcheck={false}
               placeholder={kind === "server" ? D.serverPlaceholder : D.keywordPlaceholder}
               aria-label={kind === "server" ? D.serverPlaceholder : D.keywordPlaceholder}
-              onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
+              onInput={(event) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}
             />{" "}
             <button type="submit">{D.add}</button>{" "}
             <button type="button" onClick={() => setRound(round + 1)}>
@@ -804,7 +810,13 @@ function StringListPage({
           </form>
           {problem !== null && (
             <p class="notice" role="alert">
-              {problem}
+              {problem.line !== undefined && (
+                <Fragment>
+                  {D.badLine} <Foreign text={problem.line.trim()} most={60} />
+                  <br />
+                </Fragment>
+              )}
+              {problem.text}
             </p>
           )}
           {saved && <p class="state">{D.saved}</p>}

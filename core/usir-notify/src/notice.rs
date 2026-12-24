@@ -11,7 +11,7 @@ use serde_json::Value;
 use usir_core::Language;
 use usir_core::channels::KeptChannel;
 use usir_core::content::{Preview, clean_name};
-use usir_core::online::{AccountSettings, Announced, Announcement, NotificationContent};
+use usir_core::online::{AccountSettings, Announced, Announcement, NotificationContent, Quiet, QuietRooms};
 use usir_dm::delivery::IncomingMsg;
 use usir_dm::engine::ChatState;
 use usir_dm::view::{ChatView, read_chat, read_key_rule};
@@ -151,7 +151,8 @@ pub enum Outcome {
     /// back, or a third account wrote it into a direct chat.
     NoEvent,
     /// There is nothing new for the user: they saw the message in the app, it
-    /// is their own or that of somebody whom they blocked, or it is none.
+    /// is their own or that of somebody whom they blocked, it is in a
+    /// conversation that they have muted, or it is none.
     NoNews,
     /// The phone does not have the room key yet.
     NoKey,
@@ -239,7 +240,8 @@ impl Kept {
             is_there |= self.archive.message_of_event(&conversation, event).await?.is_some();
         }
         let mentions_me = notice.text.mentions_me;
-        let message = Announcement::new(&self.key, room, event, mentions_me);
+        let quiet = QuietRooms::read(&*self.archive).await?.of(room);
+        let message = Announcement::new(&self.key, room, event, mentions_me, quiet);
         let counts = match notice.outcome {
             // The app does not get it for this login.
             Outcome::LoggedOut => false,
@@ -276,7 +278,9 @@ async fn read(
     let Some(conversation) = Conversation::find(archive, room).await? else {
         return Ok(Outcome::NotSetUp);
     };
-    if conversation.is_blocked() {
+    // The server may not have heard yet what the user has muted.
+    let quiet = QuietRooms::read(archive).await?.of(room);
+    if conversation.is_blocked() || quiet == Some(Quiet::All) {
         return Ok(Outcome::NoNews);
     }
     let Some(rule) = conversation.rule() else {
@@ -305,6 +309,9 @@ async fn read(
         return Ok(Outcome::NoNews);
     };
     text.mentions_me = conversation.mentions(&app.me, &event);
+    if quiet == Some(Quiet::ButMentions) && !text.mentions_me {
+        return Ok(Outcome::NoNews);
+    }
     if settings.notification_content == NotificationContent::SenderAndText {
         (text.kind, text.text) = shown(&content);
         text.sender = conversation.sender(archive, &*reader, &event).await;

@@ -62,7 +62,9 @@ impl Core {
             }
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
             // Of the peers' devices the identity tells.
-            SyncItem::Knocked { .. } | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => false,
+            SyncItem::Knocked { .. } | SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => {
+                false
+            }
         }
     }
 
@@ -101,6 +103,7 @@ impl Core {
             | SyncItem::Knocked { .. }
             | SyncItem::State(_)
             | SyncItem::OwnDevices
+            | SyncItem::PushRules
             | SyncItem::PeerDevices { .. }
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
         }

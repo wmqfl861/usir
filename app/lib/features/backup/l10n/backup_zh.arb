@@ -630,6 +630,14 @@
   "@backupBringOver": {
     "description": "Subtitle of the row that leads to the page about bringing messages over: the ways that are there."
   },
+  "backupNotChecked": "还不知道能不能导入",
+  "@backupNotChecked": {
+    "description": "Notice: the file is of the account on this phone, and nobody has told yet whether it holds its keys"
+  },
+  "backupNotCheckedText": "文件里的密钥是不是这个账号现在用的，要问过服务器才知道。",
+  "@backupNotCheckedText": {
+    "description": "Below backupNotChecked, above a button that asks again"
+  },
   "backupContactsTitle": "{time} 从 U社 导出的联系人和社群。\n在装了 U社 的手机上点开链接，就能重新找到他们。",
   "@backupContactsTitle": {
     "description": "First lines of the text file with the contacts and communities, below the heading of which each has a name and a link",

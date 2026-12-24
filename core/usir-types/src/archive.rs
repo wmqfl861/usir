@@ -147,6 +147,8 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("server", "info", false),
     record("server", "suspension", false),
     record("profile", "own", false),
+    // What the user does not want to hear of (WP9). The server has it.
+    record("notices", "quiet/", false),
 ];
 
 /// The module and the key of the record with what the user has begun to write
