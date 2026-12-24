@@ -210,11 +210,11 @@
 
 随机测试加上了导入：换手机时带着备份文件、旧手机当面交来的，或者什么都不带，随时再导入一次以前的备份，导入到一半中断。多查的是：什么都不带的手机导入以后和原来的一致；没有用户点过的，从文件来的消息没有发出去；旧备份不让用户没有确认过的身份收到任何东西。
 
-逐条拿掉过这一部分的 138 处规则，看测试发不发现。第一遍一半以上没有：两边的状态怎样合起来，那时只有场景测试。多余的十来处去掉了，其余补了 9 个单元测试和 8 个场景，留下来的又拿掉了一遍，现在都有。
+逐条拿掉过这一部分的 138 处规则，看测试发不发现。第一遍一半以上没有：两边的状态怎样合起来，那时只有场景测试。多余的十来处去掉了，其余补了 9 个单元测试和 9 个场景，留下来的又拿掉了一遍，现在都有。
 
 同一个 PR 里还改了一处原来就有的问题，是 WP6 用随机测试找到的：对方先后发来两个请求、一次同步一起到的时候，后核对完的顶掉先核对完的，不管哪个是后来的。于是对方换了手机、撤回请求再发一次，用户最后一个也看不到。现在只看谁后到。
 
-证据：`core/usir-dm/tests/engine/backup.rs`（35 个场景），`core/usir-dm/src/delivery/tests.rs`（9 个单元测试），`core/usir-dm/src/chat.rs`，`core/usir-dm/tests/engine/requests.rs::the_last_request_shows_whichever_is_checked_first`，整个引擎的固定场景 @@SCEN@@ 个、随机测试 2 组。
+证据：`core/usir-dm/tests/engine/backup.rs`（36 个场景），`core/usir-dm/src/delivery/tests.rs`（9 个单元测试），`core/usir-dm/src/chat.rs`，`core/usir-dm/tests/engine/requests.rs::the_last_request_shows_whichever_is_checked_first`，整个引擎的固定场景 416 个、随机测试 2 组。
 
 验证 16（点对点版 Matrix 的进展）有了结论：通过（已经查明）。报告是 `docs/verification/16-p2p-matrix.md`：
 
