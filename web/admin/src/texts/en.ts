@@ -195,14 +195,6 @@ export const ACCOUNT_TEXT = {
     "A suspended account can still sign in, read, leave rooms and delete its own messages, but not write, join, invite, start private chats or upload files. The appeal period starts now. Until it is over, you can leave the account suspended or restore it, but not deactivate it.",
     "While an account is suspended, its app sends nothing in private chats. A modified app can go on in the chats it already has, though: those messages go straight from phone to phone, past the server. Ask whoever it harasses to block it in the app, which works at once. Once it is deactivated, it cannot send them either.",
   ],
-  tellReason: "Tell the owner which rule the account broke",
-  tellNoReason: "Do not say",
-  tellMessage: "To the owner, who reads it in the app (up to 1000 characters)",
-  tellHint:
-    "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
-  toldReason: (rule: string) => `The owner is told why: ${rule}`,
-  toldMessage: (words: string) => `To the owner: ${words}`,
-  toldNothing: "The owner is not told why the account is suspended.",
   deactivateHint:
     "Deactivating an account cannot be undone. Nobody can register this account ID again, nor a new account with the email address, the phone number or the Google or Apple account that it used. If it still owns communities, close them first on the page Communities; it can be deactivated once they are dissolved, a few days later.",
   confirmUserId: (userId: string) => `To confirm, enter the account ID ${userId} once more`,
@@ -238,6 +230,27 @@ export const ACCOUNT_STATES = {
 export const ACCOUNT_TIERS = {
   low: "low tier",
   standard: "normal tier",
+} as const;
+
+/** What the owner of an account or of a community is told about why (told.tsx). */
+export const TOLD_TEXT = {
+  noReason: "Do not say",
+  account: {
+    reason: "Tell the owner which rule the account broke",
+    message: "To the owner, who reads it in the app (up to 1000 characters)",
+    hint: "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `The owner is told why: ${rule}`,
+    words: (words: string) => `To the owner: ${words}`,
+    nothing: "The owner is not told why the account is suspended.",
+  },
+  community: {
+    reason: "Tell the owner which rule the community broke",
+    message: "To the owner, who reads it in the app (up to 1000 characters)",
+    hint: "Everybody in the community sees that it is being closed and when it will be dissolved. These two are for its owner alone, who reads them in the app. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+    why: (rule: string) => `The owner is told why: ${rule}`,
+    words: (words: string) => `To the owner: ${words}`,
+    nothing: "The owner is not told why the community is being closed.",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -283,6 +296,7 @@ export const CLOSING_TEXT = {
   hint: "They are frozen and not dissolved yet; the next one to be dissolved comes first. After that nothing brings them back. If you take it back before, the members, the messages and the settings are all still there.",
   closedAt: (time: string) => `closed ${time}`,
   dissolvesAt: (time: string) => `will be dissolved ${time}`,
+  editNote: "Edit the reason and the note",
   reopenHint:
     "The community is at once as it was: its members can write, its owner and admins can manage it, and if it was listed, it goes back to the directory.",
   notClosing:
@@ -807,6 +821,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.deactivate": "Deactivated an account",
   "account.remove_login_guard": "Removed the login passphrase of an account",
   "community.close": "Closed a community",
+  "community.tell": "Told an owner why the community is being closed",
   "community.reopen": "Took the closing of a community back",
   "community.block": "Blocked a community",
   "community.note": "Changed the note on a community that is blocked or being closed",

@@ -11,7 +11,6 @@ import { AdminApi } from "../src/api.ts";
 import type { Action } from "../src/governance.ts";
 import { LogPage } from "../src/log-page.tsx";
 import {
-  ACCOUNT_TEXT as A,
   ACTION_KINDS,
   ACTION_LABELS,
   COMMON_TEXT as C,
@@ -20,6 +19,7 @@ import {
   NOTICES,
   reasonLabel,
   SUBJECT_TEXT as S,
+  TOLD_TEXT,
 } from "../src/strings.ts";
 import { dom } from "./dom.ts";
 import { FakeServer } from "./fake.ts";
@@ -170,19 +170,27 @@ describe("the governance log page", () => {
     ]);
   });
 
-  it("shows what the owner of a suspended account was told", async () => {
+  it("shows what an owner was told about an account or a community", async () => {
     const li = "@li:hs1.usir.test";
-    const told = (note: object) => entry("account.tell", li, { note: JSON.stringify(note) });
+    const space = `!${"s".repeat(43)}`;
+    const told = (action: string, subject: string, note: object) =>
+      entry(action, subject, { note: JSON.stringify(note) });
+    const message = "<b>发广告</b>\n申诉请写信来";
     show(new FakeServer(), [
-      told({ reason: "spam", message: "<b>发广告</b>\n申诉请写信来" }),
-      told({ reason: "a_new_one" }),
-      told({}),
+      told("account.tell", li, { reason: "spam", message }),
+      told("account.tell", li, { reason: "a_new_one" }),
+      told("account.tell", li, {}),
+      told("community.tell", space, { reason: "scam", message }),
+      told("community.tell", space, {}),
     ]);
-    await vi.waitFor(() => expect(page.entries()).toHaveLength(3));
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(5));
+    const { account, community } = TOLD_TEXT;
     expect(texts().map((parts) => parts.slice(2))).toEqual([
-      [li, A.toldReason(reasonLabel("spam")), A.toldMessage("<b>发广告</b>\n申诉请写信来"), S.look],
-      [li, A.toldReason(reasonLabel("other")), S.look],
-      [li, A.toldNothing, S.look],
+      [li, account.why(reasonLabel("spam")), account.words(message), S.look],
+      [li, account.why(reasonLabel("other")), S.look],
+      [li, account.nothing, S.look],
+      [space, community.why(reasonLabel("scam")), community.words(message), S.look],
+      [space, community.nothing, S.look],
     ]);
     expect(root.querySelector("b")).toBeNull();
   });
