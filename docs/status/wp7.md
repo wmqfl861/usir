@@ -1,6 +1,6 @@
 # WP7 App 框架、账号与设置界面
 
-- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置、自己的名字、登录保护口令、注销账号、用 Google 和 Apple 登录、账号加密的状态、自己的二维码、设恢复密钥、登录的设备都接上了；移除设备、重新设置加密、更换密钥、备份和换手机等 WP4，头像、占用的空间等 WP3。同时做第四阶段的走查
+- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置、自己的名字、登录保护口令、注销账号、用 Google 和 Apple 登录、账号加密的状态、自己的二维码、设恢复密钥、登录的设备和移除其中一台都接上了；重新设置加密接下来由 WP7 写；更换密钥、备份和换手机等 WP4，头像、占用的空间等 WP3。同时做第四阶段的走查
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -17,12 +17,13 @@
   - 真实的设置由 WP7 写，WP3 评审：账号的几项和看过哪些服务器公告在存档里（`core/usir-core/src/online/settings.rs`），退出但留着记录时照样看得到；语言和 App 锁是这台手机的，在数据目录的 `phone.json` 里（`core/usir-core/src/phone_file.rs`），没有账号也能改，退出以后还在。
   - 自己的名字也由 WP7 写（`core/usir-core/src/online/profile.rs`）：名字在服务器上，这台手机记着，没有网络、退出以后照样看得到。App 每次打开问一次，问到为止；账号同一时间只在一台手机上，别处不会改它。改了名字，自己这里马上显示，服务器连得上时再告诉它，中间关掉 App 也不会忘；服务器不收，就换回别人看到的那个。
   - 新登录的设备在服务器上只叫 `Android` 或 `iOS`，不写机型和用户给手机起的名字。
-  - 二次验证和登录保护口令也由 WP7 写，WP3 评审。二次验证（`core/usir-core/src/reauth.rs`）只管“用户再证明一次账号是自己的”，通过以后做什么由用它的那件事给出：现在是更改和关掉登录保护口令（`core/usir-core/src/login/guard.rs`），还有注销账号，移除设备和重新设置加密以后也用它。凭证只在内存里，不落盘、不进日志、不给界面；事情因为网络没有做成，十分钟里拿同一张再试，不用再收一次验证码。发出去的几条验证码哪一条都能用，和登录共用一份代码（`login/sent_codes.rs`）。密钥身份没有验证码，由手机上的密钥签名。
+  - 二次验证和登录保护口令也由 WP7 写，WP3 评审。二次验证（`core/usir-core/src/reauth.rs`）只管“用户再证明一次账号是自己的”，通过以后做什么由用它的那件事给出：现在是更改和关掉登录保护口令（`core/usir-core/src/login/guard.rs`），还有注销账号和移除设备，重新设置加密以后也用它。凭证只在内存里，不落盘、不进日志、不给界面；事情因为网络没有做成，十分钟里拿同一张再试，不用再收一次验证码。发出去的几条验证码哪一条都能用，和登录共用一份代码（`login/sent_codes.rs`）。密钥身份没有验证码，由手机上的密钥签名。
   - 注销账号也由 WP7 写（`core/usir-core/src/login/deletion.rs`、`account/leave.rs`）：先在服务器上注销，手机上的后动，服务器没有答应之前手机上什么都不变。回答丢了就再问；服务器说凭证用过了，而这台手机已经被退出，就是前一次已经办成。服务器是先让全部设备退出再回答的，同步可能先听到，它要等注销做完，所以界面上只会说账号注销了，不会先说这台手机被退出。一直没有听到回答的，手机记着用户要注销、聊天记录留还是不留（ADR 0026 第 10 条），以后听到自己被退出就照着收尾，关过 App 也一样；用户回到了第一页的，第一页会说账号已经注销。App 从 `SecurityState` 认得出密钥身份：它没有二次验证，注销之前先确认是机主本人，再问一次；注销以后这把密钥一定离开手机。
-  - `SecurityApi` 里有四部分由 WP7 写，WP4 评审：账号加密的状态和安全提醒、自己的二维码、设恢复密钥、登录的设备（[ADR 0029](../adr/0029-modules-follow-the-login.md) 第 14、15 条）。
+  - `SecurityApi` 里有五部分由 WP7 写，WP4 评审：账号加密的状态和安全提醒、自己的二维码、设恢复密钥、登录的设备、移除其中一台（[ADR 0029](../adr/0029-modules-follow-the-login.md) 第 14、15 条）。
     - 状态（`core/usir-core/src/online/security.rs`）每次同步以后看一遍，只看手机上的东西，所以没有网络时一打开就有；有没有设恢复密钥要问服务器，每天一次，手机刚拿到加密身份时也问。读不出来的时候照旧，不会说成“没有”。
     - 设恢复密钥（`core/usir-security/src/provider/recovery.rs`）要发几次请求。断在哪里都行，拿同一个或者另一个再设一次就好；没有做完之前，App 一直说没有设，因为这时它拿不回全部。设成以后，原来的那个打不开任何东西。没有设的，三天以后提醒，用户说“以后再说”的，再过三十天提醒；手机的时间调错过也不会一直不提醒。
     - 登录的设备（`core/usir-core/src/online/devices.rs`）：有没有验证过，凭的是这台手机自己拿过的加密身份，不是服务器现在给的那个。
+    - 移除一台（`core/usir-core/src/login/removal.rs`）：过了二次验证才办，密钥身份由手机上的密钥签名。服务器不说有没有这台设备，所以先看一遍名单；回答丢了也看名单，不在了就是办成了。另一台手机正在登录进来的，移除它就停下；反过来，正在登录进来的手机不能这样移除旧手机，它要走完换手机。
   - Mock 里登录、设置、账号安全和备份共用一台 `MockPhone`；它连得到的服务器是 `MockServer`，验证码都是 `246810`，Google 和 Apple 的令牌就是那个账号的邮箱。
 - 首次启动的第一段，对着 Mock 核心：`app/lib/features/account/`。
   - 欢迎页：选官方服务器或者填自建服务器的名称，自建的先显示谁在运营、怎样注册、消息保留多久；服务器公告不登录就能看。退出以后回到这里，还停在刚才那个账号的服务器上。
@@ -135,7 +136,7 @@
 - 核心库报出来的九种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。
 - 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。换的时候在哪里断了都不会丢：`core/usir-security/src/provider/tests/recovering.rs`。
 - “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。这些设置真的记得住、隐藏 IP 真的拦得住：`core/usir-core/src/online/tests/settings.rs`。
-- 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；名单已经是真的：`core/usir-core/src/online/tests/devices.rs`；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
+- 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；名单和移除已经是真的：`core/usir-core/src/online/tests/devices.rs`、`core/usir-core/src/login/removal/tests.rs`；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
 - “我的”里有自己的二维码和可以复制的链接：`app/test/features/me/own_code_page_test.dart`，对着真实的核心库和真实的服务器：`app/test/scenarios/see_own_account.dart`；画出来的二维码和编码一致：`app/test/design/qr_code_test.dart`。
 - 开启 App 锁后，冷启动和从后台返回都要求验证，没通过之前看不到内容：`app/test/shell/app_lock_test.dart`、`app/test/features/security/app_lock_switch_test.dart`，对着 `FakeSystem`。指纹、面容和锁屏密码在两个平台的真机上走查，随 WP9 的实现再做。
 - 运营者的公告在 App 启动后显示，之后可以在“我的”里再次查看：`app/test/features/me/new_announcements_test.dart`、`app/test/features/me/me_page_test.dart`；看过的不再弹出，运营者改过的再弹一次：`core/usir-core/src/online/tests/settings.rs`。
@@ -157,7 +158,7 @@
 
 ## 正在等什么
 
-- WP3 的附件上传和存档的占用空间（C1 `SettingsApi` 里的头像、`storage_use`、`clear_files` 和 `clear_cache`），WP4 的两台手机互相确认、移除设备、重新设置加密、更换密钥和备份（`SecurityApi` 里剩下的和 `BackupApi`）。界面先对着 Mock 写，不用等。注册、登录、退出、换手机、密钥文件和设置已经对着真实的核心库和开发服务器走过一遍。
+- WP3 的附件上传和存档的占用空间（C1 `SettingsApi` 里的头像、`storage_use`、`clear_files` 和 `clear_cache`），WP4 的两台手机互相确认、更换密钥和备份（`SecurityApi` 里剩下的和 `BackupApi`）。界面先对着 Mock 写，不用等。注册、登录、退出、换手机、密钥文件和设置已经对着真实的核心库和开发服务器走过一遍。
 - WP9 实现 `SystemServices` 里剩下的 Google 和 Apple 的登录组件。没有实现时，页面写明这台手机做不到，给出别的办法。
 
 ## 需要的真实凭据

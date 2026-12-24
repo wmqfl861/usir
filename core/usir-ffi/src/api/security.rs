@@ -109,7 +109,7 @@ use usir_core::OsRng;
 use usir_core::online::changes_only;
 use usir_security::password::{Password, Weakness};
 use usir_security::stored_key::StoredKey;
-use usir_types::{UserId, UsirError};
+use usir_types::{DeviceId, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::api::auth::{MnemonicLanguage, Reauth};
@@ -855,8 +855,8 @@ impl SecurityApi {
     /// device that is not logged in (any more), and with
     /// `USIR_CLIENT_INVALID_INPUT` for this phone, which `AuthApi` logs out.
     pub async fn remove_device(&self, device_id: String) -> Result<Option<Reauth>, UsirError> {
-        let _ = device_id;
-        Err(self.not_yet())
+        let reauth = self.core.logins.remove_device(&DeviceId::new(device_id)).await?;
+        Ok(reauth.map(Reauth::new))
     }
 
     /// Asks the other phone of this account to verify this one, which is new
