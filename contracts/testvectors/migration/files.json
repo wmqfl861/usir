@@ -1,0 +1,123 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "migration/files",
+  "spec": "docs/protocol/wp4-migration.md",
+  "description": "What the two phones of a face-to-face migration call the file of a message, so that the old one leaves out what the new one has: 16 bytes, as hex. kind is the conversation's, the other fields are those of the file in a backup.",
+  "cases": [
+    {
+      "id": "direct",
+      "kind": "direct",
+      "conversation": "dm-1",
+      "message": "m1",
+      "event_id": null,
+      "role": "picture",
+      "name": "b930608565928226cb2340bbdbc317dc"
+    },
+    {
+      "id": "direct-small",
+      "note": "A message has two at most.",
+      "kind": "direct",
+      "conversation": "dm-1",
+      "message": "m1",
+      "event_id": null,
+      "role": "small",
+      "name": "5d0ceb826522c835afc493096ffe4e2a"
+    },
+    {
+      "id": "direct-voice",
+      "note": "The message says which it is.",
+      "kind": "direct",
+      "conversation": "dm-1",
+      "message": "m1",
+      "event_id": null,
+      "role": "voice",
+      "name": "b930608565928226cb2340bbdbc317dc"
+    },
+    {
+      "id": "direct-document",
+      "kind": "direct",
+      "conversation": "dm-1",
+      "message": "m1",
+      "event_id": null,
+      "role": "document",
+      "name": "b930608565928226cb2340bbdbc317dc"
+    },
+    {
+      "id": "direct-with-event",
+      "note": "Both phones have the ID, and the server names the event.",
+      "kind": "direct",
+      "conversation": "dm-1",
+      "message": "m1",
+      "event_id": "$event",
+      "role": "picture",
+      "name": "b930608565928226cb2340bbdbc317dc"
+    },
+    {
+      "id": "direct-other-message",
+      "kind": "direct",
+      "conversation": "dm-1",
+      "message": "m2",
+      "event_id": null,
+      "role": "picture",
+      "name": "56700bc602b9edaf6a10b65e8d044406"
+    },
+    {
+      "id": "direct-other-conversation",
+      "kind": "direct",
+      "conversation": "dm-2",
+      "message": "m1",
+      "event_id": null,
+      "role": "picture",
+      "name": "3d54f646e9d34969f25b99b2b96fb342"
+    },
+    {
+      "id": "channel",
+      "kind": "channel",
+      "conversation": "channel/!aaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "message": "m1",
+      "event_id": "$event",
+      "role": "picture",
+      "name": "5451457f74176a32c7174d5cdd782452"
+    },
+    {
+      "id": "channel-other-id",
+      "note": "The same message on the phone that sent it, and on another one.",
+      "kind": "channel",
+      "conversation": "channel/!aaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "message": "$event",
+      "event_id": "$event",
+      "role": "picture",
+      "name": "5451457f74176a32c7174d5cdd782452"
+    },
+    {
+      "id": "channel-small",
+      "kind": "channel",
+      "conversation": "channel/!aaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "message": "m1",
+      "event_id": "$event",
+      "role": "small",
+      "name": "91761ba8d217973984e12db8933429f5"
+    },
+    {
+      "id": "channel-not-sent-yet",
+      "kind": "channel",
+      "conversation": "channel/!aaaaaaaaaaaaaaaaaa:hs1.usir.test",
+      "message": "m1",
+      "event_id": null,
+      "role": "picture",
+      "name": "f5a849b6ea43569c160170b017e6ad21"
+    },
+    {
+      "id": "escapes",
+      "note": "Canonical JSON, in UTF-8.",
+      "kind": "direct",
+      "conversation": "\"\\\n会话",
+      "message": "消息 😀",
+      "event_id": null,
+      "role": "picture",
+      "name": "0d4fe2ebd5f325ec670d8a99efd1a7b5"
+    }
+  ]
+}

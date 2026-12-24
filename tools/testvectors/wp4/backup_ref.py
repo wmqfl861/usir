@@ -5,7 +5,8 @@ contracts/formats/backup.md, in three layers. The file: Argon2id (libsodium's, t
 PyNaCl) turns the password into a key, HKDF-SHA256 that key into the key of the body and
 a check value, and ChaCha20-Poly1305 encrypts the body in chunks of 64 KiB. The body: a
 tar file in the one way the format allows. Its items: the manifest, the identity's seed
-and chain, the secrets, room keys and the archive, as JSON.
+and chain, the secrets, room keys and the archive, as JSON, and then the pictures, voice
+messages and files.
 
 open_file(), read_tar() and read_body() raise BackupError with the reason code of the
 first fault, in the order in which a reader comes across them.
@@ -13,6 +14,7 @@ first fault, in the order in which a reader comes across them.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import re
@@ -247,8 +249,9 @@ MAX_ITEM_BYTES = 8 * 1024 * 1024
 MAX_LINE_DEPTH = 127
 LAST_DATE = 8_640_000_000_000_000
 MANIFEST, IDENTITY, SECRETS = "manifest.json", "identity.json", "secrets.json"
-NUMBERED = re.compile(r"(room-keys|archive)/([0-9]{6})\.jsonl")
-ORDER = [MANIFEST, IDENTITY, SECRETS, "room-keys", "archive"]
+LINES = re.compile(r"(room-keys|archive)/([0-9]{6})\.jsonl")
+FILE = re.compile(r"attachments/([0-9]{9})(?:\.json|/([0-9]{6}))")
+ORDER = [MANIFEST, IDENTITY, SECRETS, "room-keys", "archive", "attachments"]
 KNOWN_SECRETS = {
     "m.cross_signing.master",
     "m.cross_signing.self_signing",
@@ -257,6 +260,9 @@ KNOWN_SECRETS = {
     "org.usir.record_key",
 }
 ARCHIVE_KINDS = {"setting", "record", "conversation", "unread", "message"}
+PIECE_BYTES = 1024 * 1024
+MAX_FILE_BYTES = 2**53 - 1
+ROLES = {"picture", "document", "voice", "small"}
 
 
 def _is_int(value: Any) -> bool:
@@ -327,20 +333,21 @@ def depth(value: Any) -> int:
     return 0 if inner is None else 1 + max(map(depth, inner), default=0)
 
 
+def read_object(text: bytes) -> dict[str, Any] | None:
+    """An object as an ordinary parser reads it."""
+    try:
+        value = json.loads(text.decode("utf-8"), parse_constant=_not_json)
+        return value if isinstance(value, dict) and depth(value) <= MAX_LINE_DEPTH else None
+    except (ValueError, RecursionError):
+        return None
+
+
 def read_lines(content: bytes) -> list[dict[str, Any] | None]:
-    """The objects of a .jsonl item, None where a line is not one. An ordinary parser."""
+    """The objects of a .jsonl item, None where a line is not one."""
     lines = content.split(b"\n")
     if not lines[-1]:
         lines.pop()
-    got: list[dict[str, Any] | None] = []
-    for line in lines:
-        try:
-            value = json.loads(line.decode("utf-8"), parse_constant=_not_json)
-            usable = isinstance(value, dict) and depth(value) <= MAX_LINE_DEPTH
-        except (ValueError, RecursionError):
-            usable = False
-        got.append(value if usable else None)
-    return got
+    return [read_object(line) for line in lines]
 
 
 class _Archive:
@@ -376,6 +383,81 @@ class _Archive:
             self.unreadable += 1
 
 
+class _Files:
+    """The pictures, voice messages and files: the whole ones, and what was left out."""
+
+    def __init__(self) -> None:
+        self.whole: list[dict[str, Any]] = []
+        self.unknown: set[str] = set()
+        self.unreadable = 0
+        self._open: tuple[dict[str, Any], bytes] | None = None
+
+    def describe(self, content: bytes) -> None:
+        self.end()
+        said = read_object(content) or {}
+        role = said.get("role")
+        if isinstance(role, str) and role not in ROLES:
+            self.unknown.add(role)
+            return
+        texts = [said.get(name) for name in ("conversation", "message", "role")]
+        event_id, size = said.get("event_id"), said.get("size")
+        if (
+            all(isinstance(text, str) for text in texts)
+            and (event_id is None or isinstance(event_id, str))
+            and _is_int(size)
+            and 0 <= size <= MAX_FILE_BYTES
+        ):
+            fields = ("conversation", "message", "event_id", "role", "size")
+            self._open = ({name: said.get(name) for name in fields}, b"")
+            self._look()
+        else:
+            self.unreadable += 1
+
+    def piece(self, content: bytes) -> None:
+        """The next one of the file; the pieces of one that is left out do not matter."""
+        if self._open is None:
+            return
+        said, before = self._open
+        expected = min(PIECE_BYTES, said["size"] - len(before))
+        if expected == 0 or len(content) != expected:
+            self.unreadable += 1
+            self._open = None
+            return
+        self._open = (said, before + content)
+        self._look()
+
+    def _look(self) -> None:
+        """A file is whole once it has all of its bytes, whatever comes after them."""
+        assert self._open is not None
+        said, content = self._open
+        if len(content) == said["size"]:
+            self.whole.append({**said, "sha256": hashlib.sha256(content).hexdigest()})
+
+    def end(self) -> None:
+        """No more pieces of the file come."""
+        if self._open is not None and len(self._open[1]) < self._open[0]["size"]:
+            self.unreadable += 1
+        self._open = None
+
+
+def _place(name: str) -> tuple[str, int, int | None] | None:
+    """Which item it is, with its number and the number of a piece; None for one of a later version."""
+    if match := LINES.fullmatch(name):
+        return match[1], int(match[2]), None
+    if match := FILE.fullmatch(name):
+        return "attachments", int(match[1]), None if match[2] is None else int(match[2])
+    return (name, 1, None) if name in (MANIFEST, IDENTITY, SECRETS) else None
+
+
+def _follows(place: tuple[str, int, int | None], before: tuple[str, int, int | None]) -> bool:
+    kind, number, piece = place
+    if piece is not None:
+        return before[:2] == (kind, number) and piece == (before[2] or 0) + 1
+    if kind == before[0]:
+        return number == before[1] + 1
+    return ORDER.index(before[0]) < ORDER.index(kind) and number == 1
+
+
 def read_items(items: list[tuple[str, bytes]]) -> dict[str, Any]:
     """What a reader takes from the items of a body, and what it leaves out."""
     if not items or items[0][0] != MANIFEST:
@@ -384,21 +466,18 @@ def read_items(items: list[tuple[str, bytes]]) -> dict[str, Any]:
     identity: str | None = None
     secrets: dict[str, str] | None = {}
     room_keys: list[dict[str, Any] | None] = []
-    archive = _Archive()
+    archive, files = _Archive(), _Files()
     unknown = []
-    place, number = -1, 0
+    before: tuple[str, int, int | None] | None = None
     for name, content in items:
-        numbered = NUMBERED.fullmatch(name)
-        kind = numbered[1] if numbered else name
-        if kind not in ORDER:
+        place = _place(name)
+        if place is None:
             unknown.append(name)
             continue
-        number = number + 1 if ORDER.index(kind) == place else 1
-        if ORDER.index(kind) < place or number != (int(numbered[2]) if numbered else 1):
+        if (before is not None and not _follows(place, before)) or len(content) > MAX_ITEM_BYTES:
             raise BackupError("malformed")
-        place = ORDER.index(kind)
-        if len(content) > MAX_ITEM_BYTES:
-            raise BackupError("malformed")
+        before = place
+        kind = place[0]
         if kind == MANIFEST:
             got = _read_manifest(content)
         elif kind == IDENTITY:
@@ -407,9 +486,14 @@ def read_items(items: list[tuple[str, bytes]]) -> dict[str, Any]:
             secrets = read_secrets(content)
         elif kind == "room-keys":
             room_keys += read_lines(content)
-        else:
+        elif kind == "archive":
             for line in read_lines(content):
                 archive.add(line)
+        elif place[2] is None:
+            files.describe(content)
+        else:
+            files.piece(content)
+    files.end()
     # The secrets of a key identity go with its seed: without a seed that is this account's,
     # nobody can tell who wrote them, or whether they are from before a rotation.
     goes_with_a_seed = identity is not None or ref.parse_account_id(got["user_id"])["kind"] == "key"
@@ -421,12 +505,18 @@ def read_items(items: list[tuple[str, bytes]]) -> dict[str, Any]:
         "secrets": None if secrets is None else sorted(secrets.keys() & KNOWN_SECRETS),
         "room_keys": sum(key is not None for key in room_keys),
         "archive": archive.kinds,
+        "files": files.whole,
         "unknown": {
             "items": unknown,
             "secrets": sorted((secrets or {}).keys() - KNOWN_SECRETS),
             "archive": sorted(archive.unknown),
+            "files": sorted(files.unknown),
         },
-        "unreadable": {"room_keys": room_keys.count(None), "archive": archive.unreadable},
+        "unreadable": {
+            "room_keys": room_keys.count(None),
+            "archive": archive.unreadable,
+            "files": files.unreadable,
+        },
     }
 
 

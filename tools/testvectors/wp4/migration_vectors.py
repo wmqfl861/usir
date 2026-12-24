@@ -256,6 +256,7 @@ def migration_frames() -> dict[str, Any]:
 
     everything = {
         "conversations": 2,
+        "files": 5,
         "left_out": 4,
         "messages": 700,
         "needs_update": True,
@@ -273,11 +274,13 @@ def migration_frames() -> dict[str, Any]:
             ("data", {"type": "data", "bytes": b"manifest.json"}),
             ("data-one-byte", {"type": "data", "bytes": b"\0"}),
             ("data-largest", {"type": "data", "bytes": b"\x07" * mref.MAX_DATA_BYTES}),
-            ("end", {"type": "end", "left_out": 3}),
+            ("end", {"type": "end", "left_out": 3, "skipped": 2}),
             ("taken", {"type": "taken", "bytes_taken": 4_390_000_000}),
             ("done", {"type": "done", **everything}),
             ("alive", {"type": "alive"}),
             *((f"stop-{reason}", {"type": "stop", "reason": reason}) for reason in mref.REASONS),
+            ("have", {"type": "have", "bytes": _name("picture") + _name("small")}),
+            ("have-most", {"type": "have", "bytes": b"\x07" * mref.FILE_NAME_BYTES * mref.MAX_FILE_NAMES}),
         ]
     ]
 
@@ -289,9 +292,9 @@ def migration_frames() -> dict[str, Any]:
     start = b'\x04{"about_bytes":9}'
     done = mref.encode_frame({"type": "done", **everything})
     read = [
-        read_as("start-says-more", b'\x04{"about_bytes":9,"files":[1,{}]}', "A later version may add fields."),
+        read_as("start-says-more", b'\x04{"about_bytes":9,"model":[1,{}]}', "A later version may add fields."),
         read_as("start-with-spaces", b'\x04{ "about_bytes" : 9 }'),
-        read_as("end-says-more", b'\x06{"left_out":0,"why":"space"}'),
+        read_as("end-says-more", b'\x06{"left_out":0,"skipped":0,"why":"space"}'),
         read_as("done-says-more", done[:-1] + b',"zebra":null}'),
         read_as("stop-other-reason", b"\x0abattery_low", "A reason that nobody knows is failed."),
         read_as("stop-without-reason", b"\x0a"),
@@ -303,11 +306,13 @@ def migration_frames() -> dict[str, Any]:
         assert mref.decode_frame(sent) is None, case_id
         return _case(case_id, note, sent=pieces(sent))
 
-    without_unsent = {"type": "done", **{k: v for k, v in everything.items() if k != "unsent"}}
+    def done_without(field: str) -> bytes:
+        return mref.encode_frame({"type": "done", **{k: v for k, v in everything.items() if k != field}})
+
     refusals = [
         refused("empty", b""),
         refused("type-0", b"\0"),
-        refused("type-11", b"\x0b", "New frames come with a new version of the QR code."),
+        refused("type-12", b"\x0c", "New frames come with a new version of the QR code."),
         refused("nonce-short", b"\x02" + NEW_NONCE[:31]),
         refused("nonce-long", b"\x02" + NEW_NONCE + b"\0"),
         refused("ready-with-content", b"\x03\0"),
@@ -323,30 +328,85 @@ def migration_frames() -> dict[str, Any]:
         refused("start-too-long", start[:-1] + b" " * mref.MAX_JSON_BYTES + b"}"),
         refused("data-empty", b"\x05"),
         refused("end-empty", b"\x06"),
-        refused("end-without-count", b"\x06{}"),
+        refused("end-without-counts", b"\x06{}"),
+        refused("end-without-left-out", b'\x06{"skipped":0}'),
+        refused("end-without-skipped", b'\x06{"left_out":0}'),
         refused("taken-short", b"\x07" + bytes(7)),
         refused("taken-long", b"\x07" + bytes(9)),
-        refused("done-without-unsent", mref.encode_frame(without_unsent)),
+        refused("done-without-unsent", done_without("unsent")),
+        refused("done-without-files", done_without("files")),
         refused("done-update-as-number", done.replace(b"true", b"1")),
         refused("alive-with-content", b"\x09\0"),
         refused("stop-too-long", b"\x0a" + b"x" * (mref.MAX_REASON_BYTES + 1)),
         refused("stop-not-ascii", b"\x0a\xe5\x81\x9c"),
         refused("hello-not-utf-8", b"\x01\xff"),
         refused("hello-too-long", b"\x01" + b" " * (mref.MAX_JSON_BYTES + 1)),
+        refused("have-nothing", b"\x0b", "Whoever has nothing does not say so."),
+        refused("have-half-a-name", b"\x0b" + _name("picture") + _name("small")[:8]),
     ]
     return vector_file(
         "migration/frames",
         SPEC,
         "The frames of a face-to-face migration, as pieces: {\"text\": …} is UTF-8, {\"hex\": …, \"times\": n} "
         "repeats bytes. frames: written and read the same way. read: what others may send, and what it is. "
-        "refused: a frame that ends the migration.",
+        "refused: a frame that ends the migration. The bytes of have are the names of files, 16 bytes each, "
+        "see migration/files.json.",
         frames=frames,
         read=read,
         refused=refusals,
     )
 
 
+# ---------------------------------------------------------------------------
+# migration/files.json
+
+DIRECT = "dm-1"
+CHANNEL = f"channel/!aaaaaaaaaaaaaaaaaa:{SERVER}"
+
+
+def _name(role: str) -> bytes:
+    return mref.file_name("direct", DIRECT, "m1", None, role)
+
+
+def migration_files() -> dict[str, Any]:
+    cases = [
+        _case(
+            case_id,
+            note,
+            kind=kind,
+            conversation=conversation,
+            message=message,
+            event_id=event_id,
+            role=role,
+            name=mref.file_name(kind, conversation, message, event_id, role).hex(),
+        )
+        for case_id, note, kind, conversation, message, event_id, role in [
+            ("direct", None, "direct", DIRECT, "m1", None, "picture"),
+            ("direct-small", "A message has two at most.", "direct", DIRECT, "m1", None, "small"),
+            ("direct-voice", "The message says which it is.", "direct", DIRECT, "m1", None, "voice"),
+            ("direct-document", None, "direct", DIRECT, "m1", None, "document"),
+            ("direct-with-event", "Both phones have the ID, and the server names the event.", "direct", DIRECT, "m1", "$event", "picture"),
+            ("direct-other-message", None, "direct", DIRECT, "m2", None, "picture"),
+            ("direct-other-conversation", None, "direct", "dm-2", "m1", None, "picture"),
+            ("channel", None, "channel", CHANNEL, "m1", "$event", "picture"),
+            ("channel-other-id", "The same message on the phone that sent it, and on another one.", "channel", CHANNEL, "$event", "$event", "picture"),
+            ("channel-small", None, "channel", CHANNEL, "m1", "$event", "small"),
+            ("channel-not-sent-yet", None, "channel", CHANNEL, "m1", None, "picture"),
+            ("escapes", "Canonical JSON, in UTF-8.", "direct", "\"\\\n会话", "消息\u2028\U0001f600", None, "picture"),
+        ]
+    ]
+    return vector_file(
+        "migration/files",
+        SPEC,
+        "What the two phones of a face-to-face migration call the file of a message, so that the old one leaves "
+        "out what the new one has: 16 bytes, as hex. kind is the conversation's, the other fields are those of "
+        "the file in a backup.",
+        cases=cases,
+    )
+
+
 GENERATORS = {
+    "migration/files.json": migration_files,
     "migration/hello.json": migration_hello,
     "migration/digits.json": migration_digits,
     "migration/frames.json": migration_frames,

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Reference implementation of what the two phones of a face-to-face migration say
-(docs/protocol/wp4-migration.md): the frames, the signed hello and the six digits.
+(docs/protocol/wp4-migration.md): the frames, the signed hello, the six digits and the
+names of the files that the new phone has already.
 
 It exists to generate and check contracts/testvectors/migration/; the core library
 implements the same protocol independently and is tested against the vectors.
@@ -23,19 +24,21 @@ MAX_DATA_BYTES = MAX_FRAME_BYTES - 1
 MAX_JSON_BYTES = 4096
 MAX_REASON_BYTES = 64
 NONCE_BYTES = 32
+FILE_NAME_BYTES = 16
+MAX_FILE_NAMES = MAX_DATA_BYTES // FILE_NAME_BYTES
 ROLES = ("old", "new")
 REASONS = ("cancelled", "not_own", "wrong_digits", "failed")
 
 # ---------------------------------------------------------------------------
 # Section 2: frames
 
-HELLO, NONCE, READY, START, DATA, END, TAKEN, DONE, ALIVE, STOP = range(1, 11)
-_NAMES = ["hello", "nonce", "ready", "start", "data", "end", "taken", "done", "alive", "stop"]
+HELLO, NONCE, READY, START, DATA, END, TAKEN, DONE, ALIVE, STOP, HAVE = range(1, 12)
+_NAMES = ["hello", "nonce", "ready", "start", "data", "end", "taken", "done", "alive", "stop", "have"]
 #: The counts in the JSON object of a frame.
 _COUNTS = {
     START: ("about_bytes",),
-    END: ("left_out",),
-    DONE: ("conversations", "left_out", "messages", "room_keys", "unsent"),
+    END: ("left_out", "skipped"),
+    DONE: ("conversations", "files", "left_out", "messages", "room_keys", "unsent"),
 }
 
 
@@ -47,7 +50,7 @@ def encode_frame(frame: dict[str, Any]) -> bytes:
         content = ref.canonical_json({key: value for key, value in frame.items() if key != "type"})
     elif kind == HELLO:
         content = frame["text"].encode()
-    elif kind in (NONCE, DATA):
+    elif kind in (NONCE, DATA, HAVE):
         content = frame["bytes"]
     elif kind == TAKEN:
         content = frame["bytes_taken"].to_bytes(8, "big")
@@ -90,6 +93,8 @@ def decode_frame(sent: bytes) -> dict[str, Any] | None:
         return {**frame, "bytes": content} if len(content) == NONCE_BYTES else None
     if kind == DATA:
         return {**frame, "bytes": content} if content else None
+    if kind == HAVE:
+        return {**frame, "bytes": content} if content and len(content) % FILE_NAME_BYTES == 0 else None
     if kind == TAKEN:
         return {**frame, "bytes_taken": int.from_bytes(content, "big")} if len(content) == 8 else None
     if kind == STOP:
@@ -202,3 +207,15 @@ def typed_digits(text: str) -> str | None:
     """The six digits in what the user typed, full-width ones included, or None."""
     found = "".join(str(int(char)) for char in text if char in "0123456789" or "\uff10" <= char <= "\uff19")
     return found if len(found) == 6 else None
+
+
+# ---------------------------------------------------------------------------
+# Section 5: the files that the new phone has already
+
+
+def file_name(kind: str, conversation: str, message: str, event_id: str | None, role: str) -> bytes:
+    """What both phones call the file of a message. kind is the conversation's: in a
+    channel the two may have the same message under two IDs, and only its event is the same."""
+    of = event_id if kind == "channel" and event_id is not None else message
+    said = ref.canonical_json({"conversation": conversation, "message": of, "small": role == "small"})
+    return hashlib.sha256(said).digest()[:FILE_NAME_BYTES]
