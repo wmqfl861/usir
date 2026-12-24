@@ -11,11 +11,39 @@ data class Signal(
     val event: String,
 )
 
-/** What the notification for a push says. */
-data class Notice(
+/**
+ * What the notification for a message says. The core library finds it out
+ * (`core/usir-notify/src/notice.rs`): what it does not know, or what the user
+ * does not want to see there, is null. All but [outcome] is private, so this
+ * is no data class, which would show everything in a log.
+ */
+class Notice internal constructor(json: JSONObject) {
     /** How far reading the message got, for logs: it says nothing about the message. */
-    val outcome: String,
-)
+    val outcome: String = json.getString("outcome")
+
+    /** Whether the user is to hear of the message at all. */
+    val isNews: Boolean = json.getBoolean("is_news")
+
+    /** The language that the user has chosen for the app, as a tag; null follows the phone. */
+    val language: String? = json.textOf("language")
+
+    /** The name of the conversation. */
+    val title: String? = json.textOf("title")
+
+    /** The name of the community that it belongs to. */
+    val community: String? = json.textOf("community")
+
+    /** Who wrote the message, where [title] does not say it. */
+    val sender: String? = json.textOf("sender")
+
+    /** What came: `message`, `nudge`, `text`, `image`, `voice`, `video` or `file`. */
+    val kind: String = json.getString("kind")
+
+    /** How a text begins, or the name of a file. */
+    val text: String? = json.textOf("text")
+
+    private fun JSONObject.textOf(name: String): String? = if (has(name)) getString(name) else null
+}
 
 /**
  * Reads the message that a push names. The core library does it
@@ -45,7 +73,7 @@ object Notices {
     ): Notice {
         CoreLibrary.load(context)
         val answer = ask(CoreLibrary.dataDirectory(context).path, room, event, limitMs)
-        return Notice(JSONObject(answer).getString("outcome"))
+        return Notice(JSONObject(answer))
     }
 
     /** `core/usir-notify/src/android.rs`, like [ask]. */

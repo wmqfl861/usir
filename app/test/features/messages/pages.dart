@@ -111,6 +111,25 @@ ChatRequest requestOf({String? note, String? community}) => ChatRequest(
       .millisecondsSinceEpoch,
 );
 
+/// Has the servers tell [app] about the account of [peer], which is on another
+/// server and handed on its [link].
+void knowPeer(
+  MockUsirApp app, {
+  required String link,
+  required MockUsirApp peer,
+}) {
+  final user = peer.phone.session.value.userId!;
+  app.links[link] = LinkTarget.user(
+    userId: user,
+    serverName: user.split(':').last,
+    askFirst: true,
+  );
+  app.securityApi.contacts[ContactRef.user(userId: user)] = identityOf(
+    const ContactIdentityState.fine(),
+    user: user,
+  );
+}
+
 /// The settings of the chat [chatId] as they are now.
 Future<ChatSettings> settingsOf(
   WidgetTester tester,

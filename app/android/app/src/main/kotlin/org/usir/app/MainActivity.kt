@@ -24,8 +24,8 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         PhoneChannel(this, messenger)
         UpdateChannel(this, messenger)
-        system = SystemChannel(this, messenger)
         links = LinksChannel(messenger)
+        system = SystemChannel(this, messenger, links)
         network = NetworkChannel(this, messenger)
         camera = CameraChannel(this, messenger, flutterEngine.renderer)
         voice = VoiceChannel(this, messenger)

@@ -2,9 +2,8 @@
 
 // How people meet in a community, one step of one of them at a time: make it,
 // hand on its link or put it into the public directory, join or apply from
-// there, let somebody in. Run against the
-// mock core (test/) and by two people on two real servers
-// (integration_test/).
+// there, let somebody in, invite somebody. Run against the mock core (test/)
+// and by two people on two real servers (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -146,6 +145,33 @@ Future<void> approveApplicant(
     ),
   );
   await pumpUntilFound(tester, find.text('已同意，邀请都发出去了。'));
+}
+
+/// Invites the one whose link is on the clipboard into the community [name],
+/// from the tabs on. They are on another server, so the app asks before it
+/// gets in touch with that, and then says who they are.
+Future<void> inviteByLink(WidgetTester tester, {required String name}) async {
+  await _open(tester, name);
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.manage');
+  await _tap(tester, 'manage.invite');
+  await _tap(tester, 'invite.paste');
+  await _tap(tester, 'person.goOn');
+  await pumpUntilFound(tester, find.text('没有发现问题'));
+  await _tap(tester, 'invite.send');
+  await pumpUntilFound(tester, find.text('邀请发出去了，等对方接受。'));
+}
+
+/// Accepts the invitation to the community [name], which people get into by
+/// [mode], from the tabs on, and ends up in it.
+Future<void> acceptInvitation(
+  WidgetTester tester, {
+  required String name,
+  required JoinMode mode,
+}) async {
+  await _open(tester, name);
+  await _tap(tester, 'outside.accept');
+  await _isInside(tester, name, mode);
 }
 
 /// Opens the community [name] from the tabs on: an admin has let the user in.

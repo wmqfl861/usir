@@ -21,6 +21,7 @@
 		9B5D00012EFA100000C1D2E3 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9B5D00052EFA100000C1D2E3 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		9B5D00022EFA100000C1D2E3 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00062EFA100000C1D2E3 /* NotificationService.swift */; };
 		9B5D00212EFA100000C1D2E3 /* FileDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */; };
+		9B5D00452EFA100000C1D2E3 /* AppleLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00442EFA100000C1D2E3 /* AppleLogin.swift */; };
 		9B5D003B2EFA100000C1D2E3 /* FilePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */; };
 		9B5D003D2EFA100000C1D2E3 /* Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D003C2EFA100000C1D2E3 /* Photos.swift */; };
 		9B5D00232EFA100000C1D2E3 /* Links.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00222EFA100000C1D2E3 /* Links.swift */; };
@@ -108,6 +109,7 @@
 		9B5D00092EFA100000C1D2E3 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		9B5D000A2EFA100000C1D2E3 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDialogs.swift; sourceTree = "<group>"; };
+		9B5D00442EFA100000C1D2E3 /* AppleLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleLogin.swift; sourceTree = "<group>"; };
 		9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
 		9B5D003C2EFA100000C1D2E3 /* Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Photos.swift; sourceTree = "<group>"; };
 		9B5D00222EFA100000C1D2E3 /* Links.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Links.swift; sourceTree = "<group>"; };
@@ -204,6 +206,7 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				9B5D00422EFA100000C1D2E3 /* BackgroundChannel.swift */,
 				9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */,
+				9B5D00442EFA100000C1D2E3 /* AppleLogin.swift */,
 				9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */,
 				9B5D003C2EFA100000C1D2E3 /* Photos.swift */,
 				9B5D00222EFA100000C1D2E3 /* Links.swift */,
@@ -429,6 +432,7 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				9B5D00432EFA100000C1D2E3 /* BackgroundChannel.swift in Sources */,
 				9B5D00212EFA100000C1D2E3 /* FileDialogs.swift in Sources */,
+				9B5D00452EFA100000C1D2E3 /* AppleLogin.swift in Sources */,
 				9B5D003B2EFA100000C1D2E3 /* FilePreview.swift in Sources */,
 				9B5D003D2EFA100000C1D2E3 /* Photos.swift in Sources */,
 				9B5D00232EFA100000C1D2E3 /* Links.swift in Sources */,

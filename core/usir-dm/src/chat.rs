@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::{ConversationKind, ConversationRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
-use usir_types::matrix::{Member, Membership, TimelineGap};
+use usir_types::matrix::{KeyRule, Member, Membership, TimelineGap};
 use usir_types::{
     CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError,
 };
@@ -431,6 +431,15 @@ impl Chat {
         }
         let chat: Self = serde_json::from_value(record.data.clone()).ok()?;
         (chat.v == VERSION && chat.id() == record.id).then_some(chat)
+    }
+
+    /// The rule for the room keys of the chat: they are for the registered
+    /// peer alone.
+    pub fn key_rule(&self) -> KeyRule {
+        KeyRule::Direct {
+            peer: self.peer.clone(),
+            master_key: self.registration.master_key.clone(),
+        }
     }
 
     /// The peer record that this registration gives.

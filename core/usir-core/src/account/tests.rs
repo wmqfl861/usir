@@ -17,7 +17,7 @@ use super::*;
 use crate::SystemClock;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, BOB, KEY, KEY_NAME, Phone, Then, World, by_mail, devices_of, eventually, has_note, key_identity, list,
+    ALICE, BOB, KEY, KEY_NAME, NOTE, Phone, Then, World, by_mail, devices_of, eventually, has_note, key_identity, list,
     stands, take_note,
 };
 
@@ -111,6 +111,14 @@ async fn what_the_phone_is_logged_in_with_is_found_beside_the_app() {
     let device = device.unwrap();
     device.matrix.restore_session(found.session).await.unwrap();
     assert_eq!(device.matrix.logged_in_devices().await.unwrap().len(), 1);
+    // And the archive that the app has open.
+    take_note(&account).await;
+    let archive = SqlArchive::open_to_read(&found.archive, &*phone.edge).await.unwrap();
+    let app = account.state().archive.unwrap();
+    assert_eq!(
+        archive.unwrap().setting(NOTE).await.unwrap(),
+        app.setting(NOTE).await.unwrap()
+    );
 
     // A phone that is taking the account over is logged in as well.
     let new_phone = Phone::new(&world);

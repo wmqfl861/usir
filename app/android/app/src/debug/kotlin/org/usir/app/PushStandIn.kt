@@ -12,9 +12,9 @@ import kotlin.concurrent.thread
 
 /**
  * Takes the place of the push services, and of a login, in debug builds. A broadcast that names a
- * message has a push about it arrive, encrypted for this phone (`tests/e2e/wp9/android_notice.sh`).
- * One that names a homeserver turns on the app's own connection to that
- * (`tests/e2e/wp9/android_connection.sh`).
+ * message has a push about it arrive, encrypted for this phone. One that names a homeserver logs
+ * somebody in there, who has a chat and a channel, and turns on the app's own connection
+ * (`tests/e2e/wp9/android_notice.sh`).
  */
 class PushStandIn : BroadcastReceiver() {
     override fun onReceive(
@@ -26,7 +26,9 @@ class PushStandIn : BroadcastReceiver() {
             CoreLibrary.load(context)
             val server = intent.getStringExtra("server")
             if (server != null) {
-                check(logIn(CoreLibrary.dataDirectory(context).path, server, intent.getStringExtra("token")!!))
+                val data = CoreLibrary.dataDirectory(context).path
+                val token = intent.getStringExtra("token")!!
+                check(logIn(data, server, token, showsAll = intent.getBooleanExtra("shows_all", false)))
                 ConnectionService.start(context.applicationContext)
                 pending.finish()
             } else {
@@ -43,6 +45,7 @@ class PushStandIn : BroadcastReceiver() {
             dataDirectory: String,
             server: String,
             token: String,
+            showsAll: Boolean,
         ): Boolean
 
         @JvmStatic

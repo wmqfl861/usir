@@ -162,6 +162,10 @@
         <intent>
             <action android:name="org.unifiedpush.android.distributor.REGISTER"/>
         </intent>
+        <!-- Browsers that show a login page over the app. -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

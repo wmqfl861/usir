@@ -85,8 +85,19 @@ void main() {
     await _show(tester, guest);
     await enterCommunity(tester, name: reading, mode: JoinMode.approval);
 
-    // The guest asks the owner for a private chat, first with a note that was
-    // not finished.
+    // Nobody gets into the third one but by invitation, with their own link.
+    final family = '家里人 $now';
+    await _show(tester, guest);
+    await copyAccountLink(tester);
+    await _show(tester, owner);
+    await makeCommunity(tester, name: family, mode: JoinMode.invite);
+    await _show(tester, owner);
+    await inviteByLink(tester, name: family);
+    await _show(tester, guest);
+    await acceptInvitation(tester, name: family, mode: JoinMode.invite);
+
+    // The guest asks the owner for a private chat with the account ID, first
+    // with a note that was not finished, and then with the link.
     const unfinished = '你好，我是';
     const note = '你好，我是读书会里的小本';
     await _show(tester, owner);
@@ -101,8 +112,9 @@ void main() {
     await _show(tester, owner);
     await findNoChat(tester);
 
+    await copyAccountLink(tester);
     await _show(tester, guest);
-    await askForChat(tester, note: note);
+    await askForChat(tester, note: note, byLink: true);
     await _show(tester, owner);
     await acceptRequest(tester, name: '小本', note: note);
 

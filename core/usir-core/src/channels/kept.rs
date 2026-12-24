@@ -5,10 +5,15 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use usir_community::KeptCommunity;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
-use usir_types::{Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UsirError};
+use usir_types::matrix::{KeyRule, RoomEvent};
+use usir_types::{
+    Archive, ConversationId, DeviceId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
+};
 
-use super::Start;
+use super::work::is_message;
+use super::{Start, counts_as_unread, is_copy, read_up_to};
 
 /// The module that these records belong to.
 const MODULE: &str = "channel";
@@ -61,6 +66,52 @@ impl About {
             last_activity,
             data: serde_json::to_value(self).map_err(not_written)?,
         })
+    }
+}
+
+/// A channel as the archive has it, for whoever tells the user of one of its
+/// messages while the app is not open.
+pub struct KeptChannel {
+    /// Its community.
+    pub community: KeptCommunity,
+    /// The rule that the app sets for the room keys of the channel, as far as
+    /// the archive says.
+    pub rule: KeyRule,
+}
+
+impl KeptChannel {
+    /// Reads the one in `room`. `None` when the archive has no such channel,
+    /// or not its community.
+    pub async fn read(archive: &dyn Archive, room: &RoomId) -> Result<Option<Self>> {
+        let Some(conversation) = archive.conversation(&ConversationId::of_channel(room)).await? else {
+            return Ok(None);
+        };
+        let about = About::of(&conversation);
+        let Some(space) = about.space else { return Ok(None) };
+        let Some(community) = KeptCommunity::read(archive, &space).await? else {
+            return Ok(None);
+        };
+        let rule = match community.is_unencrypted() && about.encrypted_from.is_none() {
+            true => KeyRule::Unencrypted,
+            false => KeyRule::Community { space },
+        };
+        Ok(Some(Self { community, rule }))
+    }
+
+    /// Whether `event` is something for the user `me` to hear of: a message of
+    /// somebody else, not a copy of another one ([`is_copy`]), and none that
+    /// they have seen in the app meanwhile. For one that this phone can read.
+    pub async fn is_news(archive: &dyn Archive, me: &UserId, event: &RoomEvent) -> Result<bool> {
+        let says_something = is_message(event) && event.content["msgtype"].is_string();
+        if event.sender == *me || !says_something || is_copy(archive, event).await? {
+            return Ok(false);
+        }
+        let id = ConversationId::of_channel(&event.room_id);
+        let Some(kept) = archive.message_of_event(&id, &event.event_id).await? else {
+            return Ok(true);
+        };
+        let seen = read_up_to(archive, &event.room_id).await?;
+        Ok(counts_as_unread(&kept, me) && seen.is_none_or(|seen| kept.timestamp > seen))
     }
 }
 

@@ -72,10 +72,11 @@ use matrix_sdk_base::crypto::{
 use matrix_sdk_base::store::{StateStore, StateStoreDataKey, StateStoreDataValue};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use serde_json::value::RawValue;
 use usir_types::error::codes;
 use usir_types::matrix::{EventReader, KeyRule, RoomEvent, Session as AccountSession};
-use usir_types::{ErrorKind, EventId, Result as UsirResult, RoomId as RoomIdent, UsirError};
+use usir_types::{ErrorKind, EventId, Result as UsirResult, RoomId as RoomIdent, UserId as UserIdent, UsirError};
 use zeroize::Zeroizing;
 
 use crate::client::{MatrixConfig, not_shown, parse_event, parse_room, parse_user};
@@ -559,6 +560,16 @@ impl EventReader for MatrixReader {
             return Err(not_shown("the event is not shown in this direct chat"));
         }
         Ok(found)
+    }
+
+    async fn member_name(&self, room: &RoomIdent, user: &UserIdent) -> UsirResult<Option<String>> {
+        let (room, user) = (parse_room(room)?, parse_user(user)?);
+        let path = ["rooms", room.as_str(), "state", "m.room.member", user.as_str()];
+        let member: Value = match self.get(&path, &[], MOST_OF_AN_EVENT).await {
+            Err(e) if e.kind == ErrorKind::NotFound => return Ok(None),
+            member => member?,
+        };
+        Ok(member["displayname"].as_str().map(ToOwned::to_owned))
     }
 }
 

@@ -52,9 +52,9 @@ pub fn seal<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `PushStandIn.logIn(String, String, String)` of the debug app: from now on
-/// this phone looks as if somebody had logged in with `token` at `server`.
-/// Whether that went well.
+/// `PushStandIn.logIn(String, String, String, boolean)` of the debug app: from
+/// now on this phone looks as if somebody had logged in with `token` at
+/// `server`; see `stand_in::log_in`. Whether that went well.
 #[cfg(debug_assertions)]
 #[jni_mangle("org.usir.app.PushStandIn")]
 pub fn log_in<'caller>(
@@ -63,11 +63,13 @@ pub fn log_in<'caller>(
     data_dir: JString<'caller>,
     server: JString<'caller>,
     token: JString<'caller>,
+    shows_all: jboolean,
 ) -> jboolean {
     env.with_env(|env| -> jni::errors::Result<_> {
         let data_dir = data_dir.try_to_string(env)?;
         let (server, token) = (server.try_to_string(env)?, token.try_to_string(env)?);
-        Ok(crate::entry::log_in(&data_dir, &*usir_platform::secret_store(), &server, &token).is_ok())
+        let secrets = usir_platform::secret_store();
+        Ok(crate::stand_in::log_in(&data_dir, &secrets, &server, &token, shows_all).is_ok())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -87,7 +89,8 @@ pub fn ask<'caller>(
         let data_dir = data_dir.try_to_string(env)?;
         let (room, event) = (room.try_to_string(env)?, event.try_to_string(env)?);
         let limit_ms = u32::try_from(limit_ms).unwrap_or(0);
-        env.new_string(notice_json(&data_dir, &room, &event, limit_ms))
+        let secrets = usir_platform::secret_store();
+        env.new_string(notice_json(&data_dir, &secrets, &room, &event, limit_ms))
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }
