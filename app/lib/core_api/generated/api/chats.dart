@@ -13,14 +13,15 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'chats.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `call`, `new`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ChatsApi>>
 abstract class ChatsApi implements RustOpaqueInterface {
   /// Accepts an incoming request. With `hide_ip` the chat's own "hide
-  /// IP" is turned on first, as the app offers when it tells the user
-  /// that a direct connection shows each phone's address to the other;
+  /// IP" is turned on first ([`ChatSettings::hide_ip`]), as the app offers
+  /// when it tells the user that a direct connection shows each phone's
+  /// address to the other;
   /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
   /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
   /// `USIR_CHAT_IDENTITY_UNCONFIRMED`, `USIR_CHAT_IDENTITY_UPDATING` and
@@ -30,7 +31,9 @@ abstract class ChatsApi implements RustOpaqueInterface {
 
   /// Blocks an account that there may be no chat with, such as a member
   /// of a community, as [`ChatsApi::block_peer`] does. Fails with
-  /// `USIR_CLIENT_INVALID_INPUT` for this account itself.
+  /// `USIR_CLIENT_NOT_FOUND` for a member that the list of the community
+  /// does not have, and with `USIR_CLIENT_INVALID_INPUT` for this account
+  /// itself and for what is not the ID of an account or a community.
   Future<void> blockAccount({required ChatTarget target});
 
   /// Blocks the peer's account: this phone answers none of its requests,
@@ -99,10 +102,10 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// The conversation of a private chat.
   Future<Conversation> openConversation({required String chatId});
 
-  /// Sets the chat's own "hide IP", or with `None` makes it follow the
-  /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
-  /// account's server has no relay. The peer's app learns the change as
-  /// with [`ChatsApi::set_never_server`].
+  /// Sets the chat's own "hide IP" ([`ChatSettings::hide_ip`]), or with
+  /// `None` makes it follow the default. Turning it on fails with
+  /// `USIR_CHAT_NO_RELAY` when the account's server has no relay. The
+  /// peer's app learns the change as with [`ChatsApi::set_never_server`].
   Future<void> setHideIp({required String chatId, bool? value});
 
   /// Sets the chat's own "never through the server", or with `None`
@@ -115,9 +118,11 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// new chat's ID, or that of the chat with this peer that is already
   /// waiting or active, in which case nothing is sent. Fails with
   /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
-  /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
-  /// than 500 characters or a request to this account itself. Also fails,
-  /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
+  /// confirmation, with `USIR_CLIENT_NOT_FOUND` for a member that the list
+  /// of the community does not have, and with `USIR_CLIENT_INVALID_INPUT`
+  /// for a note longer than 500 characters, a request to this account
+  /// itself, and what is not the ID of an account or a community. Also
+  /// fails, with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
   /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED`,
   /// `USIR_CHAT_IDENTITY_UPDATING` and `USIR_CHAT_IDENTITY_REFUSED`.
   Future<String> startChat({required NewChat chat});
@@ -160,9 +165,10 @@ class BlockedAccount {
 }
 
 /// Something about the safety of a private chat that the user should see.
-/// The conversation shows the details, and the user confirms or chooses
-/// there ([`Conversation`]), not in the list. Where an alert says that
-/// nothing is sent, that includes the chat's delivery settings
+/// The details are in the conversation, not in the list, and from there the
+/// user confirms who the peer is (`SecurityApi`) or chooses it
+/// ([`Conversation::choose_peer`]). Where an alert says that nothing is
+/// sent, that includes the chat's delivery settings
 /// ([`ChatsApi::set_never_server`], [`ChatsApi::set_hide_ip`]), and this
 /// phone does not answer the peer either.
 enum ChatAlert {
@@ -326,7 +332,9 @@ class ChatSettings {
   /// follows the default.
   final bool? neverServer;
 
-  /// This chat's own choice for "hide IP"; `None` follows the default.
+  /// This chat's own choice for "hide IP"; `None` follows the default. It
+  /// is about the peer: every chat with the same peer has the same one.
+  /// There are two such chats when both sides asked at the same time.
   final bool? hideIp;
 
   /// Whether "never through the server" is on in this chat, by its own
@@ -412,7 +420,9 @@ class ChatSummary {
   final ChatState state;
 
   /// The request that started the chat, while it waits or after it was
-  /// declined; `None` once the chat is active.
+  /// declined; `None` once the chat is active. Its note is the first
+  /// message of the conversation then, on both phones, which can be quoted
+  /// and recalled like any other. Nobody counts it as unread.
   final ChatRequest? request;
 
   /// The latest message, for the preview.

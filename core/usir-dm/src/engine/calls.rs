@@ -4,13 +4,14 @@
 //! and blocking accounts.
 
 use futures::FutureExt;
-use usir_types::{ConversationId, ErrorKind, MessageId, Result, RoomId, UserId, UsirError};
+use usir_types::{ConversationId, ErrorKind, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
 use super::jobs::{Done, Outcome};
 use super::state::{Answer, Core, Kept, keys_where};
 use super::tasks::Task;
-use super::{Block, ChatChange, Command, NEVER_SERVER, Reply, StartChat};
+use super::{Block, Command, NEVER_SERVER, Reply, StartChat};
 use crate::chat::{Chat, ChatRequest, ChatState, Registration};
+use crate::events::{Note, clock_after};
 use crate::{codes, events};
 
 impl Core {
@@ -99,18 +100,7 @@ impl Core {
                 // Nobody waits any more when the caller gave up.
                 let _ = reply.send(Ok(self.goes_by(&user)));
             }
-            Command::WatchChats(watcher) => {
-                let chats = self.shown.values().cloned().collect();
-                if watcher.unbounded_send(ChatChange::Reset(chats)).is_ok() {
-                    self.chat_watchers.push(watcher);
-                }
-            }
             Command::Follow(id, watcher) => self.follow(id, watcher),
-            Command::WatchBlocks(watcher) => {
-                if watcher.unbounded_send(self.blocks.values().cloned().collect()).is_ok() {
-                    self.block_watchers.push(watcher);
-                }
-            }
         }
     }
 
@@ -144,12 +134,7 @@ impl Core {
     /// with the peer that is there already.
     async fn may_start(&self, start: &StartChat) -> Result<Option<ConversationId>> {
         let peer = &start.peer;
-        if *peer == self.me {
-            return Err(UsirError::invalid_input("a direct chat needs another account"));
-        }
-        if peer.localpart().is_none_or(str::is_empty) || peer.server_name().is_none_or(str::is_empty) {
-            return Err(UsirError::invalid_input("not an account ID"));
-        }
+        self.is_another_account(peer)?;
         let note = start.note.as_deref().filter(|note| !note.trim().is_empty());
         if note.is_some_and(|note| !events::note_fits(note)) {
             return Err(UsirError::invalid_input("the note is too long"));
@@ -177,6 +162,17 @@ impl Core {
         Ok(None)
     }
 
+    /// Fails for this account itself, and for what cannot be an account.
+    fn is_another_account(&self, user: &UserId) -> Result<()> {
+        if *user == self.me {
+            return Err(UsirError::invalid_input("this takes another account"));
+        }
+        if user.localpart().is_none_or(str::is_empty) || user.server_name().is_none_or(str::is_empty) {
+            return Err(UsirError::invalid_input("not an account ID"));
+        }
+        Ok(())
+    }
+
     /// The room of a new chat is there, or it is not.
     pub async fn opened(&mut self, start: StartChat, outcome: Outcome<RoomId>) {
         let now = self.now();
@@ -195,8 +191,15 @@ impl Core {
                     .or_else(|| Registration::from_check(check, now));
                 match registration {
                     Some(registration) => {
+                        let note = start.note.filter(|note| !note.trim().is_empty());
+                        let clock = clock_after(Timestamp::UNIX_EPOCH, now);
+                        let note = note.map(|text| Note {
+                            id: MessageId::generate(clock, &*self.deps.rng),
+                            clock,
+                            text,
+                        });
                         let request = ChatRequest {
-                            note: start.note.filter(|note| !note.trim().is_empty()),
+                            note,
                             source: start.source,
                             at: now,
                         };
@@ -302,9 +305,7 @@ impl Core {
     // --- Blocking ----------------------------------------------------------
 
     fn block(&mut self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
-        if user == self.me {
-            return Err(UsirError::invalid_input("an account cannot block itself"));
-        }
+        self.is_another_account(&user)?;
         if self.blocks.contains_key(&user) {
             return Ok(());
         }

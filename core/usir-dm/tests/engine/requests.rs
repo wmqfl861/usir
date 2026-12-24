@@ -16,7 +16,7 @@ use usir_types::matrix::{DeviceTarget, KeyRule, KeyRuleAlert, MatrixGateway, Mem
 use usir_types::{Archive, Clock, CommunityRef, ConversationId, ErrorKind, RoomId, UserId};
 
 use crate::network::Call;
-use crate::world::{Phone, World, room_of, start, start_with, written};
+use crate::world::{Phone, World, note_at, note_of, room_of, start, start_with, written};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -50,12 +50,13 @@ fn a_request_is_accepted() {
         )
         .unwrap();
 
+    let sent = alice.view(&chat).unwrap();
+    assert_eq!(note_of(&sent), Some("Hello, it is Alice."));
     let request = ChatRequest {
-        note: Some("Hello, it is Alice.".to_owned()),
+        note: sent.request.clone().unwrap().note,
         source: Some(community()),
         at: sent_at,
     };
-    let sent = alice.view(&chat).unwrap();
     assert_eq!(sent.state, ChatState::Requested);
     assert_eq!(sent.peer, bob.user);
     assert_eq!(sent.name.as_deref(), Some("Bob from the club"));
@@ -244,7 +245,7 @@ fn a_request_from_another_account_than_the_invitation_does_not_show() {
     world.sync(&bob);
     let chats = bob.chats();
     assert_eq!(chats.len(), 1);
-    assert_eq!(chats[0].request.as_ref().unwrap().note.as_deref(), Some("Hello"));
+    assert_eq!(note_of(&chats[0]), Some("Hello"));
 }
 
 #[test]
@@ -281,7 +282,7 @@ fn a_request_from_a_device_made_up_under_the_id_of_a_real_one_does_not_show() {
         let request = Request {
             policy: None,
             room_id: room,
-            note: Some("Send me money".to_owned()),
+            note: Some(note_at(world.clock.now(), "Send me money")),
             source: None,
         };
         let content = request.to_content();
@@ -331,7 +332,7 @@ fn the_phone_that_takes_the_place_of_the_requesters_sends_the_request_again() {
     let mut alice = world.move_to(new, alice);
     world.sync(&bob);
     let view = bob.view(&chat).unwrap();
-    assert_eq!(view.request.unwrap().note.as_deref(), Some("Hello"));
+    assert_eq!(note_of(&view), Some("Hello"));
     alice.network.take_calls();
     world.restart(&mut alice);
     assert_eq!(alice.network.take_calls(), [], "once is enough");
@@ -399,21 +400,26 @@ fn malformed_requests_are_dropped() {
     let bob = world.phone("bob");
     let alice = world.device("alice");
     let room = world.invite(&alice, &bob.user);
-    let long = "x".repeat(501);
+    let (id, long) = (note_at(world.clock.now(), "").id, "x".repeat(501));
     for content in [
         json!({ "room_id": room }),
         json!({ "v": 1 }),
         json!({ "v": 1, "room_id": 7 }),
         json!({ "v": 1, "room_id": "room" }),
         json!({ "v": 1, "room_id": room, "note": 7 }),
-        json!({ "v": 1, "room_id": room, "note": long }),
+        json!({ "v": 1, "room_id": room, "note": "Hello" }),
+        json!({ "v": 1, "room_id": room, "note": { "text": "Hello" } }),
+        json!({ "v": 1, "room_id": room, "note": { "id": "1", "clock": 1, "text": "Hello" } }),
+        json!({ "v": 1, "room_id": room, "note": { "id": id, "clock": -1, "text": "Hello" } }),
+        json!({ "v": 1, "room_id": room, "note": { "id": id, "clock": 1, "text": long } }),
         json!({ "v": 1, "room_id": room, "source": { "server_name": "hs2" } }),
     ] {
         world.send_to_devices(&alice, &bob.user, events::REQUEST, content.clone());
         world.sync(&bob);
         assert_eq!(world.kept(&bob, "request/"), Vec::<String>::new(), "{content}");
     }
-    let newer = json!({ "v": 2, "room_id": room, "note": "x".repeat(500), "colour": "red" });
+    let note = json!({ "id": id, "clock": 1, "text": "x".repeat(500), "font": "bold" });
+    let newer = json!({ "v": 2, "room_id": room, "note": note, "colour": "red" });
     world.send_to_devices(&alice, &bob.user, events::REQUEST, newer);
     world.sync(&bob);
     assert_eq!(bob.chats().len(), 1);
@@ -560,7 +566,7 @@ fn a_phone_that_replaces_the_peers_gets_the_request_too() {
     world.pass(24 * HOUR);
     world.sync(&new_bob);
     let view = new_bob.view(&chat).unwrap();
-    assert_eq!(view.request.unwrap().note.as_deref(), Some("Hello"));
+    assert_eq!(note_of(&view), Some("Hello"));
     let sent = alice.network.take_calls();
     assert!(sent.contains(&Call::SendToDevice));
 
@@ -656,7 +662,7 @@ fn chats_that_cannot_be_started() {
     let note = "\u{79c1}".repeat(500);
     let chat = world.start(&alice, start_with(&bob.user, &note)).unwrap();
     world.sync_all(&[&alice, &bob]);
-    assert_eq!(bob.view(&chat).unwrap().request.unwrap().note, Some(note));
+    assert_eq!(note_of(&bob.view(&chat).unwrap()), Some(note.as_str()));
 }
 
 #[test]

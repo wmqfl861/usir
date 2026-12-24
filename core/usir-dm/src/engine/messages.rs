@@ -11,7 +11,7 @@
 //! writer of, is noted and fetched again: the server keeps it for some days,
 //! and what the peer gets no receipt for it sends again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -576,7 +576,6 @@ impl Core {
         self.chats.insert(id.clone(), chat);
         self.lines.insert(id.clone(), line);
         self.send_frames(id, step.actions);
-        self.show(&BTreeSet::from([Kept::Chat(id.clone())]));
         Ok(message)
     }
 
@@ -1023,8 +1022,7 @@ impl Core {
         } else {
             self.tell_settings(id);
         }
-        // It is online.
-        self.deliver(id, |line, _| line.peer_online());
+        self.deliver(id, |line, _| line.peer_told_settings());
     }
 
     /// Takes over the settings that the peer told, unless this phone knows

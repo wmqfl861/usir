@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use usir_types::identity::ChainEnd;
 use usir_types::matrix::{CreateRoom, StateEvent};
-use usir_types::{CommunityRef, Result, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{CommunityRef, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
 use crate::chat::Registration;
+use crate::delivery::is_uuid_v7;
 use crate::frame;
 
 /// The state event that marks a direct-chat room, written by its creator.
@@ -51,13 +52,25 @@ pub fn chat_room(peer: &UserId) -> CreateRoom {
     }
 }
 
+/// The note of a request. Once the other account accepted, it is the first
+/// message of the chat on both phones.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    /// The ID that it has as a message.
+    pub id: MessageId,
+    /// Its clock as a message: when the requester's phone wrote it.
+    pub clock: Timestamp,
+    /// Plain text of at most [`MAX_NOTE_CHARS`] characters.
+    pub text: String,
+}
+
 /// What a request says ([`REQUEST`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     /// The room the requester created and invited the account to.
     pub room_id: RoomId,
-    /// The note, plain text.
-    pub note: Option<String>,
+    /// The note, when the requester wrote one.
+    pub note: Option<Note>,
     /// The community in whose member list the requester says it found the
     /// account.
     pub source: Option<CommunityRef>,
@@ -90,7 +103,7 @@ impl Request {
             v: u64,
             room_id: RoomId,
             #[serde(default)]
-            note: Option<String>,
+            note: Option<Note>,
             #[serde(default)]
             source: Option<CommunityRef>,
             #[serde(default)]
@@ -98,14 +111,17 @@ impl Request {
         }
         let malformed = || UsirError::invalid_input("malformed org.usir.dm.request");
         let wire = Wire::deserialize(content).map_err(|_| malformed())?;
-        let note_fits = wire.note.as_deref().is_none_or(note_fits);
+        let note_fits = wire
+            .note
+            .as_ref()
+            .is_none_or(|note| is_uuid_v7(note.id.as_str()) && is_clock(note.clock) && note_fits(&note.text));
         let policy_fits = wire.policy.as_ref().is_none_or(|policy| is_clock(policy.clock));
         if wire.v < VERSION || !wire.room_id.as_str().starts_with('!') || !note_fits || !policy_fits {
             return Err(malformed());
         }
         Ok(Self {
             room_id: wire.room_id,
-            note: wire.note.filter(|note| !note.trim().is_empty()),
+            note: wire.note.filter(|note| !note.text.trim().is_empty()),
             source: wire.source,
             policy: wire.policy,
         })
@@ -293,7 +309,8 @@ mod tests {
     #[test]
     fn numbers_that_the_schemas_exclude_are_refused() {
         let policy = json!({ "never_server": true, "hide_ip": false, "clock": MAX_CLOCK });
-        let request = json!({ "v": 1, "room_id": "!1:s", "policy": policy });
+        let note = json!({ "id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e", "clock": MAX_CLOCK, "text": "Hi" });
+        let request = json!({ "v": 1, "room_id": "!1:s", "note": note, "policy": policy });
         assert!(Request::from_content(&request).is_ok());
         let mut message = policy;
         for (key, value) in [("v", json!(1)), ("room_id", json!("!1:s")), ("have", json!(MAX_CLOCK))] {
@@ -302,12 +319,11 @@ mod tests {
         assert!(PolicyMessage::from_content(&message).is_ok());
 
         for clock in [-1, MAX_CLOCK + 1] {
-            let mut other = request.clone();
-            other["policy"]["clock"] = json!(clock);
-            assert!(
-                Request::from_content(&other).is_err(),
-                "a request with the clock {clock}"
-            );
+            for part in ["policy", "note"] {
+                let mut other = request.clone();
+                other[part]["clock"] = json!(clock);
+                assert!(Request::from_content(&other).is_err(), "{part}: {clock}");
+            }
             for key in ["clock", "have"] {
                 let mut other = message.clone();
                 other[key] = json!(clock);
@@ -326,6 +342,28 @@ mod tests {
             };
             assert_eq!(Policy::from_frame(&told).is_some(), counts, "{clock} over a channel");
         }
+    }
+
+    #[test]
+    fn a_note_that_the_schema_excludes_is_refused() {
+        let id = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e";
+        let parse = |note: &Value| Request::from_content(&json!({ "v": 1, "room_id": "!1:s", "note": note }));
+        let longest = "你".repeat(MAX_NOTE_CHARS);
+        let note = json!({ "id": id, "clock": 5, "text": longest });
+        assert_eq!(parse(&note).unwrap().note.unwrap().text, longest);
+        for (part, value) in [
+            ("id", json!("m")),
+            ("id", json!(id.replace("-7a3b-", "-4a3b-"))),
+            ("id", Value::Null),
+            ("clock", Value::Null),
+            ("text", json!(longest + "你")),
+            ("text", Value::Null),
+        ] {
+            let mut other = note.clone();
+            other[part] = value.clone();
+            assert!(parse(&other).is_err(), "{part}: {value}");
+        }
+        assert!(parse(&json!("Hi")).is_err());
     }
 
     #[test]

@@ -86,9 +86,11 @@ cd core
 cargo test --workspace --features usir-matrix/devserver --test devserver
 ```
 
+全部跑一遍时，用 `../tools/ci/cargo_test.py 2` 代替 `cargo test`，两个包的测试同时跑，快四分之一以上；CI 也这样跑。
+
 `USIR_DEV_HOMESERVER` 可以把测试指向另一台开发服务器，默认是 `http://127.0.0.1:8008`。
 
-第一次编译要下载并编译约 500 个 crate。开发容器（4 核）里实测，从零开始的 `cargo test --workspace --no-run` 用了 2 分 20 秒，`core/target` 占 2.0 GB；clippy 另外再编一遍，总共留出 5 GB 磁盘比较稳妥。
+第一次编译要下载并编译约 500 个 crate。开发容器（4 核）里实测，从零开始的 `cargo test --workspace --no-run` 要 8 分多钟，`core/target` 占 5.7 GB：测试用的第三方库经过优化（`core/Cargo.toml` 里的 `[profile.test.package."*"]`），编得慢，跑得快，每个版本只编一次。clippy 和 `cargo build` 另外再编一遍，总共留出 10 GB 磁盘比较稳妥。
 
 交叉编译到 Android 要有 Android NDK，`tools/ci/android-env.sh` 按 NDK 的位置设好编译器和链接器：
 
@@ -110,11 +112,11 @@ iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios 任务�
 - 改 C1 接口时才需要：flutter_rust_bridge 的代码生成器和它调用的 cargo-expand，版本固定，`cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked` 和 `cargo install cargo-expand --version 1.0.130 --locked`。
 - 截图测试的字体已经提交在 `app/test/fonts/`，平常不用做；要加字时的做法见那里的 README。
 
-本地检查，与 CI 的 app 流水线相同，只少了 Gradle 依赖的许可证名单（要 Android SDK）：
+本地检查，与 CI 的 app 和 bindings 流水线相同：App 自己的，和它同核心库合在一起的：
 
 ```sh
 export PATH="${FLUTTER_HOME:-$HOME/flutter}/bin:$PATH"
-tools/check.sh app   # 格式、静态检查、绑定和文案是否过期、对着两种核心的测试、截图比对、许可证名单
+tools/check.sh app bindings   # 格式、静态检查、绑定和文案是否过期、对着两种核心的测试、截图比对
 ```
 
 Android 的打包要 Android SDK 和 NDK 27.3.13750724，iOS 要 macOS 和 Xcode，模拟器要硬件虚拟化，开发容器里都做不了。它们在 CI 的 mobile-build 流水线里跑：两个平台的模拟器上的核心库自检、冒烟测试和手机功能的测试，以及 Android 和 iOS 的安装包。改了 `core/`、`app/` 或打包用的脚本的 PR 合并到主干后它自动运行，约一刻钟；安装包慢得多，只在依赖或者打包的文件变了、每晚、手动触发的时候编。也可以在自己的分支上手动触发，只选一个平台，要不要安装包也可以选。做法和理由见架构决定记录 [0006](docs/adr/0006-three-target-build.md)。

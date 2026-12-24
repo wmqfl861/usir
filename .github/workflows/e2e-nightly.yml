@@ -438,7 +438,7 @@ jobs:
   # (tests/e2e/wp7/android_app.sh): signs up by email and with a new key, the 12 words
   # and their check included, goes through the three tabs, logs out and has what is on the
   # phone deleted. The scenarios are those of the app's tests on the mock core
-  # (app/test/scenarios/). About 13 minutes; on a runner of its own, as an emulator needs
+  # (app/test/scenarios/). About 14 minutes; on a runner of its own, as an emulator needs
   # its processors.
   app:
     name: the app on a real server

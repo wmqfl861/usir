@@ -74,9 +74,12 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，安装脚本还构建官网，所以改动 `server/directory/` 和 `web/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或在装好的服务器上跑的两个检查（`tests/e2e/wp1/` 的 `backup_restore.sh` 和 `push_gateway.sh`） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，和运营者一样从签好名的发布装（密钥是这一次临时生成的，`tools/release/trial_release.py`），装好且自检全部通过，再升级到下一版，改过的、别人签的和更旧的都要被拒绝（`tools/release/check_upgrade.sh`）；然后在这台服务器上跑 WP1 的两个检查：备份、从备份恢复和升级（`backup_restore.sh`），打开推送网关、经它发推送再去掉（`push_gateway.sh`） |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
-| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 两种架构的交叉编译，和只在 Android 上编译的代码（`core/usir-platform`）的 clippy |
+| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 的交叉编译，和只在 Android 上编译的代码（`core/usir-platform`）的 clippy。PR 里只编手机的架构，模拟器的那种（x86_64）等合并到主干再编 |
 | integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。它们认的是模块的行为，所以只改模块也要跑 |
-| app | 改动 `app/`、`core/`，或它运行的脚本 | 格式和静态检查；重新生成的绑定和文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试对着 Mock 核心跑一遍，场景测试再对着本机编出的核心库跑一遍；Dart、CocoaPods 和 Gradle 依赖的许可证；改了 `tools/fonts/` 或 `app/test/fonts/` 时从固定的 Ubuntu 软件包重新做字体并比对 |
+| app | 改动 `app/`，或它运行的脚本。只改 `core/` 时不跑：这里的测试都对着 Mock 核心 | 格式和静态检查；重新生成的文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试 |
+| bindings | 改动 `app/`、`core/`，或它运行的脚本 | App 和核心库合在一起：重新生成的绑定与提交的一致；场景测试对着本机编出的核心库再跑一遍（`app/test/host_core/`） |
+| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、CocoaPods 和 Gradle 依赖的许可证 |
+| font | 改动截图测试的字体 `app/test/fonts/` 或做字体的 `tools/fonts/` | 从固定的 Ubuntu 软件包重新做字体，和提交的比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/`、`tests/e2e/wp10/browser/`，或官网的测试对照的文件（安装脚本、部署的说明、入口代理里官网的那一份） | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
 | release | 改动 `tools/release/`、它用的测试向量和常量、`server/deploy/install.sh`，或签好的清单 `server/deploy/signed-release.json` | 服务器的代码包谁来打都一样、不缺安装脚本用的文件；主干上签好的清单签名对、代码包就是那个提交打出来的，以前签过的每一版都认得它。项目方签名用的网页（`tools/release/sign.html`）在 Chrome 和 Firefox 里各走一遍：新建密钥、打开、签名，结果和测试向量一致，不发出任何请求 |
@@ -148,12 +151,12 @@ C1 的写法和三条限制写在 `core/usir-ffi/src/api/mod.rs` 的开头。改
 (cd core && cargo build -p usir-ffi)      # 本机版的核心库，在 core/target/debug/
 cd app
 flutter test -j 4 --exclude-tags host-core # 对着 Mock 核心；-j 写处理器的个数，不写只用一半
-flutter test --tags host-core              # 对着本机版的核心库
+flutter test test/host_core                # 对着本机版的核心库
 ```
 
 - 接口对象自己的测试跟它的 Mock 归同一个工作包：对着 Mock 的叫 `app/test/mock_core/mock_<对象>_test.dart`（多写几个时在 `<对象>` 后面加词），对着真实核心库的叫 `app/test/host_core/<对象>_test.dart`。照这样起名，改 C1 的 PR 就不用打 `cross-wp`。界面的测试、场景、截图和 `support/` 归 App 的工作包。
 - 对着 Mock 核心的测试在 `setUpAll` 里调用 `installThrowingCore()`。它给核心库装一个对任何调用都抛错的桩，绕过 Mock 的调用会在测试里报出函数名。
-- 对着真实核心库的测试打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
+- 对着真实核心库的测试放在 `app/test/host_core/`，打上 `@Tags(['host-core'])`，在 `setUpAll` 里调用 `loadHostCore()`。它显式打开 `core/target/debug/` 下的动态库，因为生成的代码默认去 `rust/target/release/` 找；环境变量 `USIR_FFI_LIBRARY` 可以指定别的文件。
 - `testWidgets` 跑在假的时钟里，真实核心库返回的 Future 和 Stream 不会自己完成。打开核心库放在 `tester.runAsync` 里，等界面变化用 `pumpUntilFound`，它在两帧之间让真实的时间走一会儿。辅助函数都在 `app/test/support/core_harness.dart`。
 - `app/test/scenarios/` 里的场景对着 Mock 核心和真实核心库各跑一遍，`integration_test/smoke_test.dart` 再在两个平台的模拟器上跑接 Mock 核心的那一遍，防止两者越走越远。新场景按同样的办法写，两边都调用它。
 - 截图比对用 `app/test/support/page_goldens.dart`：`pageGolden` 把一个页面按中英文 × 浅色深色画进一张图，放在测试文件旁边的 `goldens/`，同时检查点按的大小、读屏的名称、文字的对比度，以及小屏幕加两倍字号时有没有溢出。测试放在和页面对应的目录，例如 `app/test/features/me/`；怎样写见 `app/README.md` 的“写一个页面”。文字用测试自带的字体画（`app/test/fonts/`，说明见那里的 README），只在 Linux 上生成和比对，因为别的系统画出来略有不同。改了页面就在 Linux 上对那个测试文件运行 `flutter test --update-goldens`，逐张看过新截图再提交。CI 上比对失败时，不同的截图和差异图在产物 `golden-failures` 里。
