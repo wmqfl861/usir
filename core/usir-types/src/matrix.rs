@@ -63,6 +63,7 @@ use futures::stream::{self, BoxStream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::crypto::ReauthCredential;
 use crate::ids::string_id;
 use crate::{
     CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
@@ -1056,6 +1057,23 @@ pub struct LoggedInDevice {
     pub last_seen: Option<Timestamp>,
 }
 
+/// What the server says when it is asked to log out another device
+/// ([`MatrixGateway::remove_device`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceRemoval {
+    /// The device is logged out: the server asked for no second
+    /// verification.
+    Done,
+    /// The server asks for a second verification first, the Matrix UIA
+    /// stage `org.usir.reauth`: start it with this session (C3
+    /// `reauth/start`, purpose `matrix_uia`), then pass both on to
+    /// [`MatrixGateway::finish_device_removal`].
+    NeedsReauth {
+        /// The Matrix UIA session, for `uia_session` of `reauth/start`.
+        uia_session: String,
+    },
+}
+
 /// The outcome of sending a to-device message.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToDeviceReport {
@@ -1149,6 +1167,32 @@ pub trait MatrixGateway: Send + Sync {
     /// encryption keys, and says nothing about whose they are.
     async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
         Err(UsirError::unsupported("logged_in_devices"))
+    }
+
+    /// Logs out `device`, another one of the account: the server deletes it,
+    /// and its access token counts no longer. What is on it stays there. A
+    /// U社 server first asks for a second verification, also for a device
+    /// that is not logged in (any more): it does not say so.
+    async fn remove_device(&self, device: &DeviceId) -> Result<DeviceRemoval> {
+        let _ = device;
+        Err(UsirError::unsupported("remove_device"))
+    }
+
+    /// Goes on with [`Self::remove_device`] once the user has passed the
+    /// second verification for the session `uia_session` that it gave for
+    /// `device`, with `credential`. Fails with [`codes::REAUTH_REFUSED`]
+    /// when the server does not take that for this session.
+    ///
+    /// The server takes a credential once, and remembers that the session
+    /// passed. So when its answer got lost, the same call again succeeds.
+    async fn finish_device_removal(
+        &self,
+        device: &DeviceId,
+        uia_session: &str,
+        credential: &ReauthCredential,
+    ) -> Result<()> {
+        let _ = (device, uia_session, credential);
+        Err(UsirError::unsupported("finish_device_removal"))
     }
 
     /// Runs one sync: waits at most `timeout` for news, processes the

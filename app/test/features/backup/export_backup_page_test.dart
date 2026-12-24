@@ -61,6 +61,15 @@ void main() {
     page: () => const ExportBackupPage(),
   );
 
+  pageGolden(
+    'backup_export_logged_out',
+    size: tall,
+    core: () => MockUsirApp(
+      phone: MockPhone.regular()..endSession(SessionReason.deviceGone),
+    ),
+    page: () => const ExportBackupPage(),
+  );
+
   late MockUsirApp exporting;
   pageGolden(
     'backup_exporting',
@@ -175,11 +184,39 @@ void main() {
       expect(find.textContaining('重新设置加密'), findsNothing);
     });
 
-    testWidgets('comes of a phone that has no key any more', (tester) async {
-      for (final (reason, hasKey) in [
+    testWidgets('comes of an account whose keys went with its login', (
+      tester,
+    ) async {
+      for (final (reason, hasKeys) in [
         (SessionReason.loggedOut, false),
         (SessionReason.deviceGone, false),
         (SessionReason.accountDeleted, false),
+        (SessionReason.logInAgain, false),
+        (SessionReason.accountSuspended, true),
+      ]) {
+        final (core, _) = await start(
+          tester,
+          MockPhone.regular()..endSession(reason),
+        );
+        final says = hasKeys ? findsNothing : findsOneWidget;
+        expect(find.text(only), says, reason: reason.name);
+        expect(find.textContaining('先登录再导出'), says, reason: reason.name);
+        final path = '${reason.name}.usir';
+        final task = await core.backup().exportBackup(
+          path: path,
+          password: password,
+        );
+        await tester.runAsync(task.wait);
+        final file = core.phone.files[path]!;
+        expect(file.encryptionIdentity != null, hasKeys, reason: reason.name);
+      }
+    });
+
+    testWidgets('comes of a phone that has no key any more', (tester) async {
+      for (final (reason, hasKey) in [
+        (SessionReason.loggedOut, false),
+        (SessionReason.accountDeleted, false),
+        (SessionReason.deviceGone, true),
         (SessionReason.logInAgain, true),
         (SessionReason.accountSuspended, true),
       ]) {

@@ -19,7 +19,7 @@ impl Phone {
 }
 
 /// The user gets a code and verifies with it.
-async fn verify(world: &World, reauth: &Reauth) {
+pub(super) async fn verify(world: &World, reauth: &Reauth) {
     world.clock.advance(Duration::from_secs(60));
     let sent = reauth.send_code().await.unwrap();
     assert_eq!((sent.valid_ms, sent.resend_after_ms), (600_000, 60_000));

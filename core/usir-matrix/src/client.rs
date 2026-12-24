@@ -19,6 +19,7 @@ use matrix_sdk::deserialized_responses::{RawAnySyncOrStrippedState, TimelineEven
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
+use matrix_sdk::ruma::api::client::device::delete_device;
 use matrix_sdk::ruma::api::client::filter::{LazyLoadOptions, RoomEventFilter};
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
 use matrix_sdk::ruma::api::client::membership::joined_rooms;
@@ -60,9 +61,10 @@ use usir_types::crypto::{
 };
 use usir_types::error::codes;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, NUDGE, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, SyncPosition,
-    TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left, target_account,
+    CreateRoom, DeviceInfo, DeviceRemoval, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert,
+    LoggedInDevice, Member, Membership, NUDGE, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent,
+    SyncItem, SyncPosition, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left,
+    target_account,
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation;
@@ -88,7 +90,7 @@ use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
 use crate::verification::{self, SecretRequests, Verifier};
-use crate::{push_rules, pushers};
+use crate::{push_rules, pushers, uia};
 
 /// How long a request may take, with its answer. That a connection is dead
 /// shows long before (`http`); this is for an answer that comes slowly.
@@ -97,6 +99,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How much longer the first sync of a device may take. It has every room of
 /// the account with its whole state, of a large community that is a lot.
 const FIRST_SYNC_TIMEOUT: Duration = Duration::from_secs(4 * 60);
+
+/// What logging out another device is called in errors.
+const REMOVE_DEVICE: &str = "log out another device";
 
 /// Which devices get the room keys of encrypted messages. A to-device
 /// message goes only to devices that the expected identity signed, with
@@ -1380,6 +1385,28 @@ impl MatrixGateway for MatrixClient {
             last_seen: device.last_seen_ts.map(|ts| Timestamp::from_millis(ts.0.into())),
         });
         Ok(devices.collect())
+    }
+
+    async fn remove_device(&self, device: &DeviceId) -> Result<DeviceRemoval> {
+        self.own_user()?;
+        let request = delete_device::v3::Request::new(device.as_str().into());
+        let Err(error) = self.client.send(request).await else {
+            return Ok(DeviceRemoval::Done);
+        };
+        let uia_session = uia::session_of(REMOVE_DEVICE, &error)?;
+        Ok(DeviceRemoval::NeedsReauth { uia_session })
+    }
+
+    async fn finish_device_removal(
+        &self,
+        device: &DeviceId,
+        uia_session: &str,
+        credential: &ReauthCredential,
+    ) -> Result<()> {
+        let user = self.own_user()?;
+        let mut request = delete_device::v3::Request::new(device.as_str().into());
+        request.auth = Some(uia::auth(&user, uia_session, credential)?);
+        uia::outcome(REMOVE_DEVICE, self.client.send(request).await)
     }
 
     async fn sync_once(&self, timeout: Duration) -> Result<Vec<SyncItem>> {
