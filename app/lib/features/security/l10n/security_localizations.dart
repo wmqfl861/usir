@@ -321,6 +321,24 @@ abstract class SecurityLocalizations {
   /// **'登录保护口令关掉了'**
   String get securityGuardIsOff;
 
+  /// Notice while the core library makes the encryption keys of the account, or fetches them. It does so on its own.
+  ///
+  /// In zh, this message translates to:
+  /// **'还在为这个账号准备加密'**
+  String get securitySettingUp;
+
+  /// Below securitySettingUp.
+  ///
+  /// In zh, this message translates to:
+  /// **'连上服务器就会做完，不用你做什么。'**
+  String get securitySettingUpText;
+
+  /// Below securitySettingUp when the user has set up encryption anew and the connection broke, or the app was closed, before that was done.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次重新设置加密还没有做完。连上服务器就会接着做，不用你做什么。做完以前，旧的恢复密钥和恢复密码可能还有用。'**
+  String get securitySettingUpAgainText;
+
   /// Title of a section: what brings the account back without this phone.
   ///
   /// In zh, this message translates to:
