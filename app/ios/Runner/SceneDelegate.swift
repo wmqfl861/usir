@@ -20,6 +20,7 @@ class SceneDelegate: FlutterSceneDelegate {
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
     ScreenCover.shared.enter(.active)
+    PushChannel.shared.didBecomeActive()
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {

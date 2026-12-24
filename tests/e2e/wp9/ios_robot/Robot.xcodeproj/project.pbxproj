@@ -1,0 +1,157 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		CB6C77B1F3D01FA6E1B96878 /* Robot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F418B073BE2F50245B9C85A /* Robot.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		024F58E0BF4BE1BBB13A1790 /* Robot.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Robot.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7F418B073BE2F50245B9C85A /* Robot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Robot.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		9A7E60BC17F4CE925E278821 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				024F58E0BF4BE1BBB13A1790 /* Robot.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A48EB1136B8FEAC18D4F420C = {
+			isa = PBXGroup;
+			children = (
+				9A7E60BC17F4CE925E278821 /* Products */,
+				7F418B073BE2F50245B9C85A /* Robot.swift */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4450F53E369090CB5205AAD9 /* Robot */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D03961161D4181ECFDC621BE /* Build configuration list for PBXNativeTarget "Robot" */;
+			buildPhases = (
+				3CA7E700B457E38442495A92 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Robot;
+			productName = Robot;
+			productReference = 024F58E0BF4BE1BBB13A1790 /* Robot.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2C2070E3361A389E9B28979C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1640;
+			};
+			buildConfigurationList = D43B16A6F36BAC0AB154D863 /* Build configuration list for PBXProject "Robot" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A48EB1136B8FEAC18D4F420C;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 100;
+			productRefGroup = 9A7E60BC17F4CE925E278821 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4450F53E369090CB5205AAD9 /* Robot */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3CA7E700B457E38442495A92 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CB6C77B1F3D01FA6E1B96878 /* Robot.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0AA94BA2A9EB5A2BB398DA81 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Release;
+		};
+		36DF5E451BFD5F86B28ED55C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.usir.robot;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		6724949E5A3CA3DA404EB9A3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Debug;
+		};
+		C6FB6826FA8FDB4ED3E80C9F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.usir.robot;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		D03961161D4181ECFDC621BE /* Build configuration list for PBXNativeTarget "Robot" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				36DF5E451BFD5F86B28ED55C /* Release */,
+				C6FB6826FA8FDB4ED3E80C9F /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D43B16A6F36BAC0AB154D863 /* Build configuration list for PBXProject "Robot" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6724949E5A3CA3DA404EB9A3 /* Debug */,
+				0AA94BA2A9EB5A2BB398DA81 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2C2070E3361A389E9B28979C /* Project object */;
+}

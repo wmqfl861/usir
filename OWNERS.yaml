@@ -532,6 +532,9 @@ paths:
   - pattern: app/integration_test/measure_test.dart
     owner: wp9
     note: 模拟器上打开测量 App，两种测量各跑一遍
+  - pattern: app/integration_test/notice_app.dart
+    owner: wp9
+    note: 只收提醒的 App，核心库是替身；由 tests/e2e/wp9/ios_notice.sh 在模拟器上用
   - pattern: app/integration_test/system_test.dart
     owner: wp9
     note: 模拟器上点链接、存取文件、验证机主这些手机功能；由 tests/e2e/wp9/android_system.sh 跑
