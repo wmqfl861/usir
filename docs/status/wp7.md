@@ -115,18 +115,18 @@
 
 - 界面上没有写死的文字，中英文齐全，由 CI 检查：`app/test/checks/source_rules_test.dart` 的 `has no texts in the code`，`tools/ci/app_checks.py` 的 l10n 一项。
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
-- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）、去 Google 的页面注册后进入三个底部页面；注册以后设好恢复密钥，“账号与备份”里写着已经设了；看自己的二维码，密钥身份的也看得到；看登录的设备，只有这一台；给自己起名字，改通知里显示什么和 App 的语言，回来看还是改过的样子；设登录保护口令，再收一次验证码换一个；退出，把手机上的删掉；密钥身份的把聊天记录导出成备份文件，打开来看，退出以后用它登录回来，再把账号注销；用 Google 账号的再去 Google 的页面验证一次，重新设置加密，自己的二维码跟着变，然后注销。
-  - 对着真实的核心库时，连的是开发环境里真实的服务器（`app/integration_test/server_test.dart`），验证码从它的收件箱里取，Google 的页面由它的替身代替。电脑上用 `tests/e2e/wp7/app.sh`，编好核心库以后不到 2 分钟，其中 1 分钟在等第二次验证码（服务器一分钟只给一个地址发一次）；安卓模拟器上用 `tests/e2e/wp7/android_app.sh`，用安装包里的核心库。
+- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）、去 Google 的页面注册后进入三个底部页面；注册以后设好恢复密钥，“账号与备份”里写着已经设了；看自己的二维码，密钥身份的也看得到；看登录的设备，只有这一台；给自己起名字，改通知里显示什么和 App 的语言，回来看还是改过的样子；设登录保护口令，再收一次验证码换一个；退出，把手机上的删掉；密钥身份的把聊天记录导出成备份文件，打开来看，退出以后用它登录回来，在两台手机之间换过去再换回来，再把账号注销；用 Google 账号的再去 Google 的页面验证一次，重新设置加密，自己的二维码跟着变，然后注销。
+  - 对着真实的核心库时，连的是开发环境里真实的服务器（`app/integration_test/server_test.dart`），验证码从它的收件箱里取，Google 的页面由它的替身代替。电脑上用 `tests/e2e/wp7/app.sh`，编好核心库以后约 3 分钟，其中 1 分钟在等第二次验证码（服务器一分钟只给一个地址发一次）；安卓模拟器上用 `tests/e2e/wp7/android_app.sh`，用安装包里的核心库；换手机的一段只在电脑上走，那里开得了两个 App，各有各的密钥。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
 - 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`；备份文件的密码也一样：`app/test/features/backup/export_backup_page_test.dart`。
 - 用大陆手机号注册时出现实名提示：`app/test/features/account/address_page_test.dart`。
-- 没有登录组件时，Google 和 Apple 登录走网页流程；网页流程不可用时提示改用其他方式：`app/test/features/account/service_page_test.dart`，对着 Mock 核心和 `FakeSystem`。网页流程对着真实的核心库和真实的服务器，Google 的页面用开发环境的替身：`app/test/scenarios/google_sign_up.dart`。真机上的组件随 WP9 的实现再测，真正的 Google 和 Apple 等项目方在那边建好客户端以后再测。
+- 没有登录组件时，Google 和 Apple 登录走网页流程；网页流程不可用时提示改用其他方式：`app/test/features/account/service_page_test.dart`，对着 Mock 核心和 `FakeSystem`。网页流程对着真实的核心库和真实的服务器，Google 的页面用开发环境的替身：`app/test/scenarios/google_sign_up.dart`。手机自己的登录窗口由 WP9 接好了（[ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)），真正的 Google 和 Apple 等项目方在那边建好客户端以后再测。
 - 在新设备上登录要输入登录保护口令，不对时不能继续；忘了口令时说明两种办法：`app/test/features/account/code_page_test.dart`。
 - 在已登录的设备上收一次验证码就能更改或关掉登录保护口令，不用输入原来的：`app/test/features/security/login_guard_page_test.dart`；对着真实的核心库和真实的服务器：`app/test/scenarios/login_passphrase.dart`。
 - 用验证码注销账号时要输入登录保护口令，不对时不能继续；忘了口令时说明去哪里更改或者关掉：`app/test/features/security/delete_account_page_test.dart`。
-- 旧手机退出以后只能看，可以在原处重新登录；登录保护口令在这里同样要输入：`app/test/features/account/read_only_page_test.dart`。
-- 接管期间，旧手机上显示“另一台手机正在登录”，旁边可以设登录保护口令、移除那台手机：`app/test/shell/new_phone_strip_test.dart`、`app/test/features/security/new_phone_page_test.dart`，对着 Mock 核心。
-- 旧手机不参与时，新手机上的流程也走得完：用备份文件、恢复密钥或者恢复密码把聊天记录带过来，几种都没有的重新设置加密；带过来以后才让旧手机退出，不带就开始用的先写明后果：`app/test/features/moving/bring_over_page_test.dart`、`app/test/features/moving/restore_page_test.dart`，对着 Mock 核心。
+- 旧手机退出以后只能看，可以在原处重新登录；登录保护口令在这里同样要输入：`app/test/features/account/read_only_page_test.dart`；对着真实的核心库和真实的服务器，用 12 个词登录回来：`app/test/scenarios/change_phones.dart`。
+- 接管期间，旧手机上显示“另一台手机正在登录”，旁边可以设登录保护口令、移除那台手机：`app/test/shell/new_phone_strip_test.dart`、`app/test/features/security/new_phone_page_test.dart`；对着真实的核心库和真实的服务器，看到提示就把那台手机移除，它停下来，账号还在这台上：`app/test/scenarios/change_phones.dart`。
+- 旧手机不参与时，新手机上的流程也走得完：用备份文件、恢复密钥或者恢复密码把聊天记录带过来，几种都没有的重新设置加密；带过来以后才让旧手机退出，不带就开始用的先写明后果：`app/test/features/moving/bring_over_page_test.dart`、`app/test/features/moving/restore_page_test.dart`，对着 Mock 核心；不带就开始用的还对着真实的核心库和真实的服务器走过，旧手机变成只能看：`app/test/scenarios/change_phones.dart`。带过来的几种等 WP4 接上以后再走。
 - 两台手机面对面迁移：旧手机先写明会传过去什么、有人叫你扫的不要扫，确认是机主本人以后才连接；六位数字不对时不传，三次不对就停下；断了、停下了可以再来一次：`app/test/features/moving/send_page_test.dart`、`app/test/features/moving/migration_page_test.dart`，对着 Mock 核心。
 - 新手机经旧手机确认，或者输入恢复密钥、恢复密码以后，才拿到账号的加密密钥；两台手机的图案不一样时停下来，什么都不交；旧手机先问是不是自己、再确认是机主本人，才开始比对：`app/test/features/moving/verify_phones_page_test.dart`、`app/test/features/moving/verification_request_page_test.dart`，对着 Mock 核心。
 - 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：`app/test/features/security/delete_account_page_test.dart`；对着真实的核心库和真实的服务器：`app/test/scenarios/delete_account.dart`。
@@ -161,7 +161,6 @@
 ## 正在等什么
 
 - WP3 的附件上传和存档的占用空间（C1 `SettingsApi` 里的头像、`storage_use`、`clear_files` 和 `clear_cache`），WP4 的两台手机互相确认、更换密钥、导入备份和换手机（`SecurityApi` 和 `BackupApi` 里剩下的）。界面先对着 Mock 写，不用等。注册、登录、退出、换手机、密钥文件和设置已经对着真实的核心库和开发服务器走过一遍。
-- WP9 实现 `SystemServices` 里剩下的 Google 和 Apple 的登录组件。没有实现时，页面写明这台手机做不到，给出别的办法。
 
 ## 需要的真实凭据
 

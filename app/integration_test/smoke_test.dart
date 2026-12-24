@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 import '../test/scenarios/back_up.dart';
+import '../test/scenarios/change_phones.dart';
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
@@ -26,6 +27,7 @@ import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
 import '../test/support/fake_system.dart';
 import '../test/support/mock_browser.dart';
+import '../test/support/second_phone.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +56,12 @@ void main() {
     await backUp(tester);
     await logOutAndDelete(tester);
     await logInWithBackup(tester);
+    await changePhones(
+      tester,
+      core: core,
+      other: secondPhone(core),
+      words: words,
+    );
     await deleteKeyIdentity(tester);
   });
 
