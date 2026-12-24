@@ -152,13 +152,19 @@ void main() {
       backup.backupHasKeys(),
       _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
     );
+    await expectLater(
+      backup.exportContacts(
+        path: path,
+        words: const ContactsWords(title: '', contacts: '', communities: ''),
+      ),
+      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
+    );
     await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
     await expectLater(
       backup.sendToNewPhone(link: 'usir://m#'),
       _throwsUnsupported,
     );
     await expectLater(backup.restoreFromServer(), _throwsUnsupported);
-    await expectLater(backup.exportContacts(path: path), _throwsUnsupported);
     expect(File(path).existsSync(), isFalse);
   });
 }

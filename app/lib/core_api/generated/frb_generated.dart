@@ -204,6 +204,7 @@ abstract class RustLibApi extends BaseApi {
   Future<ContactsReport> crateApiBackupBackupApiExportContacts({
     required BackupApi that,
     required String path,
+    required ContactsWords words,
   });
 
   Future<BackupFile> crateApiBackupBackupApiOpenBackup({
@@ -2235,6 +2236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ContactsReport> crateApiBackupBackupApiExportContacts({
     required BackupApi that,
     required String path,
+    required ContactsWords words,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2245,6 +2247,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(path, serializer);
+          sse_encode_box_autoadd_contacts_words(words, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2257,7 +2260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiBackupBackupApiExportContactsConstMeta,
-        argValues: [that, path],
+        argValues: [that, path, words],
         apiImpl: this,
       ),
     );
@@ -2266,7 +2269,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiBackupBackupApiExportContactsConstMeta =>
       const TaskConstMeta(
         debugName: "BackupApi_export_contacts",
-        argNames: ["that", "path"],
+        argNames: ["that", "path", "words"],
       );
 
   @override
@@ -12125,6 +12128,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ContactsWords dco_decode_box_autoadd_contacts_words(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_contacts_words(raw);
+  }
+
+  @protected
   DirectoryListing dco_decode_box_autoadd_directory_listing(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_directory_listing(raw);
@@ -13036,6 +13045,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return ContactsReport(
       contacts: dco_decode_u_32(arr[0]),
       communities: dco_decode_u_32(arr[1]),
+    );
+  }
+
+  @protected
+  ContactsWords dco_decode_contacts_words(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ContactsWords(
+      title: dco_decode_String(arr[0]),
+      contacts: dco_decode_String(arr[1]),
+      communities: dco_decode_String(arr[2]),
     );
   }
 
@@ -17274,6 +17296,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ContactsWords sse_decode_box_autoadd_contacts_words(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_contacts_words(deserializer));
+  }
+
+  @protected
   DirectoryListing sse_decode_box_autoadd_directory_listing(
     SseDeserializer deserializer,
   ) {
@@ -18347,6 +18377,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_contacts = sse_decode_u_32(deserializer);
     var var_communities = sse_decode_u_32(deserializer);
     return ContactsReport(contacts: var_contacts, communities: var_communities);
+  }
+
+  @protected
+  ContactsWords sse_decode_contacts_words(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_contacts = sse_decode_String(deserializer);
+    var var_communities = sse_decode_String(deserializer);
+    return ContactsWords(
+      title: var_title,
+      contacts: var_contacts,
+      communities: var_communities,
+    );
   }
 
   @protected
@@ -23705,6 +23748,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_contacts_words(
+    ContactsWords self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_contacts_words(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_directory_listing(
     DirectoryListing self,
     SseSerializer serializer,
@@ -24730,6 +24782,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.contacts, serializer);
     sse_encode_u_32(self.communities, serializer);
+  }
+
+  @protected
+  void sse_encode_contacts_words(ContactsWords self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.contacts, serializer);
+    sse_encode_String(self.communities, serializer);
   }
 
   @protected
@@ -28073,13 +28133,26 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   );
 
   /// Writes the user's contacts and communities to the new file `path` as
-  /// text that anyone can read, with a link for each. The file is not
-  /// encrypted, which the app says first. Works while the account can only
-  /// be read, as [`Self::export_backup`] does.
-  Future<ContactsReport> exportContacts({required String path}) => RustLib
-      .instance
-      .api
-      .crateApiBackupBackupApiExportContacts(that: this, path: path);
+  /// text that anyone can read (`contracts/formats/contacts.md`), for the day
+  /// when the account or its server is gone: the name and a link of each,
+  /// between the `words` of the app. The file is not encrypted, which the app
+  /// says first. Asks no server, and works while the account can only be
+  /// read, as [`Self::export_backup`] does.
+  ///
+  /// A contact is whoever the user has a private chat with, or has asked for
+  /// one, and has not blocked. Whoever still waits for the user's answer is
+  /// none. Nor is a member of a community who has not accepted the user's
+  /// request, whose account ID the app does not show either.
+  ///
+  /// Fails with `USIR_CLIENT_NO_SESSION` when there is no account here.
+  Future<ContactsReport> exportContacts({
+    required String path,
+    required ContactsWords words,
+  }) => RustLib.instance.api.crateApiBackupBackupApiExportContacts(
+    that: this,
+    path: path,
+    words: words,
+  );
 
   /// Opens the backup file or key file `path`, with or without an account
   /// on this phone. Nothing is taken from it yet. Takes about a second.

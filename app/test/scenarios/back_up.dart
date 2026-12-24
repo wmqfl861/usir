@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The scenario "write a backup file, look at what is in it, and log in with
-// it on another phone", run against the mock core (test/) and on the phones,
-// on the mock core and on the real one with a real server (integration_test/).
+// The scenarios "write a backup file, look at what is in it, and log in with
+// it on another phone" and "write down the contacts and communities", run
+// against the mock core (test/) and on the phones, on the mock core and on the
+// real one with a real server (integration_test/).
 
 import 'dart:io';
 
@@ -25,6 +26,9 @@ class FilesOnPhone extends NoSystemServices {
   final Directory _dir;
   int _newFiles = 0;
   File? _kept;
+
+  /// The file that the user kept last, as a text.
+  String get keptText => _kept!.readAsStringSync();
 
   @override
   Future<String> newFile() async => '${_dir.path}/new-${++_newFiles}';
@@ -75,6 +79,24 @@ Future<void> backUpAfterLogOut(
 
   await _export(tester, isWhole: false);
   await _open(tester, says: '这份文件只能打开来看', read: read);
+}
+
+/// Writes so many [contacts] and [communities] of the account that the shell
+/// shows into a text, which the user keeps. Begins and ends on the tabs.
+Future<void> writeContacts(
+  WidgetTester tester, {
+  required int contacts,
+  required int communities,
+}) async {
+  await _tap(tester, 'tab.me');
+  await scrollTo(tester, find.byKey(const Key('me.backup')));
+  await _tap(tester, 'me.backup');
+  await _tap(tester, 'backup.contacts');
+  await _tap(tester, 'contacts.go');
+  final saved = '存好了：$contacts 个联系人，$communities 个社群';
+  await pumpUntilFound(tester, find.text(saved));
+  await _tap(tester, 'contacts.done');
+  await _back(tester);
 }
 
 /// Finds [messages] in the private chat with [name], in the backup file that

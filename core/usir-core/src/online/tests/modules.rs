@@ -68,7 +68,7 @@ impl App {
     }
 
     /// Follows the direct chats.
-    async fn chats(&self) -> Chats {
+    pub(super) async fn chats(&self) -> Chats {
         let shown = Arc::new(Mutex::new(Vec::new()));
         let mut lists = self.online.follow(|present| match present.archive() {
             Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
@@ -109,13 +109,13 @@ async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<Strin
     messages.map(|message| body(&message.content)).collect()
 }
 
-struct Chats {
+pub(super) struct Chats {
     shown: Arc<Mutex<Vec<ChatRow>>>,
 }
 
 impl Chats {
     #[track_caller]
-    fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
+    pub(super) fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
         let (shown, chat) = (Arc::clone(&self.shown), chat.clone());
         let is_so = move |row: &ChatRow| row.chat.id == chat && row.chat.state == state;
         eventually(move || shown.lock().unwrap().iter().any(&is_so))
@@ -160,7 +160,7 @@ pub(super) async fn takes<T>(world: &World, step: Duration, call: impl Future<Ou
 
 impl App {
     /// Asks for a chat with the account of `other`.
-    async fn ask(&self, other: &App) -> ConversationId {
+    pub(super) async fn ask(&self, other: &App) -> ConversationId {
         let request = request_to(other);
         let chat = self
             .online
@@ -187,7 +187,7 @@ async fn a_request_comes(items: &mut BoxStream<'static, SyncItem>) {
     while !is_request(&items.next().await.unwrap()) {}
 }
 
-fn request_to(peer: &App) -> StartChat {
+pub(super) fn request_to(peer: &App) -> StartChat {
     request_to_user(peer.login().device.matrix.session().unwrap().user_id)
 }
 
@@ -202,7 +202,7 @@ fn request_to_user(peer: UserId) -> StartChat {
 }
 
 /// `one` asks `other` for a chat, who agrees.
-async fn start_chat(one: &App, other: &App) -> ConversationId {
+pub(super) async fn start_chat(one: &App, other: &App) -> ConversationId {
     let chat = one.ask(other).await;
     other.chats().await.is(&chat, ChatState::Incoming).await;
     let accepted = other.online.with(|modules| {

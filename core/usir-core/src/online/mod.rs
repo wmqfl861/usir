@@ -16,6 +16,7 @@
 mod backups;
 mod channels;
 mod communities;
+mod contacts;
 mod devices;
 mod key_backup;
 mod modules;
@@ -45,6 +46,7 @@ use usir_types::{Clock, Rng};
 
 pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
+pub use self::contacts::{ContactsListed, ContactsWords};
 pub use self::devices::AccountDevice;
 use self::modules::AtWork;
 pub use self::modules::Modules;

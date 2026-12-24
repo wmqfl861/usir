@@ -59,7 +59,7 @@ impl Phone {
     }
 
     /// The link whose QR code this phone shows.
-    async fn link(&self) -> String {
+    pub(crate) async fn link(&self) -> String {
         let link = self
             .core
             .online
