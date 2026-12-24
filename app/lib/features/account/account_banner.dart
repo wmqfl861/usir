@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../core_api/generated/api/updates.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../platform/push.dart';
 import '../../shell/connection_watch.dart';
@@ -23,12 +24,12 @@ import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
 
 /// The `banner` of the three tabs, and of other pages where the account
-/// matters, for the one thing that counts most now: that this phone can only
-/// read, that its key is only half replaced, what has happened to the
-/// security of the account, that this phone lacks the encryption keys, that
-/// messages do not go through, that there is a newer version of the app, or
-/// that nothing tells the user of new messages. A tap leads to what helps.
-/// Nothing while all is well.
+/// matters, for the one thing that counts most now: that this phone is not
+/// logged in any more, that its key is only half replaced, what has happened
+/// to the security of the account, that this phone lacks the encryption keys,
+/// that the account is suspended, that messages do not go through, that there
+/// is a newer version of the app, or that nothing tells the user of new
+/// messages. A tap leads to what helps. Nothing while all is well.
 class AccountBanner extends StatelessWidget {
   const AccountBanner({
     super.key,
@@ -60,19 +61,9 @@ class AccountBanner extends StatelessWidget {
     SecurityState? security,
   ) {
     final texts = AccountLocalizations.of(context);
-    if (session?.phase == SessionPhase.readOnly) {
-      return StatusBanner(
-        key: const Key('banner.readOnly'),
-        text: switch (session?.reason) {
-          SessionReason.loggedOut => texts.accountNoticeLoggedOut,
-          SessionReason.logInAgain => texts.accountNoticeLogInAgain,
-          SessionReason.accountDeleted => texts.accountNoticeDeleted,
-          SessionReason.accountSuspended => texts.accountNoticeSuspended,
-          SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,
-          _ => texts.accountNoticeDeviceGone,
-        },
-        onTap: () => openPage<void>(context, const ReadOnlyPage()),
-      );
+    final isSuspended = session?.isSuspended ?? false;
+    if (session?.phase == SessionPhase.readOnly && !isSuspended) {
+      return _readOnly(context, session?.reason);
     }
     if (security?.keyReplacement == KeyReplacement.underWay) {
       return StatusBanner(
@@ -95,6 +86,7 @@ class AccountBanner extends StatelessWidget {
         onTap: () => openPage<void>(context, const BringOverPage()),
       );
     }
+    if (isSuspended) return _readOnly(context, session?.reason);
     return switch (ConnectionWatch.gapOf(context)) {
       Connection.noNetwork => StatusBanner(
         key: const Key('banner.connection'),
@@ -115,6 +107,23 @@ class AccountBanner extends StatelessWidget {
         null => const SizedBox.shrink(),
       },
     };
+  }
+
+  /// Why this phone can only read.
+  static Widget _readOnly(BuildContext context, SessionReason? reason) {
+    final texts = AccountLocalizations.of(context);
+    return StatusBanner(
+      key: const Key('banner.readOnly'),
+      text: switch (reason) {
+        SessionReason.loggedOut => texts.accountNoticeLoggedOut,
+        SessionReason.logInAgain => texts.accountNoticeLogInAgain,
+        SessionReason.accountDeleted => texts.accountNoticeDeleted,
+        SessionReason.accountSuspended => texts.accountNoticeSuspended,
+        SessionReason.takeoverEnded => texts.accountNoticeTakeoverEnded,
+        _ => texts.accountNoticeDeviceGone,
+      },
+      onTap: () => openPage<void>(context, const ReadOnlyPage()),
+    );
   }
 
   static Widget _alert(BuildContext context, SecurityAlert alert) =>

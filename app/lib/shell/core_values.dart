@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
+import '../core_api/session.dart';
 import 'core_scope.dart';
 
 /// Builds on the latest value of a stream of the core library.
@@ -129,7 +130,9 @@ class _CoreListState<T, D> extends _CoreSubscription<CoreList<T, D>, List<D>> {
 }
 
 /// Builds on whether the account can only be read now, for example because
-/// it moved on to another phone: then nothing that needs a server works.
+/// it moved on to another phone, or its server has suspended it: then the
+/// user can say nothing and change nothing there. For what takes no more than
+/// a login see [LoggedInValue].
 class ReadOnlyValue extends StatelessWidget {
   const ReadOnlyValue({super.key, required this.builder});
 
@@ -141,6 +144,22 @@ class ReadOnlyValue extends StatelessWidget {
     stream: (core) => core.sessionState(),
     builder: (context, session) =>
         builder(context, session?.phase == SessionPhase.readOnly),
+  );
+}
+
+/// Builds on whether this phone is logged in to the account, as it is to a
+/// suspended one, too ([SessionLogin.isLoggedIn]).
+class LoggedInValue extends StatelessWidget {
+  const LoggedInValue({super.key, required this.builder});
+
+  /// Builds on whether it is so.
+  final Widget Function(BuildContext context, bool loggedIn) builder;
+
+  @override
+  Widget build(BuildContext context) => CoreValue(
+    stream: (core) => core.sessionState(),
+    builder: (context, session) =>
+        builder(context, session?.isLoggedIn ?? true),
   );
 }
 

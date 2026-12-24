@@ -32,8 +32,8 @@ class AccountAndBackupPage extends StatelessWidget {
   const AccountAndBackupPage({super.key});
 
   @override
-  Widget build(BuildContext context) => ReadOnlyValue(
-    builder: (context, readOnly) => CoreValue(
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => CoreValue(
       stream: (core) => core.security().securityState(),
       builder: (context, security) => LoginGuardValue(
         builder: (context, login) => UsirPage(
@@ -47,11 +47,11 @@ class AccountAndBackupPage extends StatelessWidget {
               _LoginSection(
                 identity: identity,
                 state: login,
-                readOnly: readOnly,
+                loggedIn: loggedIn,
               ),
             // Without a login there is nothing to bring back, and the key of
             // a key identity has left the phone.
-            if (!readOnly && security != null) ...[
+            if (loggedIn && security != null) ...[
               if (security.encryption == EncryptionState.settingUp)
                 _SettingUpNotice(
                   // A new account is not reminded before it has its keys.
@@ -187,12 +187,12 @@ class _LoginSection extends StatelessWidget {
   const _LoginSection({
     required this.identity,
     required this.state,
-    required this.readOnly,
+    required this.loggedIn,
   });
 
   final LoginIdentity identity;
   final LoginGuardState state;
-  final bool readOnly;
+  final bool loggedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -209,8 +209,8 @@ class _LoginSection extends StatelessWidget {
               ? texts.securityLoginKey
               : account,
         ),
-        // The server tells nothing about it once the account can only be read.
-        if (hasCodes && !readOnly && (guard?.available ?? true))
+        // The server tells nothing about it without a login.
+        if (hasCodes && loggedIn && (guard?.available ?? true))
           SectionRow(
             key: const Key('account.guard'),
             title: texts.securityGuard,

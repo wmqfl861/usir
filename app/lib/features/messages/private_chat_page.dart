@@ -183,8 +183,8 @@ class _OwnRequest extends StatelessWidget {
   final Widget panel;
 
   @override
-  Widget build(BuildContext context) => ReadOnlyValue(
-    builder: (context, readOnly) => LayoutBuilder(
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => LayoutBuilder(
       builder: (context, constraints) => Column(
         children: [
           Expanded(
@@ -198,7 +198,7 @@ class _OwnRequest extends StatelessWidget {
                       child: ChatAlertCard(
                         chat: chat,
                         alert: alert,
-                        readOnly: readOnly,
+                        loggedIn: loggedIn,
                       ),
                     ),
                   if (chat.request?.note?.trim() case final note?
@@ -213,11 +213,11 @@ class _OwnRequest extends StatelessWidget {
             constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.6),
             child: SingleChildScrollView(
               primary: false,
-              child: readOnly
-                  ? ClosedPanel(
+              child: loggedIn
+                  ? panel
+                  : ClosedPanel(
                       text: MessagesLocalizations.of(context).messagesReadOnly,
-                    )
-                  : panel,
+                    ),
             ),
           ),
         ],

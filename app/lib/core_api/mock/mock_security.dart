@@ -3,14 +3,18 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
+
 import '../../generated/usir_error_codes.g.dart';
 import '../generated/api/app.dart';
 import '../generated/api/auth.dart';
 import '../generated/api/backup.dart';
 import '../generated/api/error.dart';
+import '../generated/api/reports.dart';
 import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
 import '../generated/api/task.dart';
+import '../session.dart';
 import 'mock_auth.dart';
 import 'mock_backup.dart';
 import 'mock_server.dart';
@@ -593,12 +597,39 @@ class MockPhone {
     }
   }
 
+  /// The operator of the server suspends the account now, as [suspension]
+  /// says, or with `null` ends that. The phone stays logged in.
+  void suspend(AccountSuspension? suspension) {
+    final now = session.value;
+    session.value = SessionState(
+      phase: suspension == null ? SessionPhase.signedIn : SessionPhase.readOnly,
+      userId: now.userId,
+      reason: suspension == null ? null : SessionReason.accountSuspended,
+      newPhone: now.newPhone,
+      suspension: suspension,
+    );
+  }
+
+  /// A suspension that begins now, with the usual time to appeal. Without
+  /// [reason] and [message] the operator has given neither.
+  static AccountSuspension suspension({ReportReason? reason, String? message}) {
+    final now = clock.now();
+    return AccountSuspension(
+      sinceMs: now.millisecondsSinceEpoch,
+      appealUntilMs: now.add(const Duration(days: 30)).millisecondsSinceEpoch,
+      reason: reason,
+      message: message,
+    );
+  }
+
   /// The account cannot be used on this phone any more, or not as it was,
   /// for [reason]. Its messages stay, unless nobody can read them, or the
   /// login that is over was the first one here or was not to keep them
   /// ([keepMessages]). Its key stays, too: where nothing else does it is the
-  /// [waitingKey], as this phone may be the only one that has it.
+  /// [waitingKey], as this phone may be the only one that has it. A suspended
+  /// account is the one that stays logged in ([suspend]).
   void endSession(SessionReason reason, {bool keepMessages = true}) {
+    if (reason == SessionReason.accountSuspended) return suspend(suspension());
     final phase = switch (reason) {
       SessionReason.loggedOut ||
       SessionReason.logInAgain ||
@@ -663,6 +694,7 @@ class MockPhone {
       userId: now.userId,
       reason: now.reason,
       newPhone: newPhone,
+      suspension: now.suspension,
     );
   }
 
@@ -732,24 +764,16 @@ class MockPhone {
     throw StateError('the mock has no more keys');
   }
 
-  /// Whether there is a login on this phone. A suspended account still has
-  /// its own.
-  bool get isLoggedIn => switch (session.value.phase) {
-    SessionPhase.signedIn || SessionPhase.takeoverPending => true,
-    SessionPhase.readOnly =>
-      session.value.reason == SessionReason.accountSuspended,
-    SessionPhase.signedOut || SessionPhase.archiveUnavailable => false,
-  };
-
-  /// Throws unless there is an account on this phone that can be used.
+  /// Throws unless this phone is logged in.
   void requireSession() {
-    final usable = switch (session.value.phase) {
-      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
-      SessionPhase.signedOut ||
-      SessionPhase.readOnly ||
-      SessionPhase.archiveUnavailable => false,
-    };
-    if (!usable) throw MockErrors.noSession;
+    if (!session.value.isLoggedIn) throw MockErrors.noSession;
+  }
+
+  /// Throws unless this phone is logged in to an account that is not
+  /// suspended, as everything takes that others see.
+  void requireStanding() {
+    requireSession();
+    if (session.value.isSuspended) throw MockErrors.suspended;
   }
 
   /// Throws [serverError], if any.
@@ -810,7 +834,8 @@ class MockPhone {
   /// Who wrote [file], as far as this phone can tell: not at all without a
   /// login.
   BackupOrigin originOf(MockBackup file) {
-    if (!isLoggedIn || session.value.userId != file.userId) {
+    final now = session.value;
+    if (!now.isLoggedIn || now.userId != file.userId) {
       return BackupOrigin.unknown;
     }
     if (key == null) {
@@ -1236,6 +1261,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     _throwIfUnderWay();
     if (phone.key != null) {
       if (secret != null) throw MockErrors.invalidInput;
+      phone.requireStanding();
       // Somebody who has the key opens the new identity with it, and after a
       // replacement of the key only another one brings a new identity.
       final keys = phone.serverKeys[phone.session.value.userId] ?? const [];

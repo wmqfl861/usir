@@ -44,7 +44,7 @@ Write to (To be decided: the appeals mailbox). You will hear back within 14 days
 - your account ID. You find it under “Me” in the app, and it looks like `@name:server`;
 - why you think that the account should not be suspended.
 
-The app only says that the account is suspended, not why. If you want to know the reason, write to us as well: we will tell you which rule it is, and which content it is about.
+The app says since when the account is suspended, which rule and which content it is about, and until when you can appeal: open the notice at the top of “Me”. If anything is still unclear, write and ask us.
 
 Do not send identity papers, passwords, recovery keys or recovery words. We never ask for them.
 

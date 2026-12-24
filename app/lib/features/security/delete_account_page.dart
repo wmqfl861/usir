@@ -2,10 +2,12 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../../shell/app_lock.dart';
@@ -13,6 +15,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/l10n/account_localizations.dart';
 import '../account/reauth.dart';
 import '../backup/backup_first.dart';
 import '../backup/l10n/backup_localizations.dart';
@@ -116,12 +119,16 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
 
   @override
   Widget build(BuildContext context) => CoreValue(
-    stream: (core) => core.security().securityState(),
-    builder: (context, state) => CommunitiesValue(
-      builder: (context, communities) => ListenableBuilder(
-        listenable: _delete,
-        builder: (context, _) =>
-            _page(context, state, [...?communities?.where(_isOwned)]),
+    stream: (core) => core.sessionState(),
+    builder: (context, session) => CoreValue(
+      stream: (core) => core.security().securityState(),
+      builder: (context, state) => CommunitiesValue(
+        builder: (context, communities) => ListenableBuilder(
+          listenable: _delete,
+          builder: (context, _) => _page(context, session, state, [
+            ...?communities?.where(_isOwned),
+          ]),
+        ),
       ),
     ),
   );
@@ -132,10 +139,13 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
 
   Widget _page(
     BuildContext context,
+    SessionState? session,
     SecurityState? state,
     List<CommunityView> owned,
   ) {
     final texts = SecurityLocalizations.of(context);
+    final accountTexts = AccountLocalizations.of(context);
+    final isSuspended = session?.isSuspended ?? false;
     return StepPage(
       heading: texts.securityDelete,
       intro: texts.securityDeleteText,
@@ -151,11 +161,20 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
         ),
       ],
       children: [
+        if (session?.suspension?.canAppeal ?? false)
+          NoticeCard(
+            key: const Key('delete.suspended'),
+            tone: Tone.warning,
+            title: accountTexts.accountSuspendedHeading,
+            text: accountTexts.accountAppealKeep,
+          ),
         if (owned.isNotEmpty) ...[
           NoticeCard(
             tone: Tone.warning,
             title: texts.securityDeleteOwns(owned.length),
-            text: texts.securityDeleteOwnsText,
+            text: isSuspended
+                ? texts.securityDeleteOwnsSuspended
+                : texts.securityDeleteOwnsText,
           ),
           Section(
             children: [

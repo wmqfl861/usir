@@ -10,12 +10,12 @@ use super::*;
 use crate::SystemClock;
 
 impl App {
-    fn user_id(&self) -> UserId {
+    pub(super) fn user_id(&self) -> UserId {
         self.account.state().account.unwrap().user_id
     }
 
     /// Follows the name of the account; `None` without an account.
-    fn name(&self) -> Shown<Option<Option<String>>> {
+    pub(super) fn name(&self) -> Shown<Option<Option<String>>> {
         let own = self.online.own_profile();
         Shown::of(own.map(|own| own.map(|own| own.name)))
     }
@@ -32,7 +32,7 @@ impl App {
     }
 
     /// Until this phone knows that the server has the name.
-    async fn has_settled(&self) {
+    pub(super) async fn has_settled(&self) {
         let archive = self.account.state().archive.unwrap();
         for _ in 0..2000 {
             let kept = archive.record("profile", "own").await.unwrap().unwrap_or_default();

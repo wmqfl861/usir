@@ -62,8 +62,9 @@
 //! keys from a member, replace an account's cross-signing identity and
 //! devices, change or delete account data, take no gap any more. It deletes a
 //! room without a word, as a server does when a community is dissolved
-//! ([`FakeMatrix::delete_room`]). It also delivers
-//! unencrypted to-device messages
+//! ([`FakeMatrix::delete_room`]), and refuses what an account that its
+//! operator suspended cannot do ([`FakeMatrix::set_suspended`]). It also
+//! delivers unencrypted to-device messages
 //! ([`FakeMatrix::send_plain_to_device`]), as from an account without
 //! device keys; clients take them only for the types in
 //! [`PLAIN_TO_DEVICE_TYPES`], and those types only unencrypted. And it
@@ -339,6 +340,8 @@ struct Server {
     names_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
     withheld_identities: BTreeSet<UserId>,
+    /// Test control: see [`FakeMatrix::set_suspended`].
+    suspended: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::set_server_answers`].
     unanswered: BTreeSet<UserId>,
 }
@@ -1114,6 +1117,14 @@ impl Server {
             if let Some(list) = device.lists.get_mut(room) {
                 list.is_cut_off();
             }
+        }
+    }
+
+    /// Fails when the operator has suspended the account.
+    fn require_good_standing(&self, user: &UserId) -> Result<()> {
+        match self.suspended.contains(user) {
+            true => Err(UsirError::suspended()),
+            false => Ok(()),
         }
     }
 
@@ -2411,6 +2422,7 @@ impl FakeMatrix {
                 gaps_fail: None,
                 names_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
+                suspended: BTreeSet::new(),
             })),
             changed: Arc::default(),
         }
@@ -2661,6 +2673,20 @@ impl FakeMatrix {
             server.tell_of_keys(&device, room, [position]);
         }
         Ok(())
+    }
+
+    /// Test control: the operator suspends the account of `user`, or lifts
+    /// that again. While it is `suspended`, it can still log in, read, leave
+    /// and take its own messages back, and its devices can write to others
+    /// directly. The server refuses the rest with `M_USER_SUSPENDED`
+    /// (`suspendAccount` in `contracts/http/admin-governance.yaml`).
+    pub fn set_suspended(&self, user: &UserId, suspended: bool) {
+        let accounts = &mut self.lock().suspended;
+        if suspended {
+            accounts.insert(user.clone());
+        } else {
+            accounts.remove(user);
+        }
     }
 
     /// Test control: as long as the identity of `user` is `withheld`, the
@@ -3076,6 +3102,13 @@ impl FakeMatrixClient {
         server.device_of(&session.access_token)
     }
 
+    /// The same for what a suspended account cannot do.
+    fn in_good_standing(&self, server: &Server) -> Result<(UserId, DeviceId)> {
+        let me = self.me(server)?;
+        server.require_good_standing(&me.0)?;
+        Ok(me)
+    }
+
     /// The identity that the server shows for the account, and what this
     /// device has of it.
     fn own_identity(&self, server: &Server) -> Result<OwnCrossSigning> {
@@ -3352,7 +3385,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
         let mut server = self.server.lock();
-        let (user, device) = self.me(&server)?;
+        let (user, device) = self.in_good_standing(&server)?;
         let room_id = server.create_room(&user, Some(&device), request)?;
         server.know_room(&room_id, &(user, device));
         Ok(room_id)
@@ -3360,7 +3393,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn invite(&self, room: &RoomId, user: &UserId) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let (me, device) = self.in_good_standing(&server)?;
         server.invite_member(room, &me, user)?;
         server.reload_members(room, &(me, device));
         Ok(())
@@ -3375,7 +3408,7 @@ impl MatrixGateway for FakeMatrixClient {
     ) -> Result<()> {
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let (me, device) = self.in_good_standing(&server)?;
         match rule {
             None | Some(KeyRule::Unencrypted) => return Err(key_rule_missing()),
             Some(KeyRule::Direct { .. }) => {
@@ -3413,7 +3446,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn join(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let (me, device) = self.in_good_standing(&server)?;
         server.not_deserted(room, &[])?;
         if server.not_lost(room, &me).is_err() {
             return Err(no_server_in_room());
@@ -3452,7 +3485,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let (me, device) = self.in_good_standing(&server)?;
         server.not_deserted(room, via)?;
         let lost = server.not_lost(room, &me).is_err();
         if lost && via.is_empty() {
@@ -3485,7 +3518,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn knock(&self, room: &RoomId, via: &[String], reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let (me, device) = self.in_good_standing(&server)?;
         server.not_deserted(room, via)?;
         if let Some(Membership::Join | Membership::Invite | Membership::Ban) = server.membership(room, &me)? {
             return Err(forbidden(format!("{me} cannot knock on {room}")));
@@ -3501,7 +3534,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn kick(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, _) = self.in_good_standing(&server)?;
         server.not_lost_to_moderators(room, &me)?;
         server.require_power_over(room, &me, user, "kick")?;
         match server.membership(room, user)? {
@@ -3514,14 +3547,14 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn ban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, _) = self.in_good_standing(&server)?;
         server.require_power_over(room, &me, user, "ban")?;
         server.set_membership_with(room, user, &me, Membership::Ban, reason)
     }
 
     async fn unban(&self, room: &RoomId, user: &UserId, reason: Option<&str>) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, _) = self.in_good_standing(&server)?;
         server.not_lost_to_moderators(room, &me)?;
         server.require_power_over(room, &me, user, "ban")?;
         match server.membership(room, user)? {
@@ -3851,7 +3884,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         server.not_gone(room, &holder)?;
-        let (me, device) = holder;
+        let (me, device) = self.in_good_standing(&server)?;
         server.require_joined(room, &me)?;
         if event.event_type == "m.room.member" {
             return Err(UsirError::invalid_input(
@@ -3879,7 +3912,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         server.not_gone(room, &holder)?;
-        let (me, device) = holder;
+        let (me, device) = self.in_good_standing(&server)?;
         server.require_joined(room, &me)?;
         let rule = self.key_rule(room).ok_or_else(key_rule_missing)?;
         let encrypted = server.room(room)?.encrypted;
@@ -3934,6 +3967,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
         server.require_joined(room, &me.0)?;
+        let standing = server.require_good_standing(&me.0);
         let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
         let message = match server.room(room)?.positions.get(event) {
             Some(&position) => &mut server.room_mut(room)?.timeline[position],
@@ -3944,11 +3978,14 @@ impl MatrixGateway for FakeMatrixClient {
         if message.state_key.is_some() {
             return Err(UsirError::invalid_input("only messages can be deleted"));
         }
-        if message.sender != me.0 && !may_any {
-            return Err(forbidden(format!(
-                "{} may not delete a message of {}",
-                me.0, message.sender
-            )));
+        if message.sender != me.0 {
+            standing?;
+            if !may_any {
+                return Err(forbidden(format!(
+                    "{} may not delete a message of {}",
+                    me.0, message.sender
+                )));
+            }
         }
         if !message.deleted_by.insert(me.clone()) {
             // The server knows the repetition.
@@ -3968,7 +4005,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn nudge(&self, room: &RoomId) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, _) = self.in_good_standing(&server)?;
         server.nudge(room, &me)
     }
 
@@ -4033,7 +4070,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn set_own_room_profile(&self, room: &RoomId, profile: &RoomProfile) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, _) = self.in_good_standing(&server)?;
         if server.room(room).is_err() {
             // The server says no more of a room to an account outside it.
             return Err(forbidden(format!("{me} is not in {room}")));
@@ -4051,7 +4088,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
-        let (me, _) = self.me(&self.server.lock())?;
+        let (me, _) = self.in_good_standing(&self.server.lock())?;
         if name.is_some_and(|name| name.chars().count() > MAX_NAME_CHARS) {
             return Err(UsirError::new(
                 ErrorKind::InvalidInput,
@@ -4089,7 +4126,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, _) = self.me(&server)?;
+        let (me, _) = self.in_good_standing(&server)?;
         if matches!(field, "displayname" | "avatar_url") {
             return Err(UsirError::invalid_input(
                 "displayname and avatar_url are not set as profile fields",

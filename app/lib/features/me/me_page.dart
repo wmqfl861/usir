@@ -2,9 +2,9 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../platform/push.dart';
 import '../../platform/updates.dart';
@@ -49,8 +49,8 @@ class MePage extends StatelessWidget {
     final texts = MeLocalizations.of(context);
     final accountTexts = AccountLocalizations.of(context);
     final securityTexts = SecurityLocalizations.of(context);
-    return ReadOnlyValue(
-      builder: (context, readOnly) => UsirPage(
+    return LoggedInValue(
+      builder: (context, loggedIn) => UsirPage(
         title: texts.meTitle,
         banner: const AccountBanner(),
         children: [
@@ -63,14 +63,14 @@ class MePage extends StatelessWidget {
                 title: texts.meCode,
                 onTap: () => openPage<void>(context, const OwnCodePage()),
               ),
-              _AccountRow(readOnly: readOnly),
+              _AccountRow(loggedIn: loggedIn),
               SectionRow(
                 key: const Key('me.backup'),
                 leading: const Icon(Icons.drive_file_move_outlined),
                 title: BackupLocalizations.of(context).backupTitle,
                 onTap: () => openPage<void>(context, const BackupPage()),
               ),
-              if (!readOnly)
+              if (loggedIn)
                 SectionRow(
                   key: const Key('me.devices'),
                   leading: const Icon(Icons.devices_outlined),
@@ -180,8 +180,7 @@ class MePage extends StatelessWidget {
   }
 }
 
-/// The ways out of the account, or for one that can only be read back into
-/// it.
+/// The ways out of the account, or without a login the one back into it.
 class _LoginSection extends StatelessWidget {
   const _LoginSection();
 
@@ -193,8 +192,8 @@ class _LoginSection extends StatelessWidget {
       builder: (context, session) => Section(
         children: [
           // Deleting the account takes a login. The website does it, too.
-          if (session?.phase == SessionPhase.readOnly) ...[
-            if (canLogInAgain(session?.reason))
+          if (session != null && !session.isLoggedIn) ...[
+            if (canLogInAgain(session.reason))
               SectionRow(
                 key: const Key('me.logIn'),
                 leading: const Icon(Icons.login),
@@ -230,9 +229,9 @@ class _LoginSection extends StatelessWidget {
 /// How the account logs in and what brings it back, and whether the latter
 /// is missing.
 class _AccountRow extends StatelessWidget {
-  const _AccountRow({required this.readOnly});
+  const _AccountRow({required this.loggedIn});
 
-  final bool readOnly;
+  final bool loggedIn;
 
   @override
   Widget build(BuildContext context) {
@@ -243,7 +242,7 @@ class _AccountRow extends StatelessWidget {
         key: const Key('me.account'),
         leading: const Icon(Icons.manage_accounts_outlined),
         title: texts.securityAccount,
-        value: !readOnly && security?.recovery == RecoveryState.missing
+        value: loggedIn && security?.recovery == RecoveryState.missing
             ? texts.securityRecoveryMissing
             : null,
         onTap: () => openPage<void>(context, const AccountAndBackupPage()),

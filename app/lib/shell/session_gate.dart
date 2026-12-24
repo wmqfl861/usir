@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/auth.dart';
+import '../core_api/session.dart';
 import '../features/account/archive_unavailable_page.dart';
 import '../features/account/login_draft.dart';
 import '../features/account/new_account_page.dart';
@@ -76,16 +77,16 @@ class _SessionGateState extends State<SessionGate> {
 
   static bool _closesPages(SessionState before, SessionState session) =>
       _stageOf(before) != _stageOf(session) ||
-      (before.phase == SessionPhase.readOnly &&
-          session.phase == SessionPhase.signedIn);
+      (!before.isLoggedIn && session.isLoggedIn);
 
   void _take(SessionState session) {
     final before = _session;
     final closesPages = before != null && _closesPages(before, session);
     // The user has had the choice of what comes along before a takeover ends.
-    final isThrough = switch (session.phase) {
-      SessionPhase.signedIn => before?.phase == SessionPhase.takeoverPending,
-      SessionPhase.takeoverPending => false,
+    final isThrough = switch (session) {
+      SessionState(phase: SessionPhase.takeoverPending) => false,
+      SessionState(isLoggedIn: true) =>
+        before?.phase == SessionPhase.takeoverPending,
       _ => true,
     };
     setState(() {

@@ -24,7 +24,7 @@ import 'settings.dart';
 import 'updates.dart';
 part 'app.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<UsirApp>>
 abstract class UsirApp implements RustOpaqueInterface {
@@ -144,6 +144,51 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// Updates of the app `installed`, which the app from the website brings
   /// itself. Fails with `USIR_CLIENT_UNSUPPORTED` in every other.
   Future<UpdatesApi> updates({required InstalledApp installed});
+}
+
+/// What the operator of the server says about an account that they suspended
+/// ([`SessionReason::AccountSuspended`]).
+class AccountSuspension {
+  /// Since when, milliseconds since the Unix epoch.
+  final PlatformInt64 sinceMs;
+
+  /// Until when the user can appeal, milliseconds since the Unix epoch.
+  /// Until then the operator cannot delete the account.
+  final PlatformInt64 appealUntilMs;
+
+  /// Which rule the account broke, as the operator says; `None` when they
+  /// named none.
+  final ReportReason? reason;
+
+  /// What the operator wrote to the user; `None` when they wrote nothing.
+  /// Plain text with line breaks, of at most 1000 characters. The app says
+  /// that these are the operator's words and not its own, and makes no
+  /// links of what is in there.
+  final String? message;
+
+  const AccountSuspension({
+    required this.sinceMs,
+    required this.appealUntilMs,
+    this.reason,
+    this.message,
+  });
+
+  @override
+  int get hashCode =>
+      sinceMs.hashCode ^
+      appealUntilMs.hashCode ^
+      reason.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountSuspension &&
+          runtimeType == other.runtimeType &&
+          sinceMs == other.sinceMs &&
+          appealUntilMs == other.appealUntilMs &&
+          reason == other.reason &&
+          message == other.message;
 }
 
 /// How the app was built and how it runs.
@@ -499,7 +544,9 @@ enum SessionPhase {
   takeoverPending,
 
   /// The account is readable but cannot send, for example after it was
-  /// logged in on another device.
+  /// logged in on another device. Nothing else of the account works either,
+  /// unless the operator suspended it: then its login goes on
+  /// ([`SessionReason::AccountSuspended`]).
   readOnly,
 
   /// There is an account on this device, and its archive cannot be opened;
@@ -543,10 +590,23 @@ enum SessionReason {
   /// the user wanted no messages to stay here: until the next login.
   accountDeleted,
 
-  /// The operator suspended the account: it still gets messages, and can
-  /// send nothing and join nothing. The app says how to appeal, for how
-  /// long that is possible, and not to delete the account meanwhile.
-  /// Logging in again does not help. [`SessionPhase::ReadOnly`].
+  /// The operator of the server suspended the account:
+  /// [`SessionState::suspension`]. It still gets messages, and can send
+  /// nothing and join nothing. The app says how to appeal, for how long that
+  /// is possible, and not to delete the account meanwhile. Logging in again
+  /// does not help. [`SessionPhase::ReadOnly`].
+  ///
+  /// Unlike with all others the login goes on: the phone stays in touch
+  /// with the server, and hears within a few minutes when the suspension is
+  /// over. The user can log out, move to another phone, export a backup,
+  /// see to the phones and to how they log in, replace the key of a key
+  /// identity, delete the account, leave communities and private chats,
+  /// block others, and take their messages back. Whatever reaches others
+  /// fails with `M_USER_SUSPENDED`, and what waited to be sent goes by
+  /// itself once the suspension is over. Setting up the encryption of a key
+  /// identity again (`SecurityApi::reset_identity`) would stop half-way,
+  /// because the server refuses its last step: the app does not offer that
+  /// meanwhile, and it fails as well.
   accountSuspended,
 
   /// The takeover ended before it was completed, because the app was
@@ -585,8 +645,14 @@ class SessionState {
   /// there is nothing to explain.
   final SessionReason? reason;
 
+  /// What the operator of the server says about the suspension; only, and
+  /// always, with [`SessionReason::AccountSuspended`]. They can still
+  /// change their words.
+  final AccountSuspension? suspension;
+
   /// The phone that is taking the account over from this one right now,
-  /// only with [`SessionPhase::SignedIn`]. The app says on every page that
+  /// only while this one is logged in: with [`SessionPhase::SignedIn`], and
+  /// while the account is suspended. The app says on every page that
   /// another phone is logging in. If that is the user, they go on there
   /// and scan its QR code here; if not, they stop it here: with a login
   /// passphrase (`AuthApi::set_login_guard`), a new key
@@ -598,12 +664,17 @@ class SessionState {
     required this.phase,
     this.userId,
     this.reason,
+    this.suspension,
     this.newPhone,
   });
 
   @override
   int get hashCode =>
-      phase.hashCode ^ userId.hashCode ^ reason.hashCode ^ newPhone.hashCode;
+      phase.hashCode ^
+      userId.hashCode ^
+      reason.hashCode ^
+      suspension.hashCode ^
+      newPhone.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -613,5 +684,6 @@ class SessionState {
           phase == other.phase &&
           userId == other.userId &&
           reason == other.reason &&
+          suspension == other.suspension &&
           newPhone == other.newPhone;
 }

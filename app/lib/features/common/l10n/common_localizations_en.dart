@@ -116,6 +116,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
   String get commonErrorForbidden => 'This account cannot do that.';
 
   @override
+  String get commonErrorSuspended =>
+      'The operator of your server has suspended your account, so it cannot do that now.';
+
+  @override
   String get commonErrorNotFound => 'Not found. It may have been deleted.';
 
   @override

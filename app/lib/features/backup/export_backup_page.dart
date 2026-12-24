@@ -7,6 +7,7 @@ import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/backup.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
@@ -279,11 +280,9 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     SecurityState? security,
   ) {
     if (security?.keyIdentity ?? false) return texts.backupOnlyReadNoKey;
-    // A suspended account is still logged in.
-    final isOver =
-        session?.phase == SessionPhase.readOnly &&
-        session?.reason != SessionReason.accountSuspended;
-    if (isOver) return texts.backupOnlyReadLoggedOut;
+    if (session != null && !session.isLoggedIn) {
+      return texts.backupOnlyReadLoggedOut;
+    }
     return security?.encryption == EncryptionState.settingUp
         ? texts.backupOnlyReadNotReady
         : texts.backupOnlyReadNotHeld;

@@ -52,8 +52,8 @@ pub enum Progress {
     /// again by itself once the peer is back.
     NotReceived,
     /// It does not go as things are: the chat is not active, the user blocked
-    /// the peer, or the server refuses it. When it is the server,
-    /// [`Engine::send_now`] tries again.
+    /// the peer, the account is suspended, or the server refuses it. When it
+    /// is the server, [`Engine::send_now`] tries again.
     Failed(UsirError),
 }
 
@@ -146,7 +146,8 @@ impl Core {
         if self.blocks.contains_key(&chat.peer) {
             return Some(peer_blocked());
         }
-        chat.require(ChatState::Active).err()
+        let active = chat.require(ChatState::Active);
+        active.and_then(|()| self.unless_suspended()).err()
     }
 
     /// What keeps a message on this phone. `exception` is what the user said

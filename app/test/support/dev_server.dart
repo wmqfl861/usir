@@ -9,6 +9,9 @@ import 'dart:io';
 /// The first of its two servers.
 const devServer = 'hs1.usir.test';
 
+/// Where that one answers its operator on this machine.
+const _console = 'http://127.0.0.1:8008/_usir/admin/v1';
+
 /// Where its mail ends up (Mailpit).
 const _inbox = 'http://127.0.0.1:8025/api/v1';
 
@@ -63,6 +66,45 @@ Future<String> codeFromMail(String address, {int number = 1}) async {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
     throw StateError('no code has come');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// The operator of [devServer] suspends the account [userId] for [reason]
+/// (`ReportReason` of contracts/http/admin-governance.yaml) and writes
+/// [message] to its owner. `USIR_DEV_OPERATOR` has the session of the operator
+/// (tests/e2e/wp10/app_suspended.py).
+Future<void> suspend(
+  String userId, {
+  required String reason,
+  required String message,
+}) => _operate('PUT', userId, {
+  'v': 1,
+  'told': {'reason': reason, 'message': message},
+});
+
+/// The operator lifts that again.
+Future<void> endSuspension(String userId) => _operate('DELETE', userId);
+
+Future<void> _operate(String method, String userId, [Object? body]) async {
+  final client = HttpClient();
+  try {
+    final account = Uri.encodeComponent(userId);
+    final request = await client.openUrl(
+      method,
+      Uri.parse('$_console/accounts/$account/suspension'),
+    );
+    final session = Platform.environment['USIR_DEV_OPERATOR'];
+    request.headers
+      ..set(HttpHeaders.cookieHeader, 'usir_admin_session=$session')
+      ..contentType = ContentType.json;
+    if (body != null) request.write(jsonEncode(body));
+    final answer = await request.close();
+    await answer.drain<void>();
+    if (answer.statusCode != HttpStatus.ok) {
+      throw StateError('the console answers ${answer.statusCode}');
+    }
   } finally {
     client.close(force: true);
   }

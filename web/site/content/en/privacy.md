@@ -4,7 +4,7 @@ draft: true
 
 # Privacy policy
 
-This is the privacy policy of U社. In the app it is called the privacy notice. It says which of your data the U社 app, the official server, the community directory, the push gateway and this website use, what for, who can see it, how long it is kept and how to delete it.
+This is the privacy policy of U社. It says which of your data the U社 app, the official server, the community directory, the push gateway and this website use, what for, who can see it, how long it is kept and how to delete it.
 
 In force from (To be decided: the date).
 

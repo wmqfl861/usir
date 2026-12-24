@@ -27,18 +27,19 @@ use serde_json::{Map, Value, json};
 use usir_security::account_id::is_server_name;
 use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
+use usir_types::error::codes::M_UNRECOGNIZED;
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
     LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
-    ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover, codes,
+    ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
 use usir_types::{Clock, CommunityRef, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
-use self::wire::{Wire, communities, reports};
+use self::wire::{Wire, communities, reports, standing};
 
 /// How often a server may say that its address is written down elsewhere.
 const MAX_REDIRECTS: usize = 3;
@@ -571,6 +572,15 @@ impl ServerApi for HttpServer {
         let answer = self.send_as_account(Method::POST, "reports", Some(body)).await?;
         let receipt: reports::Receipt = answer.read()?;
         receipt.check(&answer, &self.address, report)
+    }
+
+    async fn suspension(&self) -> Result<Option<Suspension>> {
+        let standing = self.as_account::<standing::Standing, _>(Method::GET, "account/standing", None);
+        match standing.await {
+            // The server is older than this interface.
+            Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
+            standing => standing,
+        }
     }
 }
 

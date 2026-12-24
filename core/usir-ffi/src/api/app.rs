@@ -3,6 +3,7 @@
 //! The entry object of C1. The app opens one [`UsirApp`] at start and gets
 //! every other interface object from it.
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use crate::api::communities::CommunitiesApi;
 use crate::api::diagnostics::DiagnosticsApi;
 use crate::api::directory::DirectoryApi;
 use crate::api::push::PushApi;
-use crate::api::reports::ReportsApi;
+use crate::api::reports::{ReportReason, ReportsApi};
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
 use crate::api::updates::{InstalledApp, UpdatesApi};
@@ -79,7 +80,9 @@ pub enum SessionPhase {
     /// Logged in on this device, waiting for the takeover from the old one.
     TakeoverPending,
     /// The account is readable but cannot send, for example after it was
-    /// logged in on another device.
+    /// logged in on another device. Nothing else of the account works either,
+    /// unless the operator suspended it: then its login goes on
+    /// ([`SessionReason::AccountSuspended`]).
     ReadOnly,
     /// There is an account on this device, and its archive cannot be opened;
     /// [`SessionState::reason`] says why. Nothing else works. The app shows
@@ -119,10 +122,23 @@ pub enum SessionReason {
     /// it has worked. Then it can be [`SessionPhase::SignedOut`], too, when
     /// the user wanted no messages to stay here: until the next login.
     AccountDeleted,
-    /// The operator suspended the account: it still gets messages, and can
-    /// send nothing and join nothing. The app says how to appeal, for how
-    /// long that is possible, and not to delete the account meanwhile.
-    /// Logging in again does not help. [`SessionPhase::ReadOnly`].
+    /// The operator of the server suspended the account:
+    /// [`SessionState::suspension`]. It still gets messages, and can send
+    /// nothing and join nothing. The app says how to appeal, for how long that
+    /// is possible, and not to delete the account meanwhile. Logging in again
+    /// does not help. [`SessionPhase::ReadOnly`].
+    ///
+    /// Unlike with all others the login goes on: the phone stays in touch
+    /// with the server, and hears within a few minutes when the suspension is
+    /// over. The user can log out, move to another phone, export a backup,
+    /// see to the phones and to how they log in, replace the key of a key
+    /// identity, delete the account, leave communities and private chats,
+    /// block others, and take their messages back. Whatever reaches others
+    /// fails with `M_USER_SUSPENDED`, and what waited to be sent goes by
+    /// itself once the suspension is over. Setting up the encryption of a key
+    /// identity again (`SecurityApi::reset_identity`) would stop half-way,
+    /// because the server refuses its last step: the app does not offer that
+    /// meanwhile, and it fails as well.
     AccountSuspended,
     /// The takeover ended before it was completed, because the app was
     /// closed for too long, or the user stopped the login on the old phone or
@@ -143,6 +159,32 @@ pub enum SessionReason {
     /// A newer version of the app wrote the archive: the user updates it, and
     /// nothing is deleted. [`SessionPhase::ArchiveUnavailable`].
     ArchiveTooNew,
+}
+
+/// What the operator of the server says about an account that they suspended
+/// ([`SessionReason::AccountSuspended`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountSuspension {
+    /// Since when, milliseconds since the Unix epoch.
+    pub since_ms: i64,
+    /// Until when the user can appeal, milliseconds since the Unix epoch.
+    /// Until then the operator cannot delete the account.
+    pub appeal_until_ms: i64,
+    /// Which rule the account broke, as the operator says; `None` when they
+    /// named none.
+    pub reason: Option<ReportReason>,
+    /// What the operator wrote to the user; `None` when they wrote nothing.
+    /// Plain text with line breaks, of at most 1000 characters. The app says
+    /// that these are the operator's words and not its own, and makes no
+    /// links of what is in there.
+    pub message: Option<String>,
+}
+
+// By hand, so that no log shows the message.
+impl fmt::Debug for AccountSuspension {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountSuspension").finish_non_exhaustive()
+    }
 }
 
 /// Another phone of the account.
@@ -166,8 +208,13 @@ pub struct SessionState {
     /// What the app explains to the user about [`Self::phase`]; `None` while
     /// there is nothing to explain.
     pub reason: Option<SessionReason>,
+    /// What the operator of the server says about the suspension; only, and
+    /// always, with [`SessionReason::AccountSuspended`]. They can still
+    /// change their words.
+    pub suspension: Option<AccountSuspension>,
     /// The phone that is taking the account over from this one right now,
-    /// only with [`SessionPhase::SignedIn`]. The app says on every page that
+    /// only while this one is logged in: with [`SessionPhase::SignedIn`], and
+    /// while the account is suspended. The app says on every page that
     /// another phone is logging in. If that is the user, they go on there
     /// and scan its QR code here; if not, they stop it here: with a login
     /// passphrase (`AuthApi::set_login_guard`), a new key

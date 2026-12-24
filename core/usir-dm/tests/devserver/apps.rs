@@ -494,6 +494,8 @@ impl App {
             has_relay: Arc::new(|| true),
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
+            suspended: false,
+            on_suspended: Arc::new(|| ()),
         })
         .expect("the phone is logged in");
 

@@ -222,6 +222,12 @@ abstract class CommonLocalizations {
   /// **'这个账号不能这样做。'**
   String get commonErrorForbidden;
 
+  /// Error: the operator of the user's server has suspended the account, and this is one of the things that it cannot do meanwhile.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停了你的账号，现在不能这样做。'**
+  String get commonErrorSuspended;
+
   /// Error: the thing asked for does not exist (any more).
   ///
   /// In zh, this message translates to:

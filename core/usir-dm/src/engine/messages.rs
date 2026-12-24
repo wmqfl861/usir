@@ -443,16 +443,16 @@ impl Core {
     pub fn sends_watch(&self, id: &ConversationId) -> Option<(&DeviceKey, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
         // With the settings, messages may turn out to go through the server.
-        let may = self.is_live(chat) && !self.settings_due;
+        let may = self.is_live(chat) && !self.settings_due && !self.deps.suspended;
         let waits = self.lines.get(id).is_some_and(Delivery::waits_for_peer);
         self.phone(id).filter(|_| may && waits && !self.waits_for_channel(id))
     }
 
     /// The phone of the peer that has to hear that this app is open: it
-    /// asked for that, and did not hear it yet.
+    /// asked for that, and did not hear it yet. It would set up a channel.
     pub fn answers_watch(&self, id: &ConversationId) -> Option<(&Watcher, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
-        let may = self.foreground && self.is_live(chat);
+        let may = self.foreground && self.is_live(chat) && !self.deps.suspended;
         let watcher = chat
             .watcher
             .as_ref()
@@ -481,7 +481,8 @@ impl Core {
     /// What of a chat may go through the server now. Nothing, unless both are
     /// in it, this phone knows whom it sends to, and nothing waits for a
     /// channel; and only that the user took a message back, unless nothing
-    /// stands against the peer and this phone knows what both sides want.
+    /// stands against the peer and this phone knows what both sides want. No
+    /// messages while the account is suspended.
     pub fn server_use(&self, id: &ConversationId) -> ServerUse {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.is_open()) else {
             return ServerUse::Nothing;
@@ -493,6 +494,9 @@ impl Core {
         let Some(peer_never) = peer_never_server(chat).filter(|_| ready) else {
             return ServerUse::Recalls;
         };
+        if self.deps.suspended {
+            return ServerUse::Receipts;
+        }
         match (chat.policy.never_server, peer_never) {
             (_, true) => ServerUse::Receipts,
             (true, false) => ServerUse::Exceptions,
@@ -656,7 +660,17 @@ impl Core {
         if self.blocks.contains_key(&chat.peer) {
             return Err(peer_blocked());
         }
+        self.unless_suspended()?;
         Ok(chat)
+    }
+
+    /// Fails while the operator of the account's server has suspended the
+    /// account.
+    pub fn unless_suspended(&self) -> Result<()> {
+        if self.deps.suspended {
+            return Err(UsirError::suspended());
+        }
+        Ok(())
     }
 
     /// Whether the peer's phone still has to confirm a message. Fails when it

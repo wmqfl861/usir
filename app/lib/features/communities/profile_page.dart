@@ -154,7 +154,10 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
         if (community.joinMode case final mode?) JoinModeNotice(mode: mode),
         Section(children: _rows(context, community)),
         if (community.mute case final mute?)
-          _notifications(context, mute, readOnly: readOnly),
+          LoggedInValue(
+            builder: (context, loggedIn) =>
+                _notifications(context, mute, loggedIn: loggedIn),
+          ),
         Section(
           children: [
             SectionRow(
@@ -176,11 +179,13 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             children: [
               Section(
                 children: [
-                  SectionRow(
-                    key: const Key('profile.leave'),
-                    title: texts.communitiesLeave,
-                    danger: !readOnly,
-                    onTap: readOnly ? null : () => _onLeave(community),
+                  LoggedInValue(
+                    builder: (context, loggedIn) => SectionRow(
+                      key: const Key('profile.leave'),
+                      title: texts.communitiesLeave,
+                      danger: loggedIn,
+                      onTap: loggedIn ? () => _onLeave(community) : null,
+                    ),
                   ),
                 ],
               ),
@@ -203,18 +208,18 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
   Widget _notifications(
     BuildContext context,
     MuteState mute, {
-    required bool readOnly,
+    required bool loggedIn,
   }) {
     final texts = CommunitiesLocalizations.of(context);
     Future<void> Function(bool)? changes(
       Future<void> Function(Community community, bool value) change,
-    ) => readOnly
-        ? null
-        : (value) => withCommunity(
+    ) => loggedIn
+        ? (value) => withCommunity(
             CoreScope.of(context),
             widget.communityId,
             (community) => change(community, value),
-          );
+          )
+        : null;
     return Section(
       children: [
         SettingSwitch(

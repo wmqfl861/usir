@@ -89,6 +89,9 @@ class CommonLocalizationsZh extends CommonLocalizations {
   String get commonErrorForbidden => '这个账号不能这样做。';
 
   @override
+  String get commonErrorSuspended => '服务器的运营者暂停了你的账号，现在不能这样做。';
+
+  @override
   String get commonErrorNotFound => '没有找到，可能已经被删除。';
 
   @override

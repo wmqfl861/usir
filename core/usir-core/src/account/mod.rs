@@ -21,6 +21,7 @@ mod file;
 mod key;
 mod leave;
 mod places;
+mod standing;
 mod takeover;
 #[cfg(test)]
 mod tests;
@@ -39,7 +40,7 @@ use usir_store::SqlArchive;
 use usir_types::archive::codes as archive_codes;
 use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::{Device, Devices};
-use usir_types::server_api::{LoginResult, ServerAddress};
+use usir_types::server_api::{LoginResult, ServerAddress, Suspension};
 use usir_types::{
     Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
@@ -135,6 +136,11 @@ pub struct State {
     /// The phone that is taking the account over from this one right now, in
     /// [`Phase::SignedIn`] only.
     pub new_phone: Option<NewPhone>,
+    /// The operator of the server has suspended the account, as far as this
+    /// phone has heard, while it is logged in. The user can still read, log
+    /// out, delete the account and see to its keys; nothing is sent for them,
+    /// also not from phone to phone.
+    pub suspension: Option<Suspension>,
 }
 
 /// Another phone that has logged in to the account.
@@ -187,6 +193,7 @@ impl State {
             archive: None,
             login: None,
             new_phone: None,
+            suspension: None,
         }
     }
 
@@ -198,6 +205,7 @@ impl State {
             archive: None,
             login: None,
             new_phone: None,
+            suspension: None,
         }
     }
 
@@ -208,6 +216,7 @@ impl State {
             reason: Some(reason),
             login: None,
             new_phone: None,
+            suspension: None,
             ..self
         }
     }
@@ -280,6 +289,8 @@ struct Inner {
     state: watch::Sender<State>,
     /// The phone is back: what waits for its time does not wait any longer.
     awake: Arc<Notify>,
+    /// See [`Account::doubts`].
+    doubts: watch::Sender<u64>,
 }
 
 impl Account {
@@ -321,6 +332,7 @@ impl Account {
             file: file::held(data_dir),
             state: watch::Sender::new(State::signed_out(None)),
             awake: Arc::default(),
+            doubts: watch::Sender::default(),
         });
         let mut held = inner.file.try_lock().map_err(|_| {
             let message = "the account is about to change in this process";
@@ -515,9 +527,13 @@ impl Account {
     /// A server refused a request of `device`. When it says that the login is
     /// over ([`UsirError::is_login_over`]), and that login is the one here,
     /// the account can only be read from now on, or it ends as the user wanted
-    /// who was just deleting it ([`Self::delete`]). Anything else is not for
-    /// this.
+    /// who was just deleting it ([`Self::delete`]). When it says that its
+    /// operator has suspended the account, it is asked at once what they say
+    /// about that ([`State::suspension`]). Anything else is not for this.
     pub async fn refused(&self, device: &DeviceId, refusal: &UsirError) {
+        if refusal.is_suspended() {
+            self.is_in_doubt(device);
+        }
         if refusal.is_login_over() {
             let inner = Arc::clone(&self.inner);
             let _ = self.run(inner.login_is_over(device.clone(), refusal.clone())).await;
@@ -598,6 +614,7 @@ impl Inner {
             phase: Phase::SignedIn,
             reason: None,
             account: Some(known),
+            suspension: standing::last_known(&archive).await,
             archive: Some(archive),
             login: None,
             new_phone: None,

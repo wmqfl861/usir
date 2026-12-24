@@ -12247,6 +12247,22 @@ impl SseDecode for crate::api::security::AccountKind {
     }
 }
 
+impl SseDecode for crate::api::app::AccountSuspension {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sinceMs = <i64>::sse_decode(deserializer);
+        let mut var_appealUntilMs = <i64>::sse_decode(deserializer);
+        let mut var_reason = <Option<crate::api::reports::ReportReason>>::sse_decode(deserializer);
+        let mut var_message = <Option<String>>::sse_decode(deserializer);
+        return crate::api::app::AccountSuspension {
+            since_ms: var_sinceMs,
+            appeal_until_ms: var_appealUntilMs,
+            reason: var_reason,
+            message: var_message,
+        };
+    }
+}
+
 impl SseDecode for crate::api::auth::Announcement {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -15780,6 +15796,17 @@ impl SseDecode for Option<Reauth> {
     }
 }
 
+impl SseDecode for Option<crate::api::app::AccountSuspension> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::app::AccountSuspension>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::settings::AppLanguage> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -16126,6 +16153,17 @@ impl SseDecode for Option<crate::api::reports::ReportPerson> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::reports::ReportPerson>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::reports::ReportReason> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::reports::ReportReason>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -16811,11 +16849,13 @@ impl SseDecode for crate::api::app::SessionState {
         let mut var_phase = <crate::api::app::SessionPhase>::sse_decode(deserializer);
         let mut var_userId = <Option<String>>::sse_decode(deserializer);
         let mut var_reason = <Option<crate::api::app::SessionReason>>::sse_decode(deserializer);
+        let mut var_suspension = <Option<crate::api::app::AccountSuspension>>::sse_decode(deserializer);
         let mut var_newPhone = <Option<crate::api::app::NewPhone>>::sse_decode(deserializer);
         return crate::api::app::SessionState {
             phase: var_phase,
             user_id: var_userId,
             reason: var_reason,
+            suspension: var_suspension,
             new_phone: var_newPhone,
         };
     }
@@ -18027,6 +18067,24 @@ impl flutter_rust_bridge::IntoDart for crate::api::security::AccountKind {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::security::AccountKind {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::security::AccountKind> for crate::api::security::AccountKind {
     fn into_into_dart(self) -> crate::api::security::AccountKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::app::AccountSuspension {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.since_ms.into_into_dart().into_dart(),
+            self.appeal_until_ms.into_into_dart().into_dart(),
+            self.reason.into_into_dart().into_dart(),
+            self.message.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::app::AccountSuspension {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::app::AccountSuspension> for crate::api::app::AccountSuspension {
+    fn into_into_dart(self) -> crate::api::app::AccountSuspension {
         self
     }
 }
@@ -21720,6 +21778,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::app::SessionState {
             self.phase.into_into_dart().into_dart(),
             self.user_id.into_into_dart().into_dart(),
             self.reason.into_into_dart().into_dart(),
+            self.suspension.into_into_dart().into_dart(),
             self.new_phone.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -23074,6 +23133,16 @@ impl SseEncode for crate::api::security::AccountKind {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::app::AccountSuspension {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.since_ms, serializer);
+        <i64>::sse_encode(self.appeal_until_ms, serializer);
+        <Option<crate::api::reports::ReportReason>>::sse_encode(self.reason, serializer);
+        <Option<String>>::sse_encode(self.message, serializer);
     }
 }
 
@@ -26114,6 +26183,16 @@ impl SseEncode for Option<Reauth> {
     }
 }
 
+impl SseEncode for Option<crate::api::app::AccountSuspension> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::app::AccountSuspension>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::settings::AppLanguage> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -26430,6 +26509,16 @@ impl SseEncode for Option<crate::api::reports::ReportPerson> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::reports::ReportPerson>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::reports::ReportReason> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::reports::ReportReason>::sse_encode(value, serializer);
         }
     }
 }
@@ -27019,6 +27108,7 @@ impl SseEncode for crate::api::app::SessionState {
         <crate::api::app::SessionPhase>::sse_encode(self.phase, serializer);
         <Option<String>>::sse_encode(self.user_id, serializer);
         <Option<crate::api::app::SessionReason>>::sse_encode(self.reason, serializer);
+        <Option<crate::api::app::AccountSuspension>>::sse_encode(self.suspension, serializer);
         <Option<crate::api::app::NewPhone>>::sse_encode(self.new_phone, serializer);
     }
 }
