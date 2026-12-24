@@ -153,4 +153,8 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
 
   @override
   String get recoveryResetRowText => '加密密钥可能在别人手里，就换成新的';
+
+  @override
+  String get recoveryResetReplaced =>
+      '这个账号换过密钥，加密不能单独重新设置。再更换一次密钥，加密密钥就跟着换成新的。';
 }

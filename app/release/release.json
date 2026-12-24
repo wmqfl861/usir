@@ -1,0 +1,8 @@
+{
+  "min_version_code": 1,
+  "min_sdk": 24,
+  "notes": {
+    "en": "The first version.",
+    "zh-Hans": "第一个版本。"
+  }
+}

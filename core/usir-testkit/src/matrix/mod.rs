@@ -69,9 +69,10 @@
 //! device keys; clients take them only for the types in
 //! [`PLAIN_TO_DEVICE_TYPES`], and those types only unencrypted. And it
 //! stands in for the second verification of C3
-//! ([`FakeMatrix::reauth_credential`]): as on a U社 server, a reset of
-//! cross-signing waits for its credential unless the account had no
-//! cross-signing yet or has these very keys already.
+//! ([`FakeMatrix::reauth_credential`]): as on a U社 server, logging out
+//! another device waits for its credential, and so does a reset of
+//! cross-signing unless the account had no cross-signing yet or has these
+//! very keys already.
 //!
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 //!
@@ -121,6 +122,7 @@ mod logins;
 mod reports;
 mod secrets;
 mod signals;
+mod uia;
 mod verification;
 
 pub(crate) use communities::KnownCommunity;
@@ -150,10 +152,10 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
-    SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
-    is_plain_to_device_type, rooms_left, target_account,
+    CreateRoom, DeviceInfo, DeviceRemoval, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert,
+    LoggedInDevice, Member, Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session,
+    StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable,
+    codes as matrix_codes, is_plain_to_device_type, rooms_left, target_account,
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
@@ -305,11 +307,10 @@ struct Server {
     rooms: BTreeMap<RoomId, Room>,
     /// Since when, and how often since then, an account has nudged another.
     nudges: BTreeMap<(UserId, UserId), (Timestamp, usize)>,
-    /// Matrix UIA sessions of resets of cross-signing, by the account.
-    uia_sessions: HashMap<String, UserId>,
-    /// Unused credentials of second verifications, with the account and
-    /// the UIA session each is for.
-    reauth_credentials: HashMap<String, (UserId, String)>,
+    uia_sessions: HashMap<String, uia::UiaSession>,
+    /// Unused credentials of second verifications, with the UIA session each
+    /// is for.
+    reauth_credentials: HashMap<String, String>,
     /// The private key of every master key that a device has made. The server
     /// has none of them: this is for the devices that hold one.
     master_keys: HashMap<MasterKey, [u8; 32]>,
@@ -322,6 +323,8 @@ struct Server {
     /// Test control: how often the server stopped taking the gaps it gave
     /// out.
     gaps_refused: u64,
+    /// Test control: see [`FakeMatrix::fail_gaps`].
+    gaps_fail: Option<UsirError>,
     /// Test control: see [`FakeMatrix::fix_names`].
     names_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
@@ -2332,6 +2335,7 @@ impl FakeMatrix {
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
+                gaps_fail: None,
                 names_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
             })),
@@ -2452,6 +2456,13 @@ impl FakeMatrix {
     /// far any more ([`matrix_codes::GAP_REFUSED`]).
     pub fn refuse_gaps(&self) {
         self.lock().gaps_refused += 1;
+    }
+
+    /// Test control: whoever asks for what was missing of a room gets `error`
+    /// from now on, while everything else goes on, as with a server that has
+    /// too much to do. With `None` it answers again.
+    pub fn fail_gaps(&self, error: Option<UsirError>) {
+        self.lock().gaps_fail = error;
     }
 
     /// Test control: what `user` has asked for so far of what was missing of
@@ -2581,19 +2592,20 @@ impl FakeMatrix {
     }
 
     /// Test control: `user` passes the second verification of C3 for the
-    /// Matrix UIA session `uia_session` of a reset of cross-signing, and
-    /// gets its credential, which the reset takes once. Fails with
-    /// `NotFound` for a session that is not one of `user`'s.
+    /// Matrix UIA session `uia_session`, of a reset of cross-signing or of
+    /// logging out a device, and gets its credential, which counts once.
+    /// Fails with `NotFound` for a session that is not one of `user`'s.
     pub fn reauth_credential(&self, user: &UserId, uia_session: &str) -> Result<ReauthCredential> {
         let mut server = self.lock();
-        if server.uia_sessions.get(uia_session) != Some(user) {
+        let session = server.uia_sessions.get(uia_session);
+        if session.is_none_or(|session| session.user != *user) {
             return Err(not_found("no such UIA session of the account"));
         }
         let n = server.next();
         let credential = format!("fakereauth{n}");
         server
             .reauth_credentials
-            .insert(credential.clone(), (user.clone(), uia_session.to_owned()));
+            .insert(credential.clone(), uia_session.to_owned());
         Ok(ReauthCredential::new(credential))
     }
 
@@ -2626,6 +2638,11 @@ impl FakeMatrix {
             server.show_member(&room, user, &RoomProfile::default())?;
         }
         Ok(())
+    }
+
+    /// The name in the global profile of `user` as the server keeps it.
+    pub fn global_name(&self, user: &UserId) -> Option<String> {
+        self.lock().accounts.get(user)?.name.clone()
     }
 
     /// Global account data `event_type` of `user` as the server keeps it:
@@ -2669,6 +2686,12 @@ impl FakeMatrix {
     /// when there is no such version.
     pub fn key_backup(&self, user: &UserId, version: Option<&str>) -> Option<conformance::KeyBackupVersion> {
         self.lock().key_backup(user, version)
+    }
+
+    /// Test control: whether key backup version `version` of `user` holds a
+    /// room key that opens `event` in `room`.
+    pub fn is_backed_up(&self, user: &UserId, version: &str, room: &RoomId, event: &EventId) -> Result<bool> {
+        self.lock().is_backed_up(user, version, room, event)
     }
 
     /// Test control: key backup version `version` of `user` is deleted, as
@@ -2925,6 +2948,20 @@ impl FakeMatrixClient {
         server.device_of(&session.access_token)
     }
 
+    /// The identity that the server shows for the account, and what this
+    /// device has of it.
+    fn own_identity(&self, server: &Server) -> Result<OwnCrossSigning> {
+        let (me, device) = self.me(server)?;
+        let account = server.account(&me)?;
+        let master_key = account.identity.as_ref().map(|i| i.master_key.clone());
+        let held = account.devices.get(&device).and_then(|d| d.private_keys.as_ref());
+        Ok(OwnCrossSigning {
+            has_private_keys: master_key.is_some() && held == master_key.as_ref(),
+            master_key,
+            device_signed: server.cross_signed(&me, &device),
+        })
+    }
+
     /// The device asks for the whole member lists of `rooms`, but not where
     /// nothing can be missing. The next sync says for which it did.
     fn complete_lists(&self, server: &mut Server, me: &(UserId, DeviceId), rooms: &[&RoomId]) {
@@ -3040,6 +3077,30 @@ impl MatrixGateway for FakeMatrixClient {
                 last_seen: device.last_seen,
             });
             Ok(listed.collect())
+        })
+    }
+
+    async fn remove_device(&self, device: &DeviceId) -> Result<DeviceRemoval> {
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            let uia_session = server.new_uia_session(user, Some(device.clone()));
+            Ok(DeviceRemoval::NeedsReauth { uia_session })
+        })
+    }
+
+    async fn finish_device_removal(
+        &self,
+        device: &DeviceId,
+        uia_session: &str,
+        credential: &ReauthCredential,
+    ) -> Result<()> {
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            server.pass_uia(uia_session, &user, Some(device), credential)?;
+            server.log_out(&user, |other| other == device);
+            Ok(())
         })
     }
 
@@ -3386,11 +3447,23 @@ impl MatrixGateway for FakeMatrixClient {
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
+        server.network.reach()?;
+        if let Some(error) = &server.gaps_fail {
+            return Err(error.clone());
+        }
         let me = self.me(&server)?;
         if server.membership(room, &me.0)?.is_none() {
             return Err(not_found(format!("{room} is not known to {}", me.0)));
         }
-        let gap = Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?;
+        let gap = if *gap == TimelineGap::whole_timeline() {
+            Gap {
+                refused: server.gaps_refused,
+                first: 0,
+                end: server.room(room)?.timeline.len(),
+            }
+        } else {
+            Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?
+        };
         if gap.refused != server.gaps_refused {
             return Err(UsirError::new(
                 ErrorKind::NotFound,
@@ -3819,6 +3892,7 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
+        server.network.reach()?;
         self.me(&server)?;
         check_profile_key(field)?;
         let account = server.accounts.get(user);
@@ -3896,21 +3970,14 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
         let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        let account = server.account(&me)?;
-        let master_key = account.identity.as_ref().map(|i| i.master_key.clone());
-        let held = account.devices.get(&device).and_then(|d| d.private_keys.as_ref());
-        Ok(OwnCrossSigning {
-            has_private_keys: master_key.is_some() && held == master_key.as_ref(),
-            master_key,
-            device_signed: server.cross_signed(&me, &device),
-        })
+        server.network.reach()?;
+        self.own_identity(&server)
     }
 
     /// This device sees another identity of the account at once, the real
     /// client with its next sync or question.
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
-        let own = self.own_cross_signing().await?;
+        let own = self.own_identity(&self.server.lock())?;
         Ok(own.master_key.filter(|_| own.has_private_keys))
     }
 
@@ -4019,6 +4086,7 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
+        self.server.lock().network.reach()?;
         self.peer_cross_signing(user).await
     }
 
@@ -4046,6 +4114,12 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         Ok(server.default_key_id(&me))
+    }
+
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.opens_recovery_key(&me, secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
@@ -4194,8 +4268,7 @@ impl CryptoGateway for FakeMatrixClient {
             self.lock().pending_reset = None;
             return Ok(CrossSigningReset::Done);
         }
-        let uia_session = format!("fakeuiasession{}", server.next());
-        server.uia_sessions.insert(uia_session.clone(), me);
+        let uia_session = server.new_uia_session(me, None);
         self.lock().pending_reset = Some(PendingReset {
             uia_session: Some(uia_session.clone()),
             ..pending
@@ -4217,14 +4290,7 @@ impl CryptoGateway for FakeMatrixClient {
         };
         // The very keys that the account has need no verification.
         if server.master_key(&me).as_ref() != Some(&master_key) {
-            if server.reauth_credentials.get(credential.expose()) != Some(&(me.clone(), uia_session)) {
-                return Err(UsirError::new(
-                    ErrorKind::Forbidden,
-                    matrix_codes::REAUTH_REFUSED,
-                    "the server refused the credential of the second verification",
-                ));
-            }
-            server.reauth_credentials.remove(credential.expose());
+            server.pass_uia(&uia_session, &me, None, credential)?;
         }
         server.upload_identity(&me, &device, &master_key)?;
         self.lock().pending_reset = None;

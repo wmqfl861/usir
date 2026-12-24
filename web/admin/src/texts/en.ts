@@ -189,12 +189,20 @@ export const ACCOUNT_TEXT = {
   tierUpgrade: (time: string) => `normal tier from ${time}`,
   suspend: "Suspend",
   unsuspend: "Restore",
-  editNote: "Edit the note",
+  editNote: "Edit the reason and the note",
   deactivate: "Deactivate",
   suspendHints: [
     "A suspended account can still sign in, read, leave rooms and delete its own messages, but not write, join, invite, start private chats or upload files. The appeal period starts now. Until it is over, you can leave the account suspended or restore it, but not deactivate it.",
     "Suspending an account does not stop it in the private chats it already has: those messages go straight from phone to phone, past the server, and a modified app can go on sending them. Ask whoever it harasses to block it in the app, which works at once. Once it is deactivated, it cannot send them either.",
   ],
+  tellReason: "Tell the owner which rule the account broke",
+  tellNoReason: "Do not say",
+  tellMessage: "To the owner, who reads it in the app (up to 1000 characters)",
+  tellHint:
+    "The owner sees in the app that the account is suspended, how long they can appeal, and these two. Say which content it is about and how to reach you for an appeal. Do not say who reported it, or anything that gives them away.",
+  toldReason: (rule: string) => `The owner is told why: ${rule}`,
+  toldMessage: (words: string) => `To the owner: ${words}`,
+  toldNothing: "The owner is not told why the account is suspended.",
   deactivateHint:
     "Deactivating an account cannot be undone. Nobody can register this account ID again, nor a new account with the email address, the phone number or the Google or Apple account that it used. If it still owns communities, close them first on the page Communities; it can be deactivated once they are dissolved, a few days later.",
   confirmUserId: (userId: string) => `To confirm, enter the account ID ${userId} once more`,
@@ -658,8 +666,10 @@ export const OVERVIEW_TEXT = {
   intro:
     "What waits on this server now, and how registering is set. Each number is that of the first page of a list; “or more” means that there are more pages.",
   reports: "Open reports",
+  minors: "Reports about harm to minors: look at these first",
   directoryReview: "Communities waiting for the directory's review",
   directoryReports: "Open reports in the directory",
+  directoryMinors: "Reports in the directory about harm to minors: look at these first",
   suspended: "Suspended accounts",
   blockedServers: "Blocked servers",
   blockedCommunities: "Blocked communities",
@@ -792,6 +802,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "report.reopen": "Reopened a report",
   "account.suspend": "Suspended an account",
   "account.note": "Changed the note on a suspended account",
+  "account.tell": "Told an owner why the account is suspended",
   "account.unsuspend": "Restored an account",
   "account.deactivate": "Deactivated an account",
   "account.remove_login_guard": "Removed the login passphrase of an account",
@@ -851,6 +862,7 @@ export const COMMON_TEXT = {
   all: "All",
   showAll: "Show all",
   state: "State",
+  reason: "Reason",
   open: "Open",
   resolved: "Resolved",
   noteLabel:

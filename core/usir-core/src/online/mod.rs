@@ -4,7 +4,8 @@
 //! open. It syncs for whoever is logged in, gets the connection back when
 //! that breaks, pauses while the app is in the background or the phone has
 //! no network, and says how it stands ([`Connection`]). On the way it notices
-//! when another phone is taking the account over.
+//! when another phone is taking the account over. Before a system suspends
+//! the app everything comes to rest ([`Online::rest_in_background`]).
 //!
 //! For each login it makes the modules that work for it ([`Modules`]): who
 //! the account is, the direct chats, the communities and the messages in
@@ -12,9 +13,11 @@
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod backups;
 mod channels;
 mod communities;
 mod devices;
+mod key_backup;
 mod modules;
 mod new_phone;
 mod notices;
@@ -22,6 +25,7 @@ mod own_server;
 mod pace;
 mod present;
 mod profile;
+mod reset;
 mod rest;
 mod security;
 mod set_up;
@@ -39,6 +43,7 @@ use tokio::sync::{Mutex, watch};
 use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
+pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
 pub use self::devices::AccountDevice;
 use self::modules::AtWork;
@@ -78,12 +83,14 @@ pub enum Connection {
 pub struct Online {
     connection: watch::Receiver<Connection>,
     account: Account,
+    host: Host,
     modules: watch::Receiver<Option<Modules>>,
     found: watch::Receiver<Found>,
     resting: Arc<Resting>,
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
     clock: Arc<dyn Clock>,
+    rng: Arc<dyn Rng>,
     open: watch::Sender<bool>,
 }
 
@@ -105,7 +112,7 @@ impl Online {
             host: host.clone(),
             signals: Signals::new(account, host, &open, &resting),
             clock: clock.clone(),
-            rng,
+            rng: rng.clone(),
             shown,
             modules: at_work,
             found: says,
@@ -115,11 +122,13 @@ impl Online {
         Self {
             connection,
             account: account.clone(),
+            host: host.clone(),
             modules,
             found,
             resting: Arc::new(resting),
             marking: Mutex::default(),
             clock,
+            rng,
             open,
         }
     }
@@ -153,8 +162,8 @@ struct Work {
     modules: watch::Sender<Option<Modules>>,
     /// How safe the account is.
     found: watch::Sender<Found>,
-    /// Whether nothing of this is going on.
-    at_rest: watch::Sender<bool>,
+    /// Why nothing of this is going on, when that is so.
+    at_rest: watch::Sender<Option<Stand>>,
 }
 
 impl Work {
@@ -175,14 +184,21 @@ impl Work {
         loop {
             // Whoever wants everything to rest says so first and then looks
             // at this; here it is the other way round.
-            self.at_rest.send_replace(false);
+            self.at_rest.send_replace(None);
             let stand = self.signals.stand(device);
-            if matches!(stand, Stand::Over | Stand::Resting) {
-                self.at_rest.send_replace(true);
+            if matches!(stand, Stand::Over | Stand::Suspended | Stand::Resting) {
+                // Others write as well: what a migration brings, for one.
+                let _paused = match stand {
+                    Stand::Suspended => session.archive.pause().await.ok(),
+                    _ => None,
+                };
+                self.at_rest.send_replace(Some(stand));
                 if stand == Stand::Over {
                     return;
                 }
-                self.signals.change(device).await;
+                while self.signals.stand(device) == stand {
+                    self.signals.change(device).await;
+                }
                 continue;
             }
             match AtWork::begin(session, self, &course).await {

@@ -43,6 +43,8 @@ def baseline(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
         # A deployment of the baseline never has one, and nothing here needs it.
         del settings["registration_shared_secret"]
         assert [key for key in settings if key.startswith("rc_")] == ["rc_login"]
+        probe = next(m for m in settings["modules"] if m["module"] == "probe_module.ProbeModule")
+        probe["config"]["forget_visits_every_ms"] = 1000
         config.write_text(json.dumps(settings))
         with run_synapse(directory, port, [BASELINE, config]) as server:
             yield server
@@ -278,10 +280,16 @@ def test_no_words_are_kept_for_a_search_on_the_server(baseline: Server) -> None:
     assert status == 400, body
 
 
-def test_synapse_reads_the_settings_for_large_communities(baseline: Server) -> None:
-    token = dev_login(baseline, "baseline-config")
-    status, _, body = baseline.request("GET", "/_usir/client/v1/probe/config", token=token)
+def config_of(server: Server) -> Any:
+    """What Synapse made of some settings."""
+    token = dev_login(server, "baseline-config")
+    status, _, body = server.request("GET", "/_usir/client/v1/probe/config", token=token)
     assert status == 200, body
+    return body
+
+
+def test_synapse_reads_the_settings_for_large_communities(baseline: Server) -> None:
+    body = config_of(baseline)
     # A top-level option: Synapse does not read it under caches. It halves it, though:
     # caches.global_factor is 0.5 unless set.
     assert body["event_cache_size"] == 100 * 1024  # 100K
@@ -292,3 +300,25 @@ def test_synapse_reads_the_settings_for_large_communities(baseline: Server) -> N
     # Only the queue is longer; one server's requests still run three at a time.
     assert body["rc_federation"] == {"concurrent": 3, "reject_limit": 1000, "sleep_limit": 10}
     assert body["update_user_directory"] is False
+
+
+def test_nothing_is_kept_of_the_days_on_which_an_account_was_here(baseline: Server) -> None:
+    """Synapse writes a row for each device and day and never deletes one
+    (common/visits.py). When a token was used last it would keep for four weeks, that of a
+    deleted account as well."""
+    visit = ("@gone:hs1.usir.test", "PHONE", 1_700_006_400_000, "usir")
+    database = sqlite3.connect(baseline.log.parent / "homeserver.db", timeout=10)
+    try:
+        with database:
+            database.execute(
+                "INSERT INTO user_daily_visits (user_id, device_id, timestamp, user_agent)"
+                " VALUES (?, ?, ?, ?)",
+                visit,
+            )
+    finally:
+        database.close()
+    deadline = time.monotonic() + 15
+    while query(baseline, "SELECT COUNT(*) FROM user_daily_visits"):
+        assert time.monotonic() < deadline, "the days are still there"
+        time.sleep(0.2)
+    assert config_of(baseline)["user_ips_max_age"] == 24 * 3_600_000

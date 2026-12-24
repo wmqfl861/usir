@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How often to do what is done once a day, and sooner again after a failure.
+//! When to do what is done once a day, sooner again after a failure, and at
+//! once when there is a reason to.
 
 use std::time::Duration;
 
 use usir_types::{Result, Timestamp};
+
+use super::set_up::Contact;
 
 /// How long until the next time.
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
@@ -20,33 +23,49 @@ pub(super) struct Pace {
     due: Timestamp,
     /// How many failed in a row.
     failures: u32,
+    /// The last one failed, and that may be over once the user is back.
+    is_waiting: bool,
+    /// The contact at which it was done the last time.
+    last: Contact,
 }
 
 impl Pace {
-    /// It is time `now`, for the first time.
-    pub(super) fn new(now: Timestamp) -> Self {
-        Self { due: now, failures: 0 }
+    /// It is time `now`, for the first time. `last` is the contact so far.
+    pub(super) fn new(now: Timestamp, last: Contact) -> Self {
+        Self {
+            due: now,
+            failures: 0,
+            is_waiting: false,
+            last,
+        }
     }
 
-    pub(super) fn is_due(&self, now: Timestamp) -> bool {
-        self.due <= now
+    /// Whether it is time at `contact`, and it is `now`.
+    pub(super) fn is_due(&self, now: Timestamp, contact: Contact) -> bool {
+        let is_back = self.is_waiting && contact.returns != self.last.returns;
+        self.due <= now || is_back || contact.changes != self.last.changes
     }
 
-    /// It was done, or has failed, and it is `now`.
-    pub(super) fn done<T>(&mut self, outcome: &Result<T>, now: Timestamp) {
+    /// It was done at `contact`, or has failed, and it is `now`.
+    pub(super) fn done<T>(&mut self, outcome: &Result<T>, now: Timestamp, contact: Contact) {
         let pause = match outcome {
             Err(e) if e.is_retryable() => {
                 let wait = FIRST_WAIT.saturating_mul(1 << self.failures.min(16)).min(LONGEST_WAIT);
                 self.failures += 1;
+                // A server that asks for more time needs it whoever is back.
+                self.is_waiting = e.retry_after_ms.is_none();
                 wait.max(Duration::from_millis(e.retry_after_ms.unwrap_or_default()))
             }
-            Err(_) => AGAIN,
+            Err(_) => {
+                self.is_waiting = false;
+                AGAIN
+            }
             Ok(_) => {
-                self.failures = 0;
+                (self.failures, self.is_waiting) = (0, false);
                 AGAIN
             }
         };
-        self.due = now.saturating_add(pause);
+        (self.due, self.last) = (now.saturating_add(pause), contact);
     }
 }
 
@@ -59,16 +78,18 @@ mod tests {
     const MINUTE: u64 = 60;
     const DAY: u64 = 24 * 60 * MINUTE;
 
+    const NOW: Timestamp = Timestamp::from_millis(1_000);
+
     /// How many seconds it waits after each of `outcomes`.
     fn waits(outcomes: impl IntoIterator<Item = Result<()>>) -> Vec<u64> {
-        let now = Timestamp::from_millis(1_000);
-        let mut pace = Pace::new(now);
-        assert!(pace.is_due(now));
+        let here = Contact::default();
+        let mut pace = Pace::new(NOW, here);
+        assert!(pace.is_due(NOW, here));
         let wait = |outcome| {
-            pace.done(&outcome, now);
-            let wait = pace.due.saturating_duration_since(now);
-            let just_before = now.saturating_add(wait - Duration::from_millis(1));
-            assert!(!pace.is_due(just_before) && pace.is_due(pace.due));
+            pace.done(&outcome, NOW, here);
+            let wait = pace.due.saturating_duration_since(NOW);
+            let just_before = NOW.saturating_add(wait - Duration::from_millis(1));
+            assert!(!pace.is_due(just_before, here) && pace.is_due(pace.due, here));
             wait.as_secs()
         };
         outcomes.into_iter().map(wait).collect()
@@ -101,5 +122,36 @@ mod tests {
             ..fails(ErrorKind::RateLimited)
         };
         assert_eq!(waits([Err(asks(5)), Err(asks(7200))]), [MINUTE, 7200]);
+    }
+
+    /// Whether it is time at once when the user is back, and when something
+    /// about the devices or the keys has changed.
+    fn reasons(outcome: Result<()>) -> (bool, bool) {
+        let here = Contact {
+            times: 3,
+            changes: 2,
+            returns: 1,
+        };
+        let mut pace = Pace::new(NOW, Contact::default());
+        pace.done(&outcome, NOW, here);
+        assert!(!pace.is_due(NOW, Contact { times: 4, ..here }));
+        let is_reason = |contact| pace.is_due(NOW, contact);
+        (
+            is_reason(Contact { returns: 2, ..here }),
+            is_reason(Contact { changes: 3, ..here }),
+        )
+    }
+
+    #[test]
+    fn who_comes_back_does_not_wait_for_what_has_failed() {
+        assert_eq!(reasons(Ok(())), (false, true));
+        assert_eq!(reasons(Err(fails(ErrorKind::Unavailable))), (true, true));
+        // This would only fail again.
+        assert_eq!(reasons(Err(fails(ErrorKind::Internal))), (false, true));
+        let not_yet = UsirError {
+            retry_after_ms: Some(1),
+            ..fails(ErrorKind::RateLimited)
+        };
+        assert_eq!(reasons(Err(not_yet)), (false, true));
     }
 }

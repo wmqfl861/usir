@@ -56,6 +56,13 @@ fn declares(numbers: &[u8], master_key: &str, ts: i64) -> Fetched {
     shows(Declared::Valid { chain, ts }, master_key)
 }
 
+/// A declaration that is not to be relied on.
+fn fails(reason: &str) -> Declared {
+    Declared::Invalid {
+        reason: reason.to_owned(),
+    }
+}
+
 /// What an account that is no key identity shows.
 fn uses(master_key: &str) -> Fetched {
     shows(Declared::Missing, master_key)
@@ -80,7 +87,13 @@ impl Memory {
     }
 
     fn check(&mut self, user: &UserId, fetched: &Fetched) -> IdentityCheck {
-        self.change(user, |contact| contact.check(fetched.clone()).0)
+        self.check_at(user, fetched, 0)
+    }
+
+    /// Checks at that time, in milliseconds.
+    fn check_at(&mut self, user: &UserId, fetched: &Fetched, now: i64) -> IdentityCheck {
+        let now = Timestamp::from_millis(now);
+        self.change(user, |contact| contact.check(fetched.clone(), now).0)
     }
 
     /// Checks and confirms what that found.
@@ -162,6 +175,44 @@ fn declaration_of(check: &IdentityCheck) -> (ChainComparison, MasterKeyBinding) 
         DeclarationStatus::Valid { chain, master_key, .. } => (*chain, *master_key),
         other => panic!("not valid: {other:?}"),
     }
+}
+
+/// Whoever makes a new identity publishes a declaration with it right after.
+/// It is late only when that has not come for a while.
+#[test]
+fn a_contact_gets_a_minute_for_the_declaration_with_the_new_identity() {
+    const MINUTE: i64 = 60_000;
+    let user = home();
+    let not_yet = || shows(fails("master_key_mismatch"), "new");
+    let mut memory = Memory::default();
+    let mut is_overdue_at = |fetched: Fetched, now: i64| {
+        memory.check_at(&user, &fetched, now);
+        memory.contact(user.clone(), None).is_overdue()
+    };
+    assert!(!is_overdue_at(declares(&[1], "old", 1), 0));
+    for (now, is_overdue) in [
+        (MINUTE, false),
+        (2 * MINUTE - 1, false),
+        (2 * MINUTE, true),
+        (2 * MINUTE + 1, true),
+    ] {
+        assert_eq!(is_overdue_at(not_yet(), now), is_overdue, "{now}");
+    }
+    // The next time it gets another one, also when the clock was set back
+    // since, and however long this device did not look.
+    assert!(!is_overdue_at(declares(&[1], "new", 2), 3 * MINUTE));
+    assert!(!is_overdue_at(not_yet(), 9 * MINUTE));
+    assert!(!is_overdue_at(not_yet(), 5 * MINUTE));
+    assert!(!is_overdue_at(not_yet(), 6 * MINUTE - 1));
+    assert!(is_overdue_at(not_yet(), 6 * MINUTE));
+    // Nothing else that is wrong with a declaration comes right by waiting.
+    assert!(!is_overdue_at(shows(fails("bad_signature"), "new"), 7 * MINUTE));
+    assert!(!is_overdue_at(not_yet(), 8 * MINUTE));
+
+    // What the user decided somewhere else says nothing about it.
+    assert!(is_overdue_at(not_yet(), 9 * MINUTE));
+    memory.record(&user, &[1], "other", 10 * MINUTE);
+    assert!(memory.contact(user, None).is_overdue());
 }
 
 /// What is remembered for a root ID, as this version writes it: backups
@@ -615,9 +666,7 @@ impl Walk {
         let declaration = match self.below(10) {
             _ if root_id(user).is_none() => Declared::Missing,
             0 => Declared::Missing,
-            1 => Declared::Invalid {
-                reason: "bad_signature".to_owned(),
-            },
+            1 => fails(self.any(&["bad_signature", "master_key_mismatch"])),
             _ => Declared::Valid {
                 chain: chain(self.any(&[&[1u8][..], &[1, 2], &[1, 2, 3], &[1, 9], &[1, 2, 8]])),
                 ts: self.below(5) as i64,
@@ -641,7 +690,7 @@ impl Walk {
         let what = self.below(10);
         let memory = &mut self.devices[device];
         match what {
-            0..=2 => drop(memory.check(&user, &fetched)),
+            0..=2 => drop(memory.check_at(&user, &fetched, now * 1_000)),
             // Nothing that can be accepted, or not in this way.
             3 | 4 => drop(memory.confirm(&user, &fetched)),
             5 => drop(memory.scan(&user, &fetched, current)),
@@ -674,6 +723,8 @@ impl Walk {
             };
             assert_eq!(after.contact(check.user_id.clone(), None).last_check(), Some(check));
         }
+        let updating = |memory: &Memory| -> Vec<_> { memory.last.values().map(|last| last.updating).collect() };
+        assert_eq!(updating(&after), updating(before));
         decisions_stay(before, &after);
         disputes_stay(before, &backup, &after);
         for user in users {

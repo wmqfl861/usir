@@ -241,7 +241,7 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String get reportsTooManyMessages =>
-      'A report can include up to 20 messages, and an edited one counts as two. Take some out and try again.';
+      'A report can include up to 20 messages. Take some out and try again.';
 
   @override
   String get reportsTooManyToday =>
@@ -411,6 +411,13 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
   @override
   String get reportsUnansweredText =>
       'This phone no longer sends it. The owner and the admins may not have opened U社 for a long time.';
+
+  @override
+  String get reportsMinorsOperators => 'You can tell the operators as well';
+
+  @override
+  String get reportsMinorsOperatorsText =>
+      'This report goes only to the owner and the admins. The operators of the servers should know about harm to minors, too: they can close a community and suspend accounts.';
 
   @override
   String get reportsAsks => 'Somebody did not get it: please have a look';

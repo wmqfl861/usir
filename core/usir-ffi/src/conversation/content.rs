@@ -8,11 +8,11 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use usir_types::UsirError;
-use usir_types::archive::{MessageRecord, RecalledBy};
+use usir_types::archive::{Doubt, MessageRecord, RecalledBy, Unreadable};
 
 use crate::api::conversation::{
-    self as c1, AttachmentInfo, AttachmentState, Mention, MentionTarget, MessageContent, QuotedMessage,
-    UnreadableReason,
+    self as c1, AttachmentInfo, AttachmentState, Mention, MentionTarget, MessageContent, NewContent, QuotedMessage,
+    UnreadableReason, UnvouchedReason,
 };
 use crate::content::{file_name, is_image, is_voice, preview};
 
@@ -38,7 +38,32 @@ pub(crate) fn content(message: &MessageRecord) -> MessageContent {
     if let Some(by) = message.recalled_by() {
         return MessageContent::Recalled { by: by.into() };
     }
-    let content = &message.content;
+    if let Some(why) = message.marks().unreadable {
+        return MessageContent::Unreadable { reason: why.into() };
+    }
+    let said = said(&message.content);
+    match unvouched(message) {
+        Some(reason) => MessageContent::Unvouched {
+            reason,
+            text: match said {
+                MessageContent::Text { text, .. } => Some(text),
+                _ => None,
+            },
+        },
+        None => said,
+    }
+}
+
+/// Why nobody vouches for who wrote it, if that is so.
+pub(crate) fn unvouched(message: &MessageRecord) -> Option<UnvouchedReason> {
+    match message.marks().doubt? {
+        Doubt::NotEncrypted => Some(UnvouchedReason::NotEncrypted),
+        Doubt::UnknownDevice => Some(UnvouchedReason::UnknownDevice),
+        Doubt::HandedOver => None,
+    }
+}
+
+fn said(content: &Value) -> MessageContent {
     let info = &content["info"];
     match content["msgtype"].as_str() {
         Some("m.text") => match content["body"].as_str() {
@@ -74,8 +99,23 @@ pub(crate) fn content(message: &MessageRecord) -> MessageContent {
     }
 }
 
+/// What `message` says, for another conversation: without whom it mentions
+/// and what it answers, which nobody knows there.
+pub(crate) fn to_forward(message: &MessageRecord) -> Result<NewContent, UsirError> {
+    let mentions = Vec::new();
+    match content(message) {
+        MessageContent::Text { text, .. } => Ok(NewContent::Text { text, mentions }),
+        MessageContent::Image { .. } | MessageContent::Voice { .. } | MessageContent::File { .. } => {
+            Err(UsirError::unsupported("files are not sent on yet"))
+        }
+        MessageContent::Recalled { .. } => Err(UsirError::not_found("the message was taken back")),
+        MessageContent::Unreadable { .. } | MessageContent::Unvouched { .. } | MessageContent::Unknown => {
+            Err(UsirError::invalid_input("not a message to send on"))
+        }
+    }
+}
+
 /// The file that belongs to it.
-#[expect(dead_code, reason = "used once WP3 has files")]
 pub(crate) fn file_of(content: &mut MessageContent) -> Option<&mut AttachmentInfo> {
     match content {
         MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => {
@@ -206,9 +246,20 @@ impl From<RecalledBy> for c1::RecalledBy {
     }
 }
 
+impl From<Unreadable> for UnreadableReason {
+    fn from(why: Unreadable) -> Self {
+        match why {
+            Unreadable::KeyMissing => Self::KeyMissing,
+            Unreadable::Damaged => Self::Damaged,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use usir_types::archive::Marks;
+    use usir_types::error::codes;
     use usir_types::{ConversationId, MessageId, Timestamp, UserId};
 
     use super::*;
@@ -253,6 +304,39 @@ mod tests {
         assert_eq!(shown(json!({ "msgtype": "m.text" })), damaged);
         for odd in [json!({ "msgtype": "m.poll", "body": "?" }), json!({}), json!(null)] {
             assert_eq!(shown(odd), MessageContent::Unknown);
+        }
+    }
+
+    #[test]
+    fn only_what_a_message_says_goes_on() {
+        let text = to_forward(&message(json!({
+            "msgtype": "m.text",
+            "body": "@Ada Hi",
+            "m.mentions": { "user_ids": ["@ada:s"] },
+            "org.usir.mentions": { "v": 1, "places": [{ "start": 0, "end": 4, "user_id": "@ada:s" }] },
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$1" } },
+        })));
+        let expected = NewContent::Text {
+            text: "@Ada Hi".to_owned(),
+            mentions: Vec::new(),
+        };
+        assert_eq!(text.unwrap(), expected);
+
+        let refusal = |message: &MessageRecord| to_forward(message).unwrap_err().code;
+        for kind in ["m.image", "m.audio", "m.file"] {
+            let file = message(json!({ "msgtype": kind, "body": "a", "url": "mxc://s/a" }));
+            assert_eq!(refusal(&file), codes::UNSUPPORTED, "{kind}");
+        }
+        let mut recalled = message(json!({ "msgtype": "m.text", "body": "Hi" }));
+        recalled.recall(RecalledBy::Sender);
+        assert_eq!(refusal(&recalled), codes::NOT_FOUND);
+        let mut unvouched = message(json!({ "msgtype": "m.text", "body": "Hi" }));
+        assert!(unvouched.set_marks(&Marks {
+            doubt: Some(Doubt::NotEncrypted),
+            ..Marks::default()
+        }));
+        for odd in [unvouched, message(json!({ "msgtype": "m.text" })), message(json!({}))] {
+            assert_eq!(refusal(&odd), codes::INVALID_INPUT);
         }
     }
 

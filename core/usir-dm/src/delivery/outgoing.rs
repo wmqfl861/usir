@@ -74,6 +74,9 @@ pub(super) enum Slot {
     OnServer,
     /// The server dropped it before the peer got it.
     NotReceived,
+    /// It came with a backup file, and the user has not said whether it goes.
+    /// Only for a message.
+    FromBackup,
 }
 
 impl Outgoing {
@@ -91,9 +94,15 @@ impl Outgoing {
         }
     }
 
-    /// Whether it waits for a path. One that the server is to take does not.
+    /// Whether it waits for a path. One that the server is to take does not,
+    /// and neither does one that waits for the user.
     pub fn is_waiting(&self) -> bool {
         matches!(self.slot, Slot::Pending | Slot::NotReceived)
+    }
+
+    /// Whether it is on a way, on which it has a number.
+    pub fn is_on_a_way(&self) -> bool {
+        matches!(self.slot, Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer)
     }
 
     /// Whether the server may take it.
@@ -136,9 +145,11 @@ impl Outgoing {
         if let What::Recall { message_seq } = &mut self.what {
             *message_seq = None;
         }
-        // What the server dropped waits until the peer shows up. A recall went
-        // to one phone alone, and the peer may have another one now.
-        if self.slot != Slot::NotReceived || self.message().is_none() {
+        // What the server dropped waits until the peer shows up, and what came
+        // with a backup until the user says so. A recall went to one phone
+        // alone, and the peer may have another one now.
+        let stays = matches!(self.slot, Slot::NotReceived | Slot::FromBackup);
+        if !stays || self.message().is_none() {
             self.wait_again();
         }
     }
@@ -153,6 +164,7 @@ impl Outgoing {
                 Slot::Pending | Slot::Posting { .. } => OutgoingState::Pending,
                 Slot::OnChannel(_) | Slot::OnServer => OutgoingState::Sent,
                 Slot::NotReceived => OutgoingState::NotReceived,
+                Slot::FromBackup => OutgoingState::FromBackup,
             },
             paths,
             events: message.events.clone(),

@@ -31,7 +31,8 @@ pipelines:
     - server/synapse-modules/usir_synapse/common/error_codes.py
     - app/lib/generated/usir_constants.g.dart
     - app/lib/generated/usir_error_codes.g.dart
-    - app/ios/Flutter/Website.xcconfig
+    - app/ios/Flutter/Constants.xcconfig
+    - app/rust_builder/ios/Core/Constants.swift
     - web/shared/constants.ts
     - web/shared/error_codes.ts
     # The Rust types of the C5 frames and their generator (WP5), which
@@ -128,6 +129,9 @@ pipelines:
     - app/test/support/dev_server.dart
     - tests/e2e/wp7/
     - tests/e2e/wp8/
+    # What the two people's scenario runs at its end (WP10).
+    - tests/e2e/wp10/app_report.py
+    - tests/e2e/wp10/devenv.py
     - tools/ci/install-flutter.sh
     - .github/workflows/integration.yml
   app:
@@ -215,6 +219,8 @@ pipelines:
     - .github/
     # tools/tests checks the requirements trace table.
     - docs/trace/
+    # ... and the tool for the releases of the app.
+    - app/release/
     # ... and that the dev homeservers keep the configuration baseline.
     - server/deploy/dev/compose.yaml
     - server/deploy/dev/synapse/

@@ -153,6 +153,10 @@
   "@backupOnlyReadNotHeld": {
     "description": "Below backupOnlyRead: a new phone that does not have the encryption keys of the account yet"
   },
+  "backupOnlyReadLoggedOut": "账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。",
+  "@backupOnlyReadLoggedOut": {
+    "description": "Below backupOnlyRead: the login of an account without a key of its own is over, and only its messages are still on this phone"
+  },
   "backupOnlyReadNoKey": "这台手机上没有账号的密钥，或者读不出来，写不进文件里。",
   "@backupOnlyReadNoKey": {
     "description": "Below backupOnlyRead: the phone of a key identity that does not have its key any more, or cannot read it"
@@ -462,6 +466,23 @@
   "backupArchiveEmpty": "里面没有聊天记录",
   "@backupArchiveEmpty": {
     "description": "In place of the list when a backup file has no messages in it"
+  },
+  "backupArchivePart": "文件坏了：坏掉的地方往后的都看不到。",
+  "@backupArchivePart": {
+    "description": "Notice above the list of an archive: only the good part of a damaged file is in it"
+  },
+  "backupArchiveLeftOut": "有 {count} 条读不出来，这里没有。",
+  "@backupArchiveLeftOut": {
+    "description": "Notice above the list of an archive: some of the file could not be read",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backupArchiveUpdate": "更新 App 以后，把这个文件再打开一次。",
+  "@backupArchiveUpdate": {
+    "description": "Notice above the list of an archive, below backupImportedUpdate"
   },
   "backupAgain": "再导出一份",
   "@backupAgain": {

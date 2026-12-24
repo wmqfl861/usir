@@ -6,7 +6,8 @@ stay and go by time. That is what is left after somebody leaves a private chat w
 account elsewhere, or is put out of a community as the only one from here, and what
 happened there is still to be reported. Then a report goes by the state at the account's
 own last membership event. Someone who was only invited, from another server, never had
-any state here: the invite says who sent it.
+any state here: the invite says who sent it. This is so for the 90 days that a private chat
+stays after the last one from here got out of it; then it is deleted (``retention.left``).
 
 Not part of the module API: pinned together with Synapse (requirements-dev.txt).
 """

@@ -237,7 +237,7 @@ class ChoiceRow extends StatelessWidget {
                 color: selected ? colors.accent : Colors.transparent,
               ),
             ],
-            title: _Title(title),
+            title: _Title(title, color: onTap == null ? colors.muted : null),
             subtitle: subtitle,
           ),
         ),
@@ -365,11 +365,16 @@ class _RowFrame extends StatelessWidget {
 }
 
 class _Title extends StatelessWidget {
-  const _Title(this.title);
+  const _Title(this.title, {this.color});
 
   final String title;
 
+  /// By default that of every text.
+  final Color? color;
+
   @override
-  Widget build(BuildContext context) =>
-      WholeText(title, style: Theme.of(context).textTheme.bodyLarge);
+  Widget build(BuildContext context) => WholeText(
+    title,
+    style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: color),
+  );
 }

@@ -7,6 +7,15 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第三十一批（第四阶段）：谁和谁有过私聊，服务器不再一直留着（验证报告 06 的发现 11，WP10 写隐私说明时查到）。
+
+- 问题：清除只管消息，Synapse 不删没有人的房间。双方都删掉的私聊、没有答应的请求，数据库里一直看得出是谁和谁、什么时候开始和结束，没有聊天内容。
+- 本服务器的人都离开满 90 天以后，每天问遍全部房间的那一轮把整个房间删掉（`usir_synapse/retention/left.py`），连同 Synapse 删房间时漏掉的成员变动记录（`usir_synapse/common/deletion.py`）。删掉以后把数据库的每一张表搜了一遍，没有哪一行还同时写着两个人。
+- 为什么是 90 天：双方的服务器凭这个房间认出举报说的真有这段私聊，删早了，骚扰的人离开再等几天就躲得过。约定里写明了（`client-governance.yaml` 0.8.1、`public-governance.yaml` 0.6.2）。
+- 社群的房间不在内：成员都退出的副本照旧，等 issue #137。
+- App 不用改：关机更久的手机，在“我在哪些房间里”里找不到它，照对方已离开显示。
+- 测试：`tests/retention/test_left_rooms.py`，真实 Synapse 上的 `test_synapse_left_rooms.py`，两台服务器上 `tests/e2e/wp2/test_retention.py` 多一个，在原来的代码上都失败。
+
 第三十批（第四阶段）：第 13 版合并以后的几处小修。
 
 - 恢复的服务器去问一个房间，对方答“你的人不在里面”（403），是正常的：备份之后退出或者被移出的人就是这样。日志里不再为它记警告。
@@ -306,6 +315,7 @@
 - 读别的服务器的回答时的大小上限：联邦客户端的 `parser` 参数和 `JsonParser.MAX_RESPONSE_SIZE`（`community/answers.py`、`retention/existence.py`）。单元测试直接用 Synapse 的读取函数查。
 - `retention/history.py`：按深度和按到达顺序翻页、找清除的截止点、`expire_event`。真实 Synapse 上的 `tests/retention/test_synapse_retention.py` 查得到。上游哪天开始核对深度，这里可以简化。
 - `retention/purger.py`：房间版本 12 的房间 ID 就是建房事件的编号；建房者从那里读。
+- `retention/left.py`：本服务器的人在一个房间里的身份和那条成员事件（`get_local_users_related_to_room`、`get_local_current_membership_for_user_in_room`），邀请和申请里附带的房间状态（`unsigned` 的 `invite_room_state`、`knock_room_state`）。`common/deletion.py`：清除房间时 Synapse 漏掉的表 `current_state_delta_stream`。真实 Synapse 上的 `tests/retention/test_synapse_left_rooms.py` 都跑得到：删掉以后把数据库的每一张表搜一遍，新版本多出一张写着两个人的表，它就失败。只在 PostgreSQL 上才写的表由每晚的 `tests/e2e/wp2/test_retention.py` 搜。
 
 ## 正在等什么
 

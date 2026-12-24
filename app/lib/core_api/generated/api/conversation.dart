@@ -183,7 +183,9 @@ abstract class MessageWindow implements RustOpaqueInterface {
   /// on their way and at the end.
   Future<void> loadOlder();
 
-  /// Where the user starts to read; does not change.
+  /// Where the user starts to read. When messages come in that were missing
+  /// there, it changes together with [`Self::items`]: the app asks again
+  /// after every change of those.
   WindowPlace place();
 }
 
@@ -251,8 +253,8 @@ sealed class AttachmentState with _$AttachmentState {
   }) = AttachmentState_Failed;
 
   /// Neither on this phone nor anywhere it could come from: the server
-  /// deleted it, or it went from phone to phone and the user removed it
-  /// here.
+  /// deleted it, it went from phone to phone and the user removed it here,
+  /// or the message is in an archive ([`NoSendReason::Archive`]).
   const factory AttachmentState.gone() = AttachmentState_Gone;
 }
 
@@ -500,7 +502,11 @@ enum MessageAction {
   /// ([`Conversation::delete`]).
   delete,
 
-  /// Report it.
+  /// Report it: to the operators
+  /// ([`ReportsApi::submit`](crate::api::reports::ReportsApi::submit)), but
+  /// in a channel to the owner and admins of the community
+  /// ([`Community::report`](crate::api::community::Community::report)) as
+  /// long as the user is in it.
   report,
 
   /// Send it now: it failed, or came with a backup file
@@ -657,13 +663,15 @@ class MessageView {
   /// that.
   final UnprovenReason? unproven;
 
-  /// How far a message of this account is; `None` for those of others. One
-  /// that was taken back waits for nothing any more: it is
-  /// [`SendState::Sent`] or [`SendState::Delivered`].
+  /// How far a message of this account is; `None` for those of others, and
+  /// in an archive ([`NoSendReason::Archive`]), which does not know what
+  /// became of it. One that was taken back waits for nothing any more: it
+  /// is [`SendState::Sent`] or [`SendState::Delivered`].
   final SendState? sending;
 
   /// Private chats: how it travelled. `None` while it waits on this phone,
-  /// and in channels, whose messages all go through the servers.
+  /// in channels, whose messages all go through the servers, and in an
+  /// archive ([`NoSendReason::Archive`]), which does not know.
   final MessagePath? path;
 
   /// What the user may do with it now. Copying a text and opening an
@@ -1259,13 +1267,18 @@ class WindowEdges {
 }
 
 /// Where the user starts to read in a [`MessageWindow`].
+///
+/// Both are the ID of a message, or of a gap ([`TimelineItem::Gap`]) where
+/// the first messages are missing that the user has not read; no gap has the
+/// ID of a message. Once these are here, the first of them takes the place of
+/// what was there before.
 class WindowPlace {
-  /// The message to show first: the one that the window was opened at.
-  /// `None`: the end of the conversation.
+  /// What to show first: where the window opened. `None`: the end of the
+  /// conversation.
   final String? messageId;
 
-  /// The first message that was unread when the window opened, above which
-  /// the app draws the line "new messages". It may lie outside the window.
+  /// Where that begins which was unread when the window opened: the app
+  /// draws the line "new messages" above it. It may lie outside the window.
   final String? firstUnread;
 
   const WindowPlace({this.messageId, this.firstUnread});
@@ -1289,8 +1302,8 @@ sealed class WindowStart with _$WindowStart {
   /// At the latest messages.
   const factory WindowStart.latest() = WindowStart_Latest;
 
-  /// At the first message the user has not read; at the latest ones when
-  /// there is none.
+  /// At the first message the user has not read, or at the gap where it is
+  /// missing; at the latest ones when there is none.
   const factory WindowStart.firstUnread() = WindowStart_FirstUnread;
 
   /// At the first unread message that mentions the user; as

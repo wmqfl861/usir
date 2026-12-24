@@ -1194,7 +1194,7 @@ def test_the_hours_of_rooms_that_need_none_are_forgotten_after_a_day() -> None:
     part = retention(server)
     for room_id in (here, gone, announcements):
         say(server, room_id)
-    server.api.rooms.pop(gone)
+    resolve(server.api._hs.pagination.purge_room(gone, force=True))
     resolve(part.round())
     assert set(resolve(part.store.oldest_hours())) == {here, gone, announcements}
     server.api.clock.advance(DAY_MS)

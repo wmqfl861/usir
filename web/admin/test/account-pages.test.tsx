@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The accounts page against a stand-in admin API: looking up and listing, what became of an
-// account before and its communities, suspending and lifting, and deactivating only after the
-// appeal period with the account ID typed again.
+// account before and its communities, suspending, what its owner is told about it, lifting, and
+// deactivating only after the appeal period with the account ID typed again.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsPage } from "../src/account-pages.tsx";
 import { AdminApi } from "../src/api.ts";
 import type { Account } from "../src/governance.ts";
+import { REPORT_REASONS } from "../src/reports.ts";
 import {
   ACCOUNT_TEXT as A,
   ACCOUNT_STATES,
   ACCOUNT_TIERS,
   COMMON_TEXT as C,
   formatTime,
+  reasonLabel,
   SUBJECT_TEXT as S,
 } from "../src/strings.ts";
 import { called, defined, dom, type Overrides } from "./dom.ts";
@@ -111,6 +113,9 @@ function found(): HTMLElement {
   }
   return entry;
 }
+
+/** What the entry quotes: what the owner was told, and the note. */
+const notes = () => [...found().querySelectorAll(".note")].map((note) => note.textContent);
 
 describe("finding accounts", () => {
   it("lists the suspended accounts a page at a time, and the deactivated ones", async () => {
@@ -298,7 +303,7 @@ describe("suspending", () => {
 
     page.click(page.button(A.suspend, found()));
     for (const hint of A.suspendHints) expect(found().textContent).toContain(hint);
-    page.type(found().querySelector("textarea"), "  群发广告 ");
+    page.type(found().querySelector("textarea[name=note]"), "  群发广告 ");
     page.submit(found().querySelector("form"));
 
     expect(await called(server, "PUT", `${ALICE_PATH}/suspension`)).toEqual({
@@ -321,13 +326,82 @@ describe("suspending", () => {
     await lookUp(server, suspended());
 
     page.click(page.button(A.editNote, found()));
-    const note = found().querySelector("textarea") as HTMLTextAreaElement;
+    const note = found().querySelector("textarea[name=note]") as HTMLTextAreaElement;
     expect(note.value).toBe("群发广告");
     page.type(note, "   ");
     page.submit(found().querySelector("form"));
 
     expect(await called(server, "PUT", `${ALICE_PATH}/suspension`)).toEqual({ v: 1 });
     await vi.waitFor(() => expect(found().textContent).not.toContain(C.note("群发广告")));
+  });
+
+  it("tells the owner which rule it was and what the operator writes, not the note", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    const told = { reason: "spam", message: "在三个社群里发广告。\n申诉请写信到 ops@example.org" };
+    const answer = suspended({ told, note: "三个人举报" });
+    server.answer("PUT", `${ALICE_PATH}/suspension`, 200, { v: 1, account: answer });
+    show(server);
+    await lookUp(server, account());
+
+    page.click(page.button(A.suspend, found()));
+    expect(found().textContent).toContain(A.tellHint);
+    const reasons = found().querySelector("select[name=reason]") as HTMLSelectElement;
+    expect([...reasons.options].map((option) => option.value)).toEqual(["", ...REPORT_REASONS]);
+    expect(reasons.value).toBe("");
+    page.choose(reasons, told.reason);
+    page.type(found().querySelector("textarea[name=message]"), ` ${told.message}\n`);
+    page.type(found().querySelector("textarea[name=note]"), "三个人举报");
+    page.submit(found().querySelector("form"));
+
+    expect(await called(server, "PUT", `${ALICE_PATH}/suspension`)).toEqual({
+      v: 1,
+      note: "三个人举报",
+      told,
+    });
+    await becomes("suspended");
+    expect(notes()).toEqual([
+      A.toldReason(reasonLabel("spam")),
+      A.toldMessage(told.message),
+      C.note("三个人举报"),
+    ]);
+  });
+
+  it("changes what the owner is told, down to nothing", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    server.answer("PUT", `${ALICE_PATH}/suspension`, 200, { v: 1, account: suspended() });
+    show(server);
+    const before = { reason: "minors", message: "见使用规则。" };
+    await lookUp(server, suspended({ told: before }));
+
+    page.click(page.button(A.editNote, found()));
+    const reason = found().querySelector("select[name=reason]") as HTMLSelectElement;
+    const message = found().querySelector("textarea[name=message]") as HTMLTextAreaElement;
+    expect({ reason: reason.value, message: message.value }).toEqual(before);
+    page.choose(reason, "");
+    page.type(message, " ");
+    page.submit(found().querySelector("form"));
+
+    // The note is as it was.
+    expect(await called(server, "PUT", `${ALICE_PATH}/suspension`)).toEqual({
+      v: 1,
+      note: "群发广告",
+    });
+    await vi.waitFor(() => expect(found().textContent).toContain(A.toldNothing));
+    expect(notes()).toEqual([C.note("群发广告")]);
+  });
+
+  it("says so when the owner is not told why, but not of an account in good standing", async () => {
+    const server = new FakeServer();
+    nothingListed(server);
+    show(server);
+    await lookUp(server, suspended());
+    expect(found().textContent).toContain(A.toldNothing);
+    await lookUp(server, account());
+    expect(found().textContent).not.toContain(A.toldNothing);
+    await lookUp(server, account({ state: "deactivated", deactivated_ts: NOW }));
+    expect(found().textContent).not.toContain(A.toldNothing);
   });
 
   it("lifts a suspension", async () => {

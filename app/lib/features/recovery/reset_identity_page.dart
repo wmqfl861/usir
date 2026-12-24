@@ -2,6 +2,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
@@ -13,6 +14,7 @@ import '../common/common.dart';
 import '../keys/key_texts.dart';
 import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
+import '../security/alert_page.dart';
 import 'l10n/recovery_localizations.dart';
 import 'set_recovery_page.dart';
 
@@ -20,6 +22,9 @@ import 'set_recovery_page.dart';
 /// ones that it has, or somebody else may have them: says what that does,
 /// has the user set up a new recovery key or password with it, and says what
 /// is left to do afterwards. Closes with true once it is done.
+///
+/// The key of a key identity opens the new ones as well. Once somebody else is
+/// known to have it, this leads to what helps instead: replacing the key.
 class ResetIdentityPage extends StatefulWidget {
   const ResetIdentityPage({super.key});
 
@@ -75,7 +80,10 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
       final state when _isDone => _done(context, state),
       final state => ListenableBuilder(
         listenable: _reset,
-        builder: (context, _) => _before(context, state),
+        builder: (context, _) =>
+            state.alerts.contains(SecurityAlert.keyLeaked) && !_reset.running
+            ? const AlertPage(alert: SecurityAlert.keyLeaked)
+            : _before(context, state),
       ),
     },
   );
@@ -153,11 +161,18 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
                 ),
             ],
           ),
-          ActionError(action: _reset, describe: storedKeyErrorText),
+          ActionError(action: _reset, describe: _whyNot),
         ],
       ),
     );
   }
+
+  /// What went wrong. That the key was replaced before is the one thing that
+  /// the core library does not support here.
+  static String _whyNot(BuildContext context, UsirError error) =>
+      error.code == 'USIR_CLIENT_UNSUPPORTED'
+      ? RecoveryLocalizations.of(context).recoveryResetReplaced
+      : storedKeyErrorText(context, error);
 
   Widget _done(BuildContext context, SecurityState state) {
     final texts = RecoveryLocalizations.of(context);

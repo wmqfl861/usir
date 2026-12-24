@@ -21,15 +21,16 @@ use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
     draft_record,
 };
+use usir_types::secret_store::codes::LOST;
 use usir_types::{
     Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp, UserId,
-    UsirError,
+    UsirError, secret_store,
 };
 
 use crate::claim::Claim;
 use crate::connection::{self, Access, ArchiveKey, error};
-use crate::migrate::{Module, migrate};
-use crate::worker::Workers;
+use crate::migrate::{Module, is_current, migrate};
+use crate::worker::{Occupied, Workers};
 
 /// Every module with tables in the archive.
 const MODULES: &[Module] = &[Module {
@@ -62,7 +63,8 @@ pub struct SqlArchive {
     /// Closed before the writer: the last connection to close moves the WAL
     /// into the file, which only the writer may do.
     readers: Workers,
-    writer: Workers,
+    /// `None` when it is open only to be read ([`Self::open_to_read`]).
+    writer: Option<Workers>,
     subscribers: Subscribers,
     /// Given up once both are closed.
     _claim: Claim,
@@ -70,25 +72,35 @@ pub struct SqlArchive {
 
 type Subscribers = Arc<Mutex<Vec<UnboundedSender<Vec<ArchiveChange>>>>>;
 
+/// Nothing is written into the archive as long as this is here, which keeps
+/// it open.
+pub struct Paused {
+    /// Dropped first: the archive waits for its writer.
+    _writer: Occupied,
+    _archive: Arc<SqlArchive>,
+}
+
 impl SqlArchive {
     /// Opens the archive of `config`, and brings its tables up to date. If
     /// there is none, creates it with a new key from `rng`, which goes into
     /// `secrets` first.
     ///
     /// Fails, and leaves the files as they are:
-    /// - with [`codes::KEY_MISSING`] when there is an archive but no key:
-    ///   a new key would not open it;
+    /// - with [`codes::KEY_MISSING`] when there is an archive but no key, or
+    ///   one that nobody will ever read again ([`LOST`]): a new key would not
+    ///   open it;
     /// - with [`codes::UNREADABLE`] when the key does not open the file, or
     ///   the file is damaged;
     /// - with [`codes::TOO_NEW`] when a newer version of the app wrote it;
     /// - with [`codes::BUSY`] while it is open, in this process at once and in
-    ///   another one after some seconds.
+    ///   another one after some seconds;
+    /// - with the error of `secrets` when the key cannot be read right now.
     pub async fn open(config: &ArchiveConfig, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<Self> {
         let dir = fs::create_dir_all(&config.dir).and_then(|()| config.dir.canonicalize());
-        let claim = Claim::take(dir.map_err(|e| file_error("create the directory", &e))?)?;
+        let dir = dir.map_err(|e| file_error("create the directory", &e))?;
         let path = config.dir.join(FILE_NAME);
+        let claim = Claim::take(dir, Access::Write, || connection::check_header(&path))?;
         let key = archive_key(&path, &config.key_name, secrets, rng).await?;
-        connection::check_header(&path)?;
         let writer = {
             let (path, key) = (path.clone(), key.clone());
             Workers::start("archive-write", 1, move || {
@@ -104,22 +116,84 @@ impl SqlArchive {
         .await?;
         Ok(Self {
             readers,
-            writer,
+            writer: Some(writer),
             subscribers: Subscribers::default(),
             _claim: claim,
         })
+    }
+
+    /// Opens the archive of `config` to look something up beside whoever has
+    /// it open, in this process or in another one. It shows each commit as
+    /// soon as that is done. What would change the archive fails with
+    /// `Unsupported`, and [`Archive::changes`] tells nothing.
+    ///
+    /// `None` while there is nothing to look at: no archive, no key that
+    /// opens it, or tables that another version of the app made. Only opening
+    /// the app changes that; this leaves everything as it is.
+    ///
+    /// For a moment, such as for a notification: as long as it is open, the
+    /// log of the commits may grow, and iOS may end a process that it suspends
+    /// meanwhile.
+    ///
+    /// Fails with [`codes::UNREADABLE`] as [`Self::open`] does, and with
+    /// [`codes::BUSY`] while the archive is being made or brought up to date
+    /// for more than some seconds.
+    pub async fn open_to_read(config: &ArchiveConfig, secrets: &dyn SecretStore) -> Result<Option<Self>> {
+        let path = config.dir.join(FILE_NAME);
+        // SQLite makes an empty file first.
+        match fs::metadata(&path) {
+            Ok(file) if file.len() > 0 => {}
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(file_error("look for the archive", &e)),
+            _ => return Ok(None),
+        }
+        let key = match secrets.get(&config.key_name).await {
+            Ok(Some(secret)) => ArchiveKey::from_secret(secret)?,
+            Ok(None) => return Ok(None),
+            Err(e) if e.code == secret_store::codes::LOST => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let dir = config
+            .dir
+            .canonicalize()
+            .map_err(|e| file_error("find the archive", &e))?;
+        let claim = Claim::take(dir, Access::Read, || connection::check_header(&path))?;
+        let readers = Workers::start("archive-look", 1, move || connection::open(&path, &key, Access::Read)).await?;
+        if !readers.run(|conn| is_current(conn, MODULES)).await? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            readers,
+            writer: None,
+            subscribers: Subscribers::default(),
+            _claim: claim,
+        }))
+    }
+
+    fn writer(&self) -> Result<&Workers> {
+        let writer = self.writer.as_ref();
+        writer.ok_or_else(|| UsirError::unsupported("archive: it is open only to be read"))
     }
 
     /// Moves the log of the last commits into the archive's file and empties
     /// it. For when the app goes to the background: a damaged log loses
     /// commits, and what was deleted stands in the file until then.
     pub async fn settle(&self) -> Result<()> {
-        self.writer
-            .run(|conn| {
-                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-                    .map_err(|e| error("empty the log", &e))
-            })
+        self.writer()?
+            .run(|conn| empty_log(conn).map_err(|e| error("empty the log", &e)))
             .await
+    }
+
+    /// Does what [`Self::settle`] does, and then writes nothing until the
+    /// answer is dropped; what is handed over waits for that. For a system
+    /// that freezes the app and ends it when that happens in the middle of a
+    /// write, as iOS does.
+    pub async fn pause(self: &Arc<Self>) -> Result<Paused> {
+        // A log that stays as it is does no harm.
+        let writer = self.writer()?.occupy(|conn| drop(empty_log(conn)));
+        Ok(Paused {
+            _writer: writer.await?,
+            _archive: Arc::clone(self),
+        })
     }
 
     /// Hands `changes` to every subscriber. On the writer's thread, so that
@@ -153,8 +227,12 @@ impl SqlArchive {
 /// The key of the archive at `path`: the one in `secrets`, or a new one if
 /// there is neither a key nor an archive.
 async fn archive_key(path: &Path, name: &str, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<ArchiveKey> {
-    if let Some(secret) = secrets.get(name).await? {
-        return ArchiveKey::from_secret(secret);
+    match secrets.get(name).await {
+        Ok(Some(secret)) => return ArchiveKey::from_secret(secret),
+        Ok(None) => {}
+        // It is gone just the same.
+        Err(e) if e.code == LOST => {}
+        Err(e) => return Err(e),
     }
     match fs::metadata(path) {
         Ok(file) if file.len() > 0 => {
@@ -172,6 +250,11 @@ async fn archive_key(path: &Path, name: &str, secrets: &dyn SecretStore, rng: &d
     Ok(key)
 }
 
+/// Moves the log into the file.
+fn empty_log(conn: &Connection) -> rusqlite::Result<()> {
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+}
+
 /// The path stays out: it can have the account's name in it.
 fn file_error(step: &str, err: &io::Error) -> UsirError {
     UsirError::internal(format!("archive: {step}: {:?}", err.kind()))
@@ -181,7 +264,7 @@ fn file_error(step: &str, err: &io::Error) -> UsirError {
 impl Archive for SqlArchive {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
         let subscribers = Arc::clone(&self.subscribers);
-        self.writer
+        self.writer()?
             .run(move |conn| {
                 for mutation in &mutations {
                     mutation.check()?;
@@ -321,7 +404,7 @@ impl Archive for SqlArchive {
 
     async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
         let subscribers = Arc::clone(&self.subscribers);
-        self.writer
+        self.writer()?
             .run(move |conn| {
                 let tx = conn
                     .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -893,6 +976,7 @@ fn invalid(column: usize, why: &'static str) -> rusqlite::Error {
 #[cfg(test)]
 mod tests {
     use usir_testkit::platform::{MemorySecretStore, SeededRng};
+    use usir_types::SecretBytes;
 
     use super::*;
 
@@ -916,8 +1000,13 @@ mod tests {
         connection::open(&config.dir.join(FILE_NAME), &key, Access::Write).unwrap()
     }
 
+    async fn look(config: &ArchiveConfig, secrets: &MemorySecretStore) -> Option<SqlArchive> {
+        SqlArchive::open_to_read(config, secrets).await.unwrap()
+    }
+
     /// An app that went back to an earlier version says so and leaves the
-    /// archive alone; the newer version still opens it.
+    /// archive alone; the newer version still opens it. Only that version
+    /// reads it, also where nobody opens the app.
     #[test]
     fn an_older_app_leaves_the_archive_alone() {
         usir_testkit::block_on(async {
@@ -938,8 +1027,111 @@ mod tests {
             let refused = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await;
             let err = refused.err().expect("a newer archive");
             assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Unsupported, codes::TOO_NEW));
+            assert!(look(&config, &secrets).await.is_none());
+            set_version(version - 1);
+            assert!(look(&config, &secrets).await.is_none());
             set_version(version);
+            assert!(look(&config, &secrets).await.is_some());
             assert!(SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.is_ok());
+        });
+    }
+
+    /// Whether this process holds the lock on the archive's file that
+    /// everybody holds who has it open.
+    #[cfg(target_os = "linux")]
+    fn is_locked(config: &ArchiveConfig) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        // Without opening the file, and so without taking the lock away.
+        let inode = fs::metadata(config.dir.join(FILE_NAME)).unwrap().ino();
+        let (owner, range) = (format!(" {} ", std::process::id()), format!(":{inode} 1073741826 "));
+        // The kernel gives the list piece by piece: while other tests take
+        // and leave their locks, one that is there can be missing.
+        (0..20).any(|_| {
+            let locks = fs::read_to_string("/proc/locks").unwrap();
+            locks.lines().any(|lock| lock.contains(&owner) && lock.contains(&range))
+        })
+    }
+
+    /// Without its lock, another process could take the log of the commits
+    /// from the app. SQLite looks twice since its version 3.51, but asks
+    /// everybody all the same to leave its locks alone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn whoever_comes_second_leaves_the_first_its_lock() {
+        usir_testkit::block_on(async {
+            let (_dir, config, secrets) = archive().await;
+            assert!(!is_locked(&config));
+            let app = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+            assert!(is_locked(&config));
+            for _ in 0..2 {
+                look(&config, &secrets).await.unwrap();
+                assert!(is_locked(&config));
+            }
+            drop(app);
+            assert!(!is_locked(&config));
+
+            let look = look(&config, &secrets).await.unwrap();
+            assert!(is_locked(&config));
+            for _ in 0..2 {
+                let app = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+                assert!(is_locked(&config));
+                drop(app);
+                assert!(is_locked(&config));
+            }
+            drop(look);
+            assert!(!is_locked(&config));
+        });
+    }
+
+    /// Set for a process that opens the archive in this directory to write,
+    /// with this key in hexadecimal, and says what comes of it.
+    const OTHERS_DIR: &str = "USIR_TEST_ARCHIVE_DIR";
+    const OTHERS_KEY: &str = "USIR_TEST_ARCHIVE_KEY";
+
+    /// The app was opened while somebody looked something up, and is in the
+    /// middle of a commit: another process waits for its end, and gives up
+    /// after some seconds.
+    #[test]
+    fn nobody_else_writes_into_a_commit() {
+        if let (Some(dir), Ok(key)) = (std::env::var_os(OTHERS_DIR), std::env::var(OTHERS_KEY)) {
+            let config = ArchiveConfig {
+                dir: dir.into(),
+                key_name: KEY.to_owned(),
+            };
+            let digits = |n| u8::from_str_radix(&key[2 * n..2 * n + 2], 16).unwrap();
+            let key = SecretBytes::new((0..key.len() / 2).map(digits).collect());
+            return usir_testkit::block_on(async {
+                let secrets = MemorySecretStore::default();
+                secrets.put(KEY, key).await.unwrap();
+                let opened = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await;
+                println!("it says {}", opened.err().map_or("yes".to_owned(), |err| err.code));
+            });
+        }
+        usir_testkit::block_on(async {
+            let (_dir, config, secrets) = archive().await;
+            let key = secrets.get(KEY).await.unwrap().unwrap();
+            let key: String = key.expose().iter().map(|byte| format!("{byte:02x}")).collect();
+            let others = || {
+                let test = "archive::tests::nobody_else_writes_into_a_commit";
+                let run = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", test, "--nocapture"])
+                    .env(OTHERS_DIR, &config.dir)
+                    .env(OTHERS_KEY, &key)
+                    .output()
+                    .unwrap();
+                String::from_utf8(run.stdout).unwrap()
+            };
+            let look = look(&config, &secrets).await.unwrap();
+            let app = SqlArchive::open(&config, &secrets, &SeededRng::new(1)).await.unwrap();
+            let writer = app.writer().unwrap();
+            let commit = writer.occupy(|conn| conn.execute_batch("BEGIN IMMEDIATE").unwrap());
+            let commit = commit.await.unwrap();
+            assert!(others().contains(&format!("it says {}", codes::BUSY)));
+            drop(commit);
+            let end = writer.run(|conn| conn.execute_batch("COMMIT").map_err(|e| error("commit", &e)));
+            end.await.unwrap();
+            assert!(others().contains("it says yes"));
+            assert!(look.conversations().await.unwrap().is_empty());
         });
     }
 

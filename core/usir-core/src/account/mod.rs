@@ -606,7 +606,7 @@ impl Inner {
             return Ok(state.read_only(reason));
         }
         let login = match &entry.device {
-            Some(device) => self.open_device(&entry.server, device).await,
+            Some(device) => self.open_device(&entry.server, device).await?,
             None => None,
         };
         // Without its device the account is still here to read. This is not

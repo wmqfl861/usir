@@ -13,10 +13,11 @@ use futures::stream::{BoxStream, select, unfold};
 use futures::{Stream, StreamExt};
 use tokio::sync::watch;
 use usir_store::SqlArchive;
-use usir_types::{Result, UserId, UsirError};
+use usir_types::error::codes;
+use usir_types::{ErrorKind, LifecycleState, Result, UserId, UsirError};
 
 use super::{Modules, Online};
-use crate::account::State;
+use crate::account::{Account, State};
 
 /// What there is of the account on this phone.
 #[derive(Clone)]
@@ -79,9 +80,10 @@ impl Online {
     /// Calls `work` with what works for the account. Waits when the login has
     /// only just begun. Fails with `USIR_CLIENT_NO_SESSION` without a login,
     /// and with `USIR_CLIENT_CLOSED` while everything rests, or when the
-    /// modules end before `work` does; that stops where it is then. When
-    /// `work` fails because the server says that the login is over, it is over
-    /// here as well.
+    /// modules end before `work` does; that stops where it is then. When they
+    /// end because the system suspends the app, `work` took too long
+    /// (`USIR_CLIENT_TIMEOUT`). When `work` fails because the server says that
+    /// the login is over, it is over here as well.
     ///
     /// What this gives does not hold on to the app: a task that goes on by
     /// itself ends when the app closes.
@@ -90,27 +92,15 @@ impl Online {
         F: Future<Output = Result<T>>,
         W: FnOnce(Modules) -> F,
     {
-        let (mut view, account) = (self.view(), self.account.clone());
-        async move {
-            let modules = loop {
-                match view.now() {
-                    Some(Present::AtWork(modules)) => break modules,
-                    Some(_) if view.is_logged_in() => return Err(UsirError::closed("everything rests")),
-                    Some(_) => return Err(UsirError::no_session()),
-                    None if view.changed().await => {}
-                    None => return Err(closing()),
-                }
-            };
-            let device = modules.login.device_id.clone();
-            let done = tokio::select! {
-                biased;
-                done = work(modules) => done,
-                _ = view.modules.changed() => Err(UsirError::closed("what works for the account has ended")),
-            };
-            if let Err(refusal) = &done {
-                account.refused(&device, refusal).await;
-            }
-            done
+        self.calls().with(work)
+    }
+
+    /// The same for what makes its calls later.
+    pub(super) fn calls(&self) -> Calls {
+        Calls {
+            view: self.view(),
+            account: self.account.clone(),
+            lifecycle: self.host.lifecycle(),
         }
     }
 
@@ -147,6 +137,48 @@ impl Online {
             modules: self.modules.clone(),
             rests: self.resting.is_wanted(),
         }
+    }
+}
+
+/// [`Online::with`] without the app: this does not hold on to it either, and
+/// fails once it is closed.
+#[derive(Clone)]
+pub(super) struct Calls {
+    view: View,
+    account: Account,
+    lifecycle: watch::Receiver<LifecycleState>,
+}
+
+impl Calls {
+    pub(super) async fn with<T, F, W>(self, work: W) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+        W: FnOnce(Modules) -> F,
+    {
+        let Self {
+            mut view,
+            account,
+            lifecycle,
+        } = self;
+        let modules = loop {
+            match view.now() {
+                Some(Present::AtWork(modules)) => break modules,
+                Some(_) if view.is_logged_in() => return Err(UsirError::closed("everything rests")),
+                Some(_) => return Err(UsirError::no_session()),
+                None if view.changed().await => {}
+                None => return Err(closing()),
+            }
+        };
+        let device = modules.login.device_id.clone();
+        let done = tokio::select! {
+            biased;
+            done = work(modules) => done,
+            _ = view.modules.changed() => Err(cut_short(*lifecycle.borrow())),
+        };
+        if let Err(refusal) = &done {
+            account.refused(&device, refusal).await;
+        }
+        done
     }
 }
 
@@ -195,11 +227,20 @@ where
     states.filter(is_news).boxed()
 }
 
+/// Why a call stops there when the modules have ended.
+fn cut_short(lifecycle: LifecycleState) -> UsirError {
+    match lifecycle {
+        LifecycleState::Suspending => UsirError::new(ErrorKind::Network, codes::TIMEOUT, "the system suspends the app"),
+        _ => UsirError::closed("what works for the account has ended"),
+    }
+}
+
 fn closing() -> UsirError {
     UsirError::closed("the app is closing")
 }
 
 /// Sees what there is of the account.
+#[derive(Clone)]
 struct View {
     account: watch::Receiver<State>,
     modules: watch::Receiver<Option<Modules>>,

@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Builds and signs a release of the app (app/release/README.md, docs/adr/0035).
+# Started by hand, on main:
+#
+#   build  both packages for Android, from scratch. The code of hundreds of
+#          others runs here, so there is no key, and nothing comes from the
+#          caches, which other runs fill
+#   sign   signs them once the project owner has approved it: the keys are in
+#          the environment app-release. Nothing runs here but the JDK, Android's
+#          build tools and app/android/sign_release.sh
+#   list   writes the list in which the app from the website looks for updates.
+#          No app takes it before the project owner has signed it, on a
+#          computer of their own
+#   page   puts all of it on a page of GitHub. It is the only one that can write
+#          to the repository, and runs nothing of others
+#
+# A trial does the same on any branch with keys that it makes up, and publishes
+# nothing. The packages for iPhones are not here yet: they need Apple's
+# developer account.
+
+name: app-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: 只试一遍：密钥临时做，什么都不发布
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-release${{ inputs.trial && format('-trial-{0}', github.ref) || '' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build
+    if: inputs.trial || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+      sums: ${{ steps.packages.outputs.sums }}
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The releases so far are tags.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/release/requirements-locked.txt
+      - id: version
+        name: what is to be released
+        run: app/release/app_release.py ${{ inputs.trial && '--trial' || '' }} version | tee -a "$GITHUB_OUTPUT"
+      - name: toolchains
+        timeout-minutes: 20
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          java -version
+      - name: dependencies
+        run: |
+          (cd app && flutter pub get --enforce-lockfile)
+          mkdir -p ~/.gradle/init.d
+          cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
+      - name: for the store
+        # Google Play makes its packages out of the bundle. What can be looked
+        # at are packages, so those are built as well.
+        run: |
+          (cd app &&
+            flutter build appbundle --release --target-platform android-arm64,android-x64 &&
+            flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64)
+          app/android/check_release.sh --bundle app/build/app/outputs/bundle/release/app-release.aab \
+            app/build/app/outputs/flutter-apk/app-*-release.apk
+      - name: for the website
+        run: |
+          (cd app && flutter build apk --release --target-platform android-arm64 --dart-define=USIR_WEBSITE=true)
+          app/android/check_release.sh --website app/build/app/outputs/flutter-apk/app-release.apk
+      - id: packages
+        name: both under their names
+        env:
+          NAME: usir-${{ steps.version.outputs.name }}
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          mv app/build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/packages/$NAME.apk"
+          mv app/build/app/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/packages/$NAME.aab"
+          cd "$RUNNER_TEMP/packages"
+          { echo 'sums<<END'; sha256sum -- *; echo END; } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          # GitHub waits as long for somebody to approve the next job.
+          retention-days: 30
+
+  sign:
+    # app/release/app_release.py looks for "sign", and passes over the trials.
+    name: ${{ inputs.trial && 'sign (trial)' || 'sign' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ !inputs.trial && 'app-release' || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: sign
+        env:
+          NAME: usir-${{ needs.build.outputs.version }}
+          SUMS: ${{ needs.build.outputs.sums }}
+          ANDROID_APP_KEY: ${{ secrets.ANDROID_APP_KEY }}
+          ANDROID_APP_KEY_PASSWORD: ${{ secrets.ANDROID_APP_KEY_PASSWORD }}
+          ANDROID_UPLOAD_KEY: ${{ secrets.ANDROID_UPLOAD_KEY }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: |
+          (cd "$RUNNER_TEMP/unsigned" && sha256sum --check --strict <<<"$SUMS")
+          app/android/sign_release.sh ${{ inputs.trial && '--trial' || '' }} "$RUNNER_TEMP/signed" \
+            "$RUNNER_TEMP/unsigned/$NAME.apk" "$RUNNER_TEMP/unsigned/$NAME.aab"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          retention-days: 7
+
+  list:
+    name: list
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v7
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - run: pip install -r tools/release/requirements-locked.txt
+      - name: the list
+        run: app/release/app_release.py ${{ inputs.trial && '--trial' || '' }} list "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: list
+          path: ${{ runner.temp }}/signed/release.json
+          if-no-files-found: error
+          retention-days: 7
+
+  page:
+    name: page
+    if: ${{ !inputs.trial }}
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the page and its tag
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v7
+        with:
+          name: list
+          path: ${{ runner.temp }}/signed
+      - name: the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(jq -er .version_name "$RUNNER_TEMP/signed/release.json")"
+          {
+            jq -r '.notes["zh-Hans"], "", .notes.en, ""' app/release/release.json
+            echo "\`usir-$VERSION.apk\` 是官网的安装包。\`usir-$VERSION.aab\` 只用来上传到 Google Play，手机装不了。"
+          } | gh release create "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "App $VERSION" --notes-file - --prerelease "$RUNNER_TEMP"/signed/*

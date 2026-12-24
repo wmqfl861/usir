@@ -11,9 +11,11 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/backup/export_backup_page.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/keys/key_file_check_page.dart';
 import 'package:usir_app/features/keys/key_words_check_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
@@ -247,6 +249,19 @@ void main() {
       expect(find.textContaining('备份是对的'), findsOneWidget);
       await tapOn(tester, key('alert.logOut'));
       expect(find.byType(LogOutPage), findsOneWidget);
+    });
+
+    testWidgets('has to reach the server to say what a backup is worth', (
+      tester,
+    ) async {
+      final core = _core(alert);
+      core.phone.serverError = MockErrors.offline;
+      await _open(tester, core, alert);
+      await tapOn(tester, key('alert.checkWords'));
+      await _checkWords(tester, _key);
+      expect(find.byType(ErrorNotice), findsOneWidget);
+      await goBack(tester);
+      expect(key('alert.logOut'), findsNothing);
     });
 
     testWidgets('a key file will do, too', (tester) async {

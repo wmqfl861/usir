@@ -132,9 +132,6 @@
 //!
 //! A member reports another one, or a message, to the owner and admins with
 //! [`Engine::report`], from phone to phone: see [`reports`].
-//!
-//! Still to come: the unread counts of the channels (WP3's channel
-//! conversations).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -377,6 +374,10 @@ struct Followed {
     /// applied again, and no sync item tells of the newer application: see
     /// [`Engine::is_outdated`].
     left: bool,
+    /// When the account last did something about its membership in the space
+    /// that this device has heard of, before the member the space has now:
+    /// see [`Followed::own_until`].
+    own_until: Option<Timestamp>,
     /// The application or the invitation that waits is one that this device
     /// made or heard of from the server. Otherwise a backup brought it, and
     /// it may be over.
@@ -416,6 +417,7 @@ impl Followed {
             inviting: BTreeMap::new(),
             closed: None,
             left: false,
+            own_until: None,
             waits: false,
             changes: Changes::default(),
             refused: BTreeMap::new(),
@@ -439,6 +441,23 @@ impl Followed {
     /// now.
     fn may_be_outdated(&self, me: &UserId) -> bool {
         self.known != Known::Server && self.space.membership_of(me) == Some(Membership::Join)
+    }
+
+    /// When the account last did something about its membership in the space
+    /// that this device has heard of, by the clock of the account's server.
+    /// What it did before that counts no more.
+    fn own_until(&self, me: &UserId) -> Option<Timestamp> {
+        let own = self.space.members.get(me);
+        let own = own.filter(|own| !own.assumed && own.sender == *me);
+        self.own_until.max(own.and_then(|own| own.since))
+    }
+
+    /// Whether the account was out of the space and came back by `entry`, an
+    /// event of its own membership, without this device having had a part in
+    /// it, or having heard that the account was out.
+    fn came_back(&self, me: &UserId, entry: &StateEntry) -> bool {
+        let joined_here = self.space.members.get(me).is_some_and(|own| own.assumed);
+        entry.enters() && !joined_here && entry.ts > self.own_until(me)
     }
 
     /// The view of it, without a handle for whoever sent an invitation.
@@ -483,7 +502,6 @@ const UNKNOWN_CHANNEL: ChannelState = ChannelState {
     membership: None,
     joined_at: None,
     joined_via: JoinedVia::Reconciler,
-    unread: 0,
 };
 
 /// The app joins no channel of a community on its own for a while
@@ -1098,7 +1116,7 @@ impl Engine {
             // and takes back the invitations to others, once the member is
             // out of the space.
             if self.own_channel(space, &room).await.is_ok() && self.matrix.leave(&room).await.is_ok() {
-                self.set_channel_membership(space, &room, Membership::Leave, None);
+                self.set_channel_membership(space, &room, Membership::Leave, None, None);
             }
         }
         let ended = match self.matrix.leave(space).await {
@@ -1771,9 +1789,9 @@ impl Engine {
         };
         let own = entry.event_type == "m.room.member" && entry.state_key == self.me.as_str();
         let community_event = entry.event_type != "m.room.member";
-        if own && self.is_outdated(space, &entry) {
+        if own && (self.is_outdated(space, &entry) || self.is_history(space, &entry).await?) {
             self.persist(space).await?;
-            return Ok(Vec::new());
+            return self.follow_up(space).await;
         }
         if own && self.ends_invitation(space, &entry) {
             return self.forget(space).await;
@@ -1792,7 +1810,11 @@ impl Engine {
                 return Ok(Vec::new());
             };
             let before = f.space.membership_of(&me);
+            let came_back = own && f.came_back(&me, &entry);
             f.space.apply(&entry);
+            if own && entry.sender == me {
+                f.own_until = f.own_until.max(entry.ts);
+            }
             let by_service = f.space.service.as_ref() == Some(&entry.sender);
             let unheard = f
                 .changes
@@ -1806,7 +1828,7 @@ impl Engine {
                 inner.invitations.remove(space);
             }
             if own && after == Some(Membership::Join) {
-                let anew = before != Some(Membership::Join);
+                let anew = came_back || before != Some(Membership::Join);
                 if anew {
                     Self::new_membership_period(f, &mut inner.gave_up, self.clock.now());
                 }
@@ -1841,7 +1863,8 @@ impl Engine {
         }
         if own || community_event || load || kept {
             self.persist(space).await?;
-        } else if let Some(member) = member.filter(|member| self.is_kept(space, member)) {
+        }
+        if let Some(member) = member.filter(|member| self.is_kept(space, member)) {
             self.keep_people(space, &BTreeSet::from([member])).await?;
         }
         let mut updates = vec![Update::Changed(space.clone())];
@@ -1888,6 +1911,41 @@ impl Engine {
         }
     }
 
+    /// Whether this event of the member's own membership was over before what
+    /// the engine has of it. For some time after an account came to a room
+    /// its server may take it for new there once more, and gives it the
+    /// room's last events again: how it applied, was invited, or was in the
+    /// room before and left. The device has the last of these events by now,
+    /// and hands it over after them.
+    async fn is_history(&self, space: &RoomId, entry: &StateEntry) -> Result<bool> {
+        let told = membership(&entry.content);
+        let is_in = told != Some(Membership::Join) && self.is_in_by_now(space).await?;
+        let mut inner = self.lock();
+        let Some(f) = inner.followed.get_mut(space) else {
+            return Ok(false);
+        };
+        if is_in {
+            // Only a community that asks for approval can be applied to.
+            f.space.seen_encrypted |= told == Some(Membership::Knock);
+            return Ok(true);
+        }
+        // A join of an account that is out always counts: the clock of its
+        // server may have gone back since it left.
+        let own = f.space.members.get(&self.me);
+        let own = own.filter(|own| [Some(own.membership), told] == [Some(Membership::Join); 2]);
+        let until = f.own_until(&self.me);
+        // Of a join that it made itself this device does not have the event yet.
+        Ok(own.is_some_and(|own| entry.ts < until || own.assumed && entry.ts == until))
+    }
+
+    /// Whether the account is in `room` by the last sync, which can be ahead
+    /// of the item that the engine is at.
+    async fn is_in_by_now(&self, room: &RoomId) -> Result<bool> {
+        let own = self.matrix.state(room, "m.room.member", self.me.as_str()).await;
+        let own = at_hand(own)?.flatten();
+        Ok(own.as_ref().and_then(membership) == Some(Membership::Join))
+    }
+
     async fn on_channel_event(&self, space: &RoomId, event: &RoomEvent) -> Result<Vec<Update>> {
         let room = &event.room_id;
         let own = event.event_type == "m.room.member" && event.state_key.as_deref() == Some(self.me.as_str());
@@ -1909,10 +1967,16 @@ impl Engine {
         let Some(m) = membership(&event.content) else {
             return Ok(Vec::new());
         };
+        // How they were out before they came back, as in the space.
+        if m != Membership::Join && self.is_in_by_now(room).await? {
+            return Ok(Vec::new());
+        }
         if m == Membership::Leave && !self.stays_out(space, event) {
             self.await_channel(space, room);
         } else {
-            self.set_channel_membership(space, room, m, Some(event.origin_server_ts));
+            let replaced = event.replaces.as_ref().and_then(|before| before.content.as_ref());
+            let before = replaced.and_then(membership);
+            self.set_channel_membership(space, room, m, Some(event.origin_server_ts), before);
         }
         self.check_shown(space, room, &event.content, event.replaces.as_ref());
         if m == Membership::Join {
@@ -1955,7 +2019,7 @@ impl Engine {
             }
         };
         if space != *room {
-            self.set_channel_membership(&space, room, Membership::Leave, None);
+            self.set_channel_membership(&space, room, Membership::Leave, None, None);
         }
         self.persist(&space).await?;
         Ok(vec![Update::Changed(space)])
@@ -2332,7 +2396,7 @@ impl Engine {
                     }
                     inner.joined_at.get(room).copied()
                 };
-                self.set_channel_membership(space, room, m, at);
+                self.set_channel_membership(space, room, m, at, None);
                 self.check_shown(space, room, &content, None);
                 true
             }
@@ -2973,6 +3037,7 @@ impl Engine {
         }
         // Only a community that asks for approval can be applied to.
         f.space.seen_encrypted |= membership == Membership::Knock;
+        f.own_until = f.own_until(&me);
         let member = f.space.members.entry(me.clone()).or_insert_with(|| SpaceMember {
             membership,
             display_name: None,
@@ -3015,7 +3080,9 @@ impl Engine {
     /// invitation came with. How the account wants to show is read again.
     fn new_membership_period(f: &mut Followed, gave_up: &mut BTreeSet<RoomId>, now: Timestamp) {
         f.space.enter();
-        f.profile.joined_again();
+        let mut channels = f.channels.values();
+        let stayed = channels.any(|state| state.membership == Some(Membership::Join));
+        f.profile.joined_again(stayed);
         f.await_invitations(now);
         gave_up.retain(|room| !f.space.lists(room));
         for state in f.channels.values_mut() {
@@ -3042,7 +3109,6 @@ impl Engine {
                     membership: Some(Membership::Join),
                     joined_at: Some(now),
                     joined_via: via,
-                    unread: 0,
                 },
             );
             f.show_after_join(room, now);
@@ -3054,10 +3120,18 @@ impl Engine {
     }
 
     /// The member's membership in a channel as an event or the server says;
-    /// `at`: the time of the event. A join the engine did not make itself
-    /// was made by the reconciler. One of a channel the member is in is about
-    /// another name or picture, and does not change since when they are.
-    fn set_channel_membership(&self, space: &RoomId, room: &RoomId, membership: Membership, at: Option<Timestamp>) {
+    /// `at`: the time of the event, `before`: the membership that it ended. A
+    /// join the engine did not make itself was made by the reconciler. One of
+    /// a channel the member is in is about another name or picture, and does
+    /// not change since when they are, unless they were out in between.
+    fn set_channel_membership(
+        &self,
+        space: &RoomId,
+        room: &RoomId,
+        membership: Membership,
+        at: Option<Timestamp>,
+        before: Option<Membership>,
+    ) {
         let mut inner = self.lock();
         if membership != Membership::Invite {
             inner.invitations.remove(room);
@@ -3067,10 +3141,17 @@ impl Engine {
         };
         let state = f.channels.entry(room.clone()).or_insert(UNKNOWN_CHANNEL);
         if membership == Membership::Join {
-            state.joined_at = if state.membership == Some(Membership::Join) {
+            let was_in = state.membership == Some(Membership::Join);
+            let came_back = before.is_some_and(|before| before != Membership::Join) && at > state.joined_at;
+            if !was_in {
+                state.joined_via = JoinedVia::Reconciler;
+            } else if came_back && before == Some(Membership::Invite) && state.joined_via == JoinedVia::OnTheirOwn {
+                // The history came with that.
+                state.joined_via = JoinedVia::Invitation;
+            }
+            state.joined_at = if was_in && !came_back {
                 earlier(at, state.joined_at)
             } else {
-                state.joined_via = JoinedVia::Reconciler;
                 at.or(state.joined_at)
             };
         }

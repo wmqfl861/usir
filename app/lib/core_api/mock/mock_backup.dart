@@ -214,7 +214,8 @@ class MockBackup {
   /// What opening it fails with, for example [MockBackupErrors.newerFormat].
   final UsirError? openError;
 
-  /// What importing it gives.
+  /// What importing it gives. What is left out then is missing when it is
+  /// opened to be read as well.
   final TransferReport report;
 
   /// What is in it.
@@ -362,6 +363,13 @@ class MockReadOnlyArchive with MockOpaque implements ReadOnlyArchive {
 
   @override
   BackupInfo info() => _info;
+
+  @override
+  MissingParts missing() => MissingParts(
+    damaged: file.damaged,
+    leftOut: file.report.leftOut,
+    needsUpdate: file.report.needsUpdate,
+  );
 
   @override
   Future<List<ArchivedConversation>> conversations() async =>
@@ -551,12 +559,19 @@ class MockBackupApi with MockOpaque implements BackupApi {
     if (security.keyReplacement == KeyReplacement.underWay) {
       throw MockSecurityErrors.keyRotationUnderWay;
     }
+    // The encryption keys go with the login. A suspended account still has
+    // that.
+    final session = phone.session.value;
+    final isLoggedIn =
+        session.phase != SessionPhase.readOnly ||
+        session.reason == SessionReason.accountSuspended;
     return _transfer(() {
       phone.files[path] = MockBackup(
         userId: phone.session.value.userId!,
         password: password,
         key: phone.key,
-        encryptionIdentity: security.encryption == EncryptionState.ready
+        encryptionIdentity:
+            isLoggedIn && security.encryption == EncryptionState.ready
             ? phone.encryptionIdentity
             : null,
       );

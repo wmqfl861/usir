@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.10.1
+  version: 0.12.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -38,6 +38,13 @@ paths:
       parameters:
         - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
         - {name: origin, in: query, required: false, schema: {enum: [local, inbound]}}
+        - name: reason
+          in: query
+          required: false
+          description: >
+            Only reports made with this reason, such as minors, those that an operator
+            looks at first.
+          schema: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
         - name: about
           in: query
           required: false
@@ -255,13 +262,26 @@ paths:
         phone, until the other side blocks it or it is deactivated. The appeal period
         (tunable governance.appeal_period_days) starts now and is fixed now: a later
         change of the tunable applies to later suspensions only. The account can be
-        deactivated only after it ends. Suspending a suspended account changes only the
-        note. Fires the account_suspended notification of the shared part. The service
-        account cannot be suspended (M_INVALID_PARAM), and a deactivated account answers
-        404.
+        deactivated only after it ends. The owner reads in the app that the account is
+        suspended, since when, until when they can appeal, and told, never the note
+        (getAccountStanding of client-governance.yaml). Suspending a suspended account
+        only replaces the note and told, which are gone when the request has none; the
+        log gets account.note and account.tell for what is different. Fires the
+        account_suspended notification of the shared part. The service account cannot be
+        suspended (M_INVALID_PARAM), and a deactivated account answers 404.
       parameters:
         - $ref: '#/components/parameters/UserId'
-      requestBody: {$ref: '#/components/requestBodies/Note'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [v]
+              properties:
+                v: {$ref: 'common.yaml#/components/schemas/V'}
+                note: {$ref: '#/components/schemas/Note'}
+                told: {$ref: '#/components/schemas/Told'}
       responses:
         '200': {$ref: '#/components/responses/Account'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
@@ -1067,6 +1087,16 @@ components:
       maxLength: 1000
       pattern: '^[^\x00]*$'
       description: The operator's note without U+0000, kept with the action. Never shown to the account or community concerned.
+    Told:
+      type: object
+      description: >
+        What the owner of a suspended account reads in the app about why, both optional:
+        the rule that it broke, which the app says in the user's language, and the
+        operator's own words, for example about which content it is and where to write for
+        an appeal. The operator must not say who reported the account.
+      properties:
+        reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
+        message: {$ref: 'client-governance.yaml#/components/schemas/SuspensionMessage'}
     ReportOutcome:
       description: >
         no_action: nothing wrong was found. action_taken: something was done, for
@@ -1207,6 +1237,9 @@ components:
         note:
           description: The note of the last suspension or deactivation.
           $ref: '#/components/schemas/Note'
+        told:
+          description: What the owner was told about the last suspension. Absent when it was nothing.
+          $ref: '#/components/schemas/Told'
         tier:
           description: >
             Usage tier. New accounts of the key identity start in low and move to
@@ -1373,6 +1406,7 @@ components:
             - report.reopen
             - account.suspend
             - account.note
+            - account.tell
             - account.unsuspend
             - account.deactivate
             - account.remove_login_guard
@@ -1410,7 +1444,8 @@ components:
         note:
           type: string
           description: >
-            The operator's note, if there was one; for config.set the new value as JSON.
+            The operator's note, if there was one; for config.set the new value as JSON,
+            for account.tell a Told as JSON, {} when the owner is told nothing any more.
             Never message content.
     AnnouncementId:
       type: string

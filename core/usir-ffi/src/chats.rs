@@ -124,8 +124,8 @@ pub(crate) async fn read(modules: &Modules, chat_id: String) -> Result<ChatView,
 }
 
 /// An account that the app names.
-struct Found {
-    user: UserId,
+pub(crate) struct Found {
+    pub(crate) user: UserId,
     /// Its name in `community`.
     name: Option<String>,
     /// The community in whose member list the user found it. The app shows no
@@ -133,7 +133,7 @@ struct Found {
     community: Option<CommunityRef>,
 }
 
-async fn find(modules: &Modules, target: ChatTarget) -> Result<Found, UsirError> {
+pub(crate) async fn find(modules: &Modules, target: ChatTarget) -> Result<Found, UsirError> {
     let (community_id, handle) = match target {
         ChatTarget::User { user_id } => {
             return Ok(Found {
@@ -162,7 +162,7 @@ async fn find(modules: &Modules, target: ChatTarget) -> Result<Found, UsirError>
 
 /// Whether all that this account knows of the peer is from a community's
 /// member list: the request came through that, and nobody has accepted it.
-fn is_through_community(chat: &ChatView) -> bool {
+pub(crate) fn is_through_community(chat: &ChatView) -> bool {
     let request = chat.request.as_ref();
     request.is_some_and(|request| request.source.is_some())
 }

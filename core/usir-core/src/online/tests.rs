@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod backups;
 mod channels;
 mod communities;
 mod devices;
+mod key_backup;
 mod modules;
 mod profile;
+mod reset;
 mod security;
 mod settings;
 
@@ -189,7 +192,9 @@ async fn nothing_is_asked_in_the_background_or_without_a_network() {
         eventually(|| world.clock.pending_sleeps() == 1).await;
         goes();
         app.shows(shown).await;
-        eventually(|| world.clock.pending_sleeps() == 0).await;
+        // In the background it tidies up later.
+        let sleeps = usize::from(shown == Connection::Connecting);
+        eventually(|| world.clock.pending_sleeps() == sleeps).await;
         inbox.send(&world, "meanwhile");
         world.clock.advance(Duration::from_secs(3600));
         all_rest().await;

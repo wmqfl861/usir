@@ -1615,6 +1615,8 @@ BACKUP_SECRETS = {
     "m.megolm_backup.v1",
     "org.usir.record_key",
 }
+# A hundred million days after 1970: ECMAScript and Dart have no later date.
+LAST_DATE = 100_000_000 * 24 * 60 * 60 * 1000
 ACCOUNT = re.compile(r"@(?:u[a-z2-7]{16}|k[a-z2-7]{32}):(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?")
 
 
@@ -1779,6 +1781,8 @@ def _read_backup_items(items: list[tuple[str, bytes]]) -> dict | str:
             if type(version) is int and version > 1:
                 return "unsupported_version"
             if manifest is None or type(version) is not int or version != 1 or not _is_ts(manifest.get("created_ts")):
+                return "malformed"
+            if manifest["created_ts"] > LAST_DATE:
                 return "malformed"
             if not isinstance(manifest.get("user_id"), str) or not ACCOUNT.fullmatch(manifest["user_id"]):
                 return "malformed"

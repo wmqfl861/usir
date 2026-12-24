@@ -390,6 +390,25 @@ void main() {
     act: (tester) => tapAbove(tester, key('message.showAnyway')),
   );
 
+  // What is new begins with messages that are on their way.
+  pageGolden(
+    'conversation_missing',
+    page: () => conversationPage(
+      channel: true,
+      MockConversation(
+        'channel',
+        items: [
+          item(incoming('read', '明天几点集合？', ago: _hour * 9, sender: ben)),
+          const TimelineItem.gap(id: 'gap', state: GapState.open()),
+          item(incoming('1', '那就八点，在南门。', ago: _hour * 2)),
+          item(incoming('2', '收到，我带水。', ago: _hour, sender: cleo)),
+        ],
+        state: unread(2),
+        fetch: () => Completer<void>().future,
+      ),
+    ),
+  );
+
   // Longer than a message can be, below one that shows only its start.
   pageGolden(
     'conversation_long',

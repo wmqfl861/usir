@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The channels between two phones, from what one of them writes to what the
+//! app shows on the other.
+
+use usir_core::online::Connection;
+use usir_types::MatrixGateway;
+
+use super::*;
+use crate::api::app::NetworkKind;
+use crate::api::chats::ChatState;
+use crate::api::conversation::{ForwardTarget, WindowEdge, WindowEdges, WindowPlace};
+use crate::conversation::{Chat, forward};
+use crate::session::tests::chats::{by_id, request};
+
+/// Alice and Bob, who are both in a channel of her community.
+struct Two {
+    world: World,
+    alice: App,
+    bob: App,
+    /// The channel on their phones.
+    hers: Channel,
+    his: Channel,
+}
+
+impl Two {
+    async fn meet() -> Self {
+        let world = World::new();
+        let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+        let id = alice.creates("读书会").await;
+        bob.joins(&alice, &id, "小波").await;
+        let (hers, his) = (alice.channel(&id, "general").await, bob.channel(&id, "general").await);
+        // What comes from now on is not from the moment in which he joined.
+        world.clock.advance(Duration::from_secs(1));
+        Self {
+            world,
+            alice,
+            bob,
+            hers,
+            his,
+        }
+    }
+
+    /// Alice sends a message, whose event this gives.
+    async fn alice_sends(&self, content: Value) -> EventId {
+        let matrix = self.alice.matrix();
+        let sent = matrix.send_message(&self.hers.place.room, "m.room.message", content);
+        sent.await.unwrap()
+    }
+
+    /// Alice writes these one after the other.
+    async fn alice_writes(&self, messages: impl IntoIterator<Item = String>) -> Vec<EventId> {
+        let mut events = Vec::new();
+        for message in messages {
+            events.push(self.alice_sends(text(&message)).await);
+        }
+        events
+    }
+}
+
+impl App {
+    fn matrix(&self) -> Arc<dyn MatrixGateway> {
+        self.phone.core.account.state().login.unwrap().device.matrix
+    }
+
+    /// The phone has a network again, or loses it.
+    async fn has_network(&self, has: bool) {
+        let core = &self.phone.core;
+        core.set_network(if has { NetworkKind::Wifi } else { NetworkKind::None });
+        let mut connection = core.online.connection();
+        let is_so = |now: &Connection| (*now == Connection::NoNetwork) != has;
+        connection.wait_for(is_so).await.unwrap();
+    }
+}
+
+/// What the items say; "…" for a gap.
+fn in_words(items: &[TimelineItem]) -> Vec<String> {
+    let words = items.iter().map(|item| match item {
+        TimelineItem::Message { message } => match &message.content {
+            MessageContent::Text { text, .. } => text.clone(),
+            other => format!("{other:?}"),
+        },
+        TimelineItem::Gap { .. } => "…".to_owned(),
+        TimelineItem::Note { .. } => unreachable!("channels have none"),
+    });
+    words.collect()
+}
+
+fn numbers(numbers: std::ops::RangeInclusive<u32>) -> Vec<String> {
+    numbers.map(|number| number.to_string()).collect()
+}
+
+#[tokio::test]
+async fn what_somebody_writes_shows_on_the_other_phone() {
+    let two = Two::meet().await;
+    let mut state = Screen::of(two.his.state());
+    state.shows(|state| state.unread == 0).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let mut to_her = Pane::of(&two.hers, WindowStart::Latest).await;
+
+    let hi = two.alice_sends(text("Hi")).await;
+    let shown = to_him.shows(hi.as_str(), |_| true).await;
+    assert_eq!(
+        (shown.content, shown.outgoing, shown.sending),
+        (says("Hi"), false, None)
+    );
+    assert_eq!(shown.unproven, None);
+    let own = to_her.shows(hi.as_str(), |_| true).await;
+    assert_eq!((own.outgoing, own.sending), (true, Some(SendState::Sent)));
+
+    let mut to_bob = text("@小波");
+    to_bob["m.mentions"] = json!({ "user_ids": [two.bob.user] });
+    let to_bob = two.alice_sends(to_bob).await;
+    to_him.shows(to_bob.as_str(), |view| view.mentions_me).await;
+    let counts =
+        |unread, mentions| move |state: &ConversationState| (state.unread, state.unread_mentions) == (unread, mentions);
+    state.shows(counts(2, 1)).await;
+    two.his.mark_read(hi.to_string()).await.unwrap();
+    state.shows(counts(1, 1)).await;
+    two.his.mark_read(to_bob.to_string()).await.unwrap();
+    state.shows(counts(0, 0)).await;
+    let refused = two.his.mark_read("nothing".to_owned()).await.unwrap_err();
+    assert_eq!(refused.code, NOT_FOUND);
+}
+
+#[tokio::test]
+async fn what_the_phone_has_missed_comes_when_the_user_wants_to_see_it() {
+    let two = Two::meet().await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    two.alice_writes(numbers(1..=1)).await;
+    to_him.items.shows(|items| in_words(items) == ["1"]).await;
+    let more = WindowEdges {
+        older: WindowEdge::More,
+        newer: WindowEdge::End { start: None },
+    };
+    to_him.edges.shows(|edges| *edges == more).await;
+
+    // A sync brings the last ones only.
+    two.bob.has_network(false).await;
+    two.alice_writes(numbers(2..=30)).await;
+    two.bob.has_network(true).await;
+    let expected = [numbers(1..=1), vec!["…".to_owned()], numbers(21..=30)].concat();
+    let items = to_him.items.shows(|items| in_words(items) == expected).await;
+    let TimelineItem::Gap { id, state } = &items[1] else {
+        panic!("{items:?}");
+    };
+    assert_eq!(*state, GapState::Open);
+    to_him.window.fill_gap(id.clone()).await;
+    to_him.items.shows(|items| in_words(items) == numbers(1..=30)).await;
+
+    to_him.window.load_older().await;
+    let is_all = |edges: &WindowEdges| matches!(edges.older, WindowEdge::End { start: Some(_) });
+    let edges = to_him.edges.shows(is_all).await;
+    let start = Some(HistoryStart::Beginning);
+    assert_eq!(edges.older, WindowEdge::End { start });
+}
+
+/// What is new begins above what is missing, and not at the first message that
+/// a sync has brought.
+#[tokio::test]
+async fn what_is_new_can_begin_with_what_the_phone_has_missed() {
+    let two = Two::meet().await;
+    let nowhere = WindowPlace {
+        message_id: None,
+        first_unread: None,
+    };
+    // Nothing from before he came is new to him.
+    let mut to_him = Pane::of(&two.his, WindowStart::FirstUnread).await;
+    assert_eq!(to_him.window.place(), nowhere);
+    let first = two.alice_writes(numbers(1..=1)).await;
+    to_him.shows(first[0].as_str(), |_| true).await;
+    two.his.mark_read(first[0].to_string()).await.unwrap();
+
+    two.bob.has_network(false).await;
+    let events = two.alice_writes(numbers(2..=30)).await;
+    two.bob.has_network(true).await;
+    to_him.shows(events[28].as_str(), |_| true).await;
+    // One that is open has told where the user was.
+    assert_eq!(to_him.window.place(), nowhere);
+    let mut to_him = Pane::of(&two.his, WindowStart::FirstUnread).await;
+    let items = to_him.items.shows(|_| true).await;
+    let TimelineItem::Gap { id, .. } = &items[1] else {
+        panic!("{items:?}");
+    };
+    let at_the_gap = WindowPlace {
+        message_id: Some(id.clone()),
+        first_unread: Some(id.clone()),
+    };
+    assert_eq!(to_him.window.place(), at_the_gap);
+    to_him.window.fill_gap(id.clone()).await;
+    to_him.items.shows(|items| in_words(items) == numbers(1..=30)).await;
+    assert_eq!(to_him.window.place().first_unread, Some(events[0].to_string()));
+}
+
+/// Whoever goes to a message that another one quotes gets what comes after it
+/// as well.
+#[tokio::test]
+async fn a_quoted_message_comes_from_the_server() {
+    let two = Two::meet().await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    two.bob.has_network(false).await;
+    let events = two.alice_writes(numbers(1..=30)).await;
+    let mut answer = text("What was that?");
+    answer[RELATES] = json!({ "m.in_reply_to": { "event_id": events[4] } });
+    let answer = two.alice_sends(answer).await;
+    two.bob.has_network(true).await;
+
+    let is_there = |view: &MessageView| view.quote.as_ref().is_some_and(|quote| quote.quoted.is_some());
+    let quote = to_him.shows(answer.as_str(), is_there).await.quote.unwrap();
+    let quoted = quote.quoted.unwrap();
+    assert_eq!((quoted.text.as_deref(), quoted.outgoing), (Some("5"), false));
+    // It is there to be quoted, not to be read.
+    let items = to_him.items.shows(|_| true).await;
+    assert_eq!(in_words(&items)[..2], ["22", "23"]);
+
+    let start = WindowStart::Message {
+        message_id: quote.message_id.clone(),
+    };
+    let mut there = Pane::of(&two.his, start).await;
+    assert_eq!(there.window.place().message_id, Some(quote.message_id));
+    // A page of the server has those before it, too.
+    let expected = [numbers(1..=30), vec!["What was that?".to_owned()]].concat();
+    there.items.shows(|items| in_words(items) == expected).await;
+    // There is none that the server does not have.
+    let start = WindowStart::Message {
+        message_id: "$nothing".to_owned(),
+    };
+    let refused = two.his.open_window(start).await.err().unwrap();
+    assert_eq!(refused.code, NOT_FOUND);
+}
+
+/// As when the user reads in the underground.
+#[tokio::test]
+async fn a_quoted_message_comes_once_the_server_can_be_reached() {
+    let two = Two::meet().await;
+    two.bob.has_network(false).await;
+    let events = two.alice_writes(numbers(1..=20)).await;
+    let mut answer = text("What was that?");
+    answer[RELATES] = json!({ "m.in_reply_to": { "event_id": events[0] } });
+    let answer = two.alice_sends(answer).await;
+    two.bob.has_network(true).await;
+    Pane::of(&two.his, WindowStart::Latest)
+        .await
+        .shows(answer.as_str(), |_| true)
+        .await;
+
+    two.bob.has_network(false).await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let quote = to_him.shows(answer.as_str(), |_| true).await.quote.unwrap();
+    assert_eq!(quote.quoted, None);
+    two.bob.has_network(true).await;
+    let says_one = |quote: &Quote| {
+        quote
+            .quoted
+            .as_ref()
+            .is_some_and(|quoted| quoted.text.as_deref() == Some("1"))
+    };
+    to_him
+        .shows(answer.as_str(), |view| view.quote.as_ref().is_some_and(says_one))
+        .await;
+}
+
+#[tokio::test]
+async fn a_message_opens_once_its_key_is_there() {
+    let two = Two::meet().await;
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let (room, server) = (&two.his.place.room, &two.world.matrix);
+    server.delay_room_keys(room, &two.bob.user).unwrap();
+    let event = two.alice_sends(text("Hi")).await;
+    let sealed = to_him.shows(event.as_str(), |_| true).await;
+    let reason = UnreadableReason::KeyMissing;
+    assert_eq!(sealed.content, MessageContent::Unreadable { reason });
+    server.deliver_room_keys(room, &two.bob.user).unwrap();
+    to_him.shows(event.as_str(), |view| view.content == says("Hi")).await;
+}
+
+#[tokio::test]
+async fn a_message_goes_on_to_a_private_chat() {
+    let two = Two::meet().await;
+    for app in [&two.alice, &two.bob] {
+        let online = &app.phone.core.online;
+        let set_up = online.with(|modules| async move { modules.identity.set_up().await });
+        set_up.await.unwrap();
+    }
+    let new = request(by_id(two.alice.user.as_str()), "Hello");
+    let id = two.bob.phone.chats().start_chat(new).await.unwrap();
+    two.alice.phone.list().shows(|list| !list.is_empty()).await;
+    let accepted = two.alice.phone.chats().accept_request(id.clone(), false).await;
+    accepted.unwrap();
+    let mut list = two.bob.phone.list();
+    list.shows(|list| list[0].state == ChatState::Active).await;
+
+    let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
+    let event = two.alice_sends(text("Hi")).await;
+    to_him.shows(event.as_str(), |_| true).await;
+    let core = &two.bob.phone.core;
+    let to_her = || ForwardTarget::Chat { chat_id: id.clone() };
+    forward(core, &two.his, event.as_str(), to_her()).await.unwrap();
+    let chat = Chat::open(two.alice.phone.core.clone(), id.clone()).await.unwrap();
+    let mut hers = Pane::of(&chat, WindowStart::Latest).await;
+    hers.items
+        .shows(|items| {
+            let last = items.last();
+            matches!(last, Some(TimelineItem::Message { message }) if message.content == says("Hi") && !message.outgoing)
+        })
+        .await;
+
+    // Nothing that is not there goes anywhere, and nothing to nobody.
+    let refused = forward(core, &two.his, "$nothing", to_her()).await;
+    assert_eq!(refused.unwrap_err().code, NOT_FOUND);
+    let nobody = ForwardTarget::Chat {
+        chat_id: "nobody".to_owned(),
+    };
+    let refused = forward(core, &two.his, event.as_str(), nobody).await;
+    assert_eq!(refused.unwrap_err().code, NOT_FOUND);
+}

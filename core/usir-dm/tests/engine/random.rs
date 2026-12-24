@@ -81,7 +81,7 @@ use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_testkit::transport::{FakeP2pConfig, FakeRoute};
-use usir_types::archive::{MessageRecord, TimelineNote};
+use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, TimelineNote};
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{EventEncryption, KeyRule, MatrixGateway, Membership, SyncItem};
 use usir_types::signaling::{SignalBody, SignalingConfig};
@@ -163,14 +163,27 @@ enum Op {
     RefuseGaps,
     BackUp(usize),
     /// The user moves to a new phone, with the last backup if there is one
-    /// that has the same chats.
-    NewPhone(usize),
+    /// that has the same chats. The app takes in its rows, or the new phone
+    /// has the whole archive.
+    NewPhone(usize, Option<Import>),
+    /// The phone takes in its own last backup, under the same condition.
+    Import(usize, Option<Index>),
     /// The server shows its own identity and device for the account.
     Swap(usize),
     /// It writes with them in the chats of the account.
     Forge(usize),
     /// The user confirms the identity that the phone last found.
     Confirm(usize, usize),
+}
+
+/// How a phone takes in a backup.
+#[derive(Clone, Copy, Debug)]
+struct Import {
+    from: ImportSource,
+    /// The phone synced before that.
+    synced: bool,
+    /// The first go ends after so many of the rows, and the app opens.
+    ended: Option<Index>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -366,13 +379,24 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .boxed(),
         ),
     ];
+    let ended = || prop::option::weighted(0.3, any::<Index>());
+    let from = prop_oneof![Just(ImportSource::File), Just(ImportSource::OldPhone)];
+    let import = (from, any::<bool>(), ended()).prop_map(|(from, synced, ended)| Import { from, synced, ended });
+    ops.push((1, phone().prop_map(Op::BackUp).boxed()));
+    ops.push((
+        2,
+        (phone(), prop::option::weighted(0.8, import))
+            .prop_map(|(i, import)| Op::NewPhone(i, import))
+            .boxed(),
+    ));
+    ops.push((
+        1,
+        (phone(), ended()).prop_map(|(i, ended)| Op::Import(i, ended)).boxed(),
+    ));
     if swaps {
         ops.push((3, phone().prop_map(Op::Swap).boxed()));
         ops.push((4, phone().prop_map(Op::Forge).boxed()));
         ops.push((3, pair().prop_map(|(i, j)| Op::Confirm(i, j)).boxed()));
-    } else {
-        ops.push((1, phone().prop_map(Op::BackUp).boxed()));
-        ops.push((2, phone().prop_map(Op::NewPhone).boxed()));
     }
     Union::new_weighted(ops)
 }
@@ -394,6 +418,8 @@ struct Sent {
 /// The archive of a phone at some time.
 struct Backup {
     disk: Disk,
+    /// What a backup of it has.
+    rows: Vec<ArchiveRow>,
     /// Its chats, with their states, and what else it keeps about chats.
     chats: Vec<(ConversationId, Value)>,
     around: Vec<String>,
@@ -472,6 +498,9 @@ struct Run {
     /// what it knows that the peer took back.
     unsaid: [BTreeSet<MessageId>; 3],
     backups: [Option<Backup>; 3],
+    /// The messages of each phone that came with a backup file and wait for
+    /// the user: whether nobody but this phone has them.
+    held: [BTreeMap<MessageId, bool>; 3],
     /// Messages that a user lost with a phone.
     gone: BTreeSet<MessageId>,
     /// Messages that came back with an old backup after they were taken
@@ -535,6 +564,7 @@ impl Run {
             traceless: BTreeSet::new(),
             unsaid: Default::default(),
             backups: Default::default(),
+            held: Default::default(),
             gone: BTreeSet::new(),
             revived: BTreeSet::new(),
             moved: BTreeSet::new(),
@@ -671,6 +701,7 @@ impl Run {
             }
             Op::SendNow(i, index, message) => {
                 if let Some((chat, id)) = self.pick_message(i, index, message) {
+                    self.held[i].remove(&id);
                     self.call(i, async move |engine| engine.send_now(&chat.id, &id).await);
                 }
             }
@@ -752,7 +783,12 @@ impl Run {
                 self.world.server.refuse_gaps();
             }
             Op::BackUp(i) => self.backups[i] = Some(self.back_up(i)),
-            Op::NewPhone(i) => self.replace(i),
+            // The server says that the account has another identity, and a new
+            // phone cannot join that one.
+            Op::NewPhone(i, _) if self.impostors.iter().any(|impostor| impostor.user == self.user(i)) => {}
+            Op::NewPhone(i, import) => self.replace(i, import),
+            Op::Import(i, _) if self.full[i] => {}
+            Op::Import(i, ended) => self.import_again(i, ended),
             Op::Swap(i) => {
                 let user = self.user(i);
                 let device = Arc::new(self.world.server.replace_identity(&user).unwrap());
@@ -829,6 +865,7 @@ impl Run {
         }
         self.taken_back.insert(id.clone());
         self.unsaid[i].insert(id.clone());
+        self.held[i].remove(&id);
         let left = self.world.archived(&self.phones[i], &chat.id);
         if !left.iter().any(|message| message.id == id) {
             self.traceless.insert(id);
@@ -874,6 +911,7 @@ impl Run {
 
     fn back_up(&mut self, i: usize) -> Backup {
         let disk = self.phones[i].disk.copy();
+        let rows = self.world.backup(&self.phones[i]);
         let (chats, keys) = self.world.call({
             let disk = self.phones[i].disk.clone();
             async move {
@@ -895,6 +933,7 @@ impl Run {
         chats.sort_by(|(a, _), (b, _)| a.cmp(b));
         Backup {
             disk,
+            rows,
             chats,
             around: keys
                 .into_iter()
@@ -906,13 +945,27 @@ impl Run {
         }
     }
 
+    /// The last backup of phone `i`, if there is one that has the chats of
+    /// `now`.
+    fn last_backup(&self, i: usize, now: &Backup) -> Option<Backup> {
+        let fits = |backup: &&Backup| (&backup.chats, &backup.around) == (&now.chats, &now.around);
+        let backup = self.backups[i].as_ref().filter(fits)?;
+        Some(Backup {
+            disk: backup.disk.copy(),
+            rows: backup.rows.clone(),
+            chats: backup.chats.clone(),
+            around: backup.around.clone(),
+            read: backup.read.clone(),
+            allowed: backup.allowed.clone(),
+        })
+    }
+
     /// The user of phone `i` moves to a new one.
-    fn replace(&mut self, i: usize) {
+    fn replace(&mut self, i: usize, import: Option<Import>) {
         // What the phone could not keep does not move along.
         self.restart(i);
         let now = self.back_up(i);
-        let fits = |backup: &Backup| (&backup.chats, &backup.around) == (&now.chats, &now.around);
-        let backup = self.backups[i].take().filter(fits).unwrap_or(now);
+        let backup = self.last_backup(i, &now).unwrap_or(now);
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         let before = self.kept_messages(i, &ids);
         // The new phone may be unable to read what the server has from the
@@ -921,28 +974,107 @@ impl Run {
         self.old_copies[i] = self.copies_of(i);
         let old = self.phones.remove(i);
         let others: Vec<_> = self.phones.iter().collect();
-        let new = self.world.replace_phone(old, backup.disk, &others);
+        let new = match import {
+            None => self.world.replace_phone(old, backup.disk, &others),
+            Some(_) => self.world.blank_phone(old, &others),
+        };
         self.world.show_app(&new, self.shown[i]);
         self.phones.insert(i, new);
+        match import {
+            Some(import) => self.take_in(i, &backup.rows, import),
+            None => self.hold(i),
+        }
         let after = self.kept_messages(i, &ids);
         self.gone.extend(before.difference(&after).cloned());
-        let phone = &self.phones[i];
-        for message in ids.iter().flat_map(|id| self.world.archived(phone, id)) {
-            if message.recalled_by().is_some() {
-                continue;
-            }
-            if self.unsaid[i].remove(&message.id) {
-                self.traceless.remove(&message.id);
-                self.revived.insert(message.id);
-            } else if self.taken_back.contains(&message.id) {
-                self.moved.insert(message.id);
-            }
-        }
+        self.come_back(i, &ids);
         self.had[i] = after;
         self.read[i] = backup.read;
         self.allowed[i] = backup.allowed;
         self.full[i] = false;
         self.expires[i] = false;
+    }
+
+    /// Phone `i` takes in its last backup, although it has gone on since.
+    fn import_again(&mut self, i: usize, ended: Option<Index>) {
+        self.restart(i);
+        let now = self.back_up(i);
+        let Some(backup) = self.last_backup(i, &now) else {
+            return;
+        };
+        let from = ImportSource::File;
+        let synced = false;
+        self.take_in(i, &backup.rows, Import { from, synced, ended });
+        let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
+        for message in self.come_back(i, &ids) {
+            if let Some(kept) = backup.allowed.get(&message) {
+                self.allowed[i].insert(message, *kept);
+            }
+        }
+    }
+
+    /// Phone `i` takes in the rows of a backup.
+    fn take_in(&mut self, i: usize, rows: &[ArchiveRow], import: Import) {
+        let Import { from, synced, ended } = import;
+        if synced {
+            self.world.sync(&self.phones[i]);
+            // Until the backup is in, the phone does not know whom the user
+            // blocked, nor that they want no requests through communities.
+            let shown = self.phones[i].chats().into_iter();
+            self.incoming[i].extend(shown.map(|chat| chat.id));
+        }
+        if let Some(ended) = ended {
+            let first = &rows[..ended.index(rows.len() + 1)];
+            self.world.import(&mut self.phones[i], first, from);
+        }
+        let imported = self.world.import(&mut self.phones[i], rows, from);
+        assert_eq!(imported.skipped, 0);
+        self.hold(i);
+        let (counted, held, user) = (imported.unsent, self.held[i].len() as u64, &self.phones[i].user);
+        // The import counts those of a chat that ended since the backup, too.
+        assert!(
+            if synced { counted >= held } else { counted == held },
+            "{user}: {counted}, not {held}"
+        );
+    }
+
+    /// Notes which messages of phone `i` wait for the user.
+    fn hold(&mut self, i: usize) {
+        self.held[i].clear();
+        let copied: BTreeSet<_> = self.copies_of(i).into_iter().map(|copy| copy.message).collect();
+        for chat in self.phones[i].chats() {
+            let peer = self.place(&chat.peer);
+            for message in self.world.archived(&self.phones[i], &chat.id) {
+                if message.sender == chat.peer || message.recalled_by().is_some() {
+                    continue;
+                }
+                let status = self.world.outgoing(&self.phones[i], &chat.id, &message.id);
+                if status.state == OutgoingState::FromBackup && chat.state == ChatState::Active {
+                    let had = self.had[peer].contains(&message.id);
+                    let is_here = status.paths.is_empty() && !copied.contains(&message.id) && !had;
+                    self.held[i].insert(message.id, is_here);
+                }
+            }
+        }
+    }
+
+    /// Some of what was taken back in `chats` is there again, as phone `i`
+    /// has an old backup. Gives those that its own user took back.
+    fn come_back(&mut self, i: usize, chats: &[ConversationId]) -> Vec<MessageId> {
+        let phone = &self.phones[i];
+        let mut own = Vec::new();
+        for message in chats.iter().flat_map(|id| self.world.archived(phone, id)) {
+            if message.recalled_by().is_some() {
+                continue;
+            }
+            if self.unsaid[i].remove(&message.id) {
+                self.traceless.remove(&message.id);
+                self.revived.insert(message.id.clone());
+                own.push(message.id);
+            } else if self.taken_back.contains(&message.id) {
+                self.moved.insert(message.id);
+            }
+        }
+        own
     }
 
     fn kept_messages(&mut self, i: usize, chats: &[ConversationId]) -> BTreeSet<MessageId> {
@@ -1302,6 +1434,7 @@ impl Run {
                         Progress::Waits(WaitsFor::PeerChoice) => !own && peer == Some(true),
                         Progress::Waits(WaitsFor::BothChoices) => own && peer == Some(true),
                         Progress::Waits(WaitsFor::PeerChoiceUnknown) => peer.is_none(),
+                        Progress::Waits(WaitsFor::FromBackup) => self.held[i].contains_key(&message.id),
                         Progress::Waits(WaitsFor::Network | WaitsFor::PeerIdentity) => false,
                         Progress::Failed(error) => match &*error.code {
                             codes::PEER_BLOCKED => chat.blocked,
@@ -1381,6 +1514,10 @@ impl Run {
             if sent.by == i {
                 own.insert(&message.id);
                 let status = self.world.outgoing(phone, &chat.id, &message.id);
+                if self.held[i].get(&message.id) == Some(&true) {
+                    let waits = status.state == OutgoingState::FromBackup && !there.contains(&message.id);
+                    assert!(waits, "{} sends {text:?} without being asked", phone.user);
+                }
                 if status.state != OutgoingState::Delivered {
                     on_their_way.push((message.id.clone(), status.clone()));
                 }
@@ -1442,10 +1579,16 @@ impl Run {
     /// archive says.
     fn check_progress(&mut self, i: usize, chat: &ConversationId, mut expected: Vec<(MessageId, OutgoingStatus)>) {
         let mut followed = self.world.follow(&self.phones[i], chat);
+        let from_backup = |id: &MessageId| {
+            let status = expected.iter().find(|(message, _)| message == id);
+            status.is_some_and(|(_, status)| status.state == OutgoingState::FromBackup)
+        };
         let states = followed.messages().iter().map(|message| {
             let state = match message.progress {
                 Progress::Sent => OutgoingState::Sent,
                 Progress::NotReceived => OutgoingState::NotReceived,
+                Progress::Waits(WaitsFor::FromBackup) => OutgoingState::FromBackup,
+                Progress::Failed(_) if from_backup(&message.id) => OutgoingState::FromBackup,
                 _ => OutgoingState::Pending,
             };
             (message.id.clone(), status_of(state, message.paths.clone()))
@@ -1546,6 +1689,9 @@ impl Run {
         }
         self.rest();
         self.check_settings();
+        for i in 0..PEOPLE.len() {
+            self.send_held(i);
+        }
         self.meet();
         for i in 0..PEOPLE.len() {
             self.world.set_default(&self.phones[i], NEVER_SERVER, false);
@@ -1563,6 +1709,19 @@ impl Run {
             }
             self.rest();
             self.rest();
+        }
+    }
+
+    /// The user of phone `i` lets everything go that came with a backup file.
+    fn send_held(&mut self, i: usize) {
+        for chat in self.phones[i].chats() {
+            let mut followed = self.world.follow(&self.phones[i], &chat.id);
+            for message in followed.messages() {
+                if message.progress == Progress::Waits(WaitsFor::FromBackup) {
+                    self.held[i].remove(&message.id);
+                    self.world.send_now(&self.phones[i], &chat.id, &message.id).unwrap();
+                }
+            }
         }
     }
 

@@ -318,6 +318,12 @@ abstract class BackupLocalizations {
   /// **'这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。'**
   String get backupOnlyReadNotHeld;
 
+  /// Below backupOnlyRead: the login of an account without a key of its own is over, and only its messages are still on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。'**
+  String get backupOnlyReadLoggedOut;
+
   /// Below backupOnlyRead: the phone of a key identity that does not have its key any more, or cannot read it
   ///
   /// In zh, this message translates to:
@@ -689,6 +695,24 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'里面没有聊天记录'**
   String get backupArchiveEmpty;
+
+  /// Notice above the list of an archive: only the good part of a damaged file is in it
+  ///
+  /// In zh, this message translates to:
+  /// **'文件坏了：坏掉的地方往后的都看不到。'**
+  String get backupArchivePart;
+
+  /// Notice above the list of an archive: some of the file could not be read
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条读不出来，这里没有。'**
+  String backupArchiveLeftOut(int count);
+
+  /// Notice above the list of an archive, below backupImportedUpdate
+  ///
+  /// In zh, this message translates to:
+  /// **'更新 App 以后，把这个文件再打开一次。'**
+  String get backupArchiveUpdate;
 
   /// Button and heading: writes the messages of an archive to another file
   ///

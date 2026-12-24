@@ -55,7 +55,7 @@ use usir_types::key_rotation::{
     KEY_ROTATION_SECRET, RotatedBackup, StoredTransition, TransitionSecret, newest_backups,
 };
 use usir_types::matrix::codes;
-use usir_types::{DeviceId, ErrorKind, MasterKey, Result, RoomId, SecretBytes, UserId, UsirError};
+use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, Result, RoomId, SecretBytes, UserId, UsirError};
 
 use super::conformance::KeyBackupVersion;
 use super::{Device, MEGOLM, Server, base64_unpadded, fake_public_key, not_found, unknown_token};
@@ -1317,6 +1317,10 @@ impl Server {
         Ok(())
     }
 
+    pub(super) fn opens_recovery_key(&self, user: &UserId, secret: &RecoverySecret) -> Result<bool> {
+        Ok(self.opened_by(user, &self.all_keys(user), secret)?.is_some())
+    }
+
     pub(super) fn create_default_recovery_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<()> {
         let target = match self.opened_by(user, &self.all_keys(user), secret)? {
             Some(vault) => vault,
@@ -1950,6 +1954,20 @@ impl Server {
             version: number.to_string(),
             count: u64::try_from(backup.room_keys.len()).unwrap_or(u64::MAX),
         })
+    }
+
+    pub(super) fn is_backed_up(&self, user: &UserId, version: &str, room: &RoomId, event: &EventId) -> Result<bool> {
+        let backups = &self.account(user)?.key_backups;
+        let Some(backup) = version
+            .parse()
+            .ok()
+            .and_then(|number: u64| backups.versions.get(&number))
+        else {
+            return Ok(false);
+        };
+        let (_, megolm) = self.megolm_of(user, room, event)?;
+        let first = backup.room_keys.get(&(room.clone(), megolm.session));
+        Ok(first.is_some_and(|first| *first <= megolm.index))
     }
 
     pub(super) fn app_secret(&self, user: &UserId, secret: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {

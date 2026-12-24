@@ -50,6 +50,18 @@ describe("a page", () => {
     );
   });
 
+  it("has nothing that is still to be decided, unless it is a draft", () => {
+    for (const gap of ["从（待定：日期）起生效。", "In force from (To be decided: the date)."]) {
+      const refused = "still to be decided, so the page is a draft";
+      expect(refusalOf(gap)).toBe(`test.md:3: ${refused}`);
+      expect(refusal(`---\ndraft: false\n---\n# T\n\n| a |\n| --- |\n| ${gap} |\n`)).toBe(
+        `test.md:8: ${refused}`,
+      );
+      expect(markdown(`---\ndraft: true\n---\n# T\n\n${gap}\n`, "p.md").draft).toBe(true);
+    }
+    expect(body("待定的事，to be decided.")).toBe("<p>待定的事，to be decided.</p>");
+  });
+
   it("refuses tabs, which would leave what belongs to a list item in doubt", () => {
     expect(refusalOf("- item\n\tmore")).toBe("test.md:4: tabs are not allowed: indent with spaces");
   });

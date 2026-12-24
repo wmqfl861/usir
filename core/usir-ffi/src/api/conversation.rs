@@ -86,8 +86,8 @@ use usir_types::UsirError;
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
 use crate::api::task::TaskProgress;
-use crate::conversation::Backend;
 use crate::conversation::window::Window;
+use crate::conversation::{self, Backend};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -191,8 +191,8 @@ pub struct RoomAccount {
 pub enum WindowStart {
     /// At the latest messages.
     Latest,
-    /// At the first message the user has not read; at the latest ones when
-    /// there is none.
+    /// At the first message the user has not read, or at the gap where it is
+    /// missing; at the latest ones when there is none.
     FirstUnread,
     /// At the first unread message that mentions the user; as
     /// [`Self::FirstUnread`] when there is none.
@@ -207,13 +207,18 @@ pub enum WindowStart {
 }
 
 /// Where the user starts to read in a [`MessageWindow`].
+///
+/// Both are the ID of a message, or of a gap ([`TimelineItem::Gap`]) where
+/// the first messages are missing that the user has not read; no gap has the
+/// ID of a message. Once these are here, the first of them takes the place of
+/// what was there before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowPlace {
-    /// The message to show first: the one that the window was opened at.
-    /// `None`: the end of the conversation.
+    /// What to show first: where the window opened. `None`: the end of the
+    /// conversation.
     pub message_id: Option<String>,
-    /// The first message that was unread when the window opened, above which
-    /// the app draws the line "new messages". It may lie outside the window.
+    /// Where that begins which was unread when the window opened: the app
+    /// draws the line "new messages" above it. It may lie outside the window.
     pub first_unread: Option<String>,
 }
 
@@ -417,12 +422,14 @@ pub struct MessageView {
     /// Why it is less certain who wrote it; `None` when this phone checked
     /// that.
     pub unproven: Option<UnprovenReason>,
-    /// How far a message of this account is; `None` for those of others. One
-    /// that was taken back waits for nothing any more: it is
-    /// [`SendState::Sent`] or [`SendState::Delivered`].
+    /// How far a message of this account is; `None` for those of others, and
+    /// in an archive ([`NoSendReason::Archive`]), which does not know what
+    /// became of it. One that was taken back waits for nothing any more: it
+    /// is [`SendState::Sent`] or [`SendState::Delivered`].
     pub sending: Option<SendState>,
     /// Private chats: how it travelled. `None` while it waits on this phone,
-    /// and in channels, whose messages all go through the servers.
+    /// in channels, whose messages all go through the servers, and in an
+    /// archive ([`NoSendReason::Archive`]), which does not know.
     pub path: Option<MessagePath>,
     /// What the user may do with it now. Copying a text and opening an
     /// attachment are always possible and not listed.
@@ -476,7 +483,11 @@ pub enum MessageAction {
     /// Delete it for everyone: the owner and the admins, in a channel
     /// ([`Conversation::delete`]).
     Delete,
-    /// Report it.
+    /// Report it: to the operators
+    /// ([`ReportsApi::submit`](crate::api::reports::ReportsApi::submit)), but
+    /// in a channel to the owner and admins of the community
+    /// ([`Community::report`](crate::api::community::Community::report)) as
+    /// long as the user is in it.
     Report,
     /// Send it now: it failed, or came with a backup file
     /// ([`Conversation::send_now`]).
@@ -736,8 +747,8 @@ pub enum AttachmentState {
         error: UsirError,
     },
     /// Neither on this phone nor anywhere it could come from: the server
-    /// deleted it, or it went from phone to phone and the user removed it
-    /// here.
+    /// deleted it, it went from phone to phone and the user removed it here,
+    /// or the message is in an archive ([`NoSendReason::Archive`]).
     Gone,
 }
 
@@ -924,8 +935,7 @@ impl Conversation {
     /// stored it; an attachment that is not on this phone comes here first,
     /// which can take a while. Fails as [`Self::send`] does in the target.
     pub async fn forward(&self, message_id: String, to: ForwardTarget) -> Result<(), UsirError> {
-        let _ = (message_id, to);
-        Err(self.not_yet())
+        conversation::forward(&self.core, &*self.backend, &message_id, to).await
     }
 
     /// The text that the user began here and has not sent.
@@ -1054,10 +1064,12 @@ pub struct MessageWindow {
 }
 
 impl MessageWindow {
-    /// Where the user starts to read; does not change.
+    /// Where the user starts to read. When messages come in that were missing
+    /// there, it changes together with [`Self::items`]: the app asks again
+    /// after every change of those.
     #[frb(sync)]
     pub fn place(&self) -> WindowPlace {
-        self.window.place().clone()
+        self.window.place()
     }
 
     /// The items: up to 100 around [`Self::place`] first, then every change.

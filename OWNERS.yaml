@@ -199,6 +199,8 @@ paths:
     owner: wp9
   - pattern: tools/tests/test_testvectors_wp9.py
     owner: wp9
+  - pattern: tools/tests/test_app_release.py
+    owner: wp9
   - pattern: tools/testvectors/wp10/
     owner: wp10
   - pattern: tools/tests/test_testvectors_wp10.py
@@ -328,6 +330,16 @@ paths:
   - pattern: core/usir-ffi/src/lists.rs
     owner: wp5
     note: 列表里改了什么，私聊和社群共用；改动先问 WP6
+  - pattern: core/usir-ffi/src/backup.rs
+    owner: wp4
+    note: api/backup.rs 背后，把备份文件和里面的东西换成 C1 的类型
+  - pattern: core/usir-ffi/src/backup/
+    owner: wp4
+  - pattern: core/usir-ffi/src/contacts.rs
+    owner: wp4
+    note: api/security.rs 里联系人的身份和确认，和 open_link 的当面核对；怎样找到联系人用 WP5 的 chats.rs
+  - pattern: core/usir-ffi/src/contacts/
+    owner: wp4
   - pattern: core/usir-ffi/src/session/tests/chats.rs
     owner: wp5
   - pattern: core/usir-ffi/src/conversation/
@@ -338,6 +350,11 @@ paths:
     note: 会话里私聊的那一半
   - pattern: core/usir-ffi/src/conversation/chat/
     owner: wp5
+  - pattern: core/usir-ffi/src/conversation/archived.rs
+    owner: wp4
+    note: 只读存档里的会话
+  - pattern: core/usir-ffi/src/conversation/archived/
+    owner: wp4
   - pattern: core/usir-ffi/src/api/conversation.rs
     owner: wp3
     note: WP3 做通用部分和频道，私聊的部分由 WP5 提供
@@ -452,6 +469,9 @@ paths:
     owner: wp8
   - pattern: app/lib/core_api/demo/demo_directory.dart
     owner: wp8
+  - pattern: app/release/
+    owner: wp9
+    note: App 的一版怎样发布；跑它的流水线 .github/workflows/app-release.yml 归集成值守
   - pattern: app/licenses/
     owner: wp9
     note: Gradle 和 CocoaPods 依赖的许可证名单，初版只列 Flutter 自己带进来的依赖
@@ -593,7 +613,10 @@ paths:
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成
-  - pattern: app/ios/Flutter/Website.xcconfig
+  - pattern: app/ios/Flutter/Constants.xcconfig
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
+  - pattern: app/rust_builder/ios/Core/Constants.swift
     owner: wp0
     note: 由 tools/gen_constants.py 生成
   - pattern: app/lib/generated/usir_error_codes.g.dart
@@ -698,6 +721,10 @@ paths:
 
   # What the app stores want to know, and what the project answers (WP9).
   - pattern: docs/stores/
+    owner: wp9
+
+  # How anybody builds the app from its sources (WP9).
+  - pattern: docs/building.md
     owner: wp9
 
   # What to do in which order before the official server opens (WP10); every

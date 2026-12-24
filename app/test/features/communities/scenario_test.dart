@@ -17,7 +17,9 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../scenarios/communities.dart';
+import '../../scenarios/private_chats.dart';
 import '../../support/clipboard.dart';
+import '../messages/pages.dart' show knowPeer;
 import 'communities.dart';
 
 /// Starts the app of somebody else than before.
@@ -167,5 +169,28 @@ void main() {
     );
     await _show(tester, guest);
     await enterCommunity(tester, name: name, mode: mode);
+  });
+
+  testWidgets('an admin invites somebody from another server', (tester) async {
+    const name = '家里人';
+    const mode = JoinMode.invite;
+    final copied = watchClipboard(tester);
+    final owner = MockUsirApp(phone: MockPhone.regular());
+    await _show(tester, owner);
+    await makeCommunity(tester, name: name, mode: mode);
+
+    final made = owner.communitiesApi.communities.single;
+    final guest = _guest(made, name: name, mode: mode);
+    await _show(tester, guest);
+    await copyAccountLink(tester);
+
+    knowPeer(owner, link: copied.single, peer: guest);
+    await _show(tester, owner);
+    await inviteByLink(tester, name: name);
+
+    // The servers hand the invitation on.
+    guest.communitiesApi.receiveInvitation(made.communityId);
+    await _show(tester, guest);
+    await acceptInvitation(tester, name: name, mode: mode);
   });
 }

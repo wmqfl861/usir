@@ -15,6 +15,7 @@ import { ApiError } from "./api.ts";
 import { DirectoryError, type ListingStatus } from "./directory.ts";
 import type { Action } from "./governance.ts";
 import { LANGUAGE, type Language } from "./language.ts";
+import type { ReportReason } from "./reports.ts";
 import * as en from "./texts/en.ts";
 import * as zh from "./texts/zh.ts";
 
@@ -78,7 +79,6 @@ const {
   LISTING_STATES,
   LOCALE,
   PAGE_TITLES,
-  REASON_LABELS,
   REFUSAL_TEXT,
   REFUSALS,
 } = TEXTS[LANGUAGE];
@@ -89,6 +89,8 @@ export type Notice =
 export const NOTICES: Readonly<Record<Notice, string>> = TEXTS[LANGUAGE].NOTICES;
 
 export const STATUS_LABELS: Readonly<Record<ListingStatus, string>> = TEXTS[LANGUAGE].STATUS_LABELS;
+
+const REASON_LABELS: Readonly<Record<ReportReason, string>> = TEXTS[LANGUAGE].REASON_LABELS;
 
 /** One of ``texts`` by a name that came from a server, which may be a new one. */
 function known(texts: Readonly<Record<string, string>>, name: string): string | undefined {

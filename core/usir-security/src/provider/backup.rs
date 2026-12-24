@@ -13,25 +13,38 @@ use usir_types::archive::Mutation;
 use usir_types::crypto::{CrossSigningKeys, KeyBackupKey, PrivateKeys, RoomKeysImported};
 use usir_types::identity::{OwnKeyIdentity, codes};
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{Result, SecretBytes, Timestamp, UserId, UsirError};
+use usir_types::{Archive, ErrorKind, Result, SecretBytes, SecretStore, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use super::standing::STANDING_RECORD;
 use super::{
-    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, master_key_bytes,
-    no_key_identity, put_changed, read_stored, root_record, scan_record,
+    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, last_signed,
+    master_key_bytes, no_key_identity, put_changed, read_stored, root_record, scan_record,
 };
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
 use crate::backup::origin::{LoggedIn, Origin, origin};
+use crate::canonical_json::Value;
 use crate::contacts::{self, Accepted, ContactKey, Memory, RootMemory, Scan};
 use crate::declaration;
 use crate::own::{Own, OwnKey};
 use crate::record_key::{BoundRecordKey, RecordKeyError};
+use crate::signing::PublicKey;
 use crate::standing::Notes;
 use crate::stored_key::{StoredKey, key_identity_exists};
 
 /// How many contacts are put together with those of a backup at a time.
 const CONTACTS: usize = 200;
+
+/// Whose key a backup of a key identity holds, as far as this device knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyInBackup {
+    /// The one that the account has now: the backup is good.
+    Current,
+    /// One that the account has replaced since.
+    Earlier,
+    /// That of another account.
+    Other,
+}
 
 /// How [`DeviceIdentity::import_keys`] went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,27 +74,21 @@ impl DeviceIdentity {
             Ok(session) if session == *user => self.secrets_for_backup().await?,
             _ => BackupSecrets::default(),
         };
-        // For any other account it does not matter what this device stores.
-        let key = match contacts::root_id(user) {
-            Some(_) => unless_unreadable(self.read_own_key().await)?.flatten(),
-            None => None,
-        };
         Ok(Front {
             user_id: user.clone(),
             created: self.clock.now(),
-            identity: match key.filter(|key| key.own.user_id == *user) {
-                Some(key) => Some(self.identity_for_backup(key).await?),
-                None => None,
-            },
+            identity: identity_for_backup(user, self.read_own_key(), &*self.archive).await?,
             secrets,
         })
     }
 
-    /// What a key file of this device's key identity is made of
+    /// What a key file of the key identity that is logged in here is made of
     /// (contracts/formats/backup.md, "密钥文件"); `NO_KEY_IDENTITY` without
-    /// one.
+    /// one. Fails as [`StoredKey::read`] does.
     pub async fn key_file_front(&self) -> Result<Front> {
-        let key = self.read_own_key().await?.ok_or_else(no_key_identity)?;
+        let user = self.session_user()?;
+        let key = self.read_own_key().await?.filter(|key| key.own.user_id == user);
+        let key = key.ok_or_else(no_key_identity)?;
         let mut front = StoredKey(key).key_file(self.clock.now());
         if let Some(identity) = &mut front.identity {
             identity.declaration = self.last_signed().await?;
@@ -89,11 +96,83 @@ impl DeviceIdentity {
         Ok(front)
     }
 
-    async fn identity_for_backup(&self, key: OwnKey) -> Result<BackupIdentity> {
-        Ok(BackupIdentity {
-            seed: key.seed,
-            chain: key.own.chain,
-            declaration: self.last_signed().await?,
+    /// Whose key `mnemonic` is, as the user typed it, for them to see that
+    /// what they wrote down is right.
+    ///
+    /// This works while the phone is locked, and when nobody can read the key
+    /// here any more ([`Concern::KeyUnreadable`](super::Concern)): it goes by
+    /// what the servers know of it as well. When not even that can be read
+    /// any more, it is in the declaration that this device signed last. A
+    /// device that has none asks the server for the one in the profile, which
+    /// the first key of the account vouches for. When there is none either,
+    /// the key was never replaced, and the first is the present one.
+    ///
+    /// Fails with `NO_KEY_IDENTITY` for a regular account, with one of the
+    /// `USIR_SECURITY_MNEMONIC_*` codes when it is no mnemonic, with
+    /// `KEY_IDENTITY_NEWER` when a later version of the app stored the key,
+    /// when the server is needed and does not answer, and with
+    /// `KEY_IDENTITY_UNREADABLE` when what it shows does not check out:
+    /// nobody can say then which key is the present one.
+    pub async fn whose_mnemonic(&self, mnemonic: &str) -> Result<KeyInBackup> {
+        let user = self.key_account()?;
+        let StoredKey(key) = StoredKey::from_mnemonic(mnemonic, user.server_name().unwrap_or_default())?;
+        self.whose_key(&user, &key.own).await
+    }
+
+    /// Whose key the backup or key file that begins with `front` holds, as
+    /// [`Self::whose_mnemonic`] does. The same key on another server is
+    /// another account's. Fails with `NotFound`
+    /// [`NO_KEY`](crate::backup::codes::NO_KEY) when there is none in it.
+    pub async fn whose_backup(&self, front: &Front) -> Result<KeyInBackup> {
+        let user = self.key_account()?;
+        let StoredKey(key) = StoredKey::from_backup(front)?;
+        match key.own.user_id == user {
+            true => self.whose_key(&user, &key.own).await,
+            false => Ok(KeyInBackup::Other),
+        }
+    }
+
+    /// The account that is logged in here, a key identity.
+    fn key_account(&self) -> Result<UserId> {
+        let user = self.session_user()?;
+        contacts::root_id(&user).ok_or_else(no_key_identity)?;
+        Ok(user)
+    }
+
+    /// Whose key the current one of `backed_up` is, for the key identity
+    /// `user`, which is logged in here.
+    async fn whose_key(&self, user: &UserId, backed_up: &Own) -> Result<KeyInBackup> {
+        let key = backed_up.chain.current_key();
+        let own = unless_unreadable(self.own().await)?.flatten();
+        let keys = match own.filter(|own| own.user_id == *user) {
+            Some(own) => Some(own.chain.keys().to_vec()),
+            None => self.declared_keys(user).await?,
+        };
+        Ok(match keys {
+            Some(keys) if keys.last() == Some(&key) => KeyInBackup::Current,
+            Some(keys) if keys.contains(&key) => KeyInBackup::Earlier,
+            None if backed_up.user_id == *user => KeyInBackup::Current,
+            _ => KeyInBackup::Other,
+        })
+    }
+
+    /// The keys of the key identity `user`, for a device that cannot read its
+    /// own: as in the declaration that this device signed last, or else in
+    /// the one that the server has. `None` without any, which only an account
+    /// has that never replaced its key.
+    async fn declared_keys(&self, user: &UserId) -> Result<Option<Vec<PublicKey>>> {
+        let keys = |declared: &Value| declaration::signed_ts(declared, user.as_str()).map(|(keys, _)| keys);
+        let signed = self.last_signed().await?;
+        if let Some(keys) = signed.and_then(|signed| keys(&signed).ok()) {
+            return Ok(Some(keys));
+        }
+        let Some(published) = self.published(user).await? else {
+            return Ok(None);
+        };
+        let keys = Value::from_json(&published).and_then(|published| keys(&published).ok());
+        keys.map(Some).ok_or_else(|| {
+            let message = "neither this phone nor the server says which key is the present one";
+            UsirError::new(ErrorKind::Internal, codes::KEY_IDENTITY_UNREADABLE, message)
         })
     }
 
@@ -327,6 +406,46 @@ impl DeviceIdentity {
         let read = |(key, value): (String, Vec<u8>)| Ok((UserId::new(&key[kind.len()..]), read_stored(&value)?));
         records.into_iter().map(read).collect()
     }
+}
+
+/// What a backup begins with of the account `user` while nobody is logged in to
+/// it: its messages are in `archive`, on this phone, whose secure storage
+/// `secrets` is. Otherwise as [`DeviceIdentity::backup_front`]. The private
+/// keys are gone with the login, so the backup of a regular account can later
+/// only be read.
+pub async fn kept_front(
+    user: &UserId,
+    secrets: &dyn SecretStore,
+    archive: &dyn Archive,
+    now: Timestamp,
+) -> Result<Front> {
+    Ok(Front {
+        user_id: user.clone(),
+        created: now,
+        identity: identity_for_backup(user, OwnKey::read(secrets), archive).await?,
+        secrets: BackupSecrets::default(),
+    })
+}
+
+/// The seed and the chain of `user`, if `key` reads that key identity. For any
+/// other account it does not matter what this device stores.
+async fn identity_for_backup(
+    user: &UserId,
+    key: impl Future<Output = Result<Option<OwnKey>>>,
+    archive: &dyn Archive,
+) -> Result<Option<BackupIdentity>> {
+    if contacts::root_id(user).is_none() {
+        return Ok(None);
+    }
+    let key = unless_unreadable(key.await)?.flatten();
+    let Some(key) = key.filter(|key| key.own.user_id == *user) else {
+        return Ok(None);
+    };
+    Ok(Some(BackupIdentity {
+        seed: key.seed,
+        chain: key.own.chain,
+        declaration: last_signed(archive).await?,
+    }))
 }
 
 /// `None` when `read` failed because nobody can read this device's key

@@ -138,6 +138,8 @@ struct World {
     asked: usize,
     /// There is something older, but none of it comes.
     withholds: bool,
+    /// How far the user has read, when that is known.
+    read: Option<i64>,
     /// A name that every item shows.
     name: usize,
     /// How far messages are.
@@ -224,8 +226,12 @@ impl Fake {
 
     /// The items of the whole timeline.
     fn shown(&self) -> Vec<TimelineItem> {
-        let shown = self.all().into_iter().filter_map(|record| self.show_now(&record));
-        shown.map(|shown| shown.item).collect()
+        let all = self.all();
+        let shown = all.iter().enumerate().filter_map(|(index, record)| {
+            let shown = self.show_now(record)?;
+            (index > 0 || !is_gap(record)).then_some(shown.item)
+        });
+        shown.collect()
     }
 
     fn show_now(&self, record: &MessageRecord) -> Option<Shown> {
@@ -246,7 +252,7 @@ impl Fake {
             return None;
         }
         let id = content["was"].as_str().unwrap_or(record.id.as_str()).to_owned();
-        if content["gap"] == true {
+        if is_gap(record) {
             let state = GapState::Open;
             return Some(Shown {
                 item: TimelineItem::Gap { id, state },
@@ -323,6 +329,10 @@ fn at(number: usize) -> i64 {
     i64::try_from(number).unwrap() * 10
 }
 
+fn is_gap(record: &MessageRecord) -> bool {
+    record.content["gap"] == true
+}
+
 fn quoted(record: &MessageRecord) -> Option<MessageId> {
     record.content["quotes"].as_str().map(MessageId::new)
 }
@@ -337,6 +347,15 @@ impl Timeline for Fake {
     }
 
     async fn show(&self, record: &MessageRecord) -> Result<Option<Shown>, UsirError> {
+        if is_gap(record) {
+            // One before all messages stands for what is older, and says so
+            // nowhere else.
+            let (anchor, limit) = (record.id.clone(), 1);
+            let before = none_if_gone(self.archive.messages(&self.id, Part::Before { anchor, limit }).await)?;
+            if before.is_empty() {
+                return Ok(None);
+            }
+        }
         let quoted = match quoted(record) {
             Some(quoted) => self.archive.message(&self.id, &quoted).await?,
             None => None,
@@ -347,6 +366,15 @@ impl Timeline for Fake {
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
         record.sender == UserId::new(PEER) && record.content["n"].is_number()
+    }
+
+    async fn read_up_to(&self) -> Result<Option<Timestamp>, UsirError> {
+        self.archive.wait().await?;
+        Ok(self.world().read.map(Timestamp::from_millis))
+    }
+
+    fn is_gap(&self, record: &MessageRecord) -> bool {
+        is_gap(record)
     }
 
     fn mentions_me(&self, record: &MessageRecord) -> bool {
@@ -451,7 +479,6 @@ struct Bench {
     fake: Fake,
     clock: ManualClock,
     shared: Arc<Shared>,
-    place: WindowPlace,
     screen: Arc<Mutex<Screen>>,
     run: Option<Work>,
     /// What the app waits for.
@@ -469,7 +496,7 @@ impl Bench {
         let bell = Arc::new(Bell::default());
         let mut open = Box::pin(Shared::open(fake, start, size));
         let waker = Waker::from(bell.clone());
-        let (shared, place) = loop {
+        let shared = loop {
             if let Poll::Ready(opened) = open.as_mut().poll(&mut Context::from_waker(&waker)) {
                 break opened?;
             }
@@ -479,7 +506,6 @@ impl Bench {
             fake: fake.clone(),
             clock: ManualClock::new(Timestamp::from_millis(0)),
             shared: Arc::new(shared),
-            place,
             screen: Arc::default(),
             run: None,
             calls: VecDeque::new(),
@@ -544,6 +570,10 @@ impl Bench {
             }
         }
         panic!("it does not come to rest");
+    }
+
+    fn place(&self) -> WindowPlace {
+        self.shared.lock().place.clone()
     }
 
     fn items(&self) -> Vec<TimelineItem> {
@@ -640,7 +670,7 @@ fn it_opens_at_the_end_and_goes_back_as_far_as_there_is_something() {
         message_id: None,
         first_unread: None,
     };
-    assert_eq!(bench.place, at_the_end);
+    assert_eq!(bench.place(), at_the_end);
     assert_eq!(bench.numbers(), Vec::from_iter(150..250));
     assert_eq!(
         (bench.edges().older, bench.edges().newer),
@@ -708,11 +738,8 @@ fn it_opens_where_the_user_has_not_read() {
     let opened = |start| {
         let bench = Bench::open(&fake, start, SIZE);
         bench.check();
-        (
-            bench.place.message_id.clone(),
-            bench.place.first_unread.clone(),
-            bench.numbers(),
-        )
+        let place = bench.place();
+        (place.message_id, place.first_unread, bench.numbers())
     };
     let some = |id: &str| Some(id.to_owned());
     let all_read = (None, None, Vec::from_iter(150..250));
@@ -863,6 +890,109 @@ fn what_is_missing_comes_in_at_its_gap() {
     assert_eq!(bench.numbers(), [1, 100, 101, 102, 9]);
 }
 
+/// What the user has not read can begin with something that is missing.
+#[test]
+fn it_opens_at_a_gap_after_what_the_user_has_read() {
+    for is_before_all in [false, true] {
+        let fake = Fake::new(8);
+        fake.put(if is_before_all { 9..11 } else { 0..11 });
+        fake.commit((3..9).map(|number| Mutation::DeleteMessage {
+            conversation: fake.id.clone(),
+            id: fake.message(number).id,
+        }));
+        fake.commit([Mutation::PutMessage(fake.record("gap", at(3), json!({ "gap": true })))]);
+        // The user has seen three of them, and written the first of the rest.
+        let mut own = fake.message(4);
+        own.sender = UserId::new(ME);
+        let missing = [own].into_iter().chain((5..9).map(|number| fake.message(number)));
+        fake.world().missing.insert("gap".to_owned(), missing.collect());
+        fake.world().read = Some(at(2));
+        set_unread(&fake, 2);
+
+        let some = |id: &str| Some(id.to_owned());
+        // Each opens at what it was asked for, and all know what is new.
+        let starts = [
+            (WindowStart::FirstUnread, None),
+            (LATEST, Some(None)),
+            (message("m0010"), Some(some("m0010"))),
+        ];
+        let mut benches = starts.map(|(start, at)| (Bench::open(&fake, start, SIZE), at));
+        let mut begins = |first: Option<String>| {
+            for (bench, at) in &mut benches {
+                bench.settle();
+                let place = bench.place();
+                assert_eq!(place.message_id, at.clone().unwrap_or(first.clone()));
+                assert_eq!(place.first_unread, first);
+                bench.check();
+            }
+        };
+        // The app sees no gap before the first of all messages.
+        begins(if is_before_all { some("m0009") } else { some("gap") });
+
+        // The latest come first, and what is still missing stays ahead.
+        fake.fill("gap", 2);
+        begins(if is_before_all { some("m0007") } else { some("gap") });
+        // What the user reads meanwhile was new when the windows opened.
+        fake.world().read = Some(at(9));
+        fake.fill("gap", 3);
+        begins(some("m0005"));
+
+        // Now it stays, also when it is taken back.
+        fake.commit([Mutation::DeleteMessage {
+            conversation: fake.id.clone(),
+            id: fake.message(5).id,
+        }]);
+        begins(some("m0005"));
+        let later = Bench::open(&fake, WindowStart::FirstUnread, SIZE);
+        assert_eq!(later.place().first_unread, some("m0010"));
+    }
+}
+
+/// All that the user has not read can be missing. Then a window opens at the
+/// end, which is where the user stays.
+#[test]
+fn what_is_unread_can_come_in_before_the_end() {
+    let fake = Fake::new(12);
+    let mut own = fake.message(9);
+    own.sender = UserId::new(ME);
+    let gap = fake.record("gap", at(3), json!({ "gap": true }));
+    fake.commit([gap, own].map(Mutation::PutMessage));
+    let missing = (5..9).map(|number| fake.message(number)).collect();
+    fake.world().missing.insert("gap".to_owned(), missing);
+    fake.world().read = Some(at(2));
+    let mut bench = Bench::open(&fake, WindowStart::FirstUnread, SIZE);
+    assert_eq!(bench.place().first_unread, None);
+    fake.fill("gap", 4);
+    bench.settle();
+    let place = WindowPlace {
+        message_id: None,
+        first_unread: Some("m0005".to_owned()),
+    };
+    assert_eq!(bench.place(), place);
+}
+
+/// One gap after the other, and nothing in between that the user has not read.
+#[test]
+fn there_can_be_more_than_one_gap_where_the_unread_messages_begin() {
+    let fake = Fake::new(9);
+    fake.put([0, 1, 9]);
+    for (gap, place) in [("gap1", 20), ("gap2", 40)] {
+        fake.commit([Mutation::PutMessage(fake.record(gap, place, json!({ "gap": true })))]);
+        let line = fake.record(&format!("{gap}/line"), place + 5, json!({ "line": true }));
+        fake.world().missing.insert(gap.to_owned(), vec![line]);
+    }
+    fake.world().read = Some(at(1));
+    set_unread(&fake, 1);
+    // It finds the message although it reads the archive by twos.
+    let mut bench = Bench::open(&fake, WindowStart::FirstUnread, Size { limit: 6, batch: 2 });
+    for (gap, next) in [("gap1", "gap2"), ("gap2", "m0009")] {
+        assert_eq!(bench.place().first_unread.as_deref(), Some(gap));
+        fake.fill(gap, 1);
+        bench.settle();
+        assert_eq!(bench.place().first_unread.as_deref(), Some(next));
+    }
+}
+
 /// A gap in a window that is full: what lies furthest from it goes.
 #[test]
 fn what_comes_in_the_middle_pushes_out_what_is_far_away() {
@@ -1007,7 +1137,7 @@ fn a_message_can_get_another_id() {
     bench.check();
     // The app knows it by its first ID.
     let bench = Bench::open(&fake, message("e3"), SIZE);
-    assert_eq!(bench.place.message_id.as_deref(), Some("m0005"));
+    assert_eq!(bench.place().message_id.as_deref(), Some("m0005"));
 }
 
 /// Everything ends when the user logs out, and begins anew afterwards.
@@ -1132,6 +1262,61 @@ fn what_does_not_show_does_not_count_as_more() {
     bench.check();
 }
 
+/// The first gap says that there is something older, which is what the edge
+/// says already.
+#[test]
+fn a_gap_before_all_messages_does_not_show() {
+    let fake = Fake::new(16);
+    let gap = |id: &str, at| Mutation::PutMessage(fake.record(id, at, json!({ "gap": true })));
+    fake.commit([gap("first", at(10) + 5)]);
+    fake.put(20..23);
+    fake.world().older = (15..20).map(|number| fake.message(number)).collect();
+    let mut bench = Bench::open(&fake, LATEST, SIZE);
+    assert_eq!((bench.items().len(), bench.edges().older), (3, WindowEdge::More));
+    while !fake.world().older.is_empty() {
+        bench.load(Side::Older);
+        bench.settle();
+        bench.check();
+    }
+    assert_eq!((bench.items().len(), bench.numbers()), (8, Vec::from_iter(15..23)));
+
+    // It is one like any other while something is before it.
+    let ids = |bench: &Bench| {
+        bench
+            .items()
+            .iter()
+            .map(|item| item_id(item).to_owned())
+            .collect::<Vec<_>>()
+    };
+    fake.put([10]);
+    bench.settle();
+    assert_eq!(ids(&bench)[..3], ["m0010", "first", "m0015"]);
+    let gone = Mutation::DeleteMessage {
+        conversation: fake.id.clone(),
+        id: fake.message(10).id,
+    };
+    fake.commit([gone]);
+    bench.settle();
+    assert_eq!(ids(&bench)[0], "m0015");
+    bench.check();
+}
+
+#[test]
+fn a_window_of_which_nothing_is_left_goes_to_the_end() {
+    let fake = Fake::new(17);
+    fake.put(0..20);
+    let mut bench = Bench::open(&fake, message("m0005"), SMALL);
+    assert_eq!((bench.numbers(), bench.edges().newer), (vec![4, 5], WindowEdge::More));
+    let mut hidden = [fake.message(4), fake.message(5)];
+    for message in &mut hidden {
+        message.content["hidden"] = true.into();
+    }
+    fake.commit(hidden.map(Mutation::PutMessage));
+    bench.settle();
+    assert_eq!((bench.numbers(), bench.edges().newer), (vec![18, 19], end(None)));
+    bench.check();
+}
+
 #[test]
 fn a_window_follows_the_archive_whatever_happens() {
     for seed in 0..150 {
@@ -1142,6 +1327,10 @@ fn a_window_follows_the_archive_whatever_happens() {
         fake.put(1000..next);
         let older = 1000 - dice.throw(12);
         fake.world().older = (older..1000).map(|number| fake.message(number)).collect();
+        if dice.throw(2) == 0 {
+            // It stands for all that is older, which comes in after it.
+            fake.commit([Mutation::PutMessage(fake.record("before", 0, json!({ "gap": true })))]);
+        }
         let start = match dice.one_of(&fake.all()) {
             Some(record) if dice.throw(2) == 0 => WindowStart::Message {
                 message_id: record.id.to_string(),

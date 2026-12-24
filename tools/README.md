@@ -2,6 +2,8 @@
 
 脚本和代码生成，归集成值守。依赖装在 `pip install -r tools/requirements.txt`，测试是 `python3 -m pytest -q tools/tests`。`release/` 的测试另要一个浏览器：`pip install -r tools/release/requirements.txt`，`python3 -m pytest -q tools/release`。
 
+发布用的流水线 `server-release` 和 `app-release` 只装 `release/requirements-locked.txt`：版本和 `requirements.txt` 的一样，每个包写明是哪一个文件（哈希），它们自己要用的包也在里面。升级 `requirements.txt` 时两份一起改，有测试核对。
+
 | 路径 | 用途 |
 | --- | --- |
 | `check.sh` | 提 PR 之前的本地检查：按改动挑出 CI 会跑的流水线，在本机跑它们的检查；也可以点名流水线或 `--all` |

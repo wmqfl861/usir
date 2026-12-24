@@ -12,22 +12,27 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/account_banner.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
+import 'package:usir_app/features/me/notifications_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/alert_page.dart';
+import 'package:usir_app/features/updates/update_page.dart';
+import 'package:usir_app/platform/push.dart';
 import 'package:usir_app/shell/connection_watch.dart';
 
+import '../../support/fake_push.dart';
+import '../../support/fake_updates.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
 
 final _connection = key('banner.connection');
 
-Widget _page() => const UsirPage(
+Widget _page({bool onFirstTab = false}) => UsirPage(
   title: '标题 Title',
-  banner: AccountBanner(),
-  children: [NoticeCard(text: '页面 Page')],
+  banner: AccountBanner(onFirstTab: onFirstTab),
+  children: const [NoticeCard(text: '页面 Page')],
 );
 
 void main() {
@@ -77,6 +82,17 @@ void main() {
         phone: MockPhone.regular()..updateSecurity(alerts: [alert]),
       ),
       page: _page,
+    );
+  }
+
+  for (final (name, mandatory) in [
+    ('banner_update', false),
+    ('banner_too_old', true),
+  ]) {
+    pageGolden(
+      name,
+      updates: () => FakeUpdates(newerVersion(mandatory: mandatory)),
+      page: () => _page(onFirstTab: true),
     );
   }
 
@@ -252,5 +268,93 @@ void main() {
     expect(key('banner.alert'), findsNothing);
     expect(find.text('账号的加密在别处重新设置过'), findsOneWidget);
     expect(find.text('请更新 App'), findsOneWidget);
+  });
+
+  testWidgets(
+    'says on the first tab that no notifications come, and leads on',
+    (tester) async {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      final push = FakePush();
+      await startApp(tester, core, push: push);
+      final notices = key('banner.notices');
+      for (final (problem, says) in [
+        (null, false),
+        // The user wants none.
+        (NoticeProblem.notAllowed, false),
+        (NoticeProblem.noService, true),
+        (NoticeProblem.serviceNotSupported, true),
+        // The page has told them what to do.
+        (NoticeProblem.heldBack, false),
+      ]) {
+        push.problem.value = problem;
+        await settle(tester);
+        expect(notices.evaluate().isNotEmpty, says, reason: '$problem');
+      }
+
+      push.problem.value = NoticeProblem.noService;
+      await settle(tester);
+      expect(find.text('App 没有打开时，收不到新消息的提醒'), findsOneWidget);
+      for (final tab in ['communities', 'me']) {
+        await tapOn(tester, key('tab.$tab'));
+        expect(notices, findsNothing, reason: tab);
+      }
+      await tapOn(tester, key('tab.messages'));
+
+      // Without a network nothing comes at all.
+      await become(tester, core, Connection.noNetwork);
+      await tester.pump(ConnectionWatch.patience);
+      expect(notices, findsNothing);
+      expect(_connection, findsOneWidget);
+      await become(tester, core, Connection.connected);
+
+      await tapOn(tester, notices);
+      expect(find.byType(NotificationsPage), findsOneWidget);
+      await tapOn(tester, key('notifications.useOwn'));
+      await goBack(tester);
+      expect(notices, findsNothing);
+    },
+  );
+
+  testWidgets('says on the first tab that there is a newer version, and leads '
+      'on', (tester) async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    final updates = FakeUpdates();
+    await startApp(
+      tester,
+      core,
+      push: FakePush(problem: NoticeProblem.noService),
+      updates: updates,
+    );
+    final update = key('banner.update');
+    expect(update, findsNothing);
+    expect(key('banner.notices'), findsOneWidget);
+
+    updates.publish(newerVersion());
+    await settle(tester);
+    expect(find.text('有新版本 1.2.0，可以更新了'), findsOneWidget);
+    // One thing after the other.
+    expect(key('banner.notices'), findsNothing);
+    for (final tab in ['communities', 'me']) {
+      await tapOn(tester, key('tab.$tab'));
+      expect(update, findsNothing, reason: tab);
+    }
+    await tapOn(tester, key('tab.messages'));
+    await become(tester, core, Connection.noNetwork);
+    await tester.pump(ConnectionWatch.patience);
+    expect(update, findsNothing);
+    await become(tester, core, Connection.connected);
+    await tapOn(tester, update);
+    expect(find.byType(UpdatePage), findsOneWidget);
+    await goBack(tester);
+
+    // What the phone cannot have is no news, as long as the app still works.
+    updates.publish(newerVersion(needsSdk: 31));
+    await settle(tester);
+    expect(update, findsNothing);
+    expect(key('banner.notices'), findsOneWidget);
+    updates.publish(newerVersion(needsSdk: 31, mandatory: true));
+    await settle(tester);
+    await tapOn(tester, key('updates.goOn'));
+    expect(find.text('这个版本太旧了，可能收发不了消息'), findsOneWidget);
   });
 }

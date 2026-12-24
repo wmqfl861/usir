@@ -1505,6 +1505,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationState dco_decode_migration_state(dynamic raw);
 
   @protected
+  MissingParts dco_decode_missing_parts(dynamic raw);
+
+  @protected
   MnemonicCheck dco_decode_mnemonic_check(dynamic raw);
 
   @protected
@@ -3446,6 +3449,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MigrationState sse_decode_migration_state(SseDeserializer deserializer);
+
+  @protected
+  MissingParts sse_decode_missing_parts(SseDeserializer deserializer);
 
   @protected
   MnemonicCheck sse_decode_mnemonic_check(SseDeserializer deserializer);
@@ -5877,6 +5883,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     MigrationState self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_missing_parts(MissingParts self, SseSerializer serializer);
 
   @protected
   void sse_encode_mnemonic_check(MnemonicCheck self, SseSerializer serializer);

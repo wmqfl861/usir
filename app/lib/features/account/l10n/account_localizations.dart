@@ -1100,6 +1100,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'这台手机还读不了加密的消息'**
   String get accountNoticeNotHeld;
+
+  /// Banner on the first tab: neither a push service nor the app itself tells the user of new messages while the app is closed. A tap opens the notification settings
+  ///
+  /// In zh, this message translates to:
+  /// **'App 没有打开时，收不到新消息的提醒'**
+  String get accountNoticeNoNotifications;
 }
 
 class _AccountLocalizationsDelegate

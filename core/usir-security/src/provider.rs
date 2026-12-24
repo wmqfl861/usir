@@ -26,7 +26,8 @@
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what it found out about its own identity that the
 //! user has to hear in `provider/standing.rs`; the recovery key or password
-//! of a regular account in `provider/recovery.rs`; what goes into a backup
+//! of a regular account in `provider/recovery.rs`; how it starts over with a
+//! new cross-signing identity in `provider/reset.rs`; what goes into a backup
 //! besides the archive, and what comes from one, in `provider/backup.rs`; how
 //! the account's two phones know each other face to face in
 //! `provider/migration.rs`; how an old phone that verifies a new one hands
@@ -82,13 +83,18 @@ mod backup;
 mod migration;
 mod record_key;
 mod recovery;
+mod reset;
 mod set_up;
 mod standing;
 mod verification;
 
+pub use backup::KeyInBackup;
 pub(crate) use backup::KeysTaken;
+pub use backup::kept_front;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
 pub use recovery::{KnownRecovery, Recovery};
+use reset::NewIdentity;
+pub use reset::{PendingReset, ResetStarted};
 pub use set_up::SetUp;
 
 pub use crate::standing::{Concern, Standing};
@@ -129,8 +135,11 @@ pub struct DeviceIdentity {
     setting_up: AsyncMutex<()>,
     /// One at a time: a change of what [`Self::standing`] goes by.
     noting: AsyncMutex<()>,
-    /// One at a time: asking what recovers the account, and setting it.
+    /// One at a time: asking what recovers the account, and setting it. Taken
+    /// after [`Self::setting_up`].
     recovering: AsyncMutex<()>,
+    /// The new identity of a reset that is not finished.
+    resetting: Mutex<Option<NewIdentity>>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
 }
 
@@ -166,6 +175,7 @@ impl DeviceIdentity {
             setting_up: AsyncMutex::default(),
             noting: AsyncMutex::default(),
             recovering: AsyncMutex::default(),
+            resetting: Mutex::default(),
             subscribers: Mutex::default(),
         }
     }
@@ -369,10 +379,7 @@ impl DeviceIdentity {
 
     /// The declaration this device signed last.
     async fn last_signed(&self) -> Result<Option<Value>> {
-        let text = self.archive.record(MODULE, DECLARATION_RECORD).await?;
-        Ok(text
-            .and_then(|text| String::from_utf8(text).ok())
-            .and_then(|text| crate::canonical_json::parse(&text).ok()))
+        last_signed(&*self.archive).await
     }
 
     /// The declaration this device signed last, when it still fits: it is of
@@ -568,6 +575,15 @@ impl DeviceIdentity {
     // -----------------------------------------------------------------------
     // Contacts
 
+    /// Whether the declaration of `user` should be a new one by now: at the
+    /// last check it still named another master key than the account uses, a
+    /// minute or more after a check first found that. Until then the contact
+    /// may be making a new identity right now, which is no reason to warn
+    /// (`identity.md`, "核对的结论"). Asks no server.
+    pub async fn is_overdue(&self, user: &UserId) -> Result<bool> {
+        Ok(self.contact(user).await?.is_overdue())
+    }
+
     fn check_lock(&self, user: &UserId) -> Arc<AsyncMutex<()>> {
         let mut checking = lock(&self.checking);
         checking.retain(|_, lock| Arc::strong_count(lock) > 1);
@@ -583,9 +599,18 @@ impl DeviceIdentity {
         // it before the declaration.
         let mut peer = self.crypto.fetch_peer_cross_signing(user).await?;
         let mut declaration = Declared::Missing;
-        if contacts::root_id(user).is_some()
-            && let Some(json) = self.published(user).await?
-        {
+        let is_key_identity = contacts::root_id(user).is_some();
+        if peer.master_key.is_none() && !is_key_identity {
+            // The SDK gives no master key either when the account's own server
+            // did not answer. A question about the profile does say so.
+            let profile = self.matrix.profile_field(user, "displayname").await;
+            if let Err(error) = profile
+                && error.is_retryable()
+            {
+                return Err(error);
+            }
+        }
+        if is_key_identity && let Some(json) = self.published(user).await? {
             declaration = read_declaration(&json, user, peer.master_key.as_ref());
             if declaration == invalid(DeclarationError::MasterKeyMismatch) {
                 // It may have changed between the two requests.
@@ -606,7 +631,8 @@ impl DeviceIdentity {
         let one = self.check_lock(user);
         let _one = one.lock().await;
         let fetched = self.fetch(user, others_rechecked).await?;
-        self.remember(user, |contact| Ok(contact.check(fetched))).await
+        let now = self.clock.now();
+        self.remember(user, |contact| Ok(contact.check(fetched, now))).await
     }
 }
 
@@ -811,7 +837,8 @@ impl IdentityProvider for DeviceIdentity {
         let _one = one.lock().await;
         let fetched = self.fetch(user, true).await?;
         // The check counts, also when the scan does not fit it.
-        self.remember(user, |contact| Ok(contact.check(fetched))).await?;
+        let now = self.clock.now();
+        self.remember(user, |contact| Ok(contact.check(fetched, now))).await?;
         self.remember(user, |contact| {
             let (check, event) = contact.verify_in_person(scanned)?;
             Ok((check, Some(event)))
@@ -870,6 +897,14 @@ impl IdentityProvider for DeviceIdentity {
 
 // ---------------------------------------------------------------------------
 // Records of the archive
+
+/// The declaration that the device of `archive` signed last.
+async fn last_signed(archive: &dyn Archive) -> Result<Option<Value>> {
+    let text = archive.record(MODULE, DECLARATION_RECORD).await?;
+    Ok(text
+        .and_then(|text| String::from_utf8(text).ok())
+        .and_then(|text| crate::canonical_json::parse(&text).ok()))
+}
 
 /// Reads what [`put_changed`] wrote. What cannot be read is never taken for
 /// nothing remembered: that would be a first sight.

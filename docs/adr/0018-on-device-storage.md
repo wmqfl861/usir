@@ -63,7 +63,7 @@
 - WP3：
   - 打开存档和 SDK 的数据库时用 `usir_platform::secret_store()`。
   - 退出登录、清空存档时，只清空数据目录里的内容，不删掉 `core` 这个目录本身。iOS 上 App 看这个目录原来有没有，来判断是不是新安装：目录没了，下次启动就会删掉全部秘密，密钥身份的种子也在内。
-  - iOS 的数据库从此在共享容器里。App 被挂起时还锁着里面的文件，[系统会结束它](https://developer.apple.com/documentation/xcode/sigkill)。文件头留明文（ADR 0014）只解决平时占着的那种锁；正写到一半的，要在进后台时写完并停下同步。WP9 做通知扩展时，把“快要被挂起了”加进 C2 的 `AppLifecycle`，并向系统要几秒后台时间，等核心库做完。
+  - iOS 的数据库从此在共享容器里。App 被挂起时还锁着里面的文件，[系统会结束它](https://developer.apple.com/documentation/xcode/sigkill)。文件头留明文（ADR 0014）只解决平时占着的那种锁；正写到一半的，由 App 向系统要一段后台时间，等核心库写完、停下（ADR 0028 第 14 条）。
   - 存档的密钥答 `USIR_SECRET_STORE_LOST` 时，和“存档还在，密钥没有了”一样处理。
 - WP4：密钥身份的种子只在用户用着 App 时才需要，可以放进更严的一级，上面第二条风险就轻一些。什么时候搬过去由 WP4 定：已经存着的，用 `put_with_access` 再存一次就换了级；锁着时要用到它的地方，要能等到用户解锁。种子答 `USIR_SECRET_STORE_LOST` 时，和“存着的读不出来”一样处理。2026-12-24 搬了：种子单独一个秘密 `identity.seed`，在更严的一级；锁着时也要用的账号 ID、当前公钥和更换链留在 `identity.key`（`core/usir-security/src/own.rs`）。开发版里原来的写法不搬，这样的手机会说密钥读不出来，要重新装。
 - WP7：数据目录用 `coreDataDirectory()`。App 自己存的设置也不进备份，换手机时不会跟着走。

@@ -222,7 +222,7 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
   String get reportsMessageGone => '你选的消息有一条已经找不到了。换几条再试。';
 
   @override
-  String get reportsTooManyMessages => '一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。';
+  String get reportsTooManyMessages => '一份举报最多附 20 条消息。去掉几条再试。';
 
   @override
   String get reportsTooManyToday => '你今天举报了太多次。明天再试。';
@@ -349,6 +349,13 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
 
   @override
   String get reportsUnansweredText => '这台手机不再送了。群主和管理员可能很久没有打开 U社。';
+
+  @override
+  String get reportsMinorsOperators => '也可以告诉运营者';
+
+  @override
+  String get reportsMinorsOperatorsText =>
+      '这份举报只交给群主和管理员。伤害未成年人的事，服务器的运营者也该知道：他们能关闭社群，也能暂停账号。';
 
   @override
   String get reportsAsks => '有人没有收到，要你看一下';

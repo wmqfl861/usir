@@ -181,6 +181,7 @@ nav section h2 {
 
 .note {
   font-style: italic;
+  white-space: pre-wrap;
 }
 
 /* What is known of an account or a community before the operator decides (subject.tsx). */
@@ -346,6 +347,11 @@ nav section h2 {
   padding: 0.75rem 1rem;
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
   border-radius: 6px;
+}
+
+/* A longer label leaves no single character on a line of its own. */
+.counts span {
+  text-wrap: balance;
 }
 
 .counts strong {

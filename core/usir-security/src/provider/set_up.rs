@@ -11,8 +11,8 @@ use usir_types::identity::{IdentityProvider as _, OwnDeclaration, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, Result, Timestamp, UsirError};
 
-use super::record_key::Owner;
-use super::{DeviceIdentity, is_not_readable};
+use super::record_key::{Owner, not_held};
+use super::{DeviceIdentity, is_not_readable, master_key_bytes};
 use crate::declaration::DAY_MS;
 use crate::own::Own;
 use crate::{b64, contacts};
@@ -62,6 +62,8 @@ impl DeviceIdentity {
     /// Does what this device can do for the encryption of the logged-in
     /// account without the user, and answers how far that is:
     ///
+    /// - A new identity that the user has started over with is finished
+    ///   ([`Self::start_reset`]).
     /// - An account without a cross-signing identity gets one.
     /// - The device of a key identity takes the account's identity from
     ///   secret storage, which its seed opens. It makes sure that everything
@@ -91,13 +93,9 @@ impl DeviceIdentity {
     /// does not have the key identity of the account.
     pub async fn set_up(&self) -> Result<SetUp> {
         let _one = self.setting_up.lock().await;
-        if self.crypto.paused_for_key_rotation()? {
-            return Err(UsirError::new(
-                ErrorKind::Unavailable,
-                matrix_codes::KEY_ROTATION_UNDER_WAY,
-                "a key rotation is under way and makes everything anew",
-            ));
-        }
+        self.check_not_rotating()?;
+        // What follows is for the new identity then, and would mix the two.
+        self.go_on_with_reset().await?;
         let own = match contacts::root_id(&self.session_user()?) {
             Some(_) => Some(self.own_session().await?),
             None => None,
@@ -132,6 +130,17 @@ impl DeviceIdentity {
         }
         let fetched = self.fetch_room_keys(&mut done).await;
         set_up.and_then(|set_up| fetched.map(|()| set_up))
+    }
+
+    pub(super) fn check_not_rotating(&self) -> Result<()> {
+        if !self.crypto.paused_for_key_rotation()? {
+            return Ok(());
+        }
+        Err(UsirError::new(
+            ErrorKind::Unavailable,
+            matrix_codes::KEY_ROTATION_UNDER_WAY,
+            "a key rotation is under way and makes everything anew",
+        ))
     }
 
     /// Makes sure that the backup of the key identity `own` brings back
@@ -259,6 +268,35 @@ impl DeviceIdentity {
         }
         done.room_keys = true;
         self.keep_done(done).await
+    }
+
+    /// Fetches the room keys of the key backup that this device has the key
+    /// of, unless it has them: a reset is about to put another in its place.
+    /// Fails only when that may work later.
+    pub(super) async fn fetch_last_room_keys(&self) -> Result<()> {
+        // The identity that this device held last, whichever the server shows.
+        let last = self.crypto.last_held_master_key().await?;
+        if let Some(last) = last.as_ref().and_then(master_key_bytes) {
+            let owner = self.account().await?.owner_with(last);
+            if self.done(&owner).await?.room_keys {
+                return Ok(());
+            }
+        }
+        match self.crypto.restore_room_keys_from_backup().await {
+            Err(error) if error.is_retryable() || error.code == matrix_codes::NOT_SYNCED => Err(error),
+            // There is none, or no way to it.
+            _ => Ok(()),
+        }
+    }
+
+    /// Keeps that all is done for the secret storage and the key backup which
+    /// this device has just made for the account's new identity.
+    pub(super) async fn note_new_storage(&self) -> Result<()> {
+        let owner = self.account().await?.owner().ok_or_else(not_held)?;
+        let mut done = self.done(&owner).await?;
+        done.room_keys = true;
+        done.stored = owner.current_key.map(|_| self.clock.now().as_millis());
+        self.keep_done(&done).await
     }
 
     /// What this device did already for the keys of `owner`.

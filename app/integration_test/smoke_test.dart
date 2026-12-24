@@ -2,8 +2,8 @@
 
 // The smoke test of an app build on the Android emulator and the iOS
 // simulator: on the mock core, sign up in three ways, keep a recovery key, go
-// through the three tabs, look at the account, change settings, log out and
-// delete accounts, the same scenarios as in test/.
+// through the three tabs, look at the account, change settings, set up the
+// encryption anew, log out and delete accounts, the same scenarios as in test/.
 //
 //   flutter test integration_test/smoke_test.dart -d <device>
 
@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 import '../test/scenarios/change_settings.dart';
+import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/google_sign_up.dart';
@@ -21,6 +22,7 @@ import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
 import '../test/scenarios/see_own_account.dart';
+import '../test/scenarios/start_over.dart';
 import '../test/support/mock_browser.dart';
 
 void main() {
@@ -43,14 +45,18 @@ void main() {
   });
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
-    await keySignUp(tester, MockUsirApp());
+    final words = await keySignUp(tester, MockUsirApp());
     await seeOwnCode(tester);
+    await checkWords(tester, words);
     await deleteKeyIdentity(tester);
   });
 
-  testWidgets('signs up with a Google account and deletes it', (tester) async {
+  testWidgets('signs up with a Google account, starts over and deletes it', (
+    tester,
+  ) async {
     final core = MockUsirApp();
     await googleSignUp(tester, core, browser: mockBrowser(core));
+    await startOver(tester);
     await deleteGoogleAccount(tester);
   });
 }

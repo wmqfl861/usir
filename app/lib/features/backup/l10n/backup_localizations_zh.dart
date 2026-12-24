@@ -127,6 +127,10 @@ class BackupLocalizationsZh extends BackupLocalizations {
       '这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。';
 
   @override
+  String get backupOnlyReadLoggedOut =>
+      '账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。';
+
+  @override
   String get backupOnlyReadNoKey => '这台手机上没有账号的密钥，或者读不出来，写不进文件里。';
 
   @override
@@ -344,6 +348,17 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupArchiveEmpty => '里面没有聊天记录';
+
+  @override
+  String get backupArchivePart => '文件坏了：坏掉的地方往后的都看不到。';
+
+  @override
+  String backupArchiveLeftOut(int count) {
+    return '有 $count 条读不出来，这里没有。';
+  }
+
+  @override
+  String get backupArchiveUpdate => '更新 App 以后，把这个文件再打开一次。';
 
   @override
   String get backupAgain => '再导出一份';

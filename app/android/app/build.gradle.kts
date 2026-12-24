@@ -10,9 +10,10 @@ plugins {
 // take the place of the app on a phone. The flutter tool says what it builds.
 val measuring = (findProperty("target") as String?).orEmpty().endsWith("lib/main_measure.dart")
 
-// The website_domain of contracts/constants.yaml, as Dart has it.
-val website =
-    Regex("websiteDomain = '(.+)';").find(file("../../lib/generated/usir_constants.g.dart").readText())!!.groupValues[1]
+// The values of contracts/constants.yaml, as Dart has them.
+val constants = file("../../lib/generated/usir_constants.g.dart").readText()
+
+fun constant(name: String) = Regex(" $name =\\s+'(.+)';").find(constants)!!.groupValues[1]
 
 // No store takes an app that brings its own updates. So the code and the
 // permission for that are only in the app from the website.
@@ -31,10 +32,9 @@ android {
     }
 
     defaultConfig {
-        // The placeholder app_id of contracts/constants.yaml.
-        applicationId = if (measuring) "org.usir.app.measure" else "org.usir.app"
+        applicationId = constant("appId") + if (measuring) ".measure" else ""
         manifestPlaceholders["label"] = if (measuring) "U社测量" else "U社"
-        manifestPlaceholders["website"] = website
+        manifestPlaceholders["website"] = constant("websiteDomain")
         // Both can be on one phone, and Android would ask which of them opens a link.
         manifestPlaceholders["opensLinks"] = !measuring
         // You can update the following values to match your application needs.

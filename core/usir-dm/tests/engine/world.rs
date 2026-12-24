@@ -21,7 +21,9 @@ use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
-use usir_dm::engine::{Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat};
+use usir_dm::engine::{
+    BackupImport, Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat,
+};
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
 use usir_dm::{Engine, Runner};
@@ -31,7 +33,10 @@ use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
 use usir_testkit::transport::{FAKE_SDP, FakeP2p, LinkConditions, LoopbackLink};
-use usir_types::archive::{ConversationRecord, MessageRecord, Mutation, RecalledBy, Window};
+use usir_types::archive::{
+    ArchiveRow, ConversationKind, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported,
+    Mutation, RecalledBy, Window,
+};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
@@ -47,6 +52,10 @@ use crate::network::{Disk, LoggedOut, Network};
 /// How long a phone takes to notice that the other end of a channel is gone
 /// without a word: as ICE does.
 pub const NOTICED: Duration = Duration::from_secs(15);
+
+/// How many rows of a backup the app takes in at once: so few that the parts
+/// of a chat come one after the other.
+const ROWS_AT_ONCE: usize = 5;
 
 /// The server and everything outside the phones.
 pub struct World {
@@ -300,6 +309,53 @@ impl World {
         }
         self.run();
         new
+    }
+
+    /// The rows that a backup of `phone` has.
+    pub fn backup(&mut self, phone: &Phone) -> Vec<ArchiveRow> {
+        self.rows_after(phone, None, usize::MAX)
+    }
+
+    /// The first `limit` of them behind `after`, as they are now: the app
+    /// goes on while it writes a backup.
+    pub fn rows_after(&mut self, phone: &Phone, after: Option<&ArchiveRow>, limit: usize) -> Vec<ArchiveRow> {
+        let (disk, after) = (phone.disk.clone(), after.cloned());
+        self.call(async move { disk.export(after.as_ref(), limit).await.unwrap() })
+    }
+
+    /// The app of `phone` takes in the rows of a backup, as usir-security
+    /// does it: a few at a time, those of the direct chats through the
+    /// engine's own [`BackupImport`], and the messages last. The engine does
+    /// not run meanwhile.
+    pub fn import(&mut self, phone: &mut Phone, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
+        self.close(phone);
+        let archive: Arc<dyn Archive> = phone.disk.clone();
+        let direct_chats = BackupImport::new(archive.clone(), Arc::new(self.clock.clone()));
+        let rows = rows.to_vec();
+        let imported = self.call(async move {
+            let mut imported = ModuleImported::default();
+            for rows in rows.chunks(ROWS_AT_ONCE) {
+                let is_message = |row: &ArchiveRow| matches!(row, ArchiveRow::Message(_));
+                let (messages, others): (Vec<_>, Vec<_>) = rows.iter().cloned().partition(is_message);
+                let (chats, others): (Vec<_>, Vec<_>) = others.into_iter().partition(is_of_direct_chats);
+                let taken = direct_chats.import(chats, from).await.unwrap();
+                imported.skipped += taken.skipped;
+                imported.unsent += taken.unsent;
+                for rows in [others, messages] {
+                    archive.import(rows).await.unwrap();
+                }
+            }
+            imported
+        });
+        self.open(phone);
+        imported
+    }
+
+    /// The user of `old` gets a new phone, which has nothing yet. The server
+    /// logs the old one out, and the phones of `others` hear of it in their
+    /// next sync.
+    pub fn blank_phone(&mut self, old: Phone, others: &[&Phone]) -> Phone {
+        self.replace_phone(old, Disk::default(), others)
     }
 
     /// Another phone of the user of `first`, with what that one has in the
@@ -1073,6 +1129,15 @@ impl Phone {
 
     pub fn state(&self, chat: &ConversationId) -> Option<ChatState> {
         self.view(chat).map(|view| view.state)
+    }
+}
+
+/// Whether the engine takes this row of a backup in, and not the archive.
+fn is_of_direct_chats(row: &ArchiveRow) -> bool {
+    match row {
+        ArchiveRow::Record { module, .. } => module == "dm",
+        ArchiveRow::Conversation(chat) => chat.kind == ConversationKind::Direct,
+        _ => false,
     }
 }
 

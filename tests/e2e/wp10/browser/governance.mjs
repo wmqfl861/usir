@@ -15,18 +15,20 @@
 // encrypted pictures, and a web page that says it is a picture. It then deletes the
 // message with the second picture, and the picture goes with it. The operator signs in
 // with a one-time link and works only in the pages; beside them the accounts' own calls
-// show what each step did: the suspended account's message is refused and the restored
-// one's goes through, the deactivated account's token no longer works, the third account
-// has no passphrase any more, the closed community's owner can write in it only once it is
-// given back, the quarantined file is not served, the released one is and the deleted one is
-// gone. The page decrypts
+// show what each step did: the suspended account's message is refused, its owner's app
+// hears why, and the restored one's goes through, the deactivated account's token no longer
+// works, the third account has no passphrase any more, the closed community's owner can
+// write in it only once it is given back, the quarantined file is not served, the released
+// one is and the deleted one is gone. The page decrypts
 // the reported picture and shows it, also once it is quarantined; the deleted one too, as
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
 // saves, under a name that nothing opens. From the report the operator goes to the account
 // that sent the files, to its reports, to the community and its owner, and with the
 // browser's back button to the same report; no ID gets into the address or the browser's
 // history. The resolved report is found again by the number
-// that its reporter was given. A domain made up for this run is blocked and
+// that its reporter was given. The owner then reports the community for harm to minors: the
+// first page counts such reports by themselves, and leads to them alone. A domain made up
+// for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The community is listed before it is closed: the page shows that the
 // directory took it, and no longer shows it once the directory knows that it is closed. The
@@ -251,6 +253,7 @@ const since = new Date().toISOString();
 const run = uniqueWord();
 const notes = {
   suspend: uniqueWord(),
+  tell: uniqueWord(),
   guard: uniqueWord(),
   evidence: uniqueWord(),
   resolution: uniqueWord(),
@@ -315,18 +318,17 @@ const withdrawn = await postDeclared(
   async (uri) => ({ ...image, file: await uploadEncrypted(forgetful, PNG, uri) }),
 );
 events.push(withdrawn.event_id);
-const receipt = need(
-  "report",
-  await call("POST", "/_usir/client/v1/reports", {
-    body: {
-      v: 1,
-      target: { kind: "community", community: { server_name: "hs1.usir.test", space_id: space } },
-      reason: "harassment",
-      evidence: [{ type: "room", room_id: channel, event_ids: events }],
-    },
+const target = {
+  kind: "community",
+  community: { server_name: "hs1.usir.test", space_id: space },
+};
+const reportFor = (reason, evidence) =>
+  call("POST", "/_usir/client/v1/reports", {
+    body: { v: 1, target, reason, evidence },
     token: owner.token,
-  }),
-);
+  });
+const cited = [{ type: "room", room_id: channel, event_ids: events }];
+const receipt = need("report", await reportFor("harassment", cited));
 const wasServed = await download(owner, withdrawn.uri);
 need(
   "delete a message",
@@ -373,10 +375,24 @@ try {
     found.locator(".meta strong", { hasText: text }).waitFor({ timeout: WAIT_MS });
   await state("正常");
   await found.getByRole("button", { name: "暂停", exact: true }).click();
-  await found.locator("textarea").fill(notes.suspend);
+  await found.locator("select[name=reason]").selectOption("spam");
+  await found.locator("textarea[name=message]").fill(`在三个社群里发广告。\n${notes.tell}`);
+  await found.locator("textarea[name=note]").fill(notes.suspend);
   await found.getByRole("button", { name: "暂停", exact: true }).click();
   await state("暂停中");
   check("the operator suspends an account in the accounts page", await quiet(page));
+  const standing = () =>
+    call("GET", "/_usir/client/v1/account/standing", { token: banned.token }).then(
+      ({ status, json }) => status === 200 && (json.suspension ?? null),
+    );
+  const heard = await standing();
+  check(
+    "its owner's app hears the reason and the operator's words, but not the note",
+    heard.reason === "spam" &&
+      heard.message === `在三个社群里发广告。\n${notes.tell}` &&
+      heard.appeal_until_ts > Date.now() &&
+      !JSON.stringify(heard).includes(notes.suspend),
+  );
   let answer = await message(banned, room);
   check(
     "Synapse refuses the suspended account's message: 403 M_USER_SUSPENDED",
@@ -390,8 +406,8 @@ try {
   await state("正常");
   answer = await message(banned, room);
   check(
-    "restored in the page, the account sends again",
-    answer.status === 200 && (await quiet(page)),
+    "restored in the page, the account sends again, and its app hears of no suspension",
+    answer.status === 200 && (await standing()) === null && (await quiet(page)),
   );
 
   await found.getByRole("button", { name: "暂停", exact: true }).click();
@@ -640,6 +656,19 @@ try {
       (await quiet(page)),
   );
 
+  // -- a report about harm to minors, which the operator is to look at first ------------
+  need("report", await reportFor("minors"));
+  await open(page, "概况");
+  const counted = page.locator('main li[data-count="reports_minors"]');
+  await lead(counted.getByRole("link", { name: "去看", exact: true }), "举报");
+  const first = await page.locator("main ul.entries article.entry h3").allInnerTexts();
+  check(
+    "reports about harm to minors have a count of their own, which leads to them alone",
+    (await page.locator("main ul.entries article.entry", { hasText: space }).count()) === 1 &&
+      first.every((title) => title === "举报社群 · 伤害未成年人") &&
+      (await quiet(page)),
+  );
+
   // -- the community: listed, closed, given back; one of nowhere blocked ahead of time --
   const listing = { v: 1, listed: true, category: "other", tags: ["检查"], lang: "zh-Hans" };
   need(
@@ -833,12 +862,14 @@ try {
   const [removed, ...earlier] = await logEntries.allInnerTexts();
   const onAccount = earlier.filter((s) => s.includes(banned.userId));
   check(
-    "filtered by accounts, it has the four steps of the account, the first with its note",
-    onAccount.length === 4 &&
-      ["停用账号", "暂停账号", "恢复账号", "暂停账号"].every((title, i) =>
-        onAccount[i].startsWith(title),
+    "filtered by accounts, it has the steps of the account, the first with its note and what " +
+      "its owner was told",
+    onAccount.length === 5 &&
+      ["停用账号", "暂停账号", "恢复账号", "告诉账号的主人为什么暂停", "暂停账号"].every(
+        (title, i) => onAccount[i].startsWith(title),
       ) &&
-      onAccount[3].includes(notes.suspend) &&
+      onAccount[3].includes(notes.tell) &&
+      onAccount[4].includes(notes.suspend) &&
       (await quiet(page)),
   );
   check(
@@ -899,7 +930,7 @@ try {
   check(`no errors in the console (${errors.length})`, errors.length === 0);
   const log = server.logsSince(since);
   check(
-    "hs1's log has none of the operator's notes",
+    "hs1's log has none of the operator's notes, nor what the owner was told",
     log.length > 0 && Object.values(notes).every((note) => !log.includes(note)),
   );
 } finally {

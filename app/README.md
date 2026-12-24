@@ -11,7 +11,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/main_scroll_test.dart` | 只有长列表的性能自测页：自己滚完一万条消息，报告每一帧的耗时 |
 | `lib/main_measure.dart` | 测量 App，发给测试者用：从自己的网络连测试服务器要多久，手机里有一百万条消息时多快，长列表滚动流不流畅。页面在 `lib/features/measure/` |
 | `lib/design/` | 颜色、间距、主题和通用组件，不带文案 |
-| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`ConnectionWatch` 留意和服务器的连接，断开超过 3 秒才告诉页面；`NewPhoneStrip` 在另一台手机正在登录时，在所有页面上方提示；`AppLock` 在 App 锁打开时盖住所有页面，等用户解锁；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、让用户用手机的锁屏密码或指纹验证、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`CorePicture` 显示核心库取来的头像 |
+| `lib/shell/` | 三个底部页面的外壳，页面怎样订阅核心库、跳转和执行操作；`CoreScope` 把核心库交给下面的页面，真实的来自 `UsirApp.open`，测试里换成 Mock 核心；`SessionGate` 按会话的状态决定第一个页面；`ConnectionWatch` 留意和服务器的连接，断开超过 3 秒才告诉页面；`NewPhoneStrip` 在另一台手机正在登录时，在所有页面上方提示；`AppLock` 在 App 锁打开时盖住所有页面，等用户解锁；`SystemServices` 是页面要用到的手机功能，如打开浏览器、挡住截屏、让用户用手机的锁屏密码或指纹验证、复制密码、选文件和存文件、扫码的相机、Google 和 Apple 的登录组件，由 `lib/platform/` 实现（WP9，还没有）；`followLink` 打开链接和二维码该去的页面，`OpenedLinks` 把在 App 外面点开的链接交给它；`PhoneNotices` 把手机上的提醒（`lib/platform/push.dart`）交给下面的页面，用户点了通知就打开那个会话；`UpdatesScope` 把 App 自己的更新（`lib/platform/updates.dart`）交给下面的页面；`CorePicture` 显示核心库取来的头像 |
 | `lib/features/common/` | 各功能共用、要带文案的部分：出错说明，时间和大小的写法，口令和验证码的输入框 |
 | `lib/features/<功能>/` | 一个功能一个目录，`l10n/` 里是它自己的中文和英文文案（`<功能>_zh.arb` 是模板） |
 | `lib/core_api/generated/` | flutter_rust_bridge 生成的绑定，不手改 |
@@ -27,14 +27,16 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 
 - **页面**：`UsirPage` 是标题栏加一列内容，内容用 `Section` 和 `SectionRow`、`SwitchRow`、`ChoiceRow` 拼；一步一页的流程用 `StepPage`。
 - **数据**：一个值用 `CoreValue`，一个列表用 `CoreList`，参数变了会重新订阅，所以流用到的参数要写进 `arguments`。还没有值时显示 `PageLoading`，空列表和读不出来时用 `PagePlaceholder`、`PageError`。
-- **账号的状态**：三个底部页面，和下面跟账号有关的页面，把 `AccountBanner`（`lib/features/account/account_banner.dart`）放进 `banner`：账号只能看时按原因说明，点进去可以重新登录；密钥换到一半时，点进去接着换；账号的安全出了事（`SecurityState.alerts`），点进去看怎么办；手机上还没有账号的加密密钥时，点进去把它带过来；没有网络、连不上服务器时也由它提示，平时什么都不显示。只读时要收起的按钮和选项用 `ReadOnlyValue`。
+- **账号的状态**：三个底部页面，和下面跟账号有关的页面，把 `AccountBanner`（`lib/features/account/account_banner.dart`）放进 `banner`：账号只能看时按原因说明，点进去可以重新登录；密钥换到一半时，点进去接着换；账号的安全出了事（`SecurityState.alerts`），点进去看怎么办；手机上还没有账号的加密密钥时，点进去把它带过来；没有网络、连不上服务器时也由它提示，平时什么都不显示。App 有新版本的，和没有打开时收不到提醒的，只在第一个页面上说（`onFirstTab: true`）。只读时要收起的按钮和选项用 `ReadOnlyValue`。
 - **操作**：每个按钮一个 `UserAction`，运行时按钮的 `busy` 转圈，出错时在页面上放 `ActionError`。要花一阵子的，如导出和清理，用 `UserTask`：它跟着核心库的任务对象，给出进度（画成 `ProgressLine`），可以停下。做完之前不能离开的页面用 `PopScope` 挡住返回键，`StepPage` 加上 `canLeave: false`，不画返回的箭头；导出和导入备份、从服务器恢复、面对面迁移共用 `TransferPage`（`lib/features/backup/transfer_page.dart`），它让屏幕一直亮着：手机锁屏以后系统会停掉 App，也就断了。别的页面要这样，包一层 `KeepScreenOn`；核心库先要看用户输入的内容、可能马上拒绝的，等任务的 `isUnderWay` 变成真再换上它，输错了还在原处改。弹窗用 `confirm`、`tell`、`choose`，成功的提示用 `toast`。
-- **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。
+- **设置**：核心库记着的开关和选项用 `SettingSwitch`、`SettingChoices`（`lib/features/me/setting_rows.dart`）：点了马上变，没有成功就变回去，在原处说明原因。选项是 `SettingChoice`，这台手机上用不了的写 `isPossible: false`，再在 `subtitle` 里写明原因。
 - **头像**：`Avatar(image: CorePicture.maybe(context, 地址, width: 宽))`，取到之前和取不到时显示名字的第一个字。让用户给账号或者社群选一张用 `chooseSquarePicture`（`lib/features/pictures/square_picture.dart`）：手机自己的图片选择器只交出那一张，用户移动、放大，选好要显示的方形部分；交给 `onUse` 的是新画的 PNG，不带拍摄的时间和地点。`onUse` 失败时页面留着，用户可以直接再试。
 - **二维码**：`QrCodeImage(data: 链接)`，深色主题里也是白底黑码。扫码用 `CodeScanner(onCode: …)`（`lib/features/scan/code_scanner.dart`），它填满给它的地方，相机不能用时自己说明；要用户去手机的设置里给权限的，用 `PhoneSettingsButton`（`lib/shell/phone_settings.dart`）；扫到的文字原样交给核心库的 `openLink`，带上这一页的入口。测试里用 `systemOf(tester).showCode('…')` 让相机看到一个码。
 - **链接**：扫到的、点开的、粘贴的链接都用 `followLink(context, link: …, entry: …)`（`lib/shell/follow_link.dart`）：打开人或社群的页面，网页地址先给用户看清楚再交给浏览器，打不开的说明原因。当面核对和迁移的页面有自己的入口，自己处理结果。
 - **跳转**：`openPage(context, 页面(参数))`，关掉用 `closePage`，回到三个底部页面用 `backToTabs`，关掉自己上面的几页、回到自己用 `backToPage`。等核心库答复的页面用 `closePageOf` 关掉自己：等的时候会话可能已经变了，App 已经换了第一个页面、关掉了上面的。那之后还要告诉用户一句话的，用 `openOverFirstPage(…, stays: true)`，它不会跟着关掉。
 - **不能外泄的内容**：显示或者输入助记词、密码、恢复密钥的页面包一层 `SecretScreen`，密码用 `SecretField` 输入；不写日志，不自动放进剪贴板。App 生成的密码和密钥用 `MadeUpSecret` 显示，它的复制按钮走 `SystemServices.copySecret`；再用 `TypeBackField` 让用户把结尾输回来，记下了才能继续。
+- **提醒**：App 没有打开时，新消息怎样到这台手机，由 WP9 的 `PhonePush`（`lib/platform/push.dart`）负责。页面用 `PhoneNotices.pushOf(context)` 取得它，App 在那种手机上还不会提醒时是 null，相关的行就不显示。现在用的是哪一条、登记好了没有，看核心库的 `push().state()`。测试里用 `FakePush`（`test/support/fake_push.dart`），`tapNotice('房间编号')` 就是用户点了那条通知。
+- **App 的更新**：只有从官网安装的安卓 App 自己更新，由 WP9 的 `AppUpdates`（`lib/platform/updates.dart`）负责。页面用 `UpdatesScope.of(context)` 取得它，应用商店版和 iPhone 上是 null，相关的行和提示就不显示。版本太旧的，`UpdateFirst` 每次启动以后先打开更新的那一页，用户总能选“以后再说”。测试里用 `FakeUpdates`（`test/support/fake_updates.dart`）。
 - **只有机主能做的事**：谁拿着解了锁的手机都能借它把账号带走的操作，如换恢复密钥、导出备份，先 `if (!await confirmOwner(context, reason: …)) return;`（`lib/shell/app_lock.dart`）。它弹出手机自己的解锁验证，手机没有锁屏密码时直接放行。有哪些操作写在 `core/usir-ffi/src/api/security.rs` 的“The app lock”。测试里用 `systemOf(tester).owner` 决定用户怎样回答，`leaveApp`、`comeBack` 离开和回到 App。
 - **再验证一次身份**：核心库的函数给出 `Reauth` 时，操作还没有做，要用户再证明一次账号是自己的。用 `verifyAgain`（`lib/features/account/reauth.dart`），给它这个对象，和写明要确认什么、会怎样的文字：用邮箱和手机号登录的账号收一次验证码，用 Google 和 Apple 登录的去那边登录一次。它给出 `true` 才算做成了，会话因此结束、页面被 App 关掉的也算。密钥身份没有这一步，核心库直接就做，所以先用 `confirm` 问清楚。
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。要发出去的图片用 `pickPictures` 选，一次可以选几张，每张一份复制件；核心库没有接手的，页面自己删，显示时用 `ResizeImage` 缩小了再解码。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。打开一个有密码的文件用 `OpenFilePage`，打开以后它接着给出 `next` 做的那一页，两页都关掉才放开文件；关掉以后还要用的，拿着那个 `OpenedBackup` 调 `hold()`，用完 `release()`。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
@@ -84,5 +86,7 @@ flutter test integration_test/measure_test.dart -d <模拟器>     # 测量 App 
 测试的写法见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的“App 的界面测试”。
 
 安卓有两种版本。命令里写了 `--dart-define=USIR_WEBSITE=true` 的是官网版，App 自己检查和安装更新；不写的是应用商店版，里面没有这段代码，也没有安装应用的权限。页面用 `lib/platform/updates.dart` 的 `isFromWebsite` 分辨。为什么这样分，见 [ADR 0032](../docs/adr/0032-updates-of-the-website-app.md)；`android/check_release.sh` 核对编好的包是哪一种。
+
+从一台什么都没装的电脑开始，编出来装到自己的手机上，步骤见 [docs/building.md](../docs/building.md)。包名写在 `contracts/constants.yaml` 的 `app_id`，两个平台的工程都从那里取。
 
 Android 的构建必须带 `--target-platform`，只支持 `android-arm64` 和 `android-x64`。iOS 只能在 macOS 上编，模拟器只支持 Apple 芯片。手机上的编译和自检在 CI 的 mobile-build 流水线里跑，可以在 GitHub 上手动触发，只选一个平台。

@@ -21,6 +21,7 @@ import {
   loginGuardNotice,
 } from "./strings.ts";
 import { Before, Owned } from "./subject.tsx";
+import { type Suspension, SuspensionForm, ToldNote } from "./suspension.tsx";
 import { ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
 export interface AccountsPageProps {
@@ -259,6 +260,9 @@ function AccountEntry({
   const withNote = (note: string): { v: 1; note?: string } =>
     note === "" ? { v: 1 } : { v: 1, note };
 
+  /** For an account that is suspended already, only what is written about it changes. */
+  const suspend = (suspension: Suspension) => run("PUT", `${path}/suspension`, suspension);
+
   const removeGuard = async (note: string) => {
     guard.clear();
     try {
@@ -293,6 +297,9 @@ function AccountEntry({
         {account.tier_upgrade_ts !== undefined &&
           ` · ${A.tierUpgrade(formatTime(account.tier_upgrade_ts))}`}
       </p>
+      {(account.state === "suspended" || account.told !== undefined) && (
+        <ToldNote told={account.told ?? {}} />
+      )}
       {account.note !== undefined && <p class="note">{C.note(account.note)}</p>}
       {detailed ? (
         <>
@@ -324,20 +331,20 @@ function AccountEntry({
       <Failure text={guard.failure} />
       {guardRemoved && <p class="state">{A.guardRemoved}</p>}
       {action === "suspend" && (
-        <NoteForm
+        <SuspensionForm
           label={A.suspend}
-          initial=""
-          onSubmit={(note) => run("PUT", `${path}/suspension`, withNote(note))}
+          account={account}
+          onSubmit={suspend}
           onCancel={() => setAction(null)}
         >
           <Hints of={A.suspendHints} />
-        </NoteForm>
+        </SuspensionForm>
       )}
       {action === "note" && (
-        <NoteForm
+        <SuspensionForm
           label={C.confirm}
-          initial={account.note ?? ""}
-          onSubmit={(note) => run("PUT", `${path}/suspension`, withNote(note))}
+          account={account}
+          onSubmit={suspend}
           onCancel={() => setAction(null)}
         />
       )}

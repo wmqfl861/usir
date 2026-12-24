@@ -22,7 +22,7 @@ about every room (``Retention.round``). A room can also be due for another reaso
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Container
+from collections.abc import Callable, Iterable
 
 from usir_synapse.retention.store import Store
 
@@ -71,6 +71,10 @@ class Hours:
         self._oldest = await self._store.oldest_hours()
         self._asked, self._again = self._again, set()
 
+    def rooms(self) -> set[str]:
+        """The rooms that something is written down for, as the round found them."""
+        return set(self._oldest)
+
     def due(self, room_id: str, before_ms: int) -> bool:
         """Whether the room may have events older than the cut."""
         oldest = self._oldest.get(room_id)
@@ -83,11 +87,10 @@ class Hours:
         if oldest is not None and oldest <= settled:
             await self._store.forget_hours([room_id], settled)
 
-    async def forget_others(self, room_ids: Container[str]) -> None:
-        """Forget every room but these. What was written down today stays: a new room may
-        not be in the list the round went by."""
+    async def forget(self, room_ids: Iterable[str]) -> None:
+        """Forget these rooms. What was written down today stays: Synapse may not have stored
+        the first event of a new room yet."""
         yesterday = self._clock_ms() // HOUR_MS - 24
         await self._store.forget_hours(
-            (r for r, hour in self._oldest.items() if hour <= yesterday and r not in room_ids),
-            yesterday,
+            (r for r in room_ids if self._oldest.get(r, yesterday + 1) <= yesterday), yesterday
         )

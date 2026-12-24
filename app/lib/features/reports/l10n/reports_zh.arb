@@ -308,7 +308,7 @@
   "@reportsMessageGone": {
     "description": "Error after the user sent a report to the operators."
   },
-  "reportsTooManyMessages": "一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。",
+  "reportsTooManyMessages": "一份举报最多附 20 条消息。去掉几条再试。",
   "@reportsTooManyMessages": {
     "description": "Error after the user sent a report to the operators."
   },
@@ -499,6 +499,14 @@
   "reportsUnansweredText": "这台手机不再送了。群主和管理员可能很久没有打开 U社。",
   "@reportsUnansweredText": {
     "description": "Explains reportsUnanswered."
+  },
+  "reportsMinorsOperators": "也可以告诉运营者",
+  "@reportsMinorsOperators": {
+    "description": "Title of a notice on the page about a report that the user sent to the owner and the admins of a community, when its reason is reportsMinors. Below it stands reportsMinorsOperatorsText and a button with reportsCommunityRow."
+  },
+  "reportsMinorsOperatorsText": "这份举报只交给群主和管理员。伤害未成年人的事，服务器的运营者也该知道：他们能关闭社群，也能暂停账号。",
+  "@reportsMinorsOperatorsText": {
+    "description": "Explains reportsMinorsOperators."
   },
   "reportsAsks": "有人没有收到，要你看一下",
   "@reportsAsks": {

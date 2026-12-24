@@ -1228,7 +1228,16 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
 
   @override
   Future<Reauth?> resetIdentity({String? secret}) async {
+    _throwIfUnderWay();
     if (phone.key != null) {
+      if (secret != null) throw MockErrors.invalidInput;
+      // Somebody who has the key opens the new identity with it, and after a
+      // replacement of the key only another one brings a new identity.
+      final keys = phone.serverKeys[phone.session.value.userId] ?? const [];
+      if (keys.length > 1 ||
+          phone.security.value.alerts.contains(SecurityAlert.keyLeaked)) {
+        throw MockErrors.unsupported;
+      }
       phone.throwServerError();
       _newIdentity(RecoveryState.identityBackup);
       return null;
@@ -1391,7 +1400,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   @override
   Future<KeyBackupCheck> checkMnemonicBackup({required String mnemonic}) async {
     _key();
-    return _backupOf(MockMnemonics.keyOf(mnemonic));
+    final key = MockMnemonics.keyOf(mnemonic);
+    _askWhichKeyIsPresent();
+    return _backupOf(key);
   }
 
   @override
@@ -1403,7 +1414,15 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final file = phone.openFile(path, password);
     final key = file.key;
     if (key == null) throw MockBackupErrors.noKey;
+    _askWhichKeyIsPresent();
     return _backupOf(key);
+  }
+
+  /// Fails like the server: a phone that cannot read its key may not know
+  /// itself which one the account has now.
+  void _askWhichKeyIsPresent() {
+    final alerts = phone.security.value.alerts;
+    if (alerts.contains(SecurityAlert.keyUnreadable)) phone.throwServerError();
   }
 
   @override

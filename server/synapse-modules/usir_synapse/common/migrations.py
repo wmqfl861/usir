@@ -7,7 +7,8 @@ Rules (checked when the files are loaded, and by the tests for every file in the
   named ``NNN_what.sql``, numbered from 001 without gaps. A script never changes
   once merged; a change is a new script.
 - Every table and index a script names starts with ``usir_<sub>_``. A sub-package only
-  touches its own tables, and the module never reads or writes Synapse's tables.
+  touches its own tables, and the module leaves Synapse's tables alone. Two of them it
+  deletes rows from, for which Synapse has no setting: ``common.visits``, ``common.deletion``.
 - Only ``CREATE TABLE``, ``CREATE [UNIQUE] INDEX``, ``ALTER TABLE``, ``DROP TABLE``,
   ``DROP INDEX``, ``INSERT``, ``UPDATE`` and ``DELETE``. The SQL must run on PostgreSQL
   (deployments) and SQLite (unit tests): plain types (TEXT, BIGINT, INTEGER, BOOLEAN),

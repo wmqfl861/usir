@@ -6,6 +6,7 @@
 //! nothing on that word.
 
 use usir_types::archive::record_kind;
+use usir_types::matrix::ReplacedState;
 
 use super::*;
 
@@ -1002,6 +1003,10 @@ async fn a_new_phone_knows_when_the_user_joined_the_channels() {
             {
                 let mut renamed = event.clone();
                 renamed.origin_server_ts = c.clock.now();
+                renamed.replaces = Some(ReplacedState {
+                    event_id: event.event_id.clone(),
+                    content: Some(event.content.clone()),
+                });
                 phone.engine.handle(&SyncItem::Timeline(renamed)).await.unwrap();
             }
         }

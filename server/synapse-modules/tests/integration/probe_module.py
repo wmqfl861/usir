@@ -26,7 +26,8 @@ until the test lets it go on.
 With ``ask_for_updates_every_ms`` the module looks for a newer version that often, not once
 a day, and with ``release_keys`` it goes by these keys, not by the project's. With
 ``write_letters_every_ms`` it looks that often whether to write to the operator about new
-reports, not once an hour, and writes more than once a day.
+reports, not once an hour, and writes more than once a day. With ``forget_visits_every_ms``
+it deletes that often on which days the accounts were here, not once an hour.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from synapse.module_api.errors import Codes
 
 from usir_synapse.auth import service as auth_service
 from usir_synapse.auth import updates
-from usir_synapse.common import room_state
+from usir_synapse.common import room_state, visits
 from usir_synapse.common.errors import UsirError, callback_rejection
 from usir_synapse.common.ratelimit import AddressRateLimiter, Limit
 from usir_synapse.common.router import Access, Call, Group, router_for
@@ -251,6 +252,8 @@ class ProbeModule:
         if "write_letters_every_ms" in config:
             letters.TICK_MS = config["write_letters_every_ms"]
             letters.EVERY_MS = 0
+        if "forget_visits_every_ms" in config:
+            visits.EVERY_MS = config["forget_visits_every_ms"]
         return config
 
     async def _hold_login(
@@ -391,4 +394,5 @@ class ProbeModule:
                 "sleep_limit": federation.sleep_limit,
             },
             "update_user_directory": config.worker.should_update_user_directory,
+            "user_ips_max_age": config.server.user_ips_max_age,
         }

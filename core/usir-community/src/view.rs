@@ -6,9 +6,10 @@
 //!
 //! [`SpaceState`] is the space as read from Matrix. [`compute`] turns it and
 //! the user's [`ChannelState`]s into a [`CommunityView`]: the community,
-//! its channels with how much history each shows, the unread total, the
-//! actions the user may take and the hints the view carries. [`members`]
-//! gives the member list; ordinary members get entries without account IDs.
+//! its channels with how much history each shows, the actions the user may
+//! take and the hints the view carries. [`members`] gives the member list;
+//! ordinary members get entries without account IDs. How many messages are
+//! unread is not in it: the archive counts those of every conversation.
 //! Every type here is plain data, serialisable for the archive's module
 //! records and for C1.
 
@@ -44,7 +45,8 @@ pub struct StateEntry {
     /// Its content.
     pub content: Value,
     /// The content of the one that it took the place of, where the account's
-    /// own server gave it: only to show ([`RoomEvent::replaces`]).
+    /// own server gave it ([`RoomEvent::replaces`]): only to show, and to tell
+    /// since when somebody is in the room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<Value>,
 }
@@ -163,8 +165,8 @@ fn membership(content: &Value) -> Option<Membership> {
 
 /// When an account joined that was in a room at both times: a later member
 /// event of the same membership only changes the name or the picture. If it
-/// left in between and this device did not see that, the first time counts
-/// on.
+/// left in between and nothing says so ([`StateEntry::enters`]), the first
+/// time counts on.
 pub(crate) fn earlier(one: Option<Timestamp>, other: Option<Timestamp>) -> Option<Timestamp> {
     match (one, other) {
         (Some(one), Some(other)) => Some(one.min(other)),
@@ -185,6 +187,13 @@ impl StateEntry {
             content: event.content.clone(),
             replaced: event.replaces.as_ref().and_then(|before| before.content.clone()),
         })
+    }
+
+    /// Whether this member event is a join of somebody who was not in the
+    /// room before it.
+    pub fn enters(&self) -> bool {
+        let before = self.replaced.as_ref().and_then(membership);
+        membership(&self.content) == Some(Membership::Join) && before.is_some_and(|before| before != Membership::Join)
     }
 }
 
@@ -236,6 +245,8 @@ impl SpaceState {
                     let display_name = shown("displayname", old_shown.and_then(|old| old.display_name.as_ref()));
                     let avatar = shown("avatar_url", old_shown.and_then(|old| old.avatar.as_ref()));
                     let was_in = old.filter(|old| m == Membership::Join && old.membership == m && !old.assumed);
+                    // They can have been out since, which no sync said.
+                    let was_in = was_in.filter(|_| !entry.enters());
                     self.members.insert(
                         user,
                         SpaceMember {
@@ -505,8 +516,6 @@ pub struct ChannelState {
     pub joined_at: Option<Timestamp>,
     /// How the user joined.
     pub joined_via: JoinedVia,
-    /// Unread messages.
-    pub unread: u32,
 }
 
 /// Why a channel shows only messages from joining on.
@@ -572,8 +581,6 @@ pub struct ChannelView {
     pub room: Option<RoomId>,
     /// Where the user is with it.
     pub access: ChannelAccess,
-    /// Unread messages.
-    pub unread: u32,
 }
 
 /// Which side does not deal with which, by a decision of an operator.
@@ -730,8 +737,6 @@ pub struct CommunityView {
     pub settings: Option<SettingsView>,
     /// The channels, in order.
     pub channels: Vec<ChannelView>,
-    /// Unread messages over the channels the user is in.
-    pub unread: u32,
     /// What the user may do now.
     pub actions: Vec<Action>,
     /// Admins: applications waiting for review, as many as [`applications`]
@@ -896,15 +901,9 @@ pub fn compute(
             kind: spec.kind,
             order: spec.order,
             room: room.cloned(),
-            unread: if matches!(access, ChannelAccess::Joined { .. }) {
-                own.map_or(0, |s| s.unread)
-            } else {
-                0
-            },
             access,
         });
     }
-    let unread = channel_views.iter().map(|c| c.unread).sum();
 
     let muted_until = space.muted_until(me, context.now);
     let situation = Situation {
@@ -1001,7 +1000,6 @@ pub fn compute(
             listing: space.listing.clone(),
         }),
         channels: channel_views,
-        unread,
         actions,
         applications,
         hints,
@@ -1401,12 +1399,11 @@ mod tests {
         }
     }
 
-    fn joined(via: JoinedVia, unread: u32) -> ChannelState {
+    fn joined(via: JoinedVia) -> ChannelState {
         ChannelState {
             membership: Some(Membership::Join),
             joined_at: Some(Timestamp::from_millis(2_000)),
             joined_via: via,
-            unread,
         }
     }
 
@@ -1532,17 +1529,16 @@ mod tests {
     }
 
     #[test]
-    fn a_member_sees_channels_unread_and_member_actions() {
+    fn a_member_sees_channels_and_member_actions() {
         let w = world("open", true);
         let space = space_of(&w);
         let mut rooms = BTreeMap::new();
-        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn, 3));
-        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Reconciler, 2));
+        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn));
+        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Reconciler));
         let view = compute(&reference(), &space, &w.alice, &rooms, &context());
         assert_eq!(view.name, "读书会");
         assert_eq!(view.state, CommunityState::Member);
         assert_eq!(view.role, Role::Member);
-        assert_eq!(view.unread, 5);
         let general = &view.channels[0];
         // Open communities are not encrypted: a join by the rule loses nothing.
         assert_eq!(
@@ -1575,7 +1571,7 @@ mod tests {
         ));
         let space = space_of(&w);
         let mut rooms = BTreeMap::new();
-        rooms.insert(RoomId::new("!f"), joined(JoinedVia::Invitation, 0));
+        rooms.insert(RoomId::new("!f"), joined(JoinedVia::Invitation));
         let view = compute(&reference(), &space, &w.alice, &rooms, &context());
         let access: BTreeMap<_, _> = view.channels.iter().map(|c| (c.key.as_str(), c.access)).collect();
         assert_eq!(
@@ -1672,8 +1668,8 @@ mod tests {
         let w = world("approval", true);
         let space = space_of(&w);
         let mut rooms = BTreeMap::new();
-        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn, 0));
-        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation, 0));
+        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn));
+        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation));
         let view = compute(&reference(), &space, &w.alice, &rooms, &context());
         assert_eq!(
             view.channels[0].access,
@@ -1697,8 +1693,8 @@ mod tests {
             let w = world(mode, false);
             let space = space_of(&w);
             let mut rooms = BTreeMap::new();
-            rooms.insert(RoomId::new("!g"), joined(JoinedVia::Invitation, 0));
-            rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation, 0));
+            rooms.insert(RoomId::new("!g"), joined(JoinedVia::Invitation));
+            rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation));
             let view = compute(&reference(), &space, &w.alice, &rooms, &context());
             assert!(matches!(
                 view.channels[0].access,

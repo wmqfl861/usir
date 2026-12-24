@@ -20,7 +20,7 @@ use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use crate::chat::Chat;
 use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
-use crate::engine::{BLOCK_PREFIX, Block, ChatAlert, ChatRequest, ChatState, OtherAccount};
+use crate::engine::{Block, ChatAlert, ChatRequest, ChatState, Entry, OtherAccount};
 
 /// How many commits are looked at together when there are many.
 const AT_ONCE: usize = 64;
@@ -158,22 +158,36 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
     let Some(chat) = record.as_ref().and_then(Chat::from_record) else {
         return Ok(None);
     };
-    let key = format!("{BLOCK_PREFIX}{}", chat.peer);
-    let block = archive.record(RECORD_MODULE, &key).await?;
-    let is_blocked = block.and_then(|block| parse_block(&block)).is_some();
+    let is_blocked = is_blocked(archive, &chat.peer).await?;
     Ok(Some(ChatView::of(&chat, is_blocked, archive.unread(id).await?)))
+}
+
+/// Whether the user has blocked `user`.
+async fn is_blocked(archive: &dyn Archive, user: &UserId) -> Result<bool> {
+    let key = format!("{}{user}", Block::PREFIX);
+    let block = archive.record(RECORD_MODULE, &key).await?;
+    Ok(block.and_then(|block| Block::from_bytes(&block)).is_some())
+}
+
+/// Whether this phone hides from `user` that it is in use: the user has
+/// blocked the account, or has not answered its request and has no other chat
+/// with it. Whoever would ask a server about it leaves that out then: its own
+/// server could tell from the question.
+pub async fn hides_from(archive: &dyn Archive, user: &UserId) -> Result<bool> {
+    if is_blocked(archive, user).await? {
+        return Ok(true);
+    }
+    let records = archive.conversations().await?;
+    let chats = records.iter().filter_map(Chat::from_record);
+    let states: Vec<_> = chats.filter(|chat| chat.peer == *user).map(|chat| chat.state).collect();
+    Ok(states.contains(&ChatState::Incoming) && !states.iter().any(|state| state.is_wanted()))
 }
 
 /// The accounts that the user has blocked now.
 pub async fn read_blocks(archive: &dyn Archive) -> Result<Vec<Block>> {
-    let records = archive.records(RECORD_MODULE, BLOCK_PREFIX).await?;
-    Ok(records.iter().filter_map(|(_, block)| parse_block(block)).collect())
-}
-
-/// `None` for what a later version of the app wrote: the engine leaves it for
-/// that version.
-fn parse_block(record: &[u8]) -> Option<Block> {
-    serde_json::from_slice(record).ok()
+    let records = archive.records(RECORD_MODULE, Block::PREFIX).await?;
+    let blocks = records.iter().filter_map(|(_, block)| Block::from_bytes(block));
+    Ok(blocks.collect())
 }
 
 /// Something that the archive has, as the app shows it.
@@ -248,7 +262,7 @@ impl<S: Shown> Following<S> {
 
 fn is_block(change: &ArchiveChange) -> bool {
     matches!(change, ArchiveChange::RecordChanged { module, key }
-        if module == RECORD_MODULE && key.starts_with(BLOCK_PREFIX))
+        if module == RECORD_MODULE && key.starts_with(Block::PREFIX))
 }
 
 struct Blocks;

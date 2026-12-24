@@ -110,7 +110,6 @@ pub(super) fn read(content: &Value, text: &str) -> Vec<Entry> {
 
 /// Puts the mentions of a text into its content. `account` says who a member
 /// is, by the handle that the app has for them.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once messages are sent"))]
 pub(super) fn write(
     content: &mut Map<String, Value>,
     mentions: Vec<Mention>,

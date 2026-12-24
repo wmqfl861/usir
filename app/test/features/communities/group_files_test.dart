@@ -19,6 +19,7 @@ import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/community_admin/file_usage_page.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
+import 'package:usir_app/features/reports/operator_report_page.dart';
 import 'package:usir_app/features/reports/report_page.dart';
 import 'package:usir_app/shell/system_services.dart';
 
@@ -903,6 +904,13 @@ void main() {
     await tapOn(tester, row('map'));
     await tapOn(tester, find.text('另存到手机'));
     expect(systemOf(tester).kept.keys, ['北线路线图.pdf']);
+    // Its owner and admins do not hear of it from outside.
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('举报'));
+    final report = tester.widget<OperatorReportPage>(
+      find.byType(OperatorReportPage),
+    );
+    expect(report.messages, const [(channel: 'files', messageId: 'map')]);
   });
 
   testWidgets('says why the files do not open, and tries again', (
