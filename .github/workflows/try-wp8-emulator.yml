@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Only to try something on this branch, not to be merged: the two people of
+# WP8's scenario on the Android emulator.
+
+name: try-wp8-emulator
+
+on:
+  push:
+    branches: ["claude/try-wp8-emulator-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: the app on a real server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          java -version
+      # Both caches are those of mobile-build.yml, which fills them.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - name: start the dev environment
+        run: tools/dev/env.sh up
+      - name: start the emulator
+        timeout-minutes: 20
+        run: tools/ci/android-emulator.sh start
+      - name: which way leads to the servers
+        env:
+          SERIAL: emulator-5554
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" -s "$SERIAL" push "$(tools/dev/env.sh ca)" /data/local/tmp/ca.pem
+          for one in "10.231.0.10 hs1.usir.test" "10.231.0.20 hs2.usir.test"; do
+            timeout 60 "$adb" -s "$SERIAL" shell "curl -s -m 20 --cacert /data/local/tmp/ca.pem --resolve ${one#* }:443:${one% *} -o /dev/null -w '${one#* } directly: %{http_code}\n' https://${one#* }/.well-known/matrix/client || echo '${one#* }: not directly'" </dev/null
+          done
+          timeout 60 "$adb" -s "$SERIAL" shell 'ip route; ip addr | grep inet; getprop ro.build.version.release' </dev/null || true
+      - name: two people with the app on the emulator (WP8)
+        timeout-minutes: 30
+        run: |
+          begin=$SECONDS
+          tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/app.log"
+          echo "took $((SECONDS - begin)) seconds"
+      - name: what the app logged
+        if: always()
+        run: |
+          grep -n "took\|Built build\|Installing\|VM Service URL\|Running Gradle\|All tests passed\|Some tests failed" "$RUNNER_TEMP/app.log" | cut -c1-300 | tail -n 40 || true
+      - name: test log
+        if: always()
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/app.log"
+      - name: server logs
+        if: failure()
+        run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
+      - name: emulator log
+        if: failure() || cancelled()
+        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+      - name: stop the emulator
+        if: always()
+        run: tools/ci/android-emulator.sh stop
+
