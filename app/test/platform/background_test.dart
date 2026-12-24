@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:ui' show channelBuffers;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/platform/background.dart';
 
 void main() {
-  final messenger =
-      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+  const channel = MethodChannel('org.usir.app/background');
+  const codec = StandardMethodCodec();
+  final rest = codec.encodeMethodCall(const MethodCall('rest'));
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+
+  tearDown(() {
+    channel.setMethodCallHandler(null);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
 
   /// What BackgroundChannel.swift does when the app has left the screen.
   /// Answers when it would tell the system.
   Future<void> leave() async {
-    const codec = StandardMethodCodec();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     final answer = Completer<ByteData?>();
-    await messenger.handlePlatformMessage(
-      'org.usir.app/background',
-      codec.encodeMethodCall(const MethodCall('rest')),
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      rest,
       answer.complete,
     );
     codec.decodeEnvelope((await answer.future)!);
@@ -43,4 +52,19 @@ void main() {
     rests.complete();
     await left;
   });
+
+  test(
+    'who is back before the core library was open stays connected',
+    () async {
+      final core = MockUsirApp()..rest = () => fail('the app is on the screen');
+      addTearDown(core.dispose);
+      // Flutter keeps the call for the handler.
+      final answer = Completer<ByteData?>();
+      channelBuffers.push(channel.name, rest, answer.complete);
+
+      restBeforeSuspension(core);
+      codec.decodeEnvelope((await answer.future)!);
+      expect(core.foreground, isTrue);
+    },
+  );
 }
