@@ -54,7 +54,7 @@ use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
     LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
@@ -1128,8 +1128,6 @@ impl ServerApi for FakeServerApi {
         })
     }
 
-    /// Looks at what the proof says, and not at who signed it: a
-    /// [`crate::identity::FakeIdentity`] signs none yet.
     async fn rotate_key(&self, proof: &Value) -> Result<()> {
         self.as_account(|state, now, user, device| {
             let invalid = || refused(USIR_AUTH_KEY_ROTATION_INVALID, json!({}));
@@ -1142,8 +1140,9 @@ impl ServerApi for FakeServerApi {
                 key("new_key").ok_or_else(invalid)?,
             );
             let signed = proof["ts"].as_i64().map(Timestamp::from_millis).ok_or_else(invalid)?;
-            let late = now.saturating_duration_since(signed) > TEN_MINUTES;
-            if late || proof["server_name"].as_str() != Some(&self.server_name()) {
+            if !identity::rotation_proof_is_signed(proof, &previous, &new)
+                || proof["server_name"].as_str() != Some(&self.server_name())
+            {
                 return Err(invalid());
             }
             let known = |account: &Account| matches!(&account.owner, Owner::Keys(keys) if keys.contains(&new));
@@ -1151,14 +1150,21 @@ impl ServerApi for FakeServerApi {
             let Some(Owner::Keys(keys)) = state.accounts.get_mut(user).map(|account| &mut account.owner) else {
                 return Err(invalid());
             };
+            // Before the time (`identity.md`, "持有证明"): whoever hears nothing
+            // else than that a proof is late knows that no key was replaced
+            // with it.
             if keys.last() != Some(&previous) {
                 return Err(refused(USIR_AUTH_KEY_ROTATION_CONFLICT, json!({})));
             }
-            if new_is_known {
+            let apart = now.saturating_duration_since(signed);
+            if apart.max(signed.saturating_duration_since(now)) > TEN_MINUTES {
                 return Err(invalid());
             }
             if keys.len() > MAX_ROTATIONS as usize {
                 return Err(refused(USIR_AUTH_KEY_CHAIN_FULL, json!({})));
+            }
+            if new_is_known {
+                return Err(invalid());
             }
             keys.push(new);
             // What the old key had begun is over.
@@ -1487,5 +1493,9 @@ impl ServerApi for FakeServerApi {
 
     async fn suspension(&self) -> Result<Option<Suspension>> {
         self.as_account(|state, _, user, _| Ok(state.suspensions.get(user).cloned()))
+    }
+
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        self.told(space_id)
     }
 }

@@ -62,8 +62,8 @@ fn a_backup_is_good_while_it_has_the_present_key() {
     });
 }
 
-/// A phone that nobody can read any key on, and that never signed a
-/// declaration either: the one on the server was good when the account came.
+/// A phone that nobody can read any key on, before it ever looked at the
+/// account's declaration: it was offline since the account came.
 #[test]
 fn a_phone_that_knows_no_key_asks_the_server() {
     let harness = RealIdentityHarness::new();
@@ -77,9 +77,6 @@ fn a_phone_that_knows_no_key_asks_the_server() {
         let new = setup.phone(1612);
         new.log_in(&setup.server, &alice.user_id()).await;
         new.identity.restore_from_backup(&second.file).await.unwrap();
-        setup.recover_from(&alice, &new).await;
-        new.client.sync_once(Duration::ZERO).await.unwrap();
-        assert_eq!(new.identity.set_up().await, Ok(SetUp::Ready));
         assert_eq!(new.identity.last_signed().await, Ok(None));
 
         harness.make_key_identity_unreadable(&new.identity, false).await;

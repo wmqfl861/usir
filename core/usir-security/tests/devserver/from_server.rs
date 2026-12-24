@@ -197,9 +197,10 @@ impl Left {
     /// `old` puts its room keys into the key backup, and notes who is at the
     /// other end of `chat`.
     async fn of(old: &Phone, chat: &Chat) -> Self {
-        // Its own room key, and that of Bob.
-        old.until("the key backup", async || old.room_keys_backed_up().await == 2)
-            .await;
+        old.until("the key backup", async || {
+            old.room_keys_backed_up().await == chat.room_keys
+        })
+        .await;
         let peer = json!({ "v": 1, "room_id": chat.room, "peer": chat.bob.id(), "peer_master_key": chat.of_bob });
         let sealed = old.identity.seal(CTX, &chat.room, &peer).await.expect("seal");
         let noted = old.matrix.set_room_account_data(&chat.room, PEER_RECORD, sealed).await;

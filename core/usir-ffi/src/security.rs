@@ -41,7 +41,9 @@ fn alert(concern: &Concern) -> SecurityAlert {
     match concern {
         Concern::KeyLeaked => SecurityAlert::KeyLeaked,
         Concern::IdentityReplaced => SecurityAlert::IdentityReplaced,
+        Concern::IdentityRebuilt => SecurityAlert::IdentityRebuilt,
         Concern::OldKeyUsed => SecurityAlert::OldKeyUsed,
+        Concern::EarlierMessagesLost => SecurityAlert::EarlierMessagesLost,
         Concern::KeyUnreadable => SecurityAlert::KeyUnreadable,
         Concern::UpdateNeeded => SecurityAlert::UpdateNeeded,
     }

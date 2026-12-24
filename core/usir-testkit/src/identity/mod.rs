@@ -144,6 +144,8 @@ const REGULAR_ID_CHARS: usize = 16;
 const MAX_ACCOUNTS: usize = 8;
 const KEY_LOGIN_CTX: &str = "usir:key-login:v1";
 const KEY_REAUTH_CTX: &str = "usir:key-reauth:v1";
+const KEY_ROTATION_CTX: &str = "usir:key-rotation:v1";
+const KEY_ROTATION_PROOF_CTX: &str = "usir:key-rotation-proof:v1";
 const SEALED_FORMAT: &str = "usir-sealed-v1";
 const SEALED_PREFIX: &str = "usir-sealed-v";
 const SEALED_FIELDS: [&str; 5] = ["v", "format", "kid", "nonce", "ciphertext"];
@@ -2538,6 +2540,13 @@ pub fn key_login_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
 /// A key-login signature never passes.
 pub fn key_reauth_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
     is_signed_by(key, object, KEY_REAUTH_CTX)
+}
+
+/// Whether `proof` (`identity.md`, "持有证明") is signed by `new`, and the
+/// rotation in it by `previous`: fakes or real keys. For fakes of the server
+/// side, which look at the rest of it themselves.
+pub(crate) fn rotation_proof_is_signed(proof: &Value, previous: &IdentityPublicKey, new: &IdentityPublicKey) -> bool {
+    is_signed_by(new, proof, KEY_ROTATION_PROOF_CTX) && is_signed_by(previous, &proof["rotation"], KEY_ROTATION_CTX)
 }
 
 fn is_signed_by(key: &IdentityPublicKey, object: &Value, ctx: &str) -> bool {

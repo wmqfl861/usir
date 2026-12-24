@@ -108,6 +108,7 @@ use futures::StreamExt;
 use usir_core::OsRng;
 use usir_core::online::changes_only;
 use usir_security::password::{Password, Weakness};
+use usir_security::provider::Concern;
 use usir_security::stored_key::StoredKey;
 use usir_types::{DeviceId, UserId, UsirError};
 use zeroize::Zeroizing;
@@ -770,10 +771,10 @@ impl SecurityApi {
     pub async fn dismiss_alert(&self, alert: SecurityAlert) -> Result<(), UsirError> {
         let online = &self.core.online;
         match alert {
-            SecurityAlert::OldKeyUsed => online.old_key_use_was_read().await,
+            SecurityAlert::OldKeyUsed => online.was_read(Concern::OldKeyUsed).await,
+            SecurityAlert::IdentityRebuilt => online.was_read(Concern::IdentityRebuilt).await,
+            SecurityAlert::EarlierMessagesLost => online.was_read(Concern::EarlierMessagesLost).await,
             SecurityAlert::RecoveryMissing => online.put_off_recovery().await,
-            // Not reported yet.
-            SecurityAlert::EarlierMessagesLost | SecurityAlert::IdentityRebuilt => Err(self.not_yet()),
             _ => Ok(()),
         }
     }

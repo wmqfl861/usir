@@ -27,10 +27,10 @@ use serde_json::{Map, Value, json};
 use usir_security::account_id::is_server_name;
 use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::M_UNRECOGNIZED;
+use usir_types::error::codes::{M_NOT_FOUND, M_UNRECOGNIZED};
 use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
     LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
@@ -613,6 +613,23 @@ impl ServerApi for HttpServer {
             // The server is older than this interface.
             Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
             standing => standing,
+        }
+    }
+
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        if !communities::is_space(space_id) {
+            return Err(UsirError::invalid_input("not the ID of a space"));
+        }
+        let mut url = self.url("communities")?;
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push(space_id.as_str()).push("closure");
+        }
+        let closing = self.look_up::<standing::Closed, _>("communities/closure", url, MAX_ANSWER_BYTES);
+        match closing.await {
+            // Nobody is closing it, or it is not the account's; or the server
+            // is older than this interface.
+            Err(error) if [M_NOT_FOUND, M_UNRECOGNIZED].contains(&error.code.as_str()) => Ok(None),
+            closing => closing.map(Some),
         }
     }
 }

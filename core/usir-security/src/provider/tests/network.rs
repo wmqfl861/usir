@@ -26,10 +26,11 @@ use sha2::{Digest as _, Sha256};
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
+use usir_testkit::server_api::FakeServerApi;
 use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
 use usir_types::crypto::{
-    CrossSigningReset, OwnCrossSigning, PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome,
-    RecoverySecret, RecoveryState, RoomKeysImported,
+    CrossSigningReset, KeyRotationChain, KeyRotationPrepared, OldKeyBackups, OwnCrossSigning, PeerCrossSigning,
+    PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::IdentityPublicKey;
@@ -37,10 +38,14 @@ use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, KeyRule, Member, RoomEvent, Session, StateEvent, SyncItem, ToDeviceEvent,
     ToDeviceReport,
 };
+use usir_types::server_api::{
+    KeyChallenge, KeyLogin, LoginResult, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated,
+    ServerAddress,
+};
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Archive, ConversationId, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Result,
-    RoomId, SecretAccess, SecretBytes, SecretStore, UserId, UsirError,
+    RoomId, SecretAccess, SecretBytes, SecretStore, ServerApi, Timestamp, UserId, UsirError,
 };
 
 use super::super::DECLARATION_FIELD;
@@ -82,11 +87,17 @@ struct Inner {
     lost_message: Option<Result<ToDeviceReport>>,
     /// The requests of the devices, by the name of the call.
     requests: Vec<&'static str>,
-    /// Those that got a password, and so make a key from it.
-    derivations: Vec<&'static str>,
     /// How many requests get their answer before one does not, and whether
     /// the server does what that one asks for.
     breaks: Option<(usize, bool)>,
+    /// The request whose next answer gets lost, and whether the server does
+    /// what it asks for.
+    breaks_at: Option<(&'static str, bool)>,
+    /// No request gets an answer, and the server hears of none.
+    is_offline: bool,
+    /// How many more times a phone writes something down before it cannot, and
+    /// whether that is written all the same.
+    write_fails: Option<(usize, bool)>,
     /// The seed of every identity key that a provider kept.
     seeds: HashMap<PublicKey, IdentitySeed>,
     /// The private key of every master key that was shown.
@@ -96,6 +107,16 @@ struct Inner {
     /// The fake server's own text for each private master key that a device
     /// gave out.
     private_keys: HashMap<Vec<u8>, SecretBytes>,
+}
+
+/// Counts one more against `failure`, which comes after a number of others.
+/// When it is this one, answers whether it is done all the same.
+fn fails_now(failure: &mut Option<(usize, bool)>) -> Option<bool> {
+    let now = failure.take_if(|(others, _)| *others == 0);
+    if let Some((others, _)) = failure {
+        *others -= 1;
+    }
+    now.map(|(_, is_done)| is_done)
 }
 
 /// More turns than anything takes in these tests.
@@ -203,11 +224,6 @@ impl Network {
         std::mem::take(&mut self.lock().requests)
     }
 
-    /// Those that made a key from a password since the last call.
-    pub(super) fn derivations(&self) -> Vec<&'static str> {
-        std::mem::take(&mut self.lock().derivations)
-    }
-
     /// The connection breaks after `answered` more requests: the next one
     /// gets no answer, and only when it is `heard` the server does what it
     /// asks for.
@@ -215,9 +231,31 @@ impl Network {
         self.lock().breaks = Some((answered, heard));
     }
 
+    /// The connection breaks at the next `request`, which is `heard` or not.
+    pub(super) fn break_at(&self, request: &'static str, heard: bool) {
+        self.lock().breaks_at = Some((request, heard));
+    }
+
     /// Whether the connection still is to break.
     pub(super) fn is_whole(&self) -> bool {
         self.lock().breaks.is_some()
+    }
+
+    /// Whether there is no connection at all.
+    pub(super) fn set_offline(&self, is_offline: bool) {
+        self.lock().is_offline = is_offline;
+    }
+
+    /// The phone writes down `written` more things, in its secure storage or
+    /// its archive, and the next one fails, which `is_done` all the same or
+    /// not.
+    pub(super) fn fail_to_write_after(&self, written: usize, is_done: bool) {
+        self.lock().write_fails = Some((written, is_done));
+    }
+
+    /// Whether writing something down still is to fail.
+    pub(super) fn can_write(&self) -> bool {
+        self.lock().write_fails.is_some()
     }
 
     /// The request `name`, for which the server does `work`. Its answer takes
@@ -226,11 +264,10 @@ impl Network {
         let broken = {
             let mut inner = self.lock();
             inner.requests.push(name);
-            let broken = inner.breaks.take_if(|(answered, _)| *answered == 0);
-            if let Some((answered, _)) = &mut inner.breaks {
-                *answered -= 1;
-            }
-            broken
+            let broken = fails_now(&mut inner.breaks);
+            let broken_here = inner.breaks_at.take_if(|(request, _)| *request == name);
+            let broken = broken.or(broken_here.map(|(_, heard)| heard));
+            inner.is_offline.then_some(false).or(broken)
         };
         match broken {
             None => {
@@ -238,11 +275,26 @@ impl Network {
                 self.arrives(name).await;
                 answer
             }
-            Some((_, heard)) => {
+            Some(heard) => {
                 if heard {
                     let _ = work.await;
                 }
                 Err(UsirError::network("the connection broke"))
+            }
+        }
+    }
+
+    /// Something that a phone writes down, which `work` does.
+    async fn write<T>(&self, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
+        turn().await;
+        let fails = fails_now(&mut self.lock().write_fails);
+        match fails {
+            None => work.await,
+            Some(is_done) => {
+                if is_done {
+                    let _ = work.await;
+                }
+                Err(UsirError::internal("the phone cannot write that down"))
             }
         }
     }
@@ -458,18 +510,18 @@ impl SecretStore for SeenSecretStore {
     }
 
     async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
-        turn().await;
-        if name == own::SEED_NAME
+        if [own::SEED_NAME, own::SECOND_SEED_NAME].contains(&name)
             && let Ok(seed) = own::seed_from_secret(&secret)
         {
             let public = seed.identity_key().public_key();
             self.network.lock().seeds.insert(public, seed);
         }
-        self.store.put_with_access(name, secret, access).await
+        let put = self.store.put_with_access(name, secret, access);
+        self.network.write(put).await
     }
 
     async fn delete(&self, name: &str) -> Result<()> {
-        self.store.delete(name).await
+        self.network.write(self.store.delete(name)).await
     }
 }
 
@@ -519,13 +571,6 @@ impl Keys {
     async fn opened(&self, request: &str) -> Result<()> {
         self.network.arrives(request).await;
         self.fails.lock().unwrap().clone().map_or(Ok(()), Err)
-    }
-
-    /// `request` opens secret storage with `secret`.
-    fn derives(&self, request: &'static str, secret: &RecoverySecret) {
-        if matches!(secret, RecoverySecret::Passphrase(_)) {
-            self.network.lock().derivations.push(request);
-        }
     }
 
     fn peer(&self, peer: PeerCrossSigning) -> PeerCrossSigning {
@@ -600,19 +645,16 @@ impl CryptoGateway for Keys {
     }
 
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
-        self.derives("opens_recovery_key", secret);
         let opens = self.device.opens_recovery_key(secret);
         self.network.request("opens_recovery_key", opens).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
-        self.derives("enable_recovery", secret);
         let enabled = self.device.enable_recovery(secret);
         self.network.request("enable_recovery", enabled).await
     }
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
-        self.derives("recover", secret);
         let recovered = async {
             self.opened("recover").await?;
             self.device.recover(secret).await
@@ -621,7 +663,6 @@ impl CryptoGateway for Keys {
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
-        self.derives("reset_key_backup", recovery);
         let reset = self.device.reset_key_backup(recovery);
         self.network.request("reset_key_backup", reset).await
     }
@@ -634,12 +675,54 @@ impl CryptoGateway for Keys {
         self.network.request("restore_room_keys_from_backup", restored).await
     }
 
+    async fn prepare_key_rotation(
+        &self,
+        current: &RecoverySecret,
+        new: &RecoverySecret,
+        chain: &Value,
+    ) -> Result<KeyRotationPrepared> {
+        let prepared = self.device.prepare_key_rotation(current, new, chain);
+        self.network.request("prepare_key_rotation", prepared).await
+    }
+
+    async fn key_rotation_chain(&self, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
+        let chain = async {
+            self.opened("key_rotation_chain").await?;
+            self.device.key_rotation_chain(recovery).await
+        };
+        self.network.request("key_rotation_chain", chain).await
+    }
+
+    async fn pause_for_key_rotation(&self) -> Result<()> {
+        self.network.arrives("pause_for_key_rotation").await;
+        self.device.pause_for_key_rotation().await
+    }
+
+    async fn resume_after_key_rotation(&self) -> Result<()> {
+        self.network.arrives("resume_after_key_rotation").await;
+        self.device.resume_after_key_rotation().await
+    }
+
     fn paused_for_key_rotation(&self) -> Result<bool> {
         self.device.paused_for_key_rotation()
     }
 
+    async fn abandon_key_rotation(&self, new: &RecoverySecret) -> Result<()> {
+        let abandoned = self.device.abandon_key_rotation(new);
+        self.network.request("abandon_key_rotation", abandoned).await
+    }
+
+    async fn set_default_recovery_key(&self, new: &RecoverySecret) -> Result<()> {
+        let set = self.device.set_default_recovery_key(new);
+        self.network.request("set_default_recovery_key", set).await
+    }
+
+    async fn finish_key_rotation(&self, recovery: &RecoverySecret) -> Result<OldKeyBackups> {
+        let finished = self.device.finish_key_rotation(recovery);
+        self.network.request("finish_key_rotation", finished).await
+    }
+
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
-        self.derives("secret", recovery);
         let secret = async {
             self.reads.fetch_add(1, Ordering::Relaxed);
             self.opened("secret").await?;
@@ -649,7 +732,6 @@ impl CryptoGateway for Keys {
     }
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
-        self.derives("set_secret", recovery);
         let stored = async {
             self.opened("set_secret").await?;
             if self.refuses_secrets.load(Ordering::Relaxed) {
@@ -665,7 +747,6 @@ impl CryptoGateway for Keys {
     }
 
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
-        self.derives("cross_signing_master_secret", recovery);
         let secret = async {
             self.opened("cross_signing_master_secret").await?;
             if self.device.cross_signing_master_secret(recovery).await?.is_none() {
@@ -734,7 +815,6 @@ impl CryptoGateway for Keys {
     }
 
     async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
-        self.derives("create_default_recovery_key", secret);
         let created = self.device.create_default_recovery_key(secret);
         self.network.request("create_default_recovery_key", created).await
     }
@@ -756,7 +836,6 @@ impl CryptoGateway for Keys {
     }
 
     async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
-        self.derives("store_cross_signing_keys", recovery);
         let name = self.network.name(master_key);
         let stored = self.device.store_cross_signing_keys(recovery, &name);
         self.network.request("store_cross_signing_keys", stored).await
@@ -822,6 +901,8 @@ impl MatrixGateway for Profiles {
         assert_eq!(field, DECLARATION_FIELD);
         let user = self.device.session().expect("only a logged-in device writes").user_id;
         let written = async {
+            // The server says whether the account may.
+            self.device.set_profile_field(field, value.clone()).await?;
             self.network.arrives("set_profile_field").await;
             let mut inner = self.network.lock();
             if !inner.dropping.contains(&user) {
@@ -967,40 +1048,97 @@ fn unused() -> UsirError {
     UsirError::unsupported("a provider calls nothing else")
 }
 
+/// The server of an account as a phone reaches it: these requests break like
+/// all others.
+pub(super) struct Reached {
+    pub(super) api: FakeServerApi,
+    pub(super) network: Arc<Network>,
+    /// What it answers instead of replacing a key.
+    pub(super) says: Option<Result<()>>,
+}
+
+#[async_trait]
+impl ServerApi for Reached {
+    fn address(&self) -> &ServerAddress {
+        self.api.address()
+    }
+
+    fn server_time(&self) -> Option<Timestamp> {
+        self.api.server_time()
+    }
+
+    async fn key_challenge(&self, user: Option<&UserId>) -> Result<KeyChallenge> {
+        let made = self.api.key_challenge(user);
+        self.network.request("key_challenge", made).await
+    }
+
+    async fn verify_key(&self, login: &KeyLogin) -> Result<LoginResult> {
+        let verified = self.api.verify_key(login);
+        self.network.request("verify_key", verified).await
+    }
+
+    async fn rotate_key(&self, proof: &Json) -> Result<()> {
+        let rotated = async {
+            self.network.arrives("rotate_key").await;
+            match &self.says {
+                Some(says) => says.clone(),
+                None => self.api.rotate_key(proof).await,
+            }
+        };
+        self.network.request("rotate_key", rotated).await
+    }
+
+    async fn start_signed_reauth(
+        &self,
+        scope: &ReauthScope,
+        user: &UserId,
+        signer: ReauthSigner,
+    ) -> Result<ReauthStarted> {
+        let started = self.api.start_signed_reauth(scope, user, signer);
+        self.network.request("start_signed_reauth", started).await
+    }
+
+    async fn verify_reauth(&self, proof: &ReauthProof) -> Result<Reauthenticated> {
+        let verified = self.api.verify_reauth(proof);
+        self.network.request("verify_reauth", verified).await
+    }
+}
+
 /// An archive that takes a turn for each request, as one on a disk does.
 #[derive(Default)]
-pub(super) struct SlowArchive(MemoryArchive);
+pub(super) struct SlowArchive {
+    pub(super) archive: MemoryArchive,
+    pub(super) network: Arc<Network>,
+}
 
 #[async_trait]
 impl Archive for SlowArchive {
     async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
-        turn().await;
-        self.0.commit(mutations).await
+        self.network.write(self.archive.commit(mutations)).await
     }
 
     async fn record(&self, module: &str, key: &str) -> Result<Option<Vec<u8>>> {
         turn().await;
-        self.0.record(module, key).await
+        self.archive.record(module, key).await
     }
 
     async fn records(&self, module: &str, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
         turn().await;
-        self.0.records(module, prefix).await
+        self.archive.records(module, prefix).await
     }
 
     async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {
         turn().await;
-        self.0.export(after, limit).await
+        self.archive.export(after, limit).await
     }
 
     async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
-        turn().await;
-        self.0.import(rows).await
+        self.network.write(self.archive.import(rows)).await
     }
 
     async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
         turn().await;
-        self.0.conversation(id).await
+        self.archive.conversation(id).await
     }
 
     // Neither the provider nor a backup uses anything else.
@@ -1030,6 +1168,6 @@ impl Archive for SlowArchive {
     }
 
     fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
-        self.0.changes()
+        self.archive.changes()
     }
 }

@@ -77,6 +77,25 @@ impl FakeKey {
         }
         identity::signed(&self.key, object)
     }
+
+    /// What replaces this key by `next`, signed at `ts`.
+    fn proof(&self, next: &Self, ts: i64) -> Value {
+        let rotation = json!({
+            "v": 1,
+            "ctx": "usir:key-rotation:v1",
+            "prev_key": self.key,
+            "new_key": next.key,
+            "ts": ts,
+        });
+        let proof = json!({
+            "v": 1,
+            "ctx": "usir:key-rotation-proof:v1",
+            "server_name": "fake.usir.test",
+            "rotation": identity::signed(&self.key, rotation),
+            "ts": ts,
+        });
+        identity::signed(&next.key, proof)
+    }
 }
 
 #[async_trait]
@@ -104,11 +123,8 @@ impl TestKey for FakeKey {
             key: IdentityPublicKey::new(URL_SAFE_NO_PAD.encode(next)),
             server: self.server.clone(),
         };
-        let proof = json!({
-            "server_name": "fake.usir.test",
-            "rotation": { "prev_key": self.key, "new_key": next.key },
-            "ts": self.server.matrix.clock().now().as_millis(),
-        });
+        let now = self.server.matrix.clock().now().as_millis();
+        let proof = self.proof(&next, now);
         (Box::new(next), proof)
     }
 }
@@ -303,6 +319,47 @@ fn nobody_comes_into_a_community_that_is_being_closed_unless_invited() {
 }
 
 #[test]
+fn the_owner_of_a_community_that_is_being_closed_learns_why() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let ((_, owner), (_, other)) = (somebody(&h).await, somebody(&h).await);
+        let space = owner
+            .create_community(&open_community("a"), "1")
+            .await
+            .unwrap()
+            .space_id;
+        let since = h.clock.now();
+        let close = |days: u32| {
+            h.server
+                .close_community(&space, Some(since.saturating_add(days * 24 * 60 * MINUTE)))
+        };
+        close(7).unwrap();
+        let bare = Closing {
+            since,
+            reason: None,
+            message: None,
+        };
+        assert_eq!(owner.closing(&space).await, Ok(Some(bare.clone())));
+
+        h.server
+            .tell_owner(&space, Some(ReportReason::Scam), Some("words of the operator"));
+        // Another time to dissolve it takes none of that back.
+        h.clock.advance(MINUTE);
+        close(14).unwrap();
+        let told = Closing {
+            reason: Some(ReportReason::Scam),
+            message: Some("words of the operator".to_owned()),
+            ..bare
+        };
+        assert_eq!(owner.closing(&space).await, Ok(Some(told)));
+        assert_eq!(other.closing(&space).await, Ok(None));
+
+        h.server.close_community(&space, None).unwrap();
+        assert_eq!(owner.closing(&space).await, Ok(None));
+    });
+}
+
+#[test]
 fn a_method_can_be_off() {
     block_on(async {
         let h = FakeHarness::new();
@@ -329,6 +386,40 @@ fn a_method_can_be_off() {
             invite_code: None,
         };
         assert_eq!(refusal(server.verify_key(&login).await).1, USIR_AUTH_METHOD_DISABLED);
+    });
+}
+
+/// The checks of a proof go in the order of `identity.md` ("持有证明"): one
+/// that starts at a replaced key is a conflict however old it is, so a phone
+/// that hears of the time knows that its key was not replaced.
+#[test]
+fn a_replaced_key_is_a_conflict_before_the_time_counts() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (first, second, third) = (h.key(), h.key(), h.key());
+        let user = h.server.add_key_account(&[first.public_key()]);
+        let device = h.server.matrix.logged_in_client(user.localpart().unwrap()).await;
+        let server = h.server.api(Some(&device.session().unwrap().access_token));
+        let refused = async |proof: &Value| refusal(server.rotate_key(proof).await).1;
+        let now = || h.clock.now().as_millis();
+        let eleven_minutes = 11 * 60 * 1000;
+
+        for ts in [now() - eleven_minutes, now() + eleven_minutes] {
+            let proof = first.proof(&second, ts);
+            assert_eq!(refused(&proof).await, USIR_AUTH_KEY_ROTATION_INVALID, "{ts}");
+        }
+        let mut forged = first.proof(&second, now());
+        forged["rotation"] = second.proof(&first, now())["rotation"].clone();
+        assert_eq!(refused(&forged).await, USIR_AUTH_KEY_ROTATION_INVALID);
+        let proof = first.proof(&second, now());
+        server.rotate_key(&proof).await.unwrap();
+        h.clock.advance(Duration::from_millis(eleven_minutes as u64));
+        for late in [proof, first.proof(&third, now() - eleven_minutes)] {
+            assert_eq!(refused(&late).await, USIR_AUTH_KEY_ROTATION_CONFLICT);
+        }
+        // A key that an account has had does not come back.
+        let back = second.proof(&first, now());
+        assert_eq!(refused(&back).await, USIR_AUTH_KEY_ROTATION_INVALID);
     });
 }
 
