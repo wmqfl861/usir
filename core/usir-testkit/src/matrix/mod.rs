@@ -330,6 +330,8 @@ struct Server {
     names_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
     withheld_identities: BTreeSet<UserId>,
+    /// Test control: see [`FakeMatrix::set_server_answers`].
+    unanswered: BTreeSet<UserId>,
 }
 
 #[derive(Default)]
@@ -2307,6 +2309,7 @@ impl FakeMatrix {
                 reauth_credentials: HashMap::new(),
                 master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
+                unanswered: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
                 gaps_fail: None,
@@ -2458,6 +2461,17 @@ impl FakeMatrix {
     /// somebody invited is banned.
     pub fn make_remote_applicant(&self, user: &UserId) {
         self.lock().remote_applicants.insert(user.clone());
+    }
+
+    /// Test control: `user` is like an account of another server, and that one
+    /// does not answer this server from now on, or does again. While `user` is
+    /// in a room here, this server still has the identity and the devices.
+    pub fn set_server_answers(&self, user: &UserId, answers: bool) {
+        let unanswered = &mut self.lock().unanswered;
+        match answers {
+            true => unanswered.remove(user),
+            false => unanswered.insert(user.clone()),
+        };
     }
 
     /// Test control: the server tells nobody else that `user` comes to `room`
@@ -3242,6 +3256,9 @@ impl MatrixGateway for FakeMatrixClient {
             }
         }
         server.require_joined(room, &me)?;
+        if signed_by.is_some() {
+            server.has_answer_of(user)?;
+        }
         server.account(user)?;
         if signed_by.is_some() && server.master_key(user).as_ref() != signed_by {
             return Err(peer_key_changed());
@@ -3723,6 +3740,7 @@ impl MatrixGateway for FakeMatrixClient {
             }
             KeyRule::Direct { peer, master_key } => {
                 if server.master_key(&peer) != Some(master_key) {
+                    server.has_answer_of(&peer)?;
                     return Err(peer_key_changed());
                 }
                 self.complete_lists(&mut server, &(me.clone(), device.clone()), &[room]);
@@ -3793,6 +3811,7 @@ impl MatrixGateway for FakeMatrixClient {
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.has_keys_of(&me.0, user)?;
         server.acquaint(&me, user);
         Ok(server.shown_devices(user))
     }
@@ -3806,7 +3825,9 @@ impl MatrixGateway for FakeMatrixClient {
     ) -> Result<ToDeviceReport> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        target_account(targets)?;
+        if let Some(user) = target_account(targets)? {
+            server.has_keys_of(&me.0, user)?;
+        }
         let sender_key = server.device_mut(&me).map(|device| device.key());
         let (sender, sender_device) = me.clone();
         let mut report = ToDeviceReport::default();
@@ -4071,6 +4092,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.has_keys_of(&me.0, user)?;
         server.acquaint(&me, user);
         let master_key = server
             .accounts
@@ -4084,7 +4106,11 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
-        self.server.lock().network.reach()?;
+        {
+            let server = self.server.lock();
+            server.network.reach()?;
+            server.has_answer_of(user)?;
+        }
         self.peer_cross_signing(user).await
     }
 

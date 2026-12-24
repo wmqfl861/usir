@@ -87,6 +87,12 @@ pub mod codes {
     /// its [`super::KeyRule::Direct`], so it gets no room keys; the caller
     /// registers the new key once the user has accepted it.
     pub const PEER_KEY_CHANGED: &str = "USIR_MATRIX_PEER_KEY_CHANGED";
+    /// The server of another account does not answer the account's own, so
+    /// nothing can be said about the identity and the devices of that account
+    /// (`Unavailable`): not that it has none, nor that they are others now.
+    /// Another try can succeed later. The same when there is no such server,
+    /// as when the user misspelt the account ID.
+    pub const OTHER_SERVER_UNREACHABLE: &str = "USIR_MATRIX_OTHER_SERVER_UNREACHABLE";
     /// The ID of a room does not prove what the server says about its
     /// creation ([`super::MatrixGateway::room_creation`]): it stands for
     /// another creation event, or the room has a version whose IDs prove
@@ -204,6 +210,7 @@ pub mod codes {
         KEY_RULE_MISSING,
         ROOM_NOT_ENCRYPTED,
         PEER_KEY_CHANGED,
+        OTHER_SERVER_UNREACHABLE,
         RESTRICTED_JOIN_DENIED,
         GAP_REFUSED,
         NOT_SENT,
@@ -1333,7 +1340,9 @@ pub trait MatrixGateway: Send + Sync {
     /// with [`codes::PEER_KEY_CHANGED`], hands over nothing and does not
     /// invite. Checking the user's key before the call is not enough,
     /// because the server may replace the user's identity and devices at
-    /// any moment. With `None`, for a user of whom nothing was checked, the
+    /// any moment. While the user's server does not answer it fails with
+    /// `Unavailable` [`codes::OTHER_SERVER_UNREACHABLE`] instead, and can be
+    /// tried again. With `None`, for a user of whom nothing was checked, the
     /// keys go to whatever devices the server shows as cross-signed by the
     /// user.
     ///
@@ -1624,6 +1633,9 @@ pub trait MatrixGateway: Send + Sync {
     /// - with [`codes::PEER_KEY_CHANGED`] when the peer of a direct chat
     ///   does not have the registered master key, also when that shows only
     ///   while sending;
+    /// - with `Unavailable` [`codes::OTHER_SERVER_UNREACHABLE`] when this
+    ///   device cannot tell whether the peer has it, because their server does
+    ///   not answer: send it again later;
     /// - with [`codes::OUTSIDE_COMMUNITY`] when its rule is
     ///   [`KeyRule::Community`] and this account is not in the space;
     /// - with `InvalidInput` in an encrypted room when the server could read
@@ -1693,7 +1705,9 @@ pub trait MatrixGateway: Send + Sync {
     }
 
     /// The devices of `user`, asking the server when this device does not
-    /// know them yet.
+    /// know them yet. Fails with `Unavailable`
+    /// [`codes::OTHER_SERVER_UNREACHABLE`] when it has to ask and the server
+    /// of `user` does not answer.
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>>;
 
     /// Sends an encrypted to-device message to each of `targets`, devices of
@@ -1710,7 +1724,10 @@ pub trait MatrixGateway: Send + Sync {
     /// away and show its own one under the same ID.
     ///
     /// Fails with `InvalidInput` and sends nothing when the targets are
-    /// devices of several accounts.
+    /// devices of several accounts. Fails with `Unavailable`
+    /// [`codes::OTHER_SERVER_UNREACHABLE`] when none of them gets it, and this
+    /// device does not know one of them because the server of the account does
+    /// not answer.
     async fn send_to_device(
         &self,
         event_type: &str,

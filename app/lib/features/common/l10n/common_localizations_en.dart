@@ -170,6 +170,10 @@ class CommonLocalizationsEn extends CommonLocalizations {
       'A key that is kept on this phone is damaged, and trying again does not help. You can get your messages back from a backup file or with your recovery key.';
 
   @override
+  String get commonErrorOtherServer =>
+      'Their server does not answer right now. Try again in a while, and check that the account ID is right.';
+
+  @override
   String get commonNoBrowser =>
       'No app on this phone opens web pages. Open this address on another device';
 

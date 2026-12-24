@@ -338,6 +338,33 @@ async fn two_accounts_chat_with_each_other() {
     in_time(&world, || async { alice.says(&chat).await == ["one", "two", "three"] }).await;
 }
 
+/// Bob has not answered yet when he goes on with a new phone. The two are in a
+/// community, so the next sync tells Alice's app of that phone, and the request
+/// need not wait there until she looks again, which would be a day later.
+#[tokio::test]
+async fn a_request_reaches_the_peers_new_phone() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let (old, recovery) = App::set_up_with_recovery(&world, BOB).await;
+    let community = alice.create_community().await;
+    let server = world.server.matrix();
+    server.force_join(&community.space_id, &old.user()).unwrap();
+    let chat = alice.ask(&old).await;
+    old.chats().await.is(&chat, ChatState::Incoming).await;
+
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, BOB).await.unwrap();
+    new.shows(Connection::Connected).await;
+    new.recover(&recovery).await;
+    let chats = new.chats().await;
+    let comes = async {
+        new.account.complete_takeover().await.unwrap();
+        chats.is(&chat, ChatState::Incoming).await;
+    };
+    let ((), took) = takes(&world, SECOND, comes).await;
+    assert!(took < Duration::from_secs(60 * 60), "{took:?}");
+}
+
 impl App {
     pub(super) async fn create_community(&self) -> CommunityRef {
         self.create_community_for(JoinMode::Open).await

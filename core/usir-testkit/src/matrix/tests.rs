@@ -237,6 +237,41 @@ fn senders_are_named_late() {
     assert_eq!(block_on(bob.matrix.event(&room, &sent)), Ok(now));
 }
 
+/// The server of an account does not answer the one here, which has the keys
+/// all the same of whoever is in a room with one of its own accounts
+/// (`FakeMatrix::set_server_answers`).
+#[test]
+fn a_server_that_does_not_answer_can_be_played() {
+    block_on(async {
+        let harness = FakeMatrixHarness::new();
+        let [alice, bob] = [harness.new_account().await, harness.new_account().await];
+        for account in [&alice, &bob] {
+            account.crypto.bootstrap_cross_signing().await.unwrap();
+        }
+        let theirs = bob.crypto.own_cross_signing().await.unwrap().master_key;
+        assert!(theirs.is_some());
+        let looks = async || {
+            let fetched = alice.crypto.fetch_peer_cross_signing(&bob.user_id).await;
+            let devices = alice.matrix.devices(&bob.user_id).await.map(|devices| devices.len());
+            (fetched.map(|identity| identity.master_key), devices)
+        };
+        let server = harness.server();
+        server.set_server_answers(&bob.user_id, false);
+        let (fetched, devices) = looks().await;
+        for refused in [fetched.map(drop), devices.map(drop)] {
+            assert_eq!(refused.unwrap_err().code, matrix_codes::OTHER_SERVER_UNREACHABLE);
+        }
+
+        let room = alice.matrix.create_room(CreateRoom::default()).await.unwrap();
+        server.force_join(&room, &bob.user_id).unwrap();
+        assert_eq!(looks().await, (Ok(theirs.clone()), Ok(1)));
+        bob.matrix.leave(&room).await.unwrap();
+        assert!(looks().await.0.is_err());
+        server.set_server_answers(&bob.user_id, true);
+        assert_eq!(looks().await, (Ok(theirs), Ok(1)));
+    });
+}
+
 /// Nobody hears that the hidden member is there until a device asks for the
 /// whole list, as it does before a message or for whoever wants to know who
 /// has left, and then they read along. The device has them from then on, also

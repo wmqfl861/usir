@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What the syncs say of the devices of other accounts
+//! The keys of other accounts. What the syncs say of their devices
 //! ([`SyncItem::PeerDevices`]): only of the peers of direct chats, and only
-//! while they are in a room with the account.
+//! while they are in a room with the account. And when a server cannot say
+//! anything, because theirs does not answer it
+//! ([`FakeMatrix::set_server_answers`]).
+//!
+//! [`FakeMatrix::set_server_answers`]: super::FakeMatrix::set_server_answers
 
 use std::collections::{BTreeMap, HashMap};
 
-use usir_types::matrix::{DeviceInfo, KeyRule, Membership, SyncItem};
-use usir_types::{DeviceId, RoomId, UserId};
+use usir_types::matrix::{DeviceInfo, KeyRule, Membership, SyncItem, codes};
+use usir_types::{DeviceId, ErrorKind, Result, RoomId, UserId, UsirError};
 
 use super::{Room, Server};
 
@@ -68,6 +72,37 @@ impl Server {
         };
         let told = changed.into_iter().map(|(peer, _)| peer).filter(is_peer);
         told.map(|user_id| SyncItem::PeerDevices { user_id }).collect()
+    }
+
+    /// Fails when this server has nothing of `user` and theirs does not answer
+    /// it, or is none that anybody knows. A server keeps the keys of whoever
+    /// is in a room with one of its own accounts.
+    pub(super) fn has_answer_of(&self, user: &UserId) -> Result<()> {
+        let is_from_here = |user: &UserId| {
+            let has_its_name = user.server_name() == Some(self.name.as_str());
+            has_its_name && !self.unanswered.contains(user)
+        };
+        let own = || self.accounts.keys().filter(|account| is_from_here(account));
+        if is_from_here(user) || own().any(|account| self.are_together(account, user)) {
+            return Ok(());
+        }
+        Err(UsirError::new(
+            ErrorKind::Unavailable,
+            codes::OTHER_SERVER_UNREACHABLE,
+            "the server of an account does not answer",
+        ))
+    }
+
+    /// The same for a device of `me`, which also keeps the keys of those who
+    /// are in an encrypted room with it, or whom somebody has invited there.
+    pub(super) fn has_keys_of(&self, me: &UserId, user: &UserId) -> Result<()> {
+        let follows = |(id, room): (&RoomId, &Room)| {
+            room.encrypted && self.has_membership(id, me, Membership::Join) && self.is_active(id, user)
+        };
+        match self.rooms.iter().any(follows) {
+            true => Ok(()),
+            false => self.has_answer_of(user),
+        }
     }
 
     /// Whether both accounts are in a room together.

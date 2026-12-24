@@ -931,6 +931,24 @@ fn a_key_identitys_phone_looks_again_when_it_is_told() {
     });
 }
 
+/// Whoever keeps something for the phones of an account hears that they
+/// changed: those of a contact, and those of the account itself.
+#[test]
+fn changed_devices_are_passed_on() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.regular_account("alice", 465).await;
+        let bob = setup.regular_account("bob", 466).await.user_id();
+        let mut events = alice.identity.subscribe();
+        let news = SyncItem::PeerDevices { user_id: bob.clone() };
+        alice.identity.handle(&news).await.unwrap();
+        alice.identity.handle(&SyncItem::OwnDevices).await.unwrap();
+        let changed = [bob, alice.user_id()].map(|user_id| IdentityEvent::DevicesChanged { user_id });
+        assert_eq!(drain(&mut events), changed);
+    });
+}
+
 /// A record key that the server did not store. The phone of a regular account
 /// stores the same one the next time: what it sealed with it stays readable.
 /// The phone of a key identity, whose seed reads secret storage any time,
