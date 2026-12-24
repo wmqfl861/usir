@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What matrix-sdk sends its requests with. It takes a client of ours, which
-//! does two things:
+//! What the requests go with. matrix-sdk takes a client of ours for its own,
+//! which does two things:
 //!
 //! - It finds out that a connection is dead. When a phone changes to another
 //!   network, or a network forgets a connection that was quiet for a while,
@@ -16,6 +16,8 @@
 //!   `Client::sync_once` does not. Until then the sync can be given up, and
 //!   afterwards it cannot: the server gives most of a sync only once, and the
 //!   SDK writes down that it has it before anybody else has seen it.
+//!
+//! Files go with another one ([`for_files`]).
 
 use std::error::Error;
 use std::iter;
@@ -25,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::future::{Either, select};
-use matrix_sdk::reqwest::{self, retry, tls};
+use matrix_sdk::reqwest::{self, redirect, retry, tls};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 use usir_types::{Result, UsirError};
@@ -47,6 +49,22 @@ pub(crate) fn client(waiting: Arc<Waiting>) -> Result<reqwest::Client> {
     builder(waiting, ASK_AFTER, SAY_WITHIN)
         .build()
         .map_err(|_| UsirError::internal("http: no client"))
+}
+
+/// The client for files. It has connections of its own, so that nothing else
+/// waits behind the bytes of a file. A request may take as long as it does.
+pub(crate) fn for_files() -> Result<reqwest::Client> {
+    of_files()
+        .build()
+        .map_err(|_| UsirError::internal("http: no client for files"))
+}
+
+fn of_files() -> reqwest::ClientBuilder {
+    builder(Arc::default(), ASK_AFTER, SAY_WITHIN)
+        // What unpacks an answer does not say how long it is.
+        .no_gzip()
+        // The homeserver has them itself.
+        .redirect(redirect::Policy::none())
 }
 
 /// What keeps others out of the connection is as in the SDK's own client
@@ -160,7 +178,7 @@ impl Attempt<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::future::pending;
 
     use bytes::Bytes;
@@ -172,17 +190,17 @@ mod tests {
 
     const MOMENT: Duration = Duration::from_millis(100);
 
-    type Connection = h2::server::Connection<TcpStream, Bytes>;
+    pub(crate) type Connection = h2::server::Connection<TcpStream, Bytes>;
 
     /// A homeserver that speaks HTTP/2 without TLS, until this is dropped.
-    struct Homeserver {
-        url: String,
+    pub(crate) struct Homeserver {
+        pub(crate) url: String,
         _connections: JoinSet<()>,
     }
 
     impl Homeserver {
         /// Does `serve` with every connection, which it counts.
-        async fn new<F>(serve: impl Fn(usize, Connection) -> F + Clone + Send + 'static) -> Self
+        pub(crate) async fn new<F>(serve: impl Fn(usize, Connection) -> F + Clone + Send + 'static) -> Self
         where
             F: Future<Output = ()> + Send + 'static,
         {
@@ -216,6 +234,11 @@ mod tests {
         builder.http2_prior_knowledge().build().unwrap()
     }
 
+    /// The client for files, to be used with such a server.
+    pub(crate) fn client_for_files() -> reqwest::Client {
+        of_files().http2_prior_knowledge().build().unwrap()
+    }
+
     async fn ask(client: &reqwest::Client, server: &Homeserver) -> reqwest::Result<u16> {
         let answer = client.get(&server.url).send().await?;
         Ok(answer.status().as_u16())
@@ -224,10 +247,14 @@ mod tests {
     /// reqwest names what is not as it is by default.
     #[test]
     fn nobody_gets_into_the_connection() {
-        let settings = format!("{:?}", builder(Arc::default(), ASK_AFTER, SAY_WITHIN));
-        assert!(settings.contains("tls_version_min: Version(Tls1_2)"), "{settings}");
-        for looser in ["danger", "tls_version_max", "redirect_policy", "proxies"] {
-            assert!(!settings.contains(looser), "{settings}");
+        let own = format!("{:?}", builder(Arc::default(), ASK_AFTER, SAY_WITHIN));
+        let of_files = format!("{:?}", of_files());
+        assert!(!own.contains("redirect_policy"), "{own}");
+        for settings in [own, of_files] {
+            assert!(settings.contains("tls_version_min: Version(Tls1_2)"), "{settings}");
+            for looser in ["danger", "tls_version_max", "proxies"] {
+                assert!(!settings.contains(looser), "{settings}");
+            }
         }
     }
 
