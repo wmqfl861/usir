@@ -1,6 +1,6 @@
 # WP7 App 框架、账号与设置界面
 
-- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置、自己的名字、登录保护口令、注销账号、用 Google 和 Apple 登录、账号加密的状态、自己的二维码、设恢复密钥、登录的设备和移除其中一台都接上了；重新设置加密接下来由 WP7 写；更换密钥、备份和换手机等 WP4，头像、占用的空间等 WP3。同时做第四阶段的走查
+- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置、自己的名字、登录保护口令、注销账号、用 Google 和 Apple 登录、账号加密的状态、自己的二维码、设恢复密钥、登录的设备和移除其中一台、核对和另存密钥身份的备份都接上了；重新设置加密接下来由 WP7 写；更换密钥、备份和换手机等 WP4，头像、占用的空间等 WP3。同时做第四阶段的走查
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -19,11 +19,12 @@
   - 新登录的设备在服务器上只叫 `Android` 或 `iOS`，不写机型和用户给手机起的名字。
   - 二次验证和登录保护口令也由 WP7 写，WP3 评审。二次验证（`core/usir-core/src/reauth.rs`）只管“用户再证明一次账号是自己的”，通过以后做什么由用它的那件事给出：现在是更改和关掉登录保护口令（`core/usir-core/src/login/guard.rs`），还有注销账号和移除设备，重新设置加密以后也用它。凭证只在内存里，不落盘、不进日志、不给界面；事情因为网络没有做成，十分钟里拿同一张再试，不用再收一次验证码。发出去的几条验证码哪一条都能用，和登录共用一份代码（`login/sent_codes.rs`）。密钥身份没有验证码，由手机上的密钥签名。
   - 注销账号也由 WP7 写（`core/usir-core/src/login/deletion.rs`、`account/leave.rs`）：先在服务器上注销，手机上的后动，服务器没有答应之前手机上什么都不变。回答丢了就再问；服务器说凭证用过了，而这台手机已经被退出，就是前一次已经办成。服务器是先让全部设备退出再回答的，同步可能先听到，它要等注销做完，所以界面上只会说账号注销了，不会先说这台手机被退出。一直没有听到回答的，手机记着用户要注销、聊天记录留还是不留（ADR 0026 第 10 条），以后听到自己被退出就照着收尾，关过 App 也一样；用户回到了第一页的，第一页会说账号已经注销。App 从 `SecurityState` 认得出密钥身份：它没有二次验证，注销之前先确认是机主本人，再问一次；注销以后这把密钥一定离开手机。
-  - `SecurityApi` 里有五部分由 WP7 写，WP4 评审：账号加密的状态和安全提醒、自己的二维码、设恢复密钥、登录的设备、移除其中一台（[ADR 0029](../adr/0029-modules-follow-the-login.md) 第 14、15 条）。
+  - `SecurityApi` 里有六部分由 WP7 写，WP4 评审：账号加密的状态和安全提醒、自己的二维码、设恢复密钥、登录的设备、移除其中一台、核对和另存密钥身份的备份（[ADR 0029](../adr/0029-modules-follow-the-login.md) 第 14、15 条）。
     - 状态（`core/usir-core/src/online/security.rs`）每次同步以后看一遍，只看手机上的东西，所以没有网络时一打开就有；有没有设恢复密钥要问服务器，每天一次，手机刚拿到加密身份时也问。读不出来的时候照旧，不会说成“没有”。
     - 设恢复密钥（`core/usir-security/src/provider/recovery.rs`）要发几次请求。断在哪里都行，拿同一个或者另一个再设一次就好；没有做完之前，App 一直说没有设，因为这时它拿不回全部。设成以后，原来的那个打不开任何东西。没有设的，三天以后提醒，用户说“以后再说”的，再过三十天提醒；手机的时间调错过也不会一直不提醒。
     - 登录的设备（`core/usir-core/src/online/devices.rs`）：有没有验证过，凭的是这台手机自己拿过的加密身份，不是服务器现在给的那个。
     - 移除一台（`core/usir-core/src/login/removal.rs`）：过了二次验证才办，密钥身份由手机上的密钥签名。服务器不说有没有这台设备，所以先看一遍名单；回答丢了也看名单，不在了就是办成了。另一台手机正在登录进来的，移除它就停下；反过来，正在登录进来的手机不能这样移除旧手机，它要走完换手机。
+    - 核对备份（`core/usir-security/src/provider/backup.rs` 的 `whose_mnemonic`、`whose_backup`）不问服务器，比的是公钥，所以手机锁着、密钥读不出来时都答得出：现在这把、换掉的旧的，还是别的账号的。连公开的那一半也读不出来时，看这台手机最近签过的身份声明；声明也没有的，只认得出账号的第一把密钥，因为账号 ID 就是由它算出来的。文件里是现在这把的，读到底才算好的。
   - Mock 里登录、设置、账号安全和备份共用一台 `MockPhone`；它连得到的服务器是 `MockServer`，验证码都是 `246810`，Google 和 Apple 的令牌就是那个账号的邮箱。
 - 首次启动的第一段，对着 Mock 核心：`app/lib/features/account/`。
   - 欢迎页：选官方服务器或者填自建服务器的名称，自建的先显示谁在运营、怎样注册、消息保留多久；服务器公告不登录就能看。退出以后回到这里，还停在刚才那个账号的服务器上。
@@ -134,7 +135,7 @@
 - 更换密钥的页面写明两点：拿到旧密钥的人可能抢先更换，账号收不回来；他还能到别的服务器上注册出同样的身份，见过新密钥的联系人会看到警告，没见过的分辨不出来。新密钥的备份核对过才能换上：`app/test/features/keys/replace_key_page_test.dart`，对着 Mock 核心。
 - 移除丢了的手机以后，接着更换密钥或者重新设置加密；重新设置加密之前写明后果，常规账号要再验证一次身份：`app/test/features/security/devices_page_test.dart`、`app/test/features/recovery/reset_identity_page_test.dart`，对着 Mock 核心。
 - 核心库报出来的九种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。
-- 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`。换的时候在哪里断了都不会丢：`core/usir-security/src/provider/tests/recovering.rs`。
+- 恢复密钥可以更换，密钥身份的备份可以随时核对，核对不过时说明是哪一种不对：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/account_backup_test.dart`，核对写下的 12 个词还对着真实的核心库和真实的服务器走过：`app/test/scenarios/check_backup.dart`。换的时候在哪里断了都不会丢：`core/usir-security/src/provider/tests/recovering.rs`。
 - “我的”里可以关闭“叫对方上线”；“绝不使用服务器”旁边写明登录、建立连接和“叫对方上线”的提醒仍然经过服务器，直连打不通时经中继；没有中继时不能开启“隐藏 IP”，写明原因：`app/test/features/me/settings_pages_test.dart`。这些设置真的记得住、隐藏 IP 真的拦得住：`core/usir-core/src/online/tests/settings.rs`。
 - 可以查看登录着账号的设备，把其中一台移除：`app/test/features/security/devices_page_test.dart`，对着 Mock 核心；名单和移除已经是真的：`core/usir-core/src/online/tests/devices.rs`、`core/usir-core/src/login/removal/tests.rs`；再验证一次身份的两种办法见 `app/test/features/account/code_reauth_page_test.dart` 和 `service_reauth_page_test.dart`。
 - “我的”里有自己的二维码和可以复制的链接：`app/test/features/me/own_code_page_test.dart`，对着真实的核心库和真实的服务器：`app/test/scenarios/see_own_account.dart`；画出来的二维码和编码一致：`app/test/design/qr_code_test.dart`。

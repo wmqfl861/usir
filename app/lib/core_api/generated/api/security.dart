@@ -301,7 +301,8 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// Writes a key file of this key identity, as [`NewKey::save_key_file`]
   /// does for a new key: another backup, for example when the user no
   /// longer has the 12 words. Fails with `USIR_SECURITY_PASSWORD_WEAK`,
-  /// and with `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
+  /// with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE`, and with
+  /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
   Future<void> saveKeyFile({required String path, required String password});
 
   /// The state of this account's security: the current one first, then

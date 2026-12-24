@@ -3,10 +3,10 @@
 //! Between C1 and how safe the account is, as `usir-core` finds it.
 
 use usir_core::online::{AccountDevice, Encryption, Security};
-use usir_security::provider::{Concern, Recovery};
+use usir_security::provider::{Concern, KeyInBackup, Recovery};
 
 use crate::api::security::{
-    self, EncryptionState, KeyReplacement, OwnLink, RecoveryState, SecurityAlert, SecurityState,
+    self, EncryptionState, KeyBackupCheck, KeyReplacement, OwnLink, RecoveryState, SecurityAlert, SecurityState,
 };
 
 /// Not all alerts can come yet: those about replacing the key do once WP4
@@ -63,6 +63,18 @@ impl From<AccountDevice> for security::AccountDevice {
             taking_over: device.is_taking_over,
             verified: device.is_verified,
             last_seen_at_ms: device.last_seen.map(|seen| seen.as_millis()),
+        }
+    }
+}
+
+/// That of a new key which is about to take the place of the present one comes
+/// with that ([`KeyBackupCheck::Next`]).
+impl From<KeyInBackup> for KeyBackupCheck {
+    fn from(found: KeyInBackup) -> Self {
+        match found {
+            KeyInBackup::Current => Self::Current,
+            KeyInBackup::Earlier => Self::Earlier,
+            KeyInBackup::Other => Self::Other,
         }
     }
 }

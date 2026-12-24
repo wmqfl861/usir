@@ -15,6 +15,7 @@
 mod channels;
 mod communities;
 mod devices;
+mod key_backup;
 mod modules;
 mod new_phone;
 mod notices;
@@ -84,6 +85,7 @@ pub struct Online {
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
     clock: Arc<dyn Clock>,
+    rng: Arc<dyn Rng>,
     open: watch::Sender<bool>,
 }
 
@@ -105,7 +107,7 @@ impl Online {
             host: host.clone(),
             signals: Signals::new(account, host, &open, &resting),
             clock: clock.clone(),
-            rng,
+            rng: rng.clone(),
             shown,
             modules: at_work,
             found: says,
@@ -120,6 +122,7 @@ impl Online {
             resting: Arc::new(resting),
             marking: Mutex::default(),
             clock,
+            rng,
             open,
         }
     }

@@ -940,8 +940,8 @@ impl SecurityApi {
     /// `USIR_SECURITY_MNEMONIC_*` codes, and with
     /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
     pub async fn check_mnemonic_backup(&self, mnemonic: String) -> Result<KeyBackupCheck, UsirError> {
-        let _ = mnemonic;
-        Err(self.not_yet())
+        let mnemonic = Zeroizing::new(mnemonic);
+        Ok(self.core.online.check_mnemonic(&mnemonic).await?.into())
     }
 
     /// Whether this file is a backup of this key identity: a key file, or a
@@ -951,17 +951,19 @@ impl SecurityApi {
     /// `USIR_BACKUP_NO_KEY` when it holds no key, and with
     /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
     pub async fn check_key_file(&self, path: String, password: String) -> Result<KeyBackupCheck, UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        let found = self.core.online.check_key_file(path.into(), &password).await?;
+        Ok(found.into())
     }
 
     /// Writes a key file of this key identity, as [`NewKey::save_key_file`]
     /// does for a new key: another backup, for example when the user no
     /// longer has the 12 words. Fails with `USIR_SECURITY_PASSWORD_WEAK`,
-    /// and with `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
+    /// with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE`, and with
+    /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
     pub async fn save_key_file(&self, path: String, password: String) -> Result<(), UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        self.core.online.save_key_file(path.into(), &password).await
     }
 
     /// Makes a new key for this key identity, to replace the present one

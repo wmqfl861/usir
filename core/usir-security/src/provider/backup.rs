@@ -33,6 +33,17 @@ use crate::stored_key::{StoredKey, key_identity_exists};
 /// How many contacts are put together with those of a backup at a time.
 const CONTACTS: usize = 200;
 
+/// Whose key a backup of a key identity holds, as far as this device knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyInBackup {
+    /// The one that the account has now: the backup is good.
+    Current,
+    /// One that the account has replaced since.
+    Earlier,
+    /// That of another account.
+    Other,
+}
+
 /// How [`DeviceIdentity::import_keys`] went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeysTaken {
@@ -77,16 +88,79 @@ impl DeviceIdentity {
         })
     }
 
-    /// What a key file of this device's key identity is made of
+    /// What a key file of the key identity that is logged in here is made of
     /// (contracts/formats/backup.md, "密钥文件"); `NO_KEY_IDENTITY` without
-    /// one.
+    /// one. Fails as [`StoredKey::read`] does.
     pub async fn key_file_front(&self) -> Result<Front> {
-        let key = self.read_own_key().await?.ok_or_else(no_key_identity)?;
+        let user = self.session_user()?;
+        let key = self.read_own_key().await?.filter(|key| key.own.user_id == user);
+        let key = key.ok_or_else(no_key_identity)?;
         let mut front = StoredKey(key).key_file(self.clock.now());
         if let Some(identity) = &mut front.identity {
             identity.declaration = self.last_signed().await?;
         }
         Ok(front)
+    }
+
+    /// Whose key `mnemonic` is, as the user typed it, for them to see that
+    /// what they wrote down is right. Asks no server.
+    ///
+    /// This works while the phone is locked, and when nobody can read the key
+    /// here any more ([`Concern::KeyUnreadable`](super::Concern)): it goes by
+    /// what the servers know of it as well. When not even that can be read
+    /// any more, it is in the declaration that this device signed last. A
+    /// device that has none only knows the first key of an account, whose ID
+    /// is made from it, and takes it for the present one, and every other for
+    /// that of another account.
+    ///
+    /// Fails with `NO_KEY_IDENTITY` for a regular account, with one of the
+    /// `USIR_SECURITY_MNEMONIC_*` codes when it is no mnemonic, and with
+    /// `KEY_IDENTITY_NEWER` when a later version of the app stored the key.
+    pub async fn whose_mnemonic(&self, mnemonic: &str) -> Result<KeyInBackup> {
+        let user = self.key_account()?;
+        let StoredKey(key) = StoredKey::from_mnemonic(mnemonic, user.server_name().unwrap_or_default())?;
+        self.whose_key(&user, &key.own).await
+    }
+
+    /// Whose key the backup or key file that begins with `front` holds, as
+    /// [`Self::whose_mnemonic`] does. The same key on another server is
+    /// another account's. Fails with `NotFound`
+    /// [`NO_KEY`](crate::backup::codes::NO_KEY) when there is none in it.
+    pub async fn whose_backup(&self, front: &Front) -> Result<KeyInBackup> {
+        let user = self.key_account()?;
+        let StoredKey(key) = StoredKey::from_backup(front)?;
+        match key.own.user_id == user {
+            true => self.whose_key(&user, &key.own).await,
+            false => Ok(KeyInBackup::Other),
+        }
+    }
+
+    /// The account that is logged in here, a key identity.
+    fn key_account(&self) -> Result<UserId> {
+        let user = self.session_user()?;
+        contacts::root_id(&user).ok_or_else(no_key_identity)?;
+        Ok(user)
+    }
+
+    /// Whose key the current one of `backed_up` is, for the key identity
+    /// `user`, which is logged in here.
+    async fn whose_key(&self, user: &UserId, backed_up: &Own) -> Result<KeyInBackup> {
+        let key = backed_up.chain.current_key();
+        let own = unless_unreadable(self.own().await)?.flatten();
+        let keys = match own.filter(|own| own.user_id == *user) {
+            Some(own) => Some(own.chain.keys().to_vec()),
+            None => {
+                let signed = self.last_signed().await?;
+                let signed = signed.and_then(|signed| declaration::signed_ts(&signed, user.as_str()).ok());
+                signed.map(|(keys, _)| keys)
+            }
+        };
+        Ok(match keys {
+            Some(keys) if keys.last() == Some(&key) => KeyInBackup::Current,
+            Some(keys) if keys.contains(&key) => KeyInBackup::Earlier,
+            None if backed_up.user_id == *user => KeyInBackup::Current,
+            _ => KeyInBackup::Other,
+        })
     }
 
     async fn identity_for_backup(&self, key: OwnKey) -> Result<BackupIdentity> {

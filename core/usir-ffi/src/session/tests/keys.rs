@@ -13,7 +13,7 @@ use usir_types::{UserId, UsirError};
 use super::*;
 use crate::api::auth::MnemonicLanguage;
 use crate::api::backup::{BackupApi, BackupInfo, BackupOrigin};
-use crate::api::security::NewKey;
+use crate::api::security::{KeyBackupCheck, NewKey, SecurityApi};
 
 const PASSWORD: &str = "a boat on the lake";
 
@@ -220,6 +220,37 @@ async fn a_key_file_logs_in() {
     assert_eq!(file.info(), of_another);
     new.auth.log_out(true).await.unwrap();
     assert_eq!(file.info(), of_another);
+}
+
+#[tokio::test]
+async fn whoever_is_logged_in_with_a_key_checks_their_backup() {
+    let world = World::new();
+    let (phone, other) = (world.phone().await, world.phone().await);
+    let words = phone.sign_up().await.join(" ");
+    let of_another = other.sign_up().await.join(" ");
+    let api = SecurityApi::new(phone.core.clone());
+    let path = phone.file("another.usir");
+    let password = || PASSWORD.to_owned();
+    api.save_key_file(path.clone(), password()).await.unwrap();
+    let good = KeyBackupCheck::Current;
+    assert_eq!(api.check_key_file(path.clone(), password()).await.unwrap(), good);
+    assert_eq!(api.check_mnemonic_backup(words.clone()).await.unwrap(), good);
+    let found = api.check_mnemonic_backup(of_another).await.unwrap();
+    assert_eq!(found, KeyBackupCheck::Other);
+    let others = SecurityApi::new(other.core.clone());
+    let found = others.check_key_file(path.clone(), password()).await.unwrap();
+    assert_eq!(found, KeyBackupCheck::Other);
+
+    let regular = world.phone().await;
+    regular.log_in(&world, "alice@mail.test").await;
+    let api = SecurityApi::new(regular.core.clone());
+    for refusal in [
+        code(api.check_mnemonic_backup(words).await),
+        code(api.check_key_file(path, password()).await),
+        code(api.save_key_file(regular.file("key.usir"), password()).await),
+    ] {
+        assert_eq!(refusal, identity_codes::NO_KEY_IDENTITY);
+    }
 }
 
 #[tokio::test]
