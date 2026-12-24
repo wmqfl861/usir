@@ -2,13 +2,17 @@
 
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
-// own, meet in communities, come to a private chat and write to each other
-// there: the same scenarios as in test/features/communities/scenario_test.dart and
-// test/features/messages/scenario_test.dart.
+// own, meet in communities, come to a private chat, write to each other there
+// and report something to the operators: the same scenarios as in
+// test/features/communities/scenario_test.dart,
+// test/features/messages/scenario_test.dart and
+// test/features/reports/scenario_test.dart.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
-// phone then, each with a data directory of their own.
+// phone then, each with a data directory of their own. Afterwards
+// tests/e2e/wp10/app_report.py looks for the two reports, with the same words,
+// where the operators see them.
 
 import 'dart:io';
 
@@ -17,6 +21,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/library.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -24,6 +29,7 @@ import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/messages.dart';
 import '../test/scenarios/private_chats.dart';
+import '../test/scenarios/reports.dart';
 import '../test/support/clipboard.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
@@ -138,6 +144,30 @@ void main() {
     await enterChat(tester);
     await findMessage(tester, relayed);
     await findMessage(tester, kept);
+
+    // The owner reports both messages to the operators of the two servers,
+    // which held only the second one.
+    await reportMessages(
+      tester,
+      held: kept,
+      unheld: relayed,
+      reason: ReportReason.harassment,
+      comment: '一直来催我',
+    );
+
+    // The guest reports the first community, which the directory has as well.
+    await _show(tester, guest);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await reportCommunity(
+      tester,
+      reason: ReportReason.scam,
+      comment: '说好免费，去了要交钱',
+      to: const [
+        OperatorKind.ownServer,
+        OperatorKind.communityServer,
+        OperatorKind.directory,
+      ],
+    );
   });
 }
 

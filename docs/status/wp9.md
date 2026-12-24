@@ -114,6 +114,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 苹果收安装包时要核对的隐私清单有了，App、通知扩展和核心库各一份 `PrivacyInfo.xcprivacy`：收集哪些数据，苹果列出的那几类函数用了哪些、为什么用。收集哪些照[两个商店的隐私问卷](../stores/privacy.md)写，那里也有问卷里每一项怎样答。`app/ios/check_privacy.py` 核对编好的 App 调用的函数都写明了；核心库升级以后多用了哪一类，它会说出来。
 
+安卓的发布流水线有了第一稿（`.github/workflows/app-release.yml`）：编译和签名分成两个任务，签名的密钥在 GitHub 的受保护环境里，编译时跑的代码碰不到；官网版的版本清单由项目方在自己的电脑上签。做法和理由见 [ADR 0035](../adr/0035-releases-of-the-app.md)，每一步谁做什么见[发布 App](../../app/release/README.md)。用临时密钥在 GitHub 上试过；真的发一版，要等项目方的密钥，和 `contracts/constants.yaml` 里正式的名字、签名的公钥、安装包的证书指纹。
+
 App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不然系统会结束 App。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 14 条。
 
 - iOS 的 `BackgroundChannel.swift` 在 App 离开屏幕时向系统要后台时间，Dart 的 `app/lib/platform/background.dart` 叫核心库停下（`UsirApp.restInBackground`），停好了再告诉系统。`openCore()` 里已经接上，页面不用管。
@@ -125,7 +127,7 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 通知写上会话的名字和内容预览，等通知读得到存档（WP3）。同时加上“某某叫你上线”（#897）：事件是 `org.usir.dm.nudge`，不加密，内容不用看；只在一对一的私聊里、发的人就是登记的对方时显示，名字用本机登记的；私聊不在进行中、对方被拉黑、开关关着（存档的 `privacy.accept_nudges` 是 false，没有这一项算开着）、App 在前台，都不显示。
 - 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
-- 安卓安装包的发布：给安装包和版本清单签名的流水线，先跑 `tools/gen_constants.py --release`，还有占位的常量就不发；清单不签将来的时间。`contracts/constants.yaml` 里还差两个常量（安装包的证书指纹、苹果的 Team ID）。WP10 的官网下载页（#638）等着用，不急。
+- iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
 - 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的申报和视频。
 - “关于”里的开源许可现在只有 Flutter 和 Dart 的包。发布之前加上核心库的 Rust 依赖、原生库，和谷歌组件里用到的开源代码（[谷歌的说明](https://developers.google.com/android/guides/opensource)）。
 
@@ -168,7 +170,7 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 暂时没有放进来的。以后要用、由项目方放进 GitHub 受保护环境的：
 
 - 苹果开发者账号的 Team ID 和签名用的证书、描述文件（iOS 的测试版和发布）。账号里还要登记 App 组 `group.org.usir.app`，发布之后不能再改名；App 的编号要打开推送（Push Notifications）；
-- Android 安装包的签名密钥，以及给版本清单签名的发布密钥；
+- Android 安装包的签名密钥，和上传到 Google Play 的密钥（[发布 App](../../app/release/README.md)的“第一次”）。给版本清单签名的发布密钥不放进 GitHub，只在项目方自己的电脑上；
 - 测试版安装包的签名密钥，和正式的分开（把测量 App 发给测试者之前）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
 
 推送网关用的服务器密钥（苹果的推送密钥，和网关自己的 VAPID 密钥）只留在官方服务器上，见 [wp1.md](wp1.md)。

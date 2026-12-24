@@ -6,7 +6,7 @@
 # still build and start, and then none of these works (docs/adr/0016, 0018 and
 # 0023):
 #
-#   app/android/check_release.sh [--website] <apk>...
+#   app/android/check_release.sh [--website | --bundle <aab>] <apk>...
 #
 #   - the permission to use the network
 #   - the Kotlin code that the library finds by name; R8 renames and removes
@@ -22,18 +22,28 @@
 # None of them may hold the stand-in for the push services, which only the
 # tests need (app/android/app/src/debug).
 #
+# Google Play makes its own packages, out of a bundle. With --bundle this one has
+# to hold the same code as the packages that are looked at here.
+#
 # Needs apkanalyzer from the command-line tools of the Android SDK, and
 # readelf.
 
 set -euo pipefail
 
 website=no
-if [ "${1:-}" = --website ]; then
-  website=yes
-  shift
-fi
+bundle=
+case "${1:-}" in
+  --website)
+    website=yes
+    shift
+    ;;
+  --bundle)
+    bundle="$2"
+    shift 2
+    ;;
+esac
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [--website] <apk>..." >&2
+  echo "usage: $0 [--website | --bundle <aab>] <apk>..." >&2
   exit 2
 fi
 apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
@@ -128,4 +138,22 @@ for apk in "$@"; do
   done
   [ "$failed" -ne 0 ] || echo "$name: ok"
 done
+
+# code <directory of the dex files> <directory of all the rest>, from a list of unzip: the checksum,
+# the size and the name of every file with code of the app, and of what its pages load.
+code() {
+  sed "s, $1, ,; s, $2, ," | awk '$8 ~ /^(classes[0-9]*\.dex|lib\/.*|assets\/flutter_assets\/.*)$/ { print $7, $1, $8 }' | sort -u
+}
+if [ -n "$bundle" ]; then
+  name="$(basename "$bundle")"
+  for apk in "$@"; do unzip -v "$apk"; done | code '' '' >"$work/packages"
+  unzip -v "$bundle" | code base/dex/ base/ >"$work/bundle"
+  if diff "$work/packages" "$work/bundle" >"$work/differences"; then
+    echo "$name: ok, the same code"
+  else
+    echo "error: $name has other code than the packages (>), or less (<):" >&2
+    head -n 20 "$work/differences" >&2
+    failed=1
+  fi
+fi
 exit "$failed"
