@@ -105,6 +105,8 @@ export const OIDC: Readonly<Record<Language, OidcWords>> = {
  */
 export interface DeletionWords {
   title: string;
+  /** What the page is, for whoever sees a link to it. */
+  summary: string;
   intro: string;
   /** What deleting does, as contracts/http/client-auth.yaml (deactivate) says. */
   effects: readonly string[];
@@ -200,6 +202,7 @@ function roundUp(ms: number, unit: number): number {
 export const DELETION: Readonly<Record<Language, DeletionWords>> = {
   zh: {
     title: "注销账号",
+    summary: "不用打开 App，在这里也能注销 U社 账号。注销以后，账号不能恢复。",
     intro: "注销以后，账号不能恢复：",
     effects: [
       "账号在所有设备上退出登录，离开所有的聊天和社群，昵称和头像被清空。",
@@ -303,6 +306,7 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
   },
   en: {
     title: "Delete your account",
+    summary: "Delete your U社 account here, without the app. This cannot be undone.",
     intro: "Deleting your account cannot be undone:",
     effects: [
       "The account is logged out on every device and leaves every chat and community; its name and picture are cleared.",

@@ -10,8 +10,9 @@
 # development environment, meet in a community that anybody can join, one lets
 # the other into a second one and invites them into a third one, they come to a
 # private chat, and report the chat and the first community. One reads the chat
-# in a backup file. After that tests/e2e/wp10/app_report.py looks at what the
-# operators have got.
+# in a backup file, deletes everything on the phone, and brings it back with
+# that file. After that tests/e2e/wp10/app_report.py looks at what the operators
+# have got.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).

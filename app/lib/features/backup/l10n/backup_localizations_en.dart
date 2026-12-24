@@ -519,7 +519,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupUnknownDeleted =>
-      'This account was deleted, so there is nowhere to import its messages.';
+      'The server no longer has this account, so there is nowhere to import its messages.';
 
   @override
   String get backupBringOver => 'From a backup file or from the server';

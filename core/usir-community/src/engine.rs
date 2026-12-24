@@ -181,6 +181,7 @@ use crate::view::{
 mod comeback;
 mod identity;
 mod manage;
+mod operator;
 mod origin;
 mod outside;
 mod people;
@@ -195,6 +196,7 @@ use identity::identity_changed;
 pub use identity::{DirectContacts, Registered};
 use manage::Permission;
 pub use manage::{CONFIRM_WITHIN, Change, Effect};
+pub use operator::ByOperator;
 use origin::{Created, read_space};
 use outside::at_hand;
 use people::{Person, read_people, read_person, set_person};
@@ -293,6 +295,10 @@ pub enum Update {
         /// What the rule guarded against.
         alert: KeyRuleAlert,
     },
+    /// The operator of a community's server took somebody into it or out of
+    /// it: a line in one of the channels says so. This comes again when the
+    /// sync item does, and it is the same line then.
+    ByOperator(ByOperator),
 }
 
 /// A member this device approved, invited or completed, until all of their
@@ -1873,7 +1879,12 @@ impl Engine {
             }
         };
         match of {
-            Of::Space => self.on_space_event(room, event).await,
+            Of::Space => {
+                let mut updates = self.on_space_event(room, event).await?;
+                let entry = StateEntry::from_event(event);
+                updates.extend(self.by_operator(room, entry.as_slice()).await?);
+                Ok(updates)
+            }
             Of::Channel(space) => self.on_channel_event(&space, event).await,
             Of::Unknown => match membership(&event.content).filter(|_| own) {
                 Some(Membership::Join) => {
@@ -1996,22 +2007,21 @@ impl Engine {
         if self.lock().followed.get(room).and_then(own) != Some(Membership::Join) {
             return self.look_for_outsiders(room).await;
         }
-        let members = self.members_here(room).await?;
-        let mut is_news = false;
+        let mut news = self.members_here(room).await?;
         if let Some(f) = self.lock().followed.get_mut(room) {
-            for member in &members {
-                is_news |= f.space.take_in(member);
-            }
+            news.retain(|member| f.space.take_in(member));
             if f.pictures.unconfirmed().is_some() {
                 // The event that shows it is among them.
                 f.look.by(self.clock.now());
             }
         }
-        if !is_news {
+        if news.is_empty() {
             return Ok(Vec::new());
         }
         self.persist(room).await?;
-        Ok(vec![Update::Changed(room.clone())])
+        let mut updates = vec![Update::Changed(room.clone())];
+        updates.extend(self.by_operator(room, &news).await?);
+        Ok(updates)
     }
 
     /// Whether this event of the member's own membership is one this device

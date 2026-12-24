@@ -313,9 +313,7 @@ class MockAuthApi with MockOpaque implements AuthApi {
   }) {
     final known = server.accounts[identity];
     if (known != null) {
-      if (phone.deactivated.contains(known.userId)) {
-        throw MockLoginErrors.deactivated;
-      }
+      phone.checkExists(known.userId);
       known.checkGuard(loginGuard);
       phone.signIn(known.userId, identity: identity, recovery: known.recovery);
       phone
@@ -390,6 +388,13 @@ class MockAuthApi with MockOpaque implements AuthApi {
     );
   }
 
+  /// The reasons why there is most likely no account any more.
+  static const _ended = {
+    SessionReason.accountStopped,
+    SessionReason.accountGone,
+    SessionReason.accountDeleted,
+  };
+
   @override
   Future<void> logOut({required bool keepMessages}) async {
     final now = phone.session.value;
@@ -397,12 +402,11 @@ class MockAuthApi with MockOpaque implements AuthApi {
     if (now.phase == SessionPhase.takeoverPending) {
       phone.endSession(SessionReason.takeoverEnded, keepMessages: keepMessages);
     } else if (keepMessages && now.userId != null) {
-      phone.endSession(
+      phone.endSession(switch (now.reason) {
         // Logging out does not bring it back.
-        now.reason == SessionReason.accountDeleted
-            ? SessionReason.accountDeleted
-            : SessionReason.loggedOut,
-      );
+        final reason? when _ended.contains(reason) => reason,
+        _ => SessionReason.loggedOut,
+      });
     } else {
       phone.removeAccount();
     }
@@ -410,7 +414,9 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<Reauth?> deleteAccount({required bool keepMessages}) async {
-    if (phone.session.value.reason == SessionReason.accountDeleted) {
+    final reason = phone.session.value.reason;
+    if (reason == SessionReason.accountDeleted ||
+        reason == SessionReason.accountGone) {
       // The answer to an earlier one got lost, and the phone has found out.
       await logOut(keepMessages: keepMessages);
       return null;

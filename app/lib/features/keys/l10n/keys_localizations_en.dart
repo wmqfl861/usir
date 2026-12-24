@@ -219,7 +219,7 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysErrorDeleted =>
-      'This account was deleted. Its key can never be registered again.';
+      'This account was deleted, or the operator of the server closed it. Its key can never be registered again.';
 
   @override
   String get keysErrorNoNew =>

@@ -463,11 +463,8 @@ impl Timeline for Messages {
             let at_ms = record.timestamp.as_millis();
             // A later version may have written one that this one does not
             // know.
-            let item = record.note().map(|note| TimelineItem::Note {
-                id,
-                at_ms,
-                note: note.into(),
-            });
+            let note = record.note().and_then(line);
+            let item = note.map(|note| TimelineItem::Note { id, at_ms, note });
             return Ok(item.map(|item| Shown { item, quotes: None }));
         }
         let is_own = record.sender == self.me;
@@ -560,14 +557,17 @@ fn answered(content: &Value) -> Option<MessageId> {
     content[DM_KEY]["reply_to"].as_str().map(MessageId::new)
 }
 
-impl From<archive::TimelineNote> for TimelineNote {
-    fn from(note: archive::TimelineNote) -> Self {
-        match note {
-            archive::TimelineNote::ChatStarted => Self::ChatStarted,
-            archive::TimelineNote::PeerLeft => Self::PeerLeft,
-            archive::TimelineNote::ServerBlocked => Self::ServerBlocked,
-            archive::TimelineNote::PeerConfirmed => Self::PeerConfirmed,
-        }
+/// A line between the messages as the app shows it; `None` for one that only
+/// channels have.
+fn line(note: archive::TimelineNote) -> Option<TimelineNote> {
+    match note {
+        archive::TimelineNote::ChatStarted => Some(TimelineNote::ChatStarted),
+        archive::TimelineNote::PeerLeft => Some(TimelineNote::PeerLeft),
+        archive::TimelineNote::ServerBlocked => Some(TimelineNote::ServerBlocked),
+        archive::TimelineNote::PeerConfirmed => Some(TimelineNote::PeerConfirmed),
+        archive::TimelineNote::Members { .. }
+        | archive::TimelineNote::Renamed { .. }
+        | archive::TimelineNote::Encrypted => None,
     }
 }
 

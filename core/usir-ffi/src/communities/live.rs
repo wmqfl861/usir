@@ -303,7 +303,7 @@ pub(super) fn places(
 fn changed_one(update: &Update) -> Option<&RoomId> {
     match update {
         Update::Changed(space) => Some(space),
-        Update::Pinned(_) | Update::Reports(_) | Update::Alert { .. } => None,
+        Update::Pinned(_) | Update::Reports(_) | Update::Alert { .. } | Update::ByOperator(_) => None,
     }
 }
 
@@ -312,7 +312,7 @@ fn changed_one(update: &Update) -> Option<&RoomId> {
 pub(super) fn changed_reports(update: &Update) -> Option<&RoomId> {
     match update {
         Update::Changed(space) | Update::Reports(space) => Some(space),
-        Update::Pinned(_) | Update::Alert { .. } => None,
+        Update::Pinned(_) | Update::Alert { .. } | Update::ByOperator(_) => None,
     }
 }
 

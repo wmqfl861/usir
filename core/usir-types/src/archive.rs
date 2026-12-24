@@ -283,7 +283,7 @@ impl RecalledBy {
 /// between the messages, and the archive has it as one of them
 /// ([`MessageRecord::of_note`]): so it has a place in the timeline, and goes
 /// into the backups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum TimelineNote {
     /// A direct chat: its request was accepted.
@@ -295,6 +295,39 @@ pub enum TimelineNote {
     ServerBlocked,
     /// A direct chat: the user confirmed a new identity of the peer.
     PeerConfirmed,
+    /// A channel: some were taken into its community or out of it, one right
+    /// after the other.
+    Members {
+        /// Who, in the order in which this phone heard of it: at least one.
+        users: Vec<UserId>,
+        /// What happened to them.
+        change: MemberChange,
+        /// The operator of the community's server did it, and neither the
+        /// owner nor an admin.
+        by_operator: bool,
+    },
+    /// A channel: it got another name.
+    Renamed {
+        /// The new one.
+        name: String,
+    },
+    /// A channel: its messages are end-to-end encrypted from here on, and
+    /// were not before.
+    Encrypted,
+}
+
+/// What happened to the membership of somebody in a community
+/// ([`TimelineNote::Members`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberChange {
+    /// They were invited to it. The keys of the messages go to them from then
+    /// on.
+    Invited,
+    /// They were removed from it.
+    Removed,
+    /// They were banned from it.
+    Banned,
 }
 
 impl MessageRecord {
@@ -1020,17 +1053,31 @@ mod tests {
             event_id: None,
             content,
         };
-        for (note, name) in [
-            (TimelineNote::ChatStarted, "chat_started"),
-            (TimelineNote::PeerLeft, "peer_left"),
-            (TimelineNote::ServerBlocked, "server_blocked"),
-            (TimelineNote::PeerConfirmed, "peer_confirmed"),
+        let members = |change| TimelineNote::Members {
+            users: vec![UserId::new("@b:s"), UserId::new("@c:s")],
+            change,
+            by_operator: true,
+        };
+        let of_members =
+            |change| json!({ "type": "members", "users": ["@b:s", "@c:s"], "change": change, "by_operator": true });
+        let renamed = TimelineNote::Renamed { name: "闲聊".into() };
+        for (note, written) in [
+            (TimelineNote::ChatStarted, json!({ "type": "chat_started" })),
+            (TimelineNote::PeerLeft, json!({ "type": "peer_left" })),
+            (TimelineNote::ServerBlocked, json!({ "type": "server_blocked" })),
+            (TimelineNote::PeerConfirmed, json!({ "type": "peer_confirmed" })),
+            (members(MemberChange::Invited), of_members("invited")),
+            (members(MemberChange::Removed), of_members("removed")),
+            (members(MemberChange::Banned), of_members("banned")),
+            (renamed, json!({ "type": "renamed", "name": "闲聊" })),
+            (TimelineNote::Encrypted, json!({ "type": "encrypted" })),
         ] {
             let plain = line(json!({}));
-            let mut noted = MessageRecord::of_note(plain.conversation, plain.id, plain.sender, plain.timestamp, note);
-            assert_eq!(noted, line(json!({ "org.usir.note": { "type": name } })));
+            let said = note.clone();
+            let mut noted = MessageRecord::of_note(plain.conversation, plain.id, plain.sender, plain.timestamp, said);
+            assert_eq!(noted, line(json!({ "org.usir.note": written })));
             assert!(noted.is_note() && noted.recalled_by().is_none());
-            assert_eq!(noted.note(), Some(note));
+            assert_eq!(noted.note(), Some(note.clone()));
             let sent_at = Some(Timestamp::from_millis(4));
             assert!(noted.set_marks(&Marks {
                 sent_at,

@@ -651,6 +651,28 @@ fn the_owner_of_a_community_stays() {
     });
 }
 
+/// Whoever deletes their own account may use the address for a new one.
+#[test]
+fn a_stopped_account_keeps_what_it_logged_in_with() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let address = h.new_address(LoginMethod::Email);
+        let granted = log_in_by_mail(&h, &address, None).await.unwrap();
+        let account = enter(&h, &granted).await;
+        h.server.stop_account(&granted.user_id);
+        assert_eq!(refusal(account.takeover().await).0, ErrorKind::Unauthorized);
+        assert_eq!(
+            refusal(log_in_by_mail(&h, &address, None).await).1,
+            "M_USER_DEACTIVATED"
+        );
+
+        let key = h.key();
+        let user = h.server.add_key_account(&[key.public_key()]);
+        h.server.stop_account(&user);
+        assert_eq!(refusal(log_in_with_key(&h, &key).await).1, "M_USER_DEACTIVATED");
+    });
+}
+
 #[test]
 fn the_relay_has_a_limit() {
     block_on(async {

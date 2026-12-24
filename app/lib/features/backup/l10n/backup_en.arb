@@ -133,7 +133,7 @@
   "backupOpenWelcome": "Open a backup file (no login needed)",
   "backupKeyFileHistory": "It is a key file of this account. Import it to complete the record of how your key was replaced.",
   "backupImportedPart": "The file is damaged: nothing after the damaged part was imported.",
-  "backupUnknownDeleted": "This account was deleted, so there is nowhere to import its messages.",
+  "backupUnknownDeleted": "The server no longer has this account, so there is nowhere to import its messages.",
   "backupBringOver": "From a backup file or from the server",
   "backupNotChecked": "It is not known yet whether it can be imported",
   "backupNotCheckedText": "The server has to say first whether the keys in it are those that the account uses now.",

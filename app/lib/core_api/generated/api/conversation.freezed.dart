@@ -5019,14 +5019,14 @@ return encrypted(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  chatStarted,TResult Function()?  peerLeft,TResult Function()?  serverBlocked,TResult Function()?  peerConfirmed,TResult Function( String? name,  MemberChange change,  bool byOperator)?  member,TResult Function( String name)?  channelRenamed,TResult Function()?  encrypted,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  chatStarted,TResult Function()?  peerLeft,TResult Function()?  serverBlocked,TResult Function()?  peerConfirmed,TResult Function( String? name,  int others,  MemberChange change,  bool byOperator)?  member,TResult Function( String name)?  channelRenamed,TResult Function()?  encrypted,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted() when chatStarted != null:
 return chatStarted();case TimelineNote_PeerLeft() when peerLeft != null:
 return peerLeft();case TimelineNote_ServerBlocked() when serverBlocked != null:
 return serverBlocked();case TimelineNote_PeerConfirmed() when peerConfirmed != null:
 return peerConfirmed();case TimelineNote_Member() when member != null:
-return member(_that.name,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed() when channelRenamed != null:
+return member(_that.name,_that.others,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed() when channelRenamed != null:
 return channelRenamed(_that.name);case TimelineNote_Encrypted() when encrypted != null:
 return encrypted();case _:
   return orElse();
@@ -5046,14 +5046,14 @@ return encrypted();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  chatStarted,required TResult Function()  peerLeft,required TResult Function()  serverBlocked,required TResult Function()  peerConfirmed,required TResult Function( String? name,  MemberChange change,  bool byOperator)  member,required TResult Function( String name)  channelRenamed,required TResult Function()  encrypted,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  chatStarted,required TResult Function()  peerLeft,required TResult Function()  serverBlocked,required TResult Function()  peerConfirmed,required TResult Function( String? name,  int others,  MemberChange change,  bool byOperator)  member,required TResult Function( String name)  channelRenamed,required TResult Function()  encrypted,}) {final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted():
 return chatStarted();case TimelineNote_PeerLeft():
 return peerLeft();case TimelineNote_ServerBlocked():
 return serverBlocked();case TimelineNote_PeerConfirmed():
 return peerConfirmed();case TimelineNote_Member():
-return member(_that.name,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed():
+return member(_that.name,_that.others,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed():
 return channelRenamed(_that.name);case TimelineNote_Encrypted():
 return encrypted();}
 }
@@ -5069,14 +5069,14 @@ return encrypted();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  chatStarted,TResult? Function()?  peerLeft,TResult? Function()?  serverBlocked,TResult? Function()?  peerConfirmed,TResult? Function( String? name,  MemberChange change,  bool byOperator)?  member,TResult? Function( String name)?  channelRenamed,TResult? Function()?  encrypted,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  chatStarted,TResult? Function()?  peerLeft,TResult? Function()?  serverBlocked,TResult? Function()?  peerConfirmed,TResult? Function( String? name,  int others,  MemberChange change,  bool byOperator)?  member,TResult? Function( String name)?  channelRenamed,TResult? Function()?  encrypted,}) {final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted() when chatStarted != null:
 return chatStarted();case TimelineNote_PeerLeft() when peerLeft != null:
 return peerLeft();case TimelineNote_ServerBlocked() when serverBlocked != null:
 return serverBlocked();case TimelineNote_PeerConfirmed() when peerConfirmed != null:
 return peerConfirmed();case TimelineNote_Member() when member != null:
-return member(_that.name,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed() when channelRenamed != null:
+return member(_that.name,_that.others,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed() when channelRenamed != null:
 return channelRenamed(_that.name);case TimelineNote_Encrypted() when encrypted != null:
 return encrypted();case _:
   return null;
@@ -5218,12 +5218,15 @@ String toString() {
 
 
 class TimelineNote_Member extends TimelineNote {
-  const TimelineNote_Member({this.name, required this.change, required this.byOperator}): super._();
+  const TimelineNote_Member({this.name, required this.others, required this.change, required this.byOperator}): super._();
   
 
-/// The nickname in the community, if this phone knows it.
+/// The nickname in the community of one of them, if this phone knows
+/// one.
  final  String? name;
-/// What happened.
+/// How many there are besides that one. It grows while this goes on.
+ final  int others;
+/// What happened to all of them.
  final  MemberChange change;
 /// Neither the owner nor an admin nor the member is on record for
 /// it: the app adds that the operator of the community's server did
@@ -5240,18 +5243,18 @@ $TimelineNote_MemberCopyWith<TimelineNote_Member> get copyWith => _$TimelineNote
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is TimelineNote_Member&&(identical(other.name, name) || other.name == name)&&(identical(other.change, change) || other.change == change)&&(identical(other.byOperator, byOperator) || other.byOperator == byOperator));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is TimelineNote_Member&&(identical(other.name, name) || other.name == name)&&(identical(other.others, others) || other.others == others)&&(identical(other.change, change) || other.change == change)&&(identical(other.byOperator, byOperator) || other.byOperator == byOperator));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,change,byOperator);
+    return Object.hash(runtimeType,name,others,change,byOperator);
 }
 
 @override
 String toString() {
-    return 'TimelineNote.member(name: $name, change: $change, byOperator: $byOperator)';
+    return 'TimelineNote.member(name: $name, others: $others, change: $change, byOperator: $byOperator)';
 }
 
 
@@ -5262,7 +5265,7 @@ abstract mixin class $TimelineNote_MemberCopyWith<$Res> implements $TimelineNote
   factory $TimelineNote_MemberCopyWith(TimelineNote_Member value, $Res Function(TimelineNote_Member) _then) = _$TimelineNote_MemberCopyWithImpl;
 @useResult
 $Res call({
- String? name, MemberChange change, bool byOperator
+ String? name, int others, MemberChange change, bool byOperator
 });
 
 
@@ -5279,10 +5282,11 @@ class _$TimelineNote_MemberCopyWithImpl<$Res>
 
 /// Create a copy of TimelineNote
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? name = freezed,Object? change = null,Object? byOperator = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? name = freezed,Object? others = null,Object? change = null,Object? byOperator = null,}) {
   return _then(TimelineNote_Member(
 name: freezed == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
-as String?,change: null == change ? _self.change : change // ignore: cast_nullable_to_non_nullable
+as String?,others: null == others ? _self.others : others // ignore: cast_nullable_to_non_nullable
+as int,change: null == change ? _self.change : change // ignore: cast_nullable_to_non_nullable
 as MemberChange,byOperator: null == byOperator ? _self.byOperator : byOperator // ignore: cast_nullable_to_non_nullable
 as bool,
   ));

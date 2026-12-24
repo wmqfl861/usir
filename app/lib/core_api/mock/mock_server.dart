@@ -69,11 +69,11 @@ abstract final class MockLoginErrors {
     message: 'the server does not take this invite code (mock core)',
   );
 
-  /// The account was deleted.
+  /// The account was deleted, or the operator closed it.
   static const deactivated = UsirError(
     kind: ErrorKind.forbidden,
     code: 'M_USER_DEACTIVATED',
-    message: 'the account was deleted (mock core)',
+    message: 'the account was deactivated (mock core)',
   );
 
   /// Too many codes to this address; the next one can go in 45 seconds.

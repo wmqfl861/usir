@@ -29,7 +29,7 @@
 // Indentation means something only in list items, and tabs are refused, so that what
 // belongs to an item is never in doubt.
 
-import { escapeHtml, type Html, raw } from "./html.ts";
+import { escapeHtml, type Html, raw, textOf } from "./html.ts";
 
 export class MarkdownError extends Error {
   override name = "MarkdownError";
@@ -49,6 +49,11 @@ export interface Document {
   draft: boolean;
   /** Everything after the title. */
   body: Html;
+  /** The same in two: what comes before the first ## heading, and each section from there. */
+  lead: Html;
+  sections: readonly { id: string; body: Html }[];
+  /** The paragraph that the page starts with, as plain text; null where it has none. */
+  summary: string | null;
   /** The ## and ### headings, in order. */
   headings: readonly Heading[];
   /** Every link target, as written. */
@@ -592,12 +597,23 @@ export function markdown(
   if (blocks.length === 0) {
     throw parser.error(first.number, "a page has more than its title");
   }
-  const body = raw(parser.render(blocks));
+  // Every block is rendered once: that is also what collects the links and the facts.
+  const lead: string[] = [];
+  const sections: { id: string; html: string[] }[] = [];
+  for (const block of blocks) {
+    if (block.kind === "heading" && block.heading.level === 2) {
+      sections.push({ id: block.heading.id ?? "", html: [] });
+    }
+    (sections.at(-1)?.html ?? lead).push(parser.render([block]));
+  }
   const used = [...parser.used].sort();
   return {
     title: title[1] as string,
     draft: draft || used.some((name) => UNDECIDED.test(facts[name] as string)),
-    body,
+    body: raw([...lead, ...sections.flatMap((s) => s.html)].join("\n")),
+    lead: raw(lead.join("\n")),
+    sections: sections.map((s) => ({ id: s.id, body: raw(s.html.join("\n")) })),
+    summary: blocks[0]?.kind === "paragraph" ? textOf(lead[0] as string) : null,
     headings: parser.headings,
     links: parser.links,
     facts: used,

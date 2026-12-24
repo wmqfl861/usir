@@ -606,12 +606,89 @@ async fn a_deleted_account_says_so() {
         assert_eq!(stands(&account), before);
         let alice = account.state().account.unwrap().user_id;
         account.deleted_at_server(&alice).await.unwrap();
-        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountGone)));
         phone.close(account).await;
         let account = phone.open().await;
-        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
+        assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountGone)));
         assert!(has_note(&account).await);
     }
+}
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What the operator says about an account that they suspend now. Its owner
+/// has a day to appeal.
+fn suspension(world: &World) -> Suspension {
+    let since = world.clock.now();
+    Suspension {
+        since,
+        appeal_until: since.saturating_add(DAY),
+        reason: None,
+        message: Some("三次了。".to_owned()),
+    }
+}
+
+/// All that the server says is that it does not know this phone any more.
+#[tokio::test]
+async fn the_operator_may_have_stopped_an_account_that_was_suspended() {
+    for (waited, is_moving, reason) in [
+        // Until then they cannot.
+        (DAY - Duration::from_millis(1), false, Reason::DeviceGone),
+        (DAY, false, Reason::AccountStopped),
+        // Another phone was about to have the account.
+        (DAY, true, Reason::DeviceGone),
+    ] {
+        let world = World::new();
+        let (phone, account) = alices_phone(&world).await;
+        let (login, said) = (account.state().login.unwrap(), suspension(&world));
+        account.set_suspension(&login.device_id, Some(said.clone())).await;
+        world.clock.advance(waited);
+        if is_moving {
+            let (device_id, name) = (DeviceId::new("ANOTHER"), None);
+            let other = NewPhone { device_id, name };
+            account.set_new_phone(&login.device_id, Some(other)).await;
+        }
+        login.device.matrix.log_out().await.unwrap();
+        let (device, refused) = refusal(&account).await;
+        account.refused(&device, &refused).await;
+        let expected = (Phase::ReadOnly, Some(reason));
+        let said = (reason == Reason::AccountStopped).then_some(said);
+        assert_eq!((stands(&account), account.state().suspension), (expected, said.clone()));
+        drop(login);
+        phone.close(account).await;
+        let account = phone.open().await;
+        assert_eq!((stands(&account), account.state().suspension), (expected, said.clone()));
+        assert!(has_note(&account).await);
+
+        // Leaving it does not bring it back either.
+        if reason == Reason::AccountStopped {
+            account.log_out(true).await.unwrap();
+            assert_eq!((stands(&account), account.state().suspension), (expected, said));
+        }
+        account.log_out(false).await.unwrap();
+        assert_eq!(stands(&account), (Phase::SignedOut, None));
+    }
+}
+
+/// The server does not say who did it, but the phone may know of a reason.
+#[tokio::test]
+async fn an_account_that_is_gone_says_what_the_operator_had_said() {
+    let world = World::new();
+    let (phone, account) = alices_phone(&world).await;
+    let (device, said) = (account.state().login.unwrap().device_id, suspension(&world));
+    account.set_suspension(&device, Some(said.clone())).await;
+    account.log_out(true).await.unwrap();
+    assert_eq!(account.state().suspension, None);
+    let alice = account.state().account.unwrap().user_id;
+    account.deleted_at_server(&alice).await.unwrap();
+    let gone = (Phase::ReadOnly, Some(Reason::AccountGone));
+    assert_eq!(
+        (stands(&account), account.state().suspension),
+        (gone, Some(said.clone()))
+    );
+    phone.close(account).await;
+    let account = phone.open().await;
+    assert_eq!((stands(&account), account.state().suspension), (gone, Some(said)));
 }
 
 /// A phone with a key identity: its key is there, and messages.

@@ -548,8 +548,14 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesOutsiders => 'Non-members in the channels';
 
   @override
-  String get communitiesOutsidersText =>
-      'The list of members does not have them. The app gives them no keys, so they cannot read encrypted messages. The server may not have taken people out of the channels yet after they left, or it let these accounts in. If this stays, ask the operator of the server.';
+  String communitiesOutsidersText(String listed) {
+    String _temp0 = intl.Intl.selectLogic(listed, {
+      'yes': 'ask the operator of the server',
+      'other':
+          'tell the owner or an admin, who can see which accounts they are',
+    });
+    return 'The list of members does not have them. The app gives them no keys, so they cannot read encrypted messages. The server may not have taken people out of the channels yet after they left, or it let these accounts in. If this stays, $_temp0.';
+  }
 
   @override
   String communitiesOutsidersMore(int count) {

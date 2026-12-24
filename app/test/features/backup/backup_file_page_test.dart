@@ -86,6 +86,16 @@ void main() {
 
   picture('backup_file_before', _keyPhone, backupOf(_keyAccount, key: _oldKey));
 
+  // The user has logged in again without a connection to the server, which has
+  // to say whose keys are in the file.
+  picture(
+    'backup_file_not_checked',
+    () =>
+        MockPhone.regular(encryption: EncryptionState.notHeld)
+          ..serverError = MockErrors.offline,
+    backupOf(account),
+  );
+
   picture(
     'backup_file_log_in',
     MockPhone.new,
@@ -300,14 +310,18 @@ void main() {
         backupOf(account),
         '先重新登录',
       ),
-      // Logging in again helps neither of these two.
-      (
-        MockPhone.regular()
-          ..encryptionIdentity = 2
-          ..endSession(SessionReason.accountDeleted),
-        backupOf(account),
-        '已经注销了',
-      ),
+      // Logging in again helps none of these.
+      for (final reason in [
+        SessionReason.accountDeleted,
+        SessionReason.accountGone,
+      ])
+        (
+          MockPhone.regular()
+            ..encryptionIdentity = 2
+            ..endSession(reason),
+          backupOf(account),
+          '服务器上没有这个账号了',
+        ),
       (
         MockPhone.regular()
           ..encryptionIdentity = 2

@@ -74,6 +74,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 安卓手机收得到推送了。登录以后，App 向谷歌服务或 UnifiedPush 的分发应用要一个地址，交给服务器登记；推送来了显示一条通知，点了打开 App。App 被系统结束以后也收得到，大多不到两秒，数字在 ADR 0027 的“试验”里。
 
 - 原生的一半在 `app/android/` 的 `org.usir.app.push`。`GooglePush` 和 `UnifiedPush` 要地址，只用系统的广播和一次服务调用，没有用两边的组件。`Arrival` 收推送，不启动 Flutter：核心库解开推送，App 在前台就交给 App，不在就去读那条消息，再由 `MessageNotice` 显示通知。
+- App 没有打开时登记也不断（ADR 0027 第 8 条）：分发应用说地址变了，或者一天没有打开过 App，由手机的作业（`Registrar.kt`）请核心库告诉服务器，不启动 Flutter。模拟器上核对过：地址变了、服务器忘了这部手机、服务器一时答不上来，都自己接上；别的 App 冒充分发应用不算数。
 - Dart 的一半是 `app/lib/platform/push.dart` 的 `PhonePush`。有账号在用、用户也准许显示通知，才去要地址；退出登录或用户不准了，就撤销。给页面用的有：点了通知要去的房间（`tapped`），为什么收不到（`problem`），手机上有哪几条路、用户选了哪条（`ways`、`choose`）。
 - 开 App 时还没有网，要不到地址不算“收不到”（`problem` 不变）；连上账号的服务器以后自己再要一次，还要不到才报 `noService`。
 - 国内几家厂商的手机很快结束不在屏幕上的 App，也不让它自己启动，除非用户在厂商自己的设置页里准许。`ways.maker` 说是哪一家：华为（含荣耀）、小米、OPPO（含一加、真我）、vivo、三星，别的是 `null`。`openMakersSettings` 打开那一页，打不开就打开系统里这个 App 的设置，好几家的开关从那里也找得到。只有三星公开了怎样打开，别家的名字是从网上收集的（`Maker.kt`），还没有在真手机上试过。
@@ -215,7 +216,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（#399）。安装包没有问题，不急。
 - 编 iOS 的 App 时 Flutter 提醒：`usir_rust_builder` 只支持 CocoaPods，不支持 Swift Package Manager，以后的 Flutter 会当作错误。升级 Flutter 之前要改。
 
 ## 正在等什么

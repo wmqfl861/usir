@@ -234,7 +234,7 @@
   "adminClosingAppealOfficial": "Write to us before {until}. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before. The address and what to write are on our website.",
   "adminClosingAppealOwn": "We do not run this server, so ask its operator before {until}. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before.",
   "adminClosingAppealKeep": "Do not dissolve the community yourself before then: an appeal cannot bring a dissolved community back.",
-  "adminClosingAppealHow": "Reasons and how to appeal",
+  "adminAppealHow": "Reasons and how to appeal",
   "adminClosingOver": "It is not being closed any more",
   "adminClosingOverText": "The operator of its server has called it off. The community works as before.",
   "adminUnconfirmed": "The change is on its way, but the community’s server has not confirmed it, so it is not in effect yet. This page updates by itself once it is. You do not have to wait here.",

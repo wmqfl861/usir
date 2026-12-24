@@ -63,6 +63,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationPeerConfirmed => '你确认了对方的新身份，之后的消息都发给新的身份';
 
   @override
+  String conversationMemberInvited(String who) {
+    return '$who被邀请进社群';
+  }
+
+  @override
   String conversationMemberJoined(String name) {
     return '$name 加入了社群';
   }
@@ -73,18 +78,40 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
-  String conversationMemberRemoved(String name) {
-    return '$name 被移出社群';
+  String conversationMemberRemoved(String who) {
+    return '$who被移出社群';
   }
 
   @override
-  String conversationMemberBanned(String name) {
-    return '$name 被移出社群并拉黑';
+  String conversationMemberBanned(String who) {
+    return '$who被移出社群并拉黑';
   }
 
   @override
   String conversationByOperator(String what) {
     return '$what，由服务器运营者执行';
+  }
+
+  @override
+  String conversationMembers(String name, int others, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      others,
+      locale: localeName,
+      other: '$name 等 $count 人',
+      zero: '$name ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String conversationMembersUnnamed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 名成员',
+      one: '一名成员',
+    );
+    return '$_temp0';
   }
 
   @override

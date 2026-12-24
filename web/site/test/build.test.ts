@@ -9,11 +9,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
+import { OFFICIAL_SERVER_NAME, WEBSITE_DOMAIN } from "../../shared/constants.ts";
 import { buildSite, loadIcon } from "../tools/build.ts";
 import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
-import { SOURCE, sitePages } from "../tools/pages.ts";
-import { resolve } from "../tools/rules.ts";
+import { drawing, drawingFile, ICON_FILE } from "../tools/drawings.ts";
+import { HOME_DRAWINGS, HOME_PAGE, readText, SOURCE, sitePages } from "../tools/pages.ts";
+import { PREVIEW_FILE, resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
 import { FILLED, MAIL } from "./filled.ts";
 
@@ -35,7 +36,7 @@ let dir: string;
 let files: string[];
 const pages = new Map<string, string>();
 /** Of every page, and in it: the browser asks for nothing but the page. */
-const icon = await loadIcon();
+const icon = loadIcon();
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "usir-site-"));
@@ -75,8 +76,8 @@ function inline(page: string, tag: "style" | "script"): string[] {
 }
 
 describe("the files", () => {
-  it("are the pages, and no association files while the app has none", () => {
-    expect(files).toEqual(PAGES.map((p) => p.file).sort());
+  it("are the pages and one picture, and no association files while the app has none", () => {
+    expect(files).toEqual([...PAGES.map((p) => p.file), PREVIEW_FILE].sort());
     expect(files).toEqual([
       "404.html",
       "announcements.html",
@@ -98,6 +99,7 @@ describe("the files", () => {
       "help.html",
       "index.html",
       "oidc.html",
+      "preview.png",
       "privacy.html",
       "rules.html",
       "self-host.html",
@@ -210,18 +212,103 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
   }
 });
 
+/** The tags of an SVG. */
+const tags = (svg: string) => [...svg.matchAll(/<[a-z][^>]*>/gi)].map((m) => m[0]);
+
 describe("the icon", () => {
-  it("is web/shared/icon.svg, which only draws: nothing in it runs or is fetched", async () => {
+  it("is web/shared/icon.svg", async () => {
     const [head = "", body = ""] = icon.split(",");
     expect(head).toBe("data:image/svg+xml;base64");
     const drawn = Buffer.from(body, "base64").toString("utf8");
     const source = await readFile(join(import.meta.dirname, "../../shared/icon.svg"), "utf8");
-    const elements = (svg: string) => [...svg.matchAll(/<[a-z][^>]*>/gi)].map((m) => m[0]);
-    expect(elements(drawn)).toEqual(elements(source));
-    const names = elements(drawn).map((e) => /^<([a-z]+)/i.exec(e)?.[1]);
-    expect(new Set(names)).toEqual(new Set(["svg", "linearGradient", "stop", "path"]));
-    expect(drawn).not.toMatch(/<!--|href|\son[a-z]+=|style=/i);
-    expect(drawn.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toContain("//");
+    expect(tags(drawn)).toEqual(tags(source));
+    expect(drawn).not.toContain("<!--");
+  });
+
+  it("is next to the name at the top of every page but the callback page", () => {
+    const top = `>${drawing(ICON_FILE, "mark").text}U社</a>`;
+    for (const page of PAGES) {
+      const count = (pages.get(page.file) ?? "").split(top).length - 1;
+      expect(count, page.file).toBe(page.path === "/oidc" ? 0 : 1);
+    }
+  });
+});
+
+describe("the drawings", () => {
+  it("only draw: nothing in them runs, is fetched or is read out", () => {
+    const shapes = "svg defs linearGradient stop clipPath g path rect circle".split(" ");
+    for (const file of [ICON_FILE, ...["banner", ...HOME_DRAWINGS].map(drawingFile)]) {
+      const svg = drawing(file, "some-name").text;
+      expect(svg, file).toMatch(/^<svg class="some-name" aria-hidden="true" viewBox="/);
+      for (const tag of tags(svg)) {
+        expect(shapes, file).toContain(/^<([a-z]+)/i.exec(tag)?.[1]);
+      }
+      expect(svg, file).not.toMatch(/<!--|href|\son[a-z]+=|style=|\/\/|xmlns/i);
+      for (const [, id = ""] of svg.matchAll(/url\(#([^)]*)\)/g)) {
+        expect(svg, file).toContain(` id="${id}"`);
+      }
+    }
+  });
+
+  it("share no id on the page that has them all", () => {
+    for (const file of ["index.html", "en/index.html"]) {
+      const ids = [...(pages.get(file) ?? "").matchAll(/ id="([^"]*)"/g)].map((m) => m[1]);
+      expect(ids).toContain("banner-back");
+      expect(new Set(ids).size, file).toBe(ids.length);
+    }
+  });
+});
+
+describe("what a chat shows of a link", () => {
+  const metaOf = (page: string) =>
+    new Map(
+      [...page.matchAll(/<meta (?:name|property)="([^"]*)" content="([^"]*)">/g)].map(
+        ([, name = "", content = ""]) => [name, decode(content)],
+      ),
+    );
+
+  it("is the title, a sentence and a picture, for every page that somebody would send", () => {
+    for (const page of PAGES) {
+      const meta = metaOf(pages.get(page.file) ?? "");
+      if (["/oidc", "/404"].includes(page.path)) {
+        expect(page.preview, page.file).toBeUndefined();
+        expect([...meta.keys()].join(" "), page.file).not.toMatch(/og:|twitter:|description/);
+        continue;
+      }
+      expect(meta.get("og:title"), page.file).toBe(page.preview?.title);
+      expect(meta.get("og:description"), page.file).toBe(page.preview?.text);
+      expect(meta.get("description"), page.file).toBe(page.preview?.text);
+      expect(page.preview?.text, page.file).toMatch(/^[^<>{}]{15,400}$/);
+      expect(meta.get("og:image"), page.file).toBe(`https://${WEBSITE_DOMAIN}/${PREVIEW_FILE}`);
+      expect(meta.get("twitter:card"), page.file).toBe("summary_large_image");
+      if (page.script !== "landing") {
+        expect(page.preview?.title, page.file).toBe(page.title);
+      }
+    }
+  });
+
+  it("does not say where the page is, or a chat could drop the rest of the link", () => {
+    for (const [file, page] of pages) {
+      expect(page, file).not.toMatch(/og:url|canonical/);
+    }
+  });
+
+  it("says in both languages what a link to somebody or to a community is", () => {
+    for (const [file, zh, en] of [
+      ["u.html", "联系人", "contact"],
+      ["c.html", "社群", "community"],
+    ] as const) {
+      const meta = metaOf(pages.get(file) ?? "");
+      expect(meta.get("og:title"), file).toBe(`U社 ${zh}链接 · U社 ${en} link`);
+      expect(meta.get("og:description"), file).toMatch(
+        /^用 U社 App 打开，.+。Open it in the U社 app /,
+      );
+    }
+  });
+
+  it("has the banner of the app in Google Play for its picture", async () => {
+    const banner = new URL("../../../docs/stores/google/banner.png", import.meta.url);
+    expect((await readFile(join(dir, PREVIEW_FILE))).equals(await readFile(banner))).toBe(true);
   });
 });
 
@@ -241,24 +328,35 @@ describe("the source code", () => {
 });
 
 describe("the home page", () => {
-  it("is the text of content/<language>/home.md, then the way to the download page", () => {
-    for (const [file, prefix] of [
-      ["index.html", ""],
-      ["en/index.html", "/en"],
-    ] as const) {
-      const html = pages.get(file) ?? "";
-      expect(html, file).toMatch(/<main>\n<h1>U社<\/h1>\n<p>U社 /);
-      for (const id of ["communities", "privacy", "trust", "self-host"]) {
-        expect(html, `${file} #${id}`).toContain(`<h2 id="${id}">`);
+  it.each([
+    ["index.html", "zh", ""],
+    ["en/index.html", "en", "/en"],
+  ] as const)(
+    "%s says what U社 is, then has a panel for each section",
+    (file, language, prefix) => {
+      const page = pages.get(file) ?? "";
+      const text = readText(language, HOME_PAGE);
+      const [, main = ""] = /<main class="wide">\n([\s\S]*)\n<\/main>/.exec(page) ?? [];
+      const [hero = "", panels = ""] = main.split('<div class="panels">\n');
+      const download = `<p class="actions"><a class="button" href="${prefix}/download">[^<]+</a></p>`;
+      expect(hero).toMatch(/^<div class="hero">\n<div>\n<h1>U社<\/h1>\n<p>U社 /);
+      expect(hero).toContain(text.lead.text);
+      expect(hero).toMatch(new RegExp(download));
+      expect(hero).toContain(drawing(drawingFile("banner"), "banner").text);
+      const sections = panels.split("<section>").slice(1);
+      expect(text.sections.map((s) => s.id)).toEqual([...HOME_DRAWINGS]);
+      expect(sections).toHaveLength(HOME_DRAWINGS.length);
+      for (const [i, { id, body }] of text.sections.entries()) {
+        expect(body.text).toMatch(new RegExp(`^<h2 id="${id}">`));
+        const sign = drawing(drawingFile(id), "sign").text;
+        expect(sections[i], id).toMatch(/<\/section>\n/);
+        expect(sections[i], id).toContain(`${sign}\n${body.text}\n`);
       }
-      expect(html, file).toMatch(
-        new RegExp(
-          `<p class="actions"><a class="button" href="${prefix}/download">[^<]+</a></p>\\n</main>`,
-        ),
-      );
-      expect(html, file).not.toContain('<meta name="robots"');
-    }
-  });
+      // Once more below them all, where a phone has scrolled past the first.
+      expect(panels).toMatch(new RegExp(`</div>\n${download}$`));
+      expect(page).not.toContain('<meta name="robots"');
+    },
+  );
 });
 
 describe("the pages with a script", () => {
@@ -295,7 +393,7 @@ describe("a build that is told who runs the official server", () => {
         files,
       );
       const changed = [];
-      for (const file of files) {
+      for (const file of [...pages.keys()].sort()) {
         if ((await readFile(join(other, file), "utf8")) !== pages.get(file)) {
           changed.push(file);
         }
@@ -351,7 +449,7 @@ describe("a build with the app in it", () => {
       });
       expect(built).toEqual(files);
       const changed = [];
-      for (const file of files) {
+      for (const file of [...pages.keys()].sort()) {
         if ((await readFile(join(other, file), "utf8")) !== pages.get(file)) {
           changed.push(file);
         }

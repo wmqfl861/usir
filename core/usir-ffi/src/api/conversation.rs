@@ -370,12 +370,18 @@ pub enum TimelineNote {
     /// line went to the new one. So did what was still waiting then, although
     /// it stands above the line, where the time it was written puts it.
     PeerConfirmed,
-    /// Somebody joined the community, left it, or was taken out of it. In
-    /// which channel it shows is up to the core library: in one at most.
+    /// Some came into the community or went out of it, one right after the
+    /// other. The core library gives only what the operator of the
+    /// community's server did there: in a large community a line for
+    /// everybody who comes or goes would bury the messages. It shows in one
+    /// channel at most, the first chat that the account is in.
     Member {
-        /// The nickname in the community, if this phone knows it.
+        /// The nickname in the community of one of them, if this phone knows
+        /// one.
         name: Option<String>,
-        /// What happened.
+        /// How many there are besides that one. It grows while this goes on.
+        others: u32,
+        /// What happened to all of them.
         change: MemberChange,
         /// Neither the owner nor an admin nor the member is on record for
         /// it: the app adds that the operator of the community's server did
@@ -388,12 +394,15 @@ pub enum TimelineNote {
         name: String,
     },
     /// From here on the messages of the channel are end-to-end encrypted.
+    /// Before that they were not.
     Encrypted,
 }
 
 /// What happened to the membership of somebody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberChange {
+    /// Was invited. The keys of the messages go to them from then on.
+    Invited,
     /// Joined.
     Joined,
     /// Left.

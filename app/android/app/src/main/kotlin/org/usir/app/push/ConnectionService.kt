@@ -108,7 +108,10 @@ class ConnectionService :
         Log.i(TAG, "the connection has ended: $end")
         when (end) {
             Connection.End.CLOSED -> {}
-            Connection.End.SIGNED_OUT -> stop(this)
+            Connection.End.SIGNED_OUT -> {
+                stop(this)
+                RegistrationJob.cancel(this)
+            }
             Connection.End.FAILED ->
                 worker.schedule({ stay((pauseS * 2).coerceAtMost(LONGEST_PAUSE_S)) }, pauseS, TimeUnit.SECONDS)
         }

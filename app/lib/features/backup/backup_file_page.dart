@@ -200,6 +200,9 @@ class _BackupFilePageState extends State<BackupFilePage> {
       BackupOrigin.beforeKeyReplacement => !info.keyFile,
       BackupOrigin.unknown || BackupOrigin.notChecked => false,
     };
+    // The user may still get to import it, or to log in with it.
+    final canDoMore =
+        info.canLogIn || canImport || info.origin == BackupOrigin.notChecked;
     final error = _import.error ?? _read.error ?? _check.error;
     return StepPage(
       heading: info.keyFile ? texts.backupOfKey : texts.backupOf,
@@ -227,9 +230,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
           UsirButton(
             key: const Key('backup.read'),
             label: texts.backupRead,
-            rank: info.canLogIn || canImport
-                ? ButtonRank.secondary
-                : ButtonRank.primary,
+            rank: canDoMore ? ButtonRank.secondary : ButtonRank.primary,
             onPressed: _onRead,
           ),
       ],
@@ -294,7 +295,9 @@ class _BackupFilePageState extends State<BackupFilePage> {
         null || SessionState(userId: null) => texts.backupUnknownSignedOut,
         SessionState(:final userId) when userId != info.userId =>
           texts.backupUnknownOther,
-        SessionState(reason: SessionReason.accountDeleted) =>
+        SessionState(
+          reason: SessionReason.accountDeleted || SessionReason.accountGone,
+        ) =>
           texts.backupUnknownDeleted,
         SessionState(isLoggedIn: false) => texts.backupUnknownLoggedOut,
         _ => texts.backupUnknownKeys,

@@ -20,9 +20,12 @@ use usir_types::{
 };
 
 use crate::entry::run;
+use crate::webpush::PushKeys;
 
 /// The account that is logged in.
 pub(crate) const USER: &str = "@anna:a.usir.test";
+/// Its device, which this phone is.
+pub(crate) const DEVICE: &str = "STANDIN";
 /// The room of the chat with [`PEER`].
 pub(crate) const CHAT: &str = "!chat:a.usir.test";
 pub(crate) const PEER: &str = "@bob:b.usir.test";
@@ -44,22 +47,22 @@ pub(crate) fn log_in(
     shows_all: bool,
 ) -> Result<()> {
     const PLACE: &str = "0000000000000000";
-    let (data_dir, device) = (Path::new(data_dir), "STANDIN");
+    let data_dir = Path::new(data_dir);
     let account = json!({
         "v": 1,
         "account": {
             "server": { "name": "a.usir.test", "url": url },
             "user_id": USER,
             "archive": PLACE,
-            "device": { "id": device, "stores": PLACE, "takeover": null },
+            "device": { "id": DEVICE, "stores": PLACE, "takeover": null },
         },
         "ended": null,
-        "devices": [device],
+        "devices": [DEVICE],
         "forget_key": null,
     });
     let secret = json!({
         "store_key": "A".repeat(43),
-        "session": { "user_id": USER, "device_id": device, "access_token": token, "refresh_token": null },
+        "session": { "user_id": USER, "device_id": DEVICE, "access_token": token, "refresh_token": null },
     });
     std::fs::write(data_dir.join("account.json"), account.to_string())
         .map_err(|e| UsirError::internal(format!("write a login: {e}")))?;
@@ -79,6 +82,12 @@ pub(crate) fn log_in(
         let client = MatrixClient::new(MatrixConfig::new(url, login.store_dir), &login.store_key).await?;
         client.restore_session(login.session).await
     })
+}
+
+/// Makes the keys for web pushes to `device`, as the app does when it registers
+/// the phone.
+pub(crate) fn make_push_keys(secrets: &dyn SecretStore, device: &str) -> Result<()> {
+    run(async || PushKeys::find_or_make(secrets, &device.into()).await.map(drop))
 }
 
 /// The chat with [`PEER`] as `usir-dm` keeps it, with some fields changed.

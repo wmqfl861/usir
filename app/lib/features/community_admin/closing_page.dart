@@ -98,7 +98,7 @@ class ClosingPage extends StatelessWidget {
         if (isOfficial)
           UsirButton(
             key: const Key('closing.how'),
-            label: texts.adminClosingAppealHow,
+            label: texts.adminAppealHow,
             rank: ButtonRank.plain,
             expand: false,
             onPressed: () => openWebsite(context, WebsitePage.appeals),

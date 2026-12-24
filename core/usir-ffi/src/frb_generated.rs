@@ -15092,10 +15092,11 @@ impl SseDecode for crate::api::conversation::MemberChange {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
-            0 => crate::api::conversation::MemberChange::Joined,
-            1 => crate::api::conversation::MemberChange::Left,
-            2 => crate::api::conversation::MemberChange::Removed,
-            3 => crate::api::conversation::MemberChange::Banned,
+            0 => crate::api::conversation::MemberChange::Invited,
+            1 => crate::api::conversation::MemberChange::Joined,
+            2 => crate::api::conversation::MemberChange::Left,
+            3 => crate::api::conversation::MemberChange::Removed,
+            4 => crate::api::conversation::MemberChange::Banned,
             _ => unreachable!("Invalid variant for MemberChange: {}", inner),
         };
     }
@@ -16957,12 +16958,14 @@ impl SseDecode for crate::api::app::SessionReason {
             0 => crate::api::app::SessionReason::LoggedOut,
             1 => crate::api::app::SessionReason::LogInAgain,
             2 => crate::api::app::SessionReason::DeviceGone,
-            3 => crate::api::app::SessionReason::AccountDeleted,
-            4 => crate::api::app::SessionReason::AccountSuspended,
-            5 => crate::api::app::SessionReason::TakeoverEnded,
-            6 => crate::api::app::SessionReason::ArchiveKeyMissing,
-            7 => crate::api::app::SessionReason::ArchiveDamaged,
-            8 => crate::api::app::SessionReason::ArchiveTooNew,
+            3 => crate::api::app::SessionReason::AccountStopped,
+            4 => crate::api::app::SessionReason::AccountGone,
+            5 => crate::api::app::SessionReason::AccountDeleted,
+            6 => crate::api::app::SessionReason::AccountSuspended,
+            7 => crate::api::app::SessionReason::TakeoverEnded,
+            8 => crate::api::app::SessionReason::ArchiveKeyMissing,
+            9 => crate::api::app::SessionReason::ArchiveDamaged,
+            10 => crate::api::app::SessionReason::ArchiveTooNew,
             _ => unreachable!("Invalid variant for SessionReason: {}", inner),
         };
     }
@@ -17161,10 +17164,12 @@ impl SseDecode for crate::api::conversation::TimelineNote {
             }
             4 => {
                 let mut var_name = <Option<String>>::sse_decode(deserializer);
+                let mut var_others = <u32>::sse_decode(deserializer);
                 let mut var_change = <crate::api::conversation::MemberChange>::sse_decode(deserializer);
                 let mut var_byOperator = <bool>::sse_decode(deserializer);
                 return crate::api::conversation::TimelineNote::Member {
                     name: var_name,
+                    others: var_others,
                     change: var_change,
                     by_operator: var_byOperator,
                 };
@@ -20408,10 +20413,11 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::community::MemberAction> for 
 impl flutter_rust_bridge::IntoDart for crate::api::conversation::MemberChange {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
-            Self::Joined => 0.into_dart(),
-            Self::Left => 1.into_dart(),
-            Self::Removed => 2.into_dart(),
-            Self::Banned => 3.into_dart(),
+            Self::Invited => 0.into_dart(),
+            Self::Joined => 1.into_dart(),
+            Self::Left => 2.into_dart(),
+            Self::Removed => 3.into_dart(),
+            Self::Banned => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -21907,12 +21913,14 @@ impl flutter_rust_bridge::IntoDart for crate::api::app::SessionReason {
             Self::LoggedOut => 0.into_dart(),
             Self::LogInAgain => 1.into_dart(),
             Self::DeviceGone => 2.into_dart(),
-            Self::AccountDeleted => 3.into_dart(),
-            Self::AccountSuspended => 4.into_dart(),
-            Self::TakeoverEnded => 5.into_dart(),
-            Self::ArchiveKeyMissing => 6.into_dart(),
-            Self::ArchiveDamaged => 7.into_dart(),
-            Self::ArchiveTooNew => 8.into_dart(),
+            Self::AccountStopped => 3.into_dart(),
+            Self::AccountGone => 4.into_dart(),
+            Self::AccountDeleted => 5.into_dart(),
+            Self::AccountSuspended => 6.into_dart(),
+            Self::TakeoverEnded => 7.into_dart(),
+            Self::ArchiveKeyMissing => 8.into_dart(),
+            Self::ArchiveDamaged => 9.into_dart(),
+            Self::ArchiveTooNew => 10.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -22127,11 +22135,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::conversation::TimelineNote {
             crate::api::conversation::TimelineNote::PeerConfirmed => [3.into_dart()].into_dart(),
             crate::api::conversation::TimelineNote::Member {
                 name,
+                others,
                 change,
                 by_operator,
             } => [
                 4.into_dart(),
                 name.into_into_dart().into_dart(),
+                others.into_into_dart().into_dart(),
                 change.into_into_dart().into_dart(),
                 by_operator.into_into_dart().into_dart(),
             ]
@@ -25637,10 +25647,11 @@ impl SseEncode for crate::api::conversation::MemberChange {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(
             match self {
-                crate::api::conversation::MemberChange::Joined => 0,
-                crate::api::conversation::MemberChange::Left => 1,
-                crate::api::conversation::MemberChange::Removed => 2,
-                crate::api::conversation::MemberChange::Banned => 3,
+                crate::api::conversation::MemberChange::Invited => 0,
+                crate::api::conversation::MemberChange::Joined => 1,
+                crate::api::conversation::MemberChange::Left => 2,
+                crate::api::conversation::MemberChange::Removed => 3,
+                crate::api::conversation::MemberChange::Banned => 4,
                 _ => {
                     unimplemented!("");
                 }
@@ -27264,12 +27275,14 @@ impl SseEncode for crate::api::app::SessionReason {
                 crate::api::app::SessionReason::LoggedOut => 0,
                 crate::api::app::SessionReason::LogInAgain => 1,
                 crate::api::app::SessionReason::DeviceGone => 2,
-                crate::api::app::SessionReason::AccountDeleted => 3,
-                crate::api::app::SessionReason::AccountSuspended => 4,
-                crate::api::app::SessionReason::TakeoverEnded => 5,
-                crate::api::app::SessionReason::ArchiveKeyMissing => 6,
-                crate::api::app::SessionReason::ArchiveDamaged => 7,
-                crate::api::app::SessionReason::ArchiveTooNew => 8,
+                crate::api::app::SessionReason::AccountStopped => 3,
+                crate::api::app::SessionReason::AccountGone => 4,
+                crate::api::app::SessionReason::AccountDeleted => 5,
+                crate::api::app::SessionReason::AccountSuspended => 6,
+                crate::api::app::SessionReason::TakeoverEnded => 7,
+                crate::api::app::SessionReason::ArchiveKeyMissing => 8,
+                crate::api::app::SessionReason::ArchiveDamaged => 9,
+                crate::api::app::SessionReason::ArchiveTooNew => 10,
                 _ => {
                     unimplemented!("");
                 }
@@ -27434,11 +27447,13 @@ impl SseEncode for crate::api::conversation::TimelineNote {
             }
             crate::api::conversation::TimelineNote::Member {
                 name,
+                others,
                 change,
                 by_operator,
             } => {
                 <i32>::sse_encode(4, serializer);
                 <Option<String>>::sse_encode(name, serializer);
+                <u32>::sse_encode(others, serializer);
                 <crate::api::conversation::MemberChange>::sse_encode(change, serializer);
                 <bool>::sse_encode(by_operator, serializer);
             }

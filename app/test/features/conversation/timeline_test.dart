@@ -265,6 +265,7 @@ void main() {
         atMs: before.millisecondsSinceEpoch,
         note: const TimelineNote.member(
           name: 'Ada',
+          others: 0,
           change: MemberChange.joined,
           byOperator: false,
         ),
