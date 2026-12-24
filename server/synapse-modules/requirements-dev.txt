@@ -4,4 +4,6 @@
 # image in server/deploy/dev/compose.yaml.
 matrix-synapse==1.167.1
 pytest==9.2.0
+# Runs the tests in several processes (pytest -n).
+pytest-xdist==3.9.0
 ruff==0.17.7

@@ -133,12 +133,12 @@ check_contracts() {
 check_server() {
   local ruff
   ruff=$(ruff_cmd)
-  if [ -z "$ruff" ] || ! py_has synapse || ! py_has pytest; then
+  if [ -z "$ruff" ] || [ -n "$(first_missing synapse pytest xdist)" ]; then
     skip server "pip install -r server/synapse-modules/requirements-dev.txt"
   else
     step "server ruff check" bash -c "cd server/synapse-modules && $ruff check ."
     step "server ruff format" bash -c "cd server/synapse-modules && $ruff format --check ."
-    step "server pytest" bash -c "cd server/synapse-modules && python3 -m pytest -q"
+    step "server pytest" bash -c "cd server/synapse-modules && python3 -m pytest -q -n auto --dist loadfile"
   fi
   skip "dev environment smoke test" "tools/dev/env.sh up && tools/dev/env.sh smoke"
 }

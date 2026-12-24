@@ -8,9 +8,10 @@
 `pyproject.toml` 定义的发布包 `usir-synapse` 只包含 `usir_synapse`（连同各子包的升级脚本）。开发环境通过 `PYTHONPATH` 直接加载源码，两个包都能用。
 
 ```sh
-pip install -r requirements-dev.txt   # Synapse 1.167.1、pytest、ruff
+pip install -r requirements-dev.txt   # Synapse 1.167.1、pytest 和 pytest-xdist、ruff
 ruff check . && ruff format --check .
 python -m pytest                      # 全部测试，含真实 Synapse 上的集成测试
+python -m pytest -n auto --dist loadfile   # 同样的测试，每个处理器各跑一部分文件；CI 这样跑
 python -m pytest -m "not integration" # 只跑单元测试
 ```
 
