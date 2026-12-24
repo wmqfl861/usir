@@ -311,8 +311,8 @@ class MockBackupFile with MockOpaque implements BackupFile {
   @override
   BackupInfo info() {
     final phone = _api.phone;
-    final isOfAccount =
-        phone.isLoggedIn && phone.session.value.userId == file.userId;
+    final session = phone.session.value;
+    final isOfAccount = session.isLoggedIn && session.userId == file.userId;
     return BackupInfo(
       userId: file.userId,
       createdAtMs: file.createdAtMs,

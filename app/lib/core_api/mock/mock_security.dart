@@ -839,7 +839,7 @@ class MockPhone {
   /// While this phone does not hold the encryption identity of its regular
   /// account, it asks the server for that.
   Object checkOrigin() {
-    if (!isLoggedIn) throw MockErrors.noSession;
+    requireSession();
     if (key == null && security.value.encryption != EncryptionState.ready) {
       throwServerError();
     }
