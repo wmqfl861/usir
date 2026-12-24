@@ -294,7 +294,11 @@ class _MigrationPageState extends State<MigrationPage> {
     return StepPage(
       heading: isNewPhone ? texts.movingAllHere : texts.movingAllSent,
       intro: isNewPhone
-          ? texts.movingAllHereText(report.messages, report.conversations)
+          ? texts.movingAllHereText(
+              report.messages,
+              report.conversations,
+              report.files,
+            )
           : texts.movingAllSentText(texts.movingStart),
       actions: [
         UsirButton(
@@ -344,6 +348,10 @@ class _MigrationPageState extends State<MigrationPage> {
       UsirError(code: MigrationErrorCodes.otherPhone) => (
         texts.movingOtherPhone,
         texts.movingOtherPhoneText,
+      ),
+      UsirError(code: CoreErrorCodes.archiveStorageFull) when isNewPhone => (
+        texts.movingFull,
+        texts.movingFullText,
       ),
       UsirError(kind: ErrorKind.cancelled) => (
         texts.movingStopped,

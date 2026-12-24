@@ -535,14 +535,20 @@ class MovingLocalizationsEn extends MovingLocalizations {
   String get movingAllHere => 'Everything is here';
 
   @override
-  String movingAllHereText(int messages, int conversations) {
+  String movingAllHereText(int messages, int conversations, int files) {
     String _temp0 = intl.Intl.pluralLogic(
       conversations,
       locale: localeName,
       other: '$conversations chats and channels',
       one: '$conversations chat or channel',
     );
-    return 'Messages: $messages, from $_temp0.';
+    String _temp1 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: ' Pictures, voice messages and files: $files.',
+      zero: '',
+    );
+    return 'Messages: $messages, from $_temp0.$_temp1';
   }
 
   @override
@@ -581,6 +587,13 @@ class MovingLocalizationsEn extends MovingLocalizations {
   @override
   String get movingBrokenText =>
       'Nothing is lost on either phone. Start once more, and only the rest is sent.';
+
+  @override
+  String get movingFull => 'This phone is out of storage';
+
+  @override
+  String get movingFullText =>
+      'What has come over so far stays. Free up some space and start once more, and only the rest is sent.';
 
   @override
   String get movingFar => 'The phones cannot reach each other';

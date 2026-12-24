@@ -12,7 +12,7 @@ use usir_security::backup::codes as backup_codes;
 use usir_security::links::Site;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::{ConversationRecord, MessageRecord, Mutation};
+use usir_types::archive::{ConversationRecord, FileOwner, FileRole, MessageRecord, Mutation, Window};
 use usir_types::error::codes;
 use usir_types::identity::codes as identity_codes;
 use usir_types::matrix::codes as matrix_codes;
@@ -42,6 +42,25 @@ impl Phone {
         let task = backup.export_backup(path.clone(), PASSWORD.to_owned(), with_files);
         let report = task.await.unwrap().wait().await.unwrap();
         (path, report)
+    }
+
+    /// Puts a picture to the latest message of its chat.
+    async fn has_a_picture(&self, content: &[u8]) {
+        let present = self.core.online.present().await.unwrap();
+        let archive = present.archive().unwrap();
+        let conversation = direct_chat(&**archive).await.id;
+        let latest = archive.messages(&conversation, Window::Latest { limit: 1 });
+        let id = latest.await.unwrap()[0].id.clone();
+        let mut picture = archive.create_file(None).await.unwrap();
+        picture.write(content).await.unwrap();
+        picture.finish().await.unwrap();
+        let owner = FileOwner::Message {
+            conversation,
+            id,
+            role: FileRole::Picture,
+        };
+        let id = picture.id().clone();
+        archive.commit(vec![Mutation::PutFile { id, owner }]).await.unwrap();
     }
 
     /// Writes a backup to the file `name` of this phone, whose path this
@@ -295,6 +314,33 @@ async fn a_backup_is_read_on_a_phone_without_an_account() {
         same.conversations().await.unwrap(),
         archive.conversations().await.unwrap()
     );
+}
+
+/// The pictures, voice messages and files take the most space by far, and the
+/// phone may not have it a second time.
+#[tokio::test]
+async fn the_files_go_along_unless_the_user_leaves_them_out() {
+    let world = World::new();
+    let [alice, _bob] = talk(&world).await;
+    let picture = [7; 300_000];
+    alice.has_a_picture(&picture).await;
+
+    let (all, report) = alice.exports_with("a.usir", true).await;
+    let (some, without) = alice.exports_with("b.usir", false).await;
+    assert_eq!((report.files, without.files), (1, 0));
+    assert_eq!(TransferReport { files: 1, ..without }, report);
+    let size = |path: &str| std::fs::metadata(path).unwrap().len();
+    assert!(size(&all) > size(&some) + picture.len() as u64);
+
+    // Nobody misses them on importing it: they are not in it.
+    for (path, files) in [(all, 1), (some, 0)] {
+        let file = alice.opens(&path).await;
+        let imported = file.import_into_account(false).await.unwrap().wait().await.unwrap();
+        assert_eq!(
+            (imported.files, imported.left_out, imported.needs_update),
+            (files, 0, false)
+        );
+    }
 }
 
 #[tokio::test]

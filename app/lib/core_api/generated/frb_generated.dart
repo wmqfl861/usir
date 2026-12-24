@@ -30270,7 +30270,8 @@ class ReadOnlyArchiveImpl extends RustOpaque implements ReadOnlyArchive {
   /// Writes the messages to the new backup file `path` with a password of
   /// its own, for example because the first one was forgotten somewhere.
   /// The app says that the new file, too, can only be read, and that the
-  /// user must not delete the original: only that one can be imported.
+  /// user must not delete the original: only that one can be imported, and
+  /// has the pictures, voice messages and files.
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
   Future<TransferTask> exportAgain({
     required String path,

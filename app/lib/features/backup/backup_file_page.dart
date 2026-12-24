@@ -237,7 +237,13 @@ class _BackupFilePageState extends State<BackupFilePage> {
       children: [
         if (_isStopped) NoticeCard(text: texts.backupStopped, announce: true),
         if (error != null)
-          ErrorNotice(error: error, text: backupErrorText(context, error)),
+          ErrorNotice(
+            error: error,
+            // What came over before that stays.
+            text: _import.error?.code == CoreErrorCodes.archiveStorageFull
+                ? texts.backupErrorImportFull
+                : backupErrorText(context, error),
+          ),
         Section(
           footer: canImport && !info.keyFile ? texts.backupImportText : null,
           children: [
@@ -365,7 +371,11 @@ class _Imported extends StatelessWidget {
       heading: wasNoUse ? texts.backupOfKey : texts.backupImported,
       intro: isKeyFile
           ? null
-          : texts.backupImportedCount(report.messages, report.conversations),
+          : texts.backupImportedCount(
+              report.messages,
+              report.conversations,
+              report.files,
+            ),
       actions: [
         if (wasNoUse)
           UsirButton(

@@ -195,6 +195,9 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupStageMessages => 'Working on the messages';
 
   @override
+  String get backupStageFiles => 'Working on the pictures and files';
+
+  @override
   String backupProgress(String done, String total) {
     return '$done of $total';
   }
@@ -234,15 +237,35 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupSaved => 'The backup file is saved';
 
   @override
-  String backupSavedCount(int messages, int conversations) {
+  String backupSavedCount(int messages, int conversations, int files) {
     String _temp0 = intl.Intl.pluralLogic(
       conversations,
       locale: localeName,
       other: '$conversations chats and channels',
       one: '$conversations chat or channel',
     );
-    return 'Messages in it: $messages, from $_temp0.';
+    String _temp1 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: ' Pictures, voice messages and files: $files.',
+      zero: '',
+    );
+    return 'Messages in it: $messages, from $_temp0.$_temp1';
   }
+
+  @override
+  String get backupNoSpace => 'This backup file does not fit on the phone';
+
+  @override
+  String get backupNoSpaceText =>
+      'The pictures, voice messages and files go into it, too, and take up a lot of space. Free up some and export again, or leave them out this time.';
+
+  @override
+  String get backupWithoutFiles => 'Export without pictures and files';
+
+  @override
+  String get backupSavedWithoutFiles =>
+      'The pictures, voice messages and files are not in it this time. Once you have freed up some space, export another one that has them.';
 
   @override
   String backupSavedLeftOut(int count) {
@@ -345,14 +368,20 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupImported => 'Import finished';
 
   @override
-  String backupImportedCount(int messages, int conversations) {
+  String backupImportedCount(int messages, int conversations, int files) {
     String _temp0 = intl.Intl.pluralLogic(
       conversations,
       locale: localeName,
       other: '$conversations chats and channels',
       one: '$conversations chat or channel',
     );
-    return 'Messages of the file that are on this phone now: $messages, from $_temp0.';
+    String _temp1 = intl.Intl.pluralLogic(
+      files,
+      locale: localeName,
+      other: ' Pictures, voice messages and files: $files.',
+      zero: '',
+    );
+    return 'Messages of the file that are on this phone now: $messages, from $_temp0.$_temp1';
   }
 
   @override
@@ -473,6 +502,10 @@ class BackupLocalizationsEn extends BackupLocalizations {
   @override
   String get backupStopped =>
       'Stopped. What was imported stays. Import the file again to add the rest.';
+
+  @override
+  String get backupErrorImportFull =>
+      'This phone is out of storage. What was imported so far stays: free up some space and import the file again, and only the rest is added.';
 
   @override
   String get backupAnotherFile => 'Choose another file';

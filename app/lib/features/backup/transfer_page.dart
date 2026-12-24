@@ -74,6 +74,7 @@ class TransferPage extends StatelessWidget {
               label: switch (progress?.stage) {
                 'check' => texts.backupStageCheck,
                 'keys' => texts.backupStageKeys,
+                'files' => texts.backupStageFiles,
                 _ => texts.backupStageMessages,
               },
               value: progress?.part,
