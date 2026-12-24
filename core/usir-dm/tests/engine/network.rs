@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::ready;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -204,6 +204,8 @@ pub struct Network {
     nudges: Mutex<Vec<RoomId>>,
     /// The copies that the server took of them, whatever it answered.
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
+    /// How often the engine had something sealed.
+    seals: AtomicUsize,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -248,6 +250,7 @@ impl Network {
             posts: Mutex::default(),
             nudges: Mutex::default(),
             copies: Arc::default(),
+            seals: AtomicUsize::new(0),
         }
     }
 
@@ -312,6 +315,11 @@ impl Network {
     /// with their rooms.
     pub fn take_posts(&self) -> Vec<(RoomId, MessageId)> {
         std::mem::take(&mut *lock(&self.posts))
+    }
+
+    /// How often the engine had something sealed, since the last time.
+    pub fn take_seals(&self) -> usize {
+        self.seals.swap(0, Ordering::Relaxed)
     }
 
     /// The rooms that the engine wanted to nudge somebody in, since the last
@@ -764,6 +772,7 @@ impl IdentityProvider for Network {
     }
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
+        self.seals.fetch_add(1, Ordering::Relaxed);
         self.identity.seal(ctx, room, record).await
     }
 

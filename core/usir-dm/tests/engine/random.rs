@@ -540,6 +540,9 @@ struct Run {
     /// Messages that a backup of the peer had while they were taken back.
     /// That phone hears of it as long as the writer has the chat.
     moved: BTreeSet<MessageId>,
+    /// Messages that were taken back on a phone which went before the peer
+    /// heard of it, while the next one knows nothing of them.
+    untold: BTreeSet<MessageId>,
     /// The copies that the server took from the phones that the users had
     /// before.
     old_copies: [Vec<Copy>; 3],
@@ -602,6 +605,7 @@ impl Run {
             gone: BTreeSet::new(),
             revived: BTreeSet::new(),
             moved: BTreeSet::new(),
+            untold: BTreeSet::new(),
             old_copies: Default::default(),
             known_copies: BTreeSet::new(),
             missed_copies: BTreeSet::new(),
@@ -1034,6 +1038,7 @@ impl Run {
         }
         let after = self.kept_messages(i, &ids);
         self.gone.extend(before.difference(&after).cloned());
+        self.lose_recalls(i);
         self.come_back(i, &ids);
         self.had[i] = after;
         let is_restored = !matches!(to, Move::Server { .. });
@@ -1102,6 +1107,23 @@ impl Run {
         }
         self.trusted
             .retain(|(phone, user), _| *phone != i || peers.contains(user));
+    }
+
+    /// Notes which recalls of user `i` went with the phone before.
+    fn lose_recalls(&mut self, i: usize) {
+        let own = self.sent.values().filter(|sent| sent.by == i);
+        for Sent { chat, id, .. } in own.filter(|sent| self.gone.contains(&sent.id)) {
+            let mut others = self.phones.iter().filter(|phone| phone.user != self.phones[i].user);
+            let is_told = others.any(|phone| {
+                let messages = self.world.archived(phone, chat);
+                messages
+                    .iter()
+                    .any(|message| message.id == *id && message.recalled_by().is_some())
+            });
+            if self.taken_back.contains(id) && !is_told {
+                self.untold.insert(id.clone());
+            }
+        }
     }
 
     /// The account's record key comes to phone `i`, unless the server shows
@@ -1203,10 +1225,14 @@ impl Run {
         own
     }
 
+    /// The messages that phone `i` has in `chats`, and the notes of requests:
+    /// they are messages as soon as the phone knows that both joined.
     fn kept_messages(&mut self, i: usize, chats: &[ConversationId]) -> BTreeSet<MessageId> {
         let phone = &self.phones[i];
-        let kept = chats.iter().flat_map(|id| self.world.archived(phone, id));
-        kept.map(|message| message.id).collect()
+        let shown = phone.chats().into_iter().filter(|chat| chats.contains(&chat.id));
+        let notes = shown.filter_map(|chat| chat.request?.note).map(|note| note.id);
+        let messages = chats.iter().flat_map(|id| self.world.archived(phone, id));
+        notes.chain(messages.map(|message| message.id)).collect()
     }
 
     /// The copies that the server ever took from the phones of user `i`.
@@ -1616,10 +1642,7 @@ impl Run {
         }
         self.had[i].extend(messages.iter().map(|message| message.id.clone()));
         let there = self.kept_messages(peer, std::slice::from_ref(&chat.id));
-        let shown_there = self.phones[peer].view(&chat.id);
-        let there_at_all = shown_there.is_some();
-        let request_there = shown_there.and_then(|chat| chat.request);
-        let note_there = request_there.and_then(|request| request.note).map(|note| note.id);
+        let there_at_all = self.phones[peer].state(&chat.id).is_some();
         let phone = &self.phones[i];
         let trusted = self.trusted.get(&(i, peer_of(&chat).clone()));
         let trusts = |which: &Impostor| trusted.is_some_and(|trusted| trusted.contains(&which.master_key));
@@ -1662,9 +1685,7 @@ impl Run {
                 if status.state != OutgoingState::Delivered {
                     on_their_way.push((message.id.clone(), status.clone()));
                 }
-                let mut kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
-                // The peer's phone may not know yet that it joined the room.
-                kept |= note_there.as_ref() == Some(&message.id);
+                let kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
                 assert!(
                     status.state != OutgoingState::Delivered || kept || self.impostors.iter().any(trusts),
                     "{} takes {text:?} for delivered",
@@ -2063,7 +2084,7 @@ impl Run {
             }
             // Nobody tells again once the writer has the chat no longer.
             let missed = is_over && (self.moved.contains(&message.id) || self.blocked.contains(&(i, peer)));
-            let excused = self.revived.contains(&message.id) || missed;
+            let excused = self.revived.contains(&message.id) || self.untold.contains(&message.id) || missed;
             assert!(excused, "{} still shows {}", self.phones[i].user, body_of(&message));
         }
     }

@@ -744,6 +744,69 @@ fn the_peer_records_are_written_again_under_another_record_key() {
     assert_eq!([&last[1], &last[2]], [&last[0], &None]);
 }
 
+/// The user confirms another identity while the record of the last one is on
+/// its way.
+#[test]
+fn the_peer_record_names_the_identity_that_was_confirmed_last() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    let answer = alice.network.hold_answer(Call::WriteRecord);
+    for _ in 0..2 {
+        confirm_another(&mut world, &alice, &bob);
+    }
+    answer.open();
+    world.run();
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+}
+
+/// Bob resets his identity, and the user of `phone` confirms the new one.
+fn confirm_another(world: &mut World, phone: &Phone, bob: &Phone) {
+    world.pass(SECOND);
+    reset(world, bob);
+    world.check_elsewhere(phone, &bob.user);
+    world.confirm(phone, &bob.user);
+}
+
+/// The account has two phones while it moves from one to the other.
+#[test]
+fn a_later_record_of_another_phone_stays() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    let other = world.second_phone(&alice);
+    world.sync(&other);
+    // This one is about to look what is there.
+    let gate = alice.network.hold(Call::ReadRecord);
+    confirm_another(&mut world, &alice, &bob);
+    confirm_another(&mut world, &other, &bob);
+    let last = world.server_record(&other, &chat);
+    gate.open();
+    world.run();
+    assert_eq!(world.server_record(&alice, &chat), last);
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+}
+
+/// The identity provider says it when the record key changes. When nobody was
+/// listening, a start finds out, but not each of them.
+#[test]
+fn a_start_compares_the_record_key_once_a_day() {
+    let mut world = World::new();
+    let mut alice = world.phone("alice");
+    assert_eq!(alice.network.take_seals(), 1);
+    let start_after = |world: &mut World, phone: &mut Phone, closed: Duration| {
+        world.close(phone);
+        world.pass(closed);
+        world.open(phone);
+        phone.network.take_seals()
+    };
+    assert_eq!(start_after(&mut world, &mut alice, MINUTE), 0);
+    assert_eq!(start_after(&mut world, &mut alice, DAY), 1);
+    assert_eq!(start_after(&mut world, &mut alice, MINUTE), 0);
+}
+
 #[test]
 fn a_record_that_was_sealed_before_the_key_changed_is_written_again() {
     let mut world = World::new();
