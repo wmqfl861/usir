@@ -5,6 +5,13 @@
 
 ## 做到哪一步
 
+对方换了手机，私聊马上知道；对方的服务器连不上，不再说成“没有加密身份”（PR #PRNUM）。
+
+- 私聊的对方换了设备，同步说一声（C2 `SyncItem::PeerDevices`），社群里几千个人的不说。身份把它变成 `IdentityEvent::DevicesChanged`，私聊的引擎本来就在等这个：马上看对方的新手机，没有回答的请求再发给它一次。
+- 问别人的身份时，自己的服务器会说哪几台服务器没有回应，SDK 丢掉了这一段，所以看起来和“没有设置加密”一样。现在答 `USIR_MATRIX_OTHER_SERVER_UNREACHABLE`，可以重试：App 说对方的服务器没有回应，私聊的请求留着，过一会儿再发。
+- 剩下的：对方没有进过私聊的房间、又没有共同的社群时，没有谁告诉我们他换了手机，私聊的引擎每天看一次照旧（WP5）。
+- 测试：`core/usir-testkit/src/matrix/conformance.rs` 的 `new_phones_of_the_peer_are_noticed` 和 `an_account_whose_server_does_not_answer_is_unknown`（假的和真的都跑），`core/usir-matrix/tests/requests.rs`（回答里只有一半的各种情形），`core/usir-dm/tests/engine/requests.rs` 的 `a_chat_waits_for_the_other_server`，`core/usir-core/src/online/tests/modules.rs` 的 `a_request_reaches_the_peers_new_phone`（整个 App）。
+
 人很多的社群，新登录的手机第一次同步快了很多（PR #1159）：同步只说写过东西的人，整份成员名单要用时再问。断网回来，每个房间一次给最新的 50 条，原来是 10 条，缺口少了。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 15 到 17 条。
 
 - 量过（5000 人、30 个频道，开发机）：第一次同步从 54 秒降到 1 秒上下，内存最高从 614 MB 降到 88 MB。
@@ -250,7 +257,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 2. “整理存档”：坏了以后把读得出的抄进新文件（ADR 0014 第 6 条）。
 3. 免打扰，`PushApi::received`。
 4. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-5. C2 的其余部分：身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+5. C2 的其余部分：身份变化的事件（WP4 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
 6. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
 
 2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
