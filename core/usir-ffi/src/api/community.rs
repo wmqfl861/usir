@@ -187,14 +187,14 @@ use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
 use futures::stream::BoxStream;
-use usir_community::Sent;
+use usir_community::{Sent, Update};
 use usir_core::online::InUse;
-use usir_types::{CommunityRef, EventId, RoomId, UserId, UsirError};
+use usir_types::{CommunityRef, EventId, RoomId, ServerApi, UserId, UsirError};
 
 use crate::api::conversation::{Conversation, MessageView, MuteState};
 use crate::api::reports::{ReceivedReportListDiff, ReportPerson, ReportReason, ReportTarget, SentReport};
 use crate::api::task::{TaskHandle, TaskProgress};
-use crate::communities::{self, Batches, Told};
+use crate::communities::{self, Batches, Told, reports};
 use crate::conversation::Channel;
 use crate::core::{Core, Working};
 use crate::frb_generated::StreamSink;
@@ -584,6 +584,62 @@ pub struct DirectoryListing {
     pub tags: Vec<String>,
     /// Its language, a BCP 47 tag.
     pub lang: Option<String>,
+}
+
+/// What the directory makes of a community that is listed, or was
+/// ([`Community::listing_status`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListingStatus {
+    /// Where the listing stands.
+    pub state: ListingState,
+    /// Since when: with [`ListingState::Waiting`] and
+    /// [`ListingState::NoAnswer`] the time of the change that the directory
+    /// has not answered yet, and else that of the first of its answers in a
+    /// row that said so. `None` when the server does not say, as with
+    /// [`ListingState::NotListed`].
+    pub since_ms: Option<i64>,
+    /// When the directory last answered about the community; `None` before
+    /// it did for the first time.
+    pub answered_at_ms: Option<i64>,
+}
+
+/// Where the listing of a community stands with the directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListingState {
+    /// It is not listed, and the directory knows.
+    NotListed,
+    /// The community's server is about to tell the directory of the last
+    /// change, which takes seconds, or the directory has not fetched it yet.
+    Waiting,
+    /// The directory could not be reached. The server tries again by itself.
+    NoAnswer,
+    /// The directory has the listing. That does not mean that people find
+    /// the community: the directory's operators may look at it first, which
+    /// the directory does not say. The app promises nothing.
+    Taken,
+    /// The directory could not get the listing from the community's server.
+    /// Both try again by themselves.
+    Unreachable,
+    /// The directory does not take the community. The server submits it again
+    /// every day.
+    Refused {
+        /// Why.
+        reason: ListingRefusal,
+    },
+}
+
+/// Why the directory does not take a community.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListingRefusal {
+    /// The directory's operators removed this community.
+    CommunityRemoved,
+    /// They take no community of its server.
+    ServerRefused,
+    /// Nobody can ask to join it ([`JoinMode::Invite`]).
+    InviteOnly,
+    /// Something that the owner cannot change, such as how the server is set
+    /// up: its operator sees more. Also what this version does not know.
+    Other,
 }
 
 /// The settings of a community as they are in effect, for the page on which
@@ -1412,6 +1468,26 @@ impl Community {
         Ok(effect.await?.into())
     }
 
+    /// What the directory makes of the community's listing
+    /// ([`CommunitySettings::listing`]). The listing is in effect as soon as
+    /// [`Self::change`] says so, but the directory decides for itself
+    /// whether it takes the community, and in its own time. One that is
+    /// being closed ([`CommunityView::dissolves_at_ms`]) is out of the
+    /// directory meanwhile, whatever its settings say.
+    ///
+    /// Says what the community's server knows, without asking the directory.
+    /// Nothing is pushed: the app asks when it shows the listing, and again
+    /// some seconds after a change or when the owner wants to know.
+    ///
+    /// For the owner; anyone else gets `M_FORBIDDEN`. Fails with
+    /// `USIR_DIRECTORY_UNAVAILABLE` (`Unavailable`) when the server has no
+    /// directory.
+    pub async fn listing_status(&self) -> Result<ListingStatus, UsirError> {
+        let space = self.space();
+        let request = |server: Arc<dyn ServerApi>| async move { server.listing_status(&space).await };
+        Ok(self.core.ask_server(request).await?.into())
+    }
+
     /// Gives the user a nickname in this community, 1 to 64 characters, or
     /// takes it away for `None`: they then show with the name of their
     /// global profile again. That profile and the other communities stay as
@@ -1449,8 +1525,13 @@ impl Community {
     /// `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` when the member or
     /// the message is not there.
     pub async fn report_recipients(&self, target: ReportTarget) -> Result<Vec<ReportPerson>, UsirError> {
-        let _ = target;
-        Err(self.not_yet())
+        let space = self.space();
+        let who = |engine: InUse| async move {
+            let target = reports::target(&engine, &space, target)?;
+            let users = engine.report_recipients(&space, &target).await?;
+            Ok(reports::people(&engine, &space, &users))
+        };
+        communities::ask(&self.core, who).await
     }
 
     /// Reports a member or a message to the owner and admins, with a
@@ -1475,8 +1556,15 @@ impl Community {
         reason: ReportReason,
         comment: Option<String>,
     ) -> Result<SentReport, UsirError> {
-        let _ = (target, reason, comment);
-        Err(self.not_yet())
+        let space = self.space();
+        let sends = |engine: InUse| async move {
+            let target = reports::target(&engine, &space, target)?;
+            let sent = engine
+                .report(&space, &target, reason.into(), comment.as_deref())
+                .await?;
+            Ok((reports::sent_now(&engine, &space, sent), vec![Update::Reports(space)]))
+        };
+        communities::act(&self.core, sends).await
     }
 
     /// The reports that the user sent to the owner and admins, the latest
@@ -1484,7 +1572,7 @@ impl Community {
     /// change. Never fails. One goes off the list 30 days after it was sent,
     /// and with [`Self::dismiss_report`].
     pub fn sent_reports(&self, sink: StreamSink<Vec<SentReport>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core.forward(reports::sent(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1492,8 +1580,12 @@ impl Community {
     /// has seen that nobody confirmed it. The phone sends it no more; who has
     /// it keeps it. Does nothing for one that is not in the list.
     pub async fn dismiss_report(&self, report_id: String) -> Result<(), UsirError> {
-        let _ = report_id;
-        Err(self.not_yet())
+        let space = self.space();
+        let dismisses = |engine: InUse| async move {
+            engine.dismiss_report(&space, &report_id).await?;
+            Ok(((), vec![Update::Reports(space)]))
+        };
+        communities::act(&self.core, dismisses).await
     }
 
     /// The user is sure that the encryption identity of a recipient is the
@@ -1503,8 +1595,12 @@ impl Community {
     /// [`ReportPerson::handle`]. What was held back goes out to them right
     /// away. Fails as [`Self::confirm_identity`] does.
     pub async fn confirm_recipient(&self, handle: String) -> Result<(), UsirError> {
-        let _ = handle;
-        Err(self.not_yet())
+        let space = self.space();
+        let confirms = |engine: InUse| async move {
+            let user = reports::member(&engine, &space, &handle)?;
+            engine.confirm_identity(&user).await
+        };
+        communities::ask(&self.core, confirms).await
     }
 
     /// The reports that the user got as the owner or an admin: the whole
@@ -1512,7 +1608,7 @@ impl Community {
     /// While one of them is not dealt with, there is a notice as well
     /// (`NoticeKind::Report`).
     pub fn received_reports(&self, sink: StreamSink<Vec<ReceivedReportListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core.forward(reports::received(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1520,8 +1616,12 @@ impl Community {
     /// Only this phone knows. Fails with `USIR_CLIENT_NOT_FOUND` for one
     /// that is not in the list (any more).
     pub async fn set_report_done(&self, report_id: String, done: bool) -> Result<(), UsirError> {
-        let _ = (report_id, done);
-        Err(self.not_yet())
+        let space = self.space();
+        let notes = |engine: InUse| async move {
+            engine.set_report_done(&space, &report_id, done).await?;
+            Ok(((), vec![Update::Reports(space)]))
+        };
+        communities::act(&self.core, notes).await
     }
 
     /// Removes a member from the community, with `reason` for them, at most

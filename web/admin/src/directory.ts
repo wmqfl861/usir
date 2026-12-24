@@ -115,6 +115,16 @@ export interface DirectoryReport {
   note?: string;
 }
 
+/** One change that an operator made in the directory. */
+export interface DirectoryAction {
+  action_id: string;
+  ts: number;
+  /** The session of the backend, by a number that names no one. */
+  session_id: string;
+  action: string;
+  target: string;
+}
+
 export interface Page<T> {
   v: 1;
   items: T[];

@@ -470,7 +470,7 @@ async fn keyword_hits_go_to_review() {
     assert!(dir.search(&[("tag", "棋牌")]).await.is_empty());
     let queue = dir
         .store
-        .list_entries(&[usir_directory::store::Status::Review], 10, 0)
+        .list_entries(&[usir_directory::store::Status::Review], None, 10, 0)
         .await
         .expect("queue");
     assert_eq!(queue.len(), 1);

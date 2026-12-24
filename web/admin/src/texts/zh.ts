@@ -54,6 +54,7 @@ export const DIRECTORY_TITLES = {
   "directory/servers": "拒收的服务器",
   "directory/keywords": "关键词",
   "directory/categories": "分类",
+  "directory/log": "目录的操作记录",
 } as const;
 
 /** Texts of the calls to this server's admin API (admin-governance.yaml). */
@@ -797,6 +798,16 @@ export const DIRECTORY_TEXT = {
   badCategory: "每个分类要有不重复的键，中文名和英文名都不能是空的，最长 64 个字。",
   categoriesHint:
     "删除一个分类不会让用着它的社群下架。键一旦用过就不要改，App 和服务器按键记住分类。",
+  findLabel: "名称、服务器名或空间 ID",
+  find: "查找",
+  onlyFound: (text: string) => `只列出名称里有“${text}”的，还有服务器名或空间 ID 就是它的。`,
+  noMatch: "目录里没有这样的社群。",
+  history: "对它做过的操作",
+  communityHistory: "对这个社群做过的操作",
+  reportHistory: "对这条举报做过的操作",
+  refuse: (server: string) => `拒收服务器 ${server}`,
+  onlyReport: (id: string) => `只显示举报 ${id}。`,
+  reportGone: "目录里没有这条举报了。处理完的过一段时间就删掉。",
   noDirectory: "这台服务器的后台不管理目录，只有官方服务器的后台有这几页。",
   unreachable:
     "连不上目录：可能是网络不通、模块配置里目录的地址（directory_console_url）不对，或者目录配置 [admin] 一节的 origins 里没有这个后台的地址。",
@@ -806,6 +817,35 @@ export const DIRECTORY_TEXT = {
   badRequest: "目录不接受这个请求，请检查填写的内容。",
   failed: "目录出了点问题，请稍后再试。",
 } as const;
+
+/** What operators did in the directory (directory-log.tsx). */
+export const DIRECTORY_LOG_TEXT = {
+  hint: "运营者对目录做的每一次改动都记在这里，最新的在前面，一直保留，这里不能改也不能删。目录只知道是哪一次登录做的；是谁登录的，由这一页去查这台服务器的治理日志。",
+  asking: "正在查是谁……",
+  failed: "没有查到是谁，请刷新",
+  /** For a session that this server's governance log does not have. */
+  unknown: (session: string) => `不知道是谁：治理日志里没有编号 ${session} 的登录`,
+  sameSession: "这次登录做的全部",
+  onlySession: (session: string) => `只列出编号 ${session} 的那次登录做的。`,
+  report: (id: string) => `目录的举报 ${id}`,
+  keywords: (count: string) => `改完以后的个数：${count}`,
+  categories: (version: string) => `改完以后是第 ${version} 版`,
+} as const;
+
+/** Every action that directory.yaml names; one it does not is shown by its name. */
+export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "listing.remove": "下架社群",
+  "listing.restore": "恢复社群",
+  "listing.approve": "通过社群的审核",
+  "listing.note": "改社群的备注",
+  "report.resolve": "处理完一条举报",
+  "report.reopen": "重新打开一条举报",
+  "report.note": "改举报的备注",
+  "rejected_server.add": "拒收服务器",
+  "rejected_server.remove": "不再拒收服务器",
+  "keywords.set": "改关键词",
+  "categories.set": "改分类",
+};
 
 /** The states of a community in the directory (``ListingStatus`` in directory.ts). */
 export const STATUS_LABELS = {

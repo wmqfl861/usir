@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// An app that does nothing but notices, for tests/e2e/wp9/ios_notice.sh: the
+// app's own PhonePush, with an account on the mock core library. It writes
+// down what it hears, one line each, in the file heard.txt in the app's
+// directory for temporary files.
+
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_push.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/platform/push.dart';
+
+final _heard = File('${Directory.systemTemp.path}/heard.txt');
+
+void _note(String what) =>
+    _heard.writeAsStringSync('$what\n', mode: FileMode.append, flush: true);
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  final core = MockUsirApp(
+    session: const SessionState(
+      phase: SessionPhase.signedIn,
+      userId: '@user:usir.test',
+    ),
+    push: _Push(),
+  );
+  core.pushApi.onScreen.add('!seen:usir.test');
+  final push = PhonePush(core);
+  push.tapped.listen((room) => _note('tapped $room'));
+  push.problem.addListener(() => _note('problem ${push.problem.value?.name}'));
+  core.pushApi.state().listen((state) => _note('way ${state.way}'));
+  runApp(const ColoredBox(color: Color(0xFF2E7D32)));
+}
+
+class _Push extends MockPushApi {
+  @override
+  Future<bool> received({required String roomId, required String eventId}) {
+    _note('signal $roomId');
+    return super.received(roomId: roomId, eventId: eventId);
+  }
+}

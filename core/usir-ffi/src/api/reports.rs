@@ -130,6 +130,9 @@ pub struct ReportPerson {
     /// The picture, an `mxc://` URI, for fetching the picture only.
     pub avatar: Option<String>,
     /// The role; `None` for somebody who is no longer in the community.
+    /// Without a login it is `None` for ordinary members as well, and there
+    /// is no nickname: the phone keeps only the owner, the admins and the
+    /// user.
     pub role: Option<CommunityRole>,
 }
 

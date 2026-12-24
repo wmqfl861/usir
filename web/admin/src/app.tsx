@@ -287,25 +287,18 @@ function Page({
   if (page === null || title === null) {
     return <p>{TEXT.notFound}</p>;
   }
+  const props = { api, onSessionEnded };
+  const subject = { ...props, about, onNavigate };
   if (isDirectoryPage(page)) {
     return (
       <section>
         <h2>{title}</h2>
         {hasDirectory === null && <p class="state">{DIRECTORY_TEXT.checking}</p>}
         {hasDirectory === false && <p>{DIRECTORY_TEXT.noDirectory}</p>}
-        {hasDirectory === true && (
-          <DirectoryPage
-            page={page}
-            directory={directory}
-            api={api}
-            onSessionEnded={onSessionEnded}
-          />
-        )}
+        {hasDirectory === true && <DirectoryPage page={page} directory={directory} {...subject} />}
       </section>
     );
   }
-  const props = { api, onSessionEnded };
-  const subject = { ...props, about, onNavigate };
   return (
     <section>
       <h2>{title}</h2>

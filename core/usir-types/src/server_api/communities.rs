@@ -120,6 +120,63 @@ pub struct CommunityCard {
     pub updated: Timestamp,
 }
 
+/// What the directory made of a community that is listed in it, or was. The
+/// community's server keeps what the directory answered: it tells it of every
+/// change, and of each listed community once a day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListingStatus {
+    /// Where the listing stands.
+    pub state: ListingState,
+    /// Since when: the time of the change that waits for an answer with
+    /// [`ListingState::Waiting`] and [`ListingState::NoAnswer`], and else the
+    /// first of the answers in a row that said so. `None` when the server
+    /// does not say, as with [`ListingState::NotListed`].
+    pub since: Option<Timestamp>,
+    /// When the directory last answered about the community; `None` before
+    /// it did for the first time.
+    pub answered: Option<Timestamp>,
+}
+
+/// Where the listing of a community stands with the directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListingState {
+    /// It is not listed, and the directory knows.
+    NotListed,
+    /// The server is about to tell the directory of the last change, which
+    /// takes seconds, or the directory has not fetched it yet. Also anything
+    /// that this version does not know.
+    Waiting,
+    /// The directory could not be reached, or its answer was none. The server
+    /// tries again.
+    NoAnswer,
+    /// The directory has the listing. The search does not have to find the
+    /// community yet: the directory's operators may look at it first, which
+    /// it does not say.
+    Taken,
+    /// The directory could not get the listing from the server. Both try
+    /// again.
+    Unreachable,
+    /// The directory does not take the community. The server submits it again
+    /// every day.
+    Refused(ListingRefusal),
+}
+
+/// Why the directory does not take a community, as far as it matters to the
+/// owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListingRefusal {
+    /// The directory's operators removed the community.
+    Removed,
+    /// They take nothing from its server.
+    ServerRefused,
+    /// Nobody can ask to join it: such communities are not listed.
+    InviteOnly,
+    /// Something about its data or its server that is not as the directory
+    /// wants it, which is for the server's operator to look at, or anything
+    /// that this version does not know.
+    Other,
+}
+
 /// How much of a space for files is taken, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {

@@ -2,3 +2,6 @@
 
 /* Instead of a page with a secret. */
 "SCREEN_IS_RECORDED" = "The screen is being recorded or shared, so this page is hidden. It comes back when that stops.";
+
+/* The notification about a message, as the server asks for it: contracts/events/push. */
+"NOTICE_NEW_MESSAGE" = "New message";

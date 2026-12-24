@@ -566,6 +566,15 @@ class MockCommunity with MockOpaque implements Community {
   /// first.
   final List<CommunityChange> unconfirmed = [];
 
+  /// What the directory makes of the listing, as [listingStatus] says;
+  /// `null` for a directory that takes whatever is listed at once.
+  ListingStatus? directoryAnswer;
+
+  /// What [listingStatus] fails with, for example
+  /// [MockDirectoryApi.unavailable] on a server without a directory; `null`
+  /// answers.
+  UsirError? listingStatusError;
+
   /// The reports to the owner and admins: those that the user sent, and
   /// those that the user got.
   late final reports = MockCommunityReports(
@@ -595,6 +604,9 @@ class MockCommunity with MockOpaque implements Community {
 
   final MockValue<CommunityView> _view;
   int? _dissolvesAtMs;
+
+  /// When the listing last changed; `null` if it has not since the start.
+  int? _listingChangedAtMs;
   final int Function() _clock;
   late final MockDiffList<MemberEntry, MemberListDiff> _members;
   final MockDiffList<JoinApplication, ApplicationListDiff> _applications;
@@ -958,6 +970,25 @@ class MockCommunity with MockOpaque implements Community {
     if (!confirmsChanges) return ChangeEffect.unconfirmed;
     applyUnconfirmed();
     return ChangeEffect.applied;
+  }
+
+  @override
+  Future<ListingStatus> listingStatus() async {
+    if (current.role != CommunityRole.owner) {
+      throw MockCommunityErrors.forbidden;
+    }
+    if (listingStatusError case final error?) throw error;
+    if (directoryAnswer case final answer?) return answer;
+    final isThere =
+        current.state is CommunityState_Member && _dissolvesAtMs == null;
+    final listed = isThere && (_settings.listing?.listed ?? false);
+    return ListingStatus(
+      state: listed
+          ? const ListingState.taken()
+          : const ListingState.notListed(),
+      sinceMs: listed ? _listingChangedAtMs : null,
+      answeredAtMs: _listingChangedAtMs,
+    );
   }
 
   /// The community's server applies the changes that wait for it, in order,
@@ -1413,9 +1444,11 @@ class MockCommunity with MockOpaque implements Community {
           tags: [for (final tag in tags) tag.trim()],
           lang: lang,
         );
+        _listingChangedAtMs = _clock();
         _update(settings: copySettings(settings, listing: () => listing));
       case CommunityChange_Unlist():
         final listing = _unlisted(settings.listing!);
+        _listingChangedAtMs = _clock();
         _update(settings: copySettings(settings, listing: () => listing));
       case CommunityChange_JoinQuestion(:final question):
         _update(

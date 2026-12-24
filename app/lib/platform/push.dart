@@ -11,7 +11,7 @@ import '../core_api/generated/api/error.dart';
 import '../core_api/generated/api/push.dart';
 import '../generated/usir_constants.g.dart';
 
-/// A way for this phone to hear of new messages while the app is closed.
+/// A way for an Android phone to hear of new messages while the app is closed.
 /// [PushApi.state] says which one is in use, but for [ownConnection].
 enum NoticeWay {
   /// Google's push service, on phones with Google Play services.
@@ -32,7 +32,8 @@ enum NoticeWay {
 class NoticeWays {
   const NoticeWays({this.possible = const [], this.chosen});
 
-  /// Those that it has.
+  /// Those that it has. None on iOS: there is only Apple's push service, and
+  /// nothing to choose.
   final List<NoticeWay> possible;
 
   /// What the user has chosen; null leaves it to the app, which takes the
@@ -47,8 +48,8 @@ enum NoticeProblem {
   notAllowed,
 
   /// The way that the user has chosen, or without a choice every way of
-  /// others, is not on this phone or does not answer. The user can choose
-  /// [NoticeWay.ownConnection].
+  /// others, is not on this phone or does not answer. On Android the user can
+  /// choose [NoticeWay.ownConnection].
   noService,
 
   /// The project's gateway does not send to the push service of the user's
@@ -63,7 +64,7 @@ enum NoticeProblem {
 
 /// Has the phone's push service tell this phone of new messages, and hands
 /// the core library what comes while the app is in front. The native half is
-/// PushChannel.kt.
+/// PushChannel.kt on Android and PushChannel.swift on iOS.
 ///
 /// It does so only while an account is in use here and the user allows
 /// notices: before that no push service hears of this phone.
@@ -215,6 +216,17 @@ class PhonePush {
           (push) =>
               push.register(target: PushTarget.webPush(endpoint: address)),
         );
+      case {
+        'what': 'token',
+        'token': final Uint8List token,
+        'sandbox': final bool sandbox,
+      }:
+        _problem.value = null;
+        await _tell(
+          (push) => push.register(
+            target: PushTarget.apple(token: token, sandbox: sandbox),
+          ),
+        );
       case {'what': 'none'}:
         // Tried again when the user comes back to the app.
         _registered = false;
@@ -228,9 +240,11 @@ class PhonePush {
         'room': final String room,
         'event': final String id,
       }:
-        if (await _wantsNotice(room, id)) {
-          await _system.invokeMethod<void>('show', room);
-        }
+        await _system.invokeMethod<void>('answer', {
+          'room': room,
+          'event': id,
+          'show': await _wantsNotice(room, id),
+        });
       case {'what': 'tapped', 'room': final String room}:
         _tapped.add(room);
     }

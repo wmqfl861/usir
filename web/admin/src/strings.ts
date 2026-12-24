@@ -42,6 +42,8 @@ export const {
   COMMUNITY_TEXT,
   CONFIG_GROUPS,
   CONFIG_TEXT,
+  DIRECTORY_ACTION_LABELS,
+  DIRECTORY_LOG_TEXT,
   DIRECTORY_TEXT,
   EVIDENCE_LABELS,
   FAILURE_LABELS,
@@ -125,6 +127,7 @@ export const DIRECTORY_PAGES = (
     "directory/servers",
     "directory/keywords",
     "directory/categories",
+    "directory/log",
   ] as const
 ).map((path) => ({ path, title: DIRECTORY_TITLES[path] }));
 
