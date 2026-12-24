@@ -201,6 +201,8 @@ paths:
     owner: wp9
   - pattern: tools/tests/test_app_release.py
     owner: wp9
+  - pattern: tools/tests/test_notices.py
+    owner: wp9
   - pattern: tools/testvectors/wp10/
     owner: wp10
   - pattern: tools/tests/test_testvectors_wp10.py
@@ -474,7 +476,7 @@ paths:
     note: App 的一版怎样发布；跑它的流水线 .github/workflows/app-release.yml 归集成值守
   - pattern: app/licenses/
     owner: wp9
-    note: Gradle 和 CocoaPods 依赖的许可证名单，初版只列 Flutter 自己带进来的依赖
+    note: Gradle 和 CocoaPods 依赖的许可证名单；生成许可页上核心库那一份的 notices.py
   # The mock core: one file per interface object, owned like the Rust file
   # of that object (core/usir-ffi/src/api/). The rest stays with usir-ffi.
   - pattern: app/lib/core_api/mock/
@@ -601,6 +603,9 @@ paths:
   - pattern: app/rust_builder/
     owner: wp9
     note: cargokit 拷自 flutter_rust_bridge 的模板，改动的清单在 docs/adr/0006
+  - pattern: app/rust_builder/NOTICES
+    owner: shared
+    note: 由 app/licenses/notices.py 生成，改核心库依赖的工作包一并重新生成
   - pattern: app/lib/core_api/generated/
     owner: shared
     note: 由 tools/gen_ffi.sh 生成，不手改；改 C1 接口的工作包一并重新生成
