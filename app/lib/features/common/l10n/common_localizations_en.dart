@@ -163,11 +163,11 @@ class CommonLocalizationsEn extends CommonLocalizations {
 
   @override
   String get commonErrorPhoneLocked =>
-      'The phone is locked, and a key that is kept on it cannot be read right now. Unlock the phone and try again.';
+      'The phone was locked, so a key that is kept on it could not be read. Try again.';
 
   @override
   String get commonErrorSecretLost =>
-      'A key that is kept on this phone is damaged, and trying again does not help. You can get your account and your messages back from a backup file or with your recovery key.';
+      'A key that is kept on this phone is damaged, and trying again does not help. You can get your messages back from a backup file or with your recovery key.';
 
   @override
   String get commonNoBrowser =>

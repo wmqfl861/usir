@@ -184,11 +184,11 @@
   "@commonErrorArchiveBusy": {
     "description": "Error: another process kept the local archive locked."
   },
-  "commonErrorPhoneLocked": "手机锁着，暂时读不到存在手机里的密钥。请解锁手机再试一次。",
+  "commonErrorPhoneLocked": "刚才手机锁着，读不到存在手机里的密钥。请再试一次。",
   "@commonErrorPhoneLocked": {
     "description": "Error: a secret can only be read while the phone is unlocked."
   },
-  "commonErrorSecretLost": "存在这台手机里的一把密钥坏了，再试也读不出来。账号和聊天记录可以用备份文件或恢复密钥找回。",
+  "commonErrorSecretLost": "存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。",
   "@commonErrorSecretLost": {
     "description": "Error: a secret in the phone's secure storage is lost for good."
   },
