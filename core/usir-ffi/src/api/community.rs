@@ -179,6 +179,7 @@ use crate::api::conversation::{Conversation, MessageView, MuteState};
 use crate::api::reports::{ReceivedReportListDiff, ReportPerson, ReportReason, ReportTarget, SentReport};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::communities::{self, Batches, Told};
+use crate::conversation::Channel;
 use crate::core::{Core, Working};
 use crate::frb_generated::StreamSink;
 
@@ -1622,8 +1623,8 @@ impl Community {
     /// created. A channel the user is not in, or not yet, opens too: its
     /// conversation shows what the phone holds, which may be nothing.
     pub async fn open_channel(&self, key: String) -> Result<Conversation, UsirError> {
-        let _ = key;
-        Err(self.not_yet())
+        let channel = Channel::open(self.core.clone(), self.community.clone(), key).await?;
+        Ok(Conversation::new(self.core.clone(), Arc::new(channel)))
     }
 }
 
