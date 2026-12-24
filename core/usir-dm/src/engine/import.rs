@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use usir_types::archive::{
-    ArchiveRow, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation, Window,
+    ArchiveRow, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation, Window,
 };
 use usir_types::matrix::TimelineGap;
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
@@ -44,7 +44,7 @@ use super::messages::Later;
 use super::peers::Known;
 use super::rooms::Leaving;
 use super::state::{Core, Entry, keys_where};
-use crate::chat::{Chat, ChatState};
+use crate::chat::{Chat, ChatState, Past};
 use crate::delivery::{Delivery, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Saved};
 
 /// How many of the last messages say whether the user has gone on with a chat:
@@ -187,7 +187,8 @@ impl Import<'_> {
         };
         let is_found = Chat::from_record(&ours).is_some_and(|chat| chat.is_found);
         let last = self.archive.messages(&id, Window::Latest { limit: LAST_FEW }).await?;
-        let is_silent = last.iter().all(MessageRecord::is_note);
+        // Nor does what the server had of the chat.
+        let is_silent = last.iter().all(|message| message.is_note() || message.is_unproven());
         Ok(!is_found || !is_silent || leaving.unanswered.is_some())
     }
 
@@ -229,8 +230,9 @@ impl Import<'_> {
             // the user took it back.
             let record = self.archive.message(chat, message).await?;
             let is_taken_back = record.is_some_and(|record| record.recalled_by().is_some());
-            let has_status = self.at(&Delivery::outgoing_key(chat, message)).await?.is_some();
-            if is_taken_back || (has_status && !is_recall) {
+            let status = self.at(&Delivery::outgoing_key(chat, message)).await?;
+            let has_arrived = status.is_some_and(|status| !is_open(&status));
+            if is_taken_back || (has_arrived && !is_recall) {
                 out_of_date.insert(message.clone());
             }
         }
@@ -254,9 +256,11 @@ impl Import<'_> {
             return Ok(false);
         };
         let has_arrived = theirs.state == OutgoingState::Delivered;
-        if self.at(&key).await?.is_some() {
-            let delivery = self.delivery_of(chat).await?.as_mut().filter(|_| has_arrived);
-            if let Some(status) = delivery.and_then(|delivery| delivery.confirm(message, theirs)) {
+        if let Some(ours) = self.at(&key).await? {
+            let ours = serde_json::from_slice(&ours).ok().filter(|_| has_arrived);
+            let delivery = self.delivery_of(chat).await?.as_mut();
+            let confirmed = delivery.zip(ours);
+            if let Some(status) = confirmed.and_then(|(delivery, ours)| delivery.confirm(message, ours, theirs)) {
                 self.set_status(&key, &status);
             }
             return Ok(true);
@@ -292,15 +296,15 @@ impl Import<'_> {
         let chat = match (ours.map(|ours| Chat::from_record(&ours)), Chat::from_record(&theirs)) {
             (Some(Some(ours)), Some(theirs)) if ours.is_with_another(&theirs) => return Ok(None),
             (Some(Some(mut ours)), Some(theirs)) => {
-                let lacks_the_past = ours.is_found;
                 ours.take_in(theirs);
-                if lacks_the_past {
+                if ours.past.is_some() {
                     self.catch_up(&mut ours).await?;
                 }
                 Some(ours)
             }
             (Some(Some(ours)), None) if is_bare(&theirs) => Some(ours),
             (None, Some(mut theirs)) => {
+                theirs.past = None;
                 self.catch_up(&mut theirs).await?;
                 theirs.record_unread = theirs.state != ChatState::Incoming;
                 Some(theirs)
@@ -329,6 +333,7 @@ impl Import<'_> {
             None => vec![TimelineGap::whole_timeline()],
             Some(_) => Vec::new(),
         };
+        chat.past.get_or_insert(Past::before(self.now));
         // The answer to the settings of this side says what the room does
         // not: those of the peer, and what its phone took back.
         chat.policy_due |= chat.state == ChatState::Active;
@@ -368,6 +373,12 @@ impl Core {
             self.forget_set_aside(&room);
         }
     }
+}
+
+/// Whether the peer has not confirmed the message with this
+/// [`OutgoingStatus`], as far as the phone knows that wrote it.
+fn is_open(status: &[u8]) -> bool {
+    serde_json::from_slice::<OutgoingStatus>(status).is_ok_and(|status| status.state != OutgoingState::Delivered)
 }
 
 /// The entry that `value` holds, if its key is `key`.

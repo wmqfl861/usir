@@ -31,7 +31,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The user of `old` logs in on a new phone, which has the record key of the
 /// account but no backup, and syncs.
-fn restored(world: &mut World, old: Phone, others: &[&Phone]) -> Phone {
+pub fn restored(world: &mut World, old: Phone, others: &[&Phone]) -> Phone {
     let new = world.blank_phone(old, others);
     world.sync(&new);
     new

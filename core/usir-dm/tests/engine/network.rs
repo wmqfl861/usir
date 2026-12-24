@@ -31,7 +31,7 @@ use usir_types::matrix::{
 use usir_types::push::{PushRule, PushRuleKind};
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, UserId, UsirError,
+    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, RoomKeyId, UserId, UsirError,
 };
 
 use crate::world::Lets;
@@ -118,7 +118,7 @@ struct Mail {
     expired: BTreeSet<EventId>,
     /// They come before their keys.
     locked: bool,
-    without_key: BTreeSet<EventId>,
+    without_key: BTreeMap<EventId, RoomId>,
     /// Why servers take their accounts out of rooms.
     cause: Option<Value>,
 }
@@ -142,14 +142,14 @@ impl Mail {
             return None;
         }
         if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
-            self.without_key.insert(event.event_id.clone());
+            self.without_key.insert(event.event_id.clone(), event.room_id.clone());
         }
         Some(self.open(event))
     }
 
     /// The event as the phone can read it.
     fn open(&self, mut event: RoomEvent) -> RoomEvent {
-        if self.without_key.contains(&event.event_id) {
+        if self.without_key.contains_key(&event.event_id) {
             event.event_type = "m.room.encrypted".to_owned();
             event.content = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
             event.encryption = EventEncryption::UnableToDecrypt;
@@ -184,6 +184,7 @@ pub struct Network {
     calls: Mutex<Vec<Call>>,
     push_rule_calls: Mutex<Vec<Call>>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
+    key_listeners: Mutex<Vec<mpsc::UnboundedSender<Vec<(RoomId, RoomKeyId)>>>>,
     other_room: Mutex<Option<RoomId>>,
     other_creator: Mutex<Option<UserId>>,
     logged_out: LoggedOut,
@@ -238,6 +239,7 @@ impl Network {
             calls: Mutex::default(),
             push_rule_calls: Mutex::default(),
             listeners: Mutex::default(),
+            key_listeners: Mutex::default(),
             other_room: Mutex::default(),
             other_creator: Mutex::default(),
             logged_out,
@@ -292,7 +294,13 @@ impl Network {
     pub fn bring_keys(&self) {
         let mut mail = lock(&self.mail);
         mail.locked = false;
-        mail.without_key.clear();
+        let rooms: BTreeSet<_> = std::mem::take(&mut mail.without_key).into_values().collect();
+        drop(mail);
+        let keys: Vec<_> = rooms.into_iter().map(|room| (room, RoomKeyId::new("key"))).collect();
+        for listener in lock(&self.key_listeners).iter() {
+            // The engine may be gone.
+            let _ = listener.unbounded_send(keys.clone());
+        }
     }
 
     /// The content of the last message to a device.
@@ -608,6 +616,18 @@ impl MatrixGateway for Network {
             return Err(UsirError::not_found("the server deleted it"));
         }
         Ok(mail.open(found))
+    }
+
+    async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        self.require_known(&event.room_id)?;
+        let now = self.matrix.look_again(event).await?;
+        Ok(lock(&self.mail).open(now))
+    }
+
+    fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
+        let (listener, brought) = mpsc::unbounded();
+        lock(&self.key_listeners).push(listener);
+        stream::select(self.matrix.room_keys(), brought).boxed()
     }
 
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {

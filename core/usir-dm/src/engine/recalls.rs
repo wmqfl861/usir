@@ -27,6 +27,7 @@ use super::state::{Core, Kept};
 use super::tasks::Task;
 use crate::chat::{Chat, ChatState};
 use crate::delivery::{Delivery, IncomingMsg, IncomingRecall, OutgoingStatus, Path, RECORD_MODULE, Unfinished};
+use crate::view;
 
 /// What the user took back in a chat that is gone, as far as the others do
 /// not know of it yet.
@@ -194,13 +195,13 @@ impl Core {
         // When the archive cannot say whose the message is, there is no
         // receipt either, and the peer tells again.
         if let Ok(known) = self.message(id, &recall.id).await {
-            let stands = |message: &MessageRecord| message.sender != self.me && message.recalled_by().is_none();
-            if known.as_ref().is_some_and(stands) {
+            let counts = |message: &MessageRecord| message.sender != self.me && view::counts_as_unread(message);
+            if known.as_ref().is_some_and(counts) {
                 // Reading the messages later on makes up for a failure.
                 let _ = self.unread_no_more(id, &recall.id).await;
             }
-            // Nobody vouches for whose message an old backup says it is.
-            let known = known.filter(|message| !message.is_from_old_backup());
+            // Nobody vouches for whose message that is.
+            let known = known.filter(|message| !message.is_unproven());
             self.deliver(id, |line, now| line.on_recall(recall, path, known.as_ref(), now));
         }
     }

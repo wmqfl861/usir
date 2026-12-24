@@ -33,7 +33,7 @@ use super::Reply;
 use super::jobs::{Done, Finding, FoundChat, OnServer, Outcome, unavailable};
 use super::state::{Answer, Core, Entry, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Chat, ChatState, Registration, Standing, candidates, nobody, state_by, wrong_state};
+use crate::chat::{Chat, ChatState, Past, Registration, Standing, candidates, nobody, state_by, wrong_state};
 use crate::events::{MARKER, PeerRecord};
 
 /// How long this phone waits before it looks again into a room that may be
@@ -336,6 +336,7 @@ impl Core {
         let registration = chat.record.as_ref().map(PeerRecord::registration);
         let (at, policy) = (found.at.unwrap_or(now), self.new_policy());
         let mut chat = Chat::found(room.clone(), peer.clone(), state, registration, at, policy);
+        chat.past = Some(Past::before(now));
         if !self.blocks.contains_key(&peer) {
             chat.gaps.push(TimelineGap::whole_timeline());
         }

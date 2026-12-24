@@ -234,6 +234,21 @@ impl World {
         })
     }
 
+    /// From now on the server has a key backup of the account of `phone`, to
+    /// which every sync adds.
+    pub fn back_up_keys(&mut self, phone: &Phone) {
+        let (client, secret) = (phone.client.clone(), self.recovery[&phone.user].clone());
+        self.call(async move { client.reset_key_backup(&secret).await.unwrap() });
+    }
+
+    /// `phone` gets the room keys from that backup, as after the user typed
+    /// the recovery key on a new phone. It has to have synced.
+    pub fn restore_keys(&mut self, phone: &Phone) {
+        let client = phone.client.clone();
+        let restored = self.call(async move { client.restore_room_keys_from_backup().await.unwrap() });
+        assert!(restored > 0);
+    }
+
     /// The account of `device` gets a new identity, which vouches for this
     /// device alone.
     pub fn reset_identity(&mut self, device: &Arc<FakeMatrixClient>) {
@@ -1290,11 +1305,10 @@ pub fn text(body: &str) -> Map<String, Value> {
 /// The text of a message, or [`RECALLED`].
 pub fn body_of(message: &MessageRecord) -> String {
     if message.recalled_by() == Some(RecalledBy::Sender) {
-        assert_eq!(
-            message.content,
-            json!({ "org.usir.recalled": "sender" }),
-            "nothing else is left"
-        );
+        let mut left = message.clone();
+        left.content = json!({ "org.usir.recalled": "sender" });
+        assert!(left.set_marks(&message.marks()));
+        assert_eq!(message, &left, "nothing else is left");
         return RECALLED.to_owned();
     }
     message.content["body"].as_str().expect("a text message").to_owned()

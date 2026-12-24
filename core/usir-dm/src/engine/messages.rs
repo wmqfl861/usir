@@ -29,7 +29,7 @@ use super::recalls::no_such_message;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use super::{ACCEPT_NUDGES, COMMUNITY_REQUESTS, HIDE_IP, NEVER_SERVER};
-use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
+use crate::chat::{Chat, ChatState, Past, Place, Standing, Told, Watch, Watcher, wrong_state};
 use crate::codes;
 use crate::delivery::{
     self, DELIVERY_PREFIX, Delivery, Found, IncomingMsg, MSG, OutgoingState, OutgoingStatus, Path, RECORD_MODULE,
@@ -222,13 +222,12 @@ impl Core {
             });
         }
         self.deliver(id, |line, _| line.compare(found));
-        Ok(())
+        self.count_anew(id).await
     }
 
-    /// The messages of this account after `time`. Nobody vouches for one from
-    /// an old backup.
+    /// The messages of this account after `time`.
     async fn own_after(&self, id: &ConversationId, time: Timestamp) -> Result<BTreeSet<MessageId>> {
-        let is_own = |message: &MessageRecord| message.sender == self.me && !message.is_from_old_backup();
+        let is_own = |message: &MessageRecord| message.sender == self.me;
         let limit = READ_AT_ONCE;
         let (mut own, mut window) = (BTreeSet::new(), Window::Latest { limit });
         loop {
@@ -725,9 +724,12 @@ impl Core {
     /// it stays unread.
     pub async fn mark_read(&mut self, id: &ConversationId, last: &MessageId) -> Result<()> {
         let unread = self.unread(id).await?;
-        let behind = self.count_behind(id, last, unread).await?;
+        let (place, behind) = self.unread_behind(id, last, unread).await?;
         if behind < unread {
             self.set_unread(id, behind);
+        }
+        if self.chats.get_mut(id).is_some_and(|chat| chat.read_up_to(place)) {
+            self.unsaved.insert(Kept::Chat(id.clone()));
         }
         Ok(())
     }
@@ -736,18 +738,39 @@ impl Core {
     /// nothing left to read.
     pub async fn unread_no_more(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
         let unread = self.unread(id).await?;
-        if unread > 0 && self.count_behind(id, message, unread).await? < unread {
+        if unread > 0 && self.unread_behind(id, message, unread).await?.1 < unread {
             self.set_unread(id, unread - 1);
         }
         Ok(())
     }
 
-    /// See [`view::count_behind`].
-    async fn count_behind(&mut self, id: &ConversationId, anchor: &MessageId, most: u32) -> Result<u32> {
+    /// Where a chat has `message`, and how many unread ones are behind it.
+    /// `most` are enough.
+    async fn unread_behind(&mut self, id: &ConversationId, message: &MessageId, most: u32) -> Result<(Place, u32)> {
         let peer = self.chat(id)?.peer.clone();
         // The archive has to have them.
         self.save().await?;
-        view::count_behind(&*self.deps.archive, id, &peer, anchor, most).await
+        let archive = &*self.deps.archive;
+        let place = view::read_place(archive, id, message).await?;
+        let count = view::count_unread(archive, id, &peer, &place, most).await?;
+        Ok((place, count))
+    }
+
+    /// Counts the unread messages of a chat anew: a backup brought some.
+    /// Those are unread that are behind the last one that the user has seen,
+    /// here or on the phone before.
+    async fn count_anew(&mut self, id: &ConversationId) -> Result<()> {
+        let (chat, line) = (&self.chats[id], &self.lines[id]);
+        // The note of the request, which is before all others, was read when
+        // the user answered that.
+        let first = Place {
+            at: line.earliest(),
+            id: MessageId::new(""),
+        };
+        let read_to = chat.read_to.clone().map_or(first.clone(), |place| place.max(first));
+        let count = view::count_unread(&*self.deps.archive, id, &chat.peer, &read_to, u32::MAX).await?;
+        self.set_unread(id, count);
+        Ok(())
     }
 
     /// The unread messages of a chat, those that wait to be saved included.
@@ -774,6 +797,11 @@ impl Core {
     /// because it was no use the first time.
     pub async fn on_message(&mut self, event: &RoomEvent) {
         let id = Chat::id_of(&event.room_id);
+        let again = self.seen_again(event).await;
+        let event = again.as_ref().unwrap_or(event);
+        if self.is_past(event) {
+            return self.on_past(&id, event).await;
+        }
         if event.sender == self.me {
             return self.on_own_message(&id, event).await;
         }
@@ -848,10 +876,8 @@ impl Core {
     /// Takes in a message that the peer sent.
     pub async fn receive(&mut self, id: &ConversationId, msg: IncomingMsg, path: Path) {
         let known = self.message(id, &msg.id).await.ok().flatten();
-        if let Some(known) = &known
-            && known.is_from_old_backup()
-            && known.recalled_by().is_none()
-        {
+        let stands = known.as_ref().filter(|known| known.recalled_by().is_none());
+        if stands.is_some_and(MessageRecord::is_unproven) {
             // Nobody vouches for that one. This one takes its place.
             let (conversation, message) = (id.clone(), msg.id.clone());
             self.write(
@@ -862,8 +888,11 @@ impl Core {
                 }],
             );
         }
+        // The phone before this one did not say that it had it.
+        let is_from_past = stands.is_some_and(|known| known.marks().doubt.is_some());
+        let is_news = (known.is_none() || is_from_past) && !self.was_seen(id, &msg);
         self.deliver(id, |line, now| line.on_msg(msg, path, now));
-        if known.is_some() {
+        if !is_news {
             return;
         }
         let unread = self.unread(id).await.unwrap_or_default();
@@ -875,12 +904,27 @@ impl Core {
         }
     }
 
+    /// Whether the user has seen a message although it comes only now: it was
+    /// written before the chat came to this phone, and is not behind the last
+    /// one that the user has seen.
+    fn was_seen(&self, id: &ConversationId, msg: &IncomingMsg) -> bool {
+        let Some(chat) = self.chats.get(id) else {
+            return false;
+        };
+        let place = Place {
+            at: Timestamp::from_millis(i64::try_from(msg.clock).unwrap_or(i64::MAX)),
+            id: msg.id.clone(),
+        };
+        let is_past = |past: &Past| past.covers(place.at, &self.deps.delivery);
+        chat.past.as_ref().is_some_and(is_past) && chat.read_to.as_ref() >= Some(&place)
+    }
+
     /// Whether an event of the peer is no use yet: this phone cannot open it
     /// or does not know the device that wrote it, and it may be a message
     /// that this phone does not have.
     pub async fn is_sealed(&self, event: &RoomEvent) -> bool {
         let id = Chat::id_of(&event.room_id);
-        if self.chats.get(&id).is_none_or(|chat| chat.peer != event.sender) {
+        if self.chats.get(&id).is_none_or(|chat| chat.peer != event.sender) || self.is_past(event) {
             return false;
         }
         match &event.encryption {

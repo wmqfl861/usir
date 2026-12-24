@@ -115,15 +115,23 @@ impl Saved {
     }
 
     /// The peer confirmed the message `id` to the phone that wrote a backup,
-    /// which has `theirs` of it. Gives the record [`Delivery::outgoing_key`]
-    /// to write; `None` when this phone has nothing to learn from that.
-    pub fn confirm(&mut self, id: &MessageId, theirs: OutgoingStatus) -> Option<OutgoingStatus> {
-        // One that has its number here goes on: the peer would miss the
-        // number.
-        let is_idle = |entry: &Outgoing| entry.id == *id && entry.seq.is_none();
-        let place = self.0.outgoing.iter().position(is_idle)?;
-        let mut status = self.0.outgoing[place].status()?;
-        self.0.outgoing.remove(place);
+    /// which has `theirs` of it, and this phone has `ours`. Gives the record
+    /// [`Delivery::outgoing_key`] to write; `None` when this phone has nothing
+    /// to learn from that.
+    pub fn confirm(&mut self, id: &MessageId, ours: OutgoingStatus, theirs: OutgoingStatus) -> Option<OutgoingStatus> {
+        let mut status = match self.0.outgoing.iter().position(|entry| entry.id == *id) {
+            // One that has its number here goes on: the peer would miss the
+            // number.
+            Some(place) if self.0.outgoing[place].seq.is_some() => return None,
+            Some(place) => {
+                let status = self.0.outgoing[place].status()?;
+                self.0.outgoing.remove(place);
+                status
+            }
+            // From the server, which does not say whether the peer has it.
+            None if ours.state != OutgoingState::Delivered => ours,
+            None => return None,
+        };
         add_ways(&mut status.paths, &mut status.events, theirs.paths, &theirs.events);
         status.state = OutgoingState::Delivered;
         Some(status)
@@ -264,9 +272,11 @@ impl Delivery {
     }
 
     /// Nothing says what became of `message`: the user decides whether it
-    /// goes. Nothing is left to go of one that was taken back.
+    /// goes. Nothing is left to go of one that was taken back, and one that
+    /// nobody vouches for may not be this account's.
     fn take_up(&mut self, message: &MessageRecord, status: Option<OutgoingStatus>) {
-        let Some((clock, reply_to, content)) = split_fields(&message.content) else {
+        let content = split_fields(&message.content).filter(|_| !message.is_unproven());
+        let Some((clock, reply_to, content)) = content else {
             return;
         };
         let (paths, events) = status.map(|status| (status.paths, status.events)).unwrap_or_default();

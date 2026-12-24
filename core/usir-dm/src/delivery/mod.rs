@@ -53,9 +53,14 @@
 //!   numbers it never sent, means this phone lost its state: it starts an
 //!   epoch above. What the peer never confirmed gets new sequence numbers in
 //!   the new epoch and is sent once more, with the same IDs and clocks.
+//! - What the two wrote before the chat came to this phone is in the archive,
+//!   marked, as far as the server still has it and it opens. It counts for
+//!   nothing in the protocol: no receipt names it, and nothing of it is sent
+//!   ([`Delivery::on_past`]).
 
 mod backup;
 mod outgoing;
+mod past;
 mod seqs;
 mod timeline;
 mod wire;
@@ -533,6 +538,12 @@ impl Delivery {
     /// The peer's current device ([`Delivery::set_peer_device`]).
     pub fn peer_device(&self) -> Option<&DeviceId> {
         self.state.peer_device.as_ref()
+    }
+
+    /// The first place that a message can have, right behind the note of the
+    /// request.
+    pub(crate) fn earliest(&self) -> Timestamp {
+        timestamp(self.state.earliest)
     }
 
     /// The message that the server is to take now and has not taken yet; the
@@ -1176,23 +1187,30 @@ impl Delivery {
     pub fn on_msg(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
         let mut step = Step::default();
         let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now);
+        let came_on = self.came_on(&msg.id, path);
+        step.mutations.push(Mutation::InsertMessage(self.record_of(msg, place)));
+        step.mutations.push(came_on);
+        if current {
+            self.answer(path, &mut step);
+        }
+        self.finish(&mut step);
+        step
+    }
+
+    /// The record of a message of the peer that came through the server or on
+    /// a channel, without what only this phone may note about it.
+    fn record_of(&self, msg: IncomingMsg, place: Timestamp) -> MessageRecord {
         let fields = dm_fields(&msg.id, msg.clock, msg.reply_to.as_ref());
         let mut message = MessageRecord {
             conversation: self.chat.conversation.clone(),
-            id: msg.id.clone(),
+            id: msg.id,
             sender: self.chat.peer.clone(),
             timestamp: place,
             event_id: msg.event_id,
             content: with_fields(msg.content, fields),
         };
         message.remove_marks();
-        step.mutations.push(Mutation::InsertMessage(message));
-        step.mutations.push(self.came_on(&msg.id, path));
-        if current {
-            self.answer(path, &mut step);
-        }
-        self.finish(&mut step);
-        step
+        message
     }
 
     /// The peer took a message back. `known` is what the archive has under
@@ -1267,14 +1285,23 @@ impl Delivery {
     /// is heard, behind everything before it. Nothing comes before the note
     /// that started the chat.
     fn place(&mut self, clock: u64, now: Timestamp) -> Timestamp {
-        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
-        let is_ahead = clock > millis(now).saturating_add(lead);
-        let heard = if is_ahead {
+        self.take_place(if self.is_ahead(clock, now) {
             millis(now).max(self.state.clock + 1)
         } else {
             clock
-        };
-        let place = heard.max(self.state.earliest);
+        })
+    }
+
+    /// Whether a clock is too far ahead of `time` to go by.
+    fn is_ahead(&self, clock: u64, time: Timestamp) -> bool {
+        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
+        clock > millis(time).saturating_add(lead)
+    }
+
+    /// Makes room for a message at `place`, or at the first one that there
+    /// is. What this phone sends comes behind it.
+    fn take_place(&mut self, place: u64) -> Timestamp {
+        let place = place.max(self.state.earliest);
         self.state.clock = self.state.clock.max(place);
         self.state.ends.make_room(place);
         timestamp(place)

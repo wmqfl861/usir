@@ -26,12 +26,12 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const FROM_BACKUP: Progress = Progress::Waits(WaitsFor::FromBackup);
 
 /// The room keys that a phone has, which a backup brings as well.
-fn room_keys(world: &mut World, phone: &Phone) -> Vec<Value> {
+pub fn room_keys(world: &mut World, phone: &Phone) -> Vec<Value> {
     let client = phone.client();
     world.call(async move { client.export_room_keys().await.unwrap().collect().await })
 }
 
-fn take_room_keys(world: &mut World, phone: &Phone, keys: Vec<Value>) {
+pub fn take_room_keys(world: &mut World, phone: &Phone, keys: Vec<Value>) {
     let client = phone.client();
     world.call(async move { client.import_room_keys(keys).await.unwrap() });
 }
@@ -1053,14 +1053,11 @@ fn an_import_that_ended_early_can_start_again() {
         assert_eq!(imported, unsent(1));
         world.sync(&alice);
         assert_eq!(alice.network.take_posts(), []);
-        let (mut shown, mut state) = (everything_shown(&mut world, &alice), state_of(&mut world, &alice));
+        let (mut shown, state) = (everything_shown(&mut world, &alice), state_of(&mut world, &alice));
         // The phone took from the server what the first import left out: maybe
-        // another copy of a message, and as one that the user has not read.
+        // another copy of a message.
         for message in shown.values_mut().flat_map(|(_, messages)| messages) {
             message.event_id = None;
-        }
-        for row in &mut state.0 {
-            row.chat.unread = 0;
         }
         let now = (shown, state);
         let expected = expected.get_or_insert_with(|| now.clone());
@@ -1173,6 +1170,65 @@ fn what_the_peer_told_before_the_import_it_tells_again() {
     }
 }
 
+/// The user read some of the messages on the old phone. It does not matter
+/// what the new one had of the chat before it took in the whole backup.
+#[test]
+fn what_the_user_had_not_read_is_unread_after_an_import() {
+    #[derive(Clone, Copy, Debug)]
+    enum Before {
+        Nothing,
+        Sync {
+            locked: bool,
+        },
+        /// An import that ended after so many rows, and then the app was open.
+        Import(usize),
+    }
+    let talk = || {
+        let (mut world, alice, bob, chat) = talking();
+        let texts = ["1", "2", "3", "4"];
+        let sent = texts.map(|text| {
+            world.pass(MINUTE);
+            world.send(&bob, &chat, text).unwrap()
+        });
+        world.sync(&alice);
+        world.mark_read_to(&alice, &chat, &sent[1]).unwrap();
+        assert_eq!(world.unread(&alice, &chat), 2);
+        world.pass(MINUTE);
+        world.sync_all(&[&bob, &alice]);
+        (world, alice, bob, chat)
+    };
+    let count = {
+        let (mut world, alice, ..) = talk();
+        world.backup(&alice).len()
+    };
+    let synced = [true, false].map(|locked| Before::Sync { locked });
+    let ended = (0..=count).map(Before::Import);
+    for before in [Before::Nothing].into_iter().chain(synced).chain(ended) {
+        let (mut world, alice, bob, chat) = talk();
+        let rows = world.backup(&alice);
+        let keys = room_keys(&mut world, &alice);
+        let mut alice = match before {
+            Before::Nothing => world.blank_phone(alice, &[&bob]),
+            Before::Sync { locked } => synced_before(&mut world, alice, locked, &[&bob]),
+            Before::Import(rows_taken) => {
+                let mut new = world.blank_phone(alice, &[&bob]);
+                take_room_keys(&mut world, &new, keys.clone());
+                world.import(&mut new, &rows[..rows_taken], ImportSource::File);
+                new
+            }
+        };
+        world.sync(&bob);
+        world.send(&bob, &chat, "5").unwrap();
+        world.sync(&alice);
+        take_room_keys(&mut world, &alice, keys);
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        let numbers = ["1", "2", "3", "4", "5"].map(|text| ("bob", text));
+        assert_eq!(world.messages(&alice, &chat), said(&numbers), "{before:?}");
+        assert_eq!(world.unread(&alice, &chat), 3, "{before:?}");
+    }
+}
+
 /// The server has it: Bob gets it anyway.
 #[test]
 fn what_the_old_phone_sent_after_the_backup_does_not_wait_for_the_user() {
@@ -1194,7 +1250,8 @@ fn what_the_old_phone_sent_after_the_backup_does_not_wait_for_the_user() {
 /// is also what the old phone still had to ask for, and not at all in a chat
 /// with an account that the user blocked. When the first sync comes after the
 /// import, it says itself what it leaves out. A phone that found the chat
-/// before the import, and with it the peer, has asked once already.
+/// before the import, and with it the peer, has asked by then, and once more
+/// when it had the room keys.
 #[test]
 fn a_phone_looks_back_once_after_an_import() {
     let asked = |phone: &Phone| {
@@ -1204,8 +1261,8 @@ fn a_phone_looks_back_once_after_an_import() {
     let all = [
         (false, Some(true), 0, 1),
         (true, Some(true), 0, 0),
-        (false, Some(false), 1, 1),
-        (true, Some(false), 1, 0),
+        (false, Some(false), 2, 1),
+        (true, Some(false), 2, 0),
         (false, None, 0, 1),
     ];
     for (blocked, locked, before, after) in all {

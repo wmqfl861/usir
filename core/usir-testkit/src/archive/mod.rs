@@ -149,7 +149,7 @@ impl Data {
     }
 
     /// The mutation that adds `row`; `None` when there is something in its
-    /// place.
+    /// place, and the row is no better.
     fn missing(&self, row: ArchiveRow) -> Option<Mutation> {
         match row {
             ArchiveRow::Setting { key, value } => {
@@ -173,13 +173,14 @@ impl Data {
                 empty.then_some(Mutation::SetUnread { conversation, count })
             }
             ArchiveRow::Message(message) => {
-                let there = self.conversations.get(&message.conversation);
-                let channel = there.filter(|there| there.record.kind == ConversationKind::Channel);
-                let event = message.event_id.as_ref();
-                let is_there = channel
-                    .zip(event)
-                    .is_some_and(|(channel, event)| channel.of_event(event).is_some());
-                (!is_there).then_some(Mutation::InsertMessage(message))
+                let conversation = self.conversations.get(&message.conversation)?;
+                let is_channel = conversation.record.kind == ConversationKind::Channel;
+                let event = message.event_id.as_ref().filter(|_| is_channel);
+                let there = event.and_then(|event| conversation.of_event(event));
+                match there.or_else(|| conversation.messages.get(&message.id)) {
+                    Some(there) => there.better_copy(message).map(Mutation::PutMessage),
+                    None => Some(Mutation::InsertMessage(message)),
+                }
             }
         }
     }

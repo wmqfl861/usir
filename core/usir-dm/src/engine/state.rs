@@ -349,6 +349,8 @@ impl Core {
 
         self.load_lines(&conversations).await?;
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
+            // Keys may have come while nobody listened.
+            self.look_back(&id);
             self.take_up_later(&id);
             self.rules_due.insert(id.clone());
             self.refresh(&id).await;

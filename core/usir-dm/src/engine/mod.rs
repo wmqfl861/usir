@@ -142,6 +142,7 @@ mod jobs;
 mod link;
 mod messages;
 mod nudges;
+mod past;
 mod peers;
 mod progress;
 mod recalls;
@@ -169,7 +170,8 @@ use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
     AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, Signaling, Timestamp, UserId, UsirError,
+    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, Signaling, Timestamp, UserId,
+    UsirError,
 };
 
 #[cfg(doc)]
@@ -385,6 +387,7 @@ impl Engine {
             commands: received,
             settings: settings_changes(deps.archive.as_ref()).fuse(),
             items: deps.matrix.subscribe().fuse(),
+            keys: deps.matrix.room_keys().fuse(),
             syncs: synced,
             identity: deps.identity.subscribe().fuse(),
             signals: deps.signaling.subscribe().fuse(),
@@ -682,6 +685,7 @@ pub struct Runner {
     commands: mpsc::UnboundedReceiver<Command>,
     settings: Fuse<BoxStream<'static, ()>>,
     items: Fuse<BoxStream<'static, SyncItem>>,
+    keys: Fuse<BoxStream<'static, Vec<(RoomId, RoomKeyId)>>>,
     syncs: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     identity: Fuse<BoxStream<'static, IdentityEvent>>,
     signals: Fuse<BoxStream<'static, IncomingSignal>>,
@@ -698,6 +702,8 @@ enum Input {
     Done(Done),
     Identity(IdentityEvent),
     Item(SyncItem),
+    /// Room keys came, from wherever.
+    Keys(Vec<(RoomId, RoomKeyId)>),
     Signal(Box<IncomingSignal>),
     /// Something happened to a channel, or a step that nobody waits for is
     /// over.
@@ -732,6 +738,7 @@ impl Runner {
                 Input::Done(done) => self.core.on_done(done).await,
                 Input::Identity(event) => self.core.on_identity(event).await,
                 Input::Item(item) => self.core.on_item(item).await,
+                Input::Keys(keys) => self.core.on_room_keys(keys),
                 Input::Signal(signal) => self.core.on_signal(*signal).await,
                 Input::Channel(happened) => {
                     if let Some(happened) = happened {
@@ -782,6 +789,7 @@ impl Runner {
             command = self.commands.next() => command.map_or(Input::Closed, Input::Command),
             done = self.jobs.select_next_some() => Input::Done(done),
             item = self.items.select_next_some() => Input::Item(item),
+            keys = self.keys.select_next_some() => Input::Keys(keys),
             // An offer of the peer comes before the answer that it gave
             // later, which the connector takes in.
             signal = self.signals.select_next_some() => Input::Signal(Box::new(signal)),

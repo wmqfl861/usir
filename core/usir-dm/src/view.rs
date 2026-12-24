@@ -19,7 +19,7 @@ use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRec
 use usir_types::matrix::KeyRule;
 use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId, UsirError};
 
-use crate::chat::Chat;
+use crate::chat::{Chat, Place};
 use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
 use crate::engine::{Block, ChatAlert, ChatRequest, ChatState, Entry, OtherAccount};
 
@@ -192,37 +192,60 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
 pub async fn mark_read(archive: &dyn Archive, id: &ConversationId, last: &MessageId) -> Result<()> {
     let record = archive.conversation(id).await?;
     let chat = record.as_ref().and_then(Chat::from_record);
-    let chat = chat.ok_or_else(|| UsirError::not_found("no such direct chat"))?;
+    let mut chat = chat.ok_or_else(|| UsirError::not_found("no such direct chat"))?;
     let unread = archive.unread(id).await?;
-    let count = count_behind(archive, id, &chat.peer, last, unread).await?;
+    let place = read_place(archive, id, last).await?;
+    let count = count_unread(archive, id, &chat.peer, &place, unread).await?;
+    let mut mutations = Vec::new();
     if count < unread {
         let conversation = id.clone();
-        archive
-            .commit(vec![Mutation::SetUnread { conversation, count }])
-            .await?;
+        mutations.push(Mutation::SetUnread { conversation, count });
+    }
+    if chat.read_up_to(place) {
+        mutations.push(Mutation::PutConversation(chat.to_record()));
+    }
+    if !mutations.is_empty() {
+        archive.commit(mutations).await?;
     }
     Ok(())
 }
 
-/// How many messages are behind `anchor` that count as unread until the user
-/// has seen them: those of the peer that it did not take back. `most` are
-/// enough.
-pub(crate) async fn count_behind(
+/// Where a chat has `message`.
+pub(crate) async fn read_place(archive: &dyn Archive, id: &ConversationId, message: &MessageId) -> Result<Place> {
+    let message = archive.message(id, message).await?;
+    let message = message.ok_or_else(|| UsirError::not_found("no such message in the chat"))?;
+    Ok(Place::of(&message))
+}
+
+/// Whether a message of the other side counts as unread until the user has
+/// seen it. One that it took back does not, and neither does what was written
+/// before the chat came to this phone: the user had another one then.
+pub fn counts_as_unread(message: &MessageRecord) -> bool {
+    !message.is_note() && message.recalled_by().is_none() && message.marks().doubt.is_none()
+}
+
+/// How many such messages of `peer` are behind `place`. `most` are enough.
+pub(crate) async fn count_unread(
     archive: &dyn Archive,
     id: &ConversationId,
     peer: &UserId,
-    anchor: &MessageId,
+    place: &Place,
     most: u32,
 ) -> Result<u32> {
-    let counts =
-        |message: &MessageRecord| message.sender == *peer && !message.is_note() && message.recalled_by().is_none();
-    let (mut count, mut anchor) = (0, anchor.clone());
+    let limit = COUNT_AT_ONCE;
+    // Those of the same time, too: one can be behind `place`.
+    let position = Timestamp::from_millis(place.at.as_millis().saturating_sub(1));
+    let (mut count, mut window) = (0, Window::Since { position, limit });
     loop {
-        let limit = COUNT_AT_ONCE;
-        let messages = archive.messages(id, Window::After { anchor, limit }).await?;
-        count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
+        let messages = archive.messages(id, window).await?;
+        let of_peer = messages.iter().filter(|message| message.sender == *peer);
+        let unread = of_peer.filter(|message| counts_as_unread(message) && Place::of(message) > *place);
+        count = unread.fold(count, |count: u32, _| count.saturating_add(1));
         match messages.last() {
-            Some(last) if messages.len() == limit && count < most => anchor = last.id.clone(),
+            Some(last) if messages.len() == limit && count < most => {
+                let anchor = last.id.clone();
+                window = Window::After { anchor, limit };
+            }
             _ => return Ok(count),
         }
     }
