@@ -5,7 +5,6 @@
 
 use async_trait::async_trait;
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::M_USER_DEACTIVATED;
 use usir_types::server_api::ReauthScope;
 use usir_types::{Result, UsirError};
 
@@ -19,25 +18,21 @@ mod tests;
 impl Logins {
     /// Deletes the account on its server, after the second verification that
     /// this gives; `None` when that is done, because the account is a key
-    /// identity, whose key signs. `keep_messages` is about this phone, as in
+    /// identity, whose key signs, or because an earlier deletion has worked
+    /// whose answer got lost. `keep_messages` is about this phone, as in
     /// [`Account::log_out`].
     ///
     /// Fails with `USIR_AUTH_OWNS_COMMUNITIES` while the account owns one,
     /// and with `USIR_CLIENT_NO_SESSION` while another phone has it.
     pub async fn delete_account(&self, keep_messages: bool) -> Result<Option<Reauth>> {
         let account = self.account().clone();
+        if account.was_deleted(keep_messages).await? {
+            return Ok(None);
+        }
         if account.state().phase != Phase::SignedIn {
             return Err(UsirError::no_session());
         }
-        let deletion = Deletion { account, keep_messages };
-        match self.confirm(deletion).await {
-            // An earlier request has done it, and its answer got lost.
-            Err(refusal) if refusal.code == M_USER_DEACTIVATED => {
-                self.account().log_out(keep_messages).await?;
-                Ok(None)
-            }
-            confirmed => confirmed,
-        }
+        self.confirm(Deletion { account, keep_messages }).await
     }
 }
 

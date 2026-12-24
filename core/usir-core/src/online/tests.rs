@@ -16,7 +16,7 @@ use usir_types::{Clock, DeviceId, LifecycleState, NetworkState, UserId};
 
 use super::*;
 use crate::account::{Login, Phase, Reason};
-use crate::test_phone::{ALICE, Phone, World, code_for, eventually, stands};
+use crate::test_phone::{ALICE, Phone, World, code_for, delete_unheard, eventually, in_time, no_credential, stands};
 
 /// The app on a phone while it is open.
 struct App {
@@ -345,6 +345,43 @@ async fn an_account_that_the_user_deletes_is_not_taken_for_lost() {
     all_rest().await;
     assert_eq!(stands(&app.account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
     assert_eq!(*heard.lock().unwrap(), [Some(Reason::AccountDeleted)]);
+}
+
+/// Nobody heard whether the server has done it, until the syncs go on.
+#[tokio::test]
+async fn a_deletion_that_nobody_answered_comes_to_an_end() {
+    for keep in [false, true] {
+        let world = World::new();
+        let app = App::of_alice(&world).await;
+        let logins = app.phone.logins(&app.account);
+        let reauth = logins.delete_account(keep).await.unwrap().unwrap();
+        let code = code_for(&world, &reauth).await;
+        // Only the sync is at work.
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        delete_unheard(&world, 1, reauth.verify_code(&code, None)).await;
+        app.shows(Connection::Idle).await;
+        let phase = if keep { Phase::ReadOnly } else { Phase::SignedOut };
+        assert_eq!(stands(&app.account), (phase, Some(Reason::AccountDeleted)));
+    }
+
+    // It has not.
+    let world = World::new();
+    let app = App::of_alice(&world).await;
+    eventually(|| world.clock.pending_sleeps() == 1).await;
+    let before = app.phone.written();
+    world.server.set_reachable(false);
+    let failed = in_time(&world, app.account.delete(&no_credential(), false)).await;
+    failed.unwrap_err();
+    world.server.set_reachable(true);
+    let is_open = || app.phone.written() != before;
+    assert!(is_open());
+    for _ in 0..12 {
+        assert_eq!(stands(&app.account), (Phase::SignedIn, None));
+        eventually(|| world.clock.pending_sleeps() == 1).await;
+        world.clock.advance(Duration::from_secs(30));
+    }
+    eventually(|| !is_open()).await;
+    assert_eq!(stands(&app.account), (Phase::SignedIn, None));
 }
 
 #[tokio::test]

@@ -26125,6 +26125,13 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   /// which the core library does the rest. That, or this function for a
   /// key identity, fails with `USIR_AUTH_OWNS_COMMUNITIES` (`Conflict`)
   /// while the account owns a community.
+  ///
+  /// When the server does not answer, it may have deleted the account all
+  /// the same. The user can try again, on the same page or from the start:
+  /// this then gives `None` for any account that is gone already. The phone
+  /// finds out by itself as well, once it reaches the server, and the
+  /// session ends as `keep_messages` said
+  /// (`SessionReason::AccountDeleted`).
   Future<Reauth?> deleteAccount({required bool keepMessages}) => RustLib
       .instance
       .api

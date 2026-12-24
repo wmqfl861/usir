@@ -511,6 +511,11 @@ enum SessionReason {
 
   /// The account was deleted: on this phone, or the server said so when
   /// the user logged in again. [`SessionPhase::ReadOnly`].
+  ///
+  /// The app also gets this when the server's answer to
+  /// `AuthApi::delete_account` got lost and the phone finds out later that
+  /// it has worked. Then it can be [`SessionPhase::SignedOut`], too, when
+  /// the user wanted no messages to stay here: until the next login.
   accountDeleted,
 
   /// The operator suspended the account: it still gets messages, and can

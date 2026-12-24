@@ -11,8 +11,9 @@
 //!
 //! What the user does deletes data. What a server says deletes none: its word
 //! only ends the login, and the messages stay, to read, until the user
-//! decides. The one exception is a phone that was taking an account over which
-//! it did not have before.
+//! decides. There are two exceptions: a phone that was taking an account over
+//! which it did not have before, and one on which the user has just deleted
+//! the account, when the server's answer to that got lost.
 
 mod device;
 mod enter;
@@ -40,7 +41,7 @@ use usir_types::crypto::ReauthCredential;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{LoginResult, ServerAddress};
 use usir_types::{
-    Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, UserId, UsirError,
+    Archive, Clock, DeviceId, ErrorKind, Result, Rng, SecretStore, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
 
 pub use self::device::{KeptLogin, kept_login};
@@ -101,7 +102,8 @@ pub enum Reason {
     LogInAgain,
     /// The server does not know this phone any more.
     DeviceGone,
-    /// The account has been deleted.
+    /// The account has been deleted. Also of [`Phase::SignedOut`], when the
+    /// user learns of that only now, and nothing of it was to stay.
     AccountDeleted,
     /// This phone was taking the account over, and that came to nothing.
     TakeoverEnded,
@@ -457,24 +459,53 @@ impl Account {
     /// `credential` is that of a second verification for
     /// [`ReauthScope::Deactivate`](usir_types::server_api::ReauthScope::Deactivate).
     ///
-    /// As long as the server has not said that it is done, nothing changes
-    /// here. When its answer gets lost this asks again, for a few seconds and
+    /// As long as the server has not said that it is done, the state stays as
+    /// it is. When its answer gets lost this asks again, for a few seconds and
     /// each time that it is called: what the credential was used up for shows
-    /// then.
+    /// then. The phone also remembers what the user wanted. When the server
+    /// says within minutes, or as the first thing that the phone hears of it
+    /// again, that this login is over ([`Self::refused`]), it has deleted the
+    /// account, and the login ends here as if its answer had come, with
+    /// [`Reason::AccountDeleted`] in any case.
     ///
     /// Only for a phone that has the account ([`Phase::SignedIn`]), else fails
-    /// with `USIR_CLIENT_NO_SESSION`. Fails with `USIR_AUTH_OWNS_COMMUNITIES`,
-    /// after which the same credential still counts, and with
-    /// `USIR_AUTH_REAUTH_INVALID`. An error after the state has changed is as
-    /// one of [`Self::log_out`].
+    /// with `USIR_CLIENT_NO_SESSION`; where it is known that the account has
+    /// been deleted, this is [`Self::log_out`]. Fails with
+    /// `USIR_AUTH_OWNS_COMMUNITIES`, after which the same credential still
+    /// counts, and with `USIR_AUTH_REAUTH_INVALID`. An error after the state
+    /// has changed is as one of [`Self::log_out`].
     pub(crate) async fn delete(&self, credential: &ReauthCredential, keep_messages: bool) -> Result<()> {
         let inner = Arc::clone(&self.inner);
         self.run(inner.delete(credential.clone(), keep_messages)).await?
     }
 
+    /// Whether the account has been deleted already: by an earlier
+    /// [`Self::delete`] whose outcome nobody knew, which this then asks the
+    /// server for. If so, the login ends here as there.
+    pub(crate) async fn was_deleted(&self, keep_messages: bool) -> Result<bool> {
+        self.run(Arc::clone(&self.inner).was_deleted(keep_messages)).await?
+    }
+
+    /// The server has answered a request that this phone sent it as `device`
+    /// at `sent_at`, so that login still counts. When that is long after a
+    /// [`Self::delete`] whose outcome nobody knew, nothing came of it: what
+    /// ends the login later is something else.
+    pub(crate) async fn is_served(&self, device: &DeviceId, sent_at: Timestamp) {
+        let is_open = match self.inner.file.try_lock() {
+            Ok(held) => held.as_ref().is_some_and(|file| file.deletion().is_some()),
+            // The account is changing right now. The next answer will do.
+            Err(_) => false,
+        };
+        if is_open {
+            let inner = Arc::clone(&self.inner);
+            let _ = self.run(inner.login_still_counts(device.clone(), sent_at)).await;
+        }
+    }
+
     /// A server refused a request of `device`. When it says that the login is
     /// over ([`UsirError::is_login_over`]), and that login is the one here,
-    /// the account can only be read from now on. Anything else is not for
+    /// the account can only be read from now on, or it ends as the user wanted
+    /// who was just deleting it ([`Self::delete`]). Anything else is not for
     /// this.
     pub async fn refused(&self, device: &DeviceId, refusal: &UsirError) {
         if refusal.is_login_over() {

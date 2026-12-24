@@ -214,6 +214,7 @@ impl Inner {
                 id: login.device_id.clone(),
                 stores: stores.slot().clone(),
                 takeover: pending.then_some(PendingTakeover { had_messages }),
+                deletion: None,
             }),
         };
         let state = State {
