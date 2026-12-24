@@ -40,6 +40,9 @@ const CONTACTS: usize = 200;
 pub enum KeyInBackup {
     /// The one that the account has now: the backup is good.
     Current,
+    /// The new one that is about to replace that
+    /// ([`DeviceIdentity::next_key`]): the backup is good once it has.
+    Next,
     /// One that the account has replaced since.
     Earlier,
     /// That of another account.
@@ -143,9 +146,13 @@ impl DeviceIdentity {
     /// `user`, which is logged in here.
     async fn whose_key(&self, user: &UserId, backed_up: &Own) -> Result<KeyInBackup> {
         let key = backed_up.chain.current_key();
-        let own = unless_unreadable(self.own().await)?.flatten();
-        let keys = match own.filter(|own| own.user_id == *user) {
-            Some(own) => Some(own.chain.keys().to_vec()),
+        let public = unless_unreadable(self.public().await)?.flatten();
+        let next = public.as_ref().and_then(|public| public.next.as_ref());
+        if next.is_some_and(|next| next.chain.current_key() == key) {
+            return Ok(KeyInBackup::Next);
+        }
+        let keys = match public {
+            Some(public) => Some(public.own.chain.keys().to_vec()),
             None => self.declared_keys(user).await?,
         };
         Ok(match keys {

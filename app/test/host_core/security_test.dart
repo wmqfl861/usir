@@ -3,10 +3,9 @@
 // SecurityApi, the key identities of AuthApi and links, against the core
 // library built for this machine (`cargo build -p usir-ffi` in core/ first),
 // without a server: signing up and in with a key has its tests in
-// core/usir-ffi/ and core/usir-core/. What needs an account says so, and so
-// does what is not implemented yet. A function with a stream never fails: an
-// error it returned would reach no listener and surface as an error nobody
-// can catch.
+// core/usir-ffi/ and core/usir-core/. What needs an account says so. A
+// function with a stream never fails: an error it returned would reach no
+// listener and surface as an error nobody can catch.
 @Tags(['host-core'])
 library;
 
@@ -45,10 +44,6 @@ Future<List<Object>> _uncaughtErrors(Future<void> Function() body) {
   }, (error, _) => errors.add(error));
   return finished.future;
 }
-
-final _throwsUnsupported = throwsA(
-  isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.unsupported),
-);
 
 Matcher _fails(String code, ErrorKind kind) => throwsA(
   isA<UsirError>()
@@ -158,7 +153,13 @@ void main() {
       ),
       nobody,
     );
-    await expectLater(security.replaceKey(), _throwsUnsupported);
+    await expectLater(
+      security.prepareKeyReplacement(language: MnemonicLanguage.english),
+      nobody,
+    );
+    await expectLater(security.newKey(), nobody);
+    await expectLater(security.discardNewKey(), nobody);
+    await expectLater(security.replaceKey(), nobody);
   });
 
   test('the 12 words are read while the user types them', () {

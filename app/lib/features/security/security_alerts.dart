@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
+import '../keys/l10n/keys_localizations.dart';
 import '../recovery/l10n/recovery_localizations.dart';
 import 'l10n/security_localizations.dart';
 
@@ -19,6 +20,7 @@ String alertTitle(BuildContext context, SecurityAlert alert) {
     SecurityAlert.keyHistoryMissing => texts.securityAlertHistory,
     SecurityAlert.keyUnreadable => texts.securityAlertUnreadable,
     SecurityAlert.updateNeeded => texts.securityAlertUpdate,
+    SecurityAlert.keyReplaced => KeysLocalizations.of(context).keysReplaced,
     SecurityAlert.recoveryMissing => texts.securityAlertRecovery,
   };
 }
@@ -35,6 +37,7 @@ String alertText(BuildContext context, SecurityAlert alert) {
     SecurityAlert.keyHistoryMissing => texts.securityAlertHistoryText,
     SecurityAlert.keyUnreadable => texts.securityAlertUnreadableText,
     SecurityAlert.updateNeeded => texts.securityAlertUpdateText,
+    SecurityAlert.keyReplaced => KeysLocalizations.of(context).keysReplacedText,
     SecurityAlert.recoveryMissing => RecoveryLocalizations.of(
       context,
     ).recoveryIntro,
@@ -51,5 +54,6 @@ Tone alertTone(SecurityAlert alert) => switch (alert) {
   SecurityAlert.keyUnreadable => Tone.warning,
   SecurityAlert.earlierMessagesLost ||
   SecurityAlert.updateNeeded ||
+  SecurityAlert.keyReplaced ||
   SecurityAlert.recoveryMissing => Tone.info,
 };

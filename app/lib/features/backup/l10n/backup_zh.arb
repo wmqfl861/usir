@@ -545,9 +545,9 @@
   "@backupErrorNotOwn": {
     "description": "This file cannot be imported into the account on this phone"
   },
-  "backupErrorHalfReplaced": "更换密钥做到一半了。先把它做完，再导出。",
+  "backupErrorHalfReplaced": "正在更换密钥，换完才能导出。",
   "@backupErrorHalfReplaced": {
-    "description": "Nothing can be exported while the key of the account is only half replaced"
+    "description": "Nothing can be exported while this phone replaces the key of the account"
   },
   "backupLogIn": "用它登录",
   "@backupLogIn": {

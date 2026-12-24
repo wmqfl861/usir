@@ -64,7 +64,6 @@ void main() {
     );
 
     for (final (change, why) in [
-      (() => show(replacement: KeyReplacement.underWay), '正在更换密钥'),
       (() => show(alerts: [SecurityAlert.keyLeaked]), '你的密钥可能被别人拿到了'),
       (() => show(alerts: [SecurityAlert.identityReplaced]), '在别的地方被换过'),
     ]) {
@@ -76,12 +75,14 @@ void main() {
       expect(key('code.copy'), findsOneWidget);
     }
 
-    for (final (encryption, why) in [
-      (EncryptionState.unknown, '还在为这个账号准备加密'),
-      (EncryptionState.settingUp, '还在为这个账号准备加密'),
-      (EncryptionState.notHeld, '还没有这个账号的加密密钥'),
+    void lacks(EncryptionState encryption) => show(encryption: encryption);
+    for (final (change, why) in [
+      (() => lacks(EncryptionState.unknown), '还在为这个账号准备加密'),
+      (() => lacks(EncryptionState.settingUp), '还在为这个账号准备加密'),
+      (() => lacks(EncryptionState.notHeld), '还没有这个账号的加密密钥'),
+      (() => show(replacement: KeyReplacement.underWay), '正在更换密钥'),
     ]) {
-      show(encryption: encryption);
+      change();
       await settle(tester);
       expect(_shownCode(tester), isNull, reason: why);
       expect(find.textContaining(why), findsOneWidget);

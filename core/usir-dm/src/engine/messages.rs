@@ -333,10 +333,18 @@ impl Core {
                 self.strangers.remove(&peer);
             }
         }
-        for peer in self.phones.keys().cloned().collect::<Vec<_>>() {
+        for (peer, phones) in std::mem::take(&mut self.phones) {
             if !self.looks_for(&peer) {
-                self.phones.remove(&peer);
+                continue;
             }
+            let registered = self.registered(&peer).map(|registered| registered.master_key);
+            if registered.is_some_and(|master_key| master_key != phones.identity) {
+                // They belong to the identity before, and the next look, which
+                // can be an hour away, is for those as well.
+                self.tasks.start_over(&Task::FindPhones(peer), self.now());
+                continue;
+            }
+            self.phones.insert(peer, phones);
         }
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             self.align_told(&id);

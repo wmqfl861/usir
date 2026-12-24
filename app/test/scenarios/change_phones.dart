@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/shell/system_services.dart';
 
 import '../support/core_harness.dart';
 import 'first_start.dart';
@@ -18,13 +19,15 @@ import 'first_start.dart';
 ///
 /// Then the user logs in there themselves, and the account moves there. What
 /// was on their first phone can still be read on it, and is in use again once
-/// they have logged in on that one as before. The shell shows it in the end.
+/// they have logged in on that one as before. The shell shows it in the end,
+/// and the phone does [system] for it.
 Future<void> changePhones(
   WidgetTester tester, {
   required UsirApp core,
   required UsirApp other,
   required List<String> words,
   String? server,
+  SystemServices system = const NoSystemServices(),
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
   Future<void> comes(String key) =>
@@ -37,7 +40,7 @@ Future<void> changePhones(
   await tap('keys.logIn');
   await _logIn(tester, words);
 
-  await showApp(tester, core);
+  await showApp(tester, core, system: system);
   await tap('newPhone.strip');
   await tap('newPhone.remove');
   await tap('dialog.confirm');
@@ -51,7 +54,7 @@ Future<void> changePhones(
   await tap('waitingKey.go');
   await _use(tester);
 
-  await showApp(tester, core);
+  await showApp(tester, core, system: system);
   await tap('banner.readOnly');
   await tap('readOnly.logIn');
   await _logIn(tester, words);
@@ -59,7 +62,7 @@ Future<void> changePhones(
 
   await showApp(tester, other);
   await comes('banner.readOnly');
-  await showApp(tester, core);
+  await showApp(tester, core, system: system);
   await comes('tab.messages');
 }
 

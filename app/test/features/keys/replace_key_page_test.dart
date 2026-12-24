@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // A new key for a key identity: from what it does over its backup to where
-// it is in place, and back into it wherever it stopped.
+// it is in place, and back into it wherever it stopped. Once the server has
+// been told, the phone goes on without the user.
 
 @TestOn('linux')
 library;
@@ -40,25 +41,30 @@ final _make = key('replaceKey.make');
 final _open = key('replaceKey.open');
 final _drop = key('replaceKey.drop');
 final _go = key('replaceKey.go');
-final _pause = key('replaceKey.pause');
+final _again = key('replaceKey.again');
 final _done = key('replaceKey.done');
 
 /// A key identity on this phone; with [state] it has begun to replace its
-/// key, and has checked a backup of the new one if [isBackedUp].
+/// key, and has checked a backup of the new one if [isBackedUp]. The server
+/// answers with [serverError], or, if [isHeld], when the test says so.
 MockUsirApp _core({
   KeyReplacement state = KeyReplacement.none,
   bool isBackedUp = false,
   List<SecurityAlert> alerts = const [],
+  UsirError? serverError,
+  bool isHeld = false,
 }) {
-  final phone = MockPhone.keyIdentity(key: _key);
+  final phone = MockPhone.keyIdentity(key: _key)..serverError = serverError;
   final core = MockUsirApp(phone: phone);
+  core.securityApi.holdKeyReplacement = isHeld;
   phone.updateSecurity(keyReplacement: state, alerts: alerts);
   if (state != KeyReplacement.none) {
     core.securityApi.replacementKey = MockNewKey(
       phone: phone,
       userId: phone.session.value.userId!,
       key: _newKey,
-      isBackedUp: isBackedUp,
+      // Without a checked backup it does not get as far as the server.
+      isBackedUp: isBackedUp || state == KeyReplacement.underWay,
     );
   }
   return core;
@@ -97,16 +103,6 @@ void _report(MockTaskHandle task, String stage, [(int, int)? part]) =>
         stage: stage,
       ),
     );
-
-/// Puts the new key in place, up to where the server has not answered yet.
-Future<MockTaskHandle> _run(
-  WidgetTester tester,
-  MockSecurityApi security,
-) async {
-  security.holdKeyReplacement = true;
-  await tapOn(tester, _go);
-  return security.keyReplacementTask!;
-}
 
 void _picture(
   String name,
@@ -149,36 +145,27 @@ void main() {
 
   _picture(
     'replace_key_running',
-    () => _core(state: KeyReplacement.underWay, isBackedUp: true),
+    () => _core(state: KeyReplacement.underWay, isHeld: true),
     act: (tester, security) async {
-      final task = await _run(tester, security);
-      _report(task, 'messages', (2, 5));
+      _report(security.keyReplacementTask!, 'messages', (2, 5));
       await settle(tester);
     },
   );
 
   _picture(
-    'replace_key_half',
-    () => _core(state: KeyReplacement.underWay, isBackedUp: true),
-    act: (tester, security) async {
-      security.phone.serverError = MockErrors.offline;
-      await tapOn(tester, _go);
-    },
+    'replace_key_offline',
+    () =>
+        _core(state: KeyReplacement.underWay, serverError: MockErrors.offline),
   );
 
   _picture(
     'replace_key_done',
-    () => _core(state: KeyReplacement.underWay, isBackedUp: true),
-    act: (tester, _) => tapOn(tester, _go),
+    () => _core(alerts: const [SecurityAlert.keyReplaced]),
   );
 
   _picture(
     'replace_key_taken',
-    () => _core(state: KeyReplacement.underWay, isBackedUp: true),
-    act: (tester, security) async {
-      security.phone.serverError = _conflict;
-      await tapOn(tester, _go);
-    },
+    () => _core(state: KeyReplacement.underWay, serverError: _conflict),
   );
 
   testWidgets('goes in place once its 12 words were checked', (tester) async {
@@ -214,9 +201,11 @@ void main() {
     await tapOn(tester, key('replaceKey.export'));
     expect(find.byType(ExportBackupPage), findsOneWidget);
     await goBack(tester);
+    expect(core.phone.security.value.alerts, [SecurityAlert.keyReplaced]);
     await tapOn(tester, _done);
     expect(find.byType(ReplaceKeyPage), findsNothing);
     expect(find.byType(AccountAndBackupPage), findsOneWidget);
+    expect(core.phone.security.value.alerts, isEmpty);
   });
 
   testWidgets('goes in place once its key file was checked', (tester) async {
@@ -270,11 +259,12 @@ void main() {
     await tapOn(tester, _open);
     expect(find.byType(KeyBackupPage), findsNothing);
 
-    final half = _core(state: KeyReplacement.underWay, isBackedUp: true);
-    final halfSecurity = await _start(tester, half);
+    final ready = _core(state: KeyReplacement.prepared, isBackedUp: true);
+    final readySecurity = await _start(tester, ready);
+    await tapOn(tester, _open);
     systemOf(tester).owner = OwnerCheck.closed;
     await tapOn(tester, _go);
-    expect(halfSecurity.keyReplacementTask, isNull);
+    expect(readySecurity.keyReplacementTask, isNull);
   });
 
   testWidgets('waits when the user leaves before its backup is done', (
@@ -328,13 +318,18 @@ void main() {
     expect(find.text('没有换，还是原来的密钥'), findsOneWidget);
   });
 
-  testWidgets('says how far it is, and nobody leaves meanwhile', (
+  testWidgets('says how far it is, and goes on without the user', (
     tester,
   ) async {
-    final core = _core(state: KeyReplacement.prepared, isBackedUp: true);
+    final core = _core(
+      state: KeyReplacement.prepared,
+      isBackedUp: true,
+      isHeld: true,
+    );
     final security = await _start(tester, core);
     await tapOn(tester, _open);
-    final task = await _run(tester, security);
+    await tapOn(tester, _go);
+    final task = security.keyReplacementTask!;
     expect(find.text('正在告诉服务器'), findsOneWidget);
     for (final (stage, text) in [
       ('submit', '正在告诉服务器'),
@@ -345,46 +340,32 @@ void main() {
       await settle(tester);
       expect(find.text(text), findsOneWidget);
     }
-    await tester.binding.handlePopRoute();
-    await settle(tester);
-    expect(find.text('正在换密钥'), findsOneWidget);
-
-    task.finish();
-    await settle(tester);
-    expect(find.text('新的密钥换好了'), findsOneWidget);
-  });
-
-  testWidgets('can be stopped, and what that means depends on how far it is', (
-    tester,
-  ) async {
-    final core = _core(state: KeyReplacement.prepared, isBackedUp: true);
-    final security = await _start(tester, core);
-    await tapOn(tester, _open);
-    // Nothing was sent.
-    await _run(tester, security);
-    await tapOn(tester, _pause);
-    expect(_stateOf(core), KeyReplacement.prepared);
-    _expectText('备份没有问题');
-
-    // The server knows of it.
-    final task = await _run(tester, security);
-    _report(task, 'identity');
-    await settle(tester);
-    await tapOn(tester, _pause);
-    expect(_stateOf(core), KeyReplacement.underWay);
-    expect(find.text('密钥换到一半'), findsOneWidget);
+    _expectText('可以离开这一页');
     expect(_drop, findsNothing);
 
     await goBack(tester);
-    expect(find.text('换到一半'), findsOneWidget);
-    // On top of the pages, too.
-    await tapOn(tester, key('banner.keyReplacement'));
-    security.holdKeyReplacement = false;
-    await tapOn(tester, _go);
+    expect(find.text('正在换'), findsOneWidget);
+    expect(key('banner.keyReplacement'), findsOneWidget);
+    task.finish();
+    await settle(tester);
+    expect(core.phone.key, _newKey);
+    expect(key('banner.keyReplacement'), findsNothing);
+    await tapOn(tester, key('alert.keyReplaced'));
+    expect(find.text('销毁原来的备份'), findsOneWidget);
+    await tapOn(tester, _done);
+    expect(key('alert.keyReplaced'), findsNothing);
+  });
+
+  testWidgets('is at it at once when the user comes back', (tester) async {
+    final core = _core(state: KeyReplacement.underWay, isHeld: true);
+    final security = await _start(tester, core);
+    // The user has shown that the phone is theirs when it began.
+    expect(systemOf(tester).ownerReasons, isEmpty);
+    expect(find.text('正在告诉服务器'), findsOneWidget);
+    security.keyReplacementTask!.finish();
+    await settle(tester);
     expect(find.text('新的密钥换好了'), findsOneWidget);
     expect(core.phone.key, _newKey);
-    await tapOn(tester, _done);
-    expect(key('banner.keyReplacement'), findsNothing);
   });
 
   testWidgets('goes on after the network was gone', (tester) async {
@@ -393,30 +374,45 @@ void main() {
     await tapOn(tester, _open);
     core.phone.serverError = MockErrors.offline;
     await tapOn(tester, _go);
-    expect(find.text('密钥换到一半'), findsOneWidget);
-    _expectText('网络');
+    expect(find.text('正在换密钥'), findsOneWidget);
+    _expectText('连不上服务器');
+    await tapOn(tester, _again);
+    _expectText('连不上服务器');
 
     core.phone.serverError = null;
-    await tapOn(tester, _go);
+    await tapOn(tester, _again);
+    expect(find.text('新的密钥换好了'), findsOneWidget);
+
+    // Or the phone gets there by itself.
+    final other = _core(
+      state: KeyReplacement.underWay,
+      serverError: MockErrors.offline,
+    );
+    await _start(tester, other);
+    _expectText('连不上服务器');
+    other.securityApi.goOnReplacingKey();
+    await settle(tester);
     expect(find.text('新的密钥换好了'), findsOneWidget);
   });
 
   testWidgets('says that the account is gone when somebody was faster', (
     tester,
   ) async {
-    final core = _core(state: KeyReplacement.prepared, isBackedUp: true);
-    await _start(tester, core);
-    await tapOn(tester, _open);
-    core.phone.serverError = _conflict;
-    await tapOn(tester, _go);
-    expect(find.text('有人抢先换了密钥'), findsOneWidget);
-    _expectText('谁也收不回来');
-    _expectText('在这台手机上退出登录');
-    await tapOn(tester, key('replaceKey.export'));
-    expect(find.byType(ExportBackupPage), findsOneWidget);
-    await goBack(tester);
-    await tapOn(tester, _done);
-    expect(find.byType(ReplaceKeyPage), findsNothing);
+    for (final error in [_conflict, _superseded]) {
+      final core = _core(state: KeyReplacement.prepared, isBackedUp: true);
+      await _start(tester, core);
+      await tapOn(tester, _open);
+      core.phone.serverError = error;
+      await tapOn(tester, _go);
+      expect(find.text('有人抢先换了密钥'), findsOneWidget);
+      _expectText('谁也收不回来');
+      _expectText('在这台手机上退出登录');
+      await tapOn(tester, key('replaceKey.export'));
+      expect(find.byType(ExportBackupPage), findsOneWidget);
+      await goBack(tester);
+      await tapOn(tester, _done);
+      expect(find.byType(ReplaceKeyPage), findsNothing);
+    }
   });
 
   testWidgets('says that the app should be updated first', (tester) async {
@@ -441,6 +437,13 @@ const _conflict = UsirError(
   kind: ErrorKind.conflict,
   code: UsirErrorCodes.authKeyRotationConflict,
   message: 'the key was replaced by another one (mock core)',
+);
+
+/// The server took the new key, which somebody else has replaced since.
+const _superseded = UsirError(
+  kind: ErrorKind.unauthorized,
+  code: UsirErrorCodes.authKeySuperseded,
+  message: 'the new key was replaced as well (mock core)',
 );
 
 /// The account has had as many keys as there can be.

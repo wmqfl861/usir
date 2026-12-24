@@ -46,6 +46,10 @@ pub enum Concern {
     /// A later version of the app stored this device's key identity, or what
     /// leads to the key backups from before the key was replaced.
     UpdateNeeded,
+    /// The new key with which the user replaced the one of this key identity
+    /// is in place, and everything goes with it: the backups of the old one
+    /// open nothing any more. It stays until the user has read about it.
+    KeyReplaced,
 }
 
 /// How the account's own identity stands, by what this device knows.

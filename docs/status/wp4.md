@@ -160,7 +160,7 @@
   - 这样找出并改好真的客户端（WP3 的 `usir-matrix`）两处：第一次建加密身份时断了网，以后再也不上传，还说账号有身份；取回了私钥、给新手机签名那一下断了，以后一直报错。
   - 服务器藏起账号的身份时不生成新的；把重置之前的那一套摆回来，持有过后来那一套的手机不自动用回去（威胁模型 T37 到 T39）。
   - 自查看到别人签的声明（`leaked`、`foreign`），先记在本机再盖掉（`usir-security` 的 `standing.rs`、`provider/standing.rs`，规则在 identity.md“记在本机的”）。记的是哪把密钥别人也有，所以服务器把声明换回来也没有用，换掉了密钥才不再算数。`DeviceIdentity::standing()` 不联网，答 App 要提醒用户的几件事和二维码能不能出示，`old_key_use_was_read()` 是用户看过了。随备份文件和面对面迁移走。威胁模型 T40、R19。
-  - 更换过密钥、停在 `NotReset` 的，由 `DeviceIdentity::set_up_with()` 接着做完，WP7 写的，见 [WP7 的进度页](wp7.md)的“更换密钥”。App 现在调的还是 `set_up()`，随 C1 换过去。
+  - 更换过密钥、停在 `NotReset` 的，由 `DeviceIdentity::set_up_with()` 接着做完，WP7 写的，见 [WP7 的进度页](wp7.md)的“更换密钥”。App 登录以后做的也是它。
 - 种子搬到了安全存储里更严的一级（ADR 0018 第 4 条，WP9 的 `SecretAccess::WhileUnlocked`），锁着的手机被人拿走、攻破了系统，也拿不走账号（威胁模型 T41、R20，新的攻击者 G）。
   - 原来的一个秘密拆成两个（`usir-security` 的 `own.rs`）：`identity.seed` 只有种子，手机解锁着才读得到；`identity.key` 是服务器也知道的账号 ID、当前公钥和更换链，锁着时照样收消息。断在两次写入之间，剩下的种子谁的也不算。
   - 锁着时要用种子的操作答 `USIR_SECRET_STORE_LOCKED`，什么也不改，等用户解锁了再来；`set_up()` 把不用种子的几步做完，别的下次接着做。读不到不算丢了，不提醒用户。

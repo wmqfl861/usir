@@ -113,8 +113,8 @@ void main() {
     phone.updateSecurity(alerts: [SecurityAlert.oldKeyUsed]);
     phone.updateSecurity(keyReplacement: KeyReplacement.prepared);
     phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    phone.updateSecurity(keyReplacement: KeyReplacement.none);
     phone.updateSecurity(
-      keyReplacement: KeyReplacement.none,
       encryption: EncryptionState.notHeld,
       alerts: [SecurityAlert.identityReplaced],
     );
@@ -124,11 +124,14 @@ void main() {
       false,
       true,
       false,
+      true,
       false,
     ]);
     expect(seen.first.link, contains(phone.session.value.userId!));
-    // Copying the link stays possible until the identity is gone.
+    // Copying the link stays possible until the key in it is on its way out,
+    // or the identity is gone.
     expect(seen[1].link, seen.first.link);
+    expect(seen[3].link, isNull);
     expect(seen.last.link, isNull);
   });
 
@@ -675,12 +678,24 @@ void main() {
       );
       await key.answerQuiz(words: key.quizAnswer);
 
+      final states = <KeyReplacement>{};
+      final subscription = security.securityState().listen(
+        (state) => states.add(state.keyReplacement),
+      );
+      addTearDown(subscription.cancel);
       final task = await security.replaceKey();
       final stages = task.progress().map((p) => p.stage).toList();
-      expect(state(), KeyReplacement.underWay);
       await task.wait();
       expect((await stages).last, 'messages');
-      expect(state(), KeyReplacement.none);
+      await pumpEventQueue();
+      expect(states, [
+        KeyReplacement.prepared,
+        KeyReplacement.underWay,
+        KeyReplacement.none,
+      ]);
+      // The old key is no secret any more, and that is over.
+      expect(phone.security.value.alerts, [SecurityAlert.keyReplaced]);
+      await security.dismissAlert(alert: SecurityAlert.keyReplaced);
       expect(phone.security.value.alerts, isEmpty);
       expect(await security.newKey(), isNull);
       expect(await security.devices(), [_thisPhone]);
@@ -737,6 +752,25 @@ void main() {
       core.securityApi.holdKeyReplacement = false;
       await (await security.replaceKey()).wait();
       expect(state(), KeyReplacement.none);
+    });
+
+    test('goes on without the user, who hears of it', () async {
+      final next = await prepare();
+      core.securityApi.holdKeyReplacement = true;
+      final task = await security.replaceKey();
+      expect(state(), KeyReplacement.prepared);
+      core.securityApi.keyReplacementTask!.report(_progress('submit'));
+      await pumpEventQueue();
+      core.securityApi.keyReplacementTask!.finish(MockErrors.offline);
+      await expectLater(task.wait(), throwsA(MockErrors.offline));
+      expect(phone.security.value.encryption, EncryptionState.settingUp);
+
+      core.securityApi.goOnReplacingKey();
+      expect(phone.key, next.key);
+      expect(phone.security.value.encryption, EncryptionState.ready);
+      expect(state(), KeyReplacement.none);
+      expect(phone.security.value.alerts, [SecurityAlert.keyReplaced]);
+      await expectLater(security.replaceKey(), _throwsNotFound);
     });
 
     test('goes on while the account is suspended', () async {

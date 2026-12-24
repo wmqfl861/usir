@@ -71,6 +71,23 @@ impl Account {
         Ok(key.filter(|key| account.is_none_or(|known| known.user_id == *key.user_id())))
     }
 
+    /// The key that is about to replace the one of [`Self::key_to_log_in_again`],
+    /// once the server may have it. It logs in when that has taken it, and the
+    /// answer got lost. `None` when there is none, or nobody can read it any
+    /// more. Fails as [`StoredKey::read`] otherwise.
+    pub(crate) async fn submitted_key(&self) -> Result<Option<StoredKey>> {
+        match StoredKey::read_submitted(&*self.inner.secrets).await {
+            Err(e) if e.code == identity_codes::KEY_IDENTITY_UNREADABLE => Ok(None),
+            key => key,
+        }
+    }
+
+    /// `key` as [`StoredKey::as_known_here`] has it. A key that waits, or that
+    /// nobody can read, is for [`Self::may_enter_with_key`] to tell.
+    pub(crate) async fn as_known_here(&self, key: StoredKey) -> Result<StoredKey> {
+        key.as_known_here(&*self.inner.secrets).await
+    }
+
     /// Whether the key identity `user_id` can log in here at all: there is no
     /// account on this phone, or nothing is left of it but its messages or an
     /// archive that nobody can open. [`Self::may_enter_with_key`] says more,

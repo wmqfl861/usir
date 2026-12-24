@@ -116,6 +116,9 @@ pub(super) struct News {
     /// A later version of the app wrote the transition secret. This one looks
     /// again at every start, and that goes away when it can read it.
     pub(super) needs_update: bool,
+    /// Everything goes with the new key with which the user has replaced the
+    /// last one on this device.
+    pub(super) replaced: bool,
 }
 
 impl DeviceIdentity {
@@ -248,7 +251,9 @@ impl DeviceIdentity {
         };
         let is_made = taken.is_some() && renewal.has_key_backup;
         if !is_made && self.takes_over(recovery).await? {
-            return self.go_on_as_another(renewal, opener).await;
+            // The answer to the last of it may have got lost.
+            let is_own = taken.is_some();
+            return self.go_on_as_another(renewal, is_own, opener).await;
         }
         let master_key = match taken {
             Some(master_key) => master_key,
@@ -290,8 +295,12 @@ impl DeviceIdentity {
         let is_expected = renewal.why == Why::Replaced && !renewal.saw_transition;
         let is_missing = is_expected && backups == OldKeyBackups::Missing;
         let lost = renewal.lost || is_missing && !self.is_another_phone_there().await?;
-        self.tell(|news| news.finished(&backups, lost), Some(set_renewal(None)))
-            .await?;
+        let is_replaced = renewal.why == Why::Replaced;
+        let finished = |news: &mut News| {
+            news.finished(&backups, lost);
+            news.replaced |= is_replaced;
+        };
+        self.tell(finished, Some(set_renewal(None))).await?;
         self.note_new_storage().await?;
         // Unless it went when the server took the new key.
         let _ = self.delete_replaced_seed().await;
@@ -313,16 +322,22 @@ impl DeviceIdentity {
     }
 
     /// What is left for this device after [`Self::takes_over`], besides what
-    /// every phone does that the user has logged in on.
-    async fn go_on_as_another(&self, renewal: &Renewal, opener: &Opener) -> Result<()> {
+    /// every phone does that the user has logged in on. `is_own` says whether
+    /// this device has made that identity itself.
+    async fn go_on_as_another(&self, renewal: &Renewal, is_own: bool, opener: &Opener) -> Result<()> {
         self.crypto.discard_outbound_room_keys().await?;
         if self.check_own(opener).await? != OwnDeclaration::Published {
             self.publish_unless_suspended(opener).await?;
         }
         self.crypto.resume_after_key_rotation().await?;
         self.finish_replacing().await?;
-        let lost = renewal.lost;
-        self.tell(|news| news.lost |= lost, Some(set_renewal(None))).await?;
+        let is_rebuilt = is_own && !renewal.is_out && renewal.why == Why::Rebuilt;
+        let finished = |news: &mut News| {
+            news.rebuilt |= is_rebuilt;
+            news.lost |= renewal.lost;
+            news.replaced |= renewal.why == Why::Replaced;
+        };
+        self.tell(finished, Some(set_renewal(None))).await?;
         let _ = self.delete_replaced_seed().await;
         Ok(())
     }

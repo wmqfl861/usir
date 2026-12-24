@@ -34,7 +34,7 @@ use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
 use super::quiet::QuietKeeper;
 use super::security::SecurityKeeper;
-use super::set_up::{Contact, Restoring, keep_set_up};
+use super::set_up::{AtKeys, Contact, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
@@ -118,9 +118,10 @@ impl Modules {
         self.security.look().await;
     }
 
-    /// The user starts to bring the keys of the account to this phone.
-    pub(super) fn start_restoring(&self) -> Restoring {
-        Restoring::new(&self.contact)
+    /// The user begins to do something with the keys of the account, and waits
+    /// for it.
+    pub(super) fn user_is_at_keys(&self) -> AtKeys {
+        AtKeys::new(&self.contact)
     }
 
     /// Deletes a community that the account is out of from this phone, with
@@ -304,6 +305,7 @@ impl AtWork {
         ));
         others.spawn(keep_set_up(
             identity.clone(),
+            login.clone(),
             turn.clone(),
             contact.subscribe(),
             set_up_says,
