@@ -6,6 +6,7 @@ mod communities;
 mod devices;
 mod key_backup;
 mod modules;
+mod notices;
 mod profile;
 mod reset;
 mod security;

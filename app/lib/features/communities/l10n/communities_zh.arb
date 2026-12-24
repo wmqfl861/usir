@@ -352,7 +352,7 @@
   "@communitiesAnswer": {
     "description": "Label of the field for the answer to the question."
   },
-  "communitiesAnswerSeen": "回答不加密，审核的人看得到，经手的服务器也看得到。",
+  "communitiesAnswerSeen": "回答不加密，除了审核的人，社群里别的人和经手的服务器也可能看到。申请处理完或者撤回以后就删掉。",
   "@communitiesAnswerSeen": {
     "description": "Below the field for the answer to the question."
   },
@@ -360,7 +360,7 @@
   "@communitiesJoinSeen": {
     "description": "Below the button that joins a community."
   },
-  "communitiesApplySeen": "审核的人会看到你的名字和账号 ID。",
+  "communitiesApplySeen": "审核的人会看到你的名字和账号 ID，社群里别的人也查得到。",
   "@communitiesApplySeen": {
     "description": "Below the button that applies to a community."
   },

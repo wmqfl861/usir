@@ -2,8 +2,8 @@
 
 // PushApi against the core library built for this machine (`cargo build -p
 // usir-ffi` in core/ first), without an account: the core library keeps where
-// the phone is reached. What needs messages is not implemented yet and says
-// so.
+// the phone is reached. What needs messages is tested in
+// core/usir-core/src/online/tests/.
 @Tags(['host-core'])
 library;
 
@@ -16,10 +16,6 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/push.dart';
 
 import '../support/core_harness.dart';
-
-final _throwsUnsupported = throwsA(
-  isA<UsirError>().having((e) => e.kind, 'kind', ErrorKind.unsupported),
-);
 
 void main() {
   setUpAll(loadHostCore);
@@ -75,15 +71,12 @@ void main() {
     expect(await next(), const PushState(registered: false));
   });
 
-  test('nothing is unread, and a notice leads nowhere', () async {
+  test('without an account nobody knows of any message', () async {
     expect(await push.badge().first, 0);
     expect(await push.placeOf(roomId: '!room:usir.test'), isNull);
-  });
-
-  test('the rest is not implemented yet', () async {
-    await expectLater(
-      push.received(roomId: '!room:usir.test', eventId: r'$event'),
-      _throwsUnsupported,
+    expect(
+      await push.received(roomId: '!room:usir.test', eventId: r'$event'),
+      isTrue,
     );
   });
 }

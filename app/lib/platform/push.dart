@@ -95,6 +95,8 @@ enum NoticeProblem {
 ///
 /// It does so only while an account is in use here and the user allows
 /// notices: before that no push service hears of this phone.
+///
+/// It also has the phone put the number of unread messages on the app's icon.
 class PhonePush {
   /// Starts at once.
   PhonePush(this._core) {
@@ -108,6 +110,9 @@ class PhonePush {
       _online = _isOnline(connection);
       if (_online && !wasOnline && _refused) _update();
     });
+    _badge = _core.push().badge().listen(
+      (number) => _system.invokeMethod<void>('badge', number),
+    );
     // The user may come back from the settings of the phone.
     _lifecycle = AppLifecycleListener(onResume: _update);
   }
@@ -122,6 +127,7 @@ class PhonePush {
   late final StreamSubscription<Object?> _heard;
   late final StreamSubscription<SessionState> _session;
   late final StreamSubscription<Connection> _connection;
+  late final StreamSubscription<int> _badge;
   late final AppLifecycleListener _lifecycle;
 
   bool _inUse = false;
@@ -189,6 +195,7 @@ class PhonePush {
     _heard.cancel();
     _session.cancel();
     _connection.cancel();
+    _badge.cancel();
     _lifecycle.dispose();
     _tapped.close();
     _problem.dispose();

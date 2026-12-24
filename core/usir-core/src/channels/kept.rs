@@ -14,6 +14,7 @@ use usir_types::{
 
 use super::work::is_message;
 use super::{Start, counts_as_unread, is_copy, read_up_to};
+use crate::content::{names, names_everyone};
 
 /// The module that these records belong to.
 const MODULE: &str = "channel";
@@ -112,6 +113,15 @@ impl KeptChannel {
         };
         let seen = read_up_to(archive, &event.room_id).await?;
         Ok(counts_as_unread(&kept, me) && seen.is_none_or(|seen| kept.timestamp > seen))
+    }
+
+    /// Whether `event`, a message of somebody else for whom the rule vouches,
+    /// mentions the user `me`: by name, or as the owner or an admin who
+    /// mentions everyone.
+    pub fn mentions(&self, me: &UserId, event: &RoomEvent) -> bool {
+        let content = &event.content;
+        let is_from_admin = || self.community.role_of(&event.sender).is_admin();
+        names(content, me) || (names_everyone(content) && is_from_admin())
     }
 }
 

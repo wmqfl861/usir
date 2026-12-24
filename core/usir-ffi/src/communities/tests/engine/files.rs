@@ -318,15 +318,9 @@ async fn the_page_says_how_much_space_there_is() {
     let event = two.alice.sends(&two.room, file("章程.pdf")).await;
     page.lists(&["章程.pdf"]).await;
     let counts = |claim_id: &str, size| {
-        let file = CommunityFile {
-            claim_id: claim_id.to_owned(),
-            mxc_uri: "mxc://fake.usir.test/abc".to_owned(),
-            size,
-            user_id: UserId::new(two.alice.user.clone()),
-            uploaded: Timestamp::from_millis(1),
-            channel_key: Some("files".to_owned()),
-            event_id: Some(event.clone()),
-        };
+        let sender = UserId::new(two.alice.user.clone());
+        let mut file = file_of(&sender, claim_id, "files", size, Timestamp::from_millis(1));
+        file.event_id = Some(event.clone());
         server.add_file(&space, file);
     };
     for (wait, used) in [(2, 1234), (8, 1300)] {

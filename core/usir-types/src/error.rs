@@ -127,6 +127,10 @@ pub mod codes {
     /// See [`M_FORBIDDEN`]. The server does not have what it was asked for:
     /// it is older than this app.
     pub const M_UNRECOGNIZED: &str = "M_UNRECOGNIZED";
+    /// The address for a file has one already, or gets it right now.
+    pub const M_CANNOT_OVERWRITE_MEDIA: &str = "M_CANNOT_OVERWRITE_MEDIA";
+    /// The address for a file is reserved, and nothing is there yet.
+    pub const M_NOT_YET_UPLOADED: &str = "M_NOT_YET_UPLOADED";
 }
 
 /// What some codes of the server come with, for the text that the app shows.

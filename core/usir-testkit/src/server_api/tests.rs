@@ -165,7 +165,7 @@ impl ServerHarness for FakeHarness {
     async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String {
         let name = format!("file{}", self.next());
         let file = file_of(&session.user_id, &name, channel_key, size, self.clock.now());
-        let address = file.mxc_uri.clone();
+        let address = file.uri.as_str().to_owned();
         self.server.add_file(&community.space_id, file);
         address
     }

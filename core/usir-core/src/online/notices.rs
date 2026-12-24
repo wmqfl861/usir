@@ -8,14 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use futures::stream::{BoxStream, once, pending, select};
+use futures::stream::{BoxStream, once, pending, select, unfold};
+use tokio::sync::watch;
 use usir_store::SqlArchive;
 use usir_types::archive::ArchiveChange;
 use usir_types::clock::timeout;
 use usir_types::{Archive, CommunityRef, ConversationId, RoomId};
 
 use super::present::{Present, changes_only};
-use super::{Connection, Online};
+use super::{Announced, Connection, Online};
 
 /// How long to look for the conversation of a room that is not there yet.
 const LOOK_FOR: Duration = Duration::from_secs(10);
@@ -95,13 +96,18 @@ impl Online {
         }
     }
 
-    /// How many messages are unread in all conversations together: now, and
-    /// whenever that is something else.
+    /// How many messages are unread in all conversations together, with those
+    /// that notifications told of and that are not here yet ([`Announced`]):
+    /// now, and whenever that is something else. Also when it is the same
+    /// again, and a notification may have put another number on the app's icon
+    /// since.
     pub fn unread(&self) -> BoxStream<'static, u32> {
-        changes_only(self.follow(|present| match present.archive() {
-            Some(archive) => unread_in(archive.clone()),
-            None => once(ready(0)).boxed(),
-        }))
+        let forgotten = self.forgotten.clone();
+        let counts = self.follow(move |present| match present.archive() {
+            Some(archive) => unread_in(archive.clone(), forgotten.clone()),
+            None => once(ready((0, 0))).boxed(),
+        });
+        changes_only(counts).map(|(_, count)| count).boxed()
     }
 }
 
@@ -124,8 +130,10 @@ async fn place_in(present: Present, room: RoomId) -> Option<Place> {
     })
 }
 
-/// The sum of the unread counts in `archive`, now and after each change.
-fn unread_in(archive: Arc<SqlArchive>) -> BoxStream<'static, u32> {
+/// The unread messages of `archive` and those announced beside it: now, after
+/// each change, and whenever the latter were forgotten, with how many times that
+/// was.
+fn unread_in(archive: Arc<SqlArchive>, forgotten: watch::Receiver<u64>) -> BoxStream<'static, (u64, u32)> {
     let counts = |changes: Vec<Vec<ArchiveChange>>| {
         let mut changes = changes.iter().flatten();
         let is_count = |change: &ArchiveChange| {
@@ -137,13 +145,19 @@ fn unread_in(archive: Arc<SqlArchive>) -> BoxStream<'static, u32> {
         ready(changes.any(is_count).then_some(()))
     };
     let changes = archive.changes().ready_chunks(AT_ONCE).filter_map(counts);
+    let forgets = unfold(forgotten.clone(), async |mut forgotten| {
+        forgotten.changed().await.ok()?;
+        Some(((), forgotten))
+    });
     let count = move |()| {
         let archive = archive.clone();
+        let times = *forgotten.borrow();
         // After an error the next change may do.
         async move {
-            let total = archive.total_unread().await.ok()?;
-            Some(u32::try_from(total).unwrap_or(u32::MAX))
+            let badge = Announced::beside(archive.dir()).badge(&*archive).await;
+            Some((times, badge.ok()?))
         }
     };
+    let changes = select(changes, forgets);
     once(ready(())).chain(changes).filter_map(count).boxed()
 }

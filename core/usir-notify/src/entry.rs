@@ -14,11 +14,12 @@ use futures::FutureExt;
 use serde_json::json;
 use tokio::runtime::Builder;
 use usir_core::account::{KeptLogin, kept_login};
+use usir_core::online::Announced;
 use usir_core::{PhoneFile, SystemClock, install_tls_provider};
 use usir_matrix::{MatrixConfig, MatrixReader};
 use usir_store::SqlArchive;
 use usir_types::matrix::EventReader;
-use usir_types::{Archive, Result, SecretStore, UsirError};
+use usir_types::{Result, SecretStore, UsirError};
 #[cfg(any(target_os = "android", test))]
 use {
     crate::connection::{Phone, Told, stay_connected},
@@ -29,7 +30,7 @@ use {
     usir_types::ErrorKind,
 };
 
-use crate::{AppData, Notice, Outcome, Text, notice};
+use crate::{AppData, Kept, Notice, Outcome, Text, notice};
 
 /// The most that reading a message may put on the stack. It takes only as much
 /// memory as it needs of this.
@@ -74,7 +75,11 @@ async fn app_data(data_dir: &Path, secrets: &Arc<dyn SecretStore>) -> Result<Opt
     } = login;
     let settings = PhoneFile::open(data_dir).await?.follow();
     let language = settings.borrow().language;
-    let archive = SqlArchive::open_to_read(&archive, &**secrets).await?;
+    let kept = SqlArchive::open_to_read(&archive, &**secrets).await?.map(|kept| Kept {
+        announced: Announced::beside(&archive.dir),
+        archive: Box::new(kept),
+        key: store_key.clone(),
+    });
     let reader = async move {
         let config = MatrixConfig::new(account.server.url, store_dir);
         let reader = MatrixReader::open(&config, &store_key, &session).await?;
@@ -83,7 +88,7 @@ async fn app_data(data_dir: &Path, secrets: &Arc<dyn SecretStore>) -> Result<Opt
     Ok(Some(AppData {
         me: account.user_id,
         language,
-        archive: archive.map(|archive| Box::new(archive) as Box<dyn Archive>),
+        archive: kept,
         reader: reader.boxed(),
     }))
 }
@@ -340,8 +345,11 @@ mod tests {
         let little = json!({
             "outcome": "read",
             "is_news": true,
+            "badge": 1,
+            "number": 1,
             "title": "Garden",
             "community": "Birds",
+            "mentions_me": false,
             "kind": "message",
         });
         assert_eq!(notice(CHANNEL), little);
@@ -351,10 +359,13 @@ mod tests {
         let much = json!({
             "outcome": "read",
             "is_news": true,
+            "badge": 1,
+            "number": 1,
             "language": "zh-Hans",
             "title": "Garden",
             "community": "Birds",
             "sender": "Carol",
+            "mentions_me": false,
             "kind": "text",
             "text": "hello",
         });
@@ -362,8 +373,11 @@ mod tests {
         let nudge = json!({
             "outcome": "read",
             "is_news": true,
+            "badge": 1,
+            "number": 0,
             "language": "zh-Hans",
             "title": "Bob",
+            "mentions_me": false,
             "kind": "nudge",
         });
         assert_eq!(notice(CHAT), nudge);

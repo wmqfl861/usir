@@ -57,7 +57,8 @@ use serde_json::Value;
 
 use crate::crypto::ReauthCredential;
 use crate::identity::{IdentityPublicKey, ReauthPurpose};
-use crate::{CommunityRef, DeviceId, Result, RoomId, Timestamp, UserId, UsirError};
+use crate::media::{MediaClaim, MediaDeclaration};
+use crate::{CommunityRef, DeviceId, EventId, Result, RoomId, Timestamp, UserId, UsirError};
 
 pub use communities::{
     CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
@@ -439,6 +440,54 @@ pub trait ServerApi: Send + Sync {
     async fn listing_status(&self, space_id: &RoomId) -> Result<ListingStatus> {
         let _ = space_id;
         Err(UsirError::unsupported("listing_status"))
+    }
+
+    /// Says what the account is about to upload, so that the server checks its
+    /// limits and sets the space aside ([`crate::media`]). Saying the same
+    /// about an address again gives the same claim. Needs a login.
+    ///
+    /// Fails
+    /// - with `USIR_MEDIA_TOO_LARGE` and `max_bytes` when the server takes no
+    ///   file that large;
+    /// - with `USIR_MEDIA_QUOTA_EXCEEDED`, `scope`, `limit_bytes` and
+    ///   `used_bytes` when there is no room for it;
+    /// - with `USIR_MEDIA_NOT_ALLOWED` when the account may not put it there;
+    /// - with `USIR_USAGE_LIMIT_EXCEEDED` when the server lets the account
+    ///   upload nothing more;
+    /// - with `USIR_MEDIA_ADDRESS_INVALID` when the address is not reserved
+    ///   for the account (any more), or something is there.
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        let _ = declaration;
+        Err(UsirError::unsupported("declare_media"))
+    }
+
+    /// Says which event of the account shows the file of the claim
+    /// `claim_id`: the message, the state event with a community's picture, or
+    /// the account's own membership of the space with its picture there.
+    /// `None` for the picture of the global profile, which has to show it by
+    /// now. From then on the file goes when its event is deleted; one event
+    /// can show several. Confirming the same again changes nothing. Needs a
+    /// login.
+    ///
+    /// Fails with `USIR_MEDIA_CLAIM_EXPIRED` when it comes too late and with
+    /// `USIR_MEDIA_CLAIM_NOT_FOUND` when there is no such claim: the server
+    /// has deleted the file. Fails with `InvalidInput` `M_INVALID_PARAM` when
+    /// the event is not one that can show it, or the server has nothing of
+    /// that event yet.
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        let _ = (claim_id, shown_by);
+        Err(UsirError::unsupported("confirm_media"))
+    }
+
+    /// Gives up the claim `claim_id`, and has the server delete its file: for
+    /// what nobody sent in the end, and for a picture that another one took
+    /// the place of. A file in a message goes with the message. Needs a login.
+    ///
+    /// Fails with `USIR_MEDIA_CLAIM_NOT_FOUND` when there is no such claim, as
+    /// when it was given up before.
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        let _ = claim_id;
+        Err(UsirError::unsupported("release_media"))
     }
 
     /// How much the files of the account take on this server, and those in

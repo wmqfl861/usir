@@ -174,16 +174,16 @@ impl PushApi {
         Ok(())
     }
 
-    /// A signal came while the app is in the foreground. The core library gets
-    /// the message at once if it is not here yet.
+    /// A signal came while the app is in the foreground. The message comes
+    /// with the next sync, if it is not here yet.
     ///
-    /// Returns whether to show a notice all the same: not when the user is
-    /// looking at the end of that conversation, nor for an event that needs no
-    /// notice.
+    /// Returns whether to show a notice all the same: not when the user is in
+    /// that conversation, wherever in it, also with another page on top. This
+    /// does not say whether `event_id` is worth one: the native code looks at
+    /// the event itself before it shows a notice.
     pub async fn received(&self, room_id: String, event_id: String) -> Result<bool, UsirError> {
-        let _ = (room_id, event_id);
-        // Until the core library syncs (WP3) nobody knows.
-        Err(UsirError::unsupported("the app does not get messages yet"))
+        let _ = event_id;
+        Ok(!self.core.is_on_screen(&RoomId::new(room_id)))
     }
 
     /// Where a tap on the notice about `room_id` leads; `None` when this
@@ -197,7 +197,11 @@ impl PushApi {
 
     /// The number on the app's icon: how it is now first, then every change.
     /// It counts what the app itself shows as unread in conversations that are
-    /// not muted, and it is 0 without an account.
+    /// not muted, and it is 0 without an account. What notices told of while
+    /// the app was closed counts from the start, also before the app has it.
+    ///
+    /// The app puts each number on the icon, also one that is the same as the
+    /// one before: a notice may have put another there.
     pub fn badge(&self, sink: StreamSink<u32>) -> Result<(), UsirError> {
         let unread = self.core.online.unread();
         self.core.forward(unread, sink);

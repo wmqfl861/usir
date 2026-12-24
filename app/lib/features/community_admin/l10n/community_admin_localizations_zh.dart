@@ -87,7 +87,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminReason => '理由（可以不写）';
 
   @override
-  String get adminReasonSeen => '对方看得到。理由不加密，经手的服务器也看得到。';
+  String get adminReasonSeen => '对方看得到。理由不加密，社群里别的人和经手的服务器也可能看到。';
 
   @override
   String get adminPreparing => '正在准备邀请';
@@ -545,7 +545,8 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminQuestionNone => '没有设置';
 
   @override
-  String get adminQuestionText => '申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密。';
+  String get adminQuestionText =>
+      '申请加入的人会看到这个问题，回答随申请一起送来，审核的时候看得到。问题和回答都不加密，社群里别的人也可能看到。申请处理完或者撤回以后，回答就删掉。';
 
   @override
   String get adminQuestionField => '问题（不写就不问）';
