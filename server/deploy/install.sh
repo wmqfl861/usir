@@ -1722,12 +1722,24 @@ EOF
 write_push_config() {
   local site=$HOME_DIR/config/push.caddy file=$HOME_DIR/config/push.yaml
   local log=$HOME_DIR/config/usir_push_log.py urgency=$HOME_DIR/config/usir_push_urgency.py
+  local roots=$HOME_DIR/config/push-certs/ca-certificates.crt
   if [ -z "$PUSH_DOMAIN" ]; then
     echo "# No push gateway on this server (install.sh --push-domain)." >"$site.new"
     mv "$site.new" "$site"
     rm -f "$file" "$log" "$urgency"
+    rm -rf "${roots%/*}"
     return
   fi
+  # The root certificates in Sygnal's image are as old as the image, which seldom changes. The
+  # gateway gets those of the server's own, which come with every version of Synapse (issue
+  # 828; compose.yaml puts them in place).
+  install -d -m 0755 "${roots%/*}"
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --user "$SYNAPSE_UID:$SYNAPSE_UID" \
+    --entrypoint cat "$IMAGE" /etc/ssl/certs/ca-certificates.crt >"$roots.new" || true
+  grep -q '^-----BEGIN CERTIFICATE-----$' "$roots.new" ||
+    die "Synapse 的镜像里没有取到根证书，推送网关要用它们。看上面的错误，改好后再运行一次"
+  mv "$roots.new" "$roots"
   install -m 0644 "$here/ingress/push.caddy" "$site"
   install -m 0644 "$here/push/usir_push_log.py" "$log"
   install -m 0644 "$here/push/usir_push_urgency.py" "$urgency"
