@@ -161,7 +161,7 @@ impl Engine {
         let came_along = if read {
             None
         } else {
-            self.came_along(space, membership).await
+            self.came_along(space, membership).await?
         };
         let sender_name = match by {
             Some(by) => self.name_along(space, by).await,
@@ -222,21 +222,38 @@ impl Engine {
     /// An invitation gives no picture: anybody can send one, and the server
     /// that has the picture would learn that somebody looks at it. Who
     /// applied saw it before.
-    async fn came_along(&self, room: &RoomId, membership: Membership) -> Option<(String, Vec<StateEntry>)> {
-        if !self.is_space(room).await.ok()? {
-            return None;
+    async fn came_along(&self, room: &RoomId, membership: Membership) -> Result<Option<(String, Vec<StateEntry>)>> {
+        if at_hand(self.is_space(room).await)? != Some(true) {
+            return Ok(None);
         }
-        let creator = self.matrix.room_creator(room).await.ok()??;
-        let server_name = creator.server_name()?.to_owned();
-        let picture = (membership == Membership::Knock).then_some("m.room.avatar");
+        let creator = self.matrix.room_creator(room).await?;
+        let Some((creator, server_name)) = creator.and_then(|creator| {
+            let server_name = creator.server_name()?.to_owned();
+            Some((creator, server_name))
+        }) else {
+            return Ok(None);
+        };
+        let mut shown = vec![events::SETTINGS, "m.room.name", "m.room.topic"];
+        if membership == Membership::Knock {
+            shown.push("m.room.avatar");
+        }
+        let state = at_hand(self.state_here(room, &creator, &shown).await)?;
+        Ok(state.map(|state| (server_name, state)))
+    }
+
+    /// What this device has of the state of `room` of these types since the
+    /// last sync. Who sent it when it cannot tell: that counts as `creator`.
+    pub(super) async fn state_here(
+        &self,
+        room: &RoomId,
+        creator: &UserId,
+        event_types: &[&str],
+    ) -> Result<Vec<StateEntry>> {
         let mut state = Vec::new();
-        for event_type in [events::SETTINGS, "m.room.name", "m.room.topic"]
-            .into_iter()
-            .chain(picture)
-        {
-            if let Some(content) = self.matrix.state(room, event_type, "").await.ok()? {
+        for event_type in event_types {
+            if let Some(content) = self.matrix.state(room, event_type, "").await? {
                 state.push(StateEntry {
-                    event_type: event_type.to_owned(),
+                    event_type: (*event_type).to_owned(),
                     state_key: String::new(),
                     sender: creator.clone(),
                     event_id: None,
@@ -245,7 +262,7 @@ impl Engine {
                 });
             }
         }
-        Some((server_name, state))
+        Ok(state)
     }
 
     /// Whether `room` is a community's space by what this device has of its
@@ -290,5 +307,18 @@ impl Engine {
         let gone = [RECORD_PREFIX, DEVICE_RECORD_PREFIX].map(|prefix| Self::set_record(prefix, space, None));
         self.archive.commit(gone.into()).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+}
+
+/// What this device read of a room in its own store: nothing when it does not
+/// have the room, or the account is out of it. When the store itself failed,
+/// whoever handed the item over has to hear of it, and hands it over again;
+/// otherwise the community would be missing until the server speaks of it
+/// anew.
+pub(super) fn at_hand<T>(read: Result<T>) -> Result<Option<T>> {
+    match read {
+        Ok(read) => Ok(Some(read)),
+        Err(e) if matches!(e.kind, ErrorKind::NotFound | ErrorKind::Forbidden) => Ok(None),
+        Err(e) => Err(e),
     }
 }

@@ -364,7 +364,7 @@ async fn admins_who_are_out_neither_get_nor_have_reports() {
     assert_eq!(w.inbox(&w.ann), []);
     // The app closes before it has let go of them.
     let ann = w.ann.restart(&w.c).await;
-    ann.engine.start().await.unwrap();
+    ann.engine.begin().await.unwrap();
     assert_eq!(w.records(&ann).await, 1);
     ann.engine.tick().await.unwrap();
     assert_eq!(w.records(&ann).await, 0);
@@ -537,7 +537,7 @@ impl World {
         let client = self.c.server.logged_in_client(member.id.localpart().unwrap()).await;
         client.recover(secret).await.unwrap();
         let phone = Member::new(&self.c, client, member.archive.clone(), member.id.clone());
-        phone.engine.start().await.unwrap();
+        phone.engine.begin().await.unwrap();
         phone.settle().await;
         phone
     }
@@ -626,7 +626,7 @@ async fn a_report_goes_out_when_the_network_is_back() {
     let waits = &ReportDelivery::Waiting;
     assert_eq!(deliveries(&sent), [("owner", waits), ("ann", waits)]);
     let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(bob.engine.sent_reports(&w.c.space), [sent]);
     assert!(bob.engine.next_deadline().unwrap() <= w.c.clock.now());
 
@@ -708,7 +708,7 @@ async fn two_calls_at_once_send_and_confirm_a_report_once() {
 
     let knobs = Knobs::default();
     let owner = w.owner.restart_flaky(&w.c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     owner.settle().await;
     let (one, other) = futures::join!(owner.engine.tick(), owner.engine.tick());
     assert_eq!(new_reports(&one.unwrap()) + new_reports(&other.unwrap()), 1);
@@ -742,7 +742,7 @@ async fn the_end_of_the_login_takes_nothing_back() {
     w.knobs.unreachable.lock().unwrap().extend(unreachable);
     assert!(w.bob.engine.tick().await.unwrap_err().is_login_over());
     let bob = w.bob.restart(&w.c).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(bob.engine.next_deadline(), Some(start + HOUR * 6));
 }
 
@@ -757,7 +757,7 @@ async fn a_report_goes_on_after_its_reporter_left() {
     w.bob.settle().await;
     w.online();
     let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     w.opens(&bob).await;
     assert_eq!(w.went_to().len(), 2);
     w.opens(&w.owner).await;
@@ -829,7 +829,7 @@ async fn a_report_taken_off_the_list_goes_out_no_more() {
     assert_eq!(w.went_to(), []);
 
     let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(bob.engine.sent_reports(space), []);
     // It counts towards the limit until the day is over.
     assert_eq!(bob.engine.next_deadline(), Some(start + DAY));
@@ -888,7 +888,7 @@ async fn a_report_held_back_can_be_confirmed_after_a_restart() {
     w.report().await;
     w.went_to();
     let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     let error = bob.engine.confirm_identity(&w.ann.id).await.unwrap_err();
     assert_eq!(error.kind, ErrorKind::NotFound);
     bob.engine.tick().await.unwrap();
@@ -1107,7 +1107,7 @@ async fn only_those_who_got_the_report_confirm_it() {
     w.sends(&w.owner, &w.bob.id, REPORT_ACK, ack).await;
     assert_eq!(w.bob.settle().await, []);
     let bob = w.bob.restart(&w.c).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(bob.engine.sent_reports(&w.c.space), [w.sent()]);
 }
 
@@ -1430,7 +1430,7 @@ async fn a_report_waits_until_the_phone_can_check_it() {
     w.owner.contacts.broken.store(true, Ordering::SeqCst);
     w.opens(&w.owner).await;
     let owner = w.owner.restart(&w.c).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     for minutes in [1, 2, 4] {
         owner.engine.tick().await.unwrap();
         assert_eq!(w.inbox(&owner), []);
@@ -1476,7 +1476,7 @@ async fn a_report_waits_until_the_phone_has_read_the_community() {
     w.c.service.send_state(&w.c.space, roles).await.unwrap();
     w.knobs.state_unreadable.store(true, Ordering::SeqCst);
     let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     let spam = w.spam();
     let another = bob.engine.report(&w.c.space, &spam, ReportReason::Scam, None);
     let waits = &ReportDelivery::Waiting;
@@ -1508,7 +1508,7 @@ async fn a_report_from_a_community_that_is_gone_ends_after_a_week() {
     w.online();
     w.c.server.delete_room(&w.c.space).unwrap();
     let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
-    bob.engine.start().await.unwrap();
+    bob.engine.begin().await.unwrap();
     assert_eq!(bob.engine.next_deadline(), Some(ends));
     w.c.clock.set(ends);
     assert_eq!(new_reports(&bob.engine.tick().await.unwrap()), 1);
@@ -1527,7 +1527,7 @@ async fn reports_outlast_a_start_without_a_network() {
     let knobs = Knobs::default();
     knobs.state_unreadable.store(true, Ordering::SeqCst);
     let owner = w.owner.restart_flaky(&w.c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     w.report().await;
     // It cannot tell yet that Carl is no member.
     let carl = w.c.cross_signed_member("carl").await;
@@ -1574,7 +1574,7 @@ async fn the_reports_of_a_community_that_cannot_be_read_stay() {
         };
         member.archive.commit(vec![unreadable]).await.unwrap();
         let phone = member.restart(&w.c).await;
-        phone.engine.start().await.unwrap();
+        phone.engine.begin().await.unwrap();
         assert_eq!(phone.engine.next_deadline(), None);
         phone.engine.tick().await.unwrap();
         assert_eq!(w.records(&phone).await, 1);
@@ -1593,7 +1593,7 @@ async fn a_message_that_cannot_be_looked_up_now_is_not_gone() {
 
     let knobs = Knobs::default();
     let owner = w.owner.restart_flaky(&w.c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     offline(&knobs, true);
     w.report().await;
     w.opens(&owner).await;
@@ -1633,7 +1633,7 @@ async fn the_phone_keeps_so_many_reports() {
         }
         w.owner.archive.commit(all).await.unwrap();
         let owner = w.owner.restart(&w.c).await;
-        owner.engine.start().await.unwrap();
+        owner.engine.begin().await.unwrap();
         w.report().await;
         owner.settle().await;
         let kept = w.records(&owner).await - waiting - listed;
@@ -1647,7 +1647,7 @@ async fn a_report_shows_before_its_confirmation_is_out() {
     let w = World::new("open").await;
     let knobs = Knobs::default();
     let owner = w.owner.restart_flaky(&w.c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     let offline = (w.bob.id.clone(), UsirError::network("no network"));
     knobs.unreachable.lock().unwrap().extend([offline]);
     w.report().await;
@@ -1688,7 +1688,7 @@ async fn a_report_dealt_with_goes_after_a_month() {
     done(true).await;
     // It was done yesterday, and the phone has it so after a restart.
     let restarted = w.owner.restart(&w.c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert_eq!(w.inbox(&restarted), w.inbox(&w.owner));
     let gone = w.c.clock.now() + DAY * 29;
     assert_eq!(restarted.engine.next_deadline(), Some(gone));

@@ -383,7 +383,7 @@ async fn invitations_stop_when_the_keys_change_midway() {
 
     // The app restarts, and goes on by itself with what it checked before.
     let owner = owner.restart_flaky(&c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     owner.settle().await;
     c.server.replace_identity(&dave.id).unwrap();
     knobs.online();
@@ -397,7 +397,7 @@ async fn invitations_stop_when_the_keys_change_midway() {
     // That stays so: over a restart, and for longer than it goes on with
     // others.
     let owner = owner.restart_flaky(&c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     owner.settle().await;
     c.clock.advance(CONTINUE_FOR + Duration::from_secs(1));
     owner.engine.tick().await.unwrap();
@@ -642,7 +642,7 @@ async fn invitations_stop_for_what_a_direct_chat_registered_since() {
     let sent = owner.engine.complete_invites(&c.space, users, &()).await.unwrap();
     assert_eq!(sent[0].1.invited, ["files"]);
     let owner = owner.restart_flaky(&c, &knobs).await;
-    owner.engine.start().await.unwrap();
+    owner.engine.begin().await.unwrap();
     knobs.offline_after(1);
     let sent = owner.engine.complete_invites(&c.space, users, &()).await.unwrap();
     assert_eq!(sent[0].1.invited, ["general"]);
@@ -991,7 +991,7 @@ async fn a_backup_takes_along_the_communities_but_not_what_is_at_hand() {
     backup.commit(vec![record]).await.unwrap();
     let phone = c.server.logged_in_client("owner").await;
     let phone = Member::new(&c, phone, backup, owner.id.clone());
-    phone.engine.start().await.unwrap();
+    phone.engine.begin().await.unwrap();
     assert_eq!(phone.view(&c).state, CommunityState::Member);
     phone.settle().await;
     let waiting = phone.engine.waiting(&c.space).unwrap();
