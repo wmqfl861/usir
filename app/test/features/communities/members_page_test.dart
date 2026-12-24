@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/communities/member_parts.dart';
 import 'package:usir_app/features/communities/members_page.dart';
@@ -394,6 +395,31 @@ void main() {
       expect(agree, findsNothing);
       await tapOn(tester, key('member.report'));
       expect(find.byType(ReportPage), findsNothing);
+    });
+
+    testWidgets('can be verified and blocked by a suspended account', (
+      tester,
+    ) async {
+      final chatting = chats();
+      final core = signedIn(communities(), chats: chatting)
+        ..phone.suspend(MockPhone.suspension());
+      await pumpPage(
+        tester,
+        core,
+        const MemberPage(communityId: hiking, memberId: 'cleo'),
+      );
+      expect(canTap(tester, key('member.chat')), isFalse);
+      await tapOn(tester, key('member.report'));
+      expect(find.byType(ReportPage), findsNothing);
+
+      await tapOn(tester, key('member.verify'));
+      expect(find.byType(VerifyInPersonPage), findsOneWidget);
+      await tapOn(tester, find.byType(CloseButton));
+      final blocked = <List<BlockedAccount>>[];
+      addTearDown(chatting.blockedAccounts().listen(blocked.add).cancel);
+      await tapOn(tester, key('member.block'));
+      await tapOn(tester, agree);
+      expect(blocked.last.single.name, 'Cleo');
     });
   });
 }

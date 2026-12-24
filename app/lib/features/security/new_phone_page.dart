@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
@@ -65,7 +66,8 @@ class _NewPhonePageState extends State<NewPhonePage> {
       stream: (core) => core.sessionState(),
       builder: (context, session) => switch ((session, state.login)) {
         // The other phone has made it.
-        (SessionState(phase: SessionPhase.readOnly), _) => const ReadOnlyPage(),
+        (SessionState(phase: SessionPhase.readOnly, isLoggedIn: false), _) =>
+          const ReadOnlyPage(),
         (SessionState(:final newPhone?), final login?)
             when newPhone.deviceId != _stopped =>
           ListenableBuilder(
@@ -73,7 +75,7 @@ class _NewPhonePageState extends State<NewPhonePage> {
             builder: (context, _) =>
                 _logsIn(context, newPhone, login, state.guard),
           ),
-        (SessionState(phase: SessionPhase.signedIn), final login?) => _isOver(
+        (SessionState(isLoggedIn: true), final login?) => _isOver(
           context,
           login,
         ),

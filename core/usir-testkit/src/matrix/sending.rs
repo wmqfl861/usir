@@ -146,12 +146,14 @@ impl FakeMatrixClient {
             }
         }
         server.takes_messages().map_err(not_sent)?;
-        server.require_joined(room, me)?;
         let now = server.clock.now();
         let sent = id.and_then(|id| server.rooms.get(room)?.sent_as(&sender, id, now));
         let event_id = match sent {
+            // Like Synapse, which looks at the sender only after that.
             Some(event) => event,
             None => {
+                server.require_good_standing(me)?;
+                server.require_joined(room, me)?;
                 // Without an ID of the caller the client makes one up, which
                 // the server gives back all the same.
                 let made_up = || MessageId::new(format!("made-up-{}", server.rooms[room].timeline.len()));

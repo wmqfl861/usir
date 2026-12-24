@@ -28,6 +28,7 @@ class OutsidePage extends StatelessWidget {
     super.key,
     required this.community,
     required this.readOnly,
+    required this.loggedIn,
     required this.join,
     required this.leave,
     required this.block,
@@ -40,8 +41,12 @@ class OutsidePage extends StatelessWidget {
   /// The community.
   final CommunityView community;
 
-  /// Whether nothing can be done now.
+  /// Whether the account can only be read, so that the user cannot get in.
   final bool readOnly;
+
+  /// Whether this phone is logged in, which is all that it takes to be done
+  /// with the community.
+  final bool loggedIn;
 
   /// Accepting the invitation.
   final UserAction join;
@@ -158,17 +163,19 @@ class OutsidePage extends StatelessWidget {
       onPressed: readOnly ? null : () => _again(context),
     );
     // One thing at a time.
-    final off = readOnly || join.running || leave.running || block.running;
+    final busy = join.running || leave.running || block.running;
+    final mayJoin = !readOnly && !busy;
+    final mayLeave = loggedIn && !busy;
     return switch (community.state) {
       CommunityState_Invited() => [
         NamelessNote(
           text: texts.communitiesOwnNameless(memberName(context, null)),
-          readOnly: off,
+          readOnly: !mayJoin,
           child: UsirButton(
             key: const Key('outside.accept'),
             label: texts.communitiesAccept,
             busy: join.running,
-            onPressed: off ? null : onAccept,
+            onPressed: mayJoin ? onAccept : null,
           ),
         ),
         UsirButton(
@@ -176,7 +183,7 @@ class OutsidePage extends StatelessWidget {
           label: texts.communitiesDecline,
           rank: ButtonRank.secondary,
           busy: leave.running,
-          onPressed: off ? null : onDecline,
+          onPressed: mayLeave ? onDecline : null,
         ),
         if (community.invitedBy case final inviter?)
           UsirButton(
@@ -185,7 +192,7 @@ class OutsidePage extends StatelessWidget {
             rank: ButtonRank.plain,
             danger: true,
             busy: block.running,
-            onPressed: off ? null : () => onBlock(inviter),
+            onPressed: mayLeave ? () => onBlock(inviter) : null,
           ),
       ],
       CommunityState_Applied() => [
@@ -194,7 +201,7 @@ class OutsidePage extends StatelessWidget {
           label: texts.communitiesWithdraw,
           rank: ButtonRank.secondary,
           busy: leave.running,
-          onPressed: readOnly ? null : onWithdraw,
+          onPressed: loggedIn ? onWithdraw : null,
         ),
       ],
       CommunityState_Rejected() => [again(texts.communitiesApplyAgain)],

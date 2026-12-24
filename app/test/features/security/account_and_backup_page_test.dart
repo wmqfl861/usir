@@ -297,6 +297,26 @@ void main() {
     expect(_opens(tester, 'account.guard'), isTrue);
   });
 
+  testWidgets('a suspended account has it all', (tester) async {
+    final phone = MockPhone.regular()..suspend(MockPhone.suspension());
+    await showOn(tester, phone, page());
+    expect(key('banner.readOnly'), findsOneWidget);
+    for (final row in ['account.guard', 'account.recovery', 'account.reset']) {
+      expect(_opens(tester, row), isTrue, reason: row);
+    }
+
+    final other = MockPhone.keyIdentity()..suspend(MockPhone.suspension());
+    await showOn(tester, other, page());
+    for (final row in [
+      'account.checkWords',
+      'account.checkFile',
+      'account.saveFile',
+      'account.replaceKey',
+    ]) {
+      expect(_opens(tester, row), isTrue, reason: row);
+    }
+  });
+
   testWidgets('an account that can only be read has nothing to set', (
     tester,
   ) async {

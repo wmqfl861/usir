@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How the account shows in each community: its nickname there, and later
-//! its picture.
+//! How the account shows in each community: its nickname and its picture
+//! there. What becomes of the file of the picture is in [`super::pictures`].
 //!
 //! What the account wants to show is room account data of the space
 //! ([`events::PROFILE`]): every device of the account gets it, and it is
@@ -24,10 +24,12 @@
 //! waits longer each time: a server that never shows what it was told would
 //! otherwise get no rest.
 
+use usir_types::MediaUri;
 use usir_types::matrix::ReplacedState;
 
 use super::manage::{Permission, text};
 use super::*;
+use crate::events::{Picture, ProfileChange};
 
 /// The least a device waits before it corrects what it did not cause.
 pub(super) const FIRST_LOOK: Duration = Duration::from_secs(2);
@@ -136,7 +138,7 @@ pub(super) struct Look {
 
 impl Look {
     /// Looks at `at`, or earlier if it was going to.
-    fn by(&mut self, at: Timestamp) {
+    pub(super) fn by(&mut self, at: Timestamp) {
         self.at = Some(self.at.map_or(at, |planned| planned.min(at)));
     }
 
@@ -171,6 +173,13 @@ async fn let_others_go() {
 }
 
 impl Followed {
+    /// The account data of the space says `content` about how the account
+    /// wants to show. Whether that is news.
+    fn adopt_profile(&mut self, content: &Value, now: Timestamp) -> bool {
+        self.pictures.adopt(events::parse_own_picture(content), now);
+        self.profile.adopt(events::parse_profile(content))
+    }
+
     /// This device joined `room`, the space or a channel, where the account
     /// shows as in its global profile now.
     pub(super) fn show_after_join(&mut self, room: &RoomId, now: Timestamp) {
@@ -203,29 +212,50 @@ impl Engine {
     /// `Forbidden` for somebody who is not a member.
     pub async fn set_nickname(&self, space: &RoomId, nickname: Option<&str>) -> Result<Vec<Update>> {
         let nickname = nickname.map(|name| text(name, events::MAX_NAME)).transpose()?;
+        self.set_profile(space, ProfileChange::Nickname(nickname)).await
+    }
+
+    /// Gives the account the picture `picture` in one community, which it has
+    /// uploaded for that, or takes it away for `None`; otherwise as
+    /// [`Self::set_nickname`]. The engine sees to the claim from here on, and
+    /// to that of the picture before.
+    ///
+    /// When this fails and the picture does not come to show, its file goes
+    /// within a day.
+    pub async fn set_avatar(&self, space: &RoomId, picture: Option<&Picture>) -> Result<Vec<Update>> {
+        self.set_profile(space, ProfileChange::Picture(picture)).await
+    }
+
+    async fn set_profile(&self, space: &RoomId, change: ProfileChange<'_>) -> Result<Vec<Update>> {
         let _op = self.ops.lock().await;
         self.may(space, &Permission::Community(Action::SetCommunityProfile))?;
-        let content = self.keep(space, nickname).await?;
-        {
-            let rooms = self.shown_rooms(space);
-            let mut inner = self.lock();
-            let f = inner.followed.get_mut(space).ok_or_else(not_followed)?;
-            f.profile.adopt(events::parse_profile(&content));
-            f.profile.to_write.extend(rooms);
-            f.look = Look::default();
-            f.look.by(self.clock.now());
-        }
+        self.show_as(space, change).await?;
         // It stands from here on: what does not work now is left to `tick`.
         let _ = self.show_in(space, space).await;
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
     }
 
-    /// Has the account keep `nickname` for the community. Gives what it keeps
+    /// Has the account show itself with `change` in the community from now
+    /// on; [`Engine::tick`] writes it into the rooms.
+    pub(super) async fn show_as(&self, space: &RoomId, change: ProfileChange<'_>) -> Result<()> {
+        let content = self.keep(space, change).await?;
+        let rooms = self.shown_rooms(space);
+        let now = self.clock.now();
+        let mut inner = self.lock();
+        let f = inner.followed.get_mut(space).ok_or_else(not_followed)?;
+        f.adopt_profile(&content, now);
+        f.profile.to_write.extend(rooms);
+        f.look = Look::default();
+        f.look.by(now);
+        Ok(())
+    }
+
+    /// Has the account keep `change` for the community. Gives what it keeps
     /// from now on.
-    async fn keep(&self, space: &RoomId, nickname: Option<&str>) -> Result<Value> {
+    async fn keep(&self, space: &RoomId, change: ProfileChange<'_>) -> Result<Value> {
         let kept = self.matrix.room_account_data(space, events::PROFILE).await?;
-        let content = events::with_nickname(kept, nickname);
+        let content = events::with_change(kept, change);
         self.matrix
             .set_room_account_data(space, events::PROFILE, content.clone())
             .await?;
@@ -233,11 +263,12 @@ impl Engine {
     }
 
     /// Has the account keep the nickname that this device knows once more:
-    /// its server has lost that with the community.
+    /// its server has lost that with the community. A picture that it had
+    /// only since the backup is lost with it.
     pub(super) async fn keep_nickname(&self, space: &RoomId) -> Result<()> {
         let wanted = self.profile_in(space).map(|profile| profile.wanted);
         if let Some(nickname) = wanted.and_then(|wanted| wanted.displayname) {
-            self.keep(space, Some(&nickname)).await?;
+            self.keep(space, ProfileChange::Nickname(Some(&nickname))).await?;
         }
         Ok(())
     }
@@ -262,9 +293,10 @@ impl Engine {
 
     /// Whether what the account wants to show is news to this device.
     fn take_in_profile(&self, space: &RoomId, content: &Value) -> bool {
+        let now = self.clock.now();
         let mut inner = self.lock();
         let followed = inner.followed.get_mut(space);
-        followed.is_some_and(|f| f.profile.adopt(events::parse_profile(content)))
+        followed.is_some_and(|f| f.adopt_profile(content, now))
     }
 
     /// The account's own member event in `room`, the space or a channel of
@@ -276,7 +308,14 @@ impl Engine {
             let Some(f) = inner.followed.get_mut(space) else {
                 return;
             };
-            if !f.profile.is_off(content) || membership(content) != Some(Membership::Join) {
+            if membership(content) != Some(Membership::Join) {
+                return;
+            }
+            let picture = content.get("avatar_url").and_then(Value::as_str);
+            if room == space && picture.is_some() && picture == f.pictures.unconfirmed().map(MediaUri::as_str) {
+                f.look.by(now);
+            }
+            if !f.profile.is_off(content) {
                 return;
             }
             // This device joined it, and could not write it before the sync.
@@ -319,10 +358,11 @@ impl Engine {
     }
 
     /// Looks over the rooms of a community in which the account wants to
-    /// show something of its own: what this device saw before it stopped and
-    /// had not corrected yet it does not remember.
+    /// show something of its own, or has put a picture: what this device saw
+    /// before it stopped and had not corrected yet it does not remember.
     pub(super) fn look_after_start(&self, space: &RoomId) {
-        if self.profile_in(space).is_some_and(|p| !p.is_blank()) {
+        let has_something = |f: &Followed| !f.profile.is_blank() || !f.pictures.is_empty();
+        if self.lock().followed.get(space).is_some_and(has_something) {
             self.look_soon(space);
         }
     }
@@ -405,8 +445,10 @@ impl Engine {
                 Err(_) => {}
             }
         }
+        // Not before all rooms show the account with its new picture.
+        let is_done = !stopped && self.settle_pictures(space).await.is_ok();
         let _op = self.ops.lock().await;
-        if stopped {
+        if !is_done {
             self.look_failed(space);
         } else {
             self.looked(space, corrected);

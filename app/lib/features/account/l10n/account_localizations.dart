@@ -165,7 +165,7 @@ abstract class AccountLocalizations {
   /// **'使用规则'**
   String get accountRules;
 
-  /// Link to the privacy notice on the website.
+  /// Link to the privacy policy on the website.
   ///
   /// In zh, this message translates to:
   /// **'隐私说明'**
@@ -999,35 +999,89 @@ abstract class AccountLocalizations {
   /// **'服务器的运营者暂停了这个账号。它还能收到消息，但是不能发消息，也不能加入社群。重新登录没有用。'**
   String get accountSuspendedText;
 
+  /// Row: when the operator suspended the account
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停的时间'**
+  String get accountSuspendedSince;
+
+  /// Row: which rule the account broke, as the operator says. Below it stands one of the reasons that people report something for (reportsSpam and the others)
+  ///
+  /// In zh, this message translates to:
+  /// **'理由'**
+  String get accountSuspendedReason;
+
+  /// Below accountSuspendedReason when the operator gave no reason and wrote nothing
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者没有写明，可以去问。'**
+  String get accountSuspendedNoReason;
+
+  /// Title of a note with nothing but what the operator of the server wrote about the suspension: these words are not the app's own
+  ///
+  /// In zh, this message translates to:
+  /// **'运营者写给你的话'**
+  String get accountSuspendedWords;
+
   /// Title of the note about appealing against a suspension
   ///
   /// In zh, this message translates to:
   /// **'可以申诉'**
   String get accountAppeal;
 
-  /// How to appeal on the official server
+  /// How to appeal on the official server, and until when: a date and a time
   ///
   /// In zh, this message translates to:
-  /// **'从暂停的时候算起有 30 天，这段时间里账号不会被停用。申诉用邮件，地址和可能的理由都在官网上。'**
-  String get accountAppealOfficial;
+  /// **'{until} 以前都可以申诉，账号在这之前不会被停用。申诉用邮件，地址和可能的理由都在官网上。'**
+  String accountAppealOfficial(String until);
 
-  /// How to appeal on a self-hosted server
+  /// How to appeal on a self-hosted server, and until when: a date and a time
   ///
   /// In zh, this message translates to:
-  /// **'这台服务器不是我们运营的，请直接找它的运营者。申诉的时间一般有 30 天，从暂停的时候算起。'**
-  String get accountAppealOwn;
+  /// **'这台服务器不是我们运营的，请直接找它的运营者。{until} 以前都可以申诉。'**
+  String accountAppealOwn(String until);
 
-  /// What not to do meanwhile
+  /// What not to do while the user can still appeal. Also on the page where they delete the account
   ///
   /// In zh, this message translates to:
   /// **'这段时间里不要自己注销账号：注销以后，申诉成功也恢复不了。'**
   String get accountAppealKeep;
+
+  /// Title of the note in place of accountAppeal once that time is over
+  ///
+  /// In zh, this message translates to:
+  /// **'申诉的时间过了'**
+  String get accountAppealOver;
+
+  /// Below accountAppealOver: until when it was, a date and a time, and what can come now
+  ///
+  /// In zh, this message translates to:
+  /// **'期限是 {until}。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，停用以后照样能看、能导出。'**
+  String accountAppealOverText(String until);
 
   /// Button: opens the page about suspensions and appeals on the website
   ///
   /// In zh, this message translates to:
   /// **'看理由和申诉的办法'**
   String get accountAppealHow;
+
+  /// Short message when the operator ends the suspension while the page about it is open, which closes
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停解除了，账号照常可以用'**
+  String get accountSuspensionOver;
+
+  /// In place of setting up the encryption of a key identity again, while the account is suspended: why that does not work now. The heading is the name of the step
+  ///
+  /// In zh, this message translates to:
+  /// **'这一步要改你在服务器上的公开资料，联系人才认得新的密钥。账号暂停的时候，服务器不让改。等暂停解除以后再来。'**
+  String get accountSuspendedNotNow;
+
+  /// Button below accountSuspendedNotNow: opens the page about the suspension
+  ///
+  /// In zh, this message translates to:
+  /// **'看账号为什么被暂停'**
+  String get accountSuspendedWhy;
 
   /// Page about a phone with messages where the last login was not completed
   ///

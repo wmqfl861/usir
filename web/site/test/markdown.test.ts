@@ -62,6 +62,18 @@ describe("a page", () => {
     expect(body("待定的事，to be decided.")).toBe("<p>待定的事，to be decided.</p>");
   });
 
+  it("is a draft by itself as long as a fact in it is still to be decided", () => {
+    const facts = { who: "（待定：谁）", mail: "a@example.org", place: "(to be decided: where)" };
+    const page = (text: string) => markdown(`# T\n\n${text}\n`, "p.md", {}, facts);
+    expect(page("写信到 {{mail}}。")).toMatchObject({ draft: false, facts: ["mail"] });
+    expect(page("由{{who}}负责，写信到 {{mail}}。")).toMatchObject({
+      draft: true,
+      facts: ["mail", "who"],
+    });
+    expect(page("| a |\n| --- |\n| {{place}} |")).toMatchObject({ draft: true });
+    expect(page("`{{who}}`")).toMatchObject({ draft: false, facts: [] });
+  });
+
   it("refuses tabs, which would leave what belongs to a list item in doubt", () => {
     expect(refusalOf("- item\n\tmore")).toBe("test.md:4: tabs are not allowed: indent with spaces");
   });
@@ -69,6 +81,57 @@ describe("a page", () => {
   it("refuses indentation outside a list item", () => {
     expect(refusalOf("  indented")).toBe("test.md:3: indented line outside a list item");
     expect(refusalOf("text\n  more")).toBe("test.md:4: indented line outside a list item");
+  });
+});
+
+describe("facts", () => {
+  const FACTS = { who: "A & <b>B</b> **C** [d](/e) `f` {{who}}", mail: "a.b+c@example.org" };
+  const withFacts = (text: string) => markdown(`# T\n\n${text}\n`, "test.md", {}, FACTS).body.text;
+  const WHO = "A &amp; &lt;b&gt;B&lt;/b&gt; **C** [d](/e) `f` {{who}}";
+  const MAIL = '<a href="mailto:a.b+c@example.org">a.b+c@example.org</a>';
+
+  it("stand in the text as they are, whatever is in them", () => {
+    expect(withFacts("From {{who}}, to {{mail}}.")).toBe(`<p>From ${WHO}, to ${MAIL}.</p>`);
+    expect(withFacts("## By {{who}} {#by}\n\n- **{{mail}}**")).toBe(
+      `<h2 id="by">By ${WHO}</h2>\n<ul>\n<li><strong>${MAIL}</strong></li>\n</ul>`,
+    );
+    expect(withFacts("| {{who}} |\n| --- |\n| {{mail}} |")).toContain(`<th>${WHO}</th>`);
+    // No link in a link, and code is shown as written.
+    expect(withFacts("[Write to {{mail}}](/rules)")).toBe(
+      '<p><a href="/rules">Write to a.b+c@example.org</a></p>',
+    );
+    expect(withFacts("`{{who}}`\n\n```\n{{mail}} {{other}}\n```")).toBe(
+      "<p><code>{{who}}</code></p>\n<pre><code>{{mail}} {{other}}</code></pre>",
+    );
+    expect(withFacts("\\{\\{who}}")).toBe("<p>{{who}}</p>");
+  });
+
+  it("are refused when there is none of that name", () => {
+    const refused = "test.md:3: {{ and one of who, mail, then }}";
+    for (const text of ["{{other}}", "{{ who }}", "{{who}", "{{", "{{Who}}", "{{toString}}"]) {
+      expect(() => withFacts(`x ${text} y`), text).toThrow(new MarkdownError(refused));
+    }
+  });
+
+  it("are a link to write to only when they are an email address", () => {
+    const linked = (mail: string) =>
+      markdown("# T\n\n{{mail}}\n", "p", {}, { mail }).body.text.includes("<a ");
+    for (const mail of ["a@example.org", "A-b_c.d+1@mail.example.org", "u@xn--fiqs8s.example"]) {
+      expect(linked(mail), mail).toBe(true);
+    }
+    for (const mail of [
+      "a@b",
+      "@example.org",
+      "a@example.org?subject=x",
+      "a@example.org, b@example.org",
+      'a"b@example.org',
+      ".a@example.org",
+      "a..b@example.org",
+      "a@-b.org",
+      "https://example.org",
+    ]) {
+      expect(linked(mail), mail).toBe(false);
+    }
   });
 });
 

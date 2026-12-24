@@ -16,7 +16,7 @@ use usir_types::error_codes::{
     USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_COMMUNITY_BLOCKED, USIR_GOVERNANCE_SERVER_BLOCKED,
 };
 use usir_types::matrix::RoomProfile;
-use usir_types::{CommunityRef, EventId, JoinMode, ReportReason, RoomId, Timestamp, UserId};
+use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, ReportReason, RoomId, Timestamp, UserId};
 
 /// `org.usir.community`: the owner's settings.
 pub const SETTINGS: &str = "org.usir.community";
@@ -74,6 +74,8 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_DESCRIPTION: usize = 1000;
 /// The longest join question, in characters.
 pub const MAX_JOIN_QUESTION: usize = 500;
+/// The longest ID of a media claim, in characters.
+pub const MAX_CLAIM_ID: usize = 64;
 /// The longest comment of a report, in characters.
 pub const MAX_COMMENT: usize = 1000;
 /// The most tags of a listing.
@@ -543,6 +545,17 @@ pub fn parse_origin(creation: &Value) -> Option<Origin> {
     })
 }
 
+/// A picture that the account has put on its server, which nobody else needs
+/// to know more of than the address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// The address.
+    pub uri: MediaUri,
+    /// The claim by which the server keeps it
+    /// ([`usir_types::media::MediaClaim::id`]).
+    pub claim_id: String,
+}
+
 /// Parses `org.usir.community.profile`. What it does not say, or not as the
 /// contract has it, shows as in the account's global profile.
 pub fn parse_profile(content: &Value) -> RoomProfile {
@@ -550,22 +563,52 @@ pub fn parse_profile(content: &Value) -> RoomProfile {
         return RoomProfile::default();
     }
     let name_ok = |name: &String| !name.trim().is_empty() && name.chars().count() <= MAX_NAME;
+    let picture_ok = |uri: &String| MediaUri::parse(uri).is_some();
     RoomProfile {
         displayname: string(content, "displayname").filter(name_ok),
-        avatar_url: string(content, "avatar_url").filter(|url| url.starts_with("mxc://")),
+        avatar_url: string(content, "avatar_url").filter(picture_ok),
     }
 }
 
+/// The picture in `org.usir.community.profile`, if it says by which claim
+/// the account's server keeps it.
+pub fn parse_own_picture(content: &Value) -> Option<Picture> {
+    let uri = parse_profile(content).avatar_url?;
+    let claim_ok = |id: &String| (1..=MAX_CLAIM_ID).contains(&id.chars().count());
+    Some(Picture {
+        uri: MediaUri::parse(&uri)?,
+        claim_id: string(content, "avatar_claim_id").filter(claim_ok)?,
+    })
+}
+
+/// One thing that an account changes about how it shows in a community;
+/// with `None` it shows as in its global profile.
+#[derive(Clone, Copy, Debug)]
+pub enum ProfileChange<'a> {
+    /// The nickname.
+    Nickname(Option<&'a str>),
+    /// The picture.
+    Picture(Option<&'a Picture>),
+}
+
 /// `org.usir.community.profile` as it is now, `None` if there is none, with
-/// `nickname` in place of the one it has. The rest stays, also what this
-/// version does not know.
-pub fn with_nickname(content: Option<Value>, nickname: Option<&str>) -> Value {
+/// `change`. The rest stays, also what this version does not know.
+pub fn with_change(content: Option<Value>, change: ProfileChange<'_>) -> Value {
     let mut content = content.filter(version_ok).unwrap_or_else(|| json!({ "v": 1 }));
-    if let Some(fields) = content.as_object_mut() {
-        match nickname {
-            Some(name) => fields.insert("displayname".to_owned(), json!(name)),
-            None => fields.remove("displayname"),
-        };
+    let mut set = |field: &str, value: Option<&str>| {
+        if let Some(fields) = content.as_object_mut() {
+            match value {
+                Some(value) => fields.insert(field.to_owned(), json!(value)),
+                None => fields.remove(field),
+            };
+        }
+    };
+    match change {
+        ProfileChange::Nickname(name) => set("displayname", name),
+        ProfileChange::Picture(picture) => {
+            set("avatar_url", picture.map(|picture| picture.uri.as_str()));
+            set("avatar_claim_id", picture.map(|picture| picture.claim_id.as_str()));
+        }
     }
     content
 }
@@ -817,19 +860,89 @@ mod tests {
     }
 
     #[test]
-    fn a_nickname_leaves_the_rest_of_the_profile() {
+    fn a_picture_needs_its_claim_to_be_given_up() {
+        let picture = |uri: &str, claim: Value| {
+            parse_own_picture(&json!({ "v": 1, "avatar_url": uri, "avatar_claim_id": claim }))
+        };
+        let longest = "c".repeat(MAX_CLAIM_ID);
+        for claim in ["mc_1", &longest] {
+            let found = picture("mxc://usir.test/worm", json!(claim)).expect(claim);
+            assert_eq!((found.uri.as_str(), &*found.claim_id), ("mxc://usir.test/worm", claim));
+        }
+        for bad in [json!(""), json!(longest + "c"), json!(7), Value::Null] {
+            assert_eq!(picture("mxc://usir.test/worm", bad.clone()), None, "{bad}");
+        }
+        assert_eq!(picture("mxc://usir.test/..", json!("mc_1")), None);
+        assert_eq!(parse_own_picture(&json!({ "v": 1, "avatar_claim_id": "mc_1" })), None);
+        let unversioned = json!({ "avatar_url": "mxc://usir.test/worm", "avatar_claim_id": "mc_1" });
+        assert_eq!(parse_own_picture(&unversioned), None);
+    }
+
+    #[test]
+    fn a_profile_reads_the_contract_examples() {
+        let examples = examples(include_str!(
+            "../../../contracts/events/community/org.usir.community.profile.schema.json"
+        ));
+        let picture = Picture {
+            uri: MediaUri::parse("mxc://hs1.usir.test/GCmhgzMPRjqgpODLsNQzVuHZ").unwrap(),
+            claim_id: "mc_8Jt2vQx0RkPz".to_owned(),
+        };
+        let expected = [(Some("书虫"), None), (Some("书虫"), Some(picture)), (None, None)];
+        assert_eq!(examples.len(), expected.len());
+        for (example, (name, picture)) in examples.iter().zip(expected) {
+            let read = parse_profile(example);
+            assert_eq!(read.displayname.as_deref(), name);
+            let uri = picture.as_ref().map(|picture| picture.uri.as_str());
+            assert_eq!(read.avatar_url.as_deref(), uri);
+            assert_eq!(parse_own_picture(example), picture);
+            let named = with_change(None, ProfileChange::Nickname(name));
+            assert_eq!(
+                with_change(Some(named), ProfileChange::Picture(picture.as_ref())),
+                *example
+            );
+        }
+    }
+
+    #[test]
+    fn a_change_leaves_the_rest_of_the_profile() {
+        use ProfileChange::{Nickname, Picture as Shown};
         let v1 = |name: &str| json!({ "v": 1, "displayname": name });
-        assert_eq!(with_nickname(None, Some("书虫")), v1("书虫"));
-        assert_eq!(with_nickname(None, None), json!({ "v": 1 }));
-        let later = json!({ "v": 2, "displayname": "书虫", "avatar_url": "mxc://usir.test/worm", "later": 1 });
+        assert_eq!(with_change(None, Nickname(Some("书虫"))), v1("书虫"));
+        for nothing in [Nickname(None), Shown(None)] {
+            assert_eq!(with_change(None, nothing), json!({ "v": 1 }));
+        }
+        let later = json!({
+            "v": 2, "displayname": "书虫", "avatar_url": "mxc://usir.test/worm",
+            "avatar_claim_id": "mc_1", "later": 1,
+        });
+        let without = |fields: &[&str]| {
+            let mut content = later.clone();
+            for field in fields {
+                content.as_object_mut().unwrap().remove(*field);
+            }
+            content
+        };
         let mut expected = later.clone();
         expected["displayname"] = json!("书生");
-        assert_eq!(with_nickname(Some(later.clone()), Some("书生")), expected);
-        expected.as_object_mut().unwrap().remove("displayname");
-        assert_eq!(with_nickname(Some(later), None), expected);
+        assert_eq!(with_change(Some(later.clone()), Nickname(Some("书生"))), expected);
+        let nobody = with_change(Some(later.clone()), Nickname(None));
+        assert_eq!(nobody, without(&["displayname"]));
+
+        let other = Picture {
+            uri: MediaUri::parse("mxc://usir.test/moth").unwrap(),
+            claim_id: "mc_2".to_owned(),
+        };
+        let mut expected = later.clone();
+        expected["avatar_url"] = json!("mxc://usir.test/moth");
+        expected["avatar_claim_id"] = json!("mc_2");
+        assert_eq!(with_change(Some(later.clone()), Shown(Some(&other))), expected);
+        assert_eq!(parse_own_picture(&expected), Some(other));
+        let none = with_change(Some(later.clone()), Shown(None));
+        assert_eq!(none, without(&["avatar_url", "avatar_claim_id"]));
+
         // What nobody can read is not worth keeping.
         let broken = json!({ "displayname": "书虫", "avatar_url": "mxc://usir.test/worm" });
-        assert_eq!(with_nickname(Some(broken), Some("书生")), v1("书生"));
+        assert_eq!(with_change(Some(broken), Nickname(Some("书生"))), v1("书生"));
     }
 
     #[test]

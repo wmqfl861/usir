@@ -145,8 +145,10 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("channel", "waits/", true),
     // What the user has begun to write in a conversation (WP8).
     record("conversation", "draft/", false),
-    // The account's server (WP3), and how the account shows there (WP7).
+    // The account's server (WP3), what its operator has done to the account
+    // (WP10), and how the account shows there (WP7).
     record("server", "info", false),
+    record("server", "suspension", false),
     record("profile", "own", false),
 ];
 

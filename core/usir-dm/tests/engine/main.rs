@@ -24,6 +24,7 @@ mod recalls;
 mod requests;
 mod restored;
 mod settings;
+mod suspended;
 mod timeline;
 mod trust;
 mod world;

@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -22,7 +22,8 @@ use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
 use usir_dm::engine::{
-    BackupImport, Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, Registered, StartChat,
+    BackupImport, Block, ChatAlert, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, Registered,
+    StartChat,
 };
 use usir_dm::events::{self, Note, Request};
 use usir_dm::view::{self, ChatRow, ChatView};
@@ -84,6 +85,11 @@ pub struct Phone {
     rng: Arc<SeededRng>,
     /// Whether the account's server has a relay.
     relay: Arc<AtomicBool>,
+    /// What the app tells the engine when it opens: whether the account is
+    /// suspended.
+    pub suspended: bool,
+    /// How often the engine said that the server refuses something for that.
+    refusals: Arc<AtomicUsize>,
     app: Option<App>,
 }
 
@@ -417,6 +423,8 @@ impl World {
             lifecycle: Arc::new(ManualLifecycle::new(LifecycleState::Background)),
             rng,
             relay: Arc::new(AtomicBool::new(true)),
+            suspended: false,
+            refusals: Arc::default(),
             app: None,
         };
         self.open(&mut phone);
@@ -485,6 +493,13 @@ impl World {
             signaling,
             delivery: DeliveryConfig::default(),
             link: LinkConfig::default(),
+            suspended: phone.suspended,
+            on_suspended: {
+                let refusals = phone.refusals.clone();
+                Arc::new(move || {
+                    refusals.fetch_add(1, Ordering::SeqCst);
+                })
+            },
         })
         .unwrap();
         let list = RefCell::new(List {
@@ -511,6 +526,15 @@ impl World {
     pub fn restart(&mut self, phone: &mut Phone) {
         self.close(phone);
         self.open(phone);
+    }
+
+    /// The operator of the server suspends the account of `phone`, or lifts
+    /// that, and the app hears of it: another engine takes the place of the
+    /// one that runs.
+    pub fn suspend(&mut self, phone: &mut Phone, suspended: bool) {
+        self.server.set_suspended(&phone.user, suspended);
+        phone.suspended = suspended;
+        self.restart(phone);
     }
 
     /// A sync gives the Matrix client of `phone` what is there, and none of
@@ -1157,8 +1181,18 @@ impl Phone {
     /// The chats in it, by ID.
     pub fn chats(&self) -> Vec<ChatView> {
         let mut chats: Vec<_> = self.list().into_iter().map(|row| row.chat).collect();
+        for chat in &chats {
+            let is_changed = chat.alerts.contains(&ChatAlert::IdentityChanged);
+            assert_eq!(chat.identity_changed.is_some(), is_changed, "{chat:?}");
+        }
         chats.sort_by(|one, other| one.id.cmp(&other.id));
         chats
+    }
+
+    /// How often the engine has said that the server refuses something
+    /// because the account is suspended.
+    pub fn refusals(&self) -> usize {
+        self.refusals.load(Ordering::SeqCst)
     }
 
     /// Whether the account's server has a relay.

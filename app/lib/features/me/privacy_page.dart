@@ -21,22 +21,22 @@ class PrivacyPage extends StatelessWidget {
   const PrivacyPage({super.key});
 
   @override
-  Widget build(BuildContext context) => ReadOnlyValue(
-    builder: (context, readOnly) => CoreValue<Settings>(
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => CoreValue<Settings>(
       stream: (core) => core.settings().settings(),
       builder: (context, settings) => settings == null
           ? UsirPage.custom(
               title: MeLocalizations.of(context).mePrivacy,
               body: const PageLoading(),
             )
-          : _page(context, settings, readOnly: readOnly),
+          : _page(context, settings, loggedIn: loggedIn),
     ),
   );
 
   Widget _page(
     BuildContext context,
     Settings settings, {
-    required bool readOnly,
+    required bool loggedIn,
   }) {
     final texts = MeLocalizations.of(context);
     final chatTexts = MessagesLocalizations.of(context);
@@ -63,9 +63,9 @@ class PrivacyPage extends StatelessWidget {
                       title: chatTexts.messagesNeverServer,
                       subtitle: chatTexts.messagesNeverServerText,
                       value: settings.neverServer,
-                      onChange: readOnly
-                          ? null
-                          : (value) => api.setNeverServer(value: value),
+                      onChange: loggedIn
+                          ? (value) => api.setNeverServer(value: value)
+                          : null,
                     ),
                     SettingSwitch(
                       key: const Key('privacy.hideIp'),
@@ -74,9 +74,9 @@ class PrivacyPage extends StatelessWidget {
                           ? chatTexts.messagesHideIpText
                           : chatTexts.messagesNoRelay,
                       value: settings.hideIp,
-                      onChange: readOnly || !hasRelay && !settings.hideIp
-                          ? null
-                          : (value) => api.setHideIp(value: value),
+                      onChange: loggedIn && (hasRelay || settings.hideIp)
+                          ? (value) => api.setHideIp(value: value)
+                          : null,
                       describe: chatErrorText,
                     ),
                   ],
@@ -98,18 +98,18 @@ class PrivacyPage extends StatelessWidget {
               title: texts.meNudges,
               subtitle: texts.meNudgesText,
               value: settings.acceptNudges,
-              onChange: readOnly
-                  ? null
-                  : (value) => api.setAcceptNudges(value: value),
+              onChange: loggedIn
+                  ? (value) => api.setAcceptNudges(value: value)
+                  : null,
             ),
             SettingSwitch(
               key: const Key('privacy.fromCommunities'),
               title: texts.meFromCommunities,
               subtitle: texts.meFromCommunitiesText,
               value: settings.requestsFromCommunities,
-              onChange: readOnly
-                  ? null
-                  : (value) => api.setRequestsFromCommunities(value: value),
+              onChange: loggedIn
+                  ? (value) => api.setRequestsFromCommunities(value: value)
+                  : null,
             ),
             SectionRow(
               key: const Key('privacy.blocked'),

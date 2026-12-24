@@ -12,7 +12,7 @@ use usir_dm::engine::{ChatAlert, ChatState, OtherAccount, Registered};
 use usir_testkit::identity::FakeDeclaration;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{KeyRule, MatrixGateway};
-use usir_types::{ConversationId, ErrorKind, MasterKey, UserId, UsirError};
+use usir_types::{Clock, ConversationId, ErrorKind, MasterKey, UserId, UsirError};
 
 use crate::network::{Call, Fault, Network};
 use crate::world::{Phone, World, room_of, start, start_with, written};
@@ -124,6 +124,31 @@ fn a_swapped_identity_stops_the_chat_until_the_user_confirms_it() {
     assert_eq!(registered(&alice, &chat), swapped);
     let record = world.peer_record(&alice, &chat).unwrap();
     assert_eq!(record["peer_master_key"], written(&swapped));
+}
+
+/// What the app tells the user of it has a time.
+#[test]
+fn a_chat_knows_when_the_identity_changed() {
+    let mut world = World::new();
+    let (mut alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.chat(&alice, &bob);
+    let changed = |alice: &Phone| alice.view(&chat).unwrap().identity_changed;
+    assert_eq!(changed(&alice), None);
+    for _ in 0..2 {
+        world.pass(DAY);
+        world.server.replace_identity(&bob.user).unwrap();
+        world.sync(&alice);
+        let found = world.clock.now();
+        assert_eq!(changed(&alice), Some(found));
+        // Another look finds the same.
+        world.pass(DAY);
+        world.check_peer(&alice, &chat).unwrap();
+        assert!(has_checked(&alice));
+        world.restart(&mut alice);
+        assert_eq!(changed(&alice), Some(found));
+        world.confirm(&alice, &bob.user);
+        assert_eq!(changed(&alice), None);
+    }
 }
 
 #[test]

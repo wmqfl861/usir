@@ -460,6 +460,7 @@ macro_rules! matrix_conformance_tests {
             member_lists_can_be_completed,
             whole_member_lists_are_told,
             members_come_when_somebody_needs_them,
+            a_whole_list_is_news,
             who_left_meanwhile_is_not_there,
             new_devices_know_who_left_a_direct_chat,
             senders_in_a_gap_are_known_after_the_next_sync,

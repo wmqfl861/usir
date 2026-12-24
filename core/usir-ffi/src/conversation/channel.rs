@@ -259,6 +259,8 @@ enum Known {
         communities: Communities,
         engine: InUse,
         channels: Channels,
+        /// The operator of the server has suspended the account.
+        suspended: bool,
     },
     /// What the phone has kept; `None` when that cannot be read.
     Kept(Option<KeptCommunities>),
@@ -306,6 +308,7 @@ impl Messages {
             archive,
             communities,
             channels,
+            suspended,
             ..
         } = modules;
         let engine = communities.engine().await;
@@ -314,6 +317,7 @@ impl Messages {
             communities,
             engine,
             channels,
+            suspended,
         };
         let messages = Self::new(place, archive, user_id, known, phone);
         messages.are_on_their_way(outgoing.unwrap_or_default());
@@ -349,6 +353,12 @@ impl Messages {
         }
     }
 
+    /// Whether the operator of the server has suspended the account, which
+    /// then can still take back what it said.
+    fn is_suspended(&self) -> bool {
+        matches!(&*self.known, Known::AtWork { suspended: true, .. })
+    }
+
     /// The community as it is now, if it is in the list.
     fn community(&self) -> Option<CommunityView> {
         let space = &self.place.community.space_id;
@@ -361,10 +371,9 @@ impl Messages {
     /// Looks what the user may do now.
     fn look(&self) {
         let community = self.community();
-        let no_send = self.no_send(community.as_ref());
         let may = May {
-            send: no_send.is_none(),
-            recall: match no_send {
+            send: self.no_send(community.as_ref()).is_none(),
+            recall: match self.no_send_there(community.as_ref()) {
                 None => true,
                 Some(NoSendReason::CommunityClosing { .. }) => !community.as_ref().is_some_and(is_muted),
                 Some(_) => false,
@@ -399,7 +408,16 @@ impl Messages {
         all.into_iter().filter(is_new).cloned().map(Anew::Message).collect()
     }
 
+    /// Why the user cannot send there.
     fn no_send(&self, community: Option<&CommunityView>) -> Option<NoSendReason> {
+        match self.is_suspended() {
+            true => Some(NoSendReason::AccountReadOnly),
+            false => self.no_send_there(community),
+        }
+    }
+
+    /// The same, whether or not the account is suspended.
+    fn no_send_there(&self, community: Option<&CommunityView>) -> Option<NoSendReason> {
         match (&*self.known, community) {
             (Known::Kept(_), _) => Some(NoSendReason::AccountReadOnly),
             (Known::AtWork { .. }, Some(community)) => no_send(community, &self.place.key),
@@ -652,6 +670,8 @@ impl Messages {
             (MessageAction::Report, is_known && !outgoing && may.report),
         ]
         .into_iter()
+        // The others would say something to somebody.
+        .filter(|(action, _)| !self.is_suspended() || *action == MessageAction::Recall)
         .filter_map(|(action, may)| may.then_some(action))
         .collect()
     }
@@ -660,7 +680,7 @@ impl Messages {
     async fn to_send(&self, message: NewMessage) -> Result<Value, UsirError> {
         let may = self.may();
         if !may.send {
-            return Err(not_allowed());
+            return Err(self.refusal());
         }
         let NewContent::Text { text, mentions } = message.content else {
             return Err(UsirError::unsupported("files are not sent yet"));
@@ -693,7 +713,15 @@ impl Messages {
         }
         match view.actions.contains(&way) {
             true => Ok(Some(message.id)),
-            false => Err(not_allowed()),
+            false => Err(self.refusal()),
+        }
+    }
+
+    /// What a call for something fails with that the user may not do now.
+    fn refusal(&self) -> UsirError {
+        match self.is_suspended() {
+            true => UsirError::suspended(),
+            false => not_allowed(),
         }
     }
 }

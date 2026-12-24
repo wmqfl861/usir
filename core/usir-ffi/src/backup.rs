@@ -67,6 +67,7 @@ impl From<Progress> for TaskProgress {
     fn from(progress: Progress) -> Self {
         let Progress { stage, done, total } = progress;
         let stage = match stage {
+            Stage::Check => "check",
             Stage::Keys => "keys",
             Stage::Messages => "messages",
         };
@@ -130,6 +131,20 @@ pub(crate) fn restored(room_keys: Option<u64>) -> TransferReport {
     }
 }
 
+impl From<Imported> for TransferReport {
+    fn from(imported: Imported) -> Self {
+        Self {
+            conversations: count(imported.conversations),
+            messages: count(imported.messages),
+            message_keys: count(imported.room_keys),
+            left_out: count(imported.left_out),
+            needs_update: imported.needs_update,
+            unsent: count(imported.unsent),
+            no_message_keys: false,
+        }
+    }
+}
+
 impl From<Imported> for MissingParts {
     fn from(imported: Imported) -> Self {
         Self {
@@ -153,7 +168,7 @@ pub(crate) fn new_password(typed: String) -> Result<Password, UsirError> {
 /// Who wrote the file that begins with `front`, and the login that says so.
 /// `None` when nobody can tell now: nobody is logged in, or the server that
 /// would know does not answer. The user can read their messages all the same,
-/// also when their server is gone for good, and importing asks once more.
+/// also when their server is gone for good.
 pub(crate) async fn origin(core: &Core, front: &Front) -> Option<(DeviceId, Origin)> {
     core.online.backup_origin(front).await.ok()
 }

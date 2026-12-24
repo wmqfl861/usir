@@ -29,7 +29,11 @@ import '../me/pages.dart';
 void main() {
   setUpGoldens();
 
-  pageGolden('backup', page: () => const BackupPage());
+  pageGolden(
+    'backup',
+    core: () => MockUsirApp(phone: MockPhone.regular()),
+    page: () => const BackupPage(),
+  );
 
   pageGolden(
     'backup_contacts',
@@ -53,8 +57,12 @@ void main() {
     await tapOn(tester, key('backup.send'));
     expect(find.byType(SendPage), findsOneWidget);
     await tapOn(tester, find.byType(CloseButton));
-    expect(find.text('导入到这个账号，或者只打开来看'), findsOneWidget);
-    expect(find.textContaining('这台手机先别退出登录'), findsOneWidget);
+    for (final suspension in [null, MockPhone.suspension()]) {
+      core.phone.suspend(suspension);
+      await settle(tester);
+      expect(find.text('导入到这个账号，或者只打开来看'), findsOneWidget);
+      expect(find.textContaining('这台手机先别退出登录'), findsOneWidget);
+    }
     // Nothing goes into an account that is only here to be read.
     core.phone.endSession(SessionReason.loggedOut);
     await settle(tester);
@@ -67,7 +75,7 @@ void main() {
     final core = await showOn(
       tester,
       // Also after the account is gone.
-      MockPhone.regular()..endSession(SessionReason.accountSuspended),
+      MockPhone.regular()..endSession(SessionReason.accountDeleted),
       const BackupPage(),
     );
     core.backupApi.contacts = const ContactsReport(contacts: 7, communities: 3);

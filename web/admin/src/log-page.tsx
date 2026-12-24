@@ -18,7 +18,7 @@ import {
   LOG_TEXT as L,
   SUBJECT_TEXT as S,
 } from "./strings.ts";
-import { ToldNote } from "./suspension.tsx";
+import { ToldNote } from "./told.tsx";
 import { Failure, useFailure } from "./ui.tsx";
 
 export interface LogPageProps {
@@ -167,8 +167,9 @@ function LogNote({ action: { action, note } }: { action: Action }) {
   if (note === undefined) {
     return null;
   }
-  if (action === "account.tell") {
-    return <ToldNote told={JSON.parse(note)} />;
+  if (action === "account.tell" || action === "community.tell") {
+    const about = action === "account.tell" ? "account" : "community";
+    return <ToldNote about={about} told={JSON.parse(note)} />;
   }
   return <p class="note">{action === "config.set" ? L.newValue(note) : C.note(note)}</p>;
 }

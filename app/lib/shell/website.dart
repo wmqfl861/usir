@@ -12,7 +12,7 @@ enum WebsitePage {
   /// The rules of use.
   rules,
 
-  /// The privacy notice.
+  /// The privacy policy.
   privacy,
 
   /// Why accounts are suspended, and how to appeal.

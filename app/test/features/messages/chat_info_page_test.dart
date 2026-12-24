@@ -9,10 +9,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/features/messages/chat_info_page.dart';
 import 'package:usir_app/features/messages/choose_peer_page.dart';
 import 'package:usir_app/features/messages/contact_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
+import 'package:usir_app/features/reports/operator_report_page.dart';
 
 import '../../support/page_goldens.dart';
 import 'pages.dart';
@@ -253,5 +255,30 @@ void main() {
       expect(agree, findsNothing, reason: row);
       expect(find.text('跟随默认设置'), findsNothing, reason: row);
     }
+  });
+
+  testWidgets('a suspended account has all but the report', (tester) async {
+    final chats = MockChatsApi(chats: [chatWith()]);
+    final core = signedIn(chats)..phone.suspend(MockPhone.suspension());
+    await pumpPage(tester, core, _page);
+    await tapOn(tester, key('info.report'));
+    expect(find.byType(OperatorReportPage), findsNothing);
+
+    await tapOn(tester, key('info.mute'));
+    expect(chats.chats.single.muted, isTrue);
+    for (final row in ['neverServer', 'hideIp']) {
+      await tapOn(tester, key('info.$row'));
+      await tapOn(tester, find.text('开').last);
+    }
+    final settings = await settingsOf(tester, chats);
+    expect((settings.neverServer, settings.hideIp), (true, true));
+    await tapOn(tester, key('info.block'));
+    await tapOn(tester, agree);
+    expect(chats.blockedUserIds, {ada});
+    await tapOn(tester, key('info.unblock'));
+    expect(chats.blockedUserIds, isEmpty);
+    await tapOn(tester, key('info.delete'));
+    await tapOn(tester, agree);
+    expect(chats.chats, isEmpty);
   });
 }

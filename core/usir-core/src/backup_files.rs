@@ -8,7 +8,7 @@
 //! own ([`FileArchive`]).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,13 +22,14 @@ use usir_types::{Rng, UsirError};
 
 use crate::disk;
 
+mod pieces;
 #[cfg(test)]
 pub(crate) mod tests;
 mod to_read;
 
 pub use self::to_read::{FileArchive, clear};
 
-/// How much of a file is read at once.
+/// How much of a file is read at once for its beginning.
 const PIECE_BYTES: usize = 1 << 16;
 
 /// How far the writing or the reading of a file is.
@@ -46,6 +47,8 @@ pub struct Progress {
 /// What the writing or the reading of a file is at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
+    /// Whether the file is whole.
+    Check,
     /// The encryption identity and the keys of the messages.
     Keys,
     /// The messages and everything else.
@@ -112,21 +115,21 @@ impl BackupFile {
 
     /// Reads the file to its end. Fails with
     /// [`DAMAGED`](usir_security::backup::codes::DAMAGED) when it is not whole.
-    pub async fn check(&self) -> Result<(), UsirError> {
-        let (path, unlocked) = (self.path.clone(), Arc::clone(&self.unlocked));
-        on_disk("check a backup file", move || {
-            let mut file = File::open(path)?;
-            file.seek(SeekFrom::Start(HEADER_BYTES as u64))?;
-            let mut check = Check::new(BackupReader::from_file(unlocked.again()));
-            let mut piece = vec![0; PIECE_BYTES];
-            loop {
-                match file.read(&mut piece)? {
-                    0 => return Ok(check.end()?),
-                    n => check.push(&piece[..n])?,
-                }
-            }
-        })
-        .await
+    /// `step` hears how far it is, each time a megabyte has been read, and
+    /// stops it with an error.
+    pub async fn check(&self, step: impl Fn(Progress) -> Result<(), UsirError>) -> Result<(), UsirError> {
+        let mut check = Check::new(self.reader());
+        let mut pieces = self.pieces().await?;
+        step(pieces.progress(Stage::Check))?;
+        while let Some(piece) = pieces.next().await? {
+            let checked = on_disk("check a backup file", move || {
+                check.push(&piece)?;
+                Ok(check)
+            });
+            check = checked.await?;
+            step(pieces.progress(Stage::Check))?;
+        }
+        check.end()
     }
 }
 

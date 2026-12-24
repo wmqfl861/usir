@@ -20,8 +20,11 @@
 //   \x               x as it is, for any ASCII punctuation x
 //   ::: name         the lines up to the next ::: are only there in a build that knows
 //   :::              `name` (tools/pages.ts), with what it knows in place of {value}
+//   {{name}}         a fact of content/facts.json (tools/facts.ts), as plain text; an email
+//                    address becomes a link to write to it. Not in `code`
 //   （待定：…）      what somebody still has to decide, in English (To be decided: …):
-//                    only a draft may have it, so that no page goes out with a gap in it
+//                    only a draft may have it, so that no page goes out with a gap in it.
+//                    A page with a fact that is still to be decided is a draft by itself
 //
 // Indentation means something only in list items, and tabs are refused, so that what
 // belongs to an item is never in doubt.
@@ -42,6 +45,7 @@ export interface Heading {
 
 export interface Document {
   title: string;
+  /** Not final: the text says so, or a fact in it is still to be decided. */
   draft: boolean;
   /** Everything after the title. */
   body: Html;
@@ -49,6 +53,8 @@ export interface Document {
   headings: readonly Heading[];
   /** Every link target, as written. */
   links: readonly string[];
+  /** The facts that the text has, in alphabetical order. */
+  facts: readonly string[];
 }
 
 /**
@@ -56,6 +62,9 @@ export interface Document {
  * build, or with null when this build knows none.
  */
 export type Known = Readonly<Record<string, Readonly<Record<string, string>> | null>>;
+
+/** What a text can have as {{name}}: every name there is, with what stands there. */
+export type Facts = Readonly<Record<string, string>>;
 
 interface Line {
   text: string;
@@ -82,8 +91,11 @@ const TABLE_ROW = /^\|.*\|$/;
 const TABLE_RULE = /^\|(?: *-{3,} *\|)+$/;
 const CHOICE = /^::: ([a-z]+(?:-[a-z]+)*)$/;
 const VALUE = /\{([a-z0-9_]+)\}/g;
+const FACT = /\{\{([a-z]+(?:_[a-z]+)*)\}\}/y;
 /** What is still to be decided, however the rest of it is written. */
-const UNDECIDED = /[（(]待定|\(To be decided/i;
+export const UNDECIDED = /[（(]待定|\(To be decided/i;
+/** An email address that needs no quoting, neither in an address nor in HTML. */
+export const MAILBOX = /^[a-z0-9]+(?:[._+-][a-z0-9]+)*@(?:[a-z0-9]+(?:-+[a-z0-9]+)*\.)+[a-z]{2,}$/i;
 const PUNCTUATION = /^[!-/:-@[-`{-~]$/;
 /** Where a link may go: a page of this website, or a section of one. */
 const HREF = new RegExp(`^(?:/(?:en/)?(?:${WORD_ID})?(?:#${WORD_ID})?|#${WORD_ID})$`);
@@ -91,11 +103,15 @@ const HREF = new RegExp(`^(?:/(?:en/)?(?:${WORD_ID})?(?:#${WORD_ID})?|#${WORD_ID
 class Parser {
   readonly headings: Heading[] = [];
   readonly links: string[] = [];
+  /** The facts that the text has. */
+  readonly used = new Set<string>();
   private readonly ids = new Set<string>();
   private readonly where: string;
+  private readonly facts: Facts;
 
-  constructor(where: string) {
+  constructor(where: string, facts: Facts) {
     this.where = where;
+    this.facts = facts;
   }
 
   error(line: number, message: string): MarkdownError {
@@ -336,7 +352,18 @@ class Parser {
     return [{ kind: "table", head, rows, line: first.number }, i];
   }
 
-  /** The HTML of a run of text: `code`, **strong**, [links](/to), \escapes. */
+  /** The fact that is named at `at`, and where the text goes on. */
+  private fact(text: string, at: number, line: number): [string, number] {
+    FACT.lastIndex = at;
+    const [all, name = ""] = FACT.exec(text) ?? [];
+    if (all === undefined || !Object.hasOwn(this.facts, name)) {
+      throw this.error(line, `{{ and one of ${Object.keys(this.facts).join(", ")}, then }}`);
+    }
+    this.used.add(name);
+    return [this.facts[name] as string, at + all.length];
+  }
+
+  /** The HTML of a run of text: `code`, **strong**, [links](/to), {{facts}}, \escapes. */
   inline(text: string, line: number, inLink = false): string {
     let out = "";
     let plain = "";
@@ -360,6 +387,17 @@ class Parser {
         flush();
         out += `<code>${escapeHtml(text.slice(i + 1, end))}</code>`;
         i = end + 1;
+        continue;
+      }
+      if (text.startsWith("{{", i)) {
+        const [fact, end] = this.fact(text, i, line);
+        if (MAILBOX.test(fact) && !inLink) {
+          flush();
+          out += `<a href="mailto:${escapeHtml(fact)}">${escapeHtml(fact)}</a>`;
+        } else {
+          plain += fact;
+        }
+        i = end;
         continue;
       }
       if (text.startsWith("**", i)) {
@@ -509,8 +547,13 @@ export function joinLines(lines: readonly string[]): string {
 }
 
 /** Parses the text of a page; `where` names it in errors. */
-export function markdown(source: string, where: string, known: Known = {}): Document {
-  const parser: Parser = new Parser(where);
+export function markdown(
+  source: string,
+  where: string,
+  known: Known = {},
+  facts: Facts = {},
+): Document {
+  const parser: Parser = new Parser(where, facts);
   const lines = source.split(/\r?\n/).map((text, i) => ({ text: text.trimEnd(), number: i + 1 }));
   const all = parser.chosen(lines, known);
   const tab = all.find((l) => l.text.includes("\t"));
@@ -549,11 +592,14 @@ export function markdown(source: string, where: string, known: Known = {}): Docu
   if (blocks.length === 0) {
     throw parser.error(first.number, "a page has more than its title");
   }
+  const body = raw(parser.render(blocks));
+  const used = [...parser.used].sort();
   return {
     title: title[1] as string,
-    draft,
-    body: raw(parser.render(blocks)),
+    draft: draft || used.some((name) => UNDECIDED.test(facts[name] as string)),
+    body,
     headings: parser.headings,
     links: parser.links,
+    facts: used,
   };
 }

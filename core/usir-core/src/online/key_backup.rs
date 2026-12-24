@@ -34,7 +34,7 @@ impl Online {
             .with(async |modules| modules.identity.whose_backup(file.front()).await)
             .await?;
         if found == KeyInBackup::Current {
-            file.check().await?;
+            file.check(|_| Ok(())).await?;
         }
         Ok(found)
     }

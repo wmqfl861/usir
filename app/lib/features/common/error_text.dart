@@ -13,6 +13,9 @@ abstract final class CoreErrorCodes {
   /// The operation did not finish in time.
   static const timeout = 'USIR_CLIENT_TIMEOUT';
 
+  /// The operator of the user's server has suspended the account.
+  static const suspended = 'M_USER_SUSPENDED';
+
   /// The archive's key is not on this phone.
   static const archiveKeyMissing = 'USIR_ARCHIVE_KEY_MISSING';
 
@@ -64,6 +67,8 @@ String errorText(BuildContext context, UsirError error) {
   switch (error.code) {
     case CoreErrorCodes.timeout:
       return texts.commonErrorTimeout;
+    case CoreErrorCodes.suspended:
+      return texts.commonErrorSuspended;
     case CoreErrorCodes.archiveKeyMissing:
       return texts.commonErrorArchiveKeyMissing;
     case CoreErrorCodes.archiveUnreadable:

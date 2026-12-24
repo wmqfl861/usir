@@ -59,17 +59,17 @@ class _HomeTabsState extends State<HomeTabs> {
             top: BorderSide(color: Theme.of(context).dividerColor, width: 0),
           ),
         ),
-        child: ReadOnlyValue(
-          // Then nothing new comes, and what is there cannot be marked as
-          // read any more: the numbers would never go.
-          builder: (context, readOnly) => readOnly
-              ? _bar(context, 0, 0)
-              : MessagesWaiting(
+        child: LoggedInValue(
+          // Without a login nothing new comes, and what is there cannot be
+          // marked as read any more: the numbers would never go.
+          builder: (context, loggedIn) => loggedIn
+              ? MessagesWaiting(
                   builder: (context, messages) => CommunitiesWaiting(
                     builder: (context, communities) =>
                         _bar(context, messages, communities),
                   ),
-                ),
+                )
+              : _bar(context, 0, 0),
         ),
       ),
     );

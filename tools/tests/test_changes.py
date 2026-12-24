@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import changes
-from changes import load_config, select
+from changes import follow, load_config, select
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
@@ -250,6 +250,48 @@ def test_both_sides_run_the_core_library_against_the_dev_server() -> None:
     # The rest of the core pipeline has nothing to do with the server.
     assert "core" not in select(config, ["server/synapse-modules/usir_synapse/module.py"])
     assert "core" not in select(config, ["server/deploy/dev/compose.yaml"])
+
+
+def test_what_a_pipeline_runs_of_the_end_to_end_tests_starts_it() -> None:
+    # Before, each file had to be named, and three of these were not (#1149).
+    config = load_config()
+    for path in (
+        "tests/e2e/wp7/app.sh",
+        "tests/e2e/wp10/app_suspended.py",
+        "tests/e2e/wp10/devenv.py",
+        "app/integration_test/suspended_test.dart",
+        "app/test/scenarios/suspension.dart",
+        "app/test/support/clipboard.dart",
+    ):
+        assert "integration" in select(config, [path]), path
+    # The same scenarios on an emulator, at night, and the tests that run elsewhere.
+    for path in ("tests/e2e/wp7/android_app.sh", "app/integration_test/system_test.dart"):
+        assert "integration" not in select(config, [path]), path
+    assert select(config, ["tests/e2e/wp1/push_gateway.py"]) == ["server"]
+
+
+def test_follow_finds_what_is_run_and_imported(tmp_path: Path) -> None:
+    files = {
+        ".github/workflows/x.yml": '# tests/e2e/wp1/no.sh\nrun: "$second/tests/e2e/wp1/a.sh" -v\n',
+        "tests/e2e/wp1/a.sh": 'python3 "$here/b.py"\nflutter test integration_test/d_test.dart\n',
+        "tests/e2e/wp1/b.py": '"""Not no.py."""\nimport os\nfrom c import C\n',
+        "tests/e2e/wp1/c.py": 'C = "tests/e2e/wp2/c.sh"\n',
+        "tests/e2e/wp2/c.sh": "  # integration_test/no_test.dart\n",
+        "app/integration_test/d_test.dart": "import 'package:no/no.dart';\nimport '../test/e.dart';\n",
+        "app/test/e.dart": "// import 'no.dart';\npart 'f.dart';\n",
+        "app/test/f.dart": "",
+    }
+    not_run = "tests/e2e/wp1/no.sh tests/e2e/wp1/no.py app/integration_test/no_test.dart app/test/no.dart"
+    for path, text in {**files, **dict.fromkeys(not_run.split(), "")}.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    found = follow(".github/workflows/x.yml", tmp_path)
+    assert {path for path in found if (tmp_path / path).exists()} == set(files)
+    # Whoever takes away what is still in use finds out, too.
+    (tmp_path / "tests/e2e/wp1/c.py").unlink()
+    assert "tests/e2e/wp1/c.py" in follow(".github/workflows/x.yml", tmp_path)
+    with pytest.raises(ValueError, match="no such file"):
+        follow(".github/workflows/y.yml", tmp_path)
 
 
 def test_the_dev_configs_are_checked_against_the_baseline() -> None:

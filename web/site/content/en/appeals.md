@@ -1,7 +1,3 @@
----
-draft: true
----
-
 # Suspensions and appeals
 
 This page says why the official server suspends or deactivates an account, which steps that takes, and how to appeal. Accounts on a self-hosted server are handled by the operator of that server, so please ask them.
@@ -39,18 +35,18 @@ Do not delete the account yourself while it is suspended. Once it is deleted, it
 
 ## How to appeal {#appeal}
 
-Write to (To be decided: the appeals mailbox). You will hear back within 14 days. Please include:
+Write to {{mail}}, with “Appeal” in the subject. You will hear back within 14 days. Please include:
 
 - your account ID. You find it under “Me” in the app, and it looks like `@name:server`;
 - why you think that the account should not be suspended.
 
-The app only says that the account is suspended, not why. If you want to know the reason, write to us as well: we will tell you which rule it is, and which content it is about.
+The app says since when the account is suspended, which rule and which content it is about, and until when you can appeal: open the notice at the top of “Me”. If anything is still unclear, write and ask us.
 
 Do not send identity papers, passwords, recovery keys or recovery words. We never ask for them.
 
 - If the appeal succeeds, we lift the suspension at once. The account, its communities and its private chats are all still there.
-- If it does not, we say why, and deactivate the account once the appeal period is over.
+- If it does not, we say why, and deactivate the account once the appeal period is over. If you do not accept that, you can still go to a court, or to a body for such disputes where you live.
 
-If a community on the official server was closed, write to the same address, with the name of the community and your account ID. It is frozen for 7 days first and then dissolved, which cannot be undone, so please write within these days, and we will answer before it is dissolved. You can also write if a community was taken out of the community directory.
+If a community on the official server was closed, write to the same address, with the name of the community and your account ID. It is frozen for 7 days first and then dissolved, which cannot be undone, so please write within these days, and we will answer before it is dissolved. You can also write if a community was taken out of the community directory, or if we deleted a file that you had posted.
 
-Only we and the company that handles our email see your email address and what you wrote. We delete both (To be decided: how long) after the matter is closed.
+Only we and the company that handles our email ({{mail_host}}) see your email address and what you wrote. We delete both 90 days after the matter is closed.

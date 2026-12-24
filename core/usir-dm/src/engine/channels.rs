@@ -167,12 +167,13 @@ impl Core {
 
     /// What the channel of a chat has to be like now; `None` when it may
     /// have none: the two are not in the chat, something stands against the
-    /// peer, or this phone does not know the peer's. An app that is not open
-    /// has no channels, so that a peer who sees one knows that somebody is
-    /// there.
+    /// peer, this phone does not know the peer's, or the account is
+    /// suspended. An app that is not open has no channels, so that a peer who
+    /// sees one knows that somebody is there.
     fn goal(&self, id: &ConversationId) -> Option<Goal> {
         let chat = self.chats.get(id)?;
-        if !self.is_live(chat) || !self.foreground || !self.network.is_online() || self.settings_due {
+        let may = self.is_live(chat) && !self.deps.suspended;
+        if !may || !self.foreground || !self.network.is_online() || self.settings_due {
             return None;
         }
         let (key, phone) = self.phone(id)?;

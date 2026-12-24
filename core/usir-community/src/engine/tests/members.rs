@@ -13,7 +13,7 @@ pub(super) fn unanswered(knobs: &Knobs, are: bool) {
     knobs.states_unanswered.store(are, Ordering::SeqCst);
 }
 
-fn all_members(c: &Community) -> SyncItem {
+pub(super) fn all_members(c: &Community) -> SyncItem {
     let room_id = c.space.clone();
     SyncItem::Members { room_id }
 }

@@ -369,6 +369,37 @@ async fn a_declined_invitation_leaves_nothing_behind() {
 
 /// Declined on another device, taken back by the owner, or the account
 /// banned: whatever ends the invitation takes the community off the list.
+/// To be done with a community takes no more than a login, and that is what
+/// an account still has that the operator of its server has suspended.
+#[tokio::test]
+async fn a_suspended_account_can_decline_withdraw_and_leave() {
+    let c = Community::new("approval").await;
+    let open = Community::on(c.server.clone(), c.clock.clone(), "open").await;
+    let [invited, applicant, member] = [
+        c.member("dave").await,
+        c.member("erin").await,
+        open.member("alice").await,
+    ];
+    c.invites(&invited.id).await;
+    applicant.engine.apply(c.here(), None).await.unwrap();
+    member.engine.join(open.here()).await.unwrap();
+    open.reconcile_join(&member.id);
+    for (one, community, state) in [
+        (&invited, &c, CommunityState::Invited),
+        (&applicant, &c, CommunityState::Applied),
+        (&member, &open, CommunityState::Member),
+    ] {
+        one.settle().await;
+        assert_eq!(one.state(community), Some(state));
+        c.server.set_suspended(&one.id, true);
+        one.engine.leave(&community.space).await.unwrap();
+        let own = membership_in(&community.owner, &community.space, &one.id).await;
+        assert_eq!(own, Some(Membership::Leave));
+        one.settle().await;
+        assert!(matches!(one.state(community), None | Some(CommunityState::Left)));
+    }
+}
+
 #[tokio::test]
 async fn an_invitation_that_ends_elsewhere_leaves_nothing_behind() {
     let c = Community::new("approval").await;

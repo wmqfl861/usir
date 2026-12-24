@@ -188,11 +188,57 @@ void main() {
     expect(find.byType(ReplaceKeyPage), findsOneWidget);
     await goBack(tester);
 
+    // A suspension stops nothing of it: somebody else may have the old key,
+    // and the account may be suspended for what they did.
+    core.phone.suspend(MockPhone.suspension());
+    await settle(tester);
+    expect(replacement, findsOneWidget);
+    expect(key('banner.readOnly'), findsNothing);
+
     // Whoever is logged out does not go on with it.
-    core.phone.endSession(SessionReason.accountSuspended);
+    core.phone.endSession(SessionReason.deviceGone);
     await settle(tester);
     expect(replacement, findsNothing);
     expect(key('banner.readOnly'), findsOneWidget);
+  });
+
+  testWidgets('says what is urgent before that the account is suspended', (
+    tester,
+  ) async {
+    final core = await start(tester);
+    final (alert, notHeld, readOnly) = (
+      key('banner.alert'),
+      key('banner.notHeld'),
+      key('banner.readOnly'),
+    );
+    core.phone
+      ..suspend(MockPhone.suspension())
+      ..updateSecurity(
+        encryption: EncryptionState.notHeld,
+        alerts: [SecurityAlert.identityReplaced, SecurityAlert.updateNeeded],
+      );
+    await settle(tester);
+    expect(find.text('账号的加密在别处重新设置过'), findsOneWidget);
+    expect(readOnly, findsNothing);
+
+    core.phone.settle({SecurityAlert.identityReplaced});
+    await settle(tester);
+    expect(notHeld, findsOneWidget);
+    expect(readOnly, findsNothing);
+
+    // What is only good to know can wait.
+    core.phone.updateSecurity(encryption: EncryptionState.ready);
+    await settle(tester);
+    expect(alert, findsNothing);
+    expect(find.text('账号被暂停了，只能收，不能发'), findsOneWidget);
+
+    // Without a login nothing of that can be done.
+    core.phone
+      ..updateSecurity(alerts: [SecurityAlert.keyLeaked])
+      ..endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(alert, findsNothing);
+    expect(find.text('账号不在这台手机上登录了，现在只能看'), findsOneWidget);
   });
 
   testWidgets('says what happened to the security of the account', (

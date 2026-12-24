@@ -240,7 +240,7 @@ impl Engine {
     /// that no sync has told of it asks the server, and nothing here waits for
     /// long: there are none when that takes more than [`MEMBERS_WITHIN`], and
     /// a [`SyncItem::Members`] says when they have come.
-    async fn member_events(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
+    pub(super) async fn member_events(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
         let read = self.matrix.state_events(room, "m.room.member");
         let read = timeout(self.clock.as_ref(), MEMBERS_WITHIN, read).await;
         read.unwrap_or_else(|_| Ok(Vec::new()))

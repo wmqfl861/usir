@@ -11,12 +11,13 @@ use std::future::ready;
 use futures::StreamExt;
 use futures::future::Either::{Left, Right};
 use futures::stream::{BoxStream, iter, once, select};
-use usir_core::online::{Modules, changes_only};
+use usir_core::online::{Modules, Present, changes_only};
 use usir_dm::delivery::Path;
 use usir_dm::engine::{self, Block, StartChat};
 use usir_dm::view::{self, ChatRow, ChatView, LatestMessage};
 use usir_types::{CommunityRef, ConversationId, ErrorKind, UserId, UsirError};
 
+use crate::api::app::{Notice, NoticeKind};
 use crate::api::chats::{
     BlockedAccount, ChatAlert, ChatEnd, ChatListDiff, ChatPreview, ChatRequest, ChatSettings, ChatState, ChatSummary,
     ChatTarget, MessagePath, NewChat,
@@ -47,6 +48,41 @@ pub(crate) fn blocked(core: &Core) -> BoxStream<'static, Vec<BlockedAccount>> {
     });
     let lists = lists.map(|blocks| blocks.into_iter().map(BlockedAccount::from).collect());
     changes_only(lists.boxed())
+}
+
+/// What waits for the user in the private chats. Without a login nobody can
+/// deal with any of it.
+pub(crate) fn notices(core: &Core) -> BoxStream<'static, Vec<Notice>> {
+    let clock = core.clock.clone();
+    let lists = core.online.follow(move |present| match present {
+        Present::Nothing | Present::Kept(_) => once(ready(Vec::new())).boxed(),
+        Present::AtWork(modules) => {
+            let chats = view::chats(modules.archive.clone(), clock.clone());
+            chats
+                .map(|rows| rows.iter().filter_map(|row| notice(&row.chat)).collect())
+                .boxed()
+        }
+    });
+    changes_only(lists)
+}
+
+/// What waits for the user in one chat: whether to accept it, or whether the
+/// peer is still who it was.
+fn notice(chat: &ChatView) -> Option<Notice> {
+    use engine::ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+    let (kind, name, at) = match chat.state {
+        _ if chat.blocked => return None,
+        Incoming => (NoticeKind::DmRequest, "request", chat.request.as_ref()?.at),
+        Requested | Active => (NoticeKind::IdentityChanged, "identity", chat.identity_changed?),
+        Declined | PeerLeft => return None,
+    };
+    let chat_id = chat.id.as_str();
+    Some(Notice {
+        id: format!("{name}/{chat_id}"),
+        kind,
+        subject_id: chat_id.to_owned(),
+        created_at_ms: at.as_millis(),
+    })
 }
 
 /// The delivery settings of a chat, for as long as it is in the list.
@@ -309,6 +345,7 @@ pub(crate) mod tests {
             request: None,
             blocked: false,
             alerts: Vec::new(),
+            identity_changed: None,
             others: Vec::new(),
             unread: 0,
             settings: view::ChatSettings {
@@ -331,6 +368,43 @@ pub(crate) mod tests {
             (&[Path::Server, Path::Direct], Some(MessagePath::Server)),
         ] {
             assert_eq!(mark(&paths.iter().copied().collect()), marked);
+        }
+    }
+
+    #[test]
+    fn what_waits_in_a_chat_is_a_notice() {
+        use engine::ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
+        let is_notice = |state, blocked, changed: Option<i64>| {
+            let request = matches!(state, Requested | Incoming | Declined).then(|| engine::ChatRequest {
+                note: None,
+                source: None,
+                at: Timestamp::from_millis(5),
+            });
+            let notice = notice(&ChatView {
+                state,
+                request,
+                blocked,
+                identity_changed: changed.map(Timestamp::from_millis),
+                ..active_chat()
+            });
+            notice.map(|notice| {
+                assert_eq!(notice.subject_id, "dm/!room");
+                (notice.id, notice.kind, notice.created_at_ms)
+            })
+        };
+        let request = Some(("request/dm/!room".to_owned(), NoticeKind::DmRequest, 5));
+        let changed = Some(("identity/dm/!room".to_owned(), NoticeKind::IdentityChanged, 7));
+        for (state, still, after_a_change) in [
+            (Requested, None, &changed),
+            // Who asks can have been a contact before. This is one question.
+            (Incoming, request.clone(), &request),
+            (Active, None, &changed),
+            (Declined, None, &None),
+            (PeerLeft, None, &None),
+        ] {
+            assert_eq!(is_notice(state, false, None), still, "{state:?}");
+            assert_eq!(is_notice(state, false, Some(7)), *after_a_change, "{state:?}");
+            assert_eq!(is_notice(state, true, Some(7)), None, "{state:?}");
         }
     }
 

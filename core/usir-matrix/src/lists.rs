@@ -10,11 +10,11 @@
 //! The whole list is a request of its own, for when somebody needs it: before
 //! an encrypted message goes out, as it decides who gets the room key
 //! ([`Lists::complete`]), and when somebody reads it ([`Lists::read`]).
-//! Readers do not wait for long. They go on with what is here, and a later
+//! Readers do not wait for long. They go on with what is here, and the next
 //! sync tells them that the list has come
-//! ([`usir_types::matrix::SyncItem::Members`]). In the same way they get the
-//! list of a room that the account has just come to, after the sync that
-//! brings the room.
+//! ([`usir_types::matrix::SyncItem::Members`]). One that waits for news ends
+//! with that ([`Lists::news`]). In the same way they get the list of a room
+//! that the account has just come to, after the sync that brings the room.
 //!
 //! The server may have written the list before a sync that this device has
 //! taken in when the list comes. The SDK would store it over what the sync
@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{error, fmt};
 
-use futures::FutureExt;
 use futures::future::{RemoteHandle, Shared};
+use futures::{FutureExt, TryFutureExt};
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::events::{AnySyncStateEvent, StateEventType};
 use matrix_sdk::ruma::serde::Raw;
@@ -40,6 +40,7 @@ use matrix_sdk_base::{RoomInfo, RoomMembersUpdate, StateChanges, StoreError};
 use serde_json::Value;
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::watch;
 use usir_types::clock::timeout;
 use usir_types::{Clock, Result, Timestamp, UsirError};
 
@@ -71,6 +72,8 @@ pub(crate) struct Lists {
     told: Arc<Told>,
     clock: Option<Arc<dyn Clock>>,
     rooms: Mutex<BTreeMap<OwnedRoomId, List>>,
+    /// Whether a list has come since the last [`Self::replaced`].
+    has_come: watch::Sender<bool>,
 }
 
 struct List {
@@ -110,6 +113,7 @@ impl Lists {
             told,
             clock,
             rooms: Mutex::default(),
+            has_come: watch::Sender::default(),
         }
     }
 
@@ -133,8 +137,17 @@ impl Lists {
         self.with(room, |_| ());
     }
 
+    /// Waits until a list that somebody asked for has come since the last
+    /// [`Self::replaced`].
+    pub(crate) async fn news(&self) {
+        let mut has_come = self.has_come.subscribe();
+        // The sender is here.
+        let _ = has_come.wait_for(|has_come| *has_come).await;
+    }
+
     /// The rooms whose list was replaced since the last call.
     pub(crate) fn replaced(&self) -> Vec<OwnedRoomId> {
+        self.has_come.send_replace(false);
         let mut rooms = self.rooms();
         let rooms = rooms.iter_mut();
         rooms
@@ -284,7 +297,10 @@ impl Lists {
                 Some(last) if last.has_failed() => LONGEST_PAUSE.min(last.pause * 2),
                 _ => PAUSE,
             };
-            let (task, answer) = ask(room.clone(), Arc::clone(&self.told)).remote_handle();
+            let has_come = self.has_come.clone();
+            let asks = ask(room.clone(), Arc::clone(&self.told));
+            let asks = asks.inspect_ok(move |()| _ = has_come.send_replace(true));
+            let (task, answer) = asks.remote_handle();
             tokio::spawn(task);
             let answer = answer.shared();
             list.last.insert(Request { answer, made_at, pause }).clone()

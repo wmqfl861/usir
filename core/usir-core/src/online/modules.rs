@@ -5,6 +5,7 @@
 //! messages of their channels. Here they are put together, get what the syncs
 //! bring, and end with the login.
 
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ use super::set_up::{Contact, Restoring, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
-use super::{Work, own_server};
+use super::{Work, own_server, standing};
 use crate::account::{Login, Phase, State};
 use crate::channels::{Channels, Parts};
 
@@ -69,6 +70,12 @@ pub struct Modules {
     /// What the server says about itself, as far as this phone has ever
     /// heard. Asked for again every few minutes.
     pub server_info: watch::Receiver<Option<ServerInfo>>,
+    /// The operator of the server has suspended the account: nothing is sent
+    /// for the user, also not what waits. The server refuses what reaches it,
+    /// and the modules leave alone what would go past it. Stays as it is for
+    /// as long as these work: when a suspension begins or ends others take
+    /// their place.
+    pub suspended: bool,
     /// How the account shows to others.
     pub(super) profile: Arc<ProfileKeeper>,
     /// Who the account is, and who the others are.
@@ -173,6 +180,7 @@ impl AtWork {
             user_id: user_id.clone(),
             device_id: login.device_id.clone(),
         };
+        let suspended = work.account.state().suspension.is_some();
         let connector = WebRtcConnector::new(
             this_phone,
             signaling.clone(),
@@ -187,6 +195,8 @@ impl AtWork {
         // As long as nobody knows, the server is asked for one.
         let info = server_info.clone();
         let has_relay = move || info.borrow().as_ref().is_none_or(|info| info.relay_available);
+        let (account, device) = (work.account.clone(), login.device_id.clone());
+        let on_suspended = move || account.is_in_doubt(&device);
         let (chats, runner) = Engine::new(Deps {
             matrix: matrix.clone(),
             push_rules: login.device.push_rules.clone(),
@@ -201,6 +211,8 @@ impl AtWork {
             has_relay: Arc::new(has_relay),
             delivery,
             link: LinkConfig::default(),
+            suspended,
+            on_suspended: Arc::new(on_suspended),
         })?;
 
         let parts = usir_community::Parts {
@@ -268,6 +280,12 @@ impl AtWork {
             work.account.clone(),
             clock.clone(),
         ));
+        others.spawn(standing::keep_up(
+            login.clone(),
+            work.account.clone(),
+            contact.subscribe(),
+            clock.clone(),
+        ));
         others.spawn(keep_set_up(
             identity.clone(),
             turn.clone(),
@@ -313,6 +331,7 @@ impl AtWork {
                 login,
                 archive,
                 server_info,
+                suspended,
                 profile,
                 identity,
                 set_up,
@@ -386,10 +405,23 @@ impl AtWork {
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,
-    /// or go by what the server has changed since.
+    /// or go by what the server has changed since, or its operator.
     pub(super) fn is_over(&self) -> bool {
         let is_unread = self.chats_are_unread() && self.clock.now() >= self.read_again;
-        is_unread || delivery(self.modules.server_info.borrow().as_ref()) != self.delivery
+        let has_changed = delivery(self.modules.server_info.borrow().as_ref()) != self.delivery;
+        is_unread || has_changed || self.turn.is_suspended() != self.modules.suspended
+    }
+
+    /// Waits until a suspension of the account has begun or ended since they
+    /// were made. The user may be about to send something.
+    pub(super) async fn other_standing(&self) {
+        let suspended = self.modules.suspended;
+        let mut account = self.turn.account.clone();
+        let differs = |state: &State| state.suspension.is_some() != suspended;
+        if account.wait_for(differs).await.is_err() {
+            // The app is closing.
+            pending().await
+        }
     }
 
     /// Whether the direct chats could not be read.
@@ -453,6 +485,11 @@ impl Turn {
     /// Whether another phone is taking the account over.
     pub(super) fn ends(&self) -> bool {
         self.account.borrow().new_phone.is_some()
+    }
+
+    /// Whether the operator of the server has suspended the account.
+    fn is_suspended(&self) -> bool {
+        self.account.borrow().suspension.is_some()
     }
 
     pub(super) fn device(&self) -> &DeviceId {

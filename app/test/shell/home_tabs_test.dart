@@ -9,6 +9,7 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 
 import '../features/communities/communities.dart' as communities;
@@ -80,5 +81,27 @@ void main() {
         reason: tab,
       );
     }
+  });
+
+  testWidgets('go on for a suspended account', (tester) async {
+    final there = communities.TestCommunities(
+      views: [
+        communities.communityIn(const CommunityState.member(), unread: 3),
+      ],
+    );
+    final core = communities.signedIn(
+      there,
+      chats: MockChatsApi(chats: [chatWith(unread: 2)]),
+    )..phone.suspend(MockPhone.suspension());
+    await pumpPage(tester, core, const HomeTabs());
+    String label(String tab) => tester.getSemantics(key('tab.$tab')).label;
+    expect(label('messages'), contains('2 条未读'));
+    expect(label('communities'), contains('3 条未读'));
+
+    // Not once somebody else has removed the phone.
+    core.phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(label('messages'), isNot(contains('未读')));
+    expect(label('communities'), isNot(contains('未读')));
   });
 }

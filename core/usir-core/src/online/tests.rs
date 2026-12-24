@@ -5,6 +5,7 @@ mod channels;
 mod communities;
 mod contacts;
 mod devices;
+mod importing;
 mod key_backup;
 mod modules;
 mod notices;
@@ -13,6 +14,7 @@ mod reset;
 mod restoring;
 mod security;
 mod settings;
+mod standing;
 mod verifying;
 
 use std::sync::{Arc, Mutex};

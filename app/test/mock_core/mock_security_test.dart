@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_backup.dart';
@@ -34,6 +35,8 @@ final _throwsNoKeyIdentity = _throwsUsir(
   'USIR_SECURITY_NO_KEY_IDENTITY',
   ErrorKind.notFound,
 );
+
+final _throwsSuspended = _throwsUsir('M_USER_SUSPENDED', ErrorKind.forbidden);
 
 const _thisPhone = AccountDevice(
   deviceId: 'THIS',
@@ -226,6 +229,56 @@ void main() {
     );
     expect(await keyIdentity.security().resetIdentity(), isNull);
     expect(keyIdentity.phone.encryptionIdentity, 2);
+  });
+
+  test('a suspended account stays logged in', () async {
+    const other = NewPhone(deviceId: 'NEW', name: 'Galaxy S26');
+    final core = MockUsirApp(phone: MockPhone.regular());
+    final phone = core.phone..showNewPhone(other);
+    final before = phone.session.value;
+    final suspension = MockPhone.suspension(
+      reason: ReportReason.spam,
+      message: 'why',
+    );
+    phone.suspend(suspension);
+    expect(
+      phone.session.value,
+      SessionState(
+        phase: SessionPhase.readOnly,
+        userId: before.userId,
+        reason: SessionReason.accountSuspended,
+        newPhone: other,
+        suspension: suspension,
+      ),
+    );
+    phone.showNewPhone(null);
+    expect(phone.session.value.suspension, suspension);
+
+    // The server refuses what others would see of it, and nothing else.
+    final security = core.securityApi;
+    await security.setRecovery(secret: _password);
+    await security.resetIdentity(secret: 'another horse battery');
+    await security.reauths.single.verified();
+    await expectLater(core.settings().setName(name: 'x'), _throwsSuspended);
+    await expectLater(core.settings().setAvatar(), _throwsSuspended);
+
+    phone
+      ..showNewPhone(other)
+      ..suspend(null);
+    expect(phone.session.value, before);
+    await core.settings().setName(name: 'x');
+    phone.suspend(suspension);
+    await core.auth().logOut(keepMessages: true);
+    expect(phone.session.value.reason, SessionReason.loggedOut);
+    expect(phone.session.value.suspension, isNull);
+  });
+
+  test('a suspended key identity keeps its encryption', () async {
+    final core = MockUsirApp(phone: MockPhone.keyIdentity());
+    core.phone.suspend(MockPhone.suspension());
+    await expectLater(core.security().resetIdentity(), _throwsSuspended);
+    core.phone.suspend(null);
+    await core.security().resetIdentity();
   });
 
   test('only a new key helps when somebody has the key', () async {
@@ -637,6 +690,13 @@ void main() {
       );
       await expectLater(core.backup().backupHasKeys(), underWay);
       core.securityApi.holdKeyReplacement = false;
+      await (await security.replaceKey()).wait();
+      expect(state(), KeyReplacement.none);
+    });
+
+    test('goes on while the account is suspended', () async {
+      phone.suspend(MockPhone.suspension());
+      await prepare();
       await (await security.replaceKey()).wait();
       expect(state(), KeyReplacement.none);
     });

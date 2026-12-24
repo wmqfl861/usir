@@ -13,7 +13,7 @@ U社 is a fully open-source platform for communities. Once signed up, anyone can
 - Private chats, and communities that need approval or an invitation to join, are end-to-end encrypted: servers hold only ciphertext. Communities open to anyone are not encrypted.
 - When both people have the app open, a private chat goes directly between the two phones, and messages sent this way are only on the two phones. You can also choose never to use a server for private chats: messages then go only when both of you are online and are not kept on any server (apart from the note sent with a chat request), at the cost of often waiting for the other person.
 - You can also sign up with a key identity: no personal information, just a key the app makes on your phone. If both the phone and its backup are lost, the identity cannot be recovered.
-- Servers still see accounts, the member lists of communities, and when messages are sent and received. What passes through whom, and what is kept where, is in the [privacy notice](/en/privacy).
+- Servers still see accounts, the member lists of communities, and when messages are sent and received. What passes through whom, and what is kept where, is in the [privacy policy](/en/privacy).
 
 ## Nothing to worry about later {#trust}
 

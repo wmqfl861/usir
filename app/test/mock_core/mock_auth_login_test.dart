@@ -527,8 +527,8 @@ void main() {
         core.session.value,
         SessionState(phase: SessionPhase.signedIn, userId: userId),
       );
-      // The keys never left.
-      expect(phone.security.value.encryption, EncryptionState.ready);
+      // The keys went with the login that is over.
+      expect(phone.security.value.encryption, EncryptionState.notHeld);
     });
 
     test('or on another phone brings what is set up for recovery', () async {

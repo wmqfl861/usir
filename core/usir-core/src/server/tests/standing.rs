@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the server says of the account itself.
+
+use usir_types::ReportReason;
+use usir_types::server_api::Suspension;
+use usir_types::server_api::standing::MAX_SUSPENSION_MESSAGE;
+
+use super::*;
+
+const SINCE: i64 = 1_766_000_000_000;
+const UNTIL: i64 = 1_768_592_000_000;
+
+/// What the app has of `standing` in the answer of a server.
+async fn read(standing: Value) -> Result<Option<Suspension>> {
+    let server = TestServer::always(reply(200, standing)).await;
+    let suspension = server.api(Some("s3cret")).suspension().await;
+    assert_eq!(server.lines(), ["GET /_usir/client/v1/account/standing"]);
+    let received = server.received();
+    assert_eq!(received[0].authorization.as_deref(), Some("Bearer s3cret"));
+    suspension
+}
+
+/// What the app has of the text of an operator.
+async fn message(message: impl Into<Value>) -> Option<String> {
+    let said = json!({ "since_ts": SINCE, "appeal_until_ts": UNTIL, "message": message.into() });
+    let suspension = read(json!({ "v": 1, "suspension": said })).await.unwrap();
+    suspension.expect("suspended").message
+}
+
+#[tokio::test]
+async fn the_server_says_whether_the_account_is_suspended() {
+    let said = json!({
+        "since_ts": SINCE,
+        "appeal_until_ts": UNTIL,
+        "reason": "harassment",
+        "message": "三次警告以后\n还在发",
+        "of_a_later_version": true,
+    });
+    let full = Suspension {
+        since: Timestamp::from_millis(SINCE),
+        appeal_until: Timestamp::from_millis(UNTIL),
+        reason: Some(ReportReason::Harassment),
+        message: Some("三次警告以后\n还在发".to_owned()),
+    };
+    assert_eq!(
+        read(json!({ "v": 1, "suspension": said })).await,
+        Ok(Some(full.clone()))
+    );
+
+    let bare = json!({ "since_ts": SINCE, "appeal_until_ts": UNTIL });
+    let nothing_told = Suspension {
+        reason: None,
+        message: None,
+        ..full.clone()
+    };
+    assert_eq!(
+        read(json!({ "v": 1, "suspension": bare })).await,
+        Ok(Some(nothing_told))
+    );
+
+    // A rule that this version does not know is a rule all the same.
+    let newer = json!({ "since_ts": SINCE, "appeal_until_ts": UNTIL, "reason": "gambling" });
+    let other = Suspension {
+        reason: Some(ReportReason::Other),
+        message: None,
+        ..full
+    };
+    assert_eq!(read(json!({ "v": 1, "suspension": newer })).await, Ok(Some(other)));
+
+    assert_eq!(read(json!({ "v": 1 })).await, Ok(None));
+    assert_eq!(read(json!({ "v": 1, "suspension": null })).await, Ok(None));
+}
+
+/// The page shows the operator's words as they are, and the times as dates.
+#[tokio::test]
+async fn nothing_of_it_can_do_harm_on_the_page() {
+    assert_eq!(
+        message("a\u{202e}b\u{0}c\u{2066}d\u{7}e\tf\r\ng").await.unwrap(),
+        "abcde\tf\ng"
+    );
+    let long = "字".repeat(MAX_SUSPENSION_MESSAGE + 1);
+    let kept = message(long).await.expect("a text");
+    assert_eq!(kept.chars().count(), MAX_SUSPENSION_MESSAGE);
+    for nothing in ["", " \n\t", "\u{0}\u{202e}"] {
+        assert_eq!(message(nothing).await, None, "{nothing:?}");
+    }
+
+    let never = json!({ "since_ts": i64::MIN, "appeal_until_ts": i64::MAX });
+    let suspension = read(json!({ "v": 1, "suspension": never })).await.unwrap().unwrap();
+    assert_eq!(suspension.since, Timestamp::UNIX_EPOCH);
+    assert_eq!(suspension.appeal_until, Timestamp::LAST_DATE);
+}
+
+/// What cannot be read is no news, neither good nor bad.
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_says_nothing() {
+    for odd in [
+        json!({ "v": 1, "suspension": true }),
+        json!({ "v": 1, "suspension": {} }),
+        json!({ "v": 1, "suspension": { "since_ts": SINCE } }),
+        json!({ "v": 1, "suspension": { "since_ts": "today", "appeal_until_ts": UNTIL } }),
+        json!({ "v": 1, "suspension": { "since_ts": SINCE, "appeal_until_ts": UNTIL, "message": 5 } }),
+        json!([]),
+        json!("ok"),
+    ] {
+        assert_eq!(failure(read(odd.clone()).await), unwell(), "{odd}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_tell_knows_of_no_suspension() {
+    let answered = async |reply: Reply| {
+        let server = TestServer::always(reply).await;
+        server.api(Some("s3cret")).suspension().await
+    };
+    assert_eq!(answered(refusal(404, "M_UNRECOGNIZED")).await, Ok(None));
+
+    // Anything else is no answer: a page of somebody in between, a server
+    // that is not well, a login that is over.
+    assert_eq!(
+        failure(answered(reply(404, "words of the server")).await),
+        (ErrorKind::NotFound, M_UNKNOWN.to_owned())
+    );
+    assert_eq!(failure(answered(reply(502, "")).await), unwell());
+    let over = (ErrorKind::Unauthorized, "M_UNKNOWN_TOKEN".to_owned());
+    assert_eq!(failure(answered(refusal(401, "M_UNKNOWN_TOKEN")).await), over);
+
+    let server = TestServer::always(reply(200, json!({ "v": 1 }))).await;
+    let nobody = server.api(None).suspension().await;
+    assert_eq!(nobody, Err(UsirError::no_session()));
+    assert_eq!(server.received().len(), 0);
+}

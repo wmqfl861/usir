@@ -168,24 +168,26 @@ class _MemberPageState extends State<MemberPage> {
             ),
           Section(
             children: [
-              SectionRow(
-                key: const Key('member.verify'),
-                title: MessagesLocalizations.of(context).messagesVerify,
-                subtitle: MessagesLocalizations.of(context).messagesVerifyRow,
-                onTap: readOnly
-                    ? null
-                    : () => openPage<void>(
-                        context,
-                        VerifyInPersonPage(
-                          contact: ContactRef.member(
-                            communityId: widget.communityId,
-                            memberId: widget.memberId,
+              LoggedInValue(
+                builder: (context, loggedIn) => SectionRow(
+                  key: const Key('member.verify'),
+                  title: MessagesLocalizations.of(context).messagesVerify,
+                  subtitle: MessagesLocalizations.of(context).messagesVerifyRow,
+                  onTap: loggedIn
+                      ? () => openPage<void>(
+                          context,
+                          VerifyInPersonPage(
+                            contact: ContactRef.member(
+                              communityId: widget.communityId,
+                              memberId: widget.memberId,
+                            ),
+                            name: member.displayName,
+                            userId: member.userId,
                           ),
-                          name: member.displayName,
-                          userId: member.userId,
-                        ),
-                        modal: true,
-                      ),
+                          modal: true,
+                        )
+                      : null,
+                ),
               ),
             ],
           ),
@@ -263,18 +265,20 @@ class _MemberPageState extends State<MemberPage> {
                       ),
                     ),
             ),
-          SectionRow(
-            key: const Key('member.block'),
-            title: MessagesLocalizations.of(context).messagesBlock,
-            danger: !readOnly,
-            onTap: readOnly
-                ? null
-                : () => blockAccount(
-                    context,
-                    _block,
-                    _target,
-                    name: memberName(context, name),
-                  ),
+          LoggedInValue(
+            builder: (context, loggedIn) => SectionRow(
+              key: const Key('member.block'),
+              title: MessagesLocalizations.of(context).messagesBlock,
+              danger: loggedIn,
+              onTap: loggedIn
+                  ? () => blockAccount(
+                      context,
+                      _block,
+                      _target,
+                      name: memberName(context, name),
+                    )
+                  : null,
+            ),
           ),
         ],
       ),
