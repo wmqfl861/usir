@@ -9,12 +9,14 @@
 // for this run; neither the link nor the session cookie is ever printed. Checks that
 // the link leaves the address bar and the history before anything else, that the page
 // keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request
-// carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is refused (the malformed one
-// without a request), that logging out ends the session, that the page cannot be
-// framed, that a page under a sibling name cannot use the session, that the content
-// security policy is never violated and that it keeps a script from turning text into
-// markup, and how the files are served. USIR_E2E_CHROMIUM names a
-// Chromium to use instead of Playwright's own.
+// carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is
+// refused (the malformed one without a request), that logging out ends the session, that
+// the page cannot be framed, that a page under a sibling name cannot use the session, that
+// the first page names who else is logged in and its button ends every login, with the links
+// made before, as `usir-admin logout-operators` does, that the content security policy is
+// never violated and that it keeps a script from turning text into markup, and how the
+// files are served. Whoever else is in the backend of hs1 meanwhile is logged out.
+// USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
 import { createServer } from "node:http";
@@ -36,6 +38,7 @@ const OVERVIEW_READS = [
   "blocked_communities",
   "closing_communities",
   "config",
+  "sessions",
 ];
 /** What the page asks for each time it loads, once it knows that somebody is signed in. */
 const EVERY_LOAD = [`POST ${API}directory_assertion`, `GET ${API}updates`];
@@ -151,8 +154,8 @@ try {
   // hs1 has a directory assertion key, so each time the page loads it asks once
   // whether its backend manages the directory (going forward above loads it again), and
   // once whether a security update is missing. No directory page is opened here, so
-  // nothing goes to the directory. The first page is the overview, which reads five lists
-  // and the tunables.
+  // nothing goes to the directory. The first page is the overview, which reads six lists,
+  // that of the logins among them, and the tunables.
   const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
   check(
     "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads",
@@ -260,6 +263,54 @@ try {
     "after a reload the console asks for a link again",
     !(await page.getByText("e2e 已登录").count()),
   );
+
+  // Somebody else is in, too, in another browser. The first page shows it; its button ends
+  // that login as well as the operator's own, and voids a link that nobody has opened yet.
+  const unopened = newLink(server);
+  const elsewhere = await browser.newContext();
+  const theirs = await elsewhere.newPage();
+  await openLink(theirs, newLink(server));
+  await theirs.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  await openLink(page, newLink(server));
+  const logins = page.locator(".logins li");
+  const own = logins.filter({ hasText: "（你现在用的）" });
+  await own.waitFor({ timeout: WAIT_MS });
+  check(
+    "the first page names who is logged in, and which of them this one is",
+    (await own.count()) === 1 &&
+      (await logins.count()) >= 2 &&
+      (await logins.allTextContents()).every((line) => /：.+ 登录，.+ 到期/.test(line)),
+  );
+  await page.getByRole("button", { name: "结束所有人的登录" }).click();
+  await page.getByText("你自己的也是").waitFor({ timeout: WAIT_MS });
+  await page.getByRole("button", { name: "全部结束" }).click();
+  await page.getByText("所有人的后台登录都已经结束").waitFor({ timeout: WAIT_MS });
+  check(
+    "ending every login ends the operator's own",
+    (await context.cookies()).every((c) => c.name !== SESSION_COOKIE || !c.value),
+  );
+  await theirs.getByRole("link", { name: "账号" }).click();
+  await theirs.getByText("请用登录链接进入").waitFor({ timeout: WAIT_MS });
+  check("and that of the other browser", !(await theirs.getByText("e2e 已登录").count()));
+  await openLink(theirs, unopened);
+  await theirs.getByText("这个登录链接无效").waitFor({ timeout: WAIT_MS });
+  check("a link made before that no longer opens the console", true);
+  // Then one comes in with a new link, and the log says what was done. The address differs
+  // only after the "#", so the browser does not load the page again.
+  await openLink(theirs, newLink(server));
+  await theirs.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  check("a new one does, in the same tab", !theirs.url().includes("#"));
+  await theirs.getByRole("link", { name: "治理日志" }).click();
+  await theirs.getByLabel("类别").selectOption({ label: "后台的登录" });
+  const newest = theirs.locator("article.entry").first();
+  await newest.getByText("结束所有人的后台登录").waitFor({ timeout: WAIT_MS });
+  check("the governance log has it", /另外 \d+ 个登录/.test((await newest.textContent()) ?? ""));
+  // The same from the server's command line, for when the console cannot be reached.
+  const said = server.admin("logout-operators", "--name", "e2e");
+  await theirs.getByRole("link", { name: "账号" }).click();
+  await theirs.getByText("请用登录链接进入").waitFor({ timeout: WAIT_MS });
+  check("usir-admin logout-operators does the same", said.includes("已经结束 1 个后台登录"));
+  await elsewhere.close();
 
   const violations = await page.evaluate(() => window.__csp);
   check(`no content security policy violations (${violations.length})`, violations.length === 0);

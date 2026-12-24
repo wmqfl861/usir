@@ -18,6 +18,16 @@ const MAX_NAME: usize = 255;
 /// How long an ending is at most that says what kind of file it is.
 const MAX_ENDING: usize = 20;
 
+/// The kinds of images that the app shows.
+const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+/// How large an image to show is at most. The app has all of it in memory.
+const MAX_IMAGE_BYTES: u64 = 50 << 20;
+
+/// How many pixels it has at most. Some have to be unpacked whole before a
+/// part of one or a smaller one can be shown.
+const MAX_IMAGE_PIXELS: u64 = 110_000_000;
+
 /// What a message is, in one line, with the beginning of a text or the name of
 /// a file.
 pub(crate) fn preview(message: &MessageRecord) -> (PreviewKind, Option<String>) {
@@ -30,23 +40,33 @@ pub(crate) fn preview(message: &MessageRecord) -> (PreviewKind, Option<String>) 
             let text = content["body"].as_str().unwrap_or_default();
             (PreviewKind::Text, Some(text.chars().take(PREVIEW_CHARS).collect()))
         }
-        Some("m.image") => (PreviewKind::Image, None),
+        Some("m.image") if is_image(content) => (PreviewKind::Image, None),
         Some("m.audio") if is_voice(content) => (PreviewKind::Voice, None),
         Some("m.video") => (PreviewKind::Video, None),
-        Some("m.audio" | "m.file") => (PreviewKind::File, file_name(content)),
+        Some("m.image" | "m.audio" | "m.file") => (PreviewKind::File, file_name(content)),
         _ => (PreviewKind::Unknown, None),
     }
 }
 
+/// Whether the app can show an image, by what its sender says about it: the
+/// others are files like any other.
+pub(crate) fn is_image(content: &Value) -> bool {
+    let info = &content["info"];
+    let number = |name: &str| info[name].as_u64().unwrap_or_default();
+    info["mimetype"].as_str().is_none_or(|kind| IMAGE_TYPES.contains(&kind))
+        && number("size") <= MAX_IMAGE_BYTES
+        && number("w").saturating_mul(number("h")) <= MAX_IMAGE_PIXELS
+}
+
 /// Whether a sound is a voice message (MSC3245).
-fn is_voice(content: &Value) -> bool {
+pub(crate) fn is_voice(content: &Value) -> bool {
     content.get("org.matrix.msc3245.voice").is_some()
 }
 
 /// The name of the file of a message, as its sender gave it, without a path,
 /// line breaks and other control characters, and characters that turn the
 /// direction of the text. The middle of a long one is left out.
-fn file_name(content: &Value) -> Option<String> {
+pub(crate) fn file_name(content: &Value) -> Option<String> {
     // With a `filename`, the `body` is what the sender says about the file.
     let name = content["filename"].as_str().or_else(|| content["body"].as_str())?;
     let name = name.rsplit(['/', '\\']).next()?;
@@ -110,6 +130,23 @@ mod tests {
         assert_eq!(shown(image), (PreviewKind::Image, None));
         let video = json!({ "msgtype": "m.video", "body": "me.mp4" });
         assert_eq!(shown(video), (PreviewKind::Video, None));
+        for (info, is_shown) in [
+            (
+                json!({ "w": 12000, "h": 9000, "size": 30_000_000, "mimetype": "image/jpeg" }),
+                true,
+            ),
+            (json!({ "w": 12000, "h": 12000 }), false),
+            (json!({ "w": u64::MAX, "h": 2 }), false),
+            (json!({ "size": 60_000_000 }), false),
+            (json!({ "mimetype": "image/svg+xml" }), false),
+        ] {
+            let image = json!({ "msgtype": "m.image", "body": "me.jpg", "info": info });
+            let expected = match is_shown {
+                true => (PreviewKind::Image, None),
+                false => (PreviewKind::File, some("me.jpg")),
+            };
+            assert_eq!(shown(image), expected, "{info}");
+        }
         for odd in [json!({ "msgtype": "m.location", "body": "here" }), json!({}), json!(5)] {
             assert_eq!(shown(odd), (PreviewKind::Unknown, None));
         }

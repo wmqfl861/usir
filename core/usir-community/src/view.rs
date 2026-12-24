@@ -653,6 +653,10 @@ pub enum Hint {
         /// Why.
         reason: RejectReason,
     },
+    /// The service account, which never has a device, showed one with
+    /// encryption keys. It gets no keys of the channels
+    /// (`KeyRuleAlert::CreatorDevice`). Shown until the engine starts anew.
+    ServiceDevice,
 }
 
 /// Who invited the user to a community.
@@ -982,6 +986,8 @@ pub struct MemberEntry {
     pub handle: String,
     /// The account ID: only in the lists of the owner and admins.
     pub user_id: Option<UserId>,
+    /// The viewer's own entry.
+    pub is_me: bool,
     /// Invited and not joined yet. In an encrypted community the keys of
     /// new messages go to such an account as well once a channel has
     /// invited it, so every member sees it in the list.
@@ -1044,6 +1050,7 @@ pub fn members(
         .map(|(user, m)| MemberEntry {
             handle: handle(user),
             user_id: viewer_role.is_admin().then(|| user.clone()),
+            is_me: user == viewer,
             invited: m.membership == Membership::Invite,
             display_name: m.display_name.clone(),
             avatar: m.avatar.clone(),

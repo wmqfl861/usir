@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page against a stand-in admin API: the counts of the lists' first pages, the
-// registration settings, the links to the other pages, and what a failure leaves.
+// registration settings, the links to the other pages, who is logged in and the end of every
+// login, and what a failure leaves.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
@@ -10,6 +11,8 @@ import {
   COMMON_TEXT as C,
   CLOSING_TEXT,
   formatTime,
+  LOGINS_TEXT as L,
+  NOTICES,
   OVERVIEW_TEXT as O,
   TUNABLE_LABELS,
 } from "../src/strings.ts";
@@ -24,6 +27,7 @@ const COMMUNITIES = `${API}/blocked_communities`;
 const UNLISTED = `${API}/listed_communities?problems=true`;
 const CLOSING = `${API}/closing_communities`;
 const CONFIG = `${API}/config`;
+const SESSIONS = `${API}/sessions`;
 
 let root: HTMLElement;
 let page: ReturnType<typeof dom>;
@@ -65,6 +69,7 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
   server.answer("GET", COMMUNITIES, 200, { v: 1, items: [] });
   server.answer("GET", UNLISTED, 200, { v: 1, items: [] });
   server.answer("GET", CLOSING, 200, { v: 1, items: [] });
+  server.answer("GET", SESSIONS, 200, { v: 1, items: [] });
   server.answer("GET", CONFIG, 200, {
     v: 1,
     values: {
@@ -81,6 +86,7 @@ function show(
   onNavigate: (to: string) => void = () => {},
   onSessionEnded: () => void = () => {},
   readUpdates: () => void = () => {},
+  onAllEnded: () => void = () => {},
 ) {
   render(
     <OverviewPage
@@ -88,6 +94,7 @@ function show(
       updates={null}
       readUpdates={readUpdates}
       onSessionEnded={onSessionEnded}
+      onAllEnded={onAllEnded}
       onNavigate={onNavigate}
     />,
     root,
@@ -260,7 +267,7 @@ describe("the overview", () => {
     page.click(page.button(C.reload));
 
     await vi.waitFor(() => expect(count("servers")).toBe("3"));
-    for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CLOSING, CONFIG]) {
+    for (const url of [REPORTS, SUSPENDED, SERVERS, COMMUNITIES, CLOSING, CONFIG, SESSIONS]) {
       expect(server.callsTo("GET", url)).toHaveLength(2);
     }
     expect(readUpdates).toHaveBeenCalledOnce();
@@ -274,5 +281,77 @@ describe("the overview", () => {
     show(server, () => {}, ended);
 
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});
+
+describe("the logins to the backend", () => {
+  const lines = () => [...root.querySelectorAll(".logins li")].map((li) => li.textContent);
+  const from = Date.UTC(2026, 11, 24, 2);
+  const until = from + 8 * 3_600_000;
+
+  it("names everybody who is logged in, and marks the operator's own", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    const session = { created_ts: from, expires_ts: until };
+    server.answer("GET", SESSIONS, 200, {
+      v: 1,
+      items: [
+        { actor: "ak", ...session, current: true },
+        { actor: "install", ...session, created_ts: from - 60_000, current: false },
+      ],
+    });
+    show(server);
+
+    await vi.waitFor(() => expect(lines()).toHaveLength(2));
+    expect(lines()).toEqual([
+      `${L.line("ak", formatTime(from), formatTime(until))}${L.own}`,
+      L.line("install", formatTime(from - 60_000), formatTime(until)),
+    ]);
+    // Whoever opened an operator's link first is there under the name of that operator.
+    expect(root.textContent).toContain(L.hint);
+  });
+
+  it("ends all of them, once the operator has read that it is theirs too", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.answer("DELETE", SESSIONS, 200, { v: 1, ended: 1 });
+    const allEnded = vi.fn();
+    show(server, undefined, undefined, undefined, allEnded);
+
+    page.click(page.button(L.end));
+    await page.shows(L.warning);
+    page.click(page.button(C.cancel));
+    expect(root.textContent).not.toContain(L.warning);
+    expect(server.callsTo("DELETE", SESSIONS)).toHaveLength(0);
+
+    page.click(page.button(L.end));
+    page.click(page.button(L.confirm));
+    await vi.waitFor(() => expect(allEnded).toHaveBeenCalledOnce());
+    expect(server.callsTo("DELETE", SESSIONS)).toHaveLength(1);
+    expect(server.callsTo("DELETE", SESSIONS)[0]?.init.body).toBeUndefined();
+  });
+
+  it("can end them when it cannot say who they are, and says when that has failed", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    server.failNetwork("GET", SESSIONS);
+    server.failNetwork("DELETE", SESSIONS);
+    const ended = vi.fn();
+    const allEnded = vi.fn();
+    show(server, undefined, ended, undefined, allEnded);
+    await vi.waitFor(() =>
+      expect(root.querySelector(".logins")?.textContent).toContain(O.unavailable),
+    );
+
+    page.click(page.button(L.end));
+    page.click(page.button(L.confirm));
+    await page.shows(NOTICES.network);
+    expect(allEnded).not.toHaveBeenCalled();
+
+    // Somebody else has done it at the same time: this login is over as well.
+    server.answer("DELETE", SESSIONS, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    page.click(page.button(L.confirm));
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+    expect(allEnded).not.toHaveBeenCalled();
   });
 });

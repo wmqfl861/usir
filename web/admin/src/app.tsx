@@ -19,7 +19,7 @@ import { OverviewPage } from "./overview-page.tsx";
 import { ReportsPage } from "./report-pages.tsx";
 import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
 import { ServersPage } from "./server-pages.tsx";
-import { currentSession, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
+import { currentSession, hasLink, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
 import {
   DIRECTORY_PAGES,
   DIRECTORY_TEXT,
@@ -51,26 +51,42 @@ export function App({ api, directory, window }: AppProps) {
   /** Whether this backend manages the directory; null while that is being asked. */
   const [hasDirectory, setHasDirectory] = useState<boolean | null>(null);
 
+  /** What belongs to the session until now goes: the assertion for the directory. */
+  const leave = (next: State) => {
+    directory.forget();
+    setHasDirectory(null);
+    setState(next);
+  };
+  const signOut = (notice: Notice) => leave({ kind: "signed-out", notice });
+
   useEffect(() => {
-    let cancelled = false;
-    start(api, window).then((next) => {
-      if (!cancelled) {
+    let latest = 0;
+    const begin = async () => {
+      latest += 1;
+      const mine = latest;
+      const next = await start(api, window);
+      if (mine === latest) {
         setState(next);
       }
-    });
+    };
+    void begin();
+    // A new link in the tab that the console is open in: only what follows the "#" differs,
+    // so the browser does not load the page again.
+    const onHashChange = () => {
+      if (hasLink(window.location)) {
+        leave({ kind: "checking" });
+        void begin();
+      }
+    };
     const onPopState = () => setPage(pageOf(window.location.pathname));
+    window.addEventListener("hashchange", onHashChange);
     window.addEventListener("popstate", onPopState);
     return () => {
-      cancelled = true;
+      latest += 1;
+      window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("popstate", onPopState);
     };
   }, [api, window]);
-
-  const signOut = (notice: Notice) => {
-    directory.forget();
-    setHasDirectory(null);
-    setState({ kind: "signed-out", notice });
-  };
 
   useEffect(() => {
     if (state.kind !== "signed-in") {
@@ -176,6 +192,7 @@ export function App({ api, directory, window }: AppProps) {
           hasDirectory={hasDirectory}
           directory={directory}
           onSessionEnded={() => signOut("sessionEnded")}
+          onAllEnded={() => signOut("allEnded")}
           onNavigate={navigate}
         />
       </main>
@@ -206,6 +223,7 @@ function Page({
   hasDirectory,
   directory,
   onSessionEnded,
+  onAllEnded,
   onNavigate,
 }: {
   page: PagePath | null;
@@ -215,6 +233,7 @@ function Page({
   hasDirectory: boolean | null;
   directory: DirectoryApi;
   onSessionEnded: () => void;
+  onAllEnded: () => void;
   onNavigate: (to: PagePath) => void;
 }) {
   const title = titleOf(page);
@@ -249,6 +268,7 @@ function Page({
           {...props}
           updates={updates}
           readUpdates={readUpdates}
+          onAllEnded={onAllEnded}
           onNavigate={onNavigate}
         />
       )}

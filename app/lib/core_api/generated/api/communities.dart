@@ -14,7 +14,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'communities.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CommunitiesApi>>
@@ -23,9 +23,9 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// its join question. The answer is not encrypted: the reviewers and
   /// the servers involved see it, which the app tells the applicant
   /// first. The approver's invitation is accepted on its own. While the
-  /// application waits, applying again does nothing; after a refusal, a
-  /// withdrawal or a removal it is a new application. A banned account
-  /// may not apply.
+  /// application waits, applying again only replaces the answer; after a
+  /// refusal, a withdrawal or a removal it is a new application. A banned
+  /// account may not apply.
   Future<void> applyToCommunity({required String communityId, String? answer});
 
   /// The communities: the whole list first, then every change. Never
@@ -82,7 +82,9 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// accept or decline.
   Future<void> leaveCommunity({required String communityId});
 
-  /// One community of the list.
+  /// One community of the list. As long as it is open, the phone asks
+  /// about once a minute whether the community's server answers
+  /// ([`crate::api::community::CommunityHint::ServerUnreachable`]).
   Future<Community> openCommunity({required String communityId});
 
   /// What a community shows before joining, fetched from its server
