@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+登录以后，手机自己把账号的加密身份建好（PR #942）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
+
+- 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没有连上就隔 1 分钟到 1 小时再试；换手机时只由拿着账号的那一台做。
+- 做到哪一步在 `Modules::set_up` 里，WP4 接 C1 `SecurityApi` 时用。
+- 测试：`core/usir-core/src/online/tests/modules.rs` 的 `a_new_account_gets_its_identity`、`only_the_phone_that_has_the_account_sets_it_up`；两台真的开发服务器上的两个 App（`core/usir-core/tests/devserver/apps.rs`）也都由自己建好，不再由测试代劳。
+
 App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 6 到 8 条。
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`position`、`taken`、`repeat`。用的人都存好了，才告诉设备“到这里都收下了”；App 重开以后，没有收下的再来一次。
@@ -19,7 +25,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - C1 的 `PushApi::place_of`、`PushApi::badge` 和 `SettingsApi::server` 是真的了（`online/notices.rs`、`online/own_server.rs`）。
 - `online.rest()` 让全部停下、再接着做，WP4 的面对面迁移用它。
 - 测试：`core/usir-core/src/online/tests/modules.rs`（假服务器，用手拨的钟，模块都是真的），`core/usir-core/tests/devserver/apps.rs`（两个完整的 App 各在一台真的开发服务器上：请求私聊，互发消息，一起进一个社群，一方关掉再打开），`core/usir-ffi/src/session.rs` 经 C1 走一遍。
-- 还没有接上的，见 ADR 0029 的“剩下的缺口”：登录以后建立交叉签名、发声明、放好记录密钥（等 WP4 的函数），C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
+- 还没有接上的：C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
 
 同步循环（PR #844）：开着 App 就连着自己的服务器，断了自己接上，没有人看的时候停下。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md)。
 
@@ -217,18 +223,18 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. `ServerApi`、登录和 `usir-core` 的组装，提到存档的其余部分前面：WP4、WP5、WP6、WP7 都在等（分工 2026-12-23 和 WP4 商定）。
-   - 服务器接口（PR #724）和登录的状态、邮箱和手机号登录、接管、退出（PR #780）做好了。WP4 在它上面写密钥身份的几步。
-   - WP3 接着写 Google 和 Apple 登录（随机数对照 C7 的测试向量），二次验证，登录口令，注销账号。
-   - 同步循环（PR #844）和各引擎的组装（PR #887）做好了。WP4 的“登录以后手机自己做得了的几步”写好以后，在循环连上服务器的地方调用它（ADR 0029）。
-   - 加密的频道里，服务器把旧消息换个编号再给一次，手机认得出来、不给界面（matrix-sdk 不查；接上频道的会话之前做）。
-   - `SettingsApi` 的其余部分。带 `wp3` 标签的“接口约定变更” issue 逐条核对。
-   - 人很多的社群：每台设备的第一次同步带着每个频道完整的成员名单，要量一次，改成要用的时候再取。
-2. 本地存档的其余部分：附件和草稿、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）。
-3. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
-4. C2 的其余部分：设备和身份的验证状态、身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015）；发送去重的事务 ID，显示名和头像，忽略名单，推送，媒体。
-5. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
-6. C1：WP3 的接口对象是 `auth`、`settings`、`diagnostics`、`conversation`（私聊的部分由 WP5 提供），`Conversation` 的通用部分先做，WP5 在等。Mock 核心的共用部分和 `core/usir-ffi/` 的公共部分也归 WP3（见 `docs/status/wp0.md` 的“给 WP3 到 WP9 的交接说明（0B 第二步）”）。
+1. 频道的消息（`Conversation` 里频道的那一半；翻页、已读、转成界面用的样子由 WP8 写，做法先写成 ADR）：
+   - 收下来的写进存档：按自己服务器给的次序，断档补得上，被删除的变成“已撤回”。
+   - 加密的频道里，服务器把旧消息换个编号再给一次，手机认得出来、不给界面（matrix-sdk 不查）。
+   - 发出去的不丢、不重（发送带调用方给的事务 ID）。
+2. 人很多的社群：每台设备的第一次同步带着每个频道完整的成员名单，要量一次，改成要用的时候再取。
+3. 本地存档的其余部分：附件、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）。
+4. 图片、语音和文件的上传（含社群和个人的头像），免打扰，`PushApi::received`。
+5. `export_room_keys` 按房间分段读，用不着一次装下全部房间密钥。
+6. C2 的其余部分：身份和设备变化的事件（WP4、WP5 要用；停下时不核对，写进新的私钥之前取消进行中的核对，见 ADR 0015），忽略名单。
+7. `DiagnosticsApi`（WP9 写第一版，WP3 审签名）。
+
+2026-12-24 商定由 WP7 写、WP3 审的：二次验证、登录口令、注销账号、Google 和 Apple 登录，`SettingsApi` 的其余部分。
 
 ## 已经达到的验收标准
 
@@ -242,7 +248,6 @@ matrix-sdk 升到 0.20.1（安全修复）。
 - `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。
 - 没有取回过的旧备份版本留在服务器上：过渡秘密丢了或者坏了、旧的备份密钥读不出来时，用不了的旧版本没有人去删（以前按 Synapse 的版本号删，去掉了，理由见 ADR 0015）。
 - 带历史的邀请：一次最多往回翻 10 万条加密消息，保留期很长又离线很久的繁忙频道，第一次邀请可能交不全（ADR 0009 的“已知的缺口”）。
-- 社群规则里的创建者以账号自己的服务器报告的 `m.room.create` 为准。客户端和服务器之间的接口不给事件的哈希，客户端没法按房间版本 12 的规则用房间 ID 核对它（ADR 0008 的“影响”）。
 
 ## 正在等什么
 
