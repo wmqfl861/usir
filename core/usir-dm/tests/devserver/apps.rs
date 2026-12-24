@@ -13,6 +13,7 @@
 //! - What one side takes back is gone from both servers, and the other phone
 //!   shows that it was taken back, also when it never went through a server
 //!   and the phone was away then (item 15).
+//! - A request that its sender takes back goes away on the other server, too.
 //! - A nudge has the server wake the phone of a peer who wants that, and no
 //!   other (item 16).
 //! - When the operator of one side's server puts a third account into the
@@ -203,6 +204,30 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
         }
         assert_eq!(alice.events(&chat).await, after);
         bob.has_events(&chat, &after).await;
+    });
+}
+
+#[test]
+fn a_request_that_is_taken_back_goes_away_on_the_other_server() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
+        let request = StartChat {
+            peer: bob.phone.id.clone(),
+            name: None,
+            source: None,
+            note: None,
+            note_via_server_confirmed: false,
+        };
+        let chat = alice.engine.start_chat(request).await.expect("ask");
+        let asked = |view: &ChatView| view.state == ChatState::Incoming;
+        bob.until(&chat, "the request", asked).await;
+
+        alice.engine.delete(&chat).await.expect("take the request back");
+        for app in [&alice, &bob] {
+            app.until_gone(&chat).await;
+        }
     });
 }
 
@@ -403,6 +428,15 @@ impl App {
         };
         if let Either::Right(_) = select(pin!(shows), DevClock.sleep(STEP)).await {
             panic!("{} waited {STEP:?} for {what}", self.phone.id);
+        }
+    }
+
+    /// Waits until this phone does not have `chat` any more.
+    async fn until_gone(&self, chat: &ConversationId) {
+        let deadline = DevClock.now().saturating_add(STEP);
+        while self.archive.conversation(chat).await.expect("the archive").is_some() {
+            assert!(DevClock.now() < deadline, "{} still has {chat}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(50)).await;
         }
     }
 
