@@ -719,7 +719,10 @@ async fn a_key_identity_proves_who_it_is() {
     // there was one just now. So it goes, and only the server has a say in what
     // the profile declares.
     kim.core.account.log_out(true).await.unwrap();
-    let profile = world.matrix.logged_in_client(UserId::new(&k).localpart().unwrap()).await;
+    let profile = world
+        .matrix
+        .logged_in_client(UserId::new(&k).localpart().unwrap())
+        .await;
     let declares = async |declaration: Option<Value>| {
         let set = profile.set_profile_field(DECLARATION, declaration).await;
         set.unwrap();
