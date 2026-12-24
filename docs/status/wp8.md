@@ -25,6 +25,7 @@
   - 频道（`channel.rs`）：谁发的、引用、@、每条能做什么、能不能发言、未读和提到我的有几条；退出登录以后只能看。消息由 WP3 的 `usir_core::channels` 收进存档，翻到头和碰到空缺时去要更早的、缺的；引用的那一条不在手机上时向服务器取来显示，点它就从服务器取到那里；没有网络时等连上再问。
   - 转发（`forward.rs`）：文字能转发到私聊，不带原来是谁写的。
   - 草稿（`draft.rs`）：存在存档里，删掉会话时一起删，不进备份。
+  - 哪些会话正开着（`on_screen.rs`）：打开页面时记下，离开时去掉。推送来的消息在正看着的会话里，WP9 就不弹通知（`Core::is_on_screen`）。
   - 文字里 @ 的人在哪几个字上（`mentions.rs`）：约定是 `contracts/events/community/field.org.usir.mentions.schema.json`。
   - 私聊那一半是 WP5 写的（`chat.rs`），接的是同样两个接口（`Timeline` 和 `Backend`）。频道里还在等 WP3 的是发送、撤回、删除，免打扰和附件；接上以前答 `Unsupported`。转发到频道、转发图片和文件跟着它们接上。
 - 会话页 `app/lib/features/conversation/`，私聊和频道共用，对着 Mock 核心：

@@ -24,6 +24,7 @@ use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
 use super::content::{content, quoted, text_to_send};
+use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
 use super::{Backend, draft, not_here};
@@ -44,8 +45,9 @@ const PEER: &str = "peer";
 pub(crate) struct Chat {
     core: Arc<Core>,
     id: ConversationId,
-    /// For the engine the chat is on the screen for as long as this is here.
-    _on_screen: Option<Working>,
+    /// For the engine and for [`Core::is_on_screen`] the chat is on the screen
+    /// for as long as this is here.
+    _on_screen: Option<(Working, Page)>,
 }
 
 impl Chat {
@@ -64,8 +66,8 @@ impl Chat {
         })
     }
 
-    /// The chat `chat_id`, if there is one, for the page that shows it: for
-    /// the engine it is on the screen until this is dropped.
+    /// The chat `chat_id`, if there is one, for the page that shows it: it is
+    /// on the screen until this is dropped.
     pub(crate) async fn open(core: Arc<Core>, chat_id: String) -> Result<Self, UsirError> {
         let chat = Self::find(core, chat_id).await?;
         let id = chat.id.clone();
@@ -81,7 +83,8 @@ impl Chat {
             shows.into_stream()
         });
         let on_screen = chat.core.runtime.spawn(on_screen.for_each(async |()| {}));
-        let _on_screen = Some(Working(on_screen.abort_handle()));
+        let page = chat.core.on_screen.open(&chat.id);
+        let _on_screen = Some((Working(on_screen.abort_handle()), page));
         Ok(Self { _on_screen, ..chat })
     }
 
