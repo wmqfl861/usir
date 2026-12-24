@@ -734,6 +734,23 @@ pub enum ArchiveChange {
     },
 }
 
+impl ArchiveChange {
+    /// Adds to the `changes` of a commit, for the archive that makes it, that
+    /// a file of this message came, was completed or went. Not when the last
+    /// one says already that the message is new or another one: a message and
+    /// its files that come in one commit are one change.
+    pub fn files_changed(changes: &mut Vec<Self>, conversation: ConversationId, id: MessageId) {
+        let is_known = matches!(
+            changes.last(),
+            Some(Self::MessageAdded { conversation: c, id: i } | Self::MessageUpdated { conversation: c, id: i })
+                if (c, i) == (&conversation, &id)
+        );
+        if !is_known {
+            changes.push(Self::MessageUpdated { conversation, id });
+        }
+    }
+}
+
 /// The local archive.
 #[async_trait]
 pub trait Archive: Send + Sync {
