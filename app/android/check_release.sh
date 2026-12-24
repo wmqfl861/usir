@@ -16,11 +16,12 @@
 #     otherwise it installs on phones where it cannot start
 #
 # And that only the app from the website brings its own updates, which no store
-# takes (docs/adr/0032): what that needs is in the packages with --website, and
-# in no other.
+# takes (docs/adr/0032), and that only the app of the stores has Google's dialog
+# for logging in, which is closed source (docs/adr/0034): each is in the packages
+# with or without --website, and in no other.
 #
-# None of them may hold the stand-in for the push services, which only the
-# tests need (app/android/app/src/debug).
+# None of them may hold the stand-ins that only the tests need
+# (app/android/app/src/debug).
 #
 # Google Play makes its own packages, out of a bundle. With --bundle this one has
 # to hold the same code as the packages that are looked at here.
@@ -88,31 +89,42 @@ missing() {
   failed=1
 }
 
-# for_updates <package> <what> <file> <text>: this file has this text, if the package is the
-# website's, and does not have it, if it is a store's.
-for_updates() {
+not_here() {
+  echo "error: $1 has $2, which is not for this app" >&2
+  failed=1
+}
+
+# only_when_website <yes|no> <package> <what> <file> <text>: this file has this text, if that is
+# whether the package is the website's, and does not have it otherwise.
+only_when_website() {
   local found=no
-  if grep -qaF -- "$4" "$3"; then found=yes; fi
-  case "$website$found" in
-    yesno) missing "$1" "${2#the }" ;;
-    noyes)
-      echo "error: $1 has $2, and no store takes it" >&2
-      failed=1
-      ;;
-  esac
+  if grep -qaF -- "$5" "$4"; then found=yes; fi
+  if [ "$website" = "$1" ]; then
+    [ "$found" = yes ] || missing "$2" "${3#the }"
+  else
+    [ "$found" = no ] || not_here "$2" "$3"
+  fi
 }
 
 for apk in "$@"; do
   name="$(basename "$apk")"
   "$apkanalyzer" manifest permissions "$apk" >"$work/permissions"
   grep -qx 'android.permission.INTERNET' "$work/permissions" || missing "$name" "permission INTERNET"
-  for_updates "$name" 'the permission to have updates installed' "$work/permissions" android.permission.REQUEST_INSTALL_PACKAGES
+  only_when_website yes "$name" 'the permission to have updates installed' \
+    "$work/permissions" android.permission.REQUEST_INSTALL_PACKAGES
 
   # The kind, the counts and the size come first, the name after the last tab.
   "$apkanalyzer" dex packages --defined-only "$apk" | sed 's/.*\t//' >"$work/dex"
   for member in "${members[@]}"; do
     grep -qxF -- "$member" "$work/dex" || missing "$name" "$member"
   done
+  # The library finds the half of it that talks to Google's services by name.
+  only_when_website no "$name" "the dialog of Google for logging in" \
+    "$work/dex" 'androidx.credentials.playservices.CredentialProviderPlayServicesImpl <init>(android.content.Context)'
+  if [ "$website" = yes ] && grep -q '^com\.google\.android\.' "$work/dex"; then
+    not_here "$name" 'closed code of Google'
+  fi
+  if grep -q StandIn "$work/dex"; then not_here "$name" 'a stand-in for the tests'; fi
 
   # A phone takes the package if it has any library for its processor.
   unzip -Z1 "$apk" 'lib/*' >"$work/libraries"
@@ -130,13 +142,10 @@ for apk in "$@"; do
       awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
         missing "$name" "function $function in ${library#"$work/"}"
     done
-    for_updates "$name" 'the code that looks for updates' "$library" /android/release.json
-    if grep -q PushStandIn "$work/dex" "$work/symbols"; then
-      echo "error: $name holds the stand-in for the push services" >&2
-      failed=1
-    fi
+    only_when_website yes "$name" 'the code that looks for updates' "$library" /android/release.json
+    if grep -q StandIn "$work/symbols"; then not_here "$name" 'a stand-in for the tests'; fi
   done
-  [ "$failed" -ne 0 ] || echo "$name: ok"
+  [ "$failed" -ne 0 ] || echo "$name: ok, $(du -h "$apk" | cut -f 1)"
 done
 
 # code <directory of the dex files> <directory of all the rest>, from a list of unzip: the checksum,

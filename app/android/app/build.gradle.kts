@@ -16,7 +16,8 @@ val constants = file("../../lib/generated/usir_constants.g.dart").readText()
 fun constant(name: String) = Regex(" $name =\\s+'(.+)';").find(constants)!!.groupValues[1]
 
 // No store takes an app that brings its own updates. So the code and the
-// permission for that are only in the app from the website.
+// permission for that are only in the app from the website. Google's closed
+// parts are only in the app of the stores.
 val fromWebsite: Boolean by rootProject.extra
 
 android {
@@ -64,6 +65,13 @@ android {
 
     sourceSets.getByName("main").java.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")
 
+    // The stores compress what they send to a phone. The website sends the package as it is.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = fromWebsite
+        }
+    }
+
     buildTypes {
         release {
             // Signed with the debug keys until the release signing of WP9:
@@ -92,4 +100,12 @@ flutter {
 dependencies {
     // Reads QR codes (camera/QrCodes.kt).
     implementation("com.google.zxing:core:3.5.4")
+    // Shows the page where the user logs in to a service (LoginPage.kt).
+    implementation("androidx.browser:browser:1.10.0")
+    if (!fromWebsite) {
+        // Google's own dialog for it (src/store). Parts of it are closed source.
+        implementation("androidx.credentials:credentials:1.6.0")
+        implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+        implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
+    }
 }

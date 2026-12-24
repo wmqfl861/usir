@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
 import org.usir.core.CoreLibrary
+import org.usir.core.Notice
 import org.usir.core.Notices
 import org.usir.core.Signal
 import java.io.File
@@ -18,7 +19,7 @@ internal const val TAG = "usir-push"
 
 /**
  * What happens when the phone hears of a message. The app gets it while it is in front; otherwise
- * the core library reads the message, without Flutter, and a notification says that there is one.
+ * the core library reads the message, without Flutter, and a notification says what it may.
  */
 internal object Arrival {
     /** Android gives the receiver of a push ten seconds, also when it has to wait for others. */
@@ -67,9 +68,28 @@ internal object Arrival {
     ) {
         noteForTest(context, signal, at)
         if (PushChannel.handToApp(signal)) return
+        val notice = read(context, signal, leftMs)
+        // The user may have opened the app by now.
+        if (notice.isNews && !PushChannel.handToApp(signal)) MessageNotice.show(context, signal.room, notice)
+    }
+
+    /** Shows the notification for a message that the app, which is in front, leaves to it. */
+    fun show(
+        context: Context,
+        signal: Signal,
+    ) = queue.execute {
+        val notice = read(context, signal, READ_WITHIN_MS)
+        if (notice.isNews) MessageNotice.show(context, signal.room, notice)
+    }
+
+    private fun read(
+        context: Context,
+        signal: Signal,
+        leftMs: Long,
+    ): Notice {
         val notice = Notices.read(context, signal.room, signal.event, leftMs.coerceAtLeast(0).toInt())
         Log.i(TAG, "a message: ${notice.outcome}")
-        MessageNotice.show(context, signal.room)
+        return notice
     }
 
     /**

@@ -75,6 +75,24 @@ impl Default for AccountSettings {
     }
 }
 
+impl AccountSettings {
+    /// Those in `archive` now, for whoever does not follow them. One that
+    /// cannot be read is as at first.
+    pub async fn read(archive: &dyn Archive) -> Self {
+        let first = Self::default();
+        let is_on = async |key, at_first| setting(archive, key).await.unwrap_or(at_first);
+        Self {
+            never_server: is_on(NEVER_SERVER, first.never_server).await,
+            hide_ip: is_on(HIDE_IP, first.hide_ip).await,
+            accept_nudges: is_on(ACCEPT_NUDGES, first.accept_nudges).await,
+            requests_from_communities: is_on(COMMUNITY_REQUESTS, first.requests_from_communities).await,
+            notification_content: setting(archive, NOTIFICATION_CONTENT)
+                .await
+                .unwrap_or(first.notification_content),
+        }
+    }
+}
+
 /// What the notification of a message shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -205,23 +223,13 @@ where
 
 /// The setting `key`; `None` where the user has not set it, or a newer version
 /// of the app has written something that this one does not know.
-async fn setting<T: for<'de> Deserialize<'de>>(archive: &SqlArchive, key: &str) -> Option<T> {
+async fn setting<T: for<'de> Deserialize<'de>>(archive: &dyn Archive, key: &str) -> Option<T> {
     let value = archive.setting(key).await.ok()??;
     serde_json::from_value(value).ok()
 }
 
 async fn account_settings(archive: Arc<SqlArchive>) -> AccountSettings {
-    let first = AccountSettings::default();
-    let is_on = async |key, at_first| setting(&archive, key).await.unwrap_or(at_first);
-    AccountSettings {
-        never_server: is_on(NEVER_SERVER, first.never_server).await,
-        hide_ip: is_on(HIDE_IP, first.hide_ip).await,
-        accept_nudges: is_on(ACCEPT_NUDGES, first.accept_nudges).await,
-        requests_from_communities: is_on(COMMUNITY_REQUESTS, first.requests_from_communities).await,
-        notification_content: setting(&archive, NOTIFICATION_CONTENT)
-            .await
-            .unwrap_or(first.notification_content),
-    }
+    AccountSettings::read(&*archive).await
 }
 
 /// The announcements that the user has seen, now and whenever there are more.
@@ -230,5 +238,5 @@ pub(super) fn all_seen(archive: &Arc<SqlArchive>) -> BoxStream<'static, Seen> {
 }
 
 async fn seen(archive: Arc<SqlArchive>) -> Seen {
-    setting(&archive, SEEN).await.unwrap_or_default()
+    setting(&*archive, SEEN).await.unwrap_or_default()
 }

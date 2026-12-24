@@ -1,31 +1,55 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What the app's own connection asks of a homeserver, with one account in one room.
+"""What the notices on a phone need of a homeserver, for the account that the stand-in for the
+app has made there (core/usir-notify/src/stand_in.rs).
 
     homeserver.py <port> <token>
 
-A phone asks whether there is news. The answer goes out as soon as there is some, or when the
-time that the phone gives for it is over. Then the phone looks at what has come.
+The app's own connection asks whether there is news. The answer goes out as soon as there is
+some, or when the time that the phone gives for it is over. Then the phone looks at what has
+come.
+
+For the notice itself the phone fetches the message. Here every message in the channel is the
+same text of the same member, whose name the phone does not know, and every one in the chat asks
+the user to come online.
 
 An emulator on this computer finds it at 10.0.2.2. The test brings the news and sees what the
 phone does:
 
-    POST /test/arrive?event=<id>  a message comes that brings a notice
+    POST /test/arrive?event=<id>  a message comes to the channel that brings a notice
     POST /test/end                the server ends the login
     GET  /test/asked              how many times the phone has asked for news
 """
 
 import json
+import re
 import select
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-ROOM = "!room:a.usir.test"
+CHANNEL = "!channel:a.usir.test"
+CHAT = "!chat:a.usir.test"
+CAROL = "@carol:a.usir.test"
 SYNC = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 NOTICES = "/_matrix/client/v3/notifications"
+EVENT = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/event/([^/]+)")
+MEMBER = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/state/m\.room\.member/([^/]+)")
+
+MESSAGES = {
+    CHANNEL: {
+        "type": "m.room.message",
+        "sender": CAROL,
+        "content": {"msgtype": "m.text", "body": "hello"},
+    },
+    CHAT: {
+        "type": "org.usir.dm.nudge",
+        "sender": "@bob:b.usir.test",
+        "content": {},
+    },
+}
 
 
 class Homeserver(ThreadingHTTPServer):
@@ -56,8 +80,24 @@ class Handler(BaseHTTPRequestHandler):
             limit = int(parse_qs(address.query)["limit"][0])
             self.server.log(f"looks at the newest {limit}")
             self.answer(200, {"notifications": self.newest(limit)})
+        elif (names := self.names_in(EVENT, address.path)) and self.is_logged_in():
+            self.message(*names)
+        elif self.names_in(MEMBER, address.path) == [CHANNEL, CAROL] and self.is_logged_in():
+            self.answer(200, {"membership": "join", "displayname": "Carol"})
         else:
             self.answer(404, {"errcode": "M_UNRECOGNIZED", "error": ""})
+
+    def names_in(self, pattern: re.Pattern[str], path: str) -> list[str]:
+        found = pattern.fullmatch(path)
+        return [unquote(name) for name in found.groups()] if found else []
+
+    def message(self, room: str, event: str) -> None:
+        if room not in MESSAGES:
+            self.answer(404, {"errcode": "M_NOT_FOUND", "error": ""})
+            return
+        now = int(time.time() * 1000)
+        fields = {"event_id": event, "room_id": room, "origin_server_ts": now}
+        self.answer(200, MESSAGES[room] | fields)
 
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -99,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
             now = len(server.arrived)
         server.log(f"gets the answer to question {number}")
-        rooms = {ROOM: {"initial": position < 0, "timeline": []}} if position != now else {}
+        rooms = {CHANNEL: {"initial": position < 0, "timeline": []}} if position != now else {}
         rules = [{"type": "m.push_rules", "content": {"global": {}}}] if position < 0 else []
         self.answer(
             200,
@@ -119,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
                 "actions": ["notify", {"set_tweak": "sound", "value": "default"}],
                 "event": {"event_id": event, "type": "m.room.encrypted", "content": {}},
                 "read": False,
-                "room_id": ROOM,
+                "room_id": CHANNEL,
                 "ts": at,
             }
             for event, at in newest

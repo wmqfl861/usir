@@ -43,13 +43,14 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 - 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。在 iOS 模拟器上，通知扩展最多用到 17.5 MB，App 同时开着、同步着也是，上限大约是 24 MB；数字在 ADR 0023 的“验证”里。
 - 测试：`core/usir-matrix/tests/reader.rs` 对着一台小的测试服务器，核对它发哪些请求、不读哪些数据库；`tests/devserver/reader.rs` 在开发服务器上，核对通知和 App 先后读、同时读都不出错。
 
-App 没有打开时，手机也问得到核心库推送说的是什么消息了，做法和理由见 [ADR 0023](../adr/0023-notification-extension.md)。还没有接上登录，所以现在答的都是“没有设置好”，通知照推送自带的文字显示。
+App 没有打开时，手机也知道推送说的是什么消息了，通知写出是哪个会话（R08-10）。怎样读到见 [ADR 0023](../adr/0023-notification-extension.md)，写什么、为什么见 [ADR 0036](../adr/0036-what-a-notification-says.md)，威胁和剩下的风险见 [wp9-notices](../threat-models/wp9-notices.md)。
 
-- `core/usir-notify`：取回消息，对照房间的规则看发的人可不可信。怎样都有答案，读不到时说停在哪一步。
-- 要看存档时用 `core/usir-store` 的 `SqlArchive::open_to_read`：在旁边只读地打开一份，看完就关，App 开着、在写也不碍事，也不替 App 建文件、升级表。怎样做的、什么时候答“没有”见 [ADR 0014](../adr/0014-local-archive.md)。通知还没有用上它。
+- `core/usir-notify`：取回消息，对照房间的规则看发的人可不可信，再定通知里写什么。怎样都有答案，读不到时说停在哪一步。
+- 写什么：默认只有会话的名称，私聊是对方的名字，频道下面还有社群的名称。用户在设置里打开以后，才写谁发的和消息的开头。自己发的、看过的、撤回的、拉黑的人发的都不提醒。对方叫你上线时写“叫你上线”，名字用手机上登记的（R07-23）。一段会话一条通知；安卓的锁屏隐藏私密内容时，锁屏上只说有新消息。
+- 会话的名称、规则和用户的设置从存档里读，用 `core/usir-store` 的 `SqlArchive::open_to_read`：在旁边只读地打开一份，看完就关，App 开着、在写也不碍事，也不替 App 建文件、升级表。怎样做的、什么时候答“没有”见 [ADR 0014](../adr/0014-local-archive.md)。
 - iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`，App 和扩展用同一份。
 - Android：`app/rust_builder/android/` 的 `Notices.kt`，不经过 Flutter；收推送的代码调用它。
-- 测试：`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再有一条推送来，每次手机编译都跑。iOS 的扩展在模拟器上手动试过一次，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
+- 测试：`core/usir-notify/src/notice/tests.rs` 是写什么、不写什么；`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再有消息来，核对系统里通知的每一行字，每次手机编译都跑，登录和会话由调试包里的替身（`stand_in.rs`）写进手机。iOS 的扩展在模拟器上手动试过，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
 
 安卓的提醒走哪条路定下来了：先谷歌，再 UnifiedPush，都没有就由 App 自己保持连接，见 [ADR 0027](../adr/0027-push-on-android.md)。三条都在模拟器上试过。谷歌那一路也走加密的网页推送，不用 Firebase，谷歌看不到是哪个房间的哪条消息。国内各牌子的手机要在真机上量。
 
@@ -68,7 +69,7 @@ App 没有打开时，手机也问得到核心库推送说的是什么消息了�
 - 开 App 时还没有网，要不到地址不算“收不到”（`problem` 不变）；连上账号的服务器以后自己再要一次，还要不到才报 `noService`。
 - 国内几家厂商的手机很快结束不在屏幕上的 App，也不让它自己启动，除非用户在厂商自己的设置页里准许。`ways.maker` 说是哪一家：华为（含荣耀）、小米、OPPO（含一加、真我）、vivo、三星，别的是 `null`。`openMakersSettings` 打开那一页，打不开就打开系统里这个 App 的设置，好几家的开关从那里也找得到。只有三星公开了怎样打开，别家的名字是从网上收集的（`Maker.kt`），还没有在真手机上试过。
 - 用户不准通知时，`openSettings` 直接打开这个 App 的通知设置。
-- 通知现在只说有新消息，新的一条顶掉旧的。写上会话名、按会话分开，要等核心库说得出房间的规则和会话（WP3、WP5、WP6）。App 在前台时要不要显示也由核心库说（`PushApi.received`），它说得出之前一律显示。
+- 通知里写什么见上面。App 在前台时来的，先问核心库要不要显示（`PushApi.received`）；它现在还答不出，所以只要不是在 App 里已经看过的，都显示。
 - 别的 App 也能往这里发假的推送。不是用这个账号登记的公钥加密的，都打不开，丢掉，不显示通知。
 - 测试：`tests/e2e/wp9/android_notice.sh` 在 App 结束以后送一条推送来，`android_system.sh` 有几步在 App 开着时送；推送由调试包里的替身照网关的样子加密。`app/test/platform/push_test.dart` 是 Dart 的一半。谷歌和 UnifiedPush 真的送来的，只在模拟器上手动试过，流水线里不连它们。
 
@@ -91,7 +92,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 - 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Constants.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
 - 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
-- 登录网页：iOS 用系统的登录窗口，用户关掉时知道。Android 用浏览器的标签页，用户关掉时没有人告诉 App。
+- 用谷歌或苹果登录：iOS 上的苹果登录和安卓商店版上的谷歌登录用手机自己的登录窗口（`AppleLogin.swift`，`src/store/` 里的 `GoogleLogin.kt`），别的走网页；窗口给不出令牌时也走网页。官网版里没有谷歌的窗口，它是闭源的。做法和理由见 [ADR 0034](../adr/0034-logging-in-with-the-phones-dialogs.md)。
+- 登录网页：iOS 用系统的登录窗口。安卓的浏览器支持 Auth Tab 时，回调直接还给 App（`LoginPage.kt`）；这两种，用户关掉时 App 都知道。安卓别的浏览器用标签页，用户关掉时没有人告诉 App。
 - 复制的密码：iOS 不同步到别的设备，五分钟后清掉。Android 标成机密，什么时候清掉由系统定。
 - 存取文件：Android 边读边写，超过上限就停，出错时删掉写了一半的。iOS 由系统复制，同一部手机里复制多大的文件都是一下子的事，也不多占地方。文件名可能是别人起的，存之前去掉里面的“/”这一类字符，写不到别的目录去。
 - 选图：用手机自己的选图界面，App 不要相册权限，只看得到用户选的。Android 13 之前的手机没有这个界面时，用系统选文件的界面。头像拿到的是原来的文件。发图片时一次选几张，每张复制一份放进缓存目录：JPEG、PNG、WebP、GIF 原样复制，别的格式（iPhone 的 HEIC）转成 JPEG，Android 9 起才能转；读不出的只报数目。
@@ -101,7 +103,6 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 - 把图片存进相册：放在相册里自己的一格，App 看不到别的照片。Android 10 起不用权限；更早的 Android 和 iOS 第一次由系统问用户。
 - 打开收到的文件：Android 交给能打开它的 App，只让它读这一个文件；没有这样的 App 时告诉页面，安装包一律不交。iOS 用系统的预览，预览不了的给出分享菜单。
 - 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、看截屏和最近任务、输密码、选图、把图片存进相册、存取文件、打开文件、扫码、录一段再放出来、断网，每次手机编译都跑，模拟器的相机对着 `pictures.py` 画的二维码。`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上试链接、录音、存进相册、剪贴板、网络和打开文件。`app/test/platform/` 里是 Dart 的一半。
-- 还没有：谷歌和苹果登录的系统组件，Android 上把登录结果直接还给 App 的 Auth Tab。这两样现在都答“没有”，页面会给出别的办法。
 
 从官网安装的安卓 App 会自己检查和安装更新了（R08-15），页面由 WP7 做。做法和理由见 [ADR 0032](../adr/0032-updates-of-the-website-app.md)，威胁和剩下的风险见 [wp9-updates](../threat-models/wp9-updates.md)。
 
@@ -130,7 +131,7 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 
 ## 下一步
 
-- 通知写上会话的名字和内容预览，读存档用上面说的 `open_to_read`。同时加上“某某叫你上线”（#897）：事件是 `org.usir.dm.nudge`，不加密，内容不用看；只在一对一的私聊里、发的人就是登记的对方时显示，名字用本机登记的；私聊不在进行中、对方被拉黑、开关关着（存档的 `privacy.accept_nudges` 是 false，没有这一项算开着）、App 在前台，都不显示。
+- 桌面图标上的未读数：App 里有几条没读，加上通知看见、存档里还没有的几条，App 和通知的代码各自照本机的数写。频道里有人 @ 你时，通知里写出来。App 在前台时，正在看的那段会话不弹通知（`PushApi.received`）。
 - 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
@@ -147,7 +148,7 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 系统交给 App 的链接，调用 `open_link` 时入口填 `Opened`；当面核对和迁移的页面只用相机，从图片里认出来的码按 `Scan` 交（#608、#629）。
 - 没有设 App 锁的，要先过锁的操作用手机自己的解锁来验证（#629），见下面和 WP7 商定的 `confirmOwner`。
 
-App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.dart` 的 `SystemServices`（WP7 定义），由 WP9 在 `app/lib/platform/` 里实现，2026-12-23 商定，除了登录的组件、相机和语音都照做了：
+App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.dart` 的 `SystemServices`（WP7 定义），由 WP9 在 `app/lib/platform/` 里实现，2026-12-23 商定，都照做了：
 
 - `hideScreen`：不让截屏，也不让多任务界面里看到内容。进出的次数由 WP7 的页面数，这里不数。
 - 文件：选来的文件边读边复制，超过上限就停；另存只有完整写完才算成功，出错时删掉写了一半的。
@@ -175,7 +176,8 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 
 暂时没有放进来的。以后要用、由项目方放进 GitHub 受保护环境的：
 
-- 苹果开发者账号的 Team ID 和签名用的证书、描述文件（iOS 的测试版和发布）。账号里还要登记 App 组 `group.org.usir.app`，发布之后不能再改名；App 的编号要打开推送（Push Notifications）；
+- 苹果开发者账号的 Team ID 和签名用的证书、描述文件（iOS 的测试版和发布）。账号里还要登记 App 组 `group.org.usir.app`，发布之后不能再改名；App 的编号要打开推送（Push Notifications）和“通过 Apple 登录”（Sign in with Apple）；
+- 谷歌的网页客户端编号（`contracts/constants.yaml` 的 `google_web_client_id`），和同一个项目里登记的安卓客户端：写上包名和安装包签名证书的 SHA-1。App 里只写前一个，没有登记后一个，谷歌的登录窗口打不开；
 - Android 安装包的签名密钥，和上传到 Google Play 的密钥（[发布 App](../../app/release/README.md)的“第一次”）。给版本清单签名的发布密钥不放进 GitHub，只在项目方自己的电脑上；
 - 测试版安装包的签名密钥，和正式的分开（把测量 App 发给测试者之前）。没有它，每次编出来的签名都不一样，测试者装新的一版要先卸载旧的。
 

@@ -3,6 +3,14 @@
 <resources>
     <string name="notice_channel_messages">Messages</string>
     <string name="notice_new_message">New message</string>
+    <!-- Below the name of the other person. -->
+    <string name="notice_nudge">Asks you to come online</string>
+    <string name="notice_image">[Image]</string>
+    <string name="notice_voice">[Voice message]</string>
+    <string name="notice_video">[Video]</string>
+    <string name="notice_file">[File] %1$s</string>
+    <!-- Who wrote it, and one of those above or how a message begins. -->
+    <string name="notice_from">%1$s: %2$s</string>
     <string name="notice_channel_connection">Connection</string>
     <string name="notice_connected">Waiting for new messages</string>
     <string name="notice_connected_why">With this, notices come while the app is closed</string>

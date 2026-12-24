@@ -14,8 +14,13 @@
 #   2. The app keeps a connection of its own to a homeserver on this computer
 #      (homeserver.py). Messages come while the phone is awake and while it
 #      sleeps, after it was without a network, after the system has ended the
-#      app, and after the phone was started anew. When the homeserver ends the
-#      login, so does the app the connection.
+#      app, and after the phone was started anew.
+#   3. Each conversation has one notification with its name. Who wrote what is
+#      there only if the user wants that. A lock screen that hides what is
+#      private says no more than that there is a message. The words are in the
+#      language of the app.
+#   4. When the homeserver ends the login, so does the app the connection. All
+#      notifications go when the app opens.
 #
 # At the end the app is gone again.
 
@@ -30,7 +35,7 @@ apk="$2"
 here="$(dirname "$0")"
 # shellcheck source=tests/e2e/wp9/emulator.sh
 . "$here/emulator.sh"
-# Nobody is logged in, as far as reading a message goes.
+# Nobody is logged in.
 expected='a message: not_set_up'
 
 port=18008
@@ -49,6 +54,32 @@ has_outcome() { [ -n "$(outcome)" ]; }
 is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
 has_ended() { shell "am kill --user 0 $package" && ! is_running; }
+# notices <private|public>: what the notifications of messages say, one line for each: the
+# conversation, its community and what came, with | in between. The public version is for a lock
+# screen that hides what is private.
+notices() {
+  shell 'dumpsys notification --noredact' | python3 -c '
+import re, sys
+
+# For each conversation the texts of its notification, then those of the public version.
+notices, versions = {}, []
+for line in sys.stdin:
+    if "NotificationRecord(" in line:
+        room = re.search(r"pkg=org\.usir\.app .*\bid=1 tag=(\S+)", line)
+        versions = []
+        if room:
+            notices[room[1]] = versions
+    elif line.strip().startswith("extras="):
+        versions.append({})
+    elif versions and (text := re.fullmatch(r"\s*android\.(\w+)=\w+ \((.*)\)\s*", line)):
+        versions[-1][text[1]] = text[2]
+for versions in notices.values():
+    for version in versions[1:] if sys.argv[1] == "public" else versions[:1]:
+        print("|".join(version.get(name, "") for name in ["title", "subText", "text"]))
+' "$1" | LC_ALL=C sort
+}
+# say <private|public> <line>...: whether they say just this.
+say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
 leave() {
   shell 'input keyevent HOME'
   until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
@@ -76,12 +107,13 @@ echo "the outcome: $(outcome)"
 until_true 20 has_notice || fail 'no notification'
 is_noted event || fail 'its time is not written down'
 
-tap_notice
+tap_notice 'New message'
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
 until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
 
 echo "== the app's own connection"
+expected='a message: read'
 its_network() { grep -m 1 'Active default network' <<<"$(shell 'dumpsys connectivity')"; }
 has_network() { [[ "$(its_network)" =~ [0-9] ]]; }
 leave
@@ -95,6 +127,7 @@ asks_again() { [ "$(asked)" -gt "$asked" ]; }
 has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 connection_fails() {
   {
+    shell 'dumpsys notification --noredact' | grep -A 70 "NotificationRecord(.*pkg=$package .*id=1 "
     cat "$homeserver_log"
     shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60
     its_network
@@ -125,15 +158,20 @@ reconnects() {
   echo "after $why the phone asks again within $(($(date +%s%3N) - start)) ms"
 }
 
+# log_in <whether the notifications may say who wrote what>
+log_in() {
+  local login="--es server http://10.0.2.2:$port --es token a-token --ez shows_all $1"
+  shell "am broadcast -n $package/.PushStandIn $login" >/dev/null
+}
 # As the app asks the user to: the phone lets it work while it sleeps.
 turn_on() {
   shell "dumpsys deviceidle whitelist +$package" >/dev/null
-  shell "am broadcast -n $package/.PushStandIn --es server http://10.0.2.2:$port --es token a-token" >/dev/null
+  log_in false
 }
 reconnects 'turning it on' turn_on
 until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
 message 'while the phone is awake'
-has_notice || connection_fails 'no notification of the message'
+until_true 20 say private 'Garden|Birds|New message' || connection_fails 'no notification of the message'
 
 falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
 shell 'dumpsys battery unplug; input keyevent SLEEP' >/dev/null
@@ -166,9 +204,28 @@ start_phone() {
 reconnects 'a start of the phone' start_phone
 message 'after that'
 
+echo '== what a notification says'
+log_in true
+push '!channel:a.usir.test' event-2
+until_true 20 say private 'Garden|Birds|Carol: hello' || connection_fails 'not who wrote what'
+push '!chat:a.usir.test' event-3
+until_true 20 say private 'Bob||Asks you to come online' 'Garden|Birds|Carol: hello' ||
+  connection_fails 'not one notification for each conversation'
+shell "run-as $package sh -c 'echo {\\\"language\\\":\\\"zh-Hans\\\"} >no_backup/core/phone.json'"
+push '!chat:a.usir.test' event-4
+until_true 20 say private 'Bob||叫你上线' 'Garden|Birds|Carol: hello' ||
+  connection_fails 'not in the language of the app'
+# Android 8 does not tell.
+[ "$api" -lt 30 ] || say public 'New message||' '有新消息||' || connection_fails 'the lock screen says too much'
+notices private
+
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
 echo 'the connection ended with the login'
+tap_notice 叫你上线
+until_true 30 in_front "$package/" || fail 'the notification does not open the app'
+until_true 20 has_no_notice || fail 'a notification is still there'
+echo 'the notifications are gone'
 
 for number in $(seq "$messages"); do
   is_noted "message-$number" || fail "the time of message $number is not written down"
