@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A trial that is not merged: does failure() see that a job ran out of time?
+name: try-timeout
+on:
+  push:
+    branches: ["claude/wp0-try-timeout-1798108985"]
+permissions:
+  contents: read
+jobs:
+  slow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: sleep 300
+  if-failure:
+    needs: slow
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "failure() is true, the result is ${{ needs.slow.result }}"
+  if-cancelled:
+    needs: slow
+    if: cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "cancelled() is true, the result is ${{ needs.slow.result }}"
+  if-not-success:
+    needs: slow
+    if: ${{ !cancelled() && needs.slow.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "the result is ${{ needs.slow.result }}"
