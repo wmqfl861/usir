@@ -34,6 +34,9 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesNameless => 'Account without a name';
 
   @override
+  String get messagesUnchosen => 'Not chosen yet';
+
+  @override
   String get messagesMuted => 'Muted';
 
   @override
@@ -308,8 +311,8 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
       'There is no such account, or it has not set up encryption yet. Check the account ID, or ask them to open the app once.';
 
   @override
-  String get messagesErrorIdentityChanged =>
-      'Their identity changed. Confirm first that it is them. Nothing was sent.';
+  String get messagesErrorUnconfirmed =>
+      'Confirm first that it is them: their identity changed, or your chat with them was restored from the server. You can do that in the chat. Nothing was sent.';
 
   @override
   String messagesErrorIdentityUpdating(String wait) {
