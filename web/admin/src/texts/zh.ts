@@ -882,7 +882,7 @@ export const EVIDENCE_LABELS = {
   verified: "核对属实",
   failed: "核对失败",
   not_found: "服务器上没有",
-  unverified: "未经核实（直连消息）",
+  unverified: "未经核实（只有举报人的手机上有）",
 } as const;
 
 /** Why a check failed: ``failure`` of EvidenceResult, public-governance.yaml. */

@@ -1006,7 +1006,7 @@ export const EVIDENCE_LABELS = {
   verified: "Confirmed",
   failed: "The check failed",
   not_found: "Not on the server",
-  unverified: "Not verified (sent from phone to phone)",
+  unverified: "Not verified (only on the reporter's phone)",
 } as const;
 
 /** Why a check failed: ``failure`` of EvidenceResult, public-governance.yaml. */

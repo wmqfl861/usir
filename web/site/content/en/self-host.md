@@ -203,7 +203,7 @@ Every piece of evidence shows what checking it found:
 - “Confirmed”: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
 - “The check failed”: the reason follows, for example that the message was deleted before the report. “Not on the server”: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
 - “other.example says: Confirmed (not checked by this server)”: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
-- “Not verified (sent from phone to phone)”: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
+- “Not verified (only on the reporter's phone)”: no server can check it. The message went straight from phone to phone; or its retention is over, and the server has deleted it; or the reporter's phone has no key for it. What you see is what that phone has kept, so take it as a lead.
 
 A report on a community first says which one it is: its name, its owner, how many are in it, and whether it is being closed or blocked already. Then look at “Reports about it” and “What was done to it before”: with “Show” you see whether this is the first time. The buttons after “Deal with” open that community, the account that sent the messages or the other server, so there is no ID to copy. When you are done there, your browser's back button returns to this report.
 

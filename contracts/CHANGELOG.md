@@ -187,6 +187,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | C3 举报的证据，只改说明 | `http/client-governance.yaml` 0.7.0 → 0.7.1，格式不变：`DirectEvidence` 写明是私聊里只有举报人的手机上还有的消息，除了直连传的（还没有回答的请求里的附言也是），还有过了保留期、服务器已经删掉的，和手机没有密钥的（WP6 的 #1037 起）。服务器上还有、手机也有密钥的，照旧用 `MegolmEvidence`。`http/public-governance.yaml` 0.6.0 → 0.6.1，`EvidenceResult` 里 `direct` 的说明跟着改 | WP6（核心库已经这样交）、WP8（举报页上“没有经过服务器”的那句说明不再总是对的，已经告诉它） | #1050 |
 | 2026-12-24 | C6 目录的管理接口：各有几条在等 | `http/directory.yaml` 0.7.0 → 0.8.0，原有的请求和应答不变。新接口 `adminCountWaiting`（`GET /admin/v1/waiting`）答等审核的社群和待处理的举报各有几条，最近的一条是什么时候来的，不用把两个队列读一遍 | 没有别的使用方要改：后台的概况页在同一个 PR 里用上 | #1044 |
 | 2026-12-24 | C3 后台，登录和退出记进治理日志 | `http/admin-governance.yaml` 0.10.0 → 0.10.1，格式不变：治理日志多了两种操作，`session.start`（登录后台）和 `session.end`（退出），`target` 是会话的编号，同一次的两条一样，没有备注。`http/admin-auth.yaml`（WP1 的）0.6.0 → 0.6.1，只补说明：登录先记再给 Cookie，记不下来就不让进；自己到期的会话和被拒的链接不记；命令行的每条命令也登录、退出一次，一样记 | 没有别的使用方要改：后台的网页在同一个 PR 里改好了 | #1036 |
 | 2026-12-24 | C6 目录的管理接口：操作记录，找一个社群 | `http/directory.yaml` 0.6.1 → 0.7.0，原有的请求和应答不变。新接口 `adminListActions`（`GET /admin/v1/actions`）列出运营者在目录里做过的操作，最新的在前，一直保留；可以只要一个后台会话做的（`session_id`），或者只要对一样东西做的（`target`）。目录只知道会话的编号，是谁在官方服务器的治理日志里（`admin-governance.yaml` 的 `directory.session`，`target` 就是这个编号）。`adminListListings` 多了可选的 `find`：名称里有它的（不分大小写），或者服务器名、空间 ID 就是它的，什么状态的都找。新接口 `adminGetReport`（`GET /admin/v1/reports/{id}`）读队列里的一条举报，没有的答 404 `M_NOT_FOUND` | 没有别的使用方要改 | #1011 |
