@@ -1991,6 +1991,12 @@ impl MatrixGateway for MatrixClient {
         Ok(())
     }
 
+    async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
+        self.own_user()?;
+        let set = self.client.account().set_display_name(name).await;
+        set.map_err(|e| sdk("set the name of the account", e))
+    }
+
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
         self.own_user()?;
         let request = get_profile_field::v3::Request::new(parse_user(user)?, profile_field_name(field)?);

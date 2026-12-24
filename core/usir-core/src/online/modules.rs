@@ -26,6 +26,7 @@ use usir_types::signaling::SignalingConfig;
 use usir_types::{Clock, DeviceId, Result, Timestamp, UserId, UsirError};
 
 use super::communities::{self, Communities};
+use super::profile::ProfileKeeper;
 use super::signals::Session;
 use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
@@ -61,6 +62,8 @@ pub struct Modules {
     /// What the server says about itself, as far as this phone has ever
     /// heard. Asked for again every few minutes.
     pub server_info: watch::Receiver<Option<ServerInfo>>,
+    /// How the account shows to others.
+    pub(super) profile: Arc<ProfileKeeper>,
     /// Who the account is, and who the others are.
     pub identity: Arc<DeviceIdentity>,
     /// The direct chats. Their calls do not answer while another phone has
@@ -86,7 +89,7 @@ pub(super) struct AtWork {
     to_identity: Outbox<Arc<[SyncItem]>>,
     to_chats: Outbox<Saved>,
     to_communities: Outbox<Arc<[SyncItem]>>,
-    connected: Arc<Notify>,
+    connected: watch::Sender<()>,
     clock: Arc<dyn Clock>,
 }
 
@@ -171,7 +174,7 @@ impl AtWork {
         let (to_identity, for_identity) = queue(&unstored, Keeper::Identity);
         let (to_chats, for_chats) = queue(&unstored, Keeper::Chats);
         let (to_communities, for_communities) = queue(&unstored, Keeper::Communities);
-        let (connected, not_now) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (connected, not_now) = (watch::Sender::new(()), Arc::new(Notify::new()));
         let mut others = JoinSet::new();
         others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
         others.spawn(wait_for_chats(for_chats));
@@ -188,10 +191,13 @@ impl AtWork {
             login.clone(),
             archive.clone(),
             server_says,
-            connected.clone(),
+            connected.subscribe(),
             work.account.clone(),
             clock.clone(),
         ));
+        let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
+        let profile = Arc::new(profile.await);
+        others.spawn(profile.clone().keep_up(connected.subscribe(), work.account.clone()));
         let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
         let mut at_work = Self {
             read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
@@ -211,6 +217,7 @@ impl AtWork {
                 login,
                 archive,
                 server_info,
+                profile,
                 identity,
                 chats,
                 communities,
@@ -251,7 +258,7 @@ impl AtWork {
 
     /// The server is there: what waits for that can go on.
     pub(super) fn connected(&self) {
-        self.connected.notify_one();
+        self.connected.send_replace(());
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,
