@@ -16,6 +16,7 @@ import '../keys/key_file_check_page.dart';
 import '../keys/key_words_check_page.dart';
 import '../keys/l10n/keys_localizations.dart';
 import '../keys/replace_key_page.dart';
+import '../keys/replace_key_parts.dart';
 import '../moving/bring_over_page.dart';
 import '../recovery/recovery_page.dart';
 import 'intruder_page.dart';
@@ -45,6 +46,7 @@ class AlertPage extends StatelessWidget {
       heading: alertTitle(context, alert),
       intro: alertText(context, alert),
     ),
+    SecurityAlert.keyReplaced => const KeyReplacedPage(),
     SecurityAlert.recoveryMissing => const ChangeRecoveryPage(
       has: RecoveryState.missing,
       isReminder: true,

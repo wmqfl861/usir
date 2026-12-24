@@ -181,7 +181,7 @@
   "accountErrorGone": "The server no longer has your account, so you cannot log in to it again. The messages on this phone are as they were, and you can still read them.",
   "accountErrorNotSameAccount": "That was not the same {service} account as before, or the account it belonged to was deleted. Nothing has changed on this phone.",
   "accountErrorWayClosed": "This server no longer lets anyone log in with {method, select, email{an email address} phone{a phone number} google{a Google account} apple{an Apple account} other{this}}, and your account has no other way. Ask the operator of the server.",
-  "accountNoticeKeyReplacement": "The key is half replaced. Encrypted messages have to wait",
+  "accountNoticeKeyReplacement": "Replacing the key. Encrypted messages wait until that is done",
   "accountNoticeNotHeld": "This phone cannot read encrypted messages yet",
   "accountNoticeNoNotifications": "No notifications of new messages while the app is closed"
 }

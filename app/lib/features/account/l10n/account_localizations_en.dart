@@ -747,7 +747,7 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountNoticeKeyReplacement =>
-      'The key is half replaced. Encrypted messages have to wait';
+      'Replacing the key. Encrypted messages wait until that is done';
 
   @override
   String get accountNoticeNotHeld =>

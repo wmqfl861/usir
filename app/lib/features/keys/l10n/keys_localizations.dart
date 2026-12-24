@@ -888,10 +888,10 @@ abstract class KeysLocalizations {
   /// **'原来的备份再留一会儿'**
   String get keysReplaceKeepOld;
 
-  /// Before the user puts the new key in place
+  /// Below keysReplaceKeepOld: the old backup may still be the one that logs in until the new key is in place
   ///
   /// In zh, this message translates to:
-  /// **'换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。'**
+  /// **'换完以前，说不准哪一份能登录。等手机说换好了，再把原来的销毁。'**
   String get keysReplaceKeepOldText;
 
   /// Button: puts the new key in place, for good
@@ -906,10 +906,10 @@ abstract class KeysLocalizations {
   /// **'正在换密钥'**
   String get keysReplacing;
 
-  /// Below keysReplacing
+  /// On the page that shows how far replacing the key has come: the user may leave it, because the phone goes on by itself and says so when it is done; what waits until then
   ///
   /// In zh, this message translates to:
-  /// **'可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。'**
+  /// **'可能要几分钟，请连着网。可以离开这一页，手机会自己接着换，换好了告诉你。换完以前，加密的消息先等着，新的和原来的备份都要留着。'**
   String get keysReplacingText;
 
   /// What goes on: the server is told about the new key
@@ -930,28 +930,10 @@ abstract class KeysLocalizations {
   /// **'正在把以前的消息转到新的密钥下'**
   String get keysReplacingMessages;
 
-  /// Button: stops replacing the key for now
+  /// Button that leads to the page that shows how far replacing the key has come
   ///
   /// In zh, this message translates to:
-  /// **'先停下'**
-  String get keysReplacePause;
-
-  /// Heading: replacing the key has stopped half way
-  ///
-  /// In zh, this message translates to:
-  /// **'密钥换到一半'**
-  String get keysReplaceHalf;
-
-  /// Below keysReplaceHalf
-  ///
-  /// In zh, this message translates to:
-  /// **'服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。'**
-  String get keysReplaceHalfText;
-
-  /// Button: goes on replacing the key
-  ///
-  /// In zh, this message translates to:
-  /// **'接着换'**
+  /// **'看看换到哪里了'**
   String get keysReplaceGoOn;
 
   /// Heading: the new key is in place
@@ -1050,10 +1032,10 @@ abstract class KeysLocalizations {
   /// **'还没换上'**
   String get keysReplaceRowWaiting;
 
-  /// Beside keysReplace: it has stopped half way
+  /// Value of the row that leads to replacing the key: the phone is putting the new one in place
   ///
   /// In zh, this message translates to:
-  /// **'换到一半'**
+  /// **'正在换'**
   String get keysReplaceRowHalf;
 
   /// After keysBackupEarlier, keysBackupOtherWords or keysBackupOtherFile, on a phone that can read its key.
