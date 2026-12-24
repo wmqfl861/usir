@@ -19,6 +19,7 @@
 
 pub mod account;
 pub mod backup_files;
+pub mod channels;
 mod devices;
 mod disk;
 mod host;

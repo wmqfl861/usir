@@ -213,6 +213,11 @@ const OLD_BACKUP: &str = "old_backup";
 /// The field of a message's content that says who took the message back.
 const RECALLED: &str = "org.usir.recalled";
 
+/// The field of the content of a message that is only a line between the
+/// others, such as "somebody joined" ([`MessageRecord::is_note`]). Its value
+/// says which.
+pub const NOTE_FIELD: &str = "org.usir.note";
+
 /// Who took a message back ([`MessageRecord::recall`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecalledBy {
@@ -239,17 +244,23 @@ impl RecalledBy {
 
 impl MessageRecord {
     /// Takes the marks of this phone out of what a sender wrote: the one of
-    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`], and all of
-    /// [`Self::marks`]. Every module does this with a message that came in,
-    /// before it goes into the archive. Otherwise its sender could have it
-    /// show as taken back by the operator, or as one that nobody vouches for
-    /// and that a later message with the same ID replaces.
+    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`], that of a
+    /// line ([`NOTE_FIELD`]), and all of [`Self::marks`]. Every module does
+    /// this with a message that came in, before it goes into the archive.
+    /// Otherwise its sender could have it show as taken back by the operator,
+    /// as one that nobody vouches for and that a later message with the same
+    /// ID replaces, or as a line that says that somebody joined.
     pub fn remove_marks(&mut self) {
         if let Some(content) = self.content.as_object_mut() {
-            content.remove(RECALLED);
-            content.remove(UNPROVEN);
-            content.remove(marks::FIELD);
+            for mark in [RECALLED, UNPROVEN, NOTE_FIELD, marks::FIELD] {
+                content.remove(mark);
+            }
         }
+    }
+
+    /// Whether it is no message but a line between the others.
+    pub fn is_note(&self) -> bool {
+        self.content.get(NOTE_FIELD).is_some()
     }
 
     /// Leaves nothing of what the message says but that `by` took it back.
@@ -754,7 +765,7 @@ mod tests {
             };
             record.remove_marks();
             assert_eq!((record.recalled_by(), record.is_from_old_backup()), (None, false));
-            assert_eq!(record.marks(), Marks::default());
+            assert_eq!((record.marks(), record.is_note()), (Marks::default(), false));
             record.content
         };
         assert_eq!(came(json!({ "org.usir.recalled": "operator" })), json!({}));
@@ -762,6 +773,7 @@ mod tests {
         let mut marked = said.clone();
         marked["org.usir.recalled"] = json!("admin");
         marked["org.usir.unproven"] = json!("old_backup");
+        marked["org.usir.note"] = json!({ "joined": "@a:s" });
         marked["org.usir.local"] = json!({ "gap": "g", "of_a_later_version": true });
         assert_eq!(came(marked), said, "nothing else changes");
         assert_eq!(came(json!("org.usir.recalled")), json!("org.usir.recalled"));
