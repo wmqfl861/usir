@@ -24,6 +24,7 @@
 | `ci/prune_cargo_target.py` | CI 存 Rust 的编译结果之前，清掉以后用不上的：我们自己的代码，锁文件里已经没有的旧版本；再说出这次有没有编了缓存里没有的库，有才存 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
 | `ci/maven-mirror.init.gradle` | CI 里的 Gradle 先向谷歌的镜像要 Maven Central 上的库；工作流把它放进 `~/.gradle/init.d/` |
+| `ci/gradle-downloads.sh` | CI 存 Gradle 下载的库之前，说出这次有没有下载缓存里没有的，有才存；再去掉不该存的锁和压缩包 |
 | `release/` | 发布的签名：项目方用的网页 `sign.html`（存在自己的电脑上打开，不联网），服务器代码包的 `server_package.py`，从加一版到签好的 `server_release.py`，测试安装和升级用的 `trial_release.py` 和 `check_upgrade.sh`。谁做什么见 [release/README.md](release/README.md) |
 | `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
 | `dev/stale.py` | `env.sh up` 用它找出启动以后文件又变过的服务，重启它们 |
