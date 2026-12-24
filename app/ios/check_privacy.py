@@ -7,8 +7,8 @@
 App Store Connect refuses an app that calls a function of Apple's list of
 "required reason API" when the PrivacyInfo.xcprivacy of the same bundle does
 not say why. Every bundle of ours is looked at: the app, the notification
-extension and the frameworks of app/rust_builder/ios. What others deliver
-(Flutter, the plugins) brings a file of its own.
+extension and the core library's framework. What others deliver (Flutter, the
+plugins) brings a file of its own.
 
 Runs on macOS: it needs nm of Xcode. A debug build for the simulator will do,
 but only the app for phones is what the store gets.
@@ -41,7 +41,6 @@ METHODS = {
     "ActiveKeyboards": "activeInputModes",
 }
 
-OURS = ("UsirCore.framework", "usir_rust_builder.framework")
 MACHO = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
@@ -84,7 +83,7 @@ def declared(bundle: Path) -> dict[str, list[str]]:
 
 
 def check(app: Path) -> int:
-    bundles = [app, *sorted((app / "PlugIns").glob("*.appex")), *(app / "Frameworks" / name for name in OURS)]
+    bundles = [app, *sorted((app / "PlugIns").glob("*.appex")), app / "Frameworks/UsirCore.framework"]
     problems = 0
     for bundle in bundles:
         calls: dict[str, set[str]] = {}

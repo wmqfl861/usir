@@ -321,7 +321,7 @@ def test_the_app_runs_what_a_change_can_break() -> None:
         assert set(select(config, [script])) == runs | {"tools"}, script
     for path in (
         "app/pubspec.lock",
-        "app/ios/Podfile.lock",
+        "app/ios/Runner.xcodeproj/project.pbxproj",
         "app/android/app/build.gradle.kts",
         "app/rust_builder/android/build.gradle",
         "app/licenses/gradle.yaml",

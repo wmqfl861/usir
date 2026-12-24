@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pipeline for the licenses of the app's dependencies (tools/ci/app_licenses.py):
-# the Dart packages, the CocoaPods and what Gradle puts into the Android
+# the Dart packages, the Swift packages and what Gradle puts into the Android
 # packages. Called from ci.yml when one of the files changes that say which they
 # are (tools/ci/pipelines.yaml).
 
@@ -35,8 +35,8 @@ jobs:
         run: flutter pub get
       - name: Dart packages
         run: python3 tools/ci/app_licenses.py dart
-      - name: CocoaPods
-        run: python3 tools/ci/app_licenses.py pods
+      - name: Swift packages
+        run: python3 tools/ci/app_licenses.py swift
       - uses: actions/cache/restore@v6
         # Saved by mobile-build on main; what is not in it is downloaded.
         with:

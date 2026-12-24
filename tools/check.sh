@@ -236,7 +236,7 @@ check_bindings() {
 check_licenses() {
   flutter_ok licenses || return 0
   step "app Dart licenses" python3 tools/ci/app_licenses.py dart
-  step "app CocoaPods licenses" python3 tools/ci/app_licenses.py pods
+  step "app Swift licenses" python3 tools/ci/app_licenses.py swift
   skip "app Gradle licenses" "they need the Android SDK, CI runs them"
 }
 

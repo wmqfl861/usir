@@ -2,6 +2,7 @@
 //
 // The functions of the core library that Swift calls
 // (core/usir-notify/src/ios.rs). Notice.swift is the way to use them.
+// Xcode wants a header with the name of the framework, to make its module of.
 
 #include <stdint.h>
 

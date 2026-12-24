@@ -37,6 +37,15 @@
 		9B5D002F2EFA100000C1D2E3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D002E2EFA100000C1D2E3 /* Localizable.strings */; };
 		9B5D00472EFA100000C1D2E3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D00462EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */; };
 		9B5D00492EFA100000C1D2E3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D00482EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */; };
+		9B5D00512EFA100000C1D2E3 /* UsirCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B5D00502EFA100000C1D2E3 /* UsirCore.framework */; };
+		9B5D00522EFA100000C1D2E3 /* UsirCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 9B5D00502EFA100000C1D2E3 /* UsirCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		9B5D00532EFA100000C1D2E3 /* UsirCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B5D00502EFA100000C1D2E3 /* UsirCore.framework */; };
+		9B5D00552EFA100000C1D2E3 /* UsirCore.h in Headers */ = {isa = PBXBuildFile; fileRef = 9B5D00542EFA100000C1D2E3 /* UsirCore.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		9B5D00572EFA100000C1D2E3 /* Constants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00562EFA100000C1D2E3 /* Constants.swift */; };
+		9B5D00592EFA100000C1D2E3 /* Notice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00582EFA100000C1D2E3 /* Notice.swift */; };
+		9B5D005B2EFA100000C1D2E3 /* SharedStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D005A2EFA100000C1D2E3 /* SharedStorage.swift */; };
+		9B5D005D2EFA100000C1D2E3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D005C2EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */; };
+		9B5D006F2EFA100000C1D2E3 /* CoreChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D006E2EFA100000C1D2E3 /* CoreChannel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +63,20 @@
 			remoteGlobalIDString = 9B5D000D2EFA100000C1D2E3;
 			remoteInfo = NotificationService;
 		};
+		9B5D00662EFA100000C1D2E3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9B5D00602EFA100000C1D2E3;
+			remoteInfo = UsirCore;
+		};
+		9B5D00682EFA100000C1D2E3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9B5D00602EFA100000C1D2E3;
+			remoteInfo = UsirCore;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -63,6 +86,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				9B5D00522EFA100000C1D2E3 /* UsirCore.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -106,8 +130,6 @@
 		9B5D00062EFA100000C1D2E3 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		9B5D00072EFA100000C1D2E3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9B5D00082EFA100000C1D2E3 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
-		9B5D00092EFA100000C1D2E3 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
-		9B5D000A2EFA100000C1D2E3 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDialogs.swift; sourceTree = "<group>"; };
 		9B5D00442EFA100000C1D2E3 /* AppleLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleLogin.swift; sourceTree = "<group>"; };
 		9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
@@ -127,6 +149,14 @@
 		9B5D00312EFA100000C1D2E3 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		9B5D00462EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		9B5D00482EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		9B5D00502EFA100000C1D2E3 /* UsirCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = UsirCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		9B5D00542EFA100000C1D2E3 /* UsirCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = UsirCore.h; sourceTree = "<group>"; };
+		9B5D00562EFA100000C1D2E3 /* Constants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Constants.swift; sourceTree = "<group>"; };
+		9B5D00582EFA100000C1D2E3 /* Notice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notice.swift; sourceTree = "<group>"; };
+		9B5D005A2EFA100000C1D2E3 /* SharedStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStorage.swift; sourceTree = "<group>"; };
+		9B5D005C2EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		9B5D005E2EFA100000C1D2E3 /* UsirCore.exports */ = {isa = PBXFileReference; lastKnownFileType = text; path = UsirCore.exports; sourceTree = "<group>"; };
+		9B5D006E2EFA100000C1D2E3 /* CoreChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreChannel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -135,10 +165,19 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				9B5D00512EFA100000C1D2E3 /* UsirCore.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		9B5D000B2EFA100000C1D2E3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9B5D00532EFA100000C1D2E3 /* UsirCore.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B5D00642EFA100000C1D2E3 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -175,6 +214,7 @@
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
 				9B5D000C2EFA100000C1D2E3 /* NotificationService */,
+				9B5D005F2EFA100000C1D2E3 /* UsirCore */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
 			);
@@ -185,6 +225,7 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				9B5D00052EFA100000C1D2E3 /* NotificationService.appex */,
+				9B5D00502EFA100000C1D2E3 /* UsirCore.framework */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 			);
 			name = Products;
@@ -202,6 +243,7 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				9B5D006E2EFA100000C1D2E3 /* CoreChannel.swift */,
 				7884E8B12EC3CC0400C636F2 /* PhoneChannel.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				9B5D00422EFA100000C1D2E3 /* BackgroundChannel.swift */,
@@ -232,13 +274,35 @@
 				9B5D00072EFA100000C1D2E3 /* Info.plist */,
 				9B5D00082EFA100000C1D2E3 /* NotificationService.entitlements */,
 				9B5D00482EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */,
-				9B5D00092EFA100000C1D2E3 /* Debug.xcconfig */,
-				9B5D000A2EFA100000C1D2E3 /* Release.xcconfig */,
 			);
 			path = NotificationService;
 			sourceTree = "<group>";
 		};
+		9B5D005F2EFA100000C1D2E3 /* UsirCore */ = {
+			isa = PBXGroup;
+			children = (
+				9B5D00542EFA100000C1D2E3 /* UsirCore.h */,
+				9B5D005E2EFA100000C1D2E3 /* UsirCore.exports */,
+				9B5D00562EFA100000C1D2E3 /* Constants.swift */,
+				9B5D00582EFA100000C1D2E3 /* Notice.swift */,
+				9B5D005A2EFA100000C1D2E3 /* SharedStorage.swift */,
+				9B5D005C2EFA100000C1D2E3 /* PrivacyInfo.xcprivacy */,
+			);
+			path = UsirCore;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
+
+/* Begin PBXHeadersBuildPhase section */
+		9B5D00612EFA100000C1D2E3 /* Headers */ = {
+			isa = PBXHeadersBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9B5D00552EFA100000C1D2E3 /* UsirCore.h in Headers */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXHeadersBuildPhase section */
 
 /* Begin PBXNativeTarget section */
 		331C8080294A63A400263BE5 /* RunnerTests */ = {
@@ -273,6 +337,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				9B5D00672EFA100000C1D2E3 /* PBXTargetDependency */,
 				9B5D000F2EFA100000C1D2E3 /* PBXTargetDependency */,
 			);
 			name = Runner;
@@ -294,11 +359,31 @@
 			buildRules = (
 			);
 			dependencies = (
+				9B5D00692EFA100000C1D2E3 /* PBXTargetDependency */,
 			);
 			name = NotificationService;
 			productName = NotificationService;
 			productReference = 9B5D00052EFA100000C1D2E3 /* NotificationService.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		9B5D00602EFA100000C1D2E3 /* UsirCore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9B5D006D2EFA100000C1D2E3 /* Build configuration list for PBXNativeTarget "UsirCore" */;
+			buildPhases = (
+				9B5D00612EFA100000C1D2E3 /* Headers */,
+				9B5D00622EFA100000C1D2E3 /* Build Rust library */,
+				9B5D00632EFA100000C1D2E3 /* Sources */,
+				9B5D00642EFA100000C1D2E3 /* Frameworks */,
+				9B5D00652EFA100000C1D2E3 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = UsirCore;
+			productName = UsirCore;
+			productReference = 9B5D00502EFA100000C1D2E3 /* UsirCore.framework */;
+			productType = "com.apple.product-type.framework";
 		};
 /* End PBXNativeTarget section */
 
@@ -321,6 +406,9 @@
 					9B5D000D2EFA100000C1D2E3 = {
 						CreatedOnToolsVersion = 16.4;
 					};
+					9B5D00602EFA100000C1D2E3 = {
+						CreatedOnToolsVersion = 26.6;
+					};
 				};
 			};
 			buildConfigurationList = 97C146E91CF9000F007C117D /* Build configuration list for PBXProject "Runner" */;
@@ -342,6 +430,7 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				9B5D000D2EFA100000C1D2E3 /* NotificationService */,
+				9B5D00602EFA100000C1D2E3 /* UsirCore */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
 		};
@@ -374,6 +463,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				9B5D00492EFA100000C1D2E3 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B5D00652EFA100000C1D2E3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9B5D005D2EFA100000C1D2E3 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -411,6 +508,22 @@
 			shellPath = /bin/sh;
 			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" build";
 		};
+		9B5D00622EFA100000C1D2E3 /* Build Rust library */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust library";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libusir_ffi.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/../rust_builder/cargokit/build_pod.sh\" ../../core/usir-ffi usir_ffi";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -428,6 +541,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
+				9B5D006F2EFA100000C1D2E3 /* CoreChannel.swift in Sources */,
 				7884E8B22EC3CC0700C636F2 /* PhoneChannel.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				9B5D00432EFA100000C1D2E3 /* BackgroundChannel.swift in Sources */,
@@ -455,6 +569,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9B5D00632EFA100000C1D2E3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9B5D00572EFA100000C1D2E3 /* Constants.swift in Sources */,
+				9B5D00592EFA100000C1D2E3 /* Notice.swift in Sources */,
+				9B5D005B2EFA100000C1D2E3 /* SharedStorage.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -467,6 +591,16 @@
 			isa = PBXTargetDependency;
 			target = 9B5D000D2EFA100000C1D2E3 /* NotificationService */;
 			targetProxy = 9B5D00032EFA100000C1D2E3 /* PBXContainerItemProxy */;
+		};
+		9B5D00672EFA100000C1D2E3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9B5D00602EFA100000C1D2E3 /* UsirCore */;
+			targetProxy = 9B5D00662EFA100000C1D2E3 /* PBXContainerItemProxy */;
+		};
+		9B5D00692EFA100000C1D2E3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9B5D00602EFA100000C1D2E3 /* UsirCore */;
+			targetProxy = 9B5D00682EFA100000C1D2E3 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -793,7 +927,7 @@
 		};
 		9B5D00102EFA100000C1D2E3 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9B5D00092EFA100000C1D2E3 /* Debug.xcconfig */;
+			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
@@ -814,7 +948,7 @@
 		};
 		9B5D00112EFA100000C1D2E3 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9B5D000A2EFA100000C1D2E3 /* Release.xcconfig */;
+			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
@@ -834,7 +968,7 @@
 		};
 		9B5D00122EFA100000C1D2E3 /* Profile */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9B5D000A2EFA100000C1D2E3 /* Release.xcconfig */;
+			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_MODULES = YES;
@@ -846,6 +980,97 @@
 					"@executable_path/../../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).NotificationService";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Profile;
+		};
+		9B5D006A2EFA100000C1D2E3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEAD_CODE_STRIPPING = YES;
+				DEFINES_MODULE = YES;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				EXPORTED_SYMBOLS_FILE = "$(SRCROOT)/UsirCore/UsirCore.exports";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				OTHER_LDFLAGS = (
+					"-force_load",
+					"\"$(DERIVED_FILE_DIR)/libusir_ffi.a\"",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).UsirCore";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		9B5D006B2EFA100000C1D2E3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEAD_CODE_STRIPPING = YES;
+				DEFINES_MODULE = YES;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				EXPORTED_SYMBOLS_FILE = "$(SRCROOT)/UsirCore/UsirCore.exports";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				OTHER_LDFLAGS = (
+					"-force_load",
+					"\"$(DERIVED_FILE_DIR)/libusir_ffi.a\"",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).UsirCore";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		9B5D006C2EFA100000C1D2E3 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEAD_CODE_STRIPPING = YES;
+				DEFINES_MODULE = YES;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				EXPORTED_SYMBOLS_FILE = "$(SRCROOT)/UsirCore/UsirCore.exports";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				OTHER_LDFLAGS = (
+					"-force_load",
+					"\"$(DERIVED_FILE_DIR)/libusir_ffi.a\"",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-framework",
+					CoreFoundation,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).UsirCore";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -891,6 +1116,16 @@
 				9B5D00102EFA100000C1D2E3 /* Debug */,
 				9B5D00112EFA100000C1D2E3 /* Release */,
 				9B5D00122EFA100000C1D2E3 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9B5D006D2EFA100000C1D2E3 /* Build configuration list for PBXNativeTarget "UsirCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B5D006A2EFA100000C1D2E3 /* Debug */,
+				9B5D006B2EFA100000C1D2E3 /* Release */,
+				9B5D006C2EFA100000C1D2E3 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

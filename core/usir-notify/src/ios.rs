@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The way in from Swift. `app/rust_builder/ios/Core/UsirNotice.h` declares
-//! these functions, and `Notice.swift` beside it calls them.
+//! The way in from Swift. `app/ios/UsirCore/UsirCore.h` declares these
+//! functions, and `Notice.swift` beside it calls them.
 
 #![allow(unsafe_code, reason = "a C interface")]
 

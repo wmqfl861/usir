@@ -19,7 +19,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
 | `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
 | `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，对着真实的服务器注册（`server_test.dart`），连 HTTPS 服务器的测试，测量 App 的测试 |
-| `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
+| `licenses/` | Swift 和 Gradle 依赖的许可证名单 |
 
 ## 写一个页面
 

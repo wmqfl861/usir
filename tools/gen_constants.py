@@ -457,7 +457,7 @@ TARGETS = {
 # Those that get only what they need.
 PARTS = {
     Path("app/ios/Flutter/Constants.xcconfig"): render_xcconfig,
-    Path("app/rust_builder/ios/Core/Constants.swift"): render_swift,
+    Path("app/ios/UsirCore/Constants.swift"): render_swift,
 }
 
 ERROR_TARGETS = {
