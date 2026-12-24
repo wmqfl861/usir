@@ -124,7 +124,9 @@ class Pruner:
         # made is for the phone. It is an old one's when it is older than each script of the
         # package that is still in use.
         for run in runs:
-            ran = (run / "run" / "invoked.timestamp").stat().st_mtime
+            # Cargo makes the directory first: after a build that failed, some never ran.
+            timestamp = run / "run" / "invoked.timestamp"
+            ran = timestamp.stat().st_mtime if timestamp.exists() else 0
             if all(ran < made for made in scripts.get(run.parent.name, [])):
                 self.drop(run, "outdated")
 

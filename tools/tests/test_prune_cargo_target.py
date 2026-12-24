@@ -137,6 +137,13 @@ def test_what_an_old_build_script_made_goes(target: Target) -> None:
     assert not (target.root / "debug/build/ring").exists()
 
 
+def test_a_build_script_that_never_ran_goes(target: Target) -> None:
+    target.script("debug", "openssl-sys", 1, "0.9.112", made=3000)
+    (target.root / f"debug/build/openssl-sys/{_unit(2)}/run").mkdir(parents=True)
+    _prune(target)
+    assert target.units("debug") == ["openssl-sys 1"]
+
+
 def test_what_a_build_script_made_for_a_phone_stays(target: Target) -> None:
     """The scripts are programs for this machine and in another directory. Without what they
     made, cargo compiles all crates that need it once more."""
