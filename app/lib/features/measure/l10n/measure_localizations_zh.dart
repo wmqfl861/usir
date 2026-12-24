@@ -446,4 +446,126 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
 
   @override
   String get measureNothingLater => '这台服务器不能定时发消息，这一项测不了。请填我们给你的测试服务器。';
+
+  @override
+  String get measureDirect => '两台手机直连';
+
+  @override
+  String get measureDirectAbout => '两台手机能不能直接连上、要多久。要两个人一起，约 2 分钟';
+
+  @override
+  String get measureDirectHow =>
+      '要两个人、两台手机，各用各的网络：一台等着，另一台去连 20 次，约 2 分钟。连上以后，两台手机彼此看得到对方的 IP 地址。结果里没有它，只有你们各自写的网络。';
+
+  @override
+  String get measureDirectPrepare => '先在测试服务器上建一个只用一次的账号，两台手机都要建。';
+
+  @override
+  String get measurePlace => '这台手机在哪里';
+
+  @override
+  String get measureInMainland => '中国大陆';
+
+  @override
+  String get measureElsewhere => '其他地方';
+
+  @override
+  String get measureRole => '这台手机做什么';
+
+  @override
+  String get measureRoleWait => '等着对方来连';
+
+  @override
+  String get measureRoleConnect => '去连对方，记下结果';
+
+  @override
+  String get measureTestAccount => '这台手机的测试账号';
+
+  @override
+  String get measureTestAccountAbout =>
+      '发给对方，请对方填上。不要发给别人：知道它的人也能来连，看得到这台手机的 IP 地址。';
+
+  @override
+  String get measureWait => '开始等';
+
+  @override
+  String get measureWaiting => '正在等对方来连，请不要离开这个 App';
+
+  @override
+  String measureWaitingCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '连上过 $count 次',
+      zero: '还没有连上过',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get measureOtherAccount => '对方的测试账号';
+
+  @override
+  String get measureOtherAccountHelper => '写在对方手机的这一页上，以 @ 开头';
+
+  @override
+  String get measureOtherAccountWrong => '这不是测试账号。请让对方点一下账号，复制以后发给你。';
+
+  @override
+  String get measureNobodyThere => '对方的手机没有回答。请对方点“开始等”，留在这一页上；再核对一下账号。';
+
+  @override
+  String get measureLeaveWaiting => '对方就连不上这台手机了。';
+
+  @override
+  String get measureEndAccount => '测完了，退出测试账号';
+
+  @override
+  String get measureSumDirect => '直接连上';
+
+  @override
+  String get measureSumRelayed => '经中继连上';
+
+  @override
+  String get measureSumFailed => '没有连上';
+
+  @override
+  String measureSumInTime(String limit) {
+    return '$limit内连上';
+  }
+
+  @override
+  String measureSumOf(int part, int total) {
+    return '$part / $total 次';
+  }
+
+  @override
+  String get measureStepP2pAnswer => '等到对方应答';
+
+  @override
+  String get measureStepP2pCandidates => '找齐自己的网络地址';
+
+  @override
+  String get measureStepP2pHandshake => '从应答到连通';
+
+  @override
+  String get measureStepP2pDirect => '直接连上，全程';
+
+  @override
+  String get measureStepP2pRelayed => '经中继连上，全程';
+
+  @override
+  String get measureStepP2pDirectRtt => '直连时一来一回';
+
+  @override
+  String get measureStepP2pRelayedRtt => '经中继时一来一回';
+
+  @override
+  String get measureErrorNoPath => '两台手机之间没有通的路';
+
+  @override
+  String get measureErrorPeerLeft => '对方中断了';
+
+  @override
+  String get measureErrorPeerUnreachable => '请求送不到对方';
 }

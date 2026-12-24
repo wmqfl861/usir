@@ -45,6 +45,31 @@ void main() {
     log = MeasurementLog(Directory('${directory.path}/measurements'));
   });
 
+  test('says which connections were made in mainland China', () {
+    final line = resultLine('a + b', _results.first, inMainland: true);
+    expect(
+      line,
+      '{"label":"a + b","round":1,"step":"dns","ok":true,"ms":12.3,'
+      '"ts":1782916200000,"mainland":true}',
+    );
+  });
+
+  test('counts how two phones connected', () {
+    expect(DirectSummary.of(_results), isNull);
+    Measurement one(String step, double ms, [String? error]) =>
+        Measurement(round: 1, step: step, ms: ms, endedAtMs: 0, error: error);
+    final summary = DirectSummary.of([
+      one('p2p_answer', 200),
+      one('p2p_direct', 900),
+      one('p2p_direct_rtt', 40),
+      one('p2p_direct', 3000),
+      one('p2p_relayed', 3001),
+      one('p2p', 30000, 'USIR_CLIENT_TIMEOUT'),
+    ])!;
+    expect((summary.direct, summary.relayed, summary.failed), (2, 1, 1));
+    expect((summary.inTime, summary.attempts), (2, 4));
+  });
+
   test('writes the lines that the report reads', () {
     log
       ..add(_network, _results.sublist(0, 1), phone: _phone)

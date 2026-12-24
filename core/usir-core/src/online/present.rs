@@ -20,6 +20,7 @@ use crate::account::State;
 
 /// What there is of the account on this phone.
 #[derive(Clone)]
+#[expect(clippy::large_enum_variant, reason = "there is one, and mostly it is the large one")]
 pub enum Present {
     /// No account, or one whose archive cannot be opened.
     Nothing,
