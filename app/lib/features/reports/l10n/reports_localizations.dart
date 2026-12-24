@@ -717,6 +717,18 @@ abstract class ReportsLocalizations {
   /// **'这台手机不再送了。群主和管理员可能很久没有打开 U社。'**
   String get reportsUnansweredText;
 
+  /// Title of a notice on the page about a report that the user sent to the owner and the admins of a community, when its reason is reportsMinors. Below it stands reportsMinorsOperatorsText and a button with reportsCommunityRow.
+  ///
+  /// In zh, this message translates to:
+  /// **'也可以告诉运营者'**
+  String get reportsMinorsOperators;
+
+  /// Explains reportsMinorsOperators.
+  ///
+  /// In zh, this message translates to:
+  /// **'这份举报只交给群主和管理员。伤害未成年人的事，服务器的运营者也该知道：他们能关闭社群，也能暂停账号。'**
+  String get reportsMinorsOperatorsText;
+
   /// Below a report in the list of the user's: it is held back from somebody whom the user has to confirm first.
   ///
   /// In zh, this message translates to:

@@ -102,6 +102,7 @@ impl Work {
             if changed {
                 self.account.wake();
                 lookout.look_at(self.clock.now());
+                at_work.phone_is_back();
             }
             if !*up_to_date && *failures == 0 {
                 self.show(Connection::Connecting);

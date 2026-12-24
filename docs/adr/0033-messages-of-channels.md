@@ -73,7 +73,7 @@
 - **为什么认不准的也显示。** 设备刚登录、身份晚到一步是常事，藏起来就是丢消息。标明了，用户自己判断。
 - **为什么撤回分两种。** 频道里“这条不见了”要是服务器一家说了算，加密就只防偷看，不防删改。
 
-验证：`core/usir-core/src/channels/tests/`（假服务器）：缺口补到哪里停，都对发出去的请求做断言；几种加入的方式；密钥晚到；抄来的消息；重复的同步。`core/usir-core/src/online/tests/channels.rs` 从整个 App 走一遍。`core/usir-core/tests/devserver/channels.rs` 是两台真的开发服务器上的整个 App：公开的社群（App 关着时来的消息、缺口、撤回、新登录的手机），加密的社群（交来的历史，服务器抄来的一份和删掉的一条）。C2 的几个新函数在假服务器和真的服务器上跑同一套测试。
+验证：`core/usir-core/src/channels/tests/`（假服务器）：缺口补到哪里停，都对发出去的请求做断言；几种加入的方式；密钥晚到；抄来的消息；重复的同步；账号进来以后，服务器把最后几条连同它上一次怎样退出、怎样进来再给一次。`core/usir-core/src/online/tests/channels.rs` 从整个 App 走一遍。`core/usir-core/tests/devserver/channels.rs` 是两台真的开发服务器上的整个 App：公开的社群（App 关着时来的消息、缺口、撤回、新登录的手机），加密的社群（交来的历史，服务器抄来的一份和删掉的一条）。C2 的几个新函数在假服务器和真的服务器上跑同一套测试。
 
 ### 剩下的缺口
 
@@ -92,4 +92,4 @@
 - WP6：举报要找一条消息，用 `Archive::message_of_event`，`doubt` 不是空的、读不出来的不能当成那个人说的。频道里的人名由引擎的 `keep_people` 记着，频道每次写消息之前都交给它；一次同步可以先带来消息、后带来社群，所以还不认识的社群先记在内存里，认识了再写。
 - WP5：私聊的消息也可以带 `Marks`；`remove_marks` 现在连它一起去掉。
 - WP9：通知要认出抄来的消息，用 `usir_core::channels::is_copy(archive, event)`，只读存档，不联网。
-- **升级 matrix-sdk 时核对**：房间密钥的发送人后来变得知道了，SDK 会经 `CryptoStore::save_changes` 或 `save_inbound_group_sessions` 再存一次这把密钥（`identities/manager.rs`、`machine/mod.rs`），`room_keys()` 靠它知道该再看一次。0.21.0 核对过。
+- **升级 matrix-sdk 时核对**：房间密钥的发送人后来变得知道了，SDK 会经 `CryptoStore::save_changes` 或 `save_inbound_group_sessions` 再存一次这把密钥（`identities/manager.rs`、`machine/mod.rs`），`room_keys()` 靠它知道该再看一次。0.21.0 核对过。再核对 `EncryptionInfo::session_id()` 答的还是真正解开这条消息的那把密钥，不是写在密文外面、服务器改得了的 `session_id`：第 12 条凭它认出抄来的消息。

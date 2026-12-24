@@ -83,7 +83,7 @@ impl Club {
     }
 
     /// Puts Bob and Carol into a channel, as the server does.
-    async fn lets_into(&self, key: &str) -> RoomId {
+    pub(super) async fn lets_into(&self, key: &str) -> RoomId {
         let is_it = |channel: &&community::ChannelView| channel.key == key;
         let view = self.alice.is_in(&self.id).await;
         let channel = view.channels.iter().find(is_it).expect("there is one");

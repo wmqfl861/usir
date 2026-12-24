@@ -400,6 +400,11 @@ jobs:
           start=$(date +%s)
           flutter build ios --release --no-codesign
           echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: the reasons for what Apple wants to know about
+        if: env.PACKAGES == 'true'
+        # App Store Connect refuses an app that calls a function of its list and does not say why.
+        # An update of the core library's dependencies can bring in one more of them.
+        run: app/ios/check_privacy.py app/build/ios/iphoneos/Runner.app
       - uses: actions/setup-python@v6
         if: env.PACKAGES == 'true'
         with:
