@@ -87,6 +87,11 @@ void main() {
       expect(find.textContaining(why), findsOneWidget);
       expect(key('code.copy'), findsNothing);
     }
+    show(alerts: [SecurityAlert.keyUnreadable]);
+    await settle(tester);
+    expect(_shownCode(tester), isNull);
+    expect(find.textContaining('现在读不出这个账号的密钥'), findsOneWidget);
+    expect(key('code.copy'), findsNothing);
 
     show();
     await settle(tester);

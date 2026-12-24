@@ -555,8 +555,9 @@ sealed class ContactRef with _$ContactRef {
 
 /// Whether this phone holds the account's encryption identity.
 enum EncryptionState {
-  /// Not known: there is no account on this phone, or it has not reached
-  /// the server since the account logged in.
+  /// Not known: the account is not logged in on this phone, or the phone
+  /// does not hold the identity and has not reached the server since the
+  /// app was opened.
   unknown,
 
   /// The core library is at it on its own: it makes the identity of a new
@@ -665,7 +666,9 @@ enum NewPasswordCheck {
 /// This account's own user link, for the QR code page and for copying.
 class OwnLink {
   /// The link; `None` while there is none, which is until
-  /// [`EncryptionState::Ready`].
+  /// [`EncryptionState::Ready`], and when this phone cannot read the key of
+  /// a key identity ([`SecurityAlert::KeyUnreadable`],
+  /// [`SecurityAlert::UpdateNeeded`]).
   final String? link;
 
   /// Whether the app may show the link as a QR code. Others verify this

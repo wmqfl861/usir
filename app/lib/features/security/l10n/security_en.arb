@@ -44,7 +44,7 @@
   "securityRecoveryMissing": "No recovery key",
   "securityRecoveryMissingText": "If you lose this phone, your messages are lost, and nobody can bring them back for you.",
   "securityRecoverySetUp": "Set one up",
-  "securityRecoveryNotHeld": "This phone does not have the encryption keys of this account yet. Once you have brought them over with your old phone, a backup file or the recovery key, you can change the recovery key here.",
+  "securityRecoveryNotHeld": "This phone does not have the encryption keys of this account yet. Bring them over first, with your old phone, a backup file, or the recovery key or password. Then you can set a new one here.",
   "securityIdentityBackup": "Identity backup",
   "securityIdentityBackupText": "If you lose this phone, you log in with your backup and get back the messages that are still on the server. Check now and then that you still have it and that it is right.",
   "securityDevices": "Logged-in devices",

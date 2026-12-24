@@ -13,12 +13,13 @@
 //! invisible to the bindings: [`selfcheck`] behind the self-check function,
 //! `core` with the state the interface objects share, `session` between the
 //! login in `usir-core` and that of C1, `settings` between its settings and
-//! those of C1, `communities` between what a server says about communities
-//! and C1, `chats` between the private chats and C1, `conversation` between
-//! the messages in the archive and C1, `reports` between C1 and what the
-//! operators get, `content` with what a message says, `lists` with the
-//! changes of lists, `task` with the inside of a task handle, `measure`
-//! behind the diagnostics. Owned by WP3.
+//! those of C1, `security` between how safe the account is and C1,
+//! `communities` between what a server says about communities and C1, `chats`
+//! between the private chats and C1, `conversation` between the messages in
+//! the archive and C1, `reports` between C1 and what the operators get,
+//! `content` with what a message says, `lists` with the changes of lists,
+//! `task` with the inside of a task handle, `measure` behind the diagnostics.
+//! Owned by WP3.
 
 pub mod api;
 mod chats;
@@ -31,6 +32,7 @@ mod frb_generated;
 mod lists;
 mod measure;
 mod reports;
+mod security;
 pub mod selfcheck;
 mod session;
 mod settings;
