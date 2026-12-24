@@ -53,8 +53,8 @@ impl Core {
                 // Nobody waits any more when the caller gave up.
                 let _ = reply.send(self.send(&chat, content, reply_to).await);
             }
-            Command::MarkRead(id, reply) => {
-                let result = self.mark_read(&id).await;
+            Command::MarkRead(id, last, reply) => {
+                let result = self.mark_read(&id, &last).await;
                 self.answers.push(Answer::Unit(reply, result));
             }
             Command::AnswerServerQuestion {
@@ -257,7 +257,7 @@ impl Core {
     pub fn joined(&mut self, id: &ConversationId) {
         if let Some(chat) = self.chats.get_mut(id) {
             chat.accepted = false;
-            self.activate(id);
+            self.activate(id, self.now());
             self.answer_accepts(id, Ok(()));
         }
     }

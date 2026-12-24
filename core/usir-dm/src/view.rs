@@ -41,6 +41,10 @@ pub struct ChatView {
     pub display_name: Option<String>,
     /// Where the chat stands.
     pub state: ChatState,
+    /// With [`ChatState::Declined`] and [`ChatState::PeerLeft`]: that was not
+    /// the peer but the server of this account, whose operator has blocked the
+    /// server of the peer.
+    pub server_blocked: bool,
     /// The request, while it waits or after it was declined.
     pub request: Option<ChatRequest>,
     /// The user blocked the peer.
@@ -82,6 +86,7 @@ impl ChatView {
             name: chat.name.clone(),
             display_name: chat.display_name.clone(),
             state: chat.state,
+            server_blocked: chat.server_blocked,
             request: chat.request.clone(),
             blocked,
             alerts: chat.alerts(),
@@ -367,8 +372,7 @@ impl List {
         let Some(chat) = Chat::from_record(record) else {
             return Ok(None);
         };
-        let mut messages = archive.messages(&record.id, Window::Latest { limit: 1 }).await?;
-        let latest = match messages.pop() {
+        let latest = match latest_message(archive, &record.id).await? {
             Some(message) => {
                 let is_own = message.sender != chat.peer;
                 Some(LatestMessage {
@@ -387,8 +391,23 @@ impl List {
     }
 }
 
+/// The latest message of a chat, but not a line between the messages.
+async fn latest_message(archive: &dyn Archive, chat: &ConversationId) -> Result<Option<MessageRecord>> {
+    // Few lines are behind the latest message.
+    let mut limit = 4;
+    loop {
+        let messages = archive.messages(chat, Window::Latest { limit }).await?;
+        let is_all = messages.len() < limit;
+        let latest = messages.into_iter().rfind(|message| !message.is_note());
+        if latest.is_some() || is_all {
+            return Ok(latest);
+        }
+        limit *= 4;
+    }
+}
+
 /// The paths that a message took.
-async fn read_paths(
+pub async fn read_paths(
     archive: &dyn Archive,
     chat: &ConversationId,
     message: &MessageId,

@@ -11,6 +11,13 @@ use crate::api::chats::PreviewKind;
 /// How many characters of a text a preview has. A line shows fewer.
 const PREVIEW_CHARS: usize = 200;
 
+/// How long the name of a file is at most, in bytes: the file systems of the
+/// phones take no longer one.
+const MAX_NAME: usize = 255;
+
+/// How long an ending is at most that says what kind of file it is.
+const MAX_ENDING: usize = 20;
+
 /// The kinds of images that the app shows.
 const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
@@ -57,16 +64,30 @@ pub(crate) fn is_voice(content: &Value) -> bool {
 }
 
 /// The name of the file of a message, as its sender gave it, without a path,
-/// control characters and characters that turn the direction of the text.
+/// line breaks and other control characters, and characters that turn the
+/// direction of the text. The middle of a long one is left out.
 pub(crate) fn file_name(content: &Value) -> Option<String> {
     // With a `filename`, the `body` is what the sender says about the file.
     let name = content["filename"].as_str().or_else(|| content["body"].as_str())?;
     let name = name.rsplit(['/', '\\']).next()?;
-    let turns_around =
-        |c| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let name: String = name.chars().filter(|c| !c.is_control() && !turns_around(*c)).collect();
+    let breaks_or_turns =
+        |c| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !breaks_or_turns(*c))
+        .collect();
     let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
+    (!name.is_empty()).then(|| shorten(name))
+}
+
+fn shorten(name: &str) -> String {
+    if name.len() <= MAX_NAME {
+        return name.to_owned();
+    }
+    let ending = name.rfind('.').map(|dot| &name[dot..]);
+    let ending = ending.filter(|ending| ending.len() <= MAX_ENDING).unwrap_or_default();
+    let begins = name.floor_char_boundary(MAX_NAME - "…".len() - ending.len());
+    format!("{}…{ending}", &name[..begins])
 }
 
 #[cfg(test)]
@@ -140,13 +161,35 @@ mod tests {
             ("../../etc/passwd", Some("passwd")),
             ("C:\\Users\\me\\plan.pdf", Some("plan.pdf")),
             ("invoice\u{202e}fdp.exe", Some("invoicefdp.exe")),
-            ("a\nb\u{0}.txt ", Some("ab.txt")),
+            ("a\nb\u{0}\u{2028}\u{2029}.txt ", Some("ab.txt")),
             ("年终总结.docx", Some("年终总结.docx")),
             ("folder/", None),
             ("\u{2066}\u{2069}", None),
         ] {
             let content = json!({ "msgtype": "m.file", "body": given });
             assert_eq!(shown(content), (PreviewKind::File, name.map(str::to_owned)));
+        }
+    }
+
+    #[test]
+    fn a_long_name_of_a_file_keeps_its_beginning_and_its_ending() {
+        for (given, name) in [
+            (format!("{}.pdf", "a".repeat(251)), format!("{}.pdf", "a".repeat(251))),
+            (format!("{}.pdf", "a".repeat(252)), format!("{}….pdf", "a".repeat(248))),
+            // A character of three bytes is there whole or not at all.
+            (
+                format!("{}.pdf", "年".repeat(9000)),
+                format!("{}….pdf", "年".repeat(82)),
+            ),
+            (
+                format!("{}.{}", "a".repeat(9), "b".repeat(300)),
+                format!("{}.{}…", "a".repeat(9), "b".repeat(242)),
+            ),
+            ("a".repeat(300), format!("{}…", "a".repeat(252))),
+        ] {
+            assert!(name.len() <= MAX_NAME);
+            let content = json!({ "msgtype": "m.file", "body": given });
+            assert_eq!(shown(content), (PreviewKind::File, Some(name)));
         }
     }
 }

@@ -4864,12 +4864,13 @@ extension TimelineNotePatterns on TimelineNote {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TimelineNote_ChatStarted value)?  chatStarted,TResult Function( TimelineNote_PeerLeft value)?  peerLeft,TResult Function( TimelineNote_PeerConfirmed value)?  peerConfirmed,TResult Function( TimelineNote_Member value)?  member,TResult Function( TimelineNote_ChannelRenamed value)?  channelRenamed,TResult Function( TimelineNote_Encrypted value)?  encrypted,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( TimelineNote_ChatStarted value)?  chatStarted,TResult Function( TimelineNote_PeerLeft value)?  peerLeft,TResult Function( TimelineNote_ServerBlocked value)?  serverBlocked,TResult Function( TimelineNote_PeerConfirmed value)?  peerConfirmed,TResult Function( TimelineNote_Member value)?  member,TResult Function( TimelineNote_ChannelRenamed value)?  channelRenamed,TResult Function( TimelineNote_Encrypted value)?  encrypted,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted() when chatStarted != null:
 return chatStarted(_that);case TimelineNote_PeerLeft() when peerLeft != null:
-return peerLeft(_that);case TimelineNote_PeerConfirmed() when peerConfirmed != null:
+return peerLeft(_that);case TimelineNote_ServerBlocked() when serverBlocked != null:
+return serverBlocked(_that);case TimelineNote_PeerConfirmed() when peerConfirmed != null:
 return peerConfirmed(_that);case TimelineNote_Member() when member != null:
 return member(_that);case TimelineNote_ChannelRenamed() when channelRenamed != null:
 return channelRenamed(_that);case TimelineNote_Encrypted() when encrypted != null:
@@ -4891,12 +4892,13 @@ return encrypted(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TimelineNote_ChatStarted value)  chatStarted,required TResult Function( TimelineNote_PeerLeft value)  peerLeft,required TResult Function( TimelineNote_PeerConfirmed value)  peerConfirmed,required TResult Function( TimelineNote_Member value)  member,required TResult Function( TimelineNote_ChannelRenamed value)  channelRenamed,required TResult Function( TimelineNote_Encrypted value)  encrypted,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( TimelineNote_ChatStarted value)  chatStarted,required TResult Function( TimelineNote_PeerLeft value)  peerLeft,required TResult Function( TimelineNote_ServerBlocked value)  serverBlocked,required TResult Function( TimelineNote_PeerConfirmed value)  peerConfirmed,required TResult Function( TimelineNote_Member value)  member,required TResult Function( TimelineNote_ChannelRenamed value)  channelRenamed,required TResult Function( TimelineNote_Encrypted value)  encrypted,}){
 final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted():
 return chatStarted(_that);case TimelineNote_PeerLeft():
-return peerLeft(_that);case TimelineNote_PeerConfirmed():
+return peerLeft(_that);case TimelineNote_ServerBlocked():
+return serverBlocked(_that);case TimelineNote_PeerConfirmed():
 return peerConfirmed(_that);case TimelineNote_Member():
 return member(_that);case TimelineNote_ChannelRenamed():
 return channelRenamed(_that);case TimelineNote_Encrypted():
@@ -4914,12 +4916,13 @@ return encrypted(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TimelineNote_ChatStarted value)?  chatStarted,TResult? Function( TimelineNote_PeerLeft value)?  peerLeft,TResult? Function( TimelineNote_PeerConfirmed value)?  peerConfirmed,TResult? Function( TimelineNote_Member value)?  member,TResult? Function( TimelineNote_ChannelRenamed value)?  channelRenamed,TResult? Function( TimelineNote_Encrypted value)?  encrypted,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( TimelineNote_ChatStarted value)?  chatStarted,TResult? Function( TimelineNote_PeerLeft value)?  peerLeft,TResult? Function( TimelineNote_ServerBlocked value)?  serverBlocked,TResult? Function( TimelineNote_PeerConfirmed value)?  peerConfirmed,TResult? Function( TimelineNote_Member value)?  member,TResult? Function( TimelineNote_ChannelRenamed value)?  channelRenamed,TResult? Function( TimelineNote_Encrypted value)?  encrypted,}){
 final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted() when chatStarted != null:
 return chatStarted(_that);case TimelineNote_PeerLeft() when peerLeft != null:
-return peerLeft(_that);case TimelineNote_PeerConfirmed() when peerConfirmed != null:
+return peerLeft(_that);case TimelineNote_ServerBlocked() when serverBlocked != null:
+return serverBlocked(_that);case TimelineNote_PeerConfirmed() when peerConfirmed != null:
 return peerConfirmed(_that);case TimelineNote_Member() when member != null:
 return member(_that);case TimelineNote_ChannelRenamed() when channelRenamed != null:
 return channelRenamed(_that);case TimelineNote_Encrypted() when encrypted != null:
@@ -4940,11 +4943,12 @@ return encrypted(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  chatStarted,TResult Function()?  peerLeft,TResult Function()?  peerConfirmed,TResult Function( String? name,  MemberChange change,  bool byOperator)?  member,TResult Function( String name)?  channelRenamed,TResult Function()?  encrypted,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  chatStarted,TResult Function()?  peerLeft,TResult Function()?  serverBlocked,TResult Function()?  peerConfirmed,TResult Function( String? name,  MemberChange change,  bool byOperator)?  member,TResult Function( String name)?  channelRenamed,TResult Function()?  encrypted,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted() when chatStarted != null:
 return chatStarted();case TimelineNote_PeerLeft() when peerLeft != null:
-return peerLeft();case TimelineNote_PeerConfirmed() when peerConfirmed != null:
+return peerLeft();case TimelineNote_ServerBlocked() when serverBlocked != null:
+return serverBlocked();case TimelineNote_PeerConfirmed() when peerConfirmed != null:
 return peerConfirmed();case TimelineNote_Member() when member != null:
 return member(_that.name,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed() when channelRenamed != null:
 return channelRenamed(_that.name);case TimelineNote_Encrypted() when encrypted != null:
@@ -4966,11 +4970,12 @@ return encrypted();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  chatStarted,required TResult Function()  peerLeft,required TResult Function()  peerConfirmed,required TResult Function( String? name,  MemberChange change,  bool byOperator)  member,required TResult Function( String name)  channelRenamed,required TResult Function()  encrypted,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  chatStarted,required TResult Function()  peerLeft,required TResult Function()  serverBlocked,required TResult Function()  peerConfirmed,required TResult Function( String? name,  MemberChange change,  bool byOperator)  member,required TResult Function( String name)  channelRenamed,required TResult Function()  encrypted,}) {final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted():
 return chatStarted();case TimelineNote_PeerLeft():
-return peerLeft();case TimelineNote_PeerConfirmed():
+return peerLeft();case TimelineNote_ServerBlocked():
+return serverBlocked();case TimelineNote_PeerConfirmed():
 return peerConfirmed();case TimelineNote_Member():
 return member(_that.name,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed():
 return channelRenamed(_that.name);case TimelineNote_Encrypted():
@@ -4988,11 +4993,12 @@ return encrypted();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  chatStarted,TResult? Function()?  peerLeft,TResult? Function()?  peerConfirmed,TResult? Function( String? name,  MemberChange change,  bool byOperator)?  member,TResult? Function( String name)?  channelRenamed,TResult? Function()?  encrypted,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  chatStarted,TResult? Function()?  peerLeft,TResult? Function()?  serverBlocked,TResult? Function()?  peerConfirmed,TResult? Function( String? name,  MemberChange change,  bool byOperator)?  member,TResult? Function( String name)?  channelRenamed,TResult? Function()?  encrypted,}) {final _that = this;
 switch (_that) {
 case TimelineNote_ChatStarted() when chatStarted != null:
 return chatStarted();case TimelineNote_PeerLeft() when peerLeft != null:
-return peerLeft();case TimelineNote_PeerConfirmed() when peerConfirmed != null:
+return peerLeft();case TimelineNote_ServerBlocked() when serverBlocked != null:
+return serverBlocked();case TimelineNote_PeerConfirmed() when peerConfirmed != null:
 return peerConfirmed();case TimelineNote_Member() when member != null:
 return member(_that.name,_that.change,_that.byOperator);case TimelineNote_ChannelRenamed() when channelRenamed != null:
 return channelRenamed(_that.name);case TimelineNote_Encrypted() when encrypted != null:
@@ -5060,6 +5066,38 @@ int get hashCode => runtimeType.hashCode;
 @override
 String toString() {
     return 'TimelineNote.peerLeft()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class TimelineNote_ServerBlocked extends TimelineNote {
+  const TimelineNote_ServerBlocked(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is TimelineNote_ServerBlocked);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'TimelineNote.serverBlocked()';
 }
 
 

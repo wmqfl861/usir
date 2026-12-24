@@ -77,7 +77,7 @@ impl Core {
         // as a copy on the server.
         self.save().await?;
         let record = self.message(id, message).await?;
-        let record = record.filter(|record| record.sender == self.me);
+        let record = record.filter(|record| record.sender == self.me && !record.is_note());
         let (Some(record), Some(mut line)) = (record, self.lines.get(id).cloned()) else {
             return Err(no_such_message());
         };
@@ -192,6 +192,11 @@ impl Core {
         // When the archive cannot say whose the message is, there is no
         // receipt either, and the peer tells again.
         if let Ok(known) = self.message(id, &recall.id).await {
+            let stands = |message: &MessageRecord| message.sender != self.me && message.recalled_by().is_none();
+            if known.as_ref().is_some_and(stands) {
+                // Reading the messages later on makes up for a failure.
+                let _ = self.unread_no_more(id, &recall.id).await;
+            }
             self.deliver(id, |line, now| line.on_recall(recall, path, known.as_ref(), now));
         }
     }
