@@ -74,7 +74,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | contracts-notify | 合并到主干且改动了 `contracts/` | 按 `OWNERS.yaml` 给每个使用方建一条 issue |
 | server | 改动 `server/` 或 `tools/dev/`（开发环境从源码构建目录服务和后台的网页，安装脚本还构建官网，所以改动 `server/directory/` 和 `web/` 也算），或模块的测试读的接口约定：`contracts/http/`、`contracts/events/`、`contracts/testvectors/`，或在装好的服务器上跑的两个检查（`tests/e2e/wp1/` 的 `backup_restore.sh` 和 `push_gateway.sh`） | Synapse 模块的 ruff 和 pytest；拉起开发环境跑冒烟测试；在新的 Ubuntu 机器上跑一键安装脚本 `server/deploy/install.sh`，和运营者一样从签好名的发布装（密钥是这一次临时生成的，`tools/release/trial_release.py`），装好且自检全部通过，再升级到下一版，改过的、别人签的和更旧的都要被拒绝（`tools/release/check_upgrade.sh`）；然后在这台服务器上跑 WP1 的两个检查：备份、从备份恢复和升级（`backup_restore.sh`），打开推送网关、经它发推送再去掉（`push_gateway.sh`） |
 | directory | 改动 `server/directory/`，或它编进去的常量和错误码、它读的签名测试向量 | 目录服务的 rustfmt、clippy 和连 PostgreSQL 的 cargo test；按 `server/directory/deny.toml` 跑 cargo-deny |
-| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；Android 的交叉编译，和只在 Android 上编译的代码（`core/usir-platform`）的 clippy。PR 里只编手机的架构，模拟器的那种（x86_64）等合并到主干再编 |
+| core | 改动 `core/`，或它的测试读的 `contracts/testvectors/` 和 `contracts/formats/bip39/`，或 `app/licenses/` 和 `app/rust_builder/NOTICES` | rustfmt 和 clippy（含 `core/clippy.toml` 禁止的方法）；`cargo test`，含两套一致性测试；cargo-deny 和 `tools/ci/core_deps.py` 的依赖规则；App 的许可页上核心库的那一份和依赖一致（`app/licenses/notices.py --check`）；Android 的交叉编译，和只在 Android 上编译的代码（`core/usir-platform`）的 clippy。PR 里只编手机的架构，模拟器的那种（x86_64）等合并到主干再编 |
 | integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`），或 App 对着它们走的场景（`app/test/scenarios/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。然后整个 App 用真实的核心库走两遍：一个人注册和使用（`tests/e2e/wp7/app.sh`），两个人在两台服务器上从注册走到私聊（`tests/e2e/wp8/app.sh`）。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`，或它运行的脚本。只改 `core/` 时不跑：这里的测试都对着 Mock 核心 | 格式和静态检查；重新生成的文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试 |
 | bindings | 改动 `app/`、`core/`，或它运行的脚本 | App 和核心库合在一起：重新生成的绑定与提交的一致；场景测试对着本机编出的核心库再跑一遍（`app/test/host_core/`） |
@@ -135,6 +135,7 @@ Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many R
 
 - 每个源文件开头带 `SPDX-License-Identifier: AGPL-3.0-only`。CI 检查新增和改动的文件，JSON 和 Markdown 这类不能写注释或不是源码的文件除外。
 - App 和核心库只依赖宽松许可（Apache-2.0、MIT、BSD 这类）的第三方代码，外加按文件生效的 MPL-2.0。CI 检查 Rust、Dart、Gradle 和 CocoaPods 四类依赖，出现 GPL、AGPL 或 LGPL 的第三方代码时直接失败。闭源的组件只允许出现在 Android 的商店版里。
+- App 的许可页要列出用到的第三方代码。核心库的那一份在 `app/rust_builder/NOTICES`：加了、去掉了核心库的依赖，或者依赖换了许可，运行 `python3 app/licenses/notices.py` 重新生成，和 `Cargo.lock` 一起提交。只升级版本多半不用。
 - 不阅读、不参考、不复制 Element X、Element 安卓版和其他采用 GPL 类许可的 Matrix 客户端的源码。
 
 ## 语言
