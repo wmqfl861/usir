@@ -113,6 +113,7 @@ pipelines:
     - server/synapse-modules/usir_synapse_dev/
     - server/deploy/dev/
     - tools/dev/
+    - tools/ci/cargo_test.py
     - tools/ci/runner-info.sh
     # The app's scenarios on that server (WP7). Its pages are not here: every change of
     # them runs the same scenarios on the mock core (app/test/shell/usir_shell_test.dart).

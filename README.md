@@ -86,6 +86,8 @@ cd core
 cargo test --workspace --features usir-matrix/devserver --test devserver
 ```
 
+全部跑一遍时，`../tools/ci/cargo_test.py 2` 代替 `cargo test`，两个包的测试同时跑，快四分之一；CI 也这样跑。
+
 `USIR_DEV_HOMESERVER` 可以把测试指向另一台开发服务器，默认是 `http://127.0.0.1:8008`。
 
 第一次编译要下载并编译约 500 个 crate。开发容器（4 核）里实测，从零开始的 `cargo test --workspace --no-run` 用了 2 分 20 秒，`core/target` 占 2.0 GB；clippy 另外再编一遍，总共留出 5 GB 磁盘比较稳妥。
