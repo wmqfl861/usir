@@ -157,7 +157,7 @@ def test_install_is_a_safe_no_op_without_a_real_homeserver() -> None:
 def test_synapse_still_has_what_the_repair_reaches_into() -> None:
     """If this fails after an upgrade, look at whether common/wakeups.py still fits."""
     from synapse.federation.sender import FederationSender
-    from synapse.notifier import Notifier
+    from synapse.notifier import Notifier, ReplicationNotifier
     from synapse.server import HomeServer
     from synapse.storage.util.id_generators import MultiWriterIdGenerator
 
@@ -182,7 +182,9 @@ def test_synapse_still_has_what_the_repair_reaches_into() -> None:
         "destinations",
         "immediate",
     }
-    assert hasattr(Notifier, "add_replication_callback")
+    # install() registers on hs.get_replication_notifier(), a ReplicationNotifier, not the
+    # Notifier -- both carry a same-named method today, so guard the one actually called.
+    assert hasattr(ReplicationNotifier, "add_replication_callback")
     for method in (
         "get_notifier",
         "get_federation_sender",
