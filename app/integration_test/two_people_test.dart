@@ -6,7 +6,9 @@
 // in test/features/communities/scenario_test.dart and
 // test/features/messages/scenario_test.dart.
 //
-// tests/e2e/wp8/ runs it, on this machine with the core library built for it.
+// tests/e2e/wp8/ runs it, on this machine with the core library built for it
+// and on the Android emulator with the one in the package: both share the
+// phone then, each with a data directory of their own.
 
 import 'dart:io';
 
@@ -15,6 +17,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/library.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../test/scenarios/communities.dart';
@@ -29,7 +32,7 @@ const _otherServer = 'hs2.usir.test';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(loadHostCore);
+  setUpAll(Platform.isAndroid ? loadCoreLibrary : loadHostCore);
 
   testWidgets('people from two servers meet and come to a private chat', (
     tester,
