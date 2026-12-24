@@ -10,13 +10,15 @@
 
 use serde_json::Value as Json;
 use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, ReauthPurpose, codes as identity_codes};
+#[cfg(any(doc, test))]
+use usir_types::secret_store::codes as store_codes;
 use usir_types::{ErrorKind, Result, Rng, SecretStore, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
 use crate::backup::codes as backup_codes;
 use crate::mnemonic::{self, Language, MnemonicError, Typed};
-use crate::own::{New, Own, OwnKey, SECRET_NAME, word_list};
+use crate::own::{self, New, Own, OwnKey, Public, word_list};
 use crate::seed::IdentitySeed;
 use crate::{contacts, key_login, key_reauth};
 
@@ -99,29 +101,34 @@ impl StoredKey {
     }
 
     /// The one on this phone; `None` when there is none. Fails as [`account`]
-    /// does.
+    /// does, also when that knows whose key it is but nobody can read the key
+    /// itself any more; and with [`LOCKED`](store_codes::LOCKED) while the
+    /// phone is locked.
     pub async fn read(secrets: &dyn SecretStore) -> Result<Option<Self>> {
-        let secret = secrets.get(SECRET_NAME).await?;
-        secret.map(|secret| OwnKey::from_secret(&secret).map(Self)).transpose()
+        Ok(OwnKey::read(secrets).await?.map(Self))
     }
 
-    /// Whether this phone has it already. Fails with `KEY_IDENTITY_EXISTS`
-    /// when it has another one, and with the errors of [`Self::read`].
+    /// Whether this phone has it already, be it that nobody can read it any
+    /// more. Fails with `KEY_IDENTITY_EXISTS` when it has another one, and as
+    /// [`account`] does.
     pub async fn is_here(&self, secrets: &dyn SecretStore) -> Result<bool> {
-        match Self::read(secrets).await? {
-            Some(here) if !here.is_same_as(self) => Err(key_identity_exists()),
+        match Public::read(secrets).await? {
+            Some(here) if here.own != self.0.own => Err(key_identity_exists()),
             here => Ok(here.is_some()),
         }
     }
 
-    /// Puts it into the secure storage. Of the same key, this takes the place
-    /// of what was known.
+    /// Puts it into the secure storage, where it can be read only while the
+    /// phone is unlocked. Of the same key, this takes the place of what was
+    /// known.
     ///
     /// Never writes over another key, which could be the only one there is of
-    /// somebody's account: fails as [`Self::is_here`] does.
+    /// somebody's account: fails as [`Self::is_here`] does. Fails with
+    /// [`LOCKED`](store_codes::LOCKED) while the phone is locked, and changes
+    /// nothing then.
     pub async fn store(&self, secrets: &dyn SecretStore) -> Result<()> {
         self.is_here(secrets).await?;
-        secrets.put(SECRET_NAME, self.0.to_secret()).await
+        self.0.store(secrets).await
     }
 
     /// Whether `other` is the same key of the same account.
@@ -250,13 +257,15 @@ pub fn key_identity_exists() -> UsirError {
     )
 }
 
-/// The account whose key is on this phone; `None` when there is no key.
+/// The account whose key is on this phone; `None` when there is no key. Can
+/// be told while the phone is locked too, and does not say whether the key
+/// itself can be read.
 ///
-/// Fails with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when the key cannot be
-/// read, and with `USIR_SECURITY_KEY_IDENTITY_NEWER` when a newer version of
-/// the app stored it.
+/// Fails with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when nobody can read
+/// what is stored any more, and with `USIR_SECURITY_KEY_IDENTITY_NEWER` when
+/// a newer version of the app stored it.
 pub async fn account(secrets: &dyn SecretStore) -> Result<Option<UserId>> {
-    Ok(StoredKey::read(secrets).await?.map(|key| key.0.own.user_id))
+    Ok(Public::read(secrets).await?.map(|public| public.own.user_id))
 }
 
 /// Deletes the key of `account` from this phone once the user has logged out
@@ -269,19 +278,17 @@ pub async fn account(secrets: &dyn SecretStore) -> Result<Option<UserId>> {
 /// key, so that it can be called again.
 pub async fn delete(secrets: &dyn SecretStore, account: Option<&UserId>) -> Result<()> {
     if let Some(account) = account {
-        let Some(secret) = secrets.get(SECRET_NAME).await? else {
-            return Ok(());
-        };
-        let of_another = match OwnKey::from_secret(&secret) {
-            Ok(key) => key.own.user_id != *account,
+        let of_another = match self::account(secrets).await {
+            Ok(owner) => owner.is_some_and(|owner| owner != *account),
             // Only that an account without a key never had it can be told.
-            Err(_) => contacts::root_id(account).is_none(),
+            Err(error) if own::is_unusable(&error) => contacts::root_id(account).is_none(),
+            Err(error) => return Err(error),
         };
         if of_another {
             return Ok(());
         }
     }
-    secrets.delete(SECRET_NAME).await
+    own::delete(secrets).await
 }
 
 #[cfg(test)]
@@ -293,7 +300,8 @@ mod tests {
     use super::*;
     use crate::b64;
     use crate::canonical_json::Value;
-    use crate::own::tests::rotated;
+    use crate::own::tests::{phone_with, rotated};
+    use crate::own::{SECRET_NAME, SEED_NAME};
 
     const ALICE: &str = "@uaaaaaaaaaaaaaaaa:hs1.usir.test";
 
@@ -315,16 +323,18 @@ mod tests {
         words.iter().map(|word| (*word).to_owned()).collect()
     }
 
-    /// A phone with `secret` where the key of a key identity is.
-    async fn phone(secret: &[u8]) -> MemorySecretStore {
-        let secrets = MemorySecretStore::new();
-        let secret = SecretBytes::new(secret.to_vec());
-        secrets.put(SECRET_NAME, secret).await.unwrap();
-        secrets
+    /// What is stored about a key identity besides its seed.
+    async fn public(secrets: &MemorySecretStore) -> Vec<u8> {
+        let secret = secrets.get(SECRET_NAME).await.unwrap();
+        secret.unwrap().expose().to_vec()
     }
 
-    async fn has_key(secrets: &MemorySecretStore) -> bool {
-        secrets.get(SECRET_NAME).await.unwrap().is_some()
+    /// A phone with `key`, about which something else is stored.
+    async fn phone(key: &OwnKey, public: &[u8]) -> MemorySecretStore {
+        let secrets = phone_with(key).await;
+        let public = SecretBytes::new(public.to_vec());
+        secrets.put(SECRET_NAME, public).await.unwrap();
+        secrets
     }
 
     #[test]
@@ -332,14 +342,21 @@ mod tests {
         block_on(async {
             assert_eq!(account(&MemorySecretStore::new()).await.unwrap(), None);
             let key = key(1);
-            let secret = key.to_secret();
-            let secrets = phone(secret.expose()).await;
-            assert_eq!(account(&secrets).await.unwrap(), Some(key.own.user_id));
+            let secrets = phone_with(&key).await;
+            let user = Some(key.own.user_id.clone());
+            assert_eq!(account(&secrets).await.unwrap(), user);
+            // Also when the key itself cannot be read.
+            secrets.set_locked(true);
+            assert_eq!(account(&secrets).await.unwrap(), user);
+            secrets.set_locked(false);
+            secrets.lose(SEED_NAME);
+            assert_eq!(account(&secrets).await.unwrap(), user);
 
-            let cut = &secret.expose()[..secret.expose().len() - 1];
-            let error = account(&phone(cut).await).await.unwrap_err();
+            let written = public(&secrets).await;
+            let cut = &written[..written.len() - 1];
+            let error = account(&phone(&key, cut).await).await.unwrap_err();
             assert_eq!(error.code, identity_codes::KEY_IDENTITY_UNREADABLE);
-            let error = account(&phone(&[2; 40]).await).await.unwrap_err();
+            let error = account(&phone(&key, &[3; 40]).await).await.unwrap_err();
             assert_eq!(
                 (error.kind, error.code.as_str()),
                 (ErrorKind::Unsupported, identity_codes::KEY_IDENTITY_NEWER)
@@ -401,35 +418,95 @@ mod tests {
             assert!(elsewhere.store(&secrets).await.is_err());
             assert!(stored(&secrets).await.is_same_as(&first));
 
-            for (secret, code) in [
+            for (written, code) in [
                 (&[1; 9][..], identity_codes::KEY_IDENTITY_UNREADABLE),
-                (&[2; 40], identity_codes::KEY_IDENTITY_NEWER),
+                (&[3; 40], identity_codes::KEY_IDENTITY_NEWER),
             ] {
-                let secrets = phone(secret).await;
-                assert_eq!(other.store(&secrets).await.unwrap_err().code, code);
-                assert_eq!(secrets.get(SECRET_NAME).await.unwrap().unwrap().expose(), secret);
+                let secrets = phone(&first.0, written).await;
+                let seed = secrets.get(SEED_NAME).await.unwrap();
+                for key in [&other, &first] {
+                    assert_eq!(key.store(&secrets).await.unwrap_err().code, code);
+                }
+                assert_eq!(public(&secrets).await, written);
+                assert_eq!(secrets.get(SEED_NAME).await.unwrap(), seed);
             }
+        });
+    }
+
+    /// Nobody can read the key any more, but whose it was is known. Whoever
+    /// has the words puts it back.
+    #[test]
+    fn a_lost_key_comes_back_with_its_words() {
+        block_on(async {
+            let secrets = MemorySecretStore::new();
+            let mut key = new_key(1, MnemonicLanguage::English);
+            let words = key.words().unwrap().join(" ");
+            key.set_registered();
+            key.store(&secrets).await.unwrap();
+            secrets.lose(SEED_NAME);
+            let error = StoredKey::read(&secrets).await.unwrap_err();
+            assert_eq!(error.code, identity_codes::KEY_IDENTITY_UNREADABLE);
+
+            let other = new_key(2, MnemonicLanguage::English);
+            let error = other.store(&secrets).await.unwrap_err();
+            assert_eq!(error.code, identity_codes::KEY_IDENTITY_EXISTS);
+            let again = StoredKey::from_mnemonic(&words, SERVER).unwrap();
+            assert!(again.is_here(&secrets).await.unwrap());
+            again.store(&secrets).await.unwrap();
+            assert!(stored(&secrets).await.is_same_as(&key));
+        });
+    }
+
+    #[test]
+    fn a_locked_phone_gives_no_key_and_takes_none() {
+        block_on(async {
+            let empty = MemorySecretStore::new();
+            empty.set_locked(true);
+            let key = new_key(1, MnemonicLanguage::English);
+            assert!(StoredKey::read(&empty).await.unwrap().is_none());
+            let error = key.store(&empty).await.unwrap_err();
+            assert_eq!(
+                (error.kind, &*error.code),
+                (ErrorKind::Unavailable, store_codes::LOCKED)
+            );
+            assert_eq!(empty.names(), [""; 0]);
+
+            let secrets = phone_with(&key.0).await;
+            secrets.set_locked(true);
+            assert!(key.is_here(&secrets).await.unwrap());
+            for error in [
+                StoredKey::read(&secrets).await.unwrap_err(),
+                key.store(&secrets).await.unwrap_err(),
+            ] {
+                assert_eq!(error.code, store_codes::LOCKED);
+            }
+            // Logging out does not wait for the user.
+            delete(&secrets, Some(key.user_id())).await.unwrap();
+            assert_eq!(secrets.names(), [""; 0]);
         });
     }
 
     #[test]
     fn what_a_new_key_says_of_itself_is_read_strictly() {
-        let good = new_key(1, MnemonicLanguage::ChineseSimplified).0.to_secret();
-        let text = String::from_utf8_lossy(&good.expose()[17..]).into_owned();
-        let new = r#""new":{"backed_up":false,"language":"chinese_simplified"}"#;
-        assert!(text.contains(new), "{text}");
-        for other in [
-            r#""new":{"backed_up":false,"language":"klingon"}"#,
-            r#""new":{"backed_up":0,"language":"english"}"#,
-            r#""new":{"backed_up":false}"#,
-            r#""new":{"backed_up":false,"language":"english","later":1}"#,
-            r#""new":true"#,
-            r#""newer":{"backed_up":false,"language":"english"}"#,
-        ] {
-            let secret = [&good.expose()[..17], text.replace(new, other).as_bytes()].concat();
-            let error = OwnKey::from_secret(&SecretBytes::new(secret)).unwrap_err();
-            assert_eq!(error.code, identity_codes::KEY_IDENTITY_UNREADABLE, "{other}");
-        }
+        block_on(async {
+            let StoredKey(key) = new_key(1, MnemonicLanguage::ChineseSimplified);
+            let good = public(&phone_with(&key).await).await;
+            let good = String::from_utf8(good).unwrap();
+            let new = r#""new":{"backed_up":false,"language":"chinese_simplified"}"#;
+            assert!(good.contains(new), "{good}");
+            for other in [
+                r#""new":{"backed_up":false,"language":"klingon"}"#,
+                r#""new":{"backed_up":0,"language":"english"}"#,
+                r#""new":{"backed_up":false}"#,
+                r#""new":{"backed_up":false,"language":"english","later":1}"#,
+                r#""new":true"#,
+                r#""newer":{"backed_up":false,"language":"english"}"#,
+            ] {
+                let secrets = phone(&key, good.replace(new, other).as_bytes()).await;
+                let error = StoredKey::read(&secrets).await.unwrap_err();
+                assert_eq!(error.code, identity_codes::KEY_IDENTITY_UNREADABLE, "{other}");
+            }
+        });
     }
 
     #[test]
@@ -518,7 +595,7 @@ mod tests {
         assert!(!now.is_same_as(&before) && !before.is_same_as(&now));
         block_on(async {
             for (here, other) in [(&now, &before), (&before, &now)] {
-                let secrets = phone(here.0.to_secret().expose()).await;
+                let secrets = phone_with(&here.0).await;
                 let error = other.store(&secrets).await.unwrap_err();
                 assert_eq!(error.code, identity_codes::KEY_IDENTITY_EXISTS);
                 assert!(stored(&secrets).await.is_same_as(here));
@@ -562,21 +639,29 @@ mod tests {
         block_on(async {
             let (own, other) = (key(1), key(2));
             let own_id = own.own.user_id.clone();
-            let secret = own.to_secret();
-            let cut = &secret.expose()[..20];
-            for readable_or_not in [secret.expose(), cut, &[2; 40]] {
+            let whole = public(&phone_with(&own).await).await;
+            for readable_or_not in [&whole[..], &whole[..20], &[3; 40]] {
                 for account in [Some(&own_id), None] {
-                    let secrets = phone(readable_or_not).await;
+                    let secrets = phone(&own, readable_or_not).await;
                     delete(&secrets, account).await.unwrap();
-                    assert!(!has_key(&secrets).await);
+                    assert_eq!(secrets.names(), [""; 0]);
                     // There is nothing left to do.
                     delete(&secrets, account).await.unwrap();
                 }
             }
+            // It was stopped halfway when it stored the key, or deleted it.
+            for left in [SECRET_NAME, SEED_NAME] {
+                for account in [Some(&own_id), None] {
+                    let secrets = phone_with(&own).await;
+                    secrets.delete(left).await.unwrap();
+                    delete(&secrets, account).await.unwrap();
+                    assert_eq!(secrets.names(), [""; 0]);
+                }
+            }
             // The one that waits to be registered stays.
-            let secrets = phone(other.to_secret().expose()).await;
+            let secrets = phone_with(&other).await;
             delete(&secrets, Some(&own_id)).await.unwrap();
-            assert_eq!(account(&secrets).await.unwrap(), Some(other.own.user_id));
+            assert!(stored(&secrets).await.is_same_as(&StoredKey(other)));
         });
     }
 
@@ -584,11 +669,11 @@ mod tests {
     fn an_account_without_a_key_takes_none_along() {
         block_on(async {
             let alice = UserId::new(ALICE);
-            let secret = key(1).to_secret();
-            for of_another in [secret.expose(), &secret.expose()[..20], &[2; 40]] {
-                let secrets = phone(of_another).await;
+            let whole = public(&phone_with(&key(1)).await).await;
+            for of_another in [&whole[..], &whole[..20], &[3; 40]] {
+                let secrets = phone(&key(1), of_another).await;
                 delete(&secrets, Some(&alice)).await.unwrap();
-                assert!(has_key(&secrets).await);
+                assert_eq!(secrets.names(), [SECRET_NAME, SEED_NAME]);
             }
         });
     }

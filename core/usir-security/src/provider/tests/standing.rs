@@ -352,3 +352,49 @@ fn an_unreadable_key_is_said() {
         );
     });
 }
+
+/// Only the seed is gone: nobody can log in with this phone's key any more,
+/// and the user hears of it as soon as the phone can tell, which it cannot
+/// while it is locked. The rest of the identity stands, so the QR code is
+/// shown. The words bring the seed back.
+#[test]
+fn a_lost_seed_is_said_until_it_is_back() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(1465).await;
+        let secrets = harness.secrets(&alice.identity);
+        let fine = standing(&[], true);
+        // This is asked after every sync, and reads the seed once at most.
+        let phone = restarted(&alice.identity);
+        secrets.seed_reads.store(0, Ordering::Relaxed);
+        for _ in 0..3 {
+            assert_eq!(phone.standing().await.unwrap(), fine);
+        }
+        assert_eq!(secrets.seed_reads.load(Ordering::Relaxed), 1);
+
+        harness.lose_seed(&alice.identity);
+        // Found when something needs it, or after the next start.
+        assert_eq!(phone.standing().await.unwrap(), fine);
+        phone.recovery_secret().await.unwrap_err();
+        let lost = standing(&[Concern::KeyUnreadable], true);
+        assert_eq!(phone.standing().await.unwrap(), lost);
+        harness.set_phone_locked(&phone, true);
+        let phone = restarted(&phone);
+        assert_eq!(phone.standing().await.unwrap(), fine);
+        harness.set_phone_locked(&phone, false);
+        for _ in 0..2 {
+            assert_eq!(phone.standing().await.unwrap(), lost);
+        }
+        let words = alice.mnemonic.as_ref().unwrap();
+        phone.restore_key_identity(words, SERVER).await.unwrap();
+        assert_eq!(phone.standing().await.unwrap(), fine);
+
+        // One that a later version of the app wrote is not lost.
+        let newer = SecretBytes::new(vec![9; 40]);
+        phone.secrets.put(own::SEED_NAME, newer).await.unwrap();
+        let phone = restarted(&phone);
+        let update = standing(&[Concern::UpdateNeeded], true);
+        assert_eq!(phone.standing().await.unwrap(), update);
+    });
+}

@@ -93,7 +93,7 @@
   - `core/usir-security` 的 `own_chain`：写、读 `org.usir.identity_chain`，核对过渡秘密、密钥文件和备份文件里的链，从身份声明里取链。过渡秘密由 C2 读写（WP3），旧的备份密钥不经过 WP4。
   - 测试向量 `contracts/testvectors/identity/own-chain.json`：`identity_chain` 38 条、`key_rotation` 28 条、`declarations` 9 条，各有一条 64 份的链，过渡秘密的那一条连同 8 项备份，是它最长的样子；`tools/tests/test_testvectors_wp4.py` 另写了一套读法复核。随机改动的输入上几套读法结果也相同：我自己跑过 7.5 万条（两套 Python 全部比过；过渡秘密里 C2 就会拒绝的不到 Rust 这里，Rust 比了 4.3 万条），审核线程另写的程序跑过 10 万条。
 - C2 `IdentityProvider` 的真实实现：`core/usir-security` 的 `provider`（`DeviceIdentity`）。
-  - 种子、账号和自己的链是平台安全存储（`SecretStore`）里的一个秘密，登录之前就能用；种子只在签名和打开密钥存储时读出来，用完清零。每个联系人的记忆和最近一次核对、最近签的一份声明、记录密钥，是存档里模块 `identity` 的记录；每次改动先读、再决定（`contacts`，不碰网络和存储）、再在一个事务里写，一次只做一个。声明走 C2 的资料字段，主公钥、密钥存储和交叉签名走 `CryptoGateway`。它不在后台跑任何东西：跑同步的一方把每个 `SyncItem` 交给 `DeviceIdentity::handle`。
+  - 种子、账号和自己的链在平台安全存储（`SecretStore`）里，登录之前就能用；种子单独一个秘密，在更严的一级，只在签名和打开密钥存储时读出来，用完清零。每个联系人的记忆和最近一次核对、最近签的一份声明、记录密钥，是存档里模块 `identity` 的记录；每次改动先读、再决定（`contacts`，不碰网络和存储）、再在一个事务里写，一次只做一个。声明走 C2 的资料字段，主公钥、密钥存储和交叉签名走 `CryptoGateway`。它不在后台跑任何东西：跑同步的一方把每个 `SyncItem` 交给 `DeviceIdentity::handle`。
   - 接口加了三样：`recovery_secret()` 给出密钥身份的口令，只给核心库里要它的 C2 方法用；`set_up_record_key` 带上普通账号的用户输入的恢复密钥或恢复密码；`receive_record_key` 在普通账号的新设备恢复之后紧接着取回记录密钥。更新的 App 写过这一版读不了的秘密时，发 `UpdateNeeded`。
   - 记录密钥什么时候从秘密存储里读、交给谁、只收谁的，写进了 sealed-record.md。认设备看主公钥，不看设备 ID（审核线程对 #433 的意见，WP5 的 #433 和 WP3 的 #477）；威胁模型加了 T31。
   - 替身和真实实现跑同一套测试 `usir_testkit::identity::conformance`，50 条，两边各写一个 `IdentityHarness`，用 `identity_conformance_tests!` 展开；原来只测替身的测试大多搬了过去，要替身的控制才做得到的（凭新助记词恢复、随机走法等 11 条）留在替身那边。真实实现另有 24 条自己的：重启之后还记得什么、两个调用同时来、慢的回答晚到、读不出来的存档不当作没有、同一个根 ID 在三个账号上、记录密钥的交接。
@@ -117,7 +117,7 @@
   - 格式 `formats/record-key-secret.schema.json`，`sealed-record.md`“记录密钥”一节重写，样例 `sealed/record-key.json`：写法 2 条、秘密的读法 40 条、消息 17 条，Rust 和两套 Python 读法一致；备份文件里的同名一项跟着换。威胁模型 T33、R16 到 R18。
   - 替身和真实实现按随机的步骤各走一遍、逐步比对：联系人 1500 遍，每遍 60 到 80 步，都一样；记录密钥 1 万多遍，另外核对一套身份只有一把。找出并改好一处：留在旧密钥上的手机写不进秘密存储，却把刚生成的一把存在本机，拿它封装，别的设备都读不了。
   - Matrix 用户验证的结果只在本机持有签它的那套身份时算数；用户认可过的主公钥记着是不是当面核对过（`accepted_in_person`），C1 的 `was_verified_in_person` 用它。
-  - 安全存储里的种子读不出来时不当作没有，也不往上写：答 `USIR_SECURITY_KEY_IDENTITY_UNREADABLE`，用户同意之后 `discard_unreadable_key_identity` 删掉它，再恢复；更新的 App 存的答 `USIR_SECURITY_KEY_IDENTITY_NEWER`，删不掉。
+  - 安全存储里的密钥身份读不出来时不当作没有，也不往上写：答 `USIR_SECURITY_KEY_IDENTITY_UNREADABLE`，用户同意之后 `discard_unreadable_key_identity` 删掉它，再恢复；更新的 App 存的答 `USIR_SECURITY_KEY_IDENTITY_NEWER`，删不掉。
 - C1 里归 WP4 的部分有了签名、说明和 Mock，WP7 对着 Mock 做界面；真实的核心库里，除了流和下一条说的几个函数，都答 `Unsupported`：
   - `SecurityApi`（`core/usir-ffi/src/api/security.rs`）：账号安全的状态和警告、自己的链接和二维码、恢复密钥和恢复密码、重新建立加密身份、已登录设备、两台手机互相核对、联系人的身份和确认、检查和另存身份备份、更换密钥。
   - `BackupApi`（`backup.rs`）：导出、打开、导入、凭文件登录、只读打开、面对面迁移、从服务器恢复、导出联系人和社群清单。
@@ -161,6 +161,10 @@
   - 服务器藏起账号的身份时不生成新的；把重置之前的那一套摆回来，持有过后来那一套的手机不自动用回去（威胁模型 T37 到 T39）。
   - 自查看到别人签的声明（`leaked`、`foreign`），先记在本机再盖掉（`usir-security` 的 `standing.rs`、`provider/standing.rs`，规则在 identity.md“记在本机的”）。记的是哪把密钥别人也有，所以服务器把声明换回来也没有用，换掉了密钥才不再算数。`DeviceIdentity::standing()` 不联网，答 App 要提醒用户的几件事和二维码能不能出示，`old_key_use_was_read()` 是用户看过了。随备份文件和面对面迁移走。威胁模型 T40、R19。
   - 还没有的：停在 `NotReset` 的接着做更换，随更换密钥做；`security_state` 用上 `standing()`。
+- 种子搬到了安全存储里更严的一级（ADR 0018 第 4 条，WP9 的 `SecretAccess::WhileUnlocked`），锁着的手机被人拿走、攻破了系统，也拿不走账号（威胁模型 T41、R20，新的攻击者 G）。
+  - 原来的一个秘密拆成两个（`usir-security` 的 `own.rs`）：`identity.seed` 只有种子，手机解锁着才读得到；`identity.key` 是服务器也知道的账号 ID、当前公钥和更换链，锁着时照样收消息。断在两次写入之间，剩下的种子谁的也不算。
+  - 锁着时要用种子的操作答 `USIR_SECRET_STORE_LOCKED`，什么也不改，等用户解锁了再来；`set_up()` 把不用种子的几步做完，别的下次接着做。读不到不算丢了，不提醒用户。
+  - 种子真的丢了，App 说得出来，账号照常收发消息；拿原来的 12 个词、密钥文件或者备份文件来，直接补上，不用先删。聊天记录也导得出来：原来种子一读不出来，整个导出就失败。
 - 旧手机验证（从服务器恢复的第三种做法，R11-03、R09-15）：C2 加了四个方法和 `verification` 模块，真的客户端（`usir-matrix` 的 `verification.rs`）和替身都做了。两部手机各显示七个表情，用户比对过，旧手机给新手机签名，把账号的三把私钥和备份的密钥加密给它。密码学和消息用 SDK 的，什么时候发、什么时候算做完、谁能应答由我们自己管，理由在 ADR 0031。
   - 12 条共用用例（`usir-testkit` 的 `matrix/conformance/verification.rs`），替身和开发环境的 Synapse 各跑一遍：表情不一样，每一步停下，旧手机关着、两部手机同时请求，恢复或者更换密钥的时候来了请求，App 中途被关掉。
   - `usir-matrix` 的 `tests/verifying/`：两个真的客户端对着一台会说谎的服务器。编一套假的加密身份给新手机看、把新手机换成别人的、偷了登录凭证的设备来应答，都会停下，私钥没有给出去。两部手机的每一种请求都断过（服务器没有收到的，和收到了、回音丢了的），都接得上。

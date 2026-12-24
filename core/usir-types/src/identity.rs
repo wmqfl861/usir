@@ -59,13 +59,16 @@ pub mod codes {
     /// This device already holds another key identity, or one that can be
     /// read (`Conflict`).
     pub const KEY_IDENTITY_EXISTS: &str = "USIR_SECURITY_KEY_IDENTITY_EXISTS";
-    /// What this device's secure storage holds as its key identity cannot
-    /// be read. It does not count as none, so nothing is written over it.
-    /// The user can restore the key identity from the mnemonic, a key file
-    /// or a backup once they agreed to remove it
+    /// What this device's secure storage holds as its key identity, or only
+    /// the seed of it, cannot be read any more. It does not count as none,
+    /// so no other one is written over it. When only the seed is gone, the
+    /// mnemonic, a key file or a backup brings it back
+    /// ([`IdentityProvider::restore_key_identity`]). For the rest, the user
+    /// first has to agree to remove it
     /// ([`IdentityProvider::discard_unreadable_key_identity`])
     /// (`Internal`).
     ///
+    /// [`IdentityProvider::restore_key_identity`]: super::IdentityProvider::restore_key_identity
     /// [`IdentityProvider::discard_unreadable_key_identity`]: super::IdentityProvider::discard_unreadable_key_identity
     pub const KEY_IDENTITY_UNREADABLE: &str = "USIR_SECURITY_KEY_IDENTITY_UNREADABLE";
     /// A later version of the app stored this device's key identity: this
@@ -853,6 +856,29 @@ pub enum IdentityEvent {
 /// here, fails with `Internal` ([`codes::KEY_IDENTITY_UNREADABLE`]) or
 /// `Unsupported` ([`codes::KEY_IDENTITY_NEWER`]) when the secure storage
 /// holds one that cannot be read.
+///
+/// The seed of the key identity can be read, and stored, only while the phone
+/// is unlocked. A method that needs it fails with `Unavailable`
+/// ([`LOCKED`](crate::secret_store::codes::LOCKED)) otherwise and changes
+/// nothing: call it again once the user is there. These need it:
+///
+/// - [`create_key_identity`](IdentityProvider::create_key_identity) and
+///   [`restore_key_identity`](IdentityProvider::restore_key_identity);
+/// - [`recovery_secret`](IdentityProvider::recovery_secret) and the two
+///   signatures ([`sign_key_login`](IdentityProvider::sign_key_login),
+///   [`sign_key_reauth`](IdentityProvider::sign_key_reauth));
+/// - a declaration that has to be signed anew
+///   ([`publish_declaration`](IdentityProvider::publish_declaration)), and
+///   the check whether it may be, after a rotation
+///   ([`check_own_declaration`](IdentityProvider::check_own_declaration));
+/// - for the account of a key identity
+///   [`set_up_record_key`](IdentityProvider::set_up_record_key), and
+///   [`seal`](IdentityProvider::seal) and
+///   [`unseal`](IdentityProvider::unseal) on a device that has kept no
+///   record key yet.
+///
+/// Everything else goes on while the phone is locked: messages come in then
+/// too. The same is so when only the seed cannot be read any more.
 #[async_trait]
 pub trait IdentityProvider: Send + Sync {
     /// Creates a key identity for a registration on `server_name`, the name
@@ -875,13 +901,14 @@ pub trait IdentityProvider: Send + Sync {
     /// `server_name`, with the rules of
     /// [`create_key_identity`](IdentityProvider::create_key_identity).
     ///
-    /// Restoring the key identity this device already holds returns it;
-    /// another one fails with `Conflict` ([`codes::KEY_IDENTITY_EXISTS`]).
-    /// A wrong mnemonic fails with `InvalidInput`:
-    /// [`codes::MNEMONIC_WORD_COUNT`], [`codes::MNEMONIC_UNKNOWN_WORD`] or
-    /// [`codes::MNEMONIC_CHECKSUM`].
+    /// Restoring the key identity this device already holds returns it, and
+    /// brings its seed back when nobody could read that any more. Another one
+    /// fails with `Conflict` ([`codes::KEY_IDENTITY_EXISTS`]). A wrong
+    /// mnemonic fails with `InvalidInput`: [`codes::MNEMONIC_WORD_COUNT`],
+    /// [`codes::MNEMONIC_UNKNOWN_WORD`] or [`codes::MNEMONIC_CHECKSUM`].
     ///
-    /// Only for a key that was never rotated: the key of a later rotation
+    /// Only for a key that was never rotated, or the current one of the key
+    /// identity that this device already holds: the key of a later rotation
     /// does not derive the account ID. That case gets an account ID
     /// parameter together with rotation.
     async fn restore_key_identity(&self, mnemonic: &str, server_name: &str) -> Result<OwnKeyIdentity>;
@@ -911,10 +938,11 @@ pub trait IdentityProvider: Send + Sync {
     async fn forget_key_identity(&self) -> Result<()>;
 
     /// Removes what the secure storage holds as this device's key identity
-    /// when it cannot be read ([`codes::KEY_IDENTITY_UNREADABLE`]). Then the
-    /// key identity can be restored, or another one created. Works while
-    /// logged in too: until it is restored, the account goes on without it.
-    /// Does nothing when there is none.
+    /// when that, or only the seed in it, cannot be read any more
+    /// ([`codes::KEY_IDENTITY_UNREADABLE`]). Then the key identity can be
+    /// restored, or another one created. Works while logged in too: until it
+    /// is restored, the account goes on without it. Does nothing when there
+    /// is none.
     ///
     /// The app asks the user first, and says what it takes to get the
     /// account back: the mnemonic, a key file or a backup.
