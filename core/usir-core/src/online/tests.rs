@@ -10,6 +10,7 @@ mod key_backup;
 mod modules;
 mod notices;
 mod profile;
+mod quiet;
 mod reset;
 mod restoring;
 mod security;
@@ -58,7 +59,15 @@ impl App {
         let app = Self::open(world, Phone::new(world)).await;
         world.log_in(&app.account, ALICE).await.unwrap();
         app.shows(Connection::Connected).await;
+        app.chats_are_set_up(world).await;
         app
+    }
+
+    /// Waits until the direct chats have their push rule on the server. When
+    /// it is away before that they try again and again.
+    async fn chats_are_set_up(&self, world: &World) {
+        let user = self.login().device.matrix.session().unwrap().user_id;
+        eventually(|| !world.server.matrix().push_rules_of(&user).is_empty()).await;
     }
 
     async fn close(self) -> Phone {

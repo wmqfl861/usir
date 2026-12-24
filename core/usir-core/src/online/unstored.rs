@@ -355,7 +355,7 @@ mod tests {
 
         /// A notification tells of `event`.
         async fn tell_of(&self, event: &str) {
-            let message = Announcement::new(&[0; 32], &"!room".into(), &event.into(), false);
+            let message = Announcement::new(&[0; 32], &"!room".into(), &event.into(), false, None);
             Announced::beside(self.told.path()).add(&message).await.unwrap();
         }
 

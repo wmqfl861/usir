@@ -461,6 +461,64 @@ fn what_the_user_has_seen_or_does_not_want_is_no_news() {
     assert_eq!(Phone::new([chat()], Ok(other)).outcome(), Outcome::NoNews);
 }
 
+/// The server may not have heard of it yet, or it asks the phone about more
+/// than it has to.
+#[test]
+fn what_the_user_has_muted_is_no_news() {
+    let quiet = |room: &str, how: &str| record("notices", format!("quiet/{room}"), &json!({ "quiet": how }));
+    let mut mention = text("hello");
+    mention["m.mentions"] = json!({ "user_ids": [ME] });
+    let (news, mention) = (
+        || Ok(of_channel(BOB, text("hello"))),
+        || Ok(of_channel(BOB, mention.clone())),
+    );
+    let mut unreadable = of_channel(BOB, text("hello"));
+    unreadable.encryption = EventEncryption::UnableToDecrypt;
+    let phone = |room: &str, how: &str, answer: Result<RoomEvent>| {
+        let known = [chat()].into_iter().chain(channel(JoinMode::Approval));
+        let messages = [unread(chat_id(), 5), unread(channel_id(), 2), quiet(room, how)];
+        Phone::new(known.chain(messages), answer).showing_all()
+    };
+    for (what, phone, outcome, badge) in [
+        (
+            "a muted chat",
+            phone(CHAT, "all", Ok(of_chat(text("hello")))),
+            Outcome::NoNews,
+            2,
+        ),
+        ("another one", phone(CHAT, "all", news()), Outcome::Read, 3),
+        (
+            "a muted channel",
+            phone(CHANNEL, "but_mentions", news()),
+            Outcome::NoNews,
+            5,
+        ),
+        // It calls the user, but it is not more to read than the app shows.
+        ("a mention", phone(CHANNEL, "but_mentions", mention()), Outcome::Read, 5),
+        ("unwanted", phone(CHANNEL, "all", mention()), Outcome::NoNews, 5),
+        // The server told of it, so it is probably a mention.
+        (
+            "cannot be read yet",
+            phone(CHANNEL, "but_mentions", Ok(unreadable)),
+            Outcome::NoKey,
+            5,
+        ),
+        // Only the channels of a community are conversations.
+        ("only the community", phone(SPACE, "all", news()), Outcome::Read, 8),
+    ] {
+        let notice = phone.notice();
+        assert_eq!(notice.outcome, outcome, "{what}");
+        assert_eq!(notice.is_news, outcome != Outcome::NoNews, "{what}");
+        assert_eq!(notice.text == Text::default(), !notice.is_news, "{what}");
+        assert_eq!(notice.unread.unwrap().badge, badge, "{what}");
+    }
+
+    // The server is not even asked for the message of a muted chat.
+    let mut unasked = phone(CHAT, "all", Ok(sealed()));
+    unasked.answer = None;
+    assert_eq!(unasked.outcome(), Outcome::NoNews);
+}
+
 #[test]
 fn says_why_there_is_nothing_to_show() {
     let notice = Phone::new([chat()], Ok(sealed())).showing_all().notice();

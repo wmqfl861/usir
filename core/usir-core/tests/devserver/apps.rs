@@ -87,6 +87,27 @@ impl App {
         assert!(waited.is_ok(), "{} does not see the chat like that", self.user());
     }
 
+    /// Asks `peer` for a chat with the note "It is me", and they accept that.
+    pub(super) async fn start_chat(&self, peer: &Self) -> ConversationId {
+        let request = StartChat {
+            peer: peer.user(),
+            name: None,
+            source: None,
+            note: Some("It is me".to_owned()),
+            note_via_server_confirmed: false,
+        };
+        let asked = self
+            .online
+            .with(|modules| async move { modules.chats.start_chat(request).await });
+        let chat = asked.await.unwrap();
+        peer.shows_chat(&chat, |view| view.state == ChatState::Incoming).await;
+        peer.accept(&chat).await;
+        for app in [self, peer] {
+            app.shows_chat(&chat, |view| view.state == ChatState::Active).await;
+        }
+        chat
+    }
+
     async fn accept(&self, chat: &ConversationId) {
         let accepted = self
             .online
@@ -206,22 +227,7 @@ fn two_apps_chat_and_share_a_community() {
             App::of_new_account(&bobs, &second)
         );
 
-        let request = StartChat {
-            peer: bob.user(),
-            name: None,
-            source: None,
-            note: Some("It is me".to_owned()),
-            note_via_server_confirmed: false,
-        };
-        let asked = alice
-            .online
-            .with(|modules| async move { modules.chats.start_chat(request).await });
-        let chat = asked.await.unwrap();
-        bob.shows_chat(&chat, |view| view.state == ChatState::Incoming).await;
-        bob.accept(&chat).await;
-        for app in [&alice, &bob] {
-            app.shows_chat(&chat, |view| view.state == ChatState::Active).await;
-        }
+        let chat = alice.start_chat(&bob).await;
         alice.send(&chat, "one").await;
         bob.says(&chat, &["It is me", "one"]).await;
         assert_eq!(bob.online.unread().next().await, Some(1), "the note is read");

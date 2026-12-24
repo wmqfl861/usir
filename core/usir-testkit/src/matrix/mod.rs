@@ -369,6 +369,8 @@ struct Account {
     pushers: Vec<(DeviceId, Pusher)>,
     /// The push rules of the app, and whether each is on.
     push_rules: Vec<(PushRule, bool)>,
+    /// How many times these have changed.
+    push_rule_changes: u64,
 }
 
 impl Account {
@@ -463,6 +465,10 @@ struct Device {
     /// Those of whom it has only got messages. It asks for their identities
     /// with the next sync.
     strangers: BTreeSet<UserId>,
+    /// The push rules of the app that were on when it last synced. Like the
+    /// real client's store it does not go back when the device is opened
+    /// again.
+    push_rules: Option<Vec<PushRule>>,
     /// Who hears of the room keys it gets ([`MatrixGateway::room_keys`]).
     room_keys: Subscribers<Vec<(RoomId, RoomKeyId)>>,
 }
@@ -478,6 +484,8 @@ struct Stand {
     followed: BTreeSet<RoomId>,
     /// The other devices of its account.
     other_devices: BTreeSet<DeviceId>,
+    /// How many times the push rules of the account had changed.
+    push_rule_changes: u64,
 }
 
 /// What a sync gave out.
@@ -1841,6 +1849,7 @@ impl Server {
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
             || device.stand.other_devices != self.other_devices(me)
+            || self.has_other_push_rules(me)
             || self.has_other_peers(me)
             || asks_for_rooms && self.gone_from(&me.0, device).next().is_some()
     }
@@ -3283,9 +3292,15 @@ impl MatrixGateway for FakeMatrixClient {
         // Whoever does not get the answer asks for the same again.
         server.network.bring_answer()?;
         let me = self.me(&server)?;
+        // Before the first sync of the device counts as one.
+        let has_other_push_rules = server.has_other_push_rules(&me);
+        server.sync_push_rules(&me);
         let (mut items, inbox) = server.take_sync(&me);
         if server.note_other_devices(&me) {
             items.push(SyncItem::OwnDevices);
+        }
+        if has_other_push_rules {
+            items.push(SyncItem::PushRules);
         }
         server.sync_rooms(&me);
         // As the real client after a sync: the room keys the device holds go
@@ -4586,7 +4601,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
         | SyncItem::Gone { room_id }
         | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
         SyncItem::KeyRuleAlert(alert) => Some(alert_room(alert)),
-        SyncItem::ToDevice(_) | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => None,
+        SyncItem::ToDevice(_) | SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => None,
     }
 }
 
