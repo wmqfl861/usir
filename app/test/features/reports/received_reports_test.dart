@@ -361,6 +361,9 @@ void main() {
     await goBack(tester);
     await tapOn(tester, _mark);
     expect(now.done(id), isTrue);
+
+    await pumpPage(tester, now.core, _page('gone'));
+    expect(find.byType(ReportGone), findsOneWidget);
   });
 
   testWidgets('says when a report is no longer there', (tester) async {

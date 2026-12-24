@@ -438,6 +438,13 @@ void main() {
     await tapOn(tester, keyStarting('report.').first);
     expect(key('report.status'), findsOneWidget);
     expect(key('admin.closing'), findsNothing);
+
+    await pumpPage(
+      tester,
+      core,
+      SentReportPage(communityId: DemoCommunity.games.id, reportId: 'gone'),
+    );
+    expect(find.byType(ReportGone), findsOneWidget);
   });
 
   testWidgets('stays there for those who left the community', (tester) async {
