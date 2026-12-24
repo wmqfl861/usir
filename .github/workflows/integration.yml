@@ -93,15 +93,14 @@ jobs:
           key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
       - name: Flutter
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: |
-          tools/ci/install-flutter.sh
-          (cd app && flutter pub get)
+        run: tools/ci/install-flutter.sh
       # WP7: one person signs up in every way, goes through the three tabs and logs out. WP8: two
       # people meet in two communities, one of them with an approval, and begin a private chat.
       # At once: the first one waits for a minute until the server sends a second code.
       - name: the app against the development servers (WP7, WP8)
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
+          (cd app && flutter pub get)
           tests/e2e/wp8/app.sh --no-pub > "$RUNNER_TEMP/two-people.log" 2>&1 &
           tests/e2e/wp7/app.sh || one=$?
           wait $! || two=$?
