@@ -13,8 +13,11 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::Notify;
+use usir_security::canonical_json;
+use usir_security::declaration::rotation_statement;
 use usir_security::links::{Link, OidcCallback, Site};
 use usir_security::mnemonic::{self, Language};
+use usir_security::own_chain::{IDENTITY_CHAIN_SECRET, verify_own_chain};
 use usir_security::seed::IdentitySeed;
 use usir_security::stored_key::{self, StoredKey};
 use usir_security::{account_id, b64};
@@ -23,13 +26,13 @@ use usir_testkit::matrix::{FakeDevices, FakeMatrix};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_testkit::server_api::{FakeServer, FakeServers, solve};
 use usir_types::archive::Mutation;
-use usir_types::crypto::ReauthCredential;
+use usir_types::crypto::{ReauthCredential, RecoveryPassphrase, RecoverySecret};
 use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, LoginService, ServerAddress};
 use usir_types::{
-    Archive, Clock, DeviceId, ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, ServerApi, Servers, UserId,
-    UsirError,
+    Archive, Clock, CryptoGateway, DeviceId, ErrorKind, MatrixGateway, Result, SecretAccess, SecretBytes, SecretStore,
+    ServerApi, Servers, UserId, UsirError,
 };
 
 use crate::SystemClock;
@@ -89,6 +92,28 @@ impl World {
         self.server.let_in(&key_identity(KEY))
     }
 
+    /// The owner of [`KEY`] has replaced it with [`NEW_KEY`], on a phone that
+    /// is logged out by now. The server has what says so.
+    pub(crate) async fn replace_key(&self) -> UserId {
+        let [old, new] = [KEY, NEW_KEY].map(|seed| IdentitySeed::from_bytes(seed).identity_key());
+        let public_key = |key: &[u8; 32]| IdentityPublicKey::new(b64::encode(key));
+        let keys = [old.public_key(), new.public_key()];
+        let user = self.server.add_key_account(&keys.each_ref().map(public_key));
+        let statement = rotation_statement(&old, &keys[1], self.clock.now()).unwrap();
+        let chain = canonical_json::Value::Array(vec![statement]);
+        let chain = verify_own_chain(&chain, user.as_str(), &keys[1]).unwrap();
+        let chain = SecretBytes::new(chain.to_secret().unwrap().into_bytes());
+
+        let matrix = self.server.matrix();
+        let client = matrix.logged_in_client(user.localpart().unwrap()).await;
+        let passphrase = IdentitySeed::from_bytes(NEW_KEY).recovery_passphrase();
+        let opens = RecoverySecret::Passphrase(RecoveryPassphrase::new(passphrase.to_string()).unwrap());
+        client.create_default_recovery_key(&opens).await.unwrap();
+        client.set_secret(&opens, IDENTITY_CHAIN_SECRET, &chain).await.unwrap();
+        client.log_out().await.unwrap();
+        user
+    }
+
     /// Logs the phone of `account` in as the owner of `email`.
     pub(crate) async fn log_in(&self, account: &Account, email: &str) -> Result<()> {
         let granted = self.grant(email).await;
@@ -104,6 +129,8 @@ pub(crate) fn by_mail(email: &str) -> LoginIdentity {
 
 /// The seed of a key identity.
 pub(crate) const KEY: [u8; 16] = [7; 16];
+/// The one with which its owner replaces it ([`World::replace_key`]).
+pub(crate) const NEW_KEY: [u8; 16] = [8; 16];
 
 /// Where its key is in the secure storage, all but the seed.
 pub(crate) const KEY_NAME: &str = "identity.key";

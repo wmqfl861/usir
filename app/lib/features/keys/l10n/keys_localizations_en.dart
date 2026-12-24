@@ -214,6 +214,11 @@ class KeysLocalizationsEn extends KeysLocalizations {
       'This account has replaced its key, and this backup is void. Use the one you made when you replaced it. If you never did, somebody else has taken the account over, and nobody can bring it back.';
 
   @override
+  String keysErrorHistoryMissing(String server) {
+    return 'These 12 words are correct. Their account has replaced its key, but $server has no record of that, so this phone cannot check which account it is, and has not logged in. Log in with a key file or backup file that you saved after replacing the key.';
+  }
+
+  @override
   String get keysErrorClock =>
       'The time on this phone is too far off for the server. Let the phone set its time automatically in its settings, then try again.';
 
@@ -476,6 +481,11 @@ class KeysLocalizationsEn extends KeysLocalizations {
   String get keysReplaceDropped => 'Nothing was replaced. The old key stays';
 
   @override
+  String keysReplaceLost(String drop) {
+    return 'The new key is damaged on this phone and cannot be used. Tap “$drop”, then make another one.';
+  }
+
+  @override
   String get keysReplaceReady => 'Put the new key in place';
 
   @override
@@ -507,6 +517,10 @@ class KeysLocalizationsEn extends KeysLocalizations {
 
   @override
   String get keysReplacingMessages => 'Moving earlier messages to the new key';
+
+  @override
+  String get keysReplacingLost =>
+      'The new key is damaged on this phone, which therefore cannot finish replacing the key. Log out, then log in with the new backup. If that does not work, use the one from before.';
 
   @override
   String get keysReplaceGoOn => 'See how far it is';

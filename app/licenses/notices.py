@@ -22,7 +22,6 @@ that are missing.
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import functools
 import html
 import json
@@ -88,12 +87,8 @@ LEFT_OUT = {
     ("security-framework", "THIRD_PARTY"),
 }
 
-#: What Rust's own library has for other systems, or only to be built and tested.
-NOT_IN_PHONES = (
-    *("cc", "getopts", "rand", "rand_core", "rand_xorshift", "rustc-literal-escaper", "shlex"),
-    *("dlmalloc", "fortanix-sgx-abi", "hermit-abi", "moto-rt", "r-efi*", "unwinding", "vex-sdk"),
-    *("wasip*", "wit-bindgen", "library/std/src/sys/sync/mutex/fuchsia.rs"),
-)
+#: What Rust's own library has only for tests and macros, or for another system.
+NOT_IN_THE_APP = {"getopts", "rustc_literal_escaper", "library/std/src/sys/sync/mutex/fuchsia.rs"}
 
 
 class NoticeError(Exception):
@@ -299,12 +294,20 @@ def rust_library() -> Iterator[Part]:
     sysroot = subprocess.run(
         ["rustc", "--print=sysroot"], cwd=CORE, check=True, capture_output=True, text=True
     )
-    page = read(Path(sysroot.stdout.strip()) / "share/doc/rust/COPYRIGHT-library.html")
-    yield from parts_of_rust(page)
+    toolchain = Path(sysroot.stdout.strip())
+    crates: set[str] = set()
+    for target in TARGETS:
+        found = {file.stem for file in (toolchain / "lib/rustlib" / target / "lib").glob("*.rlib")}
+        if not found:
+            raise NoticeError(f"no library for the phones: rustup target add {target}")
+        crates |= {re.sub(r"^lib|-[0-9a-f]+$", "", name) for name in found}
+    page = read(toolchain / "share/doc/rust/COPYRIGHT-library.html")
+    yield from parts_of_rust(page, crates)
 
 
-def parts_of_rust(page: str) -> Iterator[Part]:
-    """Its own files come first on the page, then the crates in it."""
+def parts_of_rust(page: str, crates: set[str]) -> Iterator[Part]:
+    """Its own files come first on the page, then crates: these ones, and many that only build and
+    test it."""
     plain = lambda text: html.unescape(re.sub(r"<[^>]*>", "", text)).strip()  # noqa: E731
     heading = r"<b>File/Directory:</b>\s*<code>(.*?)</code>|<h3>\W*([\w-]+?)-\d.*?</h3>"
     pieces = re.split(heading, page, flags=re.DOTALL)
@@ -312,7 +315,8 @@ def parts_of_rust(page: str) -> Iterator[Part]:
         licence = re.search(r"<b>License:</b>(.*?)</p>", piece, re.DOTALL)
         if licence is None:
             raise NoticeError("the page about Rust's library has changed: read it and change parts_of_rust")
-        if any(fnmatch.fnmatch(file or name, pattern) for pattern in NOT_IN_PHONES):
+        crate = name and name.replace("-", "_")
+        if (crate and crate not in crates) or (file or crate) in NOT_IN_THE_APP:
             continue
         texts = re.findall(r"<summary><code>(.*?)</code></summary>\s*<pre>(.*?)</pre>", piece, re.DOTALL)
         files = {path: plain(text) for path, text in texts}

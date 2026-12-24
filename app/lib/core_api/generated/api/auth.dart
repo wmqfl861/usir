@@ -16,7 +16,6 @@ import 'task.dart';
 part 'auth.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `new`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AuthApi>>
 abstract class AuthApi implements RustOpaqueInterface {
@@ -142,6 +141,11 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// them, in either language. This never registers an account. An account
   /// that is in use on another phone is taken over from it.
   ///
+  /// The words of a key that has replaced an earlier one do not say whose
+  /// they are. The server does, and the phone checks it with what the
+  /// account keeps there. On a phone that still has the earlier key, they
+  /// take its place.
+  ///
   /// Then the core library fetches the account's keys on its own
   /// (`SecurityApi::security_state`), and the app offers what brings back
   /// the messages: the old phone, a backup file, or
@@ -152,9 +156,12 @@ abstract class AuthApi implements RustOpaqueInterface {
   /// `USIR_SECURITY_MNEMONIC_CHECKSUM` when the text is not 12 words, with
   /// `USIR_AUTH_KEY_NOT_REGISTERED` when the server has no such account,
   /// with `USIR_AUTH_KEY_SUPERSEDED` when the account has replaced this
-  /// key, with `USIR_LOGIN_OTHER_ACCOUNT` when the messages on this phone
-  /// are of another account, and with `USIR_SECURITY_KEY_IDENTITY_EXISTS`
-  /// while one that is not registered, or another one, waits on this phone
+  /// key, with `USIR_SECURITY_KEY_HISTORY_MISSING` when nothing shows whose
+  /// key it is, with `USIR_SECURITY_KEY_IDENTITY_NEWER` when only a newer
+  /// version of the app can read that, with `USIR_LOGIN_OTHER_ACCOUNT` when
+  /// the messages on this phone are of another account, and with
+  /// `USIR_SECURITY_KEY_IDENTITY_EXISTS` while one that is not registered,
+  /// or that of another account, waits on this phone
   /// ([`Self::unregistered_key_identity`]).
   Future<void> logInWithMnemonic({
     required String server,

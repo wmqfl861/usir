@@ -10,8 +10,6 @@ import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
-
 /// Opens an SQLCipher archive and the SDK's stores with random keys in a
 /// scratch directory under `dir`, the app's data directory, creates a WebRTC
 /// offer, and keeps a random secret in the phone's secret store for a moment.

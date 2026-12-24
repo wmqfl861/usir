@@ -5,10 +5,10 @@
 //! was interrupted, and what it leaves to the user.
 
 use futures::poll;
+use usir_types::EventId;
 use usir_types::crypto::RecoveryState;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule};
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{EventId, MatrixGateway as _};
 
 use super::*;
 

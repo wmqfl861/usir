@@ -4439,6 +4439,7 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
         let server = self.server.lock();
+        server.network.reach()?;
         let (me, _) = self.me(&server)?;
         server.app_secret(&me, recovery, name)
     }
@@ -4468,6 +4469,7 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn key_rotation_chain(&self, recovery: &RecoverySecret) -> Result<KeyRotationChain> {
         let server = self.server.lock();
+        server.network.reach()?;
         let (me, _) = self.me(&server)?;
         server.key_rotation_chain(&me, recovery)
     }

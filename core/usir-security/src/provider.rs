@@ -108,7 +108,7 @@ pub use set_up::SetUp;
 pub use crate::standing::{Concern, Standing};
 
 /// The profile field that holds an account's identity declaration.
-const DECLARATION_FIELD: &str = "org.usir.identity";
+pub(crate) const DECLARATION_FIELD: &str = "org.usir.identity";
 /// The module of this crate's records in the archive.
 pub(crate) const MODULE: &str = "identity";
 /// The record of the declaration this device signed last, as canonical JSON.
@@ -1124,7 +1124,7 @@ fn held_master_key(own: &OwnCrossSigning) -> Result<PublicKey> {
 /// Whether `error` of a [`CryptoGateway`] method says that secret storage
 /// does not give the secret under the key asked for, whatever the network
 /// does.
-fn is_not_readable(error: &UsirError) -> bool {
+pub(crate) fn is_not_readable(error: &UsirError) -> bool {
     [
         matrix_codes::RECOVERY_DISABLED,
         matrix_codes::RECOVERY_PARAMS_REJECTED,

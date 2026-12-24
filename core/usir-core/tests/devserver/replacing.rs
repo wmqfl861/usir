@@ -9,7 +9,6 @@ use std::path::PathBuf;
 
 use usir_core::account::Phase;
 use usir_core::backup_files::BackupFile;
-use usir_core::login::Logins;
 use usir_security::stored_key::StoredKey;
 use usir_types::error_codes::USIR_AUTH_KEY_SUPERSEDED;
 use usir_types::identity::MnemonicLanguage;
@@ -20,11 +19,10 @@ use super::keys::{PASSWORD, back_up, logins, new_key};
 use super::online::App;
 use super::*;
 
-/// The user logs in with the key in `file`.
-async fn log_in(logins: &Logins, file: PathBuf) -> Result<()> {
+/// The key in `file`.
+async fn key_in(file: PathBuf) -> StoredKey {
     let file = BackupFile::open(file, PASSWORD).await.unwrap();
-    let key = StoredKey::from_backup(file.front()).unwrap();
-    logins.log_in_with_key(key).await
+    StoredKey::from_backup(file.front()).unwrap()
 }
 
 #[test]
@@ -32,7 +30,7 @@ fn a_new_key_takes_the_place_of_the_old_one() {
     run(async {
         let server = Arc::new(SynapseHarness::new().await);
         let name = server.address.name.clone();
-        let (phone, others, next) = (Phone::new(&server), Phone::new(&server), Phone::new(&server));
+        let (phone, others) = (Phone::new(&server), Phone::new(&server));
         let file = |name: &str| phone.dir.path().join(name);
         let (app, other) = (App::open(&phone).await, App::of_new_account(&others, &server).await);
         new_key(&app.account, &name, file("old.usir")).await;
@@ -65,16 +63,21 @@ fn a_new_key_takes_the_place_of_the_old_one() {
             phone.says(&chat, &["It is me", "one", "two", "three"]).await;
         }
 
-        // A new phone gets what this one holds with the new key alone.
-        let new = App::open(&next).await;
-        let on_new = logins(&new.account, &server);
-        let refused = log_in(&on_new, file("old.usir")).await.unwrap_err();
-        assert_eq!(refused.code, USIR_AUTH_KEY_SUPERSEDED);
-        log_in(&on_new, file("new.usir")).await.unwrap();
-        assert_eq!(stands(&new.account.state()).0, Phase::TakeoverPending);
-        assert_eq!(new.user(), user);
-        new.account.complete_takeover().await.unwrap();
-        new.has_set_up().await;
-        assert_eq!(new.holds().await, held);
+        // A new phone gets what this one holds with the new key alone, be it in
+        // a file or as words.
+        let words = StoredKey::from_mnemonic(&key.words().unwrap().join(" "), &name).unwrap();
+        let next = [Phone::new(&server), Phone::new(&server)];
+        for (phone, key) in next.iter().zip([key_in(file("new.usir")).await, words]) {
+            let new = App::open(phone).await;
+            let logins = logins(&new.account, &server);
+            let refused = logins.log_in_with_key(key_in(file("old.usir")).await).await;
+            assert_eq!(refused.unwrap_err().code, USIR_AUTH_KEY_SUPERSEDED);
+            logins.log_in_with_key(key).await.unwrap();
+            assert_eq!(stands(&new.account.state()).0, Phase::TakeoverPending);
+            assert_eq!(new.user(), user);
+            new.account.complete_takeover().await.unwrap();
+            new.has_set_up().await;
+            assert_eq!(new.holds().await, held);
+        }
     });
 }

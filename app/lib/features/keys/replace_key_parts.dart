@@ -115,7 +115,7 @@ class _ReplacingKeyPageState extends State<ReplacingKeyPage> {
         if (error != null)
           ErrorNotice(
             error: error,
-            text: keyErrorText(context, error, server: null),
+            text: newKeyErrorText(context, error, isUnderWay: true),
           )
         else
           ProgressLine(

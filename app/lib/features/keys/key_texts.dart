@@ -21,6 +21,10 @@ abstract final class KeyErrorCodes {
   /// A newer version of the app made the key on this phone.
   static const newer = 'USIR_SECURITY_KEY_IDENTITY_NEWER';
 
+  /// The words are those of a key that has replaced an earlier one, and the
+  /// server has nothing that shows whose it is.
+  static const historyMissing = 'USIR_SECURITY_KEY_HISTORY_MISSING';
+
   /// The clock of this phone is wrong.
   static const clockWrong = 'USIR_SECURITY_CLOCK_WRONG';
 
@@ -74,6 +78,8 @@ String keyErrorText(
     UsirErrorCodes.authInviteCodeRequired => texts.keysErrorInviteRequired,
     UsirErrorCodes.authInviteCodeInvalid => texts.keysErrorInviteInvalid,
     UsirErrorCodes.authKeyChainFull => texts.keysErrorChainFull,
+    KeyErrorCodes.historyMissing when server != null =>
+      texts.keysErrorHistoryMissing(server),
     KeyErrorCodes.clockWrong => texts.keysErrorClock,
     KeyErrorCodes.waiting => texts.keysErrorWaiting,
     KeyErrorCodes.newer => texts.keysNewer,
@@ -90,6 +96,23 @@ String storedKeyErrorText(BuildContext context, UsirError error) {
   return switch (error.code) {
     UsirErrorCodes.authKeySuperseded => texts.keysErrorStoredSuperseded,
     KeyErrorCodes.unreadable => texts.keysErrorStoredUnreadable,
+    _ => keyErrorText(context, error, server: null),
+  };
+}
+
+/// The same for the new key that waits to replace the one of the account, or,
+/// with [isUnderWay], is taking its place: the server may have it then.
+String newKeyErrorText(
+  BuildContext context,
+  UsirError error, {
+  bool isUnderWay = false,
+}) {
+  final texts = KeysLocalizations.of(context);
+  return switch (error.code) {
+    KeyErrorCodes.unreadable =>
+      isUnderWay
+          ? texts.keysReplacingLost
+          : texts.keysReplaceLost(texts.keysReplaceDrop),
     _ => keyErrorText(context, error, server: null),
   };
 }

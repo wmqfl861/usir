@@ -27,7 +27,7 @@ use super::*;
 use crate::stored_key::StoredKey;
 
 /// For a replacement that nobody watches.
-const QUIET: Stages<'static> = &|_| {};
+pub(super) const QUIET: Stages<'static> = &|_| {};
 
 /// What the key brings back out of secret storage.
 const SECRETS: [&str; 6] = [
@@ -40,22 +40,22 @@ const SECRETS: [&str; 6] = [
 ];
 
 /// A server that takes new keys.
-struct World<'a> {
-    setup: Setup<'a, RealIdentityHarness>,
+pub(super) struct World<'a> {
+    pub(super) setup: Setup<'a, RealIdentityHarness>,
     accounts: FakeServer,
     clock: Arc<dyn Clock>,
 }
 
 /// The phone of a key identity with everything, and a new key that waits
 /// there, which the user has a backup of.
-struct Replacing<'a> {
-    before: Before<'a>,
+pub(super) struct Replacing<'a> {
+    pub(super) before: Before<'a>,
     old: StoredKey,
-    new: StoredKey,
+    pub(super) new: StoredKey,
 }
 
 impl<'a> World<'a> {
-    fn new(harness: &'a RealIdentityHarness) -> Self {
+    pub(super) fn new(harness: &'a RealIdentityHarness) -> Self {
         Self::with_clock(harness, harness.clock.clone())
     }
 
@@ -70,7 +70,7 @@ impl<'a> World<'a> {
     }
 
     /// The server as `phone` reaches it, which is logged in.
-    fn reached_by(&self, phone: &Real<'_>) -> Reached {
+    pub(super) fn reached_by(&self, phone: &Real<'_>) -> Reached {
         let token = phone.client.session().unwrap().access_token;
         Reached {
             api: self.accounts.api(Some(&token)),
@@ -79,7 +79,7 @@ impl<'a> World<'a> {
         }
     }
 
-    async fn about_to_replace(&self, seed: u64) -> Replacing<'a> {
+    pub(super) async fn about_to_replace(&self, seed: u64) -> Replacing<'a> {
         let before = with_everything(&self.setup, true, seed).await;
         let phone = &before.phone;
         self.accounts.add_key_account(&phone.chain().await);
@@ -101,7 +101,7 @@ impl<'a> World<'a> {
     }
 
     /// Whose login works with `key` now.
-    async fn lets_in(&self, key: &StoredKey) -> Result<UserId> {
+    pub(super) async fn lets_in(&self, key: &StoredKey) -> Result<UserId> {
         let api = self.accounts.api(None);
         let challenge = api.key_challenge(None).await?.challenge;
         let login = KeyLogin {

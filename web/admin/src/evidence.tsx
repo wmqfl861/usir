@@ -133,7 +133,8 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
       {item.content !== undefined && item.type !== "direct" && (
         <details class="content">
           <summary>{C.wholeContent}</summary>
-          <pre>{jsonText(item.content)}</pre>
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, by the arrow keys too */}
+          <pre tabIndex={0}>{jsonText(item.content)}</pre>
         </details>
       )}
     </>

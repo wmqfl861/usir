@@ -16,7 +16,6 @@ import 'task.dart';
 part 'security.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `new`, `of`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DeviceVerification>>
 abstract class DeviceVerification implements RustOpaqueInterface {
@@ -814,13 +813,6 @@ enum SecurityAlert {
   /// servers, only from this phone or a backup file. Goes away with
   /// [`SecurityApi::dismiss_alert`].
   earlierMessagesLost,
-
-  /// This key identity replaced its key before, and this phone cannot find
-  /// out how, so it cannot show others that the account is still the same:
-  /// contacts are not able to verify it. The user opens a key file or a
-  /// backup file from after the last replacement and imports it
-  /// (`BackupApi::open_backup`).
-  keyHistoryMissing,
 
   /// The key of this key identity cannot be read from this phone's secure
   /// storage. The app first has the user check their backup, which works

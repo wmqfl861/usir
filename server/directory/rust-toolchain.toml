@@ -5,6 +5,6 @@
 # moves when the core library does.
 
 [toolchain]
-channel = "1.97.0"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
