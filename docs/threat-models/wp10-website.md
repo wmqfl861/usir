@@ -3,7 +3,7 @@
 - 负责方：wp10
 - 范围：官网（`web/site`）的全部页面，注销账号的网页入口，安卓版本清单和安装包的发布，应用关联文件，页面怎样在官方服务器上构建和换上去（`bin/publish-site`、入口代理的 `website.caddy`）。链接的格式、它们在 App 里能做什么、第三方登录的结果被截走会怎样，见 [wp4-links](wp4-links.md)；注销的接口见 [wp1-login](wp1-login.md)；清单的签名和 App 怎样更新归 wp9，见 [android-release.md](../../contracts/formats/android-release.md)
 - 依据：需求 R04-16、R10-09；[ADR 0025](../adr/0025-official-website.md)；`contracts/formats/links.md`；页面和规则写在 [web/site/README.md](../../web/site/README.md)
-- 日期：2026-12-23
+- 日期：2026-12-24
 
 ## 要保护的资产
 
@@ -25,7 +25,7 @@
 运营者（root）──> bin/publish-site ──> 构建的容器，没有网络 ──> 新的一份页面 ──换链接──> current
 ```
 
-- 官方服务器和它的运营者：可信。页面的代码跟着服务器那一版来，由那一版的签名管着（[0022](../adr/0022-signed-server-releases.md)）；文字和安装包由运营者给。
+- 官方服务器和它的运营者：可信。页面的代码跟着服务器那一版来，由那一版的签名管着（[0022](../adr/0022-signed-server-releases.md)）；文字、安装包和写在文字里的事实（以谁的名义、联系的邮箱这些）由运营者给。
 - 官网这一头：没有程序，只有文件，不收任何数据。
 - 浏览器：可信。链接里 `#` 后面的内容由发链接的人写，不可信。
 - 写文字的人：可以写错，也可能把别处的东西粘进来，所以文字里写不进脚本。
@@ -55,7 +55,7 @@
 | T6 | 有人照着官网骗助记词，说“在网页上注销要输入它” | W | 官网上没有任何可以输入助记词或选密钥文件的地方，密钥身份只能在 App 里注销；页面写明任何网站上都不要输入助记词 | `deletion.test.ts`“has nowhere to enter a recovery phrase or a key file”“gives a key identity only the way to delete in the app” |
 | T7 | 发出去的是假的或者装错的安装包 | H、失误 | 构建时照 App 的步骤核对：清单由发布密钥签名，安装包的大小和 SHA-256 和清单一样，不对就不换；清单一字不改地发布，App 更新时自己再核对一遍（[wp9-updates](wp9-updates.md)） | `release.test.ts`“is refused when another key signed it, or when it was changed”“go together, and the list is published as it was signed”；`deploy/test_site.py::test_nothing_changes_when_something_is_wrong` |
 | T8 | 自建服务器的说明写错，让人运行了不该运行的命令 | 失误 | 页面上的命令、选项、数字和安装脚本、部署说明逐条对照。有了签过名的版本以后，页面写出那一版安装脚本的 SHA-256，读的是核对过签名的清单 | `content.test.ts`“downloads the installer the way the deployment's README does”“names only options that the script has”“runs only commands, options and settings that usir-admin has”；`server-release.test.ts`“stops without keys to check it with, or when they have not signed it” |
-| T9 | 文字里带进脚本、图片或者别处的链接 | 失误 | 只认 Markdown 的一小部分，写进去的 HTML 当文字显示，链接只能指向官网自己的页面，写了别的就构建失败 | `markdown.test.ts`“shows raw HTML as text”“links nowhere else”“gives only these tags, and no attributes but href, id and class” |
+| T9 | 文字里带进脚本、图片或者别处的链接 | 失误 | 只认 Markdown 的一小部分，写进去的 HTML 当文字显示，链接只能指向官网自己的页面，写了别的就构建失败。写在文字里的事实照原样显示，里面的符号没有别的意思，只有一个邮箱点得开 | `markdown.test.ts`“shows raw HTML as text”“links nowhere else”“gives only these tags, and no attributes but href, id and class”“stand in the text as they are, whatever is in them”“are a link to write to only when they are an email address” |
 | T10 | 构建用的 npm 包里有恶意代码 | D | 在容器里构建：没有网络，根文件系统只读，没有权能，用谁也不是的用户，看得到的只有这次要用的几个文件。依赖写死版本和散列，检查和测试用的不进镜像。最多改坏页面，拿不走也碰不到服务器上的东西 | `deploy/test_site.py::test_the_build_gets_nothing_but_what_it_needs`；`image.test.ts`“has the packages” |
 | T11 | 构建出来的东西里放一个指到证书私钥的链接，让入口代理把它给出去 | D | 里面有链接就不换上去；入口代理只看得到放页面的目录 | `deploy/test_site.py::test_nothing_changes_when_something_is_wrong`、`test_the_ingress_proxy_reads_the_pages_and_nothing_else_of_the_website` |
 | T12 | 更新到一半：新的清单指着还没有的安装包，或者网站坏了 | 失误 | 整份写好再换链接，出了错还是原来的；构建不成也不挡服务器的安装、升级和恢复 | `deploy/test_site.py::test_the_pages_are_put_in_place_and_replaced_as_a_whole`、`test_pages_that_cannot_be_built_do_not_stop_the_server` |
@@ -65,6 +65,7 @@
 | T16 | 页面读链接比 App 松，让人看到的和 App 打开的不是同一个 | W | 和核心库读同一套样例，逐条一致；服务器名只认小写 | `landing.test.ts`、`links.test.ts` 对 `contracts/testvectors/links/links.json`；真浏览器对全部样例 |
 | T17 | 应用关联文件写宽了，别的地址也交给 App，或者别的 App 也能认领 | 失误 | 只写三个整段路径，只写我们的包名和证书；值还没有时不生成 | `well-known.test.ts`“gives iOS the three whole paths, no wildcards”“names the Android app by its package and certificates only” |
 | T18 | 换着写法取到不该给的文件 | W | 一个地址对一个文件，按收到的原样比对，不解码；其余的都是 404 | `rules.test.ts` 把同一批地址拿去问两边：“answers what it does not have with the 404 page”，和入口代理的规则逐个一致 |
+| T19 | 项目方的真实姓名和邮箱进了公开的仓库，历史里抹不掉；以后换成公司，旧的还查得到 | 失误 | 单独放在官方服务器上的一个文件里（`publish-site --facts`），仓库里的那一份每一样都只写着“待定”，填了真的测试就不过。没有填好的页面注明是草稿，每次放上官网时都列出来 | `facts.test.ts`“has none of them: its history is public, and who runs a server is up to that server”“are drafts while a fact in them is to be decided, and not once it is there”；`deploy/test_site.py::test_the_facts_are_kept_apart_from_the_texts`、`test_the_pages_that_are_still_drafts_are_named` |
 
 ## 接受的剩余风险
 

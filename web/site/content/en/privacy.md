@@ -1,12 +1,8 @@
----
-draft: true
----
-
 # Privacy policy
 
 This is the privacy policy of U社. It says which of your data the U社 app, the official server, the community directory, the push gateway and this website use, what for, who can see it, how long it is kept and how to delete it.
 
-In force from (To be decided: the date).
+In force from {{privacy_in_force}}.
 
 ## In short {#summary}
 
@@ -19,7 +15,12 @@ In force from (To be decided: the date).
 
 ## Who is responsible {#controller}
 
-(To be decided: the full name and the address of the legal entity) is responsible for the U社 app, the official server, the community directory, the push gateway and this website, and is called “we” below. The official server is in (To be decided: the country or region). For anything about privacy, write to the [contact](#contact) at the end.
+Responsible for the U社 app, the official server, the community directory, the push gateway and this website, and called “we” below: {{operator}}. For anything about privacy, write to the [contact](#contact) at the end.
+
+- The country or region where we are: {{operator_place}}.
+- The country or region where the official server is: {{server_place}}.
+
+If you are in another country or region, your data goes there and is protected as this policy says.
 
 Other people can run U社 servers too. The operator of the server that your account is on is responsible for your data, and may do things differently. Where it says “a server” below, it means every U社 server as it comes; where it says “the official server”, it means only the one that we run.
 
@@ -38,13 +39,21 @@ Other people can run U社 servers too. The operator of the server that your acco
 | A login passphrase, if you set one | So that nobody can sign in with only a code sent to you. The server keeps only a hash of it, and how often and when last somebody got it wrong | Until you turn it off or delete your account |
 | How much data went through the relay each day | For the daily limit of each account | 3 days |
 | Your IP address | To send data back to your phone, and to limit how many requests come from one address | Only in memory, never in records that are kept |
-| Your letters to us: your email address and what you wrote. The company that handles our email can see them too | To answer you, for example when you [appeal](/en/appeals#appeal) | (To be decided: how long after the matter is closed) |
+| Your letters to us: your email address and what you wrote. The company that handles our email can see them too | To answer you, for example when you [appeal](/en/appeals#appeal) | 90 days after the matter is closed, unless the law asks for longer |
 
 We do not collect anything that is not in this policy, such as where you are, your address book, which apps you have, or what you tap in the app.
 
 Other users do not see your email address or phone number. The server does not have them as they are, so we never write to you first by email or text message; what we have to say is in the app and on the page [Announcements](/en/announcements). An operator who already has an email address or a phone number can work out whether it was used to sign up.
 
-(To be decided: the legal bases for using these data, to be written by a lawyer.)
+### On what basis {#basis}
+
+The law of the European Union and of some other places asks us to say on what basis we use these data:
+
+- **To give you the service that you asked for,** as the [rules of use](/en/rules) promise it: your account and signing in, delivering messages, notifications, keeping the encrypted backup of your keys, remembering your settings.
+- **For our legitimate interests and those of other users:** keeping out abuse, dealing with reports, appeals and other letters, logs, backups of the server, and the 90 days that are added after a private chat was deleted. You can object to this; write to us and tell us why.
+- **Because the law requires it:** to keep, hand over or report some data as the law says.
+
+We do not use your data to work out what kind of person you are, and no program decides by itself to ban an account.
 
 ### IP addresses {#ip}
 
@@ -53,7 +62,7 @@ A server has to know your IP address to send data back to you, so you cannot hid
 ### Logs and backups {#logs}
 
 - Logs contain no messages, keys, tokens, IP addresses, phone numbers or email addresses. They may contain account IDs and the IDs of rooms. When they are full, the oldest entries go first.
-- Backups of a server are encrypted. What you delete is still in the backups that were made before, until those are deleted too. Backups of the official server are kept for (To be decided: 30 days are suggested) at most.
+- Backups of a server are encrypted. What you delete is still in the backups that were made before, until those are deleted too. Backups of the official server are kept for 30 days at most.
 
 ### How the data is protected {#security}
 
@@ -63,7 +72,7 @@ A server has to know your IP address to send data back to you, so you cannot hid
 
 ### Checks against robots {#robots}
 
-Before you sign up or ask for a code, the app works out a puzzle by itself, without any third party. The operator of a server can use the check of another company instead, which then gets your IP address. The official server uses none. (To be decided: to be confirmed by the project.)
+Before you sign up or ask for a code, the app works out a puzzle by itself, without any third party. The operator of a server can use the check of another company instead, which then gets your IP address. The official server uses none.
 
 ## What servers can see {#server}
 
@@ -283,16 +292,24 @@ You choose whether the messages on your phone stay or go. If you signed up with 
 
 | Who | When | What |
 | --- | --- | --- |
-| An email service (To be decided: its name) | You ask for a code by email | Your email address and the code |
-| A text message service (To be decided: its name) | You ask for a code by text message | Your phone number and the code |
+| The company whose machine we rent: {{server_host}} | Always | All that the official server keeps is on its machine. Of what is end-to-end encrypted, only ciphertext |
+| The company that sends emails: {{mail_sender}} | You ask for a code by email | Your email address and the code |
+| The company that sends text messages: {{sms_sender}} | You ask for a code by text message | Your phone number and the code |
+| Our mailbox: {{mail_host}} | You write to us | Your email address and what you wrote |
 | Google, Apple | You sign in with an account there | They know that you signed in to U社 |
 | Apple, Google, the push service that you chose | You are notified | See [Notifications](#push) |
 | Other U社 servers and their operators | You chat with people there, join communities there, or have a report passed on | See above. Such a server may be in another country or region |
 
 - There are no third-party analytics, ads or crash reports.
-- The services that send emails and text messages for us may use these data only for what is written above, and have to protect them no less than this policy says. (To be decided: to be confirmed once there are contracts with them.)
+- The companies that rent us the machine and send emails and text messages for us may use these data only for what is written above, and have to protect them no less than this policy says. We do not use a company that does not agree to that.
 - Every server asks GitHub once a day whether there is a newer version. The request says nothing about any user. GitHub sees the IP address of the server, not yours. The operator can turn this off.
-- When an authority asks for data: (To be decided: what we do and whether we tell the user, to be written by a lawyer). All we could hand over is what this policy says that we have. We cannot hand over what is end-to-end encrypted, because we do not have the keys.
+
+### When an authority asks for data {#authorities}
+
+- It has to ask in writing and name the law. We check first that the request is real and lawful, and then hand over only what the law requires.
+- All we could hand over is what this policy says that we have. We cannot hand over what is end-to-end encrypted, because we do not have the keys.
+- The server does not have your email address or phone number, so in most cases we have no way to tell you.
+- We report three things ourselves: harm to minors, see [Child safety standards](/en/child-safety#enforcement); a threat to somebody's life or safety; and what the law tells us to report.
 
 ### The community directory {#directory}
 
@@ -307,22 +324,25 @@ Your server passes on your searches in the directory, so the directory does not 
 
 ## Children {#children}
 
-People under (To be decided: the minimum age, set by a lawyer to fit the law of each place) must not use U社. If we learn of such an account, we deactivate it and delete its data as described under [Deleting your account](#delete-account). Whoever finds one can write to the [contact](#contact) below. Content that harms minors is not allowed, see [Child safety standards](/en/child-safety).
+People under 16 must not use U社, nor people under a higher age that the law sets where they live. If we learn of such an account, we deactivate it and delete its data as described under [Deleting your account](#delete-account). Parents, guardians and whoever else finds one can write to the [contact](#contact) below. Content that harms minors is not allowed, see [Child safety standards](/en/child-safety).
 
 ## What you can do {#rights}
 
 - **See your data and take it with you:** your profile, your logged-in devices and your blocked accounts are in the app. You can export your messages, your contacts and the list of your communities there, also while the account is suspended or the server cannot be reached.
 - **Correct it:** you can change your name, your picture and your settings in the app at any time.
 - **Delete it:** take back messages, remove your name and picture, log out, delete your account.
-- **Anything else:** to get a copy of the data that we have, to have us stop using them, or to object to what we do, write to the [contact](#contact) below and give your account ID. (To be decided: how soon we answer, and how we make sure that it is you.)
-- **Complain:** (To be decided: which authority you can complain to.)
+- **Anything else:** to get a copy of the data that we have, to have us correct them, delete them or stop using them, or to object to what we do, write to the [contact](#contact) below and give your account ID. We answer within one month, free of charge. If it is very complicated, it can take two more months at most, and we tell you why first.
+- **Showing that it is you:** we ask you to change your name in the app to some words that we give you. When we see them there, we know that the account is yours. If your account is suspended and you cannot change the name, tell us the time and the reason that the app gives for the suspension. Do not send identity papers.
+- **Complain:** you can complain to the authority for personal data where you live, such as the data protection authorities in the countries of the European Union. Please write to us first; most things can be solved quickly.
 
 If your account is on a self-hosted server, please ask the operator of that server.
 
 ## When this policy changes {#changes}
 
-We say what is going to change (To be decided: how many days) before it does, in the app and on the page [Announcements](/en/announcements). Every change can also be seen in the public source code.
+We say what is going to change at least 30 days before it does, in the app and on the page [Announcements](/en/announcements). Corrected typing errors, new contact details, and what cannot wait for 30 days because of the law or for security can count at once; we say so as well.
+
+Every change can also be seen in the public source code. Only our name, where we are, which companies we use, how to reach us and the dates from which the texts count are not there.
 
 ## Contact {#contact}
 
-(To be decided: who is responsible for privacy, and their email address.)
+Write to {{mail}}, with “Privacy” in the subject, in English or Chinese. Your letter goes to whoever is named under [Who is responsible](#controller).

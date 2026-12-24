@@ -511,7 +511,7 @@ cd /opt/usir && docker compose down -v
 
 | 选项 | 说明 |
 | --- | --- |
-| `--google-client-ids IDS` | 开放用 Google 账号注册。服务器只收签给这些客户端 ID 的身份令牌，用逗号分开，最多 20 个：Web 客户端 ID（Android App 和官网的令牌签给它），iOS 客户端 ID（iOS App 没有另外设置 `serverClientID` 时签给它） |
+| `--google-client-ids IDS` | 开放用 Google 账号注册。服务器只收签给这些客户端 ID 的身份令牌，用逗号分开，最多 20 个。两个平台的 App 和官网的令牌都签给网页的那一个，写它就够（[ADR 0034](../../docs/adr/0034-logging-in-with-the-phones-dialogs.md)） |
 | `--apple-client-ids IDS` | 开放用 Apple 账号注册：App 的 bundle ID（iOS 的系统组件），Services ID（Android 和官网走的网页流程） |
 | `--sms-url URL` | 开放用手机号注册，验证码发给这个短信网关，见下面“短信网关” |
 | `--sms-token-file F` | 存着网关令牌的文件，取第一行。令牌不要写在命令行上 |
@@ -600,12 +600,14 @@ App 出了新版本，或者要改页面上的文字，用 `bin/publish-site`：
 sudo /opt/usir/bin/publish-site --android-release release.json --android-package usir-1.2.0.apk
 sudo /opt/usir/bin/publish-site --app-store-id 1234567890 --google-play yes
 sudo /opt/usir/bin/publish-site --text usir/web/site/content
+sudo /opt/usir/bin/publish-site --facts facts.json
 ```
 
 - 几样可以一起给，没有给的照旧。给过的都记在 `data/site/given/`，以后升级也一直用，备份里也有；给空的值（`""`）就去掉。
 - 安卓的清单要用发布密钥签过名，安装包要是清单写的那一个，否则构建不成。两个文件一起换上去。
 - `--text` 后面是 `web/site/content` 这样的目录，里面有 `zh/` 和 `en/`。先把文字的改动合并进仓库，再把仓库里的这个目录整个给它：和这一版自带的一样的不留，只留下还没有跟着版本来的那几页，等版本里有了，自动换成版本里的。能这样换的是首页、公告、使用规则、隐私说明、封号的理由和申诉、儿童安全标准，每页两种语言都要有；自建服务器的一页只跟着版本走。
-- 一次不到一秒，打印哪些地址变了。清单的签名不对、文字里有不认识的写法时说明原因，官网还是原来的。
+- `--facts` 后面是一个文件：使用规则、隐私说明、申诉和儿童安全标准里写的，以谁的名义、在哪个国家或地区、联系的邮箱、用了哪些公司、从哪天起。照仓库的 [web/site/content/facts.json](../../web/site/content/facts.json) 抄一份，一样一样填好（[怎样填](../../web/site/README.md#写在文字里的事实)）。这些不放进仓库：仓库是公开的，写进去就收不回来。它和文字分开记，`--text` 换不掉它；换了邮箱、从个人改成公司，改这个文件，再给一次。没有给过的，或者还有哪一样写着“待定”的，有它的那几页注明是草稿。
+- 一次不到一秒，打印哪些地址变了，还有哪几页注明是草稿。清单的签名不对、文字里有不认识的写法时说明原因，官网还是原来的。
 - 它什么也不下载：页面的代码来自装着的这一版，和服务器一起升级。官网构建不成时，服务器照常安装、升级和恢复，只提示一声：是镜像没有做成的，再运行一次 `sudo usir-admin upgrade` 就会再试，这之前官网先用以前那一版的镜像；是页面没有做成的，照提示改好，再运行一次它。
 - 页面由入口代理直接给出，没有另外的容器。构建在一个没有网络的容器里，做完就没有了；它用的镜像占约 480 MB 磁盘，官网的源码变了才重新做。
 - 安装包也从这台服务器下载，占它的带宽。下载的人多了，清单里可以写别处的地址。

@@ -15,6 +15,7 @@ import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config
 import { SOURCE, sitePages } from "../tools/pages.ts";
 import { resolve } from "../tools/rules.ts";
 import { type AppAssociation, wellKnownFiles } from "../tools/well-known.ts";
+import { FILLED, MAIL } from "./filled.ts";
 
 const NO_APP_YET: AppAssociation = {
   appId: "org.usir.app",
@@ -279,6 +280,40 @@ describe("the pages with a script", () => {
       expect(resolve(page.path, has)).toMatchObject({ status: 200, file: page.file });
     }
   });
+});
+
+describe("a build that is told who runs the official server", () => {
+  const NAMES = ["appeals", "child-safety", "privacy", "rules"];
+  const FILES = [...NAMES, ...NAMES.map((name) => `en/${name}`)].map((name) => `${name}.html`);
+
+  it("has the four pages about it finished, and changes no other", async () => {
+    const other = await mkdtemp(join(tmpdir(), "usir-site-"));
+    try {
+      expect(await buildSite(other, NO_APP_YET, { ...DEFAULT_CONFIG, facts: FILLED })).toEqual(
+        files,
+      );
+      const changed = [];
+      for (const file of files) {
+        if ((await readFile(join(other, file), "utf8")) !== pages.get(file)) {
+          changed.push(file);
+        }
+      }
+      expect(changed.sort()).toEqual([...FILES].sort());
+      for (const file of FILES) {
+        const [draft, page] = [pages.get(file) ?? "", await readFile(join(other, file), "utf8")];
+        expect(draft, file).toContain('<p class="draft">');
+        expect(draft, file).toContain('<meta name="robots" content="noindex">');
+        expect(page, file).not.toMatch(/class="draft"|<meta name="robots"|待定|To be decided/);
+        // Off the website it links to the mailbox alone, and in its footer to the source code.
+        const away = [...page.matchAll(/href="([^"]*)"/g)]
+          .map((m) => m[1] ?? "")
+          .filter((href) => !/^[/#]/.test(href) && href !== icon);
+        expect(new Set(away), file).toEqual(new Set([`mailto:${MAIL}`, SOURCE]));
+      }
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("a build with the app in it", () => {

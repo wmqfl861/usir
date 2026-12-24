@@ -16,6 +16,7 @@ import { PROVIDERS, type Provider } from "../src/reauth.ts";
 import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
 import type { SiteConfig } from "./config.ts";
 import { downloadContent, downloadTitle } from "./download.ts";
+import { readFacts } from "./facts.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, type Known, markdown } from "./markdown.ts";
 
@@ -179,6 +180,9 @@ export type ContentName = TextPage | typeof HOME_PAGE;
 // A path, not a URL: the tests that run in happy-dom have its URL, which Node refuses.
 const CONTENT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "content");
 
+/** Next to the texts: what they have as {{name}} (tools/facts.ts). */
+export const FACTS_FILE = "facts.json";
+
 /** What the ::: blocks of the texts can ask for, in a build for `config`. */
 function knownTo(config: Pick<SiteConfig, "serverRelease">): Known {
   const server = config.serverRelease;
@@ -197,10 +201,11 @@ function knownTo(config: Pick<SiteConfig, "serverRelease">): Known {
 export function readText(
   language: Language,
   name: ContentName,
-  config: Pick<SiteConfig, "serverRelease"> = {},
+  config: Pick<SiteConfig, "serverRelease" | "facts"> = {},
 ): Document {
   const source = readFileSync(join(CONTENT_DIR, language, `${name}.md`), "utf8");
-  return markdown(source, `content/${language}/${name}.md`, knownTo(config));
+  const facts = config.facts ?? readFacts(join(CONTENT_DIR, FACTS_FILE), `content/${FACTS_FILE}`);
+  return markdown(source, `content/${language}/${name}.md`, knownTo(config), facts[language]);
 }
 
 const titles = new Map<string, string>();

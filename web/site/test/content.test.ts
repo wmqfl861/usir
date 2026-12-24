@@ -114,6 +114,7 @@ describe.each([
   it("leaves the same open in both languages", () => {
     const gaps = (text: Document, start: RegExp) => [...text.body.text.matchAll(start)].length;
     expect(gaps(en, /\(To be decided/g)).toBe(gaps(zh, /（待定/g));
+    expect(en.facts).toEqual(zh.facts);
   });
 
   it("is English in English, apart from the name U社 and what the server's scripts print", () => {
@@ -249,6 +250,32 @@ describe("the privacy policy", () => {
     const characters = found(password, /^pub const MIN_CHARS: usize = (\d+);$/m);
     expect(texts[0]).toContain(`至少要 ${characters} 个字符`);
     expect(texts[1]).toContain(`at least ${characters} characters`);
+  });
+});
+
+/**
+ * What the official server promises by itself, as no setting of a server does: whoever runs
+ * it has to keep it (docs/launch.md, "上线以后", which has a test in
+ * server/synapse-modules/tests/deploy/test_official.py).
+ */
+const PROMISES = { age: 16, reports: 24, letters: 90, notice: 30, backups: 30 };
+
+describe("what the official server promises", () => {
+  const { age, reports, letters, notice, backups } = PROMISES;
+
+  it.each([
+    ["rules", `年满 ${age} 岁`, `at least ${age} years old`],
+    ["privacy", `不满 ${age} 岁的`, `People under ${age} must not`],
+    ["rules", `一般 ${reports} 小时以内处理`, `usually deal with a report within ${reports} hours`],
+    ["child-safety", `收到以后 ${reports} 小时以内处理`, `deal with them within ${reports} hours`],
+    ["privacy", `处理完以后 ${letters} 天。`, `${letters} days after the matter is closed, unless`],
+    ["appeals", `处理完以后再留 ${letters} 天`, `${letters} days after the matter is closed.`],
+    ["rules", `会至少提前 ${notice} 天`, `change at least ${notice} days before`],
+    ["privacy", `会至少提前 ${notice} 天`, `change at least ${notice} days before`],
+    ["privacy", `备份最多留 ${backups} 天`, `kept for ${backups} days at most`],
+  ] as const)("is on the page %s, in both languages: %s", (name, zh, en) => {
+    expect(TEXTS.zh[name].body.text).toContain(zh);
+    expect(TEXTS.en[name].body.text).toContain(en);
   });
 });
 

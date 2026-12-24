@@ -216,3 +216,40 @@ def test_the_runbook_names_settings_with_the_defaults_they_have() -> None:
     defaults |= {"media.account_bytes": 5 << 30, "relay.daily_mib": 2048}
     defaults |= {"governance.appeal_period_days": 30}
     assert defaults == {key: settings[key]["default"] for key in defaults}
+
+
+@pytest.mark.parametrize(
+    ("row", "to_do", "page", "promise"),
+    [
+        (
+            "举报",
+            "一般 24 小时以内处理，要多查一查的最多 7 天",
+            "rules",
+            "一般 24 小时以内处理，要多查一查的最多 7 天",
+        ),
+        ("举报", "都在 24 小时以内", "child-safety", "收到以后 24 小时以内处理"),
+        ("收信的邮箱", "儿童安全的 24 小时以内有人看", "child-safety", "24 小时以内有人看"),
+        ("收信的邮箱", "48 小时以内隔离或者删掉", "rules", "48 小时以内隔离或者删掉"),
+        ("收信的邮箱", "在解散以前答复", "appeals", "在解散以前答复"),
+        ("收信的邮箱", "14 天内答复", "appeals", "14 天内答复"),
+        ("收信的邮箱", "一个月以内答复", "privacy", "一个月以内答复"),
+        (
+            "核实了的伤害未成年人的内容",
+            "报给 NCMEC（`report.cybertip.org`）",
+            "child-safety",
+            "报告给 NCMEC",
+        ),
+        ("来信", "处理完 90 天以后删掉", "privacy", "处理完以后 90 天。"),
+        ("备份", "最多留 30 天", "privacy", "官方服务器的备份最多留 30 天"),
+        ("改动以前", "提前 30 天", "rules", "至少提前 30 天"),
+        ("改动以前", "提前 30 天", "privacy", "至少提前 30 天"),
+        ("改动以前", "提前 90 天", "rules", "至少提前 90 天"),
+    ],
+)
+def test_the_runbook_names_what_the_website_promises(
+    row: str, to_do: str, page: str, promise: str
+) -> None:
+    text = (ROOT / f"web/site/content/zh/{page}.md").read_text(encoding="utf-8")
+    assert promise in text
+    (kept,) = re.findall(rf"^ *\| {row} \| (.+) \|$", RUNBOOK, re.M)
+    assert to_do in kept
