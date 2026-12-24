@@ -19,7 +19,8 @@ def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
 // for its projects, not even from here.
 def mirrorFirst = { repositories ->
     repositories.withType(MavenArtifactRepository).all { repository ->
-        if (repository.url.toString() == central && repository.name != 'MavenCentralItself') {
+        // Flutter's plugins each name it for every project. Gradle then numbers our name for it.
+        if (repository.url.toString() == central && !repository.name.startsWith('MavenCentralItself')) {
             repository.url = mirror
             repositories.maven {
                 name = 'MavenCentralItself'
