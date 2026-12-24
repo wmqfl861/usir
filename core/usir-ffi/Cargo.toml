@@ -19,6 +19,12 @@ publish.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 doctest = false
 
+[features]
+# The Android app that people get from the website brings its own updates.
+# Every other app is built without this and has none of it
+# (app/android/app/build.gradle.kts).
+website = ["usir-update/website"]
+
 [dependencies]
 usir-types.workspace = true
 usir-core.workspace = true
@@ -28,6 +34,7 @@ usir-platform.workspace = true
 usir-measure.workspace = true
 usir-notify.workspace = true
 usir-p2p.workspace = true
+usir-update.workspace = true
 # Only what needs neither storage nor the network: words, passwords, links and
 # the IDs of communities. The rest of these crates comes put together from
 # usir-core.

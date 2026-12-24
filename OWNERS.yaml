@@ -156,6 +156,9 @@ paths:
   - pattern: contracts/testvectors/server-release/
     owner: wp1
     consumers: [wp0]
+  - pattern: contracts/testvectors/android-release/
+    owner: wp9
+    consumers: [wp10]
   - pattern: contracts/testvectors/p2p/
     owner: wp5
     consumers: [wp4]
@@ -184,6 +187,10 @@ paths:
     owner: wp5
   - pattern: tools/tests/test_testvectors_wp5.py
     owner: wp5
+  - pattern: tools/testvectors/wp9/
+    owner: wp9
+  - pattern: tools/tests/test_testvectors_wp9.py
+    owner: wp9
   - pattern: tools/testvectors/wp10/
     owner: wp10
   - pattern: tools/tests/test_testvectors_wp10.py
@@ -217,6 +224,9 @@ paths:
     owner: wp6
   - pattern: core/usir-notify/
     owner: wp9
+  - pattern: core/usir-update/
+    owner: wp9
+    note: 官网版的安卓 App 自己检查和下载更新（ADR 0032）
   - pattern: core/usir-platform/
     owner: wp9
     note: 手机系统直接给核心库的东西：Android 的 JNI 入口，SecretStore 的原生实现
@@ -307,6 +317,8 @@ paths:
   - pattern: core/usir-ffi/src/api/backup.rs
     owner: wp4
   - pattern: core/usir-ffi/src/api/push.rs
+    owner: wp9
+  - pattern: core/usir-ffi/src/api/updates.rs
     owner: wp9
   - pattern: core/rust-toolchain.toml
     owner: wp3
@@ -433,6 +445,8 @@ paths:
     owner: wp4
   - pattern: app/lib/core_api/mock/mock_push.dart
     owner: wp9
+  - pattern: app/lib/core_api/mock/mock_updates.dart
+    owner: wp9
   # The tests of an interface object, on its mock (mock_core/mock_<object>*)
   # and on the real library (host_core/<object>_test.dart), have its owner
   # too. The tests of the app stay with the app.
@@ -473,6 +487,8 @@ paths:
     owner: wp4
   - pattern: app/test/host_core/push_test.dart
     owner: wp9
+  - pattern: app/test/host_core/updates_test.dart
+    owner: wp9
   - pattern: app/pubspec.lock
     owner: shared
     note: 冲突时在最新的主干上重新生成，不手工合并
@@ -493,6 +509,9 @@ paths:
   - pattern: app/integration_test/system.dart
     owner: wp9
     note: 上面两个测试共用的一份
+  - pattern: app/integration_test/update_app.dart
+    owner: wp9
+    note: 只更新自己的 App；由 tests/e2e/wp9/android_update.sh 在模拟器上用
   - pattern: app/test/platform/
     owner: wp9
     note: app/lib/platform/ 的测试

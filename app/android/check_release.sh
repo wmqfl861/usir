@@ -6,20 +6,29 @@
 # still build and start, and then none of these works (docs/adr/0016, 0018 and
 # 0023):
 #
-#   app/android/check_release.sh <apk>...
+#   app/android/check_release.sh [--website] <apk>...
 #
 #   - the permission to use the network
 #   - the Kotlin code that the library finds by name; R8 renames and removes
 #     what app/rust_builder/android/consumer-rules.pro does not keep
 #   - the functions of the library that the Kotlin code finds by name
 #
+# And that only the app from the website brings its own updates, which no store
+# takes (docs/adr/0032): what that needs is in the packages with --website, and
+# in no other.
+#
 # Needs apkanalyzer from the command-line tools of the Android SDK, and
 # readelf.
 
 set -euo pipefail
 
+website=no
+if [ "${1:-}" = --website ]; then
+  website=yes
+  shift
+fi
 if [ $# -eq 0 ]; then
-  echo "usage: $0 <apk>..." >&2
+  echo "usage: $0 [--website] <apk>..." >&2
   exit 2
 fi
 apkanalyzer="${ANDROID_HOME:+$ANDROID_HOME/cmdline-tools/latest/bin/}apkanalyzer"
@@ -48,10 +57,25 @@ missing() {
   failed=1
 }
 
+# for_updates <package> <what> <file> <text>: this file has this text, if the package is the
+# website's, and does not have it, if it is a store's.
+for_updates() {
+  local found=no
+  if grep -qaF -- "$4" "$3"; then found=yes; fi
+  case "$website$found" in
+    yesno) missing "$1" "$2" ;;
+    noyes)
+      echo "error: $1 has $2, and no store takes it" >&2
+      failed=1
+      ;;
+  esac
+}
+
 for apk in "$@"; do
   name="$(basename "$apk")"
   "$apkanalyzer" manifest permissions "$apk" >"$work/permissions"
   grep -qx 'android.permission.INTERNET' "$work/permissions" || missing "$name" "permission INTERNET"
+  for_updates "$name" 'the permission to have updates installed' "$work/permissions" android.permission.REQUEST_INSTALL_PACKAGES
 
   # The kind, the counts and the size come first, the name after the last tab.
   "$apkanalyzer" dex packages --defined-only "$apk" | sed 's/.*\t//' >"$work/dex"
@@ -67,6 +91,7 @@ for apk in "$@"; do
       awk -v name="$function" '$8 == name && $7 != "UND" { found = 1 } END { exit !found }' "$work/symbols" ||
         missing "$name" "function $function in ${library#"$work/"}"
     done
+    for_updates "$name" 'the code that looks for updates' "$library" /android/release.json
   done
   [ "$failed" -ne 0 ] || echo "$name: ok"
 done

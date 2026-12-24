@@ -39,6 +39,9 @@ export const PUSH_VAPID_PUBLIC_KEY = "BPLACEHOLDER-not-the-key-of-the-gateway-00
 /** Hosts of the web push services that the push gateway sends to; it drops what is for any other (install.sh --push-endpoints). */
 export const PUSH_SERVICES: readonly string[] = ["updates.push.services.mozilla.com", "fcm.googleapis.com", "ntfy.sh", "up.conversations.im"];
 
+/** Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder. */
+export const ANDROID_RELEASE_KEY = "TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw";
+
 /** Parent domain of development homeservers, under the reserved .test TLD; usir_synapse_dev refuses to load on any other server name. */
 export const DEV_DOMAIN = "usir.test";
 

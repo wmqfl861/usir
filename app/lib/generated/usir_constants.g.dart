@@ -46,6 +46,10 @@ abstract final class UsirConstants {
     'up.conversations.im',
   ];
 
+  /// Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder.
+  static const String androidReleaseKey =
+      'TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw';
+
   /// Parent domain of development homeservers, under the reserved .test TLD; usir_synapse_dev refuses to load on any other server name.
   static const String devDomain = 'usir.test';
 

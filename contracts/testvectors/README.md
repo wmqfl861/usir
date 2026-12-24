@@ -1,6 +1,6 @@
 # 测试向量
 
-跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，举报证据的样例（`report/`）归 WP10，服务器版本清单的样例（`server-release/`）归 WP1，错误应答的样例（`errors/`）归 WP0。
+跨语言的约定用同一批样例对齐：Rust、Python 和网页端的测试读这里的文件，不各写各的预期值。定义方是 WP4，直连协议的样例（`p2p/`）归 WP5，举报证据的样例（`report/`）归 WP10，服务器版本清单的样例（`server-release/`）归 WP1，安卓版本清单的样例（`android-release/`）归 WP9，错误应答的样例（`errors/`）归 WP0。
 
 | 文件 | 内容 | 格式说明 |
 | --- | --- | --- |
@@ -21,6 +21,7 @@
 | `report/megolm-evidence.json` | 举报端到端加密的消息：从会话的导出得出每条消息自己的密钥，以及服务器拿它核对自己那份密文的结果和原因词，包括应当拒绝的密钥（WP10） | [client-governance.yaml](../http/client-governance.yaml) 的 `MegolmEvidence` |
 | `report/attachments.json` | 被举报的消息指着哪些文件：每个位置、每种写法，包括不算地址的（WP10） | [admin-governance.yaml](../http/admin-governance.yaml) 的 `viewMedia` |
 | `server-release/manifest.json` | 服务器版本清单：签名的结果，信任某两把公钥的人读一份文件的结果，包括换过密钥和应当拒绝的（WP1） | [server-release.md](../formats/server-release.md) |
+| `android-release/list.json` | 安卓版本清单：签名的结果，信任某一把公钥的 App 读一份文件的结果，包括换过一次和两次密钥、应当拒绝的（WP9） | [android-release.md](../formats/android-release.md) |
 | `errors/callback.json` | 模块经 Synapse 回调拒绝请求时客户端收到的应答，服务器和核心库各有一个测试钉住它 | [errors/README.md](../errors/README.md) |
 
 ## 文件的写法
@@ -38,4 +39,4 @@ python3 tools/testvectors/generate.py --check
 
 已有样例的预期值变了，就是格式发生了不兼容的改动，按约定的变更流程处理。签名用的密钥是 RFC 8032 第 7.1 节公开的测试密钥，不能用于任何真实的用途。
 
-WP4、WP9 在第一阶段补其余的样例：联系人和社群清单、安卓版本清单；密钥身份、链接、加密记录、备份文件（连同密钥文件）和直连协议的样例已经补上（上表）。各工作包的参考实现和样例清单放在自己的包 `tools/testvectors/<wpN>/` 里，其中的 `generators.py` 像 `generate.py` 一样列出它生成的文件（`GENERATORS`），可以从 `generate.py` 引用 `vector_file` 这样的辅助函数，`generate.py` 自动把它们并进来，生成和检查的命令不变；不依赖参考实现的复核放在 `tools/tests/test_testvectors_<wpN>.py`，用 `CHECKED_FILES` 列出它复核的文件。这两处在 `OWNERS.yaml` 里登记给各工作包。
+WP4 在第一阶段补其余的样例：联系人和社群清单；密钥身份、链接、加密记录、备份文件（连同密钥文件）、直连协议和安卓版本清单的样例已经补上（上表）。各工作包的参考实现和样例清单放在自己的包 `tools/testvectors/<wpN>/` 里，其中的 `generators.py` 像 `generate.py` 一样列出它生成的文件（`GENERATORS`），可以从 `generate.py` 引用 `vector_file` 这样的辅助函数，`generate.py` 自动把它们并进来，生成和检查的命令不变；不依赖参考实现的复核放在 `tools/tests/test_testvectors_<wpN>.py`，用 `CHECKED_FILES` 列出它复核的文件。这两处在 `OWNERS.yaml` 里登记给各工作包。

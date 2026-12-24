@@ -200,6 +200,11 @@ class RustBuilder {
         manifestPath,
         '-p',
         environment.crateInfo.packageName,
+        // U社: what plugin.gradle asks for.
+        if (Environment.cargoFeatures.isNotEmpty) ...[
+          '--features',
+          Environment.cargoFeatures,
+        ],
         if (!environment.configuration.isDebug) '--release',
         '--target',
         target.rust +

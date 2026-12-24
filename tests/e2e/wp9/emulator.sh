@@ -146,3 +146,28 @@ fi 2>/dev/null
 rm -rf /data/local/tmp/usir-trust
 SCRIPT
 }
+
+# lead_here <name> <port there>:<port here>...: the emulator finds this server on this
+# machine, until lead_here_no_more. Needs become_root.
+lead_here() {
+  local name="$1" port
+  shift
+  for port in "$@"; do
+    "$adb" -s "$serial" reverse "tcp:${port%:*}" "tcp:${port#*:}" >/dev/null
+  done
+  script_there "$name" <<'SCRIPT'
+set -e
+hosts=/data/local/tmp/usir-hosts
+cp /system/etc/hosts "$hosts"
+echo "127.0.0.1 $1" >>"$hosts"
+chmod 644 "$hosts"
+chcon u:object_r:system_file:s0 "$hosts"
+mount -o bind "$hosts" /system/etc/hosts
+SCRIPT
+  grep -qF "$name (127.0.0.1)" <<<"$(shell "ping -c 1 -W 5 $name")" || fail "the emulator does not find $name"
+}
+
+lead_here_no_more() {
+  "$adb" -s "$serial" reverse --remove-all >/dev/null 2>&1 || true
+  shell 'umount /system/etc/hosts; rm -f /data/local/tmp/usir-hosts' >/dev/null 2>&1
+}

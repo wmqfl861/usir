@@ -93,6 +93,15 @@ constants:
       Hosts of the web push services that the push gateway sends to; it drops
       what is for any other (install.sh --push-endpoints).
 
+  - name: android_release_key
+    value: TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw
+    # Everybody has its private key, so that tests can sign lists: the seed is
+    # the SHA-256 of "usir placeholder android release key 12506504".
+    placeholder: true
+    doc: >-
+      Ed25519 public key that the project signs the list of Android versions on
+      the website with (contracts/formats/android-release.md).
+
   - name: dev_domain
     value: usir.test
     doc: >-

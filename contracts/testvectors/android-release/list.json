@@ -1,0 +1,785 @@
+{
+  "format": "usir-testvectors-v1",
+  "generated_by": "tools/testvectors/generate.py",
+  "license": "AGPL-3.0-only",
+  "name": "android-release/list",
+  "spec": "contracts/formats/android-release.md",
+  "description": "The signed list of Android versions: what signing gives (sign), and what the app makes of a text when it trusts one public key (read): the key that it trusts from then on and the list without its signature, or a reason why the text is refused. The keys are made up for these tests.",
+  "keys": [
+    {
+      "id": "a",
+      "seed": "pr65dLUy0FNqTbYfmv12wBwNO7FT6KwrREOUq7WbTkQ",
+      "public_key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI"
+    },
+    {
+      "id": "b",
+      "seed": "meKJ8VudSwOQRAUpZ0Re0E4Ir8rhJ0KPQHZnGCF6ho0",
+      "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM"
+    },
+    {
+      "id": "c",
+      "seed": "TsPOQqwb1O_40eY4Bh1nAhrBwNaQmbtRzBbZn3ydyoA",
+      "public_key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY"
+    },
+    {
+      "id": "x",
+      "seed": "koKAf30M1vqLUmiHrtDI3Ssws5heWMZhUCaah9oxpyI",
+      "public_key": "op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0"
+    }
+  ],
+  "sign": [
+    {
+      "id": "list",
+      "key": "a",
+      "object": {
+        "v": 1,
+        "ctx": "usir:android-release:v1",
+        "version_code": 12,
+        "version_name": "1.2.0",
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "min_version_code": 3,
+        "notes": {
+          "zh-Hans": "修好了几个问题\n表情更多了",
+          "en": "Several fixes\nMore emoji"
+        },
+        "ts": 1799150400000
+      },
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}"
+    },
+    {
+      "id": "list-after-a-change-of-key",
+      "key": "b",
+      "object": {
+        "v": 1,
+        "ctx": "usir:android-release:v1",
+        "version_code": 12,
+        "version_name": "1.2.0",
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "min_version_code": 3,
+        "notes": {
+          "zh-Hans": "修好了几个问题\n表情更多了",
+          "en": "Several fixes\nMore emoji"
+        },
+        "ts": 1799150400000,
+        "next_keys": [
+          {
+            "v": 1,
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "ts": 1800000000000,
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ"
+          }
+        ]
+      },
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"Ch_5vQT9IbGTYm3YLs64f_VxSBZ44yUoLjQ0ejStaLarHgtwPJ53hV7-mplX3ALYF-kjqz7CrQcZamTj6miUDw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}"
+    },
+    {
+      "id": "change-of-key",
+      "key": "a",
+      "object": {
+        "v": 1,
+        "ctx": "usir:release-key-rotation:v1",
+        "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+        "ts": 1800000000000
+      },
+      "signed": {
+        "v": 1,
+        "ctx": "usir:release-key-rotation:v1",
+        "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+        "ts": 1800000000000,
+        "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ"
+      }
+    }
+  ],
+  "read": [
+    {
+      "id": "signed",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "spaces",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\n  \"ctx\": \"usir:android-release:v1\",\n  \"min_version_code\": 3,\n  \"notes\": {\n    \"en\": \"Several fixes\\nMore emoji\",\n    \"zh-Hans\": \"修好了几个问题\\n表情更多了\"\n  },\n  \"sha256\": \"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\n  \"sig\": \"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\n  \"size\": 73400320,\n  \"ts\": 1799150400000,\n  \"url\": \"https://usir.example/android/usir-1.2.0.apk\",\n  \"v\": 1,\n  \"version_code\": 12,\n  \"version_name\": \"1.2.0\"\n}\n",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "field-from-later",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"channel\":\"stable\",\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"-UzMyRED8Sr3te9LGSJHCuYhpJatXNxXEpaMp0nNeZVIXnlcUscjX0QzCYG40ndjxKqF7JgMPGlBPAgPGX9HCA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "channel": "stable",
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "minimum-android",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_sdk\":29,\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"Hqmzd_4wMhHGBYqHhHI47yXOPrBz_70_8INaa53gjkAlz9EkabgqtICd3o7wentncWnyN6-y4XrFJZndn7gaBA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_sdk": 29,
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "later-version",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"channel\":\"stable\",\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"UmvPJ5a0h5TlYSCfzAItT0ZJ48XevfxHLN13REXBv_rlT12htcY4FYBGuNGmJ3Z6eMLV42IwyiPVKzJtgVqgDA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":2,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "channel": "stable",
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 2,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "another-language",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"ja\":\"いくつかの修正\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"zdOfphFnd2kIqk1U-SIw1swzowvn92slYn4u4VHC5A7fTu2_h04ei6q9v3tpCWAjEf2Ad9Nf7lRw230onkO4AA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "ja": "いくつかの修正",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "package-elsewhere",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"miEQxcOETQRqs_CcBrPFGd55z0CstE6s-KmwPOzpDPZ7ISuKyBtdj2VbxgZ33BCF5g11FjIh9VL_oubjGMbqDQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://files.example.net/u/usir.apk?v=12\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://files.example.net/u/usir.apk?v=12",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "key-changed-once",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"Ch_5vQT9IbGTYm3YLs64f_VxSBZ44yUoLjQ0ejStaLarHgtwPJ53hV7-mplX3ALYF-kjqz7CrQcZamTj6miUDw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ",
+            "ts": 1800000000000,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "key-changed-once/known",
+      "trusted": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"Ch_5vQT9IbGTYm3YLs64f_VxSBZ44yUoLjQ0ejStaLarHgtwPJ53hV7-mplX3ALYF-kjqz7CrQcZamTj6miUDw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ",
+            "ts": 1800000000000,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "key-changed-once/later-version",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"vpUgvRHA1vX7oVrnqF5NrtyPW_zkBM0A-duzr4-ze9IbElPo03Z8owavdQ210r9wYe5vRCts8imRgLpqwFb-BQ\",\"ts\":1800000000000,\"v\":2,\"why\":\"lost\"}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"NKA6dAs0fErmzzNng6DesdOZAZryzZBG1yJZTWCGAjCJxhBEuHiaUoXARKkoL0QeeQ5SVaRs18Pc7TR3BMySCg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "vpUgvRHA1vX7oVrnqF5NrtyPW_zkBM0A-duzr4-ze9IbElPo03Z8owavdQ210r9wYe5vRCts8imRgLpqwFb-BQ",
+            "ts": 1800000000000,
+            "v": 2,
+            "why": "lost"
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "key-changed-twice",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY\",\"sig\":\"x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw\",\"ts\":1810000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"zY_h4NpB54VCwOwru7fJJ6eTdEDYCs2HUFFUlQY2GFN0wdv-6RA7PbeSgCozEv88W9pp1mJnxH_VGMCarOwTAQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ",
+            "ts": 1800000000000,
+            "v": 1
+          },
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+            "sig": "x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw",
+            "ts": 1810000000000,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "key-changed-twice/one-known",
+      "trusted": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY\",\"sig\":\"x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw\",\"ts\":1810000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"zY_h4NpB54VCwOwru7fJJ6eTdEDYCs2HUFFUlQY2GFN0wdv-6RA7PbeSgCozEv88W9pp1mJnxH_VGMCarOwTAQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ",
+            "ts": 1800000000000,
+            "v": 1
+          },
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+            "sig": "x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw",
+            "ts": 1810000000000,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "key-changed-twice/both-known",
+      "trusted": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY\",\"sig\":\"x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw\",\"ts\":1810000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"zY_h4NpB54VCwOwru7fJJ6eTdEDYCs2HUFFUlQY2GFN0wdv-6RA7PbeSgCozEv88W9pp1mJnxH_VGMCarOwTAQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ",
+            "ts": 1800000000000,
+            "v": 1
+          },
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+            "sig": "x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw",
+            "ts": 1810000000000,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "item-by-a-stranger",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"XU_v6FLG7UlTo4xmqP3FEsw15ovVID0jAKXRQGVPa57dBDYcCm--Ecjt_gol3-4Js2fLLaCp_V0pJUVlHRN_Bg\",\"ts\":1,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"2gBZepbKjaTtN5OmzvqGrrsGwil65ERCRw0WDAuU3X7DiBwuX5uFUwtHQPC83ufoAuUAGeHjphBHDR8Ib630CQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0",
+            "sig": "XU_v6FLG7UlTo4xmqP3FEsw15ovVID0jAKXRQGVPa57dBDYcCm--Ecjt_gol3-4Js2fLLaCp_V0pJUVlHRN_Bg",
+            "ts": 1,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "item-by-a-stranger/between-two",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"XU_v6FLG7UlTo4xmqP3FEsw15ovVID0jAKXRQGVPa57dBDYcCm--Ecjt_gol3-4Js2fLLaCp_V0pJUVlHRN_Bg\",\"ts\":1,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY\",\"sig\":\"x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw\",\"ts\":1810000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"Hah7BJWA7ktMDXAcsrZBTKepucwxYwF1jJAiOzLtsPIauH0Qm4bL2QRwv8JLOhQKKrOQsPPjpG8LU3Vf-XXcDA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+      "release": {
+        "ctx": "usir:android-release:v1",
+        "min_version_code": 3,
+        "next_keys": [
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+            "sig": "t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ",
+            "ts": 1800000000000,
+            "v": 1
+          },
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0",
+            "sig": "XU_v6FLG7UlTo4xmqP3FEsw15ovVID0jAKXRQGVPa57dBDYcCm--Ecjt_gol3-4Js2fLLaCp_V0pJUVlHRN_Bg",
+            "ts": 1,
+            "v": 1
+          },
+          {
+            "ctx": "usir:release-key-rotation:v1",
+            "public_key": "SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY",
+            "sig": "x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw",
+            "ts": 1810000000000,
+            "v": 1
+          }
+        ],
+        "notes": {
+          "en": "Several fixes\nMore emoji",
+          "zh-Hans": "修好了几个问题\n表情更多了"
+        },
+        "sha256": "f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570",
+        "size": 73400320,
+        "ts": 1799150400000,
+        "url": "https://usir.example/android/usir-1.2.0.apk",
+        "v": 1,
+        "version_code": 12,
+        "version_name": "1.2.0"
+      }
+    },
+    {
+      "id": "other-key",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"aSj7cuQtd1VUy_FSigaIelk_NArO4JW4Lh-VdLUvbHc2FEaKgD0TNadKvrf-GgUocXYr3AZmtQxwDi-lvl8DCQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changed-version",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":13,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changed-package",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"a3e95ef2790f0e08147c74f994ad5df60e238583bb0119b504f54d3481eeda94\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changed-notes",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several faults\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "no-signature",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "other-purpose",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:server-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"lHdGj_Dr49BTLs8ZB2qRCd9ZmtM_RU03SA7SL8RHv0jM2JgctboSSsqa1i2Nc5oqXxFy60Ngh8E-SDFxp1mKDQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "wrong_ctx"
+    },
+    {
+      "id": "no-purpose",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "wrong_ctx"
+    },
+    {
+      "id": "key-from-before-the-change",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"RwJENGqzFGpDjZ7ahRm2x3QXhydVIGQotSP47JZ7paUs4pwFaSH7nq6Ib5qRcO75SGUDFFWBhy-XqcGjB3-UDA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "key-from-before-the-change/change-known",
+      "trusted": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"RwJENGqzFGpDjZ7ahRm2x3QXhydVIGQotSP47JZ7paUs4pwFaSH7nq6Ib5qRcO75SGUDFFWBhy-XqcGjB3-UDA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "key-from-before-the-change/change-left-out",
+      "trusted": "I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "key-between-two-changes",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY\",\"sig\":\"x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw\",\"ts\":1810000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"umujMgXjN2iSNIfzkAKwGGueghHBLUOTvnxnAv_BKYCNhroHBy6rD2kq8d7H5m2UFQ7A7K4-NAXlyfpgEo-WBw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "list-by-a-stranger-with-his-own-change",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"XU_v6FLG7UlTo4xmqP3FEsw15ovVID0jAKXRQGVPa57dBDYcCm--Ecjt_gol3-4Js2fLLaCp_V0pJUVlHRN_Bg\",\"ts\":1,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"i9c-Pd7MNFhz61Pvbuaf0bIqCfiaJ1eeNUV4YBtQa7J6mWvxj11cmR484PoEMG0Uhs61g7fNj1juMdRwdDNzAw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "changes-in-the-wrong-order",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"SiQHpz1KolrVe_3ZiRm0wQzL23Pe0VBNRQqdAb7gksY\",\"sig\":\"x-JKzZvzIbKfHyD9oDdC_AHR9czwF99MLAxrcduNo7rf_Z6XoTq5iuLzv_WkNcEsBuo84T2N9PH3-ejSoMSzDw\",\"ts\":1810000000000,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"q4L0hPu6QfEZORGDy3KtT8w_Yq5P_E9cRUtB_vQnbr05nk3tvdhE21ft8Gpsy1M63VNVJXC45XIoOMVQbGo9BQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "change-for-another-purpose",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"E2uGmPnS1RdmJMZ2l3gZw5kK8xJUSAPSYKn4TEj1AfXevXdEsAgRcx9xQofQmM95YZa_fIj5MP6TsbEt3cYuBA\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"s-beFHieqoJswFP0eLhALHMXy145U1VWjA9T1fQPXfeMD6ZtqGYi77gv4ba3xEJ2YKHvl5Missf3mS1XXseXBg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "change-with-another-key-in-it",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"4vBPnG4CUWAzxCHILOWPL-4Kd9qRHVssPuFq4zmbbmGKswGu8R6nfYXhKhvPidgt_hxYVQjjjZEwmM_pxi01Bw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_signature"
+    },
+    {
+      "id": "no-json",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "<!doctype html><title>404</title>",
+      "error": "not_a_list"
+    },
+    {
+      "id": "no-object",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "[]",
+      "error": "not_a_list"
+    },
+    {
+      "id": "name-twice",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320,\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "fraction",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"mjQZu3g2Q9FkdvF8aCufj7R_zuxj4IwG4575023erhSyObNmit20LonCEfQLEnBy5EfA9EphRxJR9RsZ_rX5BQ\",\"size\":73400320.0,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "next-keys-empty",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"ux6GDzOomdki03ntYELkA4eGajSsgr4aHzbiq3C5M_lHH6sZDIVNelKM56U9eq2F0oVoV0cIkj_KNb5RQr23Aw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "next-keys-too-many",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"n9241J6AKF4jcPFlWecqc9XQgdR--6ngB0MqXALnJUB63_O0-SXB9JYtHrg-brZn11W3hILT7fO7CMx59c89Dw\",\"ts\":0,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"XU_v6FLG7UlTo4xmqP3FEsw15ovVID0jAKXRQGVPa57dBDYcCm--Ecjt_gol3-4Js2fLLaCp_V0pJUVlHRN_Bg\",\"ts\":1,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"Fw-30yrAXWyPlSIvqjvVsrbzqSjxJgSs7lv9_R39IPbccGMSPEkI3DK17hsezD3HLlIPmZyWBf5cbE3rkk44Bw\",\"ts\":2,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"_mNsfpQqLUiIw7Bp0KLRlaP6CX_5r11wCQgxnn88Jyr9tyv39dVSp7M-LAvPh7W-GyEZS7GHqBo2MmJPgUcpBg\",\"ts\":3,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"DWXzhWHQVHUtlvTFQGkeXjhDfJunyfo5uAxPYixfUt0timaJ1Tx5fGhTOFTWhy1IaF8bwCizXTukmqep-S_jDg\",\"ts\":4,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"SF33OiQBsxfMe7eZRcC4BjmhqLc127dlQXYc5UmUJ37vCSwx16TX_PGvDz72YG872shxOVIUqKDaFlQbIBUoBw\",\"ts\":5,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"-lJXI635nGFwyTbnCa237vSxyQg_4f707oe8-9FcB5LNVMI6d5PFiIV4p4-xGkQi-dJmxVY9991KliSAK2NgBQ\",\"ts\":6,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"XZwcy4rW8CcjiUgD8qQhxq93DytuRQdGqta72KVtxmI5mBO-tiw4Im304pqcemdSJ1rcKA4xEB-nsNkIeiyyCg\",\"ts\":7,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"Ie9CWorQwaQl-Y5EGfXc-WPzjzoX2cDbtffv2DXgurg-W1S1BbmKR7K5j5LTBiN-zrSsMADMC6moTrZi_JLeBg\",\"ts\":8,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"a83V0XerudzoB5X_VyvF0kL6z2IBbqni40JWowGo72Me4SP4aR4aRVOM1Ldp-nqiezwIqrUifSLHED31qI8xDw\",\"ts\":9,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"gPUN8KHrwC6SyiyPMeTtgRfPcW0DyNGDa7rLOaFQDl27D6MSvYAvZNryZhX-71B-dMr04sV2JQbEMEyvgrt1Dw\",\"ts\":10,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"IxHHhVcAyQu_qZLp1kZXV66ImPaGp6UqDT5OCQadfWGeiDzf5JDxCNb0X39dbgx1RsOaB3rK8iJNJvjafpejBw\",\"ts\":11,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"52_yl4dXLBHnI-uYOi_LYAA7NLiGeuyN6LIcpsQcuj4169ekQ7OPNU4Lt62tZY9mv0xHiIkAP_a6YQjqKHAqDQ\",\"ts\":12,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"3x7fStAw0hLqCdZAHinZEigewMw757pQof6IFMwZS3sGhveevKRLSQtzKHosm4se0clnCIIi5_O_VwhCd6iXBw\",\"ts\":13,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"EFOGQ6InZz1oHIDuvfmjDQhamr5f3HeYN_SybIN1D7gfHTQu0Gh1uu36hdOPFfxlhaGv2kN2_NveCMh8fRlGCA\",\"ts\":14,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"PLWvs11hyWR8DW3teqweFcepRmcbJ7SAYm8ZmagHdfNzUWBbGyOJOJLfPqL05QVNkYbDDQnv9i3MXnZzw7LgAw\",\"ts\":15,\"v\":1},{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"op66dnM_p4sxSwEN468M2q9Po2IMjeQ6I0AiN91AXl0\",\"sig\":\"NlqzSyTNJJ0jT8WqmDV879lktvoh-dKtzhEDQRV9Q5uDlzlcBwAf-dHk733AVuW5kEXrWe4JvQRYZQjcDtQkBA\",\"ts\":16,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"rSS5RF0wxgfuWVlomqSOX_YL7h24nkpsxxxJi23JRe3TK3RdIXBZv6mExtFSb6JptdVcOnHLW4J-wsNeoLPnCw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "next-keys-no-list",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"t9Rq_iOZpY78qU3AbBNChOG10RBgmkEb2IM2d3pQEz_Bn9r6BK9ATf9W4Y-7-dk7f-QqIR0ZmP4LaMU3OvJ8CQ\",\"ts\":1800000000000,\"v\":1},\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"6FZS3Erq_ArSJX75qKHCfBp31wHuV8RHgbQe1tW4J7jxGtOINgjoi-1_Gs1tqemJZo81lWq86S0Vk6e9-E6pCA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "next-keys-no-object",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[\"b\"],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"W0hq4XBXXHwDHACChywjCakFJYGCvpZgopufTq3MTkjchDHGvoVzmatIaiyuUdG42dgu6SAdLo7QPRxiGxt6Cg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "next-keys-without-a-version",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"I2ceIbPDEDUJDx9KQMpM3ta2aczuYSNBqrRL5ZwMmYM\",\"sig\":\"shqp8e-VmhmJB2R7hhklP1qbgOsumVFqtnkg0x8xMni6PIN9g7oK-1L2vavIkdCD9t2UIOguzb-8O7HkTFBCCg\",\"ts\":1800000000000}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"LLNY9Iz9br4U8lbri8XZl8HjcSuOmLwBEqhWrasxt7V3VNTHhBWzaWhHgz0-KOqUQPko2GdpEGyUaC-JLYgDDw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "next-keys-short-key",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"next_keys\":[{\"ctx\":\"usir:release-key-rotation:v1\",\"public_key\":\"AAAA\",\"sig\":\"ou_xF27T1Ma6E-PVc60cmpCofAPTJYHLJLg6429cMzkPGT3Q_yOASLJOll6duCyVDcrUAp7fKRSQjEIbeoiuAg\",\"ts\":1800000000000,\"v\":1}],\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"PgZRaPTyi5oWmL749eQTTXAdA5RQNm-qyc7HIkKChOMbbf1b7B3DXdKWvhswaahbI7wc_IWtHV_ExE2WBK9dDw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "not_a_list"
+    },
+    {
+      "id": "version-missing",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"ZtqBYB3pxmFCO723Mv2iqeuuZgVx80CQiORwlvA9Ho2CdiRtj1SBQbxItiPsWC-9fafkk_VDfuFgk0yG7vPDBg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "version-code-as-text",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"_R2gja-GnyZ-iDNsZuSX9ma4eRYHuHFoVKHSSHvsiXQQ48z9xHcuWnRdX8SMe73g6mjF5IBVJVZyFPI3AVlCAg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":\"12\",\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "version-code-zero",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":0,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"jmSpupgGZC_iz7jVjHk3O5HeT-uFNUZvriedTODDfXRZendTrrVkuvzu-uRXRZ7CrtNCWzweM9freynTXz-4Bg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":0,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "version-name-blank",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"rke6v8PocfVESaInBlzWaW9io39cIqFQiXO0ACwSWxhXU_coXS-IPIPtL7wXBB54G6wllLpSc8Fx1ElhO1xlCA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\" \"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "version-name-too-long",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"2eIwsjf8iNdBtwpQD_olbtB9RB3E7PgGXWbD4wBt6yHkUtdagDNsDlRU61mfG8_BLw1Qg-xfF-GlX4h7LI-GBQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"11111111111111111111111111111111111111111111111111111111111111111\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "minimum-beyond-the-version",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":13,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"CvQAHNuPWQ5yyGYVfXHjBByXo4nPD254XPl9SXYlU9Xr1yb37yS0EP29lx4mfLvZu9iIMqIUiofunvRlCWfmDw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "address-without-tls",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"VBI4HaJOXxL3MTn6p2Y8a8tw__PAxgzEyPY478kVIb-7NII-n7MBLWuEymqlB8R2OngfQqFAILxglkxFJdN3Aw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"http://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "address-with-a-login",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"gg3wiZr_fjJnC6eochWpnjVSILYPOb3XNuCkYkGhhGptuIFMyslxrYAMWASDT6YaHSVmFmhZik6kMWyvxM5iAA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example@files.example.net/usir.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "address-with-a-fragment",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"5cBCk-_kFYa3kJ3YEPuX81oAbTnjyW4B-l3FkfC64GAPXxM_Ikkk3pJsz4RfgW3UFDBuV-bnXm-LqW9aWHvpCg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk#now\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "address-without-a-host",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"22ZVqFzzNiMtFb6ftKKcBz4jU_Ro5JBlgtDNVqcjiPetqPVX59WB--ThaJA4RsP8_GIcHz3V5OpdrmKudwauAA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https:///usir.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "hash-in-capitals",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"F684075D3225B662CCEA67FBAA8EFC68E9A97B58C69DA09E6A6D101F5EA85570\",\"sig\":\"itkyKpz_9Y-4vqy8_ZfXS-H3tPNWScUGS7nLFBqEFAzLzSGN14wXLid3HqYPVimLKsLh42sPbct49IbuzUPYCw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "size-zero",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"Xk0pwp963ICs36lWnEJTDK54rr7qnSwevD2QOd4UR-kIanfSvbs_bJh6G__JLJ0K1MgfNFxPstajbg4caLsYAw\",\"size\":0,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "minimum-android-zero",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_sdk\":0,\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"fbldER_2CM3HsSP-0Av5iBU-DiFi0CM-eN0HfxsRILKr8wRTBCcQE2yQUhenOc4BDiC9YhreAR_36UsyxWmaAw\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "minimum-android-as-text",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_sdk\":\"29\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"JEw2d1DF5fvLwr70ny0AOMHO59vf3bwzihFvLlY99eQVS6qo2-rcWTqan59TX6fOMr2tjfuWidjqBD_qSqfSAg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "notes-only-in-chinese",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"9vbR5AKPeJawGZ48iyTjZk3Avw8_B_Tamkdi7Wqk3C34AnDOTZjwdkehpRXg5v4gkLhY3J_zmZuk14H7JRfWAg\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "notes-blank",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"\\n\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"X1L0JANS95WX8sZvQebojf9PCSnlaZVoCj3aRiukQ6PawZhWZJgIBLLksMSuozmwxQNkplXBxuMrwnMyoawhBA\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "notes-too-long",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"iolYNASOzwM-YU3LIoIO8MzPPNSU3PFrpJjl-MLAKMMCarKRPw1mSpV4i-SyQAFJGv1h2ruoOyRLlPg6L3tCCQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
+      "id": "time-missing",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"JDFaZ7EigPHnhyfwDvY-WaKIW3JVAkuHAQ8NMou0DE-plmgqWQMnhW1eyUr_h3YcGGL50QkgyeZKe7pMNYJpAg\",\"size\":73400320,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    }
+  ]
+}

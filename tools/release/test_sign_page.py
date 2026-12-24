@@ -424,12 +424,13 @@ def test_only_what_somebody_else_has_looked_at(owner: Owner) -> None:
 
 
 def test_everything_that_is_signed_is_shown(owner: Owner) -> None:
-    shown = owner.paste(json.dumps({**RELEASE, "surprise": {"<i>b</i>": [1, "二"]}}, ensure_ascii=False))
+    shown = owner.paste(json.dumps({**RELEASE, "min_sdk": 26, "surprise": {"<i>b</i>": [1, "二"]}}, ensure_ascii=False))
     assert shown.startswith("安卓 App 1.2.0（版本号 12）")
     for text in ("1.2.0", "https://usir.example/android/usir-1.2.0.apk", "ab" * 32, "52428800", "（1798000000000）"):
         assert text in shown
     # As text, not as HTML.
     assert "[zh-Hans]\n修好了<b>两处</b>错误\n更省电" in shown and 'surprise\t{"<i>b</i>":[1,"二"]}' in shown
+    assert "要求的安卓系统（API 级别）\t26" in shown
 
     key = {"v": 1, "ctx": "usir:release-key-rotation:v1", "public_key": "A" * 43, "ts": 1798000000000}
     shown = owner.paste(json.dumps(key))

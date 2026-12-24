@@ -115,6 +115,9 @@ export function readRelease(text: string, trusted: string): AndroidRelease {
   if (field(list, "min_version_code", isCount, "a version code") > versionCode) {
     throw new ReleaseError("min_version_code asks for a version that is not there yet");
   }
+  if (list.has("min_sdk")) {
+    field(list, "min_sdk", isCount, "an API level");
+  }
   const address = field(list, "url", matches(/^https:\/\/[^\s]+$/), "an https address");
   const url = URL.canParse(address) ? new URL(address) : null;
   if (url === null || url.href !== address || `${url.username}${url.password}${url.hash}` !== "") {

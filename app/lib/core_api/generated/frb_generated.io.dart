@@ -21,6 +21,7 @@ import 'api/security.dart';
 import 'api/selfcheck.dart';
 import 'api/settings.dart';
 import 'api/task.dart';
+import 'api/updates.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -133,6 +134,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_TransferTaskPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferTaskPtr;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_UpdatesApiPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApiPtr;
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_UsirAppPtr => wire
@@ -282,6 +287,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   TransferTask
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferTask(
+    dynamic raw,
+  );
+
+  @protected
+  UpdatesApi
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
     dynamic raw,
   );
 
@@ -436,10 +447,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  UpdatesApi
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    dynamic raw,
+  );
+
+  @protected
   UsirApp
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     dynamic raw,
   );
+
+  @protected
+  Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
 
   @protected
   AuthApi
@@ -586,6 +606,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  UpdatesApi
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    dynamic raw,
+  );
+
+  @protected
   UsirApp
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     dynamic raw,
@@ -683,6 +709,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<AppUpdate?>
+  dco_decode_StreamSink_opt_box_autoadd_app_update_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<OwnProfile?>
   dco_decode_StreamSink_opt_box_autoadd_own_profile_Sse(dynamic raw);
 
@@ -745,6 +775,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppLanguage dco_decode_app_language(dynamic raw);
 
   @protected
+  AppUpdate dco_decode_app_update(dynamic raw);
+
+  @protected
   ApplicationListDiff dco_decode_application_list_diff(dynamic raw);
 
   @protected
@@ -797,6 +830,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppLanguage dco_decode_box_autoadd_app_language(dynamic raw);
+
+  @protected
+  AppUpdate dco_decode_box_autoadd_app_update(dynamic raw);
 
   @protected
   AttachmentInfo dco_decode_box_autoadd_attachment_info(dynamic raw);
@@ -878,6 +914,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   IdentityChange dco_decode_box_autoadd_identity_change(dynamic raw);
+
+  @protected
+  InstalledApp dco_decode_box_autoadd_installed_app(dynamic raw);
 
   @protected
   InviteStop dco_decode_box_autoadd_invite_stop(dynamic raw);
@@ -1194,6 +1233,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IdentityChange dco_decode_identity_change(dynamic raw);
 
   @protected
+  InstalledApp dco_decode_installed_app(dynamic raw);
+
+  @protected
   InviteBatch dco_decode_invite_batch(dynamic raw);
 
   @protected
@@ -1344,6 +1386,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ReceivedReportListDiff> dco_decode_list_received_report_list_diff(
     dynamic raw,
   );
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
   List<ReportPerson> dco_decode_list_report_person(dynamic raw);
@@ -1526,6 +1571,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppLanguage? dco_decode_opt_box_autoadd_app_language(dynamic raw);
 
   @protected
+  AppUpdate? dco_decode_opt_box_autoadd_app_update(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -1665,6 +1713,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReceivedReportListDiff dco_decode_received_report_list_diff(dynamic raw);
+
+  @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
   RecoveryState dco_decode_recovery_state(dynamic raw);
@@ -1964,6 +2015,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  UpdatesApi
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   UsirApp
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     SseDeserializer deserializer,
@@ -2114,8 +2171,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  UpdatesApi
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   UsirApp
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Map<String, String> sse_decode_Map_String_String_None(
     SseDeserializer deserializer,
   );
 
@@ -2264,6 +2332,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  UpdatesApi
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   UsirApp
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     SseDeserializer deserializer,
@@ -2375,6 +2449,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<AppUpdate?>
+  sse_decode_StreamSink_opt_box_autoadd_app_update_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<OwnProfile?>
   sse_decode_StreamSink_opt_box_autoadd_own_profile_Sse(
     SseDeserializer deserializer,
@@ -2449,6 +2529,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppLanguage sse_decode_app_language(SseDeserializer deserializer);
 
   @protected
+  AppUpdate sse_decode_app_update(SseDeserializer deserializer);
+
+  @protected
   ApplicationListDiff sse_decode_application_list_diff(
     SseDeserializer deserializer,
   );
@@ -2507,6 +2590,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AppLanguage sse_decode_box_autoadd_app_language(SseDeserializer deserializer);
+
+  @protected
+  AppUpdate sse_decode_box_autoadd_app_update(SseDeserializer deserializer);
 
   @protected
   AttachmentInfo sse_decode_box_autoadd_attachment_info(
@@ -2616,6 +2702,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   IdentityChange sse_decode_box_autoadd_identity_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  InstalledApp sse_decode_box_autoadd_installed_app(
     SseDeserializer deserializer,
   );
 
@@ -2980,6 +3071,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   IdentityChange sse_decode_identity_change(SseDeserializer deserializer);
 
   @protected
+  InstalledApp sse_decode_installed_app(SseDeserializer deserializer);
+
+  @protected
   InviteBatch sse_decode_invite_batch(SseDeserializer deserializer);
 
   @protected
@@ -3180,6 +3274,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ReceivedReportListDiff> sse_decode_list_received_report_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(
     SseDeserializer deserializer,
   );
 
@@ -3388,6 +3487,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AppUpdate? sse_decode_opt_box_autoadd_app_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -3579,6 +3683,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReceivedReportListDiff sse_decode_received_report_list_diff(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  (String, String) sse_decode_record_string_string(
     SseDeserializer deserializer,
   );
 
@@ -3912,6 +4021,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    UpdatesApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     UsirApp self,
     SseSerializer serializer,
@@ -4087,8 +4203,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    UpdatesApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     UsirApp self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_String_None(
+    Map<String, String> self,
     SseSerializer serializer,
   );
 
@@ -4262,6 +4391,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    UpdatesApi self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
     UsirApp self,
     SseSerializer serializer,
@@ -4394,6 +4530,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_opt_box_autoadd_app_update_Sse(
+    RustStreamSink<AppUpdate?> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_opt_box_autoadd_own_profile_Sse(
     RustStreamSink<OwnProfile?> self,
     SseSerializer serializer,
@@ -4478,6 +4620,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_language(AppLanguage self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_update(AppUpdate self, SseSerializer serializer);
+
+  @protected
   void sse_encode_application_list_diff(
     ApplicationListDiff self,
     SseSerializer serializer,
@@ -4557,6 +4702,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_app_language(
     AppLanguage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_app_update(
+    AppUpdate self,
     SseSerializer serializer,
   );
 
@@ -4713,6 +4864,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_identity_change(
     IdentityChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_installed_app(
+    InstalledApp self,
     SseSerializer serializer,
   );
 
@@ -5206,6 +5363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_installed_app(InstalledApp self, SseSerializer serializer);
+
+  @protected
   void sse_encode_invite_batch(InviteBatch self, SseSerializer serializer);
 
   @protected
@@ -5476,6 +5636,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_report_person(
     List<ReportPerson> self,
     SseSerializer serializer,
@@ -5733,6 +5899,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_app_update(
+    AppUpdate? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
@@ -5969,6 +6141,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_received_report_list_diff(
     ReceivedReportListDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
     SseSerializer serializer,
   );
 
@@ -6993,6 +7171,40 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferTask =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferTaskPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApiPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApiPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApiPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_usir_app_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApi =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUpdatesApiPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void

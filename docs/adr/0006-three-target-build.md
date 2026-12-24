@@ -30,6 +30,7 @@
    - Android 的 debug 构建不再另外编 32 位的 `android-x86`；只接受 `android-arm64` 和 `android-x64`，所有构建命令都带 `--target-platform`。这项检查放在编译核心库的任务里，IDE 同步和 `dependencies` 这类不编译的 Gradle 任务照常可用。
    - `build_pod.sh` 不再把整个编译环境（`env`）打印进构建日志。
    - iOS 的 podspec 补上静态库要的系统框架，清单由 mobile-build 的 ios 任务用 `--print native-static-libs` 核对。
+   - Android 上可以带 Cargo 的特性编译（`cargokit { features = … }`），官网版的 App 用它（ADR 0032）。
    - 去掉了只给 Linux、Windows 和 macOS 桌面用的 CMake 脚本和 Windows 的启动脚本；拷入的文件补上上游的许可证标识 `MIT OR Apache-2.0`。
 8. CI 上的模拟器：Android 的模拟器由 `tools/ci/android-emulator.sh` 启动，等到开机完成，最多 10 分钟，模拟器退出或超时就打印它的日志并失败。iOS 用和所选 Xcode 的模拟器 SDK 同一版本的系统（`tools/ci/ios_simulator.py`）：Xcode 16.4 配 iOS 26 的模拟器时，测试一直卡住到任务超时。flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟还没等到就结束这一次、关掉 App 重来，最多三次。每一步都有超时，模拟器上的测试日志在任务日志里摘出要点，失败时整份作为产物保存。
 
