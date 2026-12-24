@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.deploy.scripts import NO_OFFICIAL_SETTINGS, bash, configure
+from tests.deploy.scripts import bash, configure, summary
 
 
 def named(home: Path) -> str:
@@ -110,23 +110,6 @@ def test_every_address_is_told_from_what_is_none() -> None:
 
 
 def test_the_closing_notes_say_who_may_open_the_back_end() -> None:
-    def summary(addresses: str) -> str:
-        done = bash(
-            "install.sh",
-            ("summary",),
-            "summary",
-            env={
-                **NO_OFFICIAL_SETTINGS,
-                **{"HOME_DIR": "/opt/usir", "DOMAIN": "hs1.example.org", "TLS": "acme"},
-                **{"PUBLIC_IP": "192.0.2.10", "SMTP_HOST": "", "RESTORED": ""},
-                **{"NEW_BACKUP_KEY": "0", "NEW_SECRETS": "0", "LOGOUT_ALL": "0"},
-                **{"FIRST_INVITES": "", "FIRST_LINK": "", "ADMIN_FROM": addresses},
-            },
-        )
-        assert done.returncode == 0, done.stderr
-        return done.stdout
-
-    assert "只有这些地址打得开：203.0.113.7 2001:db8:1::/48。" in summary(
-        "203.0.113.7 2001:db8:1::/48"
-    )
-    assert "打得开" not in summary("")
+    addresses = "203.0.113.7 2001:db8:1::/48"
+    assert f"只有这些地址打得开：{addresses}。" in summary(ADMIN_FROM=addresses)
+    assert "打得开" not in summary()

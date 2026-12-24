@@ -137,17 +137,18 @@ fn session(device: &str) -> Session {
     }
 }
 
-/// Where the app of alice's phone has synced once and was ended.
+/// Where the app of alice's phone has synced once and was ended. What the app
+/// was still asking for by then went to a server of its own, not to `server`.
 async fn phone(server: &Server) -> (tempfile::TempDir, MatrixConfig) {
     let dir = tempfile::tempdir().expect("a directory");
-    let config = MatrixConfig::new(&server.url, dir.path());
-    let app = MatrixClient::new(config.clone(), &KEY).await.expect("open the client");
+    let config = MatrixConfig::new(&Server::start().url, dir.path());
+    let app = MatrixClient::new(config, &KEY).await.expect("open the client");
     app.restore_session(session("PHONE"))
         .await
         .expect("restore the session");
     app.sync_once(Duration::ZERO).await.expect("sync");
     drop(app);
-    server.requests();
+    let config = MatrixConfig::new(&server.url, dir.path());
     (dir, config)
 }
 

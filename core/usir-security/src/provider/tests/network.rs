@@ -28,7 +28,8 @@ use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
 use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
 use usir_types::crypto::{
-    OwnCrossSigning, PeerCrossSigning, PrivateKeys, RecoveryOutcome, RecoverySecret, RecoveryState, RoomKeysImported,
+    OwnCrossSigning, PeerCrossSigning, PrivateKeys, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
+    RoomKeysImported,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::IdentityPublicKey;
@@ -543,9 +544,23 @@ impl CryptoGateway for Keys {
         })
     }
 
+    fn read_recovery_key(&self, text: &str) -> Result<Option<RecoveryKey>> {
+        self.device.read_recovery_key(text)
+    }
+
     async fn recovery_state(&self) -> Result<RecoveryState> {
         let state = self.device.recovery_state();
         self.network.request("recovery_state", state).await
+    }
+
+    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+        let takes = self.device.recovery_takes_passphrase();
+        self.network.request("recovery_takes_passphrase", takes).await
+    }
+
+    async fn default_recovery_key_id(&self) -> Result<Option<String>> {
+        let key_id = self.device.default_recovery_key_id();
+        self.network.request("default_recovery_key_id", key_id).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {

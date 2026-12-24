@@ -28,7 +28,8 @@ Configuration, under ``auth.updates``; without it the server asks nobody::
 
     updates:
       url: https://raw.githubusercontent.com/<project>/main/<path of release.json>
-      email: operator@example.org   # optional: whom to write to; needs auth.email
+
+The email goes to ``auth.operator_email`` (mail.py), if there is one.
 """
 
 from __future__ import annotations
@@ -66,10 +67,8 @@ MAX_RELEASE = 1_000_000
 HEADERS = {"Accept": "application/json", "User-Agent": "usir-server"}
 #: Where the last answer is kept, in ``usir_auth_meta``.
 META = "updates"
-_KEYS = frozenset({"url", "email"})
+_KEYS = frozenset({"url"})
 _DATE_RE = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}")
-#: One bare address; install.sh lets fewer through.
-_ADDRESS_RE = re.compile(r"[^\s@<>\"]+@[^\s@<>\"]+")
 
 
 @dataclass(frozen=True)
@@ -125,7 +124,6 @@ def latest_from(body: bytes, trusted: Sequence[str]) -> Release:
 @dataclass(frozen=True)
 class UpdatesConfig:
     url: str
-    email: str | None = None
 
 
 def parse_updates_config(raw: Any) -> UpdatesConfig:
@@ -137,12 +135,7 @@ def parse_updates_config(raw: Any) -> UpdatesConfig:
     url = raw.get("url")
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
         raise ValueError("auth.updates.url must be an https:// URL")
-    address = raw.get("email")
-    if address is not None and (
-        not isinstance(address, str) or _ADDRESS_RE.fullmatch(address) is None
-    ):
-        raise ValueError("auth.updates.email must be an address like operator@example.org")
-    return UpdatesConfig(url, address)
+    return UpdatesConfig(url)
 
 
 @dataclass(frozen=True)
@@ -161,12 +154,14 @@ class Updates:
         clock_ms: Callable[[], int],
         config: UpdatesConfig | None,
         mailer: Callable[[], Mailer | None],
+        operator: str | None,
         trusted: Sequence[str] | None = None,
     ) -> None:
         self._api = api
         self._clock_ms = clock_ms
         self._config = config
         self._mailer = mailer
+        self._operator = operator
         self._trusted = tuple(trusted) if trusted is not None else trusted_release_keys()
         max_bytes = server_release.MAX_BYTES if self._trusted else MAX_BYTES
         self.sender: HttpSender = TimedHttpSender(api, timeout_ms=TIMEOUT_MS, max_bytes=max_bytes)
@@ -226,7 +221,7 @@ class Updates:
             self.installed.release,
             latest.security,
         )
-        if known.told < latest.security and await self._tell(self._config.email):
+        if known.told < latest.security and await self._tell():
             await self._store(Known(latest, now, latest.security))
 
     async def _ask(self, url: str) -> Release | None:
@@ -246,9 +241,9 @@ class Updates:
     def _read(self, body: bytes) -> Release:
         return latest_from(body, self._trusted)
 
-    async def _tell(self, address: str | None) -> bool:
+    async def _tell(self) -> bool:
         """Whether the operator has been written to. If not, the next day's check tries again."""
-        mailer = self._mailer()
+        address, mailer = self._operator, self._mailer()
         if address is None or mailer is None:
             return False
         try:

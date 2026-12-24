@@ -10,11 +10,25 @@ class SceneDelegate: FlutterSceneDelegate {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     if let scene = scene as? UIWindowScene { ScreenCover.shared.start(in: scene) }
     connectionOptions.urlContexts.map(\.url).forEach(LinksChannel.shared.open)
+    connectionOptions.userActivities.forEach(open)
   }
 
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     super.scene(scene, openURLContexts: URLContexts)
     URLContexts.map(\.url).forEach(LinksChannel.shared.open)
+  }
+
+  override func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    super.scene(scene, continue: userActivity)
+    open(userActivity)
+  }
+
+  /// A link to the website that the system gives to the app and not to the
+  /// browser: `Runner.entitlements` names the domain, and the website says
+  /// which app may have which links.
+  private func open(_ activity: NSUserActivity) {
+    guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL else { return }
+    LinksChannel.shared.open(url)
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {

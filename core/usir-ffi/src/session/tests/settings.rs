@@ -9,7 +9,7 @@ use super::*;
 use crate::api::settings::{AppLanguage, NotificationContent, OwnProfile, Settings, SettingsApi};
 
 /// Waits until `shown` brings `expected`.
-async fn shows<T: PartialEq + std::fmt::Debug>(shown: &mut BoxStream<'static, T>, expected: T) {
+pub(super) async fn shows<T: PartialEq + std::fmt::Debug>(shown: &mut BoxStream<'static, T>, expected: T) {
     let is_there = async { while shown.next().await.expect("more to come") != expected {} };
     let limit = SystemClock.sleep(Duration::from_secs(10));
     tokio::select! {

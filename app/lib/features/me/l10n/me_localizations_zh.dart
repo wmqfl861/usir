@@ -107,6 +107,9 @@ class MeLocalizationsZh extends MeLocalizations {
   String get meCodeUnderWay => '正在更换密钥，换好了这里就有新的二维码。';
 
   @override
+  String get meCodeUnreadable => '这台手机现在读不出这个账号的密钥，所以没有二维码。';
+
+  @override
   String get meCodeRenewing => '正在更新二维码，一会儿就好。';
 
   @override

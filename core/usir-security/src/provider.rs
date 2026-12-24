@@ -25,9 +25,10 @@
 //!
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what it found out about its own identity that the
-//! user has to hear in `provider/standing.rs`; what goes into a backup besides
-//! the archive, and what comes from one, in `provider/backup.rs`; how the
-//! account's two phones know each other face to face in
+//! user has to hear in `provider/standing.rs`; the recovery key or password
+//! of a regular account in `provider/recovery.rs`; what goes into a backup
+//! besides the archive, and what comes from one, in `provider/backup.rs`; how
+//! the account's two phones know each other face to face in
 //! `provider/migration.rs`; how an old phone that verifies a new one hands
 //! over the record key as well in `provider/verification.rs`.
 //!
@@ -67,6 +68,7 @@ use crate::b64;
 use crate::canonical_json::Value;
 use crate::contacts::{self, Contact, Declared, Fetched, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey, VerifiedDeclaration};
+use crate::links::Site;
 use crate::mnemonic;
 use crate::own::{self, Own, OwnKey, Public, word_list};
 use crate::own_chain::{IDENTITY_CHAIN_SECRET, read_identity_chain};
@@ -79,12 +81,14 @@ use crate::stored_key::{StoredKey, key_identity_exists};
 mod backup;
 mod migration;
 mod record_key;
+mod recovery;
 mod set_up;
 mod standing;
 mod verification;
 
 pub(crate) use backup::KeysTaken;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
+pub use recovery::{KnownRecovery, Recovery};
 pub use set_up::SetUp;
 
 pub use crate::standing::{Concern, Standing};
@@ -125,6 +129,8 @@ pub struct DeviceIdentity {
     setting_up: AsyncMutex<()>,
     /// One at a time: a change of what [`Self::standing`] goes by.
     noting: AsyncMutex<()>,
+    /// One at a time: asking what recovers the account, and setting it.
+    recovering: AsyncMutex<()>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
 }
 
@@ -159,6 +165,7 @@ impl DeviceIdentity {
             record_key: AsyncMutex::default(),
             setting_up: AsyncMutex::default(),
             noting: AsyncMutex::default(),
+            recovering: AsyncMutex::default(),
             subscribers: Mutex::default(),
         }
     }
@@ -185,6 +192,23 @@ impl DeviceIdentity {
     /// The archive this device remembers in.
     pub(crate) fn archive(&self) -> &Arc<dyn Archive> {
         &self.archive
+    }
+
+    /// The logged-in account's own user link (`links.md`), whose QR code
+    /// others scan to verify it: with the keys that this device holds, never
+    /// with what a server shows. `None` while it holds none or cannot read its
+    /// key identity, and for an account that links cannot name.
+    pub async fn own_link(&self) -> Result<Option<String>> {
+        let no_key = [codes::KEY_IDENTITY_UNREADABLE, codes::KEY_IDENTITY_NEWER];
+        let account = match self.account().await {
+            Err(error) if no_key.contains(&error.code.as_str()) => return Ok(None),
+            account => account?,
+        };
+        let Some(owner) = account.owner() else {
+            return Ok(None);
+        };
+        let link = Site::OFFICIAL.user_link(owner.user.as_str(), &owner.master_key, owner.current_key.as_ref());
+        Ok(link.ok())
     }
 
     fn session_user(&self) -> Result<UserId> {

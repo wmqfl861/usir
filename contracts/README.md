@@ -42,6 +42,7 @@ python3 tools/gen_constants.py --release  # 还有占位值就失败，发布用
 | Python | `server/synapse-modules/usir_synapse/common/constants.py` | `server/synapse-modules/usir_synapse/common/error_codes.py` |
 | Dart | `app/lib/generated/usir_constants.g.dart` | `app/lib/generated/usir_error_codes.g.dart` |
 | TypeScript | `web/shared/constants.ts` | `web/shared/error_codes.ts` |
+| Xcode | `app/ios/Flutter/Website.xcconfig`，只有官网的域名 | |
 
 Rust 的两个文件由 0B 在 `usir-types` 的 `lib.rs` 里声明为模块（`pub mod constants; pub mod error_codes;`）。常量文件归 WP0；错误码的生成文件谁都可以重新生成（`shared`），改了错误码的工作包把它们一并提交。
 

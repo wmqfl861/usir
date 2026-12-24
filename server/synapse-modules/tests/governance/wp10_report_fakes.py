@@ -355,6 +355,7 @@ class World:
         *,
         evidence_key: str | None = EVIDENCE_KEY,
         directory_url: str | None = DIRECTORY_URL,
+        assertion_key: str | None = None,
         server_name: str = HERE,
     ) -> None:
         self.server_name = server_name
@@ -364,6 +365,8 @@ class World:
         governance: dict[str, Any] = {}
         if evidence_key is not None:
             governance["evidence_key"] = evidence_key
+        if assertion_key is not None:
+            governance["directory_assertion_key"] = assertion_key
         config: dict[str, Any] = {"subpackages": ["governance"], "governance": governance}
         if directory_url is not None:
             config["subpackages"].append("directory")

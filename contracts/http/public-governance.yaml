@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 public API - version, listing and report hand-over
-  version: 0.6.0
+  version: 0.6.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -233,8 +233,8 @@ components:
         One reported event or direct message after checking. megolm: decrypted with the
         message key the reporter handed over and checked (client-governance.yaml,
         MegolmEvidence). room: read from the server's own copy of an unencrypted room.
-        direct: a message that went over a direct connection, which no server has, so it
-        is only a lead.
+        direct: a message that only the reporter's phone could tell about
+        (client-governance.yaml, DirectEvidence), so it is only a lead.
       required: [type, status]
       properties:
         type: {enum: [megolm, room, direct]}

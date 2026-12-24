@@ -1,0 +1,28 @@
+[subject]
+U社 服务器有新的举报
+
+[subject_directory]
+U社 服务器有新的举报，或者等审核的社群
+
+[reports]
+${server_name} 上有 ${reports} 条举报等着处理，最早的一条是 ${oldest}（UTC）收到的。
+
+[no_reports]
+${server_name} 上没有等着处理的举报。
+
+[directory]
+社群目录里，等着审核的社群有 ${directory_review} 个，等着处理的举报有 ${directory_reports} 条。
+
+[directory_silent]
+社群目录刚才没有回答，那边有没有在等的，请到后台看。
+
+[closing]
+处理要登录后台。在服务器上运行下面这条，打开它给出的链接就登录了：
+
+usir-admin link --name <你的名字>
+
+邮件不加密，所以这里不写举报了谁、是谁举报的，也不写内容。
+
+这封邮件是这台服务器自己发的，有新的才发，每天最多一封。不想收，就在服务器上运行：
+
+usir-admin config set governance.report_emails=false

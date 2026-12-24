@@ -58,7 +58,7 @@ modules:
 | `deletion.py` | 删除一个房间，连同还在里面的成员：`await delete_room(api, 房间)`。Synapse 的管理接口先把本服务器的成员一个个移出，几千人的房间要很久；这里直接用 Synapse 内部的清除，再让 Synapse 不再相信它记得的、已经没有共同房间的人的设备名单（清除会跳过这一步，以后开始的私聊就会按旧名单加密）。它不通知任何人，只用于谁也不能再用、成员从别处知道已经结束的房间：解散的社群的频道和副本。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由真实 Synapse 上的 `tests/community/test_synapse_community.py`、`tests/retention/test_synapse_retention.py` 和两台服务器的 `tests/e2e/wp2/test_retention.py` 把关，设备名单那一步只有最后这个查得到 |
 | `devices.py` | 别的服务器的用户有哪些设备，Synapse 记着一份名单。`await recheck_devices(api, 账号们)` 让它不再把记着的当成最新的，下一次有人查就重新问对方的服务器，30 秒内没人查它自己也会去问；没有记着的账号和本服务器的账号不动。`dm` 在私聊开始时调用，`community` 在别的服务器的人进社群时调用，原因见下文“私聊的服务器端规则”。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_devices.py`（用到的两个方法还在不在）和两台服务器的 `tests/e2e/wp1/dm_rules.py`、`tests/e2e/wp2/test_federation.py` 把关 |
 | `lost_rooms.py` | 从备份恢复以后，找回备份之后才进的房间：私聊，和别的服务器上的社群。别的服务器都知道这里的人在里面，照样写来，Synapse 不认识这个房间，收下就丢掉。这里等它处理完一批事件，再向写来的服务器问房间的状态，里面有本服务器的用户在那段时间里签过名的加入，就让他经建房的服务器重新加入；频道回来以后，它的空间也这样找回来，别的频道由 App 自己加入。备份之前就有这里的人在里面的社群，频道由 Synapse 接上，空间没有人写，所以频道里来了消息时，向写来的服务器问一次空间最新的事件，缺的交给 Synapse。不知道的是哪一段时间，由 `after-restore.sql` 写进 `usir_common_restores`；从来没有恢复过的服务器什么也不做。什么样的加入算数，最多问多少，见威胁模型 wp1-login 的 T66。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_lost_rooms.py`（用到的方法还在不在）和两台服务器上的 `tests/e2e/wp2/test_recovery.py` 查 |
-| `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群、运营者经 `auth` 的后台接口做的改动（记进治理日志；这三个出错会传给调用方）、社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件（这四个只通知，出错只记日志） |
+| `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群、运营者经 `auth` 的后台接口做的改动（记进治理日志）、给运营者写信（留了邮箱时 `auth` 才登记，见下文“给运营者的邮件”），这四个出错会传给调用方；社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件，这四个只通知，出错只记日志 |
 | `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达、按编号读本服务器保存的事件（`event`：经房间的上下文接口，不带前后的事件、几乎不读房间状态，得到成员看到的客户端格式，撤回的事件是裁掉内容、带 `unsigned.redacted_because` 的那份；本服务器没有这个事件、或者它不在给出的房间里时为 `None`）。访问令牌只在内存里，日志里也没有：每次启动建一台新设备、换一个新令牌，管理接口答得上来以后把以前的设备都登出，所以数据库的旧副本里的令牌过了下一次启动就没有用；运行中被登出时，在另一台新设备上再登录一次 |
 | `http.py` | 向别的服务发 HTTP：`TimedHttpSender(api, timeout_ms=…, max_bytes=…)` 给整个来回一个期限，给应答一个大小上限（`HttpTimeout`、`ResponseTooLarge`）。Synapse 会把每个请求的网址写进日志，所以网址里不能有个人信息。`directory` 用它问官方目录，`auth` 用它取 Google 和 Apple 的公钥 |
 | `shared.py` | 几个请求同时要同一个结果时只做一次：`SharedCalls` 的 `await run(键, 调用)`，同一个键正在做时后来的等它的结果（或者错误），做完以后再来的重新做。不要用每个请求轮流拿的 `DeferredLock` 代替：等着的人发现结果已经有了、不再等就往下走时，Twisted 的锁一层套一层地叫醒下一个，一百多个就到了 Python 的递归上限，锁从此一直占着，之后的请求都没有应答 |
@@ -248,7 +248,7 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 项目方不知道谁装了服务器，所以服务器自己查（[ADR 0019](../../docs/adr/0019-newer-versions.md)）。配置了 `auth.updates` 时，模块每天从 `url` 读一次主干上的 `usir_synapse/release.json`，和自己包里的那一份比；请求不带服务器的任何信息，读不到就 6 小时后再试。
 
-- 缺安全更新（最新的 `security` 比自己的 `release` 大）时，每天记一条警告；配置了 `auth.updates.email` 和邮件服务器的，每个安全更新给它发一封信，没有发出去的第二天再发。
+- 缺安全更新（最新的 `security` 比自己的 `release` 大）时，每天记一条警告；写了 `auth.operator_email` 的，每个安全更新给它发一封信，没有发出去的第二天再发。
 - `GET /_usir/admin/v1/updates` 告诉后台自己是哪一版、最后一次查到是什么时候、有没有更新的（约定在 `admin-auth.yaml`）。
 - 上一次的结果存在 `usir_auth_meta` 里，重启以后不重新查，也不重发信。
 
@@ -256,10 +256,23 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
       auth:
         updates:
           url: https://raw.githubusercontent.com/wmqfl861/usir/main/server/synapse-modules/usir_synapse/release.json
-          email: operator@example.org   # 可以不写
 ```
 
 换了部署里固定的组件，或者修好了漏洞，就在同一个 PR 里加一版，做法见 [RELEASES.md](../deploy/RELEASES.md)。
+
+### 给运营者的邮件（`mail.py`）
+
+`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有两种，中文和英文都在同一封里：
+
+- 缺安全更新，每个安全更新一封，见上一节。
+- 有新的举报，每天最多一封，只写有几条、最早的一条是哪天收到的（需求 R10-11，`governance/letters.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 14 条）。后台同时管着社群目录的，另写目录里几条在等。可调数值 `governance.report_emails` 设成 `false` 就不发。
+
+别的子包要写信给运营者，用公共部分的钩子：`await ctx.hooks.write_to_operator(标题, 正文)`，邮件服务器没有收下就报错。没有留邮箱时谁也不登记它，所以先看 `owners` 是不是空的。邮件不加密，标题和正文里都不能有账号、名字和内容。
+
+```yaml
+      auth:
+        operator_email: operator@example.org
+```
 
 ## 通话中继（`usir_synapse/relay/`）
 

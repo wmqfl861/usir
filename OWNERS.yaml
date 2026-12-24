@@ -586,6 +586,9 @@ paths:
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成
+  - pattern: app/ios/Flutter/Website.xcconfig
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
   - pattern: app/lib/generated/usir_error_codes.g.dart
     owner: shared
     note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成
@@ -685,6 +688,10 @@ paths:
   # requirements and the plan and handed to the project owner (WP10).
   - pattern: docs/privacy/
     owner: wp10
+
+  # What the app stores want to know, and what the project answers (WP9).
+  - pattern: docs/stores/
+    owner: wp9
 
   # What to do in which order before the official server opens (WP10); every
   # work package keeps its own steps up to date.

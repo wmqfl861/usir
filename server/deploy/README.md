@@ -72,7 +72,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--invites N` | 第一次安装时发放的邀请码个数，默认 5 |
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-port`、`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
-| `--operator-email EMAIL` | 有安全更新时，服务器给这个地址发一封邮件（见“怎样知道有新版本”）。要有 `--smtp-host`。给空的值（`""`）就去掉 |
+| `--operator-email EMAIL` | 缺安全更新、有新的举报时，服务器给这个地址发邮件，见“怎样知道有新版本”和“怎样知道有新的举报”。要有 `--smtp-host`。给空的值（`""`）就去掉 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
 | `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架；目录有没有收下上架的社群、为什么没有收，在后台的“社群”页看。给空的值（`""`）就去掉 |
 | `--admin-from LIST` | 网页后台只让这些地址打开：IP 地址或者网段，用逗号分开，比如 `203.0.113.7,2001:db8:1::/48`，见“网页后台”。默认不限制。给空的值（`""`）就去掉 |
@@ -293,11 +293,28 @@ sudo /opt/usir.failed-20261219T080000Z/bin/upgrade \
 所以请设置邮件服务器，留一个常看的邮箱。安全更新请当天就装：修复一公开，怎样攻击也就公开了，别的服务器和路过的人都能拿没有升级的服务器来试。每个版本改了什么，见 [RELEASES.md](RELEASES.md)。
 
 ```sh
-sudo usir-admin upgrade --operator-email you@example.org   # 有安全更新时给我发邮件
+sudo usir-admin upgrade --operator-email you@example.org   # 缺安全更新、有新的举报时给我发邮件
 sudo usir-admin upgrade --update-check no                  # 不查，以后自己留意
 ```
 
 服务器连不上 `raw.githubusercontent.com` 时，自检会说查不到，这时也要自己留意。做法和理由见 [ADR 0019](../../docs/adr/0019-newer-versions.md)。
+
+### 怎样知道有新的举报
+
+用户的举报进网页后台的“举报”页。后台不会有人一直开着，所以设了邮件服务器、又用 `--operator-email` 留了邮箱的，有新的举报时会收到一封信：
+
+- 每天最多一封。没有新的就不发，上次说过的还没有处理，也不再催。
+- 只写有几条、最早的一条是哪天收到的。邮件不加密，经手的服务商都看得到，所以不写举报了谁、是谁举报的，也不写内容。
+- 信里没有要你点开的链接：登录后台照常在服务器上运行 `usir-admin link`。谁都能冒充这台服务器给你写信，信里有链接、要你登录或者付钱的，不是它发的。
+- 这台服务器的后台还管着社群目录的（见“社群目录”），信里另写目录里等审核的社群和待处理的举报各有几条，那边有新的也会发。
+
+不想收，就关掉，缺安全更新的信不受影响：
+
+```sh
+usir-admin config set governance.report_emails=false
+```
+
+没有设邮件服务器的收不到信，请自己看：每天打开一次后台的“概况”页，那里写着有几条待处理的举报。收得到信的隔几天也看一次，信可能进了垃圾邮件。发不出去的，日志里有一条警告，第二天再试。
 
 ### 日志里说社群里的改动被撤回了
 
@@ -556,6 +573,8 @@ origins = ["https://chat.example.org"]
 ```
 
 目录那边还要把这台服务器的公网地址写进 `[limits]` 的 `unlimited_callers`（IPv4 和 IPv6 都要）：用户的搜索都由这台服务器转发，在目录看来是同一个来源，不写的话会一起撞上每分钟的限额。
+
+目录那台机器用 `--admin-from` 限制了后台的，也要把这个地址写进去。后台的页面都由你的浏览器去问目录，只有给运营者的信里“目录有几条在等”是这台服务器自己去问的；没有写进去，信里就说目录没有回答。
 
 ### 官网
 
