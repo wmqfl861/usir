@@ -4,8 +4,9 @@
 # Installs the Flutter SDK of app/.flutter-version into $FLUTTER_HOME
 # (default ~/flutter) from Google's release bucket, checking the archive
 # against the SHA-256 pinned below, and puts it on the PATH of later CI
-# steps. A Flutter upgrade changes app/.flutter-version and the checksums
-# here together (from releases_<os>.json in the same bucket).
+# steps. There it replaces another version, anywhere else it leaves it alone.
+# A Flutter upgrade changes app/.flutter-version and the checksums here
+# together (from releases_<os>.json in the same bucket).
 #
 #   tools/ci/install-flutter.sh
 
@@ -37,6 +38,11 @@ if [ -x "$FLUTTER_HOME/bin/flutter" ]; then
 fi
 if grep -q "\"frameworkVersion\": \"$VERSION\"" <<<"$installed"; then
   echo "Flutter $VERSION already in $FLUTTER_HOME"
+elif [ "${GITHUB_ACTIONS:-}" != "true" ] && [ -n "$(ls -A "$FLUTTER_HOME" 2>/dev/null)" ]; then
+  # docs/building.md sends people here, and it may be the Flutter of their other apps.
+  echo "error: $FLUTTER_HOME is not Flutter $VERSION. Remove it, or choose another directory:" >&2
+  echo "  export FLUTTER_HOME=\"\$HOME/flutter-$VERSION\"" >&2
+  exit 1
 else
   tmp="$(mktemp -d)"
   file="$tmp/$(basename "$ARCHIVE")"

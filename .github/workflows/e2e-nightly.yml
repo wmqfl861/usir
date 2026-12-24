@@ -519,7 +519,11 @@ jobs:
   report:
     name: report
     needs: [devserver, resources, installed, two-servers, app]
-    if: failure() && github.event_name == 'schedule'
+    # A job that ran into its time limit ends as cancelled, not failed.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
+      || needs.resources.result != 'success' || needs.installed.result != 'success'
+      || needs.two-servers.result != 'success' || needs.app.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
