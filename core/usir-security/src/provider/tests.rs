@@ -1177,6 +1177,50 @@ fn what_the_user_accepted_is_kept_by_these_names() {
     });
 }
 
+/// The link to a contact is the one that they would hand on themselves, as
+/// long as what the user accepted of them goes with the chat's key.
+#[test]
+fn a_kept_link_names_what_the_user_accepted() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(487).await;
+        let carol = setup.regular_account("carol", 488).await;
+        let bob = setup.regular_account("bob", 489).await;
+        let (alice_id, carol_id) = (alice.user_id(), carol.user_id());
+        let own = async |phone: &Phone<'_, RealIdentityHarness>| phone.identity.own_link().await.unwrap().unwrap();
+        let link = async |user: &UserId, key: &MasterKey| kept_link(&*bob.identity.archive, user, key).await.unwrap();
+
+        let first = alice.master_key().await;
+        assert_eq!(link(&alice_id, &first).await, None, "nothing seen yet");
+        assert_eq!(
+            link(&carol_id, &carol.master_key().await).await,
+            Some(own(&carol).await)
+        );
+        assert_eq!(link(&carol_id, &MasterKey::new("no key")).await, None);
+
+        bob.check(&alice_id).await;
+        let first_link = Some(own(&alice).await);
+        assert_eq!(link(&alice_id, &first).await, first_link);
+
+        setup.rotate(&alice).await;
+        let second = alice.master_key().await;
+        let rotated = bob.check(&alice_id).await;
+        assert_eq!(link(&alice_id, &first).await, first_link, "seen, not accepted");
+        assert_eq!(link(&alice_id, &second).await, None, "seen, not accepted");
+        bob.confirm(&rotated).await;
+        assert_eq!(link(&alice_id, &first).await, None, "accepted");
+        assert_eq!(link(&alice_id, &second).await, Some(own(&alice).await), "accepted");
+
+        // Asks nobody, and what cannot be read has no key.
+        harness.network.requests();
+        let memory = root_record(contacts::root_id(&alice_id).unwrap());
+        bob.identity.write_record(memory, Some(b"{}".to_vec())).await.unwrap();
+        assert_eq!(link(&alice_id, &second).await, None, "cannot be read");
+        assert_eq!(harness.network.requests(), [""; 0]);
+    });
+}
+
 /// Forgetting the key identity leaves none of its secrets on the device.
 #[test]
 fn a_forgotten_key_identity_leaves_nothing_behind() {
