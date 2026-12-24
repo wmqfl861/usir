@@ -2,6 +2,8 @@
 #
 # Which pipeline runs for which changed paths (see tools/ci/changes.py).
 # Patterns use the same syntax as OWNERS.yaml (tools/ci/pathmatch.py).
+# `follow: WORKFLOW` stands for the workflow, the scripts of tests/e2e/ that it
+# runs, and all that these run and import: nobody has to add a new one here.
 # A change matching `all` runs every pipeline. A push to main uses the same
 # rules for everything since the last commit whose run passed; a manual run
 # runs every pipeline, and scheduled runs live in their own workflows.
@@ -77,10 +79,7 @@ pipelines:
     - tools/gen_constants.py
     # The install job runs WP1's backup, restore and upgrade of its server, and
     # switches the push gateway on and off there.
-    - tests/e2e/wp1/backup_restore.sh
-    - tests/e2e/wp1/restore_clients.py
-    - tests/e2e/wp1/push_gateway.sh
-    - tests/e2e/wp1/push_gateway.py
+    - follow: .github/workflows/server.yml
     # What that job installs it from and upgrades it with, and the network it does so in.
     - tools/release/server_package.py
     - tools/release/server_package.txt
@@ -88,7 +87,6 @@ pipelines:
     - tools/release/check_upgrade.sh
     - tools/requirements.txt
     - tools/ci/own-network.sh
-    - .github/workflows/server.yml
   directory:
     - server/directory/
     # Compiled into the directory with #[path].
@@ -131,21 +129,11 @@ pipelines:
     - tools/dev/
     - tools/ci/cargo_test.py
     - tools/ci/runner-info.sh
-    # The app's scenarios on these servers (WP7, WP8). Its pages are not here: every
-    # change of them runs the same scenarios on the mock core
+    # The app's scenarios on these servers (WP7, WP8, WP10). Its pages are not among
+    # them: every change of them runs the same scenarios on the mock core
     # (app/test/shell/usir_shell_test.dart, scenario_test.dart of app/test/features/).
-    - app/integration_test/server_test.dart
-    - app/integration_test/two_people_test.dart
-    - app/test/scenarios/
-    - app/test/support/core_harness.dart
-    - app/test/support/dev_server.dart
-    - tests/e2e/wp7/
-    - tests/e2e/wp8/
-    # What the two people's scenario runs at its end (WP10).
-    - tests/e2e/wp10/app_report.py
-    - tests/e2e/wp10/devenv.py
+    - follow: .github/workflows/integration.yml
     - tools/ci/install-flutter.sh
-    - .github/workflows/integration.yml
   app:
     # The app on its own: its tests run on the mock core, so a change to core/
     # alone cannot break them.
