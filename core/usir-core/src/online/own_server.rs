@@ -20,6 +20,7 @@ use usir_types::{Archive, Clock, Result, UsirError};
 
 use super::Online;
 use super::present::{Present, changes_only, together, values};
+use super::set_up::Contact;
 use super::settings::{Seen, all_seen};
 use crate::account::{Account, Login};
 
@@ -79,17 +80,17 @@ pub(super) async fn last_known(archive: &SqlArchive) -> Option<ServerInfo> {
 }
 
 /// Asks the server of `login` when it is time to, each time that it turns out
-/// to be `there`, and tells `says`.
+/// to be there, and tells `says`.
 pub(super) async fn keep_up(
     login: Login,
     archive: Arc<SqlArchive>,
     says: watch::Sender<Option<ServerInfo>>,
-    mut there: watch::Receiver<()>,
+    mut contact: watch::Receiver<Contact>,
     account: Account,
     clock: Arc<dyn Clock>,
 ) {
     let mut due = clock.now();
-    while there.changed().await.is_ok() {
+    while contact.changed().await.is_ok() {
         if clock.now() < due {
             continue;
         }

@@ -120,8 +120,8 @@ impl Work {
                         }
                         *up_to_date = true;
                         self.show(Connection::Connected);
-                        at_work.connected();
                         self.look_for_new_phone(login, lookout).await;
+                        at_work.connected();
                     }
                 }
                 // After a change of the phone a failure says nothing, and
