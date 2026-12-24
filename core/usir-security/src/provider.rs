@@ -197,8 +197,8 @@ impl DeviceIdentity {
 
     /// The logged-in account's own user link (`links.md`), whose QR code
     /// others scan to verify it: with the keys that this device holds, never
-    /// with what a server shows. `None` while it holds none or cannot read the
-    /// key of its key identity, and for an account that links cannot name.
+    /// with what a server shows. `None` while it holds none or cannot read its
+    /// key identity, and for an account that links cannot name.
     pub async fn own_link(&self) -> Result<Option<String>> {
         let no_key = [codes::KEY_IDENTITY_UNREADABLE, codes::KEY_IDENTITY_NEWER];
         let account = match self.account().await {

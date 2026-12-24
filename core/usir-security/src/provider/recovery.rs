@@ -130,15 +130,22 @@ impl DeviceIdentity {
             return Ok(());
         }
         let half_set = self.half_set().await?;
-        let has = match self.crypto.recovery_state().await? {
-            _ if half_set.is_some() => Recovery::Missing,
+        let has = match half_set {
+            Some(_) => Recovery::Missing,
+            None => self.shown_recovery().await?,
+        };
+        self.keep_recovery(has, half_set).await
+    }
+
+    /// What the server shows.
+    async fn shown_recovery(&self) -> Result<Recovery> {
+        Ok(match self.crypto.recovery_state().await? {
             RecoveryState::Enabled if self.crypto.recovery_takes_passphrase().await? => Recovery::Password,
             RecoveryState::Enabled => Recovery::Key,
             // What is there does not bring everything back, and only setting
             // it again helps.
             RecoveryState::Disabled | RecoveryState::Incomplete => Recovery::Missing,
-        };
-        self.keep_recovery(has, half_set).await
+        })
     }
 
     /// The user has read that it is missing, and wants to hear no more of it
