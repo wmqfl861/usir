@@ -379,6 +379,74 @@ void main() {
     await reader.window.fillGap(gapId: 'gap');
     await pumpEventQueue();
     expect(reader.ids, ['old', for (var i = 0; i < 150; i++) 'm$i', 'new']);
+    // The user had read all of it.
+    expect(reader.window.place(), const WindowPlace());
+    expect(conversation.current.unread, 0);
+  });
+
+  group('a gap after what the user has read', () {
+    List<TimelineItem> all(List<MessageView> messages) => [
+      for (final message in messages) TimelineItem.message(message: message),
+    ];
+    final around = [
+      ...all([_message('old', at: 1)]),
+      const TimelineItem.gap(id: 'gap', state: GapState.open()),
+      ...all([_message('new1'), _message('new2'), _message('new3')]),
+    ];
+    WindowPlace at(String id) => WindowPlace(messageId: id, firstUnread: id);
+
+    test('is where what is unread begins', () async {
+      final conversation = MockConversation(
+        'c',
+        items: around,
+        gaps: {
+          'gap': [
+            ...all([_message('mine', outgoing: true)]),
+            ..._messages(120),
+            ...all([_message('hint', mentionsMe: true)]),
+          ],
+        },
+        state: _state(unread: 3),
+      );
+      final window = await conversation.openWindow(
+        start: const WindowStart.firstUnread(),
+      );
+      final other = await conversation.openWindow(
+        start: const WindowStart.message(messageId: 'new2'),
+      );
+      expect(window.place(), at('gap'));
+
+      // The latest of what is missing come first.
+      await window.fillGap(gapId: 'gap');
+      expect(window.place(), at('gap'));
+      expect(conversation.current.unread, 103);
+      expect(conversation.current.unreadMentions, 1);
+
+      await window.fillGap(gapId: 'gap');
+      expect(window.place(), at('m0'));
+      expect(
+        other.place(),
+        const WindowPlace(messageId: 'new2', firstUnread: 'm0'),
+      );
+      expect(conversation.current.unread, 124);
+    });
+
+    test('is read once the user has gone past it', () async {
+      final conversation = MockConversation(
+        'c',
+        items: around,
+        gaps: {'gap': _messages(20)},
+        state: _state(unread: 3),
+      );
+      final window = await conversation.openWindow(
+        start: const WindowStart.firstUnread(),
+      );
+      await conversation.markRead(messageId: 'new1');
+      await window.fillGap(gapId: 'gap');
+      expect(conversation.current.unread, 2);
+      // It was unread when the window opened.
+      expect(window.place(), at('m0'));
+    });
   });
 
   group('sending', () {

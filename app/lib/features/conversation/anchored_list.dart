@@ -30,6 +30,7 @@ class AnchoredList extends StatefulWidget {
     required this.ids,
     required this.itemBuilder,
     this.start = const ListPlace.end(),
+    this.startWaits = false,
     this.follow = true,
     this.above,
     this.below,
@@ -46,6 +47,12 @@ class AnchoredList extends StatefulWidget {
   /// Where the list opens. It goes there again when nothing that was on the
   /// screen is left after a change.
   final ListPlace start;
+
+  /// Whether items are still to come at [start], or below it. As long as it
+  /// is on the screen, it is then what stays in place, also at the end of the
+  /// list. If another item is [start] once they are here, that one takes its
+  /// place.
+  final bool startWaits;
 
   /// Whether new items at the end come into view while the user is there.
   final bool follow;
@@ -176,7 +183,11 @@ class AnchoredListState extends State<AnchoredList> {
     final rows = _rows;
     _setRows();
     if (!listEquals(rows, _rows)) {
-      _hold(rows, following: oldWidget.follow);
+      _hold(
+        rows,
+        following: oldWidget.follow,
+        start: oldWidget.startWaits ? oldWidget.start.id : null,
+      );
       _askForLayout();
       _reported = null;
     }
@@ -248,13 +259,15 @@ class AnchoredListState extends State<AnchoredList> {
       _olderKey.currentContext?.findRenderObject()?.markNeedsLayout();
 
   /// Chooses the line for the rows that there are now in place of [rows],
-  /// so that what is on the screen stays there.
-  void _hold(List<String> rows, {required bool following}) {
+  /// so that what is on the screen stays there: before all the item [start],
+  /// if there is one at which others were still to come.
+  void _hold(List<String> rows, {required bool following, String? start}) {
     if (_place case final place?) return _go(place);
     // Behind another page a change may come before the last one was laid out.
     // Only what was kept for that one says what is on the screen then.
     final laidOut = _before == null;
     final before = _before ??= _onScreen(rows, following: following);
+    if (start != null && !_goingToEnd && _holdStart(before, start)) return;
     if (before.fromEnd case final distance?) {
       _line = _rows.length;
       _position.correctTo(distance);
@@ -288,6 +301,29 @@ class AnchoredListState extends State<AnchoredList> {
         : kept.lastWhere((item) => !item.older);
     _line = anchor.row + shift + (anchor.older ? 1 : 0);
     _position.correctTo(-anchor.fromBottom);
+  }
+
+  /// Puts the upper edge of what is [AnchoredList.start] now where that of the
+  /// item [start] was. Says no if that was not on the screen [before].
+  bool _holdStart(_Screen before, String start) {
+    final now = widget.start.id;
+    final row = _indexes[now];
+    if (now == null || row == null) return false;
+    for (final item in before.items) {
+      if (item.id != start || item.upper.isInfinite) continue;
+      final held = _Placed(
+        id: now,
+        row: row,
+        older: false,
+        fromBottom: item.upper,
+        upper: item.upper,
+      );
+      _before = _Screen(items: [held], inRange: before.inRange);
+      _line = row;
+      _position.correctTo(-item.upper);
+      return true;
+    }
+    return false;
   }
 
   /// Whether the rows between the line and the one at [row] of [rows] are
@@ -349,6 +385,7 @@ class AnchoredListState extends State<AnchoredList> {
                 row: laid.row,
                 older: laid.older,
                 fromBottom: laid.edge - bottom,
+                upper: laid.upper - bottom,
               ),
       ]..sort((a, b) => b.row.compareTo(a.row)),
       fromEnd: _goingToEnd || (following && atEnd)
@@ -501,6 +538,7 @@ class _Placed {
     required this.row,
     required this.older,
     required this.fromBottom,
+    required this.upper,
   });
 
   final String id;
@@ -512,6 +550,9 @@ class _Placed {
   /// How far above the bottom of the screen its edge on the side of the line
   /// was.
   final double fromBottom;
+
+  /// The same for its upper edge, as far as anyone knows.
+  final double upper;
 }
 
 class _Controller extends ScrollController {

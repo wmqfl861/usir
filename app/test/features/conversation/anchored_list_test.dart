@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The list of a conversation keeps what the user looks at in place while
-// items come, go, move and change their height around it; it follows new
-// items only at its end; it never shows an empty screen beyond its ends; and
-// it builds only what is near the screen, however long the list is.
+// items come, go, move and change their height around it, and the place where
+// they wait for what is to come; it follows new items only at its end; it
+// never shows an empty screen beyond its ends; and it builds only what is
+// near the screen, however long the list is.
 
 import 'dart:async';
 import 'dart:math';
@@ -37,6 +38,8 @@ class _PageState extends State<_Page> {
   final list = GlobalKey<AnchoredListState>();
   late List<String> ids = [...widget.ids];
   late Map<String, double> heights = {...widget.heights};
+  late ListPlace start = widget.start;
+  bool startWaits = false;
   bool follow = true;
   double keyboard = 0;
   SeenItems? seen;
@@ -55,7 +58,8 @@ class _PageState extends State<_Page> {
       child: AnchoredList(
         key: list,
         ids: ids,
-        start: widget.start,
+        start: start,
+        startWaits: startWaits,
         follow: follow,
         onSeen: (items) => seen = items,
         above: widget.ends ? const SizedBox(height: 40, key: Key('top')) : null,
@@ -387,6 +391,196 @@ void main() {
       expect(after['m$i'], before['m$i']);
     }
     expect(after.keys, contains('new2-8'));
+  });
+
+  group('where items are still to come', () {
+    /// Opens at the item `gap`, behind which there are [after] others.
+    Future<_PageState> openAtGap(WidgetTester tester, {int after = 20}) async {
+      final page = await open(
+        tester,
+        [...items(30, 'old'), 'gap', ...items(after)],
+        heights: {'gap': 40},
+        start: const ListPlace.item('gap'),
+      );
+      page.change(() => page.startWaits = true);
+      await tester.pump();
+      return page;
+    }
+
+    /// More come in at the gap, and with [all] that is filled.
+    void come(_PageState page, List<String> ids, {bool all = false}) =>
+        page.change(() {
+          final gap = page.ids.indexOf('gap');
+          page.ids.insertAll(gap + 1, ids);
+          if (!all) return;
+          page
+            ..ids.removeAt(gap)
+            ..start = ListPlace.item(ids.first)
+            ..startWaits = false;
+        });
+
+    testWidgets('they go below it, whatever else is on the screen', (
+      tester,
+    ) async {
+      final page = await openAtGap(tester);
+      final place = top(tester, 'gap');
+      expect(place, closeTo(_height * 0.2, 0.01));
+
+      come(page, items(50, 'later'));
+      await tester.pump();
+      expect(top(tester, 'gap'), place);
+      expect(top(tester, 'later0'), place + 40);
+      expect(find.text('m0'), findsNothing);
+
+      // The first of them is what the user waited for.
+      come(page, items(50, 'first'), all: true);
+      await tester.pump();
+      expect(top(tester, 'first0'), place);
+      expect(bottom(tester, 'old29'), place);
+    });
+
+    testWidgets('they can come before it, and take its place', (tester) async {
+      final page = await open(
+        tester,
+        items(20),
+        start: const ListPlace.item('m0'),
+      );
+      page.change(() => page.startWaits = true);
+      await tester.pump();
+      final place = top(tester, 'm0');
+
+      // What the user had read already.
+      page.change(() => page.ids.insertAll(0, items(30, 'old')));
+      await tester.pump();
+      expect(top(tester, 'm0'), place);
+
+      page.change(() {
+        page
+          ..ids.insertAll(30, items(30, 'first'))
+          ..start = const ListPlace.item('first0');
+      });
+      await tester.pump();
+      expect(top(tester, 'first0'), place);
+      expect(bottom(tester, 'old29'), place);
+    });
+
+    testWidgets('they do so at the end of the list, too', (tester) async {
+      final page = await openAtGap(tester, after: 3);
+      expect(page.list.currentState!.atEnd, isTrue);
+      final place = top(tester, 'gap');
+
+      come(page, items(50, 'first'), all: true);
+      await tester.pump();
+      expect(top(tester, 'first0'), place);
+      expect(page.list.currentState!.atEnd, isFalse);
+    });
+
+    testWidgets('that place stays wherever the user has scrolled it to', (
+      tester,
+    ) async {
+      final page = await openAtGap(tester);
+      for (final by in [250.0, -300.0]) {
+        await scroll(tester, by);
+        final place = top(tester, 'gap');
+        come(page, items(50, 'by$by-'));
+        await tester.pump();
+        expect(top(tester, 'gap'), closeTo(place, 0.01));
+        // The items around it change the side of the line.
+        page.change(() => page.ids.insertAll(0, items(5, 'top$by-')));
+        await tester.pump();
+        expect(top(tester, 'gap'), closeTo(place, 0.01));
+      }
+      final place = top(tester, 'gap');
+      come(page, items(50, 'first'), all: true);
+      await tester.pump();
+      expect(top(tester, 'first0'), closeTo(place, 0.01));
+    });
+
+    testWidgets('that place stays when the user has gone to another nearby', (
+      tester,
+    ) async {
+      final page = await openAtGap(tester);
+      page.list.currentState!.show(const ListPlace.item('m2', fromTop: 0.6));
+      await tester.pump();
+      final place = top(tester, 'gap');
+      expect(place, closeTo(_height * 0.6 - 140, 0.01));
+      come(page, items(50, 'first'), all: true);
+      await tester.pump();
+      expect(top(tester, 'first0'), closeTo(place, 0.01));
+    });
+
+    testWidgets('that place stays when the user has come from afar', (
+      tester,
+    ) async {
+      final page = await openAtGap(tester);
+      page.list.currentState!.show(const ListPlace.item('old5'));
+      await tester.pump();
+      await scroll(tester, -1000);
+      final place = top(tester, 'gap');
+      come(page, items(50, 'first'), all: true);
+      await tester.pump();
+      expect(top(tester, 'first0'), closeTo(place, 0.01));
+    });
+
+    testWidgets('nothing waits for them any more when nothing is to come', (
+      tester,
+    ) async {
+      final page = await openAtGap(tester, after: 3);
+      page.change(() => page.startWaits = false);
+      await tester.pump();
+      page.change(() => page.ids.addAll(items(8, 'new')));
+      await tester.pump();
+      expect(bottom(tester, 'new7'), closeTo(_height - 10, 0.01));
+    });
+
+    testWidgets('they move nothing once the user is further on', (
+      tester,
+    ) async {
+      final page = await openAtGap(tester);
+      await scroll(tester, -300);
+      expect(onScreen(tester).keys, isNot(contains('gap')));
+      final before = onScreen(tester);
+      come(page, items(50, 'later'));
+      await tester.pump();
+      expect(onScreen(tester), before);
+
+      page.list.currentState!.show(const ListPlace.end());
+      await tester.pumpAndSettle();
+      page.change(() => page.ids.add('new'));
+      await tester.pump();
+      expect(bottom(tester, 'new'), closeTo(_height - 10, 0.01));
+    });
+
+    testWidgets('the user who goes to the end gets there', (tester) async {
+      final page = await openAtGap(tester);
+      unawaited(page.list.currentState!.toEnd());
+      await tester.pump();
+      expect(onScreen(tester).keys, contains('gap'));
+      come(page, items(50, 'first'), all: true);
+      await tester.pumpAndSettle();
+      expect(bottom(tester, 'm19'), closeTo(_height - 10, 0.01));
+    });
+
+    testWidgets('they come behind another page, too', (tester) async {
+      final page = await openAtGap(tester);
+      final place = top(tester, 'gap');
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Placeholder()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      come(page, items(50, 'later'));
+      await tester.pump();
+      come(page, items(50, 'first'), all: true);
+      await tester.pump();
+      page.change(() => page.ids.insertAll(0, items(50, 'oldest')));
+      await tester.pump();
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(top(tester, 'first0'), place);
+    });
   });
 
   testWidgets('lets the user pull it beyond its end where phones do', (

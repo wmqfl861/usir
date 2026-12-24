@@ -26,7 +26,9 @@ use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, 
 use usir_store::SqlArchive;
 use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
 use usir_types::error::codes;
-use usir_types::{Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, UserId, UsirError};
+use usir_types::{
+    Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
+};
 
 use super::content::{content, quoted, text_to_send, unvouched};
 use super::mentions::{self, Target};
@@ -688,7 +690,7 @@ impl Timeline for Messages {
             // This version does not know any of a channel.
             return Ok(None);
         }
-        if record.marks().gap.is_some() {
+        if self.is_gap(record) {
             // One before all messages stands for all that is older, which the
             // app hears of as the edge.
             let (anchor, limit) = (record.id.clone(), 1);
@@ -714,6 +716,14 @@ impl Timeline for Messages {
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
         channels::counts_as_unread(record, &self.me)
+    }
+
+    async fn read_up_to(&self) -> Result<Option<Timestamp>, UsirError> {
+        channels::read_up_to(&*self.archive, &self.place.room).await
+    }
+
+    fn is_gap(&self, record: &MessageRecord) -> bool {
+        record.marks().gap.is_some()
     }
 
     fn mentions_me(&self, record: &MessageRecord) -> bool {

@@ -61,7 +61,6 @@ struct Size {
 
 /// An open window. It closes when this is dropped.
 pub(crate) struct Window {
-    place: WindowPlace,
     shared: Arc<Shared>,
     _run: Working,
 }
@@ -80,7 +79,7 @@ impl Window {
         F: Future<Output = Option<T>> + Send + 'static,
     {
         let now = timeline(core.online.present().await?).await;
-        let (shared, place) = Shared::open(&now.ok_or_else(UsirError::no_session)?, start, SIZE).await?;
+        let shared = Shared::open(&now.ok_or_else(UsirError::no_session)?, start, SIZE).await?;
         let shared = Arc::new(shared);
         let runs = core.online.follow({
             let (shared, clock) = (shared.clone(), core.clock.clone());
@@ -95,7 +94,7 @@ impl Window {
                 run.into_stream()
             }
         });
-        Ok(Self::with(core, shared, place, runs.for_each(async |()| {})))
+        Ok(Self::with(core, shared, runs.for_each(async |()| {})))
     }
 
     /// Opens a window on something that stays as it is.
@@ -103,21 +102,15 @@ impl Window {
     where
         T: Timeline + 'static,
     {
-        let (shared, place) = Shared::open(&timeline, start, SIZE).await?;
-        let shared = Arc::new(shared);
+        let shared = Arc::new(Shared::open(&timeline, start, SIZE).await?);
         let run = {
             let (shared, clock) = (shared.clone(), core.clock.clone());
             async move { Run::new(&shared, &timeline).go(&*clock).await }
         };
-        Ok(Self::with(core, shared, place, run))
+        Ok(Self::with(core, shared, run))
     }
 
-    fn with(
-        core: &Core,
-        shared: Arc<Shared>,
-        place: WindowPlace,
-        run: impl Future<Output = ()> + Send + 'static,
-    ) -> Self {
+    fn with(core: &Core, shared: Arc<Shared>, run: impl Future<Output = ()> + Send + 'static) -> Self {
         let work = {
             let shared = shared.clone();
             async move {
@@ -126,15 +119,14 @@ impl Window {
             }
         };
         Self {
-            place,
             shared,
             _run: Working(core.runtime.spawn(work).abort_handle()),
         }
     }
 
     /// Where the user starts to read.
-    pub(crate) fn place(&self) -> &WindowPlace {
-        &self.place
+    pub(crate) fn place(&self) -> WindowPlace {
+        self.shared.lock().place.clone()
     }
 
     /// Gives `listener` the items and then every change of them, until it
@@ -190,6 +182,8 @@ impl Side {
 /// What a window has, for whoever works on it and whoever listens to it.
 struct Shared {
     size: Size,
+    /// How far the user had read when it opened ([`Timeline::read_up_to`]).
+    read: Option<Timestamp>,
     inner: Mutex<Inner>,
     /// The app wants something.
     asked: Notify,
@@ -200,6 +194,10 @@ struct Shared {
 type Listener<T> = Box<dyn Fn(T) -> bool + Send>;
 
 struct Inner {
+    place: WindowPlace,
+    /// Whether messages are missing where the unread ones begin: another one
+    /// is the first when some of them come.
+    begins_with_gap: bool,
     /// The messages of the stretch, the oldest first.
     entries: Vec<Arc<Entry>>,
     /// The gaps that are not just open.
@@ -283,14 +281,15 @@ impl Inner {
 
 impl Shared {
     /// A window on `timeline` that begins where `start` says.
-    async fn open<T: Timeline>(timeline: &T, start: WindowStart, size: Size) -> Result<(Self, WindowPlace), UsirError> {
+    async fn open<T: Timeline>(timeline: &T, start: WindowStart, size: Size) -> Result<Self, UsirError> {
         let look = Look { timeline, size };
-        let first_unread = look.first_unread().await?;
+        let read = timeline.read_up_to().await?;
+        let unread = look.unread(read).await?;
         let target = match start {
             WindowStart::Latest => None,
-            WindowStart::FirstUnread => first_unread.clone(),
-            WindowStart::FirstMention => match &first_unread {
-                Some(unread) => look.first_mention(unread).await?.or_else(|| first_unread.clone()),
+            WindowStart::FirstUnread => unread.first.clone(),
+            WindowStart::FirstMention => match &unread.first {
+                Some(first) => look.first_mention(first).await?.or_else(|| unread.first.clone()),
                 None => None,
             },
             WindowStart::Message { message_id } => {
@@ -298,16 +297,9 @@ impl Shared {
                 Some(found.ok_or_else(|| UsirError::not_found("no such message"))?)
             }
         };
-        let id_of = async |record: Option<&MessageRecord>| {
-            let shown = match record {
-                Some(record) => timeline.show(record).await?,
-                None => None,
-            };
-            Ok::<_, UsirError>(shown.map(|shown| item_id(&shown.item).to_owned()))
-        };
         let place = WindowPlace {
-            message_id: id_of(target.as_ref()).await?,
-            first_unread: id_of(first_unread.as_ref()).await?,
+            message_id: look.id_of(target.as_ref()).await?,
+            first_unread: look.id_of(unread.first.as_ref()).await?,
         };
         let stretch = match target {
             Some(target) => look.around(target).await?,
@@ -321,6 +313,8 @@ impl Shared {
         stretch.older.settle(&mut edges.older);
         stretch.newer.settle(&mut edges.newer);
         let mut inner = Inner {
+            place,
+            begins_with_gap: unread.begins_with_gap,
             entries,
             gaps: HashMap::new(),
             told_edges: edges.clone(),
@@ -331,13 +325,13 @@ impl Shared {
             is_closed: false,
         };
         inner.items = inner.shown();
-        let shared = Self {
+        Ok(Self {
             size,
+            read,
             inner: Mutex::new(inner),
             asked: Notify::new(),
             answered: Notify::new(),
-        };
-        Ok((shared, place))
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -545,6 +539,16 @@ impl Beyond {
     }
 }
 
+/// Where the messages begin that the user has not read.
+#[derive(Default)]
+struct Unread {
+    /// The first item: a message, or a gap in which there can be some.
+    first: Option<MessageRecord>,
+    /// Whether messages are missing there. The app sees no gap before the
+    /// first message that it has ([`Timeline::start`]).
+    begins_with_gap: bool,
+}
+
 /// Reads the archive for a window.
 struct Look<'a, T> {
     timeline: &'a T,
@@ -565,11 +569,45 @@ impl<T: Timeline> Look<'_, T> {
         })
     }
 
-    /// The first message that the user has not read.
-    async fn first_unread(&self) -> Result<Option<MessageRecord>, UsirError> {
-        let mut first = None;
-        each_unread(self.timeline, self.size.batch, |record| first = Some(record)).await?;
-        Ok(first)
+    /// What the app calls a message.
+    async fn id_of(&self, record: Option<&MessageRecord>) -> Result<Option<String>, UsirError> {
+        let shown = match record {
+            Some(record) => self.timeline.show(record).await?,
+            None => None,
+        };
+        Ok(shown.map(|shown| item_id(&shown.item).to_owned()))
+    }
+
+    /// What the user has not read: what comes after `read`, or if nobody knows
+    /// that, as many as the archive counts.
+    async fn unread(&self, read: Option<Timestamp>) -> Result<Unread, UsirError> {
+        let mut unread = Unread::default();
+        let Some(position) = read else {
+            each_unread(self.timeline, self.size.batch, |record| unread.first = Some(record)).await?;
+            return Ok(unread);
+        };
+        let limit = self.size.batch;
+        let mut part = Part::Since { position, limit };
+        loop {
+            let records = none_if_gone(self.read(part).await)?;
+            let Some(last) = records.last() else {
+                return Ok(unread);
+            };
+            let anchor = last.id.clone();
+            for record in records {
+                let is_gap = self.timeline.is_gap(&record);
+                unread.begins_with_gap |= is_gap;
+                let is_first = match is_gap {
+                    true => self.timeline.show(&record).await?.is_some(),
+                    false => self.timeline.is_unread_at_first(&record),
+                };
+                if is_first {
+                    unread.first = Some(record);
+                    return Ok(unread);
+                }
+            }
+            part = Part::After { anchor, limit };
+        }
     }
 
     /// The first message from `unread` on that mentions the user.
@@ -880,9 +918,9 @@ impl<'a, T: Timeline> Run<'a, T> {
 
     /// Has the window show what the archive has now.
     async fn look_again(&mut self) -> Result<(), UsirError> {
-        let (before, edges) = {
+        let (before, edges, begins_with_gap) = {
             let inner = self.shared.lock();
-            (inner.entries.clone(), inner.edges.clone())
+            (inner.entries.clone(), inner.edges.clone(), inner.begins_with_gap)
         };
         let stretch = match self.due.stretch {
             true => self.look.again(&before, &edges).await?,
@@ -906,10 +944,26 @@ impl<'a, T: Timeline> Run<'a, T> {
             entries = self.look.entries(latest.records, &before, &self.due).await?;
             (older, newer) = (latest.older, latest.newer);
         }
+        // Some of what was missing where the unread ones begin may be here.
+        let unread = match begins_with_gap && self.due.stretch {
+            true => {
+                let unread = self.look.unread(self.shared.read).await?;
+                Some((self.look.id_of(unread.first.as_ref()).await?, unread.begins_with_gap))
+            }
+            false => None,
+        };
         self.shared.change(|inner| {
             inner.entries = entries;
             older.settle(&mut inner.edges.older);
             newer.settle(&mut inner.edges.newer);
+            if let Some((first, begins_with_gap)) = unread {
+                let place = &mut inner.place;
+                if place.message_id.is_some() && place.message_id == place.first_unread {
+                    place.message_id.clone_from(&first);
+                }
+                place.first_unread = first;
+                inner.begins_with_gap = begins_with_gap;
+            }
         });
         Ok(())
     }
