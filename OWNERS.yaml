@@ -203,8 +203,6 @@ paths:
     owner: wp9
   - pattern: tools/tests/test_notices.py
     owner: wp9
-  - pattern: tools/tests/test_app_name.py
-    owner: wp9
   - pattern: tools/testvectors/wp10/
     owner: wp10
   - pattern: tools/tests/test_testvectors_wp10.py
