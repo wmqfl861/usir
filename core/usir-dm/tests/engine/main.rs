@@ -22,6 +22,7 @@ mod peers;
 mod random;
 mod recalls;
 mod requests;
+mod restored;
 mod settings;
 mod suspended;
 mod timeline;

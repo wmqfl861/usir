@@ -7,29 +7,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use serde_json::Value;
-use usir_types::identity::IdentityCheck;
+use serde_json::{Value, json};
+use usir_types::identity::{self, IdentityCheck, Unsealed, codes as identity_codes};
 use usir_types::matrix::{
-    DeviceInfo, DeviceTarget, GapPage, MatrixGateway, Member, Membership, RoomEvent, TimelineGap, ToDeviceReport,
-    codes as matrix_codes,
+    DeviceInfo, DeviceTarget, GapPage, KeyRule, MatrixGateway, Member, Membership, RoomEvent, TimelineGap,
+    ToDeviceReport, codes as matrix_codes,
 };
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
-    CommunityRef, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules, Result, RoomId,
-    Timestamp, UserId, UsirError,
+    CommunityRef, ConversationId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules,
+    Result, RoomId, Timestamp, UserId, UsirError,
 };
 
-use super::StartChat;
 use super::gaps::PAGE;
 use super::incoming::Waiting;
 use super::messages::Phones;
 use super::nudges::{Nudge, nudge_rule};
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
+use super::{Registered, Reply, StartChat};
 use crate::chat::{Registration, Standing, Watcher};
 use crate::codes;
 use crate::delivery::{MSG, Post};
-use crate::events::{self, PEER_RECORD, PEER_RECORD_CTX, POLICY, PolicyMessage, RECALL, RECEIPT, REQUEST, Request};
+use crate::events::{
+    self, MARKER, PEER_RECORD, PEER_RECORD_CTX, POLICY, PeerRecord, PolicyMessage, RECALL, RECEIPT, REQUEST, Request,
+};
 
 /// A step that ended.
 pub(super) enum Done {
@@ -39,6 +41,9 @@ pub(super) enum Done {
     Task(Run, Outcome<Finding>),
     /// The server took a nudge, or not.
     Nudged(Nudge, Result<()>),
+    /// The account that the user chose as the peer of a chat was checked, or
+    /// not.
+    Chosen(ConversationId, UserId, Outcome<Finding>, Reply<()>),
 }
 
 /// How a step ended.
@@ -70,9 +75,17 @@ pub(super) enum Finding {
     Joined(RoomId),
     /// `Task::CheckPeer`.
     Peer,
-    /// `Task::WriteRecord`: the record of this registration is written. The
-    /// number is `Core::record_keys` from before it was sealed.
-    Record(Registration, u64),
+    /// `Task::WriteRecord`: the server has the record of this registration,
+    /// or one that this phone leaves there. The number is that of the record
+    /// key.
+    Record(Registration, String),
+    /// `Task::ReadRecord`.
+    OnServer(OnServer),
+    /// `Task::FindRecordKey`: the number of the account's record key; `None`
+    /// when it has none.
+    RecordKey(Option<String>),
+    /// `Task::LookInto`: the chat in the room, if it is one.
+    Chat(Option<Box<FoundChat>>),
     /// `Task::Leave`: this account is out of the room.
     Left,
     /// `Task::FindPhones`.
@@ -99,6 +112,27 @@ pub(super) enum Finding {
     Page(GapPage),
     /// `Task::KeepNudgeRule`.
     NudgeRule,
+}
+
+/// What the server has as the peer record of a chat.
+pub(super) enum OnServer {
+    /// Nothing that says who the peer is. This phone may write its own.
+    Nothing,
+    Record(Box<PeerRecord>),
+    /// A record that another record key sealed. That one may be later than
+    /// the key of this phone.
+    OtherKey,
+    /// A record of a later version of the app.
+    Newer,
+}
+
+/// A direct chat that this phone found on the server.
+pub(super) struct FoundChat {
+    /// The account that started it: this one, or the peer.
+    pub creator: UserId,
+    pub members: Vec<Member>,
+    /// `None` when nothing on the server says for sure who the peer is.
+    pub record: Option<PeerRecord>,
 }
 
 /// The gateways of the network steps.
@@ -130,9 +164,9 @@ impl Remote {
 
     /// Creates the room of a new chat with `peer`, unless its identity
     /// stands against it.
-    pub async fn open(self, peer: UserId, registered: Option<MasterKey>, overdue: bool) -> Outcome<RoomId> {
+    pub async fn open(self, peer: UserId, registered: Registered, overdue: bool) -> Outcome<RoomId> {
         self.checked(&peer, async |check| {
-            may_go_on(Standing::of(check, registered.as_ref(), overdue), check)?;
+            may_go_on(Standing::of(check, registered.as_registration(), overdue), check)?;
             self.matrix.create_room(events::chat_room(&peer)).await
         })
         .await
@@ -140,9 +174,9 @@ impl Remote {
 
     /// Joins the room of the request of `peer`, unless its identity stands
     /// against it.
-    pub async fn accept(self, room: RoomId, peer: UserId, registered: MasterKey, overdue: bool) -> Outcome<Finding> {
+    pub async fn accept(self, room: RoomId, peer: UserId, registered: Registered, overdue: bool) -> Outcome<Finding> {
         self.checked(&peer, async |check| {
-            may_go_on(Standing::of(check, Some(&registered), overdue), check)?;
+            may_go_on(Standing::of(check, registered.as_registration(), overdue), check)?;
             self.matrix.join(&room).await?;
             Ok(Finding::Joined(room.clone()))
         })
@@ -164,7 +198,7 @@ impl Remote {
         let policy = request.policy.as_ref().map(|policy| policy.clock);
         let to = |sent: BTreeSet<DeviceKey>| Finding::Request { sent, policy };
         self.checked(&peer, async |check| {
-            if Standing::of(check, Some(&registered), false) != Standing::Proceed {
+            if Standing::of(check, identity::Registration::Key(&registered), false) != Standing::Proceed {
                 return Ok(to(BTreeSet::new()));
             }
             let mut devices = self.devices_of(&peer, &registered).await?;
@@ -255,20 +289,132 @@ impl Remote {
         self.checked(&peer, async |_| Ok(Finding::Peer)).await
     }
 
-    /// Writes `record`, the peer record of `registration`, to the server.
+    /// Has the server keep `record`, the peer record of `registration`, but
+    /// leaves a later one there. One that another record key sealed gives way
+    /// only when `reseal` says so.
     pub async fn write_record(
         self,
         room: RoomId,
         registration: Registration,
-        record: Value,
-        record_keys: u64,
+        record: PeerRecord,
+        reseal: bool,
     ) -> Outcome<Finding> {
         unchecked(async {
-            let sealed = self.identity.seal(PEER_RECORD_CTX, &room, &record).await?;
-            self.matrix.set_room_account_data(&room, PEER_RECORD, sealed).await?;
-            Ok(Finding::Record(registration, record_keys))
+            let sealed = self.identity.seal(PEER_RECORD_CTX, &room, &record.to_value()).await?;
+            let key = number_of_key(&sealed);
+            let gives_way = match self.peer_record(&room).await? {
+                OnServer::Nothing => true,
+                OnServer::Record(theirs) => theirs.gives_way_to(&record),
+                OnServer::OtherKey => reseal,
+                OnServer::Newer => false,
+            };
+            if gives_way {
+                self.matrix.set_room_account_data(&room, PEER_RECORD, sealed).await?;
+            }
+            Ok(Finding::Record(registration, key))
         })
         .await
+    }
+
+    /// Reads the peer record of the chat in `room`.
+    pub async fn read_record(self, room: RoomId) -> Outcome<Finding> {
+        unchecked(async {
+            let on_server = self.peer_record(&room).await?;
+            if let OnServer::Record(record) = &on_server {
+                self.remember(record).await?;
+            }
+            Ok(Finding::OnServer(on_server))
+        })
+        .await
+    }
+
+    async fn peer_record(&self, room: &RoomId) -> Result<OnServer> {
+        let Some(sealed) = self.matrix.room_account_data(room, PEER_RECORD).await? else {
+            return Ok(OnServer::Nothing);
+        };
+        let unsealed = match self.identity.unseal(PEER_RECORD_CTX, room, &sealed).await {
+            // Nobody can open it any more.
+            Err(error) if error.code == identity_codes::NO_RECORD_KEY => Unsealed::Unreadable,
+            unsealed => unsealed?,
+        };
+        Ok(match unsealed {
+            Unsealed::Record(record) if PeerRecord::is_newer(&record) => OnServer::Newer,
+            Unsealed::Record(record) => match PeerRecord::from_value(room, &record) {
+                Some(record) => OnServer::Record(Box::new(record)),
+                None => OnServer::Nothing,
+            },
+            Unsealed::Unreadable => OnServer::Nothing,
+            Unsealed::OtherRecordKey => OnServer::OtherKey,
+            Unsealed::NewerFormat => OnServer::Newer,
+        })
+    }
+
+    /// Has the other modules go by what `record` says about a key identity.
+    async fn remember(&self, record: &PeerRecord) -> Result<()> {
+        let Some(recorded) = record.recorded_identity() else {
+            return Ok(());
+        };
+        match self.identity.remember_peer_record(record.peer(), &recorded).await {
+            // The peer is no key identity. Its master key counts all the same.
+            Err(error) if error.kind == ErrorKind::InvalidInput => Ok(()),
+            outcome => outcome.map(drop),
+        }
+    }
+
+    /// Finds out which record key this phone seals with.
+    pub async fn find_record_key(self) -> Outcome<Finding> {
+        unchecked(async {
+            // What this seals goes nowhere.
+            let room = RoomId::new("!");
+            let nothing = json!({ "room_id": room });
+            match self.identity.seal(PEER_RECORD_CTX, &room, &nothing).await {
+                Err(error) if error.code == identity_codes::NO_RECORD_KEY => Ok(Finding::RecordKey(None)),
+                sealed => Ok(Finding::RecordKey(Some(number_of_key(&sealed?)))),
+            }
+        })
+        .await
+    }
+
+    /// Finds out whether `me`, this account, has a direct chat in `room`, and
+    /// what the peer record says.
+    pub async fn look_into(self, room: RoomId, me: UserId) -> Outcome<Finding> {
+        unchecked(async { Ok(Finding::Chat(self.chat_in(&room, &me).await?.map(Box::new))) }).await
+    }
+
+    async fn chat_in(&self, room: &RoomId, me: &UserId) -> Result<Option<FoundChat>> {
+        let rule = self.matrix.key_rule(room);
+        if matches!(rule, Some(KeyRule::Community { .. } | KeyRule::Unencrypted)) {
+            return Ok(None);
+        }
+        let members = match self.matrix.complete_members(room).await {
+            // This account is not in it, or not any more.
+            Err(error) if matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => return Ok(None),
+            members => members?,
+        };
+        let creation = match self.matrix.room_creation(room).await {
+            // The server made something up about the room.
+            Err(error) if error.code == matrix_codes::ROOM_CREATION_UNPROVEN => return Ok(None),
+            creation => creation?.ok_or_else(|| UsirError::not_found("who created the room is not here yet"))?,
+        };
+        if events::is_of_community(&creation.content) {
+            return Ok(None);
+        }
+        let creator = creation.creator;
+        let record = match self.peer_record(room).await? {
+            // Whoever started the chat is in it.
+            OnServer::Record(record) if record.peer() != me && [me, record.peer()].contains(&&creator) => Some(*record),
+            _ => None,
+        };
+        match &record {
+            Some(record) => self.remember(record).await?,
+            None if self.matrix.state(room, MARKER, "").await?.is_none() => return Ok(None),
+            None => {}
+        }
+        Ok(Some(FoundChat {
+            creator,
+            members,
+            record,
+        }))
     }
 
     /// Leaves `room`, after taking back the invitation of `invited`.
@@ -454,6 +600,11 @@ impl Remote {
     }
 }
 
+/// The number of the record key that sealed `sealed`.
+fn number_of_key(sealed: &Value) -> String {
+    sealed["kid"].as_str().unwrap_or_default().to_owned()
+}
+
 /// Fails when a message went to no device.
 fn arrived(report: &ToDeviceReport) -> Result<()> {
     if report.failed.is_empty() {
@@ -505,7 +656,7 @@ pub(super) fn in_good_standing(standing: Standing) -> Result<()> {
     }
 }
 
-fn unavailable() -> UsirError {
+pub(super) fn unavailable() -> UsirError {
     UsirError::new(
         ErrorKind::NotFound,
         codes::PEER_UNAVAILABLE,

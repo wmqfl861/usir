@@ -509,7 +509,7 @@ impl Core {
     /// `None` when this phone has to ask for them.
     pub fn phones_of(&self, chat: &Chat) -> Option<&Phones> {
         let phones = self.phones.get(&chat.peer)?;
-        (phones.identity == chat.registration.master_key).then_some(phones)
+        (Some(&phones.identity) == chat.master_key()).then_some(phones)
     }
 
     /// The phone that a chat sends to: the one it knows, as long as the
@@ -526,12 +526,13 @@ impl Core {
     pub fn know_phone(&mut self, id: &ConversationId, device: &DeviceKey, phone: DeviceTarget) {
         let chat = &self.chats[id];
         let known = self.phones_of(chat);
-        if known.is_some_and(|phones| phones.devices.contains_key(device)) {
+        let is_known = known.is_some_and(|phones| phones.devices.contains_key(device));
+        let Some(identity) = chat.master_key().filter(|_| !is_known) else {
             return;
-        }
+        };
         let peer = chat.peer.clone();
         let mut phones = known.cloned().unwrap_or_else(|| Phones {
-            identity: chat.registration.master_key.clone(),
+            identity: identity.clone(),
             devices: BTreeMap::new(),
         });
         phones.devices.insert(device.clone(), phone);
@@ -794,7 +795,10 @@ impl Core {
         if self.blocks.contains_key(&chat.peer) {
             return;
         }
-        let registered = &chat.registration.master_key;
+        let Some(registered) = chat.master_key() else {
+            // It comes with all the others once the user confirms the peer.
+            return;
+        };
         match &event.encryption {
             // The server can write such a one itself.
             EventEncryption::Plain => return,
@@ -1099,7 +1103,9 @@ impl Core {
         let room = note.content.get("room_id")?.as_str()?;
         let id = Chat::id_of(&RoomId::new(room));
         let chat = self.chats.get(&id)?;
-        (chat.peer == note.sender).then_some(id)
+        // The phone that asked may still change its settings, whoever it is.
+        let is_known = chat.registration.is_some() || chat.state == ChatState::Incoming;
+        (chat.peer == note.sender && is_known).then_some(id)
     }
 
     /// Whether the registered identity of the peer vouches for `device`,
@@ -1111,7 +1117,7 @@ impl Core {
         };
         let asks = chat.state == ChatState::Incoming && chat.requested.contains(device);
         let is_vouched_for = || match vouched_by {
-            Some(master_key) => *master_key == chat.registration.master_key,
+            Some(master_key) => Some(master_key) == chat.master_key(),
             None => {
                 let phones = self.phones_of(chat);
                 phones.is_some_and(|phones| phones.devices.contains_key(device))
@@ -1231,7 +1237,9 @@ impl Core {
                 "the server of the account has no relay",
             ));
         }
-        for id in self.with_peer(&peer) {
+        let mut chats = BTreeSet::from_iter(self.with_peer(&peer));
+        chats.insert(id.clone());
+        for id in chats {
             self.choose(&id, |chat| chat.hide_ip = choice)?;
         }
         Ok(())
@@ -1284,7 +1292,7 @@ impl Core {
     }
 
     /// Works out the settings of a chat anew.
-    fn apply_settings(&mut self, id: &ConversationId) {
+    pub fn apply_settings(&mut self, id: &ConversationId) {
         let (now, settings) = (self.now(), self.settings);
         let Some(chat) = self.chats.get_mut(id) else {
             return;
