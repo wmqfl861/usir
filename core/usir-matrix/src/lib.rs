@@ -122,6 +122,7 @@ pub mod selfcheck;
 mod senders;
 mod store_version;
 mod stores;
+mod syncs;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
 pub use reader::MatrixReader;

@@ -27,7 +27,7 @@ use usir_testkit::server_api::{FakeServer, FakeServerApi};
 use usir_types::identity::IdentityEvent;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
-    StateEvent, ToDeviceReport,
+    StateEvent, SyncPosition, ToDeviceReport,
 };
 use usir_types::room_creation::PROVABLE_VERSION;
 use usir_types::server_api::{CommunityMedia, CommunityPreview, NewCommunity, Reachability, ServerAddress};
@@ -664,6 +664,7 @@ impl Member {
             for item in &items {
                 updates.extend(self.engine.handle(item).await.unwrap());
             }
+            self.client.taken(self.client.position()).await.unwrap();
         }
         panic!("the sync never settled");
     }
@@ -1051,6 +1052,12 @@ impl MatrixGateway for Flaky {
     }
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         self.inner.subscribe()
+    }
+    fn position(&self) -> SyncPosition {
+        self.inner.position()
+    }
+    async fn taken(&self, position: SyncPosition) -> usir_types::Result<()> {
+        self.inner.taken(position).await
     }
     async fn create_room(&self, request: CreateRoom) -> usir_types::Result<RoomId> {
         self.inner.create_room(request).await

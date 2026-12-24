@@ -3,6 +3,8 @@
 //! What works for whoever is logged in.
 
 use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
 
 use futures::future::{pending, ready};
 use futures::stream::{self, once};
@@ -149,6 +151,35 @@ async fn takes<T>(world: &World, step: Duration, call: impl Future<Output = T>) 
     (done, world.clock.now().saturating_duration_since(before))
 }
 
+impl App {
+    /// Asks for a chat with the account of `other`.
+    async fn ask(&self, other: &App) -> ConversationId {
+        let request = request_to(other);
+        let chat = self
+            .online
+            .with(|modules| async move { modules.chats.start_chat(request).await });
+        chat.await.unwrap()
+    }
+
+    /// The next modules: they are at work now, or will be.
+    fn next_modules(&self) -> BoxStream<'static, ()> {
+        let begun = self.online.follow(|present| {
+            let is_at_work = matches!(present, Present::AtWork(_));
+            stream::iter(is_at_work.then_some(())).chain(stream::pending())
+        });
+        begun.boxed()
+    }
+}
+
+/// Waits until a sync has brought `items` a request for a chat.
+async fn a_request_comes(items: &mut BoxStream<'static, SyncItem>) {
+    let is_request = |item: &SyncItem| match item {
+        SyncItem::ToDevice(message) => message.event_type == usir_dm::events::REQUEST,
+        _ => false,
+    };
+    while !is_request(&items.next().await.unwrap()) {}
+}
+
 fn request_to(peer: &App) -> StartChat {
     request_to_user(peer.login().device.matrix.session().unwrap().user_id)
 }
@@ -165,11 +196,7 @@ fn request_to_user(peer: UserId) -> StartChat {
 
 /// `one` asks `other` for a chat, who agrees.
 async fn start_chat(one: &App, other: &App) -> ConversationId {
-    let request = request_to(other);
-    let chat = one
-        .online
-        .with(|modules| async move { modules.chats.start_chat(request).await });
-    let chat = chat.await.unwrap();
+    let chat = one.ask(other).await;
     other.chats().await.is(&chat, ChatState::Incoming).await;
     let accepted = other.online.with(|modules| {
         let chat = chat.clone();
@@ -454,11 +481,7 @@ async fn a_new_phone_answers_nobody_until_it_has_the_account() {
     new.shows(Connection::Connected).await;
 
     // The request goes to both.
-    let request = request_to(&old);
-    let chat = bob
-        .online
-        .with(|modules| async move { modules.chats.start_chat(request).await });
-    let chat = chat.await.unwrap();
+    let chat = bob.ask(&old).await;
     old.chats().await.is(&chat, ChatState::Incoming).await;
     let chats = new.chats().await;
     all_rest().await;
@@ -514,13 +537,31 @@ async fn everything_rests_and_goes_on() {
     bob.shows(Connection::Connected).await;
 }
 
+/// A byte in the file of an archive that changes, and changes back.
+struct Spot {
+    file: PathBuf,
+    at: u64,
+}
+
+impl Spot {
+    fn flip(&self) {
+        let options = std::fs::OpenOptions::new().read(true).write(true).open(&self.file);
+        let (mut file, mut byte) = (options.unwrap(), [0]);
+        file.seek(SeekFrom::Start(self.at)).unwrap();
+        file.read_exact(&mut byte).unwrap();
+        file.seek(SeekFrom::Start(self.at)).unwrap();
+        file.write_all(&[byte[0] ^ 1]).unwrap();
+    }
+}
+
 /// A page of the archive that the phone has lost takes nothing else down.
-/// What stood there is tried again now and then.
+/// What stood there is tried again now and then, and gets what has come in
+/// the meantime.
 #[tokio::test]
 async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     let world = World::new();
-    let app = App::open(&world, Phone::new(&world)).await;
-    world.log_in(&app.account, ALICE).await.unwrap();
+    let bob = App::set_up(&world, BOB).await;
+    let app = App::set_up(&world, ALICE).await;
     // It fills the last pages of the file.
     let long = Mutation::SetRecord {
         module: "dm".to_owned(),
@@ -530,30 +571,79 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     app.modules().await.archive.commit(vec![long]).await.unwrap();
     let phone = app.close().await;
     let file = phone.place("archive").0.join("archive.db");
-    let mut pages = std::fs::read(&file).unwrap();
-    let there = pages.len() - 100_000;
-    pages[there] ^= 1;
-    std::fs::write(&file, pages).unwrap();
+    let at = std::fs::metadata(&file).unwrap().len() - 100_000;
+    let spot = Spot { file, at };
+    spot.flip();
 
     let app = App::open(&world, phone).await;
-    let mut begun = app.online.follow(|present| {
-        let is_at_work = matches!(present, Present::AtWork(_));
-        once(ready(is_at_work)).chain(stream::pending())
-    });
-    assert_eq!(begun.next().await, Some(true));
+    let mut begun = app.next_modules();
+    begun.next().await.unwrap();
     app.shows(Connection::Connected).await;
-    let ask = |modules: Modules| async move {
-        modules
-            .chats
-            .start_chat(request_to_user(UserId::new("@nobody:fake.usir.test")))
-            .await
+    let cannot_be_read = async || {
+        let ask = |modules: Modules| async move {
+            modules
+                .chats
+                .start_chat(request_to_user(UserId::new("@nobody:fake.usir.test")))
+                .await
+        };
+        let refused = app.online.with(ask).await.unwrap_err();
+        assert_eq!(refused.code, error::codes::CLOSED);
     };
-    let refused = app.online.with(ask).await.unwrap_err();
-    assert_eq!(refused.code, error::codes::CLOSED);
+    cannot_be_read().await;
     app.modules().await.communities.engine().await;
-    let (again, wait) = takes(&world, SECOND, begun.next()).await;
-    assert_eq!(again, Some(true));
-    assert!(wait > Duration::from_secs(50), "{wait:?}");
+    let mut items = app.login().device.matrix.subscribe();
+    let chat = bob.ask(&app).await;
+    a_request_comes(&mut items).await;
+    for minutes in [1, 2] {
+        let (again, wait) = takes(&world, SECOND, begun.next()).await;
+        again.unwrap();
+        let least = Duration::from_secs(50 * minutes);
+        assert!(wait > least && wait < least * 2, "{wait:?}");
+        cannot_be_read().await;
+    }
+    spot.flip();
+    takes(&world, SECOND, begun.next()).await.0.unwrap();
+    app.chats().await.is(&chat, ChatState::Incoming).await;
+}
+
+/// Whoever is to take over what came before could not do so yet when the app
+/// ended, or when the modules were made anew.
+#[tokio::test]
+async fn what_nobody_has_stored_comes_again() {
+    let world = World::new();
+    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.shows(Connection::Connected).await;
+    new.recover(&recovery).await;
+    let mut asked = Vec::new();
+    for email in [BOB, "carol@mail.test"] {
+        let mut items = new.login().device.matrix.subscribe();
+        let app = App::set_up(&world, email).await;
+        let chat = app.ask(&old).await;
+        a_request_comes(&mut items).await;
+        asked.push((app, chat));
+    }
+
+    // The direct chats go by how long the server keeps their messages.
+    let changes = async |app: &App, days: u32| {
+        let mut begun = app.next_modules();
+        begun.next().await.unwrap();
+        world.server.set_info(|info| info.retention.dm_days = Some(days));
+        takes(&world, SECOND, begun.next()).await.0.unwrap();
+    };
+    changes(&new, 7).await;
+    let phone = new.close().await;
+    let new = App::open(&world, phone).await;
+    new.shows(Connection::Connected).await;
+    changes(&new, 5).await;
+
+    assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
+    new.account.complete_takeover().await.unwrap();
+    let shown = new.chats().await;
+    for (_, chat) in &asked {
+        shown.is(chat, ChatState::Incoming).await;
+    }
 }
 
 #[tokio::test]

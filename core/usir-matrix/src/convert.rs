@@ -12,7 +12,7 @@
 //!
 //! [`PLAIN_TO_DEVICE_TYPES`]: usir_types::matrix::PLAIN_TO_DEVICE_TYPES
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use matrix_sdk::deserialized_responses::{
     AlgorithmInfo, EncryptionInfo, ProcessedToDeviceEvent, TimelineEvent, TimelineEventKind,
@@ -72,7 +72,7 @@ impl SessionSender {
 pub(crate) fn sync_items(
     own_user: &str,
     response: &SyncResponse,
-    followed: &HashSet<OwnedRoomId>,
+    followed: &BTreeSet<OwnedRoomId>,
     since: Option<&str>,
     senders: &Senders,
 ) -> Vec<SyncItem> {
@@ -528,7 +528,7 @@ mod tests {
         rooms.invited.insert(left.clone(), invited);
         rooms.knocked.insert(left.clone(), KnockedRoom::default());
 
-        let followed = HashSet::from([joined]);
+        let followed = BTreeSet::from([joined]);
         let items = sync_items(OWN, &response, &followed, Some("s1"), &Senders::default());
         assert_eq!(
             labels(&items),
@@ -574,7 +574,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let items = sync_items(OWN, &response, &HashSet::new(), None, &Senders::default());
+        let items = sync_items(OWN, &response, &BTreeSet::new(), None, &Senders::default());
         assert_eq!(labels(&items), ["timeline $2", "timeline $3", "timeline $6"]);
     }
 
@@ -599,7 +599,7 @@ mod tests {
                 };
                 response.rooms.left.insert(room.clone(), update);
             }
-            let followed: HashSet<OwnedRoomId> = followed.then(|| room.clone()).into_iter().collect();
+            let followed: BTreeSet<OwnedRoomId> = followed.then(|| room.clone()).into_iter().collect();
             labels(&sync_items(OWN, &response, &followed, Some("s1"), &Senders::default()))
         };
         let limited = |first: Value| Timeline {
@@ -663,7 +663,7 @@ mod tests {
         };
         response.rooms.joined.insert(room.clone(), update);
 
-        let known = sync_items(OWN, &response, &HashSet::from([room]), None, &Senders::default());
+        let known = sync_items(OWN, &response, &BTreeSet::from([room]), None, &Senders::default());
         assert_eq!(
             labels(&known),
             [
@@ -675,7 +675,7 @@ mod tests {
                 "timeline $7"
             ]
         );
-        let new = sync_items(OWN, &response, &HashSet::new(), None, &Senders::default());
+        let new = sync_items(OWN, &response, &BTreeSet::new(), None, &Senders::default());
         assert_eq!(
             labels(&new),
             ["state $2", "state $3", "state $5", "timeline $6", "timeline $7"],
@@ -710,7 +710,7 @@ mod tests {
                 };
                 response.rooms.left.insert(room.clone(), update);
             }
-            let followed = HashSet::from([room.clone()]);
+            let followed = BTreeSet::from([room.clone()]);
             labels(&sync_items(OWN, &response, &followed, None, &Senders::default()))
         };
         let section = || {

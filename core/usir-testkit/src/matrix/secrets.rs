@@ -1563,7 +1563,7 @@ impl Server {
                 left.push(backup.version.clone());
             }
         }
-        if !to_restore.is_empty() && !self.own_device(user, device)?.synced {
+        if !to_restore.is_empty() && !self.own_device(user, device)?.stand.synced {
             return Err(not_synced());
         }
         let mut room_keys = 0;
@@ -1813,7 +1813,7 @@ impl Server {
     /// checks.
     pub(super) fn restore_room_keys(&mut self, user: &UserId, device: &DeviceId) -> Result<u64> {
         let version = self.restorable_backup(user, device)?;
-        if !self.own_device(user, device)?.synced {
+        if !self.own_device(user, device)?.stand.synced {
             return Err(not_synced());
         }
         let restored = self.take_room_keys(user, device, version)?;

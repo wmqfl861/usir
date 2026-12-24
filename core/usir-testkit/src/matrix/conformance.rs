@@ -149,9 +149,17 @@ pub trait MatrixHarness: Send + Sync {
     /// device ID and nothing on it yet.
     async fn new_device(&self, account: &TestAccount) -> TestAccount;
 
-    /// The app of `account` stops and starts again: another client on the
-    /// same store with the saved session, which has not synced yet.
-    async fn restart(&self, account: TestAccount) -> TestAccount;
+    /// The app of `account` ends in the middle of whatever it does, and
+    /// starts again: another client on the same store with the saved
+    /// session, which has not synced yet.
+    async fn reopen(&self, account: TestAccount) -> TestAccount;
+
+    /// [`Self::reopen`] for an app that has stored what its syncs brought.
+    async fn restart(&self, account: TestAccount) -> TestAccount {
+        let taken = account.matrix.taken(account.matrix.position()).await;
+        taken.expect("the syncs are taken");
+        self.reopen(account).await
+    }
 
     /// The global account data `event_type` of `account` as the server
     /// keeps it; `None` when there is none.
@@ -319,6 +327,10 @@ macro_rules! matrix_conformance_tests {
             logged_in_devices_are_listed_until_they_log_out,
             other_devices_of_the_account_are_noticed,
             waiting_syncs_can_be_given_up,
+            what_was_not_stored_comes_again,
+            unstored_changes_of_the_rooms_come_again,
+            an_unstored_first_sync_comes_again,
+            syncs_can_be_given_out_once_more,
             cross_signing_is_set_up_once,
             devices_sign_with_their_own_keys,
             peers_see_the_master_key,
