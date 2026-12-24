@@ -31,6 +31,8 @@ reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# What tells a message from its copies (channels/).
+sha2.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 zeroize.workspace = true
 

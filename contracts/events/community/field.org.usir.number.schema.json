@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "field.org.usir.number",
+  "description": "Extra field org.usir.number on a message in a community channel: which message of the sending phone it is in this channel. In an encrypted channel it is inside the encrypted content. A server that has seen an encrypted message can send it around once more as another event, and it opens again; the number tells such a copy: two events that were encrypted with the same room key, have the same number and say the same are one message, whatever their event IDs, sender and device are, and a reader shows only the first. When they say something else, it shows both. The number goes by the room key, not by the sender or the device that the server names, because only the phone that made the room key can write with it. A message without the field, from another app, is never taken for a copy. Numbers that are missing say nothing: their messages can have failed, expired, or been sent before the reader came.",
+  "x-usir": {
+    "owner": "wp3",
+    "kind": "field",
+    "on": "m.room.message in a community channel, encrypted or not",
+    "field": "org.usir.number",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "epoch",
+    "seq"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The epoch of the phone in this channel. A new one is larger than every earlier one of that phone. It begins when the phone has no number to go on from, such as after a login."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The number of the message in the epoch, from 1. The phone notes it before the message goes out for the first time, so that no other message ever gets it; a message that is sent again keeps its number."
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "epoch": 1797465600000,
+      "seq": 1
+    },
+    {
+      "v": 1,
+      "epoch": 1797465600000,
+      "seq": 42
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod channels;
 mod communities;
 mod devices;
 mod modules;

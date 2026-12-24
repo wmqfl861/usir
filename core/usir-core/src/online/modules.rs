@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What works for the account while this phone is logged in to it: who the
-//! account and the others are, the direct chats and the communities. Here
-//! they are put together, get what the syncs bring, and end with the login.
+//! account and the others are, the direct chats, the communities and the
+//! messages of their channels. Here they are put together, get what the syncs
+//! bring, and end with the login.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,6 +28,7 @@ use usir_types::signaling::{Signaling, SignalingConfig};
 use usir_types::transport::Connector;
 use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
 
+use super::channels;
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
 use super::security::SecurityKeeper;
@@ -36,6 +38,7 @@ use super::syncing::Course;
 use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
 use super::{Work, own_server};
 use crate::account::{Login, Phase, State};
+use crate::channels::{Channels, Parts};
 
 /// How long the direct chats have to say goodbye to the phones that they are
 /// connected to.
@@ -80,6 +83,9 @@ pub struct Modules {
     pub chats: Engine,
     /// The communities. They wait for that as well.
     pub communities: Communities,
+    /// The messages of their channels. Nothing new comes there either before
+    /// that.
+    pub channels: Channels,
     /// Brings the direct chats what other phones say to get a channel.
     pub signaling: Arc<dyn Signaling>,
     /// Makes the channels of the direct chats.
@@ -112,6 +118,9 @@ pub(super) struct AtWork {
     to_identity: Outbox<Arc<[SyncItem]>>,
     to_chats: Outbox<Saved>,
     to_communities: Outbox<Arc<[SyncItem]>>,
+    to_channels: Outbox<Arc<[SyncItem]>>,
+    /// No sync has ended yet.
+    is_first: bool,
     /// Whether devices of the account have come or gone since the last
     /// [`Contact`].
     has_devices: bool,
@@ -182,7 +191,7 @@ impl AtWork {
         })?;
 
         let parts = usir_community::Parts {
-            matrix,
+            matrix: matrix.clone(),
             server: login.server.clone(),
             identity: identity.clone(),
             contacts: Arc::new(Contacts {
@@ -196,6 +205,15 @@ impl AtWork {
         let engine = usir_community::Engine::new(parts, user_id.clone());
         let communities = Communities::new(engine, work.host.clone(), clock.clone());
 
+        let channels = Parts {
+            matrix,
+            archive: archive.clone(),
+            people: Arc::new(communities.clone()),
+            clock: clock.clone(),
+            server: server_info.clone(),
+        };
+        let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
+
         let turn = Turn {
             account: work.account.states(),
             device: login.device_id.clone(),
@@ -204,6 +222,7 @@ impl AtWork {
         let (to_identity, for_identity) = queue(&unstored, Keeper::Identity);
         let (to_chats, for_chats) = queue(&unstored, Keeper::Chats);
         let (to_communities, for_communities) = queue(&unstored, Keeper::Communities);
+        let (to_channels, for_channels) = queue(&unstored, Keeper::Channels);
         let (contact, not_now) = (watch::Sender::default(), Arc::new(Notify::new()));
         let (set_up_says, set_up) = watch::channel(None);
         let mut others = JoinSet::new();
@@ -215,6 +234,15 @@ impl AtWork {
             async move {
                 if turn.comes().await {
                     driver.run(for_communities).await;
+                }
+            }
+        });
+        others.spawn({
+            let driver = channels::Driver::new(channels.clone(), &login, work);
+            let turn = turn.clone();
+            async move {
+                if turn.comes().await {
+                    driver.run(for_channels).await;
                 }
             }
         });
@@ -261,6 +289,8 @@ impl AtWork {
             to_identity,
             to_chats,
             to_communities,
+            to_channels,
+            is_first: true,
             has_devices: false,
             clock: clock.clone(),
             modules: Modules {
@@ -274,6 +304,7 @@ impl AtWork {
                 security,
                 chats,
                 communities,
+                channels,
                 signaling,
                 connector,
                 contact,
@@ -299,6 +330,9 @@ impl AtWork {
         for Batch { position, items } in self.unstored.by(Keeper::Communities) {
             self.to_communities.send(position, items);
         }
+        for Batch { position, items } in self.unstored.by(Keeper::Channels) {
+            self.to_channels.send(position, items);
+        }
     }
 
     /// A sync is over and has brought `items`.
@@ -306,10 +340,16 @@ impl AtWork {
         self.has_devices |= items.contains(&SyncItem::OwnDevices);
         // They want to know of every one.
         let saved = self.modules.chats.synced().boxed();
+        let is_first = std::mem::take(&mut self.is_first);
         if let Some(Batch { position, items }) = self.unstored.add(items) {
             self.to_identity.send(position, items.clone());
             self.to_chats.send(position, saved);
-            self.to_communities.send(position, items);
+            self.to_communities.send(position, items.clone());
+            self.to_channels.send(position, items);
+        } else if is_first {
+            // To a new phone everything that comes later is news.
+            let position = self.modules.login.device.matrix.position();
+            self.to_channels.send(position, Arc::from([]));
         }
     }
 
@@ -340,6 +380,7 @@ impl AtWork {
         self.to_identity.settled().await;
         if self.turn.has_come() {
             self.to_communities.settled().await;
+            self.to_channels.settled().await;
             self.to_chats.settled().await;
         }
     }

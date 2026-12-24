@@ -24,6 +24,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use futures::{FutureExt, StreamExt};
 use hkdf::Hkdf;
 use hkdf::hmac::{Hmac, KeyInit, Mac};
 use matrix_sdk::ruma::api::client::keys::{claim_keys, get_keys};
@@ -528,6 +529,13 @@ impl MatrixHarness for SynapseHarness {
         device.send_message(room, &content).await
     }
 
+    async fn replay_message(&self, sender: &TestAccount, room: &RoomId, event: &EventId) -> EventId {
+        let stored = self.stored_event(sender, room, event).await;
+        assert_eq!(stored["type"], "m.room.encrypted");
+        let token = sender.matrix.session().expect("session").access_token;
+        send_encrypted(&self.server, &token, room, &stored["content"]).await
+    }
+
     fn sync_timeout(&self) -> Duration {
         Duration::from_millis(500)
     }
@@ -691,16 +699,21 @@ impl<'a> MadeUpDevice<'a> {
             .encrypt_room_event_raw(&room_id, "m.room.message", &content)
             .await
             .expect("encrypt");
-        let path = format!(
-            "/_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
-            encode(room.as_str()),
-            TransactionId::new()
-        );
         let body = serde_json::to_value(&encrypted.content).expect("content");
-        let sent = self.server.put_json(&path, &self.token, &body).await;
-        let sent = sent.expect("send an encrypted message");
-        EventId::new(sent["event_id"].as_str().expect("the event ID"))
+        send_encrypted(self.server, &self.token, room, &body).await
     }
+}
+
+/// Has the server take the encrypted message `content` for `room`.
+async fn send_encrypted(server: &DevServer, token: &str, room: &RoomId, content: &Value) -> EventId {
+    let path = format!(
+        "/_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
+        encode(room.as_str()),
+        TransactionId::new()
+    );
+    let sent = server.put_json(&path, token, content).await;
+    let sent = sent.expect("send an encrypted message");
+    EventId::new(sent["event_id"].as_str().expect("the event ID"))
 }
 
 fn account_data_path(account: &TestAccount, event_type: &str) -> String {
@@ -935,6 +948,86 @@ fn a_recovery_that_stopped_before_the_signature_goes_on() {
                 alice.crypto.own_cross_signing().await
             );
         }
+    });
+}
+
+/// Whose message it is shows once the server has answered who the sender is:
+/// this device hears of the room key then, and the message it has is enough.
+#[test]
+fn senders_are_named_once_the_server_answers() {
+    usir_testkit::block_on(async {
+        let harness = SynapseHarness::new();
+        let alice = harness.new_account().await;
+        let bob = harness.new_account_behind("/keys/query", Uploads::PassOn).await;
+        for account in [&alice, &bob] {
+            let set_up = account.crypto.bootstrap_cross_signing().await;
+            set_up.expect("set up cross-signing");
+        }
+        let room = alice.matrix.create_room(CreateRoom {
+            invite: vec![bob.user_id.clone()],
+            ..CreateRoom::default()
+        });
+        let room = room.await.expect("create a room");
+        alice.matrix.sync_once(Duration::ZERO).await.expect("sync");
+        let rule = alice.matrix.set_key_rule(&room, its_own_space(&room)).await;
+        rule.expect("set the key rule");
+
+        harness.tell(&bob, Uploads::Refuse);
+        let is_invite = |item: &SyncItem| matches!(item, SyncItem::Invited { room_id, .. } if *room_id == room);
+        sync_until(&harness, &bob, "the invite", |item| is_invite(item).then_some(())).await;
+        bob.matrix.join(&room).await.expect("join");
+        let joins = |item: &SyncItem| match item {
+            SyncItem::Timeline(event) => event.state_key.as_deref() == Some(bob.user_id.as_str()),
+            _ => false,
+        };
+        sync_until(&harness, &alice, "the join", |item| joins(item).then_some(())).await;
+        let content = json!({ "msgtype": "m.text", "body": "from whom?" });
+        let sent = alice.matrix.send_message(&room, "m.room.message", content).await;
+        let sent = sent.expect("send a message");
+        let read = sync_until(&harness, &bob, "the message", |item| match item {
+            SyncItem::Timeline(event) if event.event_id == sent => Some(event.clone()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(read.content["body"], "from whom?");
+        let EventEncryption::Decrypted {
+            sender_master_key: None,
+            room_key,
+            ..
+        } = &read.encryption
+        else {
+            panic!("{read:?}")
+        };
+
+        let mut keys = bob.matrix.room_keys();
+        harness.tell(&bob, Uploads::PassOn);
+        assert_eq!(bob.matrix.look_again(&read).await, Ok(read.clone()));
+        let named = (room.clone(), room_key.clone());
+        let mut is_named = false;
+        for _ in 0..harness.max_syncs() {
+            bob.matrix.sync_once(Duration::ZERO).await.expect("sync");
+            while let Some(Some(some)) = keys.next().now_or_never() {
+                is_named |= some.contains(&named);
+            }
+            if is_named {
+                break;
+            }
+        }
+        assert!(is_named, "nobody hears of the key");
+        let now = bob.matrix.look_again(&read).await.expect("look again");
+        let alices = alice
+            .crypto
+            .own_cross_signing()
+            .await
+            .expect("cross-signing")
+            .master_key;
+        assert!(alices.is_some());
+        match &now.encryption {
+            EventEncryption::Decrypted { sender_master_key, .. } => assert_eq!(*sender_master_key, alices),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(now.content, read.content);
+        assert_eq!(bob.matrix.event(&room, &sent).await, Ok(now));
     });
 }
 

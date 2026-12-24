@@ -138,6 +138,21 @@ async fn people_get_their_names_as_soon_as_they_are_known() {
     }
 }
 
+/// On a new phone one sync brings both.
+#[tokio::test]
+async fn messages_may_come_before_their_community() {
+    let c = Community::new("open").await;
+    let [eve, bob] = [c.joined("eve").await, c.joined("bob").await];
+    shown_as(&c, &eve, &bob, "夏娃").await;
+    let phone = c.member("bob").await;
+    phone.has_messages_of(&c, &[&eve]).await;
+    phone.settle().await;
+    let phone = phone.restart(&c).await;
+    // It has only what the archive has.
+    phone.engine.start().await.unwrap();
+    assert_eq!(seen_by(&phone, &c, &eve), as_("夏娃", false));
+}
+
 /// Whoever stores a message right after has it written down who wrote it.
 #[tokio::test]
 async fn people_are_kept_when_the_call_says_so() {
@@ -160,7 +175,7 @@ async fn people_are_kept_when_the_call_says_so() {
     bob.archive.fail_next_commit();
     bob.engine.keep_people(&c.space, &people).await.unwrap();
     bob.engine.keep_people(&c.space, &BTreeSet::new()).await.unwrap();
-    // Nor for a community that the engine does not know.
+    // Nor for a community that the engine does not know yet.
     let elsewhere = RoomId::new("!elsewhere");
     bob.engine.keep_people(&elsewhere, &people).await.unwrap();
     // The archive has refused nothing so far.

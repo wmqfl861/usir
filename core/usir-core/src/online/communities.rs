@@ -5,23 +5,26 @@
 //! has synced; it gets what the syncs bring, does by itself what is due, and
 //! everybody who listens hears what changes.
 
+use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use tokio::sync::{Notify, watch};
 use usir_community::{Engine, Update};
 use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
-use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, RoomId, Timestamp, UsirError};
+use usir_types::{AppLifecycle, Clock, Connectivity, LifecycleState, Result, RoomId, Timestamp, UserId, UsirError};
 
 use super::Work;
 use super::unstored::{Inbox, insist};
 use crate::account::{Account, Login};
+use crate::channels::People;
 use crate::host::Host;
 
 /// How long until the archive is read again, when that did not work.
@@ -161,6 +164,13 @@ impl Communities {
 
     fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<News>>> {
         self.inner.listeners.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[async_trait]
+impl People for Communities {
+    async fn keep(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()> {
+        self.engine().await.keep_people(space, people).await
     }
 }
 

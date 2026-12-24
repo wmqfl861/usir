@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The messages of the channels on whole apps, each with its own server. What
+//! becomes of which event is tested with fakes (`src/channels/tests.rs`); here
+//! is that the real servers show the channels the way that goes by, also one
+//! that hears of a channel only through the other.
+
+use usir_community::Role;
+use usir_core::channels::{Start, is_copy, start};
+use usir_testkit::block_on;
+use usir_types::archive::{MessageRecord, Window};
+use usir_types::clock::timeout;
+use usir_types::matrix::codes::KEY_RULE_MISSING;
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, MatrixGateway, RoomId};
+
+use super::account::Phone;
+use super::apps::STEP;
+use super::online::App;
+use super::*;
+
+fn text(body: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": body })
+}
+
+/// `body` as the message number `seq` of its sender's phone.
+fn numbered(body: &str, seq: u64) -> Value {
+    json!({ "msgtype": "m.text", "body": body, "org.usir.number": { "v": 1, "epoch": 1, "seq": seq } })
+}
+
+/// What `message` says, and what this phone thinks of that; "…" for a gap.
+fn in_words(message: &MessageRecord) -> String {
+    let marks = message.marks();
+    let what = match (marks.gap, message.recalled_by(), marks.unreadable) {
+        (Some(_), ..) => "…".to_owned(),
+        (_, Some(by), _) => format!("recalled by {by:?}"),
+        (_, _, Some(why)) => format!("{why:?}"),
+        _ => message.content["body"].as_str().unwrap().to_owned(),
+    };
+    match marks.doubt {
+        Some(doubt) => format!("{what}, {doubt:?}"),
+        None => what,
+    }
+}
+
+impl App {
+    fn matrix(&self) -> Arc<dyn MatrixGateway> {
+        self.account.state().login.unwrap().device.matrix
+    }
+
+    fn archive(&self) -> Arc<dyn Archive> {
+        self.account.state().archive.unwrap()
+    }
+
+    /// The channel of `community` in which everybody writes.
+    async fn general(&self, community: &CommunityRef) -> RoomId {
+        let space = &community.space_id;
+        let find = self.online.with(|modules| async move {
+            let view = modules.communities.engine().await.view(space);
+            let channels = view.into_iter().flat_map(|view| view.channels);
+            let room = channels
+                .filter(|channel| channel.key == "general")
+                .find_map(|channel| channel.room);
+            Ok(room)
+        });
+        find.await.unwrap().expect("the channel has a room")
+    }
+
+    /// Sends a message, once this phone knows the channel and who gets it.
+    async fn writes(&self, room: &RoomId, content: Value) -> EventId {
+        let matrix = self.matrix();
+        let sends = async {
+            loop {
+                match matrix.send_message(room, "m.room.message", content.clone()).await {
+                    Err(e) if e.kind == ErrorKind::NotFound || e.code == KEY_RULE_MISSING => {
+                        SystemClock.sleep(Duration::from_millis(100)).await;
+                    }
+                    sent => return sent.expect("the message goes out"),
+                }
+            }
+        };
+        let sent = timeout(&SystemClock, STEP, sends).await;
+        sent.expect("this phone knows the channel")
+    }
+
+    async fn messages(&self, room: &RoomId) -> Vec<MessageRecord> {
+        let latest = Window::Latest { limit: 100 };
+        let messages = self.archive().messages(&ConversationId::of_channel(room), latest).await;
+        match messages {
+            Err(e) if e.kind == ErrorKind::NotFound => Vec::new(),
+            messages => messages.unwrap(),
+        }
+    }
+
+    /// The messages of `room` in words, and how many of them are unread.
+    async fn stands(&self, room: &RoomId) -> (Vec<String>, u32) {
+        let shown = self.messages(room).await.iter().map(in_words).collect();
+        let unread = self.archive().unread(&ConversationId::of_channel(room)).await;
+        (shown, unread.unwrap_or_default())
+    }
+
+    /// Waits until `room` stands like that.
+    #[track_caller]
+    fn comes_to<'a>(&'a self, room: &'a RoomId, messages: &[&str], unread: u32) -> impl Future<Output = ()> + 'a {
+        let expected = (messages.iter().map(|&message| message.to_owned()).collect(), unread);
+        let caller = std::panic::Location::caller();
+        async move {
+            let waits = async {
+                while self.stands(room).await != expected {
+                    SystemClock.sleep(Duration::from_millis(100)).await;
+                }
+            };
+            let waited = timeout(&SystemClock, STEP, waits).await;
+            let now = self.stands(room).await;
+            assert!(waited.is_ok(), "{caller}: {expected:?} is {now:?}");
+        }
+    }
+
+    /// Has everything from before the first message fetched, and gives why
+    /// there is no more.
+    async fn fetches_all_older(&self, room: &RoomId) -> Start {
+        for _ in 0..10 {
+            if let Some(start) = start(&*self.archive(), room).await.unwrap() {
+                return start;
+            }
+            let older = self
+                .online
+                .with(|modules| async move { modules.channels.fetch_older(room).await });
+            older.await.unwrap();
+        }
+        panic!("the channel has no beginning: {:?}", self.stands(room).await);
+    }
+
+    /// Has what is missing at the last gap fetched.
+    async fn fills_the_last_gap(&self, room: &RoomId) {
+        let messages = self.messages(room).await;
+        let gap = messages.iter().rfind(|message| message.marks().gap.is_some());
+        let gap = gap.expect("something is missing").id.clone();
+        let filled = self
+            .online
+            .with(|modules| async move { modules.channels.fill_gap(room, &gap).await });
+        filled.await.unwrap();
+    }
+}
+
+/// Waits until the server of `access_token` has `event` as the latest message
+/// of `room`.
+async fn arrives(server: &SynapseHarness, access_token: &str, room: &RoomId, event: &EventId) {
+    let path = format!("/_matrix/client/v3/rooms/{room}/messages?dir=b&limit=1");
+    let arrives = async {
+        loop {
+            let latest = server.dev.get_json(&path, access_token).await.unwrap();
+            if latest["chunk"][0]["event_id"] == event.as_str() {
+                return;
+            }
+            SystemClock.sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let waited = timeout(&SystemClock, STEP, arrives).await;
+    assert!(waited.is_ok(), "{event} does not get to the other server");
+}
+
+/// Nobody needs a key for a community that anybody can join, so a new phone
+/// gets everything that the server still has.
+#[test]
+fn an_open_channel_is_all_there_on_a_new_phone() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = alice.create_community(JoinMode::Open).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        alice.writes(room, text("before")).await;
+        // The server made the channel and then let its owner in.
+        alice.comes_to(room, &["…", "before"], 0).await;
+        assert_eq!(alice.fetches_all_older(room).await, Start::Beginning);
+        alice.comes_to(room, &["before"], 0).await;
+
+        // Whoever joins has nothing to catch up on.
+        bob.join(&community).await;
+        bob.has_community(&community, Role::Member).await;
+        bob.comes_to(room, &["…"], 0).await;
+        assert_eq!(bob.fetches_all_older(room).await, Start::Beginning);
+        bob.comes_to(room, &["before"], 0).await;
+
+        // Bob's app is closed while more is written than a sync brings.
+        let (bobs_name, token) = (bob.user(), bob.matrix().session().unwrap().access_token);
+        drop(bob);
+        let numbers: Vec<String> = (1..=14).map(|number| number.to_string()).collect();
+        let mut last = None;
+        for number in &numbers {
+            last = Some(alice.writes(room, text(number)).await);
+        }
+        let last = last.unwrap();
+        arrives(&second, &token, room, &last).await;
+        let bob = App::open(&bobs).await;
+        let mut all: Vec<&str> = numbers.iter().map(String::as_str).collect();
+        all.insert(0, "before");
+        bob.comes_to(room, &[&["before", "…"], &all[5..]].concat(), 10).await;
+        bob.fills_the_last_gap(room).await;
+        bob.comes_to(room, &all, 14).await;
+
+        alice.matrix().redact(room, &last).await.unwrap();
+        all[14] = "recalled by Sender";
+        bob.comes_to(room, &all, 13).await;
+        alice.comes_to(room, &all, 0).await;
+
+        let login = second.dev.login_as(bobs_name.localpart().unwrap()).await.unwrap();
+        let new = Phone::new(&second);
+        let new = App::of(&new, login).await;
+        // The servers do not show any more that there was another one.
+        new.comes_to(room, &[&["…"], &all[6..14]].concat(), 0).await;
+        assert_eq!(new.fetches_all_older(room).await, Start::Beginning);
+        new.comes_to(room, &all[..14], 0).await;
+    });
+}
+
+/// What the approver hands over, what comes later, and what a server makes of
+/// the encrypted messages that it has.
+#[test]
+fn an_encrypted_channel_says_whose_its_messages_are() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = alice.create_community(JoinMode::Approval).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        alice.writes(room, numbered("before", 1)).await;
+        bob.apply(&community).await;
+        alice.approve(&community, &bob.user()).await;
+        bob.has_community(&community, Role::Member).await;
+        bob.comes_to(room, &["…"], 0).await;
+        assert_eq!(bob.fetches_all_older(room).await, Start::Beginning);
+        bob.comes_to(room, &["before, HandedOver"], 0).await;
+
+        let after = alice.writes(room, numbered("after", 2)).await;
+        bob.comes_to(room, &["before, HandedOver", "after"], 1).await;
+
+        // The server sends it around once more, and says that it is gone.
+        let token = alice.matrix().session().unwrap().access_token;
+        let path = format!("/_matrix/client/v3/rooms/{room}/event/{after}");
+        let sent = first.dev.get_json(&path, &token).await.unwrap();
+        assert_eq!(sent["type"], "m.room.encrypted");
+        let path = format!("/_matrix/client/v3/rooms/{room}/send/m.room.encrypted/again");
+        let copy = first.dev.put_json(&path, &token, &sent["content"]).await.unwrap();
+        let copy = EventId::new(copy["event_id"].as_str().unwrap());
+        alice.matrix().redact(room, &after).await.unwrap();
+        alice.writes(room, numbered("last", 3)).await;
+        bob.comes_to(room, &["before, HandedOver", "after", "last"], 2).await;
+        alice.comes_to(room, &["…", "before", "after", "last"], 0).await;
+        let copy = bob.matrix().event(room, &copy).await.unwrap();
+        assert_eq!(copy.content["body"], "after");
+        assert!(is_copy(&*bob.archive(), &copy).await.unwrap());
+    });
+}
