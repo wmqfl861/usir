@@ -164,9 +164,20 @@ fn says(body: &str) -> MessageContent {
     }
 }
 
+/// What the app hands over when the user writes that.
+fn write(body: &str) -> NewMessage {
+    NewMessage {
+        content: NewContent::Text {
+            text: body.to_owned(),
+            mentions: Vec::new(),
+        },
+        reply_to: None,
+    }
+}
+
 #[tokio::test]
 async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
-    use MessageAction::{Delete, Forward, Quote as Answer, Recall, Report};
+    use MessageAction::{Delete, Forward, Quote as Answer, Recall, Report, SendNow};
     let world = World::new();
     let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
     let id = alice.creates("读书会").await;
@@ -282,7 +293,10 @@ async fn messages_show_with_who_wrote_them_and_what_the_user_may_do() {
         (&fine.quote, fine.unproven),
         (&Some(quote), Some(UnprovenReason::OldBackup))
     );
-    assert_eq!(unsent.actions, [Forward, Recall]);
+    // This phone has never tried to send it, so it came with a backup.
+    let reason = WaitReason::FromBackup;
+    assert_eq!(unsent.sending, Some(SendState::Waiting { reason }));
+    assert_eq!(unsent.actions, [SendNow, Forward, Recall]);
     let gap = TimelineItem::Gap {
         id: "$6".to_owned(),
         state: GapState::Open,
@@ -666,14 +680,11 @@ async fn a_suspended_account_reads_and_takes_back() {
         let shown = pane.shows(own, |view| view.actions.len() == 1).await;
         assert_eq!(shown.actions, [MessageAction::Recall]);
     }
-    let writes = NewMessage {
-        content: NewContent::Text {
-            text: "Hey".to_owned(),
-            mentions: Vec::new(),
-        },
-        reply_to: None,
-    };
-    for refused in [hers.send(writes).await.map(drop), hers.delete("$1".to_owned()).await] {
+    for refused in [
+        hers.send(write("Hey")).await.map(drop),
+        hers.send_now("$3".to_owned()).await,
+        hers.delete("$1".to_owned()).await,
+    ] {
         assert_eq!(refused.unwrap_err().code, codes::M_USER_SUSPENDED);
     }
 
@@ -812,58 +823,53 @@ fn marked(mut record: MessageRecord, marks: Marks) -> MessageRecord {
 
 #[tokio::test]
 async fn own_messages_say_how_far_they_are() {
+    use MessageAction::{Forward, Quote as Answer, Recall, SendNow};
     let world = World::new();
     let alice = App::of(&world, "alice").await;
     let id = alice.creates("读书会").await;
     let hers = alice.channel(&id, "general").await;
-    let sent = own(&hers, 1, &alice.user, text("Hi"));
+    let messages = hers.now().await.unwrap();
     let mut unsent = own(&hers, 2, &alice.user, text("Hello"));
     unsent.event_id = None;
-    let messages = hers.now().await.unwrap();
+    let error = UsirError::new(ErrorKind::RateLimited, codes::M_LIMIT_EXCEEDED, "too many");
+    let waits = |reason| SendState::Waiting { reason };
+    let mut taken_back = unsent.clone();
+    taken_back.recall(RecalledBy::Sender);
+    let by = crate::api::conversation::RecalledBy::Sender;
+    let (hello, gone) = (says("Hello"), MessageContent::Recalled { by });
+    for (state, shown, is_up_to_her) in [
+        (OutgoingState::Sending, SendState::Sending, false),
+        (OutgoingState::Waiting, waits(WaitReason::Network), false),
+        (OutgoingState::FromBackup, waits(WaitReason::FromBackup), true),
+        (OutgoingState::Failed(error.clone()), SendState::Failed { error }, true),
+    ] {
+        assert_eq!(send_state(Some(state)), shown);
+        let actions = |message, content| messages.actions(message, content, Some(&shown));
+        let again: &[MessageAction] = if is_up_to_her { &[SendNow] } else { &[] };
+        assert_eq!(actions(&unsent, &hello), [again, &[Forward, Recall]].concat());
+        // Nobody sends where they may not write, but they still take it back.
+        messages.may.lock().unwrap().send = false;
+        assert_eq!(actions(&unsent, &hello), [Forward, Recall]);
+        messages.look();
+        assert_eq!(actions(&taken_back, &gone), []);
+    }
+    let sent = messages.view(&own(&hers, 1, &alice.user, text("Hi")));
+    assert_eq!(
+        (sent.sending, sent.message_id.as_str()),
+        (Some(SendState::Sent), "own-1")
+    );
+    assert_eq!(sent.actions, [Answer, Forward, Recall]);
+
+    // The page looks again at those for which something is new.
     let is = |state| {
         let id = unsent.id.clone();
         messages.are_on_their_way(vec![Outgoing { id, state }])
     };
-    let shows = || {
-        let view = messages.view(&unsent);
-        (view.sending.unwrap(), view.actions)
-    };
-    let (take_back, anew) = (
-        vec![MessageAction::Forward, MessageAction::Recall],
-        vec![Anew::Message(unsent.id.clone())],
-    );
+    let anew = [Anew::Message(unsent.id.clone())];
     assert_eq!(is(OutgoingState::Sending), anew);
-    assert_eq!(shows(), (SendState::Sending, take_back.clone()));
-    assert_eq!(is(OutgoingState::Sending), [], "nothing new");
+    assert_eq!(is(OutgoingState::Sending), []);
     assert_eq!(is(OutgoingState::Waiting), anew);
-    let waits = SendState::Waiting {
-        reason: WaitReason::Network,
-    };
-    assert_eq!(shows(), (waits, take_back.clone()));
-    let error = UsirError::new(ErrorKind::RateLimited, codes::M_LIMIT_EXCEEDED, "too many");
-    assert_eq!(is(OutgoingState::Failed(error.clone())), anew);
-    let again = [&[MessageAction::SendNow][..], &take_back].concat();
-    assert_eq!(shows(), (SendState::Failed { error }, again.clone()));
-    assert_eq!(is(OutgoingState::FromBackup), anew);
-    let waits = SendState::Waiting {
-        reason: WaitReason::FromBackup,
-    };
-    assert_eq!(shows(), (waits, again));
-    let mut taken_back = unsent.clone();
-    taken_back.recall(RecalledBy::Sender);
-    assert_eq!(messages.view(&taken_back).actions, []);
-    messages.may.lock().unwrap().send = false;
-    assert_eq!(shows().1, take_back);
-    // What is not on its way has gone.
     assert_eq!(messages.are_on_their_way(Vec::new()), anew);
-    assert_eq!(shows().0, SendState::Sent);
-    messages.look();
-    let view = messages.view(&sent);
-    assert_eq!(
-        (view.sending, view.message_id.as_str()),
-        (Some(SendState::Sent), "own-1")
-    );
-    assert!(view.actions.contains(&MessageAction::Quote));
 }
 
 #[tokio::test]
