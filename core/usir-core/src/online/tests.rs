@@ -2,8 +2,10 @@
 
 mod channels;
 mod communities;
+mod devices;
 mod modules;
 mod profile;
+mod security;
 mod settings;
 
 use std::sync::{Arc, Mutex};

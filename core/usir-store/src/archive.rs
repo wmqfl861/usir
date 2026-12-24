@@ -435,6 +435,14 @@ fn key_of(tx: &Connection, id: &ConversationId) -> rusqlite::Result<Option<i64>>
         .optional()
 }
 
+/// Whether the conversation with this key is a channel.
+fn is_channel(tx: &Connection, key: i64) -> rusqlite::Result<bool> {
+    let kind: String = tx
+        .prepare_cached("SELECT kind FROM archive_conversation WHERE key = ?1")?
+        .query_row([key], |row| row.get(0))?;
+    Ok(kind == kind_name(ConversationKind::Channel))
+}
+
 fn require_conversation(tx: &Connection, id: &ConversationId) -> Result<i64> {
     key_of(tx, id)
         .map_err(|e| error("find the conversation", &e))?
@@ -845,8 +853,10 @@ fn add(tx: &Connection, row: ArchiveRow, changes: &mut Vec<ArchiveChange>) -> ru
                 return Ok(false);
             };
             let is_there = match &record.event_id {
-                Some(event) => message_of_event(tx, key, &record.conversation, event)?.is_some(),
-                None => false,
+                Some(event) if is_channel(tx, key)? => {
+                    message_of_event(tx, key, &record.conversation, event)?.is_some()
+                }
+                _ => false,
             };
             (!is_there && insert_message(tx, key, &record)?).then(|| added(record))
         }
@@ -1034,6 +1044,7 @@ mod tests {
                 event_query(),
                 stamped_query(),
                 "SELECT key FROM archive_conversation WHERE id = ?1".to_owned(),
+                "SELECT kind FROM archive_conversation WHERE key = ?1".to_owned(),
                 "SELECT key, value FROM archive_record WHERE module = ?1 AND key >= ?2 ORDER BY key".to_owned(),
                 SETTINGS_AFTER.to_owned(),
                 RECORDS_AFTER.to_owned(),

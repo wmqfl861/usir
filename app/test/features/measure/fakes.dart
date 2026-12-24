@@ -65,6 +65,12 @@ class FakePush implements PhonePush {
   Future<void> askToWorkAsleep() async => askedToWorkAsleep = true;
 
   @override
+  Future<void> openSettings() async {}
+
+  @override
+  Future<void> openMakersSettings() async {}
+
+  @override
   Stream<String> get tapped => const Stream.empty();
 
   @override

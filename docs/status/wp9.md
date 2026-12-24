@@ -64,6 +64,9 @@ App 没有打开时，手机也问得到核心库推送说的是什么消息了�
 
 - 原生的一半在 `app/android/` 的 `org.usir.app.push`。`GooglePush` 和 `UnifiedPush` 要地址，只用系统的广播和一次服务调用，没有用两边的组件。`Arrival` 收推送，不启动 Flutter：核心库解开推送，App 在前台就交给 App，不在就去读那条消息，再由 `MessageNotice` 显示通知。
 - Dart 的一半是 `app/lib/platform/push.dart` 的 `PhonePush`。有账号在用、用户也准许显示通知，才去要地址；退出登录或用户不准了，就撤销。给页面用的有：点了通知要去的房间（`tapped`），为什么收不到（`problem`），手机上有哪几条路、用户选了哪条（`ways`、`choose`）。
+- 开 App 时还没有网，要不到地址不算“收不到”（`problem` 不变）；连上账号的服务器以后自己再要一次，还要不到才报 `noService`。
+- 国内几家厂商的手机很快结束不在屏幕上的 App，也不让它自己启动，除非用户在厂商自己的设置页里准许。`ways.maker` 说是哪一家：华为（含荣耀）、小米、OPPO（含一加、真我）、vivo、三星，别的是 `null`。`openMakersSettings` 打开那一页，打不开就打开系统里这个 App 的设置，好几家的开关从那里也找得到。只有三星公开了怎样打开，别家的名字是从网上收集的（`Maker.kt`），还没有在真手机上试过。
+- 用户不准通知时，`openSettings` 直接打开这个 App 的通知设置。
 - 通知现在只说有新消息，新的一条顶掉旧的。写上会话名、按会话分开，要等核心库说得出房间的规则和会话（WP3、WP5、WP6）。App 在前台时要不要显示也由核心库说（`PushApi.received`），它说得出之前一律显示。
 - 别的 App 也能往这里发假的推送。不是用这个账号登记的公钥加密的，都打不开，丢掉，不显示通知。
 - 测试：`tests/e2e/wp9/android_notice.sh` 在 App 结束以后送一条推送来，`android_system.sh` 有几步在 App 开着时送；推送由调试包里的替身照网关的样子加密。`app/test/platform/push_test.dart` 是 Dart 的一半。谷歌和 UnifiedPush 真的送来的，只在模拟器上手动试过，流水线里不连它们。
@@ -85,7 +88,7 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
-- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 现在只接 `usir://`，官网的链接等有了域名和苹果的开发者账号再登记。
+- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Website.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
 - 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 登录网页：iOS 用系统的登录窗口，用户关掉时知道。Android 用浏览器的标签页，用户关掉时没有人告诉 App。
 - 复制的密码：iOS 不同步到别的设备，五分钟后清掉。Android 标成机密，什么时候清掉由系统定。
@@ -109,16 +112,17 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 两个商店的规定对着现在的 App 看过一遍了（R15-32），写在[验证报告 15](../verification/15-app-store-review.md)。要确认的四种做法里，只有“密钥身份只在 App 里注销”照 Google Play 写的过不了。报告里还有最可能被退回的六处，和提交前要准备什么、由谁准备。真的提交要等两个商店的开发者账号。
 
+苹果收安装包时要核对的隐私清单有了，App、通知扩展和核心库各一份 `PrivacyInfo.xcprivacy`：收集哪些数据，苹果列出的那几类函数用了哪些、为什么用。收集哪些照[两个商店的隐私问卷](../stores/privacy.md)写，那里也有问卷里每一项怎样答。`app/ios/check_privacy.py` 核对编好的 App 调用的函数都写明了；核心库升级以后多用了哪一类，它会说出来。
+
 ## 下一步
 
-1. iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
-2. 打开“自己保持连接”时，带用户按手机的牌子打开它自己的自启动和后台设置。移出电池优化已经有了。
-3. 通知写上会话的名字和内容预览，等通知读得到存档（WP3）。同时加上“某某叫你上线”（#897）：事件是 `org.usir.dm.nudge`，不加密，内容不用看；只在一对一的私聊里、发的人就是登记的对方时显示，名字用本机登记的；私聊不在进行中、对方被拉黑、开关关着（存档的 `privacy.accept_nudges` 是 false，没有这一项算开着）、App 在前台，都不显示。
-4. 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
-5. 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
-6. 安卓安装包的发布：给安装包和版本清单签名的流水线，先跑 `tools/gen_constants.py --release`，还有占位的常量就不发；清单不签将来的时间。`contracts/constants.yaml` 里还差两个常量（安装包的证书指纹、苹果的 Team ID）。WP10 的官网下载页（#638）等着用，不急。
-7. 提交商店要的几样（报告 15）：iOS 的隐私清单文件 `PrivacyInfo.xcprivacy`，`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`；两个商店的隐私问卷；安卓前台服务的申报和视频。
-8. “关于”里的开源许可现在只有 Flutter 和 Dart 的包。发布之前加上核心库的 Rust 依赖、原生库，和谷歌组件里用到的开源代码（[谷歌的说明](https://developers.google.com/android/guides/opensource)）。
+- iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
+- 通知写上会话的名字和内容预览，等通知读得到存档（WP3）。同时加上“某某叫你上线”（#897）：事件是 `org.usir.dm.nudge`，不加密，内容不用看；只在一对一的私聊里、发的人就是登记的对方时显示，名字用本机登记的；私聊不在进行中、对方被拉黑、开关关着（存档的 `privacy.accept_nudges` 是 false，没有这一项算开着）、App 在前台，都不显示。
+- 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
+- 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
+- 安卓安装包的发布：给安装包和版本清单签名的流水线，先跑 `tools/gen_constants.py --release`，还有占位的常量就不发；清单不签将来的时间。`contracts/constants.yaml` 里还差两个常量（安装包的证书指纹、苹果的 Team ID）。WP10 的官网下载页（#638）等着用，不急。
+- 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的申报和视频。
+- “关于”里的开源许可现在只有 Flutter 和 Dart 的包。发布之前加上核心库的 Rust 依赖、原生库，和谷歌组件里用到的开源代码（[谷歌的说明](https://developers.google.com/android/guides/opensource)）。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
 

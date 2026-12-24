@@ -19,6 +19,7 @@ import '../scenarios/google_sign_up.dart';
 import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
 import '../scenarios/login_passphrase.dart';
+import '../scenarios/see_own_account.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 import '../support/mock_browser.dart';
@@ -53,6 +54,7 @@ void main() {
       address: 'me@example.org',
       code: code,
     );
+    await seeOwnAccount(tester);
     await changeSettings(tester);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
@@ -74,6 +76,7 @@ void main() {
     tester,
   ) async {
     await keySignUp(tester, MockUsirApp());
+    await seeOwnCode(tester);
     await deleteKeyIdentity(tester);
   });
 

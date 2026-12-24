@@ -19,18 +19,22 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
+import 'package:usir_app/platform/push.dart';
 import 'package:usir_app/shell/voice.dart';
 
 import 'system.dart';
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
-      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized()
+    ..framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
   final system = PhoneServices();
   var steps = 0;
+
+  bool isInFront() => binding.lifecycleState == AppLifecycleState.resumed;
 
   /// Has the script do [what].
   Future<void> outside(String what) async {
@@ -75,6 +79,18 @@ void main() {
 
   phoneTest('the network', (tester) async {
     expect(await phoneNetwork().first, isNot(NetworkKind.none));
+  });
+
+  phoneTest('the settings of the notices', (tester) async {
+    final push = PhonePush(MockUsirApp());
+    await push.openSettings();
+    // The app is no longer in front. Nobody but the script brings it back.
+    for (var i = 0; i < 50 && isInFront(); i++) {
+      await wait(200);
+    }
+    expect(isInFront(), isFalse);
+    await outside('leave-app');
+    push.dispose();
   });
 
   // The last one: nobody closes it.

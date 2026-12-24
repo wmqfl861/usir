@@ -23,8 +23,9 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
   of a login passphrase its owner forgot (admin.py), and whether there is a newer version
   of the server (updates.py)
 
-It also fills ``registration`` of ``server_info`` and offers ``Logins`` to
-``usir_synapse_dev`` (``registry.LOGIN_ISSUER``).
+It also fills ``registration`` of ``server_info``, offers ``Logins`` to
+``usir_synapse_dev`` (``registry.LOGIN_ISSUER``) and, with ``auth.operator_email``, writes
+to the operator for the other sub-packages (``hooks.write_to_operator``).
 
 Endpoints before login are limited per client address in memory (common.ratelimit);
 registrations have their own, tunable, limit per address on top. Codes actually sent
@@ -66,6 +67,7 @@ from usir_synapse.auth.mail import (
     SmtpConfig,
     SmtpMailer,
     code_mail,
+    parse_operator_email,
 )
 from usir_synapse.auth.mail import parse_email_config as parse_email
 from usir_synapse.auth.nonces import Nonces
@@ -156,6 +158,7 @@ _CONFIG_KEYS = frozenset(
         "admin_link_key",
         "admin_link_key_path",
         "email",
+        "operator_email",
         "sms",
         "updates",
         *oidc.PROVIDERS,
@@ -179,6 +182,8 @@ class AuthConfig:
     #: Signs the one-time login links of the admin back end (admin.py).
     admin_link_key: AdminLinkKey | None = None
     email: SmtpConfig | None = None
+    #: Whom the server writes to about itself (``hooks.write_to_operator``).
+    operator_email: str | None = None
     sms: SmsConfig | None = None
     #: Google and Apple, those configured (oidc.py).
     providers: tuple[oidc.ProviderConfig, ...] = ()
@@ -202,6 +207,11 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
     email = parse_email(raw["email"]) if raw.get("email") is not None else None
     if email is not None and identity_key is None:
         raise ValueError("auth.email needs identity_key: addresses are kept as keyed hashes")
+    operator_email = None
+    if raw.get("operator_email") is not None:
+        operator_email = parse_operator_email(raw["operator_email"])
+        if email is None:
+            raise ValueError("auth.operator_email needs auth.email: the mail server to write with")
     sms = parse_sms_config(raw["sms"]) if raw.get("sms") is not None else None
     if sms is not None and identity_key is None:
         raise ValueError("auth.sms needs identity_key: numbers are kept as keyed hashes")
@@ -213,13 +223,12 @@ def parse_config(raw: Mapping[str, Any]) -> AuthConfig:
             f"auth.{providers[0].name} needs identity_key: account IDs are kept as keyed hashes"
         )
     updates = parse_updates_config(raw["updates"]) if raw.get("updates") is not None else None
-    if updates is not None and updates.email is not None and email is None:
-        raise ValueError("auth.updates.email needs auth.email: the mail server to send it with")
     return AuthConfig(
         login_token_lifetime_ms=lifetime,
         identity_key=identity_key,
         admin_link_key=admin_link_key,
         email=email,
+        operator_email=operator_email,
         sms=sms,
         providers=providers,
         updates=updates,
@@ -315,7 +324,9 @@ class AuthService:
         self.rotations = Rotations(self)
         if config.updates is not None:
             self._require_https("updates.url", config.updates.url)
-        self.updates = Updates(api, ctx.clock_ms, config.updates, lambda: self.mailer)
+        self.updates = Updates(
+            api, ctx.clock_ms, config.updates, lambda: self.mailer, config.operator_email
+        )
 
     # -- set-up --------------------------------------------------------------
 
@@ -349,6 +360,8 @@ class AuthService:
         ctx.api.register_account_validity_callbacks(on_user_login=self.on_user_login)
         ctx.api.register_password_auth_provider_callbacks(on_logged_out=self.on_logged_out)
         registry.provide(ctx.api, registry.LOGIN_ISSUER, self.logins)
+        if self.config.operator_email is not None:
+            ctx.hooks.write_to_operator.register(OWNER, self.write_to_operator)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
 
@@ -445,6 +458,13 @@ class AuthService:
         it without waiting for the deadline. The access token is not kept."""
         if device_id is not None:
             await self.takeovers.device_logged_out(user_id, device_id)
+
+    async def write_to_operator(self, subject: str, text: str) -> None:
+        """``hooks.write_to_operator``, with ``auth.operator_email`` only."""
+        address = self.config.operator_email
+        if address is None or self.mailer is None:  # parse_config: one needs the other
+            raise DeliveryFailedError()
+        await self.mailer.send(Mail(address, subject, text))
 
     async def sweep(self) -> None:
         """Every part by itself: one that keeps failing must not stop the others."""

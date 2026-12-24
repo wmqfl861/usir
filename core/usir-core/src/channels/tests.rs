@@ -382,6 +382,26 @@ async fn a_sync_that_comes_again_changes_nothing() {
     }
 }
 
+/// The order is not that of their times, and a page can show every one.
+#[tokio::test]
+async fn messages_have_a_date_whatever_their_servers_say() {
+    let community = Community::new(false).await;
+    let alice = community.member("alice").await;
+    let said = |id, millis| RoomEvent {
+        origin_server_ts: Timestamp::said_by_server(millis),
+        ..community.text(id, "bob")
+    };
+    let most = (1 << 53) - 1;
+    let events = [said("1", most), community.text("2", "bob"), said("3", -most)];
+    alice.hear_of(&events.each_ref()).await;
+    assert_eq!(alice.stands().await, stand(&["…", "1", "2", "3"], 3, None));
+    let messages = alice.messages().await;
+    let times: Vec<_> = messages[1..].iter().map(MessageRecord::sent_at).collect();
+    assert_eq!(times, events.map(|event| event.origin_server_ts));
+    let has_dates = |message: &MessageRecord| message.timestamp.has_date() && message.sent_at().has_date();
+    assert!(messages.iter().all(has_dates));
+}
+
 /// Their names are to be there with the messages, also when the app ends in
 /// between.
 #[tokio::test]

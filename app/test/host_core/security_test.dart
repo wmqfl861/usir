@@ -3,8 +3,8 @@
 // SecurityApi, the key identities of AuthApi and links, against the core
 // library built for this machine (`cargo build -p usir-ffi` in core/ first),
 // without a server: signing up and in with a key has its tests in
-// core/usir-ffi/ and core/usir-core/. What needs an account is not
-// implemented yet and says so. A function with a stream never fails: an
+// core/usir-ffi/ and core/usir-core/. What needs an account says so, and so
+// does what is not implemented yet. A function with a stream never fails: an
 // error it returned would reach no listener and surface as an error nobody
 // can catch.
 @Tags(['host-core'])
@@ -133,7 +133,13 @@ void main() {
 
   test('the other functions fail as the caller can catch', () async {
     final security = core.security();
-    await expectLater(security.devices(), _throwsUnsupported);
+    final nobody = _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized);
+    await expectLater(security.devices(), nobody);
+    await expectLater(security.setRecovery(secret: _password), nobody);
+    await expectLater(
+      security.dismissAlert(alert: SecurityAlert.recoveryMissing),
+      nobody,
+    );
     await expectLater(security.resetIdentity(), _throwsUnsupported);
     await expectLater(
       security.contactIdentity(

@@ -94,6 +94,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "declared_ts", false),
     record("identity", "in_person/", true),
     record("identity", "record_key/", false),
+    record("identity", "recovery", false),
     record("identity", "root/", true),
     record("identity", "scan/", true),
     record("identity", "set_up", false),
@@ -734,11 +735,16 @@ pub trait Archive: Send + Sync {
 
     /// Adds those of `rows` that the archive does not have, as one
     /// transaction. What it has stays as it is, so that taking the same
-    /// backup twice is like taking it once. It has a message, too, that is
-    /// there as the same event with another ID ([`Self::message_of_event`]).
-    /// An unread count only goes to a conversation without messages, as one
-    /// from a backup is before its messages come. Subscribers get the changes
-    /// as after a commit.
+    /// backup twice is like taking it once. An unread count only goes to a
+    /// conversation without messages, as one from a backup is before its
+    /// messages come. Subscribers get the changes as after a commit.
+    ///
+    /// Messages go by their IDs. The archive also has one of a channel that is
+    /// there as the same event with another ID ([`Self::message_of_event`]):
+    /// what one phone sent, and the other one got from the server. Not so in a
+    /// direct chat, where a message has the same ID on all phones. There the
+    /// server, which says what the events are, could make the messages of a
+    /// backup disappear with that.
     ///
     /// The caller has found out who wrote the backup, and leaves out what is
     /// for the modules to take in (C7 `backup.md`, "导入").

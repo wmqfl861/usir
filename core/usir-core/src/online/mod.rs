@@ -14,13 +14,16 @@
 
 mod channels;
 mod communities;
+mod devices;
 mod modules;
 mod new_phone;
 mod notices;
 mod own_server;
+mod pace;
 mod present;
 mod profile;
 mod rest;
+mod security;
 mod set_up;
 mod settings;
 mod signals;
@@ -37,6 +40,7 @@ use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
 pub use self::communities::{Communities, InUse, Updates};
+pub use self::devices::AccountDevice;
 use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
@@ -44,6 +48,8 @@ pub use self::own_server::OwnServer;
 pub use self::present::{Kept, Present, changes_only};
 pub use self::profile::OwnProfile;
 use self::rest::Resting;
+use self::security::Found;
+pub use self::security::{Encryption, Security};
 pub use self::settings::{AccountSetting, AccountSettings, NotificationContent, Settings};
 use self::signals::{Session, Signals, Stand};
 use self::syncing::Course;
@@ -73,6 +79,7 @@ pub struct Online {
     connection: watch::Receiver<Connection>,
     account: Account,
     modules: watch::Receiver<Option<Modules>>,
+    found: watch::Receiver<Found>,
     resting: Arc<Resting>,
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
@@ -90,6 +97,7 @@ impl Online {
         };
         let (shown, connection) = watch::channel(now);
         let (at_work, modules) = watch::channel(None);
+        let (says, found) = watch::channel(None);
         let (resting, at_rest) = Resting::new();
         let open = watch::Sender::new(true);
         let work = Work {
@@ -100,6 +108,7 @@ impl Online {
             rng,
             shown,
             modules: at_work,
+            found: says,
             at_rest,
         };
         Handle::current().spawn(work.run());
@@ -107,6 +116,7 @@ impl Online {
             connection,
             account: account.clone(),
             modules,
+            found,
             resting: Arc::new(resting),
             marking: Mutex::default(),
             clock,
@@ -141,6 +151,8 @@ struct Work {
     rng: Arc<dyn Rng>,
     shown: watch::Sender<Connection>,
     modules: watch::Sender<Option<Modules>>,
+    /// How safe the account is.
+    found: watch::Sender<Found>,
     /// Whether nothing of this is going on.
     at_rest: watch::Sender<bool>,
 }

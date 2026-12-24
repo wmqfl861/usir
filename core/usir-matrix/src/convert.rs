@@ -319,7 +319,7 @@ fn event_fields(room_id: RoomId, json: &Value, encryption: EventEncryption) -> O
         sender: UserId::new(json["sender"].as_str()?),
         event_type: json["type"].as_str()?.to_owned(),
         state_key: state_key.map(ToOwned::to_owned),
-        origin_server_ts: Timestamp::from_millis(json["origin_server_ts"].as_i64().unwrap_or_default()),
+        origin_server_ts: Timestamp::said_by_server(json["origin_server_ts"].as_i64().unwrap_or_default()),
         content: json
             .get("content")
             .cloned()
@@ -847,6 +847,20 @@ mod tests {
         assert_eq!(got.origin_server_ts, Timestamp::from_millis(1_767_225_600_000));
         assert_eq!(got.content, json!({ "v": 1 }));
         assert_eq!(got.encryption, EventEncryption::Plain);
+    }
+
+    /// Any server can give its messages any time.
+    #[test]
+    fn events_are_from_a_time_that_has_a_date() {
+        let room = owned_room_id!("!room:hs1.usir.test");
+        let most = (1_i64 << 53) - 1;
+        for (says, taken) in [(-most, Timestamp::UNIX_EPOCH), (most, Timestamp::LAST_DATE)] {
+            let mut event = sent("$event", "m.room.message", None);
+            event["origin_server_ts"] = json!(says);
+            let event = TimelineEvent::from_plaintext(raw(event));
+            let got = room_event(&room, &event, &Senders::default()).expect("readable");
+            assert_eq!(got.origin_server_ts, taken);
+        }
     }
 
     #[test]

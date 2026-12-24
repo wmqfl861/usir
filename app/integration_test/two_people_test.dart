@@ -118,7 +118,6 @@ Future<UsirApp> _signUp(WidgetTester tester, String who, String server) async {
     server: server,
     address: address,
     code: () => codeFromMail(address),
-    keepsRecoveryKey: false,
   );
   return core;
 }

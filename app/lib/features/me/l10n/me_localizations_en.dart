@@ -122,6 +122,10 @@ class MeLocalizationsEn extends MeLocalizations {
       'Your key is being replaced. The new QR code appears here once that is done.';
 
   @override
+  String get meCodeUnreadable =>
+      'This phone cannot read the key of this account now, so there is no QR code.';
+
+  @override
   String get meCodeRenewing =>
       'The QR code is being renewed. This takes a moment.';
 

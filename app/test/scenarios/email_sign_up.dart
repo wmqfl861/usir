@@ -21,7 +21,6 @@ Future<void> emailSignUp(
   String? server,
   required String address,
   required Future<String> Function() code,
-  bool keepsRecoveryKey = true,
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
   Future<void> type(String key, String text) =>
@@ -36,5 +35,5 @@ Future<void> emailSignUp(
 
   // With its last digit the code goes off on its own.
   await type('code.field', await code());
-  await startUsing(tester, keepsRecoveryKey: keepsRecoveryKey);
+  await startUsing(tester);
 }

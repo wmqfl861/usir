@@ -7,6 +7,12 @@
 	     provisioning profile says so. -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- The website, whose links to people, communities and logins open the
+	     app. The domain comes from Flutter/Website.xcconfig. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:$(WEBSITE_DOMAIN)</string>
+	</array>
 	<!-- The files that the notification extension shares with the app:
 	     app/rust_builder/ios/Core/SharedStorage.swift. -->
 	<key>com.apple.security.application-groups</key>
