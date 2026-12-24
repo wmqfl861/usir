@@ -54,6 +54,7 @@ mod outside;
 mod people;
 mod pins;
 mod profile;
+mod protocol;
 mod recipients;
 mod records;
 mod reports;
