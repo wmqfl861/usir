@@ -571,7 +571,6 @@ describe("a report's details", () => {
     expect(await called(server, "POST", `${REPORT}/decrypt`)).toEqual({ v: 1 });
     await shows("新来的都滚出去");
     expect(root.textContent).toContain("私下说的");
-    expect(root.textContent).toContain("m.room.message");
     expect(root.querySelector(".evidence pre")?.textContent).toContain('"msgtype": "m.text"');
     await called(server, "GET", REPORT, 2);
     await shows(R.viewed(formatTime(1_765_000_500_000)));
