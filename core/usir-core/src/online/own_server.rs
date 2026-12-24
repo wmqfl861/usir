@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::ready;
 use futures::stream::{BoxStream, once};
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use usir_store::SqlArchive;
 use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
@@ -84,13 +84,12 @@ pub(super) async fn keep_up(
     login: Login,
     archive: Arc<SqlArchive>,
     says: watch::Sender<Option<ServerInfo>>,
-    there: Arc<Notify>,
+    mut there: watch::Receiver<()>,
     account: Account,
     clock: Arc<dyn Clock>,
 ) {
     let mut due = clock.now();
-    loop {
-        there.notified().await;
+    while there.changed().await.is_ok() {
         if clock.now() < due {
             continue;
         }

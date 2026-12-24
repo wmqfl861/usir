@@ -163,6 +163,8 @@ def test_members_follow_the_space_and_a_mute_silences_them(synapse: Synapse) -> 
         "the reader in every channel",
         lambda: True if set(channels.values()) <= reader.joined_rooms() else None,
     )
+    joins = [owner.state(room_id)["m.room.member", reader.user_id] for room_id in channels.values()]
+    assert {e["content"]["join_authorised_via_users_server"] for e in joins} == {SERVICE}
     status, body = reader.send_text(channels["general"], "大家好")
     assert status == 200, body
     status, body = reader.send_text(channels["announcements"], "我也想发公告")

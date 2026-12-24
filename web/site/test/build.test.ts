@@ -9,6 +9,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { OFFICIAL_SERVER_NAME } from "../../shared/constants.ts";
 import { buildSite, loadIcon } from "../tools/build.ts";
 import { DEFAULT_CONFIG, type Downloads, type SiteConfig } from "../tools/config.ts";
 import { SOURCE, sitePages } from "../tools/pages.ts";
@@ -27,6 +28,7 @@ const APP: AppAssociation = {
 };
 
 const PAGES = sitePages(DEFAULT_CONFIG);
+const API = `https://${OFFICIAL_SERVER_NAME}`;
 
 let dir: string;
 let files: string[];
@@ -137,7 +139,7 @@ describe.each(PAGES.map((p) => [p.file, p] as const))("%s", (file, page) => {
     expect(csp.get("form-action")).toEqual(["'none'"]);
     expect(csp.get("require-trusted-types-for")).toEqual(["'script'"]);
     if (page.script === "delete-account") {
-      expect(page.connect).toBe("https://usir.example");
+      expect(page.connect).toBe(API);
       expect(csp.get("connect-src")).toEqual([page.connect]);
     } else {
       expect(page.connect).toBeUndefined();
@@ -390,9 +392,7 @@ describe("a build for another server", () => {
         ]);
       }
       const official = pages.get("delete-account.html") ?? "";
-      expect(official).toContain(
-        '<body data-server="usir.example" data-api="https://usir.example">',
-      );
+      expect(official).toContain(`<body data-server="${OFFICIAL_SERVER_NAME}" data-api="${API}">`);
       expect(official).not.toContain('id="method-google"');
     } finally {
       await rm(other, { recursive: true, force: true });

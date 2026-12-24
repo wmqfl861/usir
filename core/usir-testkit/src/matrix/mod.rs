@@ -73,9 +73,10 @@
 //!
 //! Each account has a profile of the fields written with
 //! `set_profile_field`, with Synapse's limits. Of the two fields that show
-//! in rooms, [`FakeMatrix::set_global_name`] sets the name, which the fake
-//! server writes into the member events as Synapse does; there is no global
-//! picture.
+//! in rooms, `set_global_name` sets the name, and so does
+//! [`FakeMatrix::set_global_name`] for another app of the account. The fake
+//! server writes it into the member events as Synapse does; there is no
+//! global picture.
 //!
 //! Secret storage keeps the real client's account data and steps, with
 //! made-up cryptography (`secrets.rs`): a device holds the private
@@ -182,6 +183,8 @@ fn unknown_token() -> UsirError {
 const MAX_PROFILE_KEY_BYTES: usize = 255;
 /// The largest profile as compact JSON (Matrix 1.16: 64 KiB).
 const MAX_PROFILE_BYTES: usize = 64 * 1024;
+/// The longest name of an account, in characters (Synapse).
+const MAX_NAME_CHARS: usize = 256;
 
 /// Checks a profile field name as the client and the server do.
 fn check_profile_key(field: &str) -> Result<()> {
@@ -313,6 +316,8 @@ struct Server {
     /// Test control: how often the server stopped taking the gaps it gave
     /// out.
     gaps_refused: u64,
+    /// Test control: see [`FakeMatrix::fix_names`].
+    names_are_fixed: bool,
 }
 
 #[derive(Default)]
@@ -2081,6 +2086,7 @@ impl FakeMatrix {
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
+                names_are_fixed: false,
             })),
             changed: Arc::default(),
         }
@@ -2185,6 +2191,12 @@ impl FakeMatrix {
             }
         }
         Ok(())
+    }
+
+    /// Test control: from now on the server lets no account that has a name
+    /// change it (Synapse's `enable_set_displayname: false`).
+    pub fn fix_names(&self) {
+        self.lock().names_are_fixed = true;
     }
 
     /// Test control: the server does not take the gaps that it gave out so
@@ -3317,15 +3329,40 @@ impl MatrixGateway for FakeMatrixClient {
         server.set_account_data(&me, room, event_type, content)
     }
 
+    async fn set_global_name(&self, name: Option<&str>) -> Result<()> {
+        let (me, _) = self.me(&self.server.lock())?;
+        if name.is_some_and(|name| name.chars().count() > MAX_NAME_CHARS) {
+            return Err(UsirError::new(
+                ErrorKind::InvalidInput,
+                "M_UNKNOWN",
+                "the name is too long",
+            ));
+        }
+        let name = name.filter(|name| !name.is_empty());
+        self.server.over_network(|| {
+            let server = self.server.lock();
+            let has_name = server.accounts.get(&me).is_some_and(|account| account.name.is_some());
+            if server.names_are_fixed && has_name {
+                return Err(UsirError::new(
+                    ErrorKind::Forbidden,
+                    codes::M_FORBIDDEN,
+                    "names do not change on this server",
+                ));
+            }
+            drop(server);
+            self.server.set_global_name(&me, name)
+        })
+    }
+
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
         self.me(&server)?;
         check_profile_key(field)?;
-        Ok(server
-            .accounts
-            .get(user)
-            .and_then(|account| account.profile.get(field))
-            .cloned())
+        let account = server.accounts.get(user);
+        Ok(account.and_then(|account| match field {
+            "displayname" => account.name.as_ref().map(|name| json!(name)),
+            _ => account.profile.get(field).cloned(),
+        }))
     }
 
     async fn set_profile_field(&self, field: &str, value: Option<Value>) -> Result<()> {
@@ -3867,12 +3904,6 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
     async fn put_account_data(&self, account: &conformance::TestAccount, event_type: &str, content: Value) {
         self.server
             .set_account_data(&account.user_id, event_type, Some(content))
-            .expect("the account exists");
-    }
-
-    async fn set_global_name(&self, account: &conformance::TestAccount, name: &str) {
-        self.server
-            .set_global_name(&account.user_id, Some(name))
             .expect("the account exists");
     }
 

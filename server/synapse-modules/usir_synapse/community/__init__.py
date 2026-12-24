@@ -24,7 +24,8 @@ message content.
 - ``recovery``, ``catch_up``: what this server lost of its communities by going back to a backup
   comes back from the other servers in them.
 - ``held_back``: a message goes out as soon as it is its turn.
-- ``restricted_joins``: joining a channel takes no longer the more members it has.
+- ``restricted_joins``: the service account stands for whoever joins a channel, and a join
+  takes no longer the more members the channel has.
 - ``withdrawals``: tells a community's server that someone here took back an application.
 - ``http``: ``POST /_usir/client/v1/communities``.
 - ``preview``: the preview for a link or QR code, ``GET /_usir/client/v1/communities/preview``,

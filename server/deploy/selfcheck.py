@@ -533,6 +533,10 @@ def site_checks() -> None:
     report(missing, f"官网上没有的地址说找不到（{status}）")
     page = answers["/delete-account"][2].decode(errors="replace")
     report(f'data-server="{DOMAIN}"' in page, "官网的注销页管的是这台服务器的账号")
+    if SITE_DOMAIN != DOMAIN:
+        status, headers, _ = fetch("GET", "/")
+        led = (status, headers.get("location")) == (302, f"https://{SITE_DOMAIN}/")
+        report(led, f"在浏览器里打开服务器的域名，转到官网（{status}）")
 
 
 def image_checks() -> None:

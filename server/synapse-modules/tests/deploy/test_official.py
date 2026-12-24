@@ -8,6 +8,7 @@ not the start of a server.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,11 @@ import pytest
 import yaml
 
 from tests.deploy.scripts import bash, configure, functions
+from usir_synapse import UsirModule
+from usir_synapse.auth.admin import config_body
 from usir_synapse.auth.oidc import parse_provider
 from usir_synapse.auth.sms import MAX_SIGNATURE, SmsConfig, parse_sms_config
+from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi
 from usir_synapse.directory import parse_settings
 from usir_synapse.governance import OPTIONS as GOVERNANCE_OPTIONS
 from usir_synapse.governance.assertions import AssertionKey
@@ -25,6 +29,7 @@ GOOGLE = "1-web.apps.googleusercontent.com,1-ios.apps.googleusercontent.com"
 APPLE = "org.example.app,org.example.app.web"
 SMS = "https://sms.example.org/v1/send"
 DIRECTORY = "https://directory.example.org"
+ROOT = Path(__file__).parents[4]
 
 
 def module(home: Path) -> Any:
@@ -171,3 +176,43 @@ def test_the_directorys_section_names_this_server() -> None:
     }
     command = functions("install.sh", "admin_key_line")
     assert "usir_synapse.governance.assertions /run/usir/directory_assertion_key" in command
+
+
+# -- docs/launch.md, which is followed once and by hand ----------------------------------
+
+RUNBOOK = (ROOT / "docs/launch.md").read_text(encoding="utf-8")
+
+
+def test_the_runbook_names_options_and_constants_that_there_are() -> None:
+    taken: set[str] = set()
+    for script in ("install.sh", "publish-site.sh", "backup.sh"):
+        source = (ROOT / "server/deploy" / script).read_text(encoding="utf-8")
+        parser = re.search(r"^parse_args\(\) \{(.*?)^\}", source, re.M | re.S)
+        assert parser is not None, script
+        taken |= set(re.findall(r"--[a-z-]+", parser[1]))
+    module = "server/synapse-modules/usir_synapse"
+    for program in (f"{module}/auth/admin_cli.py", "tools/gen_constants.py"):
+        source = (ROOT / program).read_text(encoding="utf-8")
+        taken |= set(re.findall(r'add_argument\(\s*"(--[a-z-]+)"', source))
+    named = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", RUNBOOK))
+    assert {"--domain", "--android-release", "--name", "--release"} <= named
+    assert named <= taken
+
+    constants = yaml.safe_load((ROOT / "contracts/constants.yaml").read_text(encoding="utf-8"))
+    to_fill_in = {c["name"] for c in constants["constants"] if c.get("placeholder")}
+    assert to_fill_in <= set(re.findall(r"`([a-z_]+)`", RUNBOOK))
+
+
+def test_the_runbook_names_settings_with_the_defaults_they_have() -> None:
+    api = FakeModuleApi()
+    module = UsirModule(UsirModule.parse_config(None), api, http=FakeAdminApi(api))  # type: ignore[arg-type]
+    settings = config_body(module.ctx.tunables)["values"]
+    named = set(re.findall(r"\b(?:auth|governance|media|relay)\.[a-z_]+", RUNBOOK))
+    assert "auth.invite_code_required" in named
+    assert named <= set(settings)
+    rows = re.findall(r"^ *\| `([a-z_.]+)` \| (\d+) \|", RUNBOOK, re.M)
+    assert len(rows) == 4
+    defaults = {key: int(value) for key, value in rows}
+    defaults |= {"media.account_bytes": 5 << 30, "relay.daily_mib": 2048}
+    defaults |= {"governance.appeal_period_days": 30}
+    assert defaults == {key: settings[key]["default"] for key in defaults}

@@ -1326,6 +1326,7 @@ class Website:
         }
         self.pages = dict.fromkeys(sc.SITE_PAGES, "<!doctype html>")
         self.pages["/delete-account"] = f'<main data-server="{HERE}">'
+        self.led_to = f"https://{SITE}/"
         monkeypatch.setattr(sc, "DOMAIN", HERE)
         monkeypatch.setattr(sc, "SITE_DOMAIN", SITE)
         monkeypatch.setattr(sc, "fetch", self.fetch)
@@ -1333,7 +1334,11 @@ class Website:
     def fetch(
         self, method: str, path: str, _data: Any = None, _extra: Any = None, domain: str = ""
     ) -> Any:
-        assert (method, domain) == ("GET", SITE)
+        assert method == "GET"
+        if domain == "":  # the server's own name
+            assert path == "/"
+            return (302, {"location": self.led_to}, b"")
+        assert domain == SITE
         page = self.pages.get(path)
         return (200, self.headers, page.encode()) if page else (404, self.headers, b"none")
 
@@ -1365,6 +1370,20 @@ def test_the_website_of_another_server_or_without_its_headers_is_not_right(
     website.pages["/delete-account"] = f'<main data-server="{HERE}">'
     sc.site_checks()
     assert len(failures) == 2 and "页面打得开" in failures[1]
+
+
+def test_the_servers_own_name_leads_to_the_website(
+    sc: ModuleType, failures: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    website = Website(sc, monkeypatch)
+    website.led_to = "https://usir.example/"
+    sc.site_checks()
+    assert len(failures) == 1 and "转到官网" in failures[0]
+    # Under that name itself there is nothing to lead to.
+    monkeypatch.setattr(sc, "DOMAIN", SITE)
+    website.pages["/delete-account"] = f'<main data-server="{SITE}">'
+    sc.site_checks()
+    assert len(failures) == 1
 
 
 def test_a_website_without_pages_says_how_to_find_out_why(
