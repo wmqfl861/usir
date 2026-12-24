@@ -5,6 +5,15 @@
 
 ## 做到哪一步
 
+频道的消息收得下来了（PR #PRNUM）：照自己服务器的次序存进手机，缺的地方留着记号，要看的时候才去要。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md)。
+
+- `usir_core::Channels`（`core/usir-core/src/channels/`）是唯一往存档里写频道消息的地方，跟着同步走（`core/usir-core/src/online/channels.rs`）。会话页（WP8）、通知（WP9）和举报（WP6）都从存档里读。
+- 往前翻、补缺口、跳到一条消息：`fetch_older`、`fill_gap`、`fetch`。到了频道的开头、自己加入的那一刻或者服务器的保留期就停，不再问服务器。
+- 每条消息记着认不准是谁说的、读不出来的原因；密钥晚到了自己打开，App 关着时到的也算。服务器把旧消息换个编号再给一次，认得出来；加密的频道里，服务器自己说删了的不算数。
+- 未读数由它写，`mark_read` 记到哪一条；新登录的手机和刚进的频道不会一下子全是未读。
+- 还不能发：`send`、`send_again`、`recall`、`delete` 答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”。
+- 测试：`core/usir-core/src/channels/tests.rs` 和 `tests/`（假服务器）；`core/usir-core/src/online/tests/channels.rs` 是整个 App；`core/usir-core/tests/devserver/channels.rs` 是两台真的开发服务器上的整个 App，公开的和加密的社群各一条；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/`）。
+
 登录以后，手机自己把账号的加密身份建好（PR #942）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
 
 - 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没有连上就隔 1 分钟到 1 小时再试；换手机时只由拿着账号的那一台做。
@@ -223,10 +232,9 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 下一步
 
-1. 频道的消息（`Conversation` 里频道的那一半；翻页、已读、转成界面用的样子由 WP8 写，做法先写成 ADR）：
-   - 收下来的写进存档：按自己服务器给的次序，断档补得上，被删除的变成“已撤回”。
-   - 加密的频道里，服务器把旧消息换个编号再给一次，手机认得出来、不给界面（matrix-sdk 不查）。
-   - 发出去的不丢、不重（发送带调用方给的事务 ID）。
+1. 频道的消息，发送的一半（收的一半见上面，会话页由 WP8 接）：
+   - 发出去的不丢、不重：先存进手机再发，C2 的 `send_message` 带调用方给的事务 ID，每条写上编号（C4 `field.org.usir.number`）。
+   - 撤回自己的、管理员删除别人的。加密的频道里，撤回的人在加密的消息里再说一遍，别的手机才照做。
 2. 人很多的社群：每台设备的第一次同步带着每个频道完整的成员名单，要量一次，改成要用的时候再取。
 3. 本地存档的其余部分：附件、只读打开（通知扩展要用）、占用空间的统计和归还、“整理存档”（坏了以后把读得出的抄进新文件，ADR 0014 第 6 条）。
 4. 图片、语音和文件的上传（含社群和个人的头像），免打扰，`PushApi::received`。
