@@ -1,50 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A process opens an archive once at a time.
+//! Who has an archive open in this process: one at a time to write, and any
+//! number beside it to look something up.
 //!
 //! The locks by which SQLite tells processes apart belong to the process.
 //! Whoever closes the file anywhere in it takes them from everybody there,
-//! and opening an archive looks at the file, and closes it again, before
-//! SQLite does. So a second opening would leave the first one without locks.
+//! except SQLite, which waits with that until nobody in the process needs the
+//! file any more. Opening an archive looks at the file, and closes it again,
+//! before SQLite does. So only the first one in a process does that.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use usir_types::archive::codes;
 use usir_types::{ErrorKind, Result, UsirError};
 
-/// The directories of the archives that are open in this process.
-static OPEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+use crate::connection::Access;
+
+/// The archives that are open in this process, by their directories.
+static OPEN: Mutex<BTreeMap<PathBuf, Holders>> = Mutex::new(BTreeMap::new());
+
+/// Those who have an archive open.
+#[derive(Default)]
+struct Holders {
+    all: usize,
+    /// One of them writes.
+    writes: bool,
+}
 
 /// The right to have the archive in a directory open, until this is dropped.
 #[derive(Debug)]
-pub(crate) struct Claim(PathBuf);
+pub(crate) struct Claim {
+    dir: PathBuf,
+    access: Access,
+}
 
 impl Claim {
-    /// Fails with [`codes::BUSY`] while the archive in `dir` is open. `dir` is
-    /// the canonical path, so that the archive has no other: whoever calls
-    /// this has it from [`std::fs::canonicalize`], as
-    /// [`SqlArchive::open`](crate::SqlArchive::open) does, the only one.
-    pub(crate) fn take(dir: PathBuf) -> Result<Self> {
-        if open().insert(dir.clone()) {
-            Ok(Self(dir))
-        } else {
-            Err(UsirError::new(
+    /// Has `look` look at the file first, unless somebody has it open and did
+    /// that already, and fails if `look` does. Fails with [`codes::BUSY`] when
+    /// the archive is to be written and somebody does that already.
+    ///
+    /// `dir` is the canonical path, so that the archive has no other: whoever
+    /// calls this has it from [`std::fs::canonicalize`].
+    pub(crate) fn take(dir: PathBuf, access: Access, look: impl FnOnce() -> Result<()>) -> Result<Self> {
+        // Nobody else opens it before `look` is done.
+        let mut open = open();
+        if !open.contains_key(&dir) {
+            look()?;
+        }
+        let holders = open.entry(dir.clone()).or_default();
+        let writes = access == Access::Write;
+        if writes && holders.writes {
+            return Err(UsirError::new(
                 ErrorKind::Unavailable,
                 codes::BUSY,
                 "archive: it is open in this process already",
-            ))
+            ));
         }
+        holders.all += 1;
+        holders.writes |= writes;
+        Ok(Self { dir, access })
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        open().remove(&self.0);
+        let mut open = open();
+        let Some(holders) = open.get_mut(&self.dir) else {
+            return;
+        };
+        holders.all -= 1;
+        if self.access == Access::Write {
+            holders.writes = false;
+        }
+        if holders.all == 0 {
+            open.remove(&self.dir);
+        }
     }
 }
 
-fn open() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+fn open() -> MutexGuard<'static, BTreeMap<PathBuf, Holders>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
