@@ -101,6 +101,41 @@ impl StoredKey {
         }))
     }
 
+    /// The same key as the one of the account that this phone knows by it,
+    /// which the 12 words do not tell of a key that replaced another: the
+    /// present key of the account here, or the one that is about to replace
+    /// that, once the server may have it. Stays as it is when this phone does
+    /// not know it. Fails as [`account`] does.
+    pub async fn as_known_here(self, secrets: &dyn SecretStore) -> Result<Self> {
+        let Some(here) = Public::read(secrets).await? else {
+            return Ok(self);
+        };
+        let key = self.0.own.chain.current_key();
+        let next = here.next.filter(|next| next.submitted).map(|next| next.chain);
+        let chain = [Some(here.own.chain), next].into_iter().flatten();
+        let known = chain.rev().find(|chain| chain.current_key() == key);
+        Ok(match known {
+            Some(chain) if here.own.user_id.server_name() == Some(self.server_name()) => {
+                let user_id = here.own.user_id;
+                let own = Own { user_id, chain };
+                Self(OwnKey { own, ..self.0 })
+            }
+            _ => self,
+        })
+    }
+
+    /// The key that is about to replace the one on this phone, once the server
+    /// may have it; `None` when none is. If the server lets the user in with
+    /// it, it is the present one, and [`Self::store`] puts it in its place.
+    /// Fails as [`Self::read`] does.
+    pub async fn read_submitted(secrets: &dyn SecretStore) -> Result<Option<Self>> {
+        let next = Public::read(secrets).await?.and_then(|here| here.next);
+        match next.is_some_and(|next| next.submitted) {
+            true => Ok(OwnKey::read_next(secrets).await?.map(Self)),
+            false => Ok(None),
+        }
+    }
+
     /// The one on this phone; `None` when there is none. Fails as [`account`]
     /// does, also when that knows whose key it is but nobody can read the key
     /// itself any more; and with [`LOCKED`](store_codes::LOCKED) while the
@@ -110,18 +145,20 @@ impl StoredKey {
     }
 
     /// Whether this phone has it already, be it that nobody can read it any
-    /// more. Fails with `KEY_IDENTITY_EXISTS` when it has another one, and as
-    /// [`account`] does.
+    /// more, as the present key or the one of [`Self::read_submitted`]. Fails
+    /// with `KEY_IDENTITY_EXISTS` when it has another one, and as [`account`]
+    /// does.
     pub async fn is_here(&self, secrets: &dyn SecretStore) -> Result<bool> {
         match Public::read(secrets).await? {
-            Some(here) if here.own != self.0.own => Err(key_identity_exists()),
+            Some(here) if here.own != self.0.own && !here.has_submitted(&self.0.own) => Err(key_identity_exists()),
             here => Ok(here.is_some()),
         }
     }
 
     /// Puts it into the secure storage, where it can be read only while the
-    /// phone is unlocked. Of the same key, this takes the place of what was
-    /// known.
+    /// phone is unlocked, as the present key of its account. Of the same key,
+    /// this takes the place of what was known, and that of
+    /// [`Self::read_submitted`] that of the key which it replaces.
     ///
     /// Never writes over another key, which could be the only one there is of
     /// somebody's account: fails as [`Self::is_here`] does. Fails with
@@ -320,8 +357,8 @@ mod tests {
     use super::*;
     use crate::b64;
     use crate::canonical_json::Value;
-    use crate::own::tests::{phone_with, rotated};
-    use crate::own::{SECRET_NAME, SEED_NAME};
+    use crate::own::tests::{phone_with, rotated, successor};
+    use crate::own::{SECOND_SEED_NAME, SECRET_NAME, SEED_NAME};
 
     const ALICE: &str = "@uaaaaaaaaaaaaaaaa:hs1.usir.test";
 
@@ -449,6 +486,71 @@ mod tests {
                 }
                 assert_eq!(public(&secrets).await, written);
                 assert_eq!(secrets.get(SEED_NAME).await.unwrap(), seed);
+            }
+        });
+    }
+
+    /// The words of a key that replaced another do not say whose it is, but
+    /// this phone does when the account is here. The one that is about to
+    /// replace that comes to its place with them, with a key file or from this
+    /// phone itself, but not before the server may have it.
+    #[test]
+    fn a_key_that_was_submitted_takes_its_place() {
+        block_on(async {
+            let words = |key: &StoredKey| mnemonic::words(&key.0.seed, Language::English).join(" ");
+            let current = StoredKey(rotated());
+            let next = StoredKey(successor(&current.0, 5));
+            let file = next.key_file(Timestamp::from_millis(1));
+            let next_key = next.0.own.chain.current_key();
+            for (is_lost, brings) in [
+                (false, "nothing"),
+                (false, "words"),
+                (true, "words"),
+                (false, "file"),
+                (true, "file"),
+            ] {
+                let secrets = phone_with(&current.0).await;
+                let known = StoredKey::from_mnemonic(&words(&current), SERVER).unwrap();
+                assert!(!known.is_same_as(&current));
+                let known = known.as_known_here(&secrets).await.unwrap();
+                assert!(known.is_same_as(&current) && known.is_here(&secrets).await.unwrap());
+                let elsewhere = StoredKey::from_mnemonic(&words(&current), "hs2.usir.test").unwrap();
+                let elsewhere = elsewhere.as_known_here(&secrets).await.unwrap();
+                assert!(elsewhere.is_here(&secrets).await.is_err());
+
+                next.0.store_as_next(&secrets).await.unwrap();
+                assert!(StoredKey::read_submitted(&secrets).await.unwrap().is_none());
+                let brought = || async {
+                    let key = match brings {
+                        "words" => StoredKey::from_mnemonic(&words(&next), SERVER).unwrap(),
+                        "file" => StoredKey::from_backup(&file).unwrap(),
+                        _ => return StoredKey::read_submitted(&secrets).await.unwrap(),
+                    };
+                    Some(key.as_known_here(&secrets).await.unwrap())
+                };
+                if let Some(key) = brought().await {
+                    let error = key.store(&secrets).await.unwrap_err();
+                    assert_eq!(error.code, identity_codes::KEY_IDENTITY_EXISTS);
+                }
+
+                let is_submitted = own::change_next(&secrets, &next_key, |next| next.submitted = true).await;
+                assert!(is_submitted.unwrap());
+                if is_lost {
+                    secrets.lose(SECOND_SEED_NAME);
+                    let error = StoredKey::read_submitted(&secrets).await.unwrap_err();
+                    assert_eq!(error.code, identity_codes::KEY_IDENTITY_UNREADABLE);
+                }
+                let mut key = brought().await.unwrap();
+                assert!(key.is_same_as(&next) && key.is_here(&secrets).await.unwrap());
+                assert!(stored(&secrets).await.is_same_as(&current));
+                key.set_registered();
+                key.store(&secrets).await.unwrap();
+                let key = stored(&secrets).await;
+                assert!(key.is_same_as(&next) && !key.is_new());
+                assert!(StoredKey::read_submitted(&secrets).await.unwrap().is_none());
+                // What the other opened is still there.
+                assert!(Public::read(&secrets).await.unwrap().unwrap().unfinished);
+                assert_eq!(secrets.names(), [SECRET_NAME, SECOND_SEED_NAME]);
             }
         });
     }

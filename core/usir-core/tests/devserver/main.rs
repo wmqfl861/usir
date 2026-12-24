@@ -26,6 +26,7 @@ mod keys;
 mod moving;
 mod online;
 mod quiet;
+mod replacing;
 mod reset;
 mod restoring;
 

@@ -25,7 +25,7 @@ const NEW: &str = "seven boats at midnight";
 
 impl App {
     /// The identity that this phone holds.
-    async fn holds(&self) -> MasterKey {
+    pub(super) async fn holds(&self) -> MasterKey {
         let login = self.account.state().login.unwrap();
         login.device.crypto.held_master_key().await.unwrap().unwrap()
     }
@@ -36,6 +36,20 @@ impl App {
         let login = self.account.state().login.unwrap();
         login.device.crypto.recover(&secret).await?;
         Ok(self.holds().await)
+    }
+
+    /// The identity that this phone sees of `user`, and the key that they
+    /// declare it with.
+    pub(super) async fn sees(&self, user: &UserId) -> (Option<MasterKey>, Option<IdentityPublicKey>) {
+        let checked = self
+            .online
+            .with(|modules| async move { modules.identity.check_contact(user).await });
+        let checked = checked.await.unwrap();
+        let key = checked.key_identity.and_then(|key| match key.declaration {
+            DeclarationStatus::Valid { presented, .. } => Some(presented.key),
+            _ => None,
+        });
+        (checked.master_key, key)
     }
 }
 
@@ -101,13 +115,8 @@ fn a_key_identity_starts_over_and_others_see_it() {
         // The declaration that goes with it follows.
         let other = App::of_new_account(&others, &server).await;
         let vouches = async || {
-            let user = user.clone();
-            let seen = other
-                .online
-                .with(|modules| async move { modules.identity.check_contact(&user).await });
-            let seen = seen.await.unwrap();
-            let key = seen.key_identity.map(|key| key.declaration);
-            seen.master_key.as_ref() == Some(&after) && matches!(key, Some(DeclarationStatus::Valid { .. }))
+            let (identity, key) = other.sees(&user).await;
+            identity.as_ref() == Some(&after) && key.is_some()
         };
         eventually("others do not see the new identity", vouches).await;
     });

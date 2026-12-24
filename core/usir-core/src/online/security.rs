@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use tokio::sync::{Mutex, watch};
-use usir_security::provider::{Concern, DeviceIdentity, Recovery, SetUp, Standing};
+use tokio::sync::{Mutex, Notify, watch};
+use usir_security::provider::{Concern, DeviceIdentity, Recovery, Replacement, SetUp, Standing};
 use usir_types::{Clock, DeviceId, Result};
 
 use super::modules::Turn;
@@ -39,7 +39,8 @@ pub enum Encryption {
     /// reached the server since the app was opened.
     Unknown,
     /// This phone is at it, without the user ([`DeviceIdentity::set_up`]),
-    /// or has not finished what they began ([`DeviceIdentity::is_half_reset`]).
+    /// or has not finished what they began ([`DeviceIdentity::is_half_reset`],
+    /// [`Replacement::UnderWay`]).
     SettingUp,
     /// It does.
     Ready,
@@ -60,10 +61,13 @@ pub struct Security {
     pub recovery: Option<Recovery>,
     /// The user is to hear that nothing does.
     pub reminds_of_recovery: bool,
+    /// How far replacing the key of a key identity is.
+    pub key_replacement: Replacement,
     /// What the user has to hear about the identity of the account, the most
     /// urgent first.
     pub concerns: Vec<Concern>,
-    /// The account's own user link, once this phone holds what is in it.
+    /// The account's own user link, once this phone holds what is in it, and
+    /// unless a new key is taking its place.
     pub link: Option<String>,
     /// Whether others may scan that link, which verifies the account.
     pub shows_qr_code: bool,
@@ -79,6 +83,7 @@ impl Security {
             encryption: Encryption::Unknown,
             recovery: None,
             reminds_of_recovery: false,
+            key_replacement: Replacement::None,
             concerns: Vec::new(),
             link: None,
             shows_qr_code: false,
@@ -152,6 +157,8 @@ pub(super) struct SecurityKeeper {
     account: Account,
     clock: Arc<dyn Clock>,
     says: watch::Sender<Found>,
+    /// Something may be different, says somebody who cannot wait.
+    differs: Notify,
     /// Whether the account has an identity that this phone does not hold, as
     /// far as the server was asked. Held while this looks.
     is_elsewhere: Mutex<Option<bool>>,
@@ -176,6 +183,7 @@ impl SecurityKeeper {
             account: work.account.clone(),
             clock: work.clock.clone(),
             says: work.found.clone(),
+            differs: Notify::new(),
             is_elsewhere: Mutex::default(),
         }
     }
@@ -187,10 +195,16 @@ impl SecurityKeeper {
             tokio::select! {
                 Ok(()) = contact.changed() => {}
                 Ok(()) = set_up.changed() => {}
+                () = self.differs.notified() => {}
                 else => return,
             }
             self.look().await;
         }
+    }
+
+    /// Has [`Self::keep_looking`] look again now.
+    pub(super) fn look_soon(&self) {
+        self.differs.notify_one();
     }
 
     /// Asks the server for what only that knows, each time that it turns out
@@ -268,20 +282,28 @@ impl SecurityKeeper {
         let is_held = crypto.held_master_key().await?.is_some();
         let recovery = self.identity.known_recovery().await?;
         let remind_from = recovery.and_then(|recovery| recovery.remind_from);
-        let link = self.identity.own_link().await?;
         let Standing {
             concerns,
             shows_qr_code,
         } = self.identity.standing().await?;
+        let key_replacement = self.identity.replacement().await?;
+        let is_under_way = key_replacement == Replacement::UnderWay;
+        let link = match is_under_way {
+            // What is in it is about to go.
+            true => None,
+            false => self.identity.own_link().await?,
+        };
         Ok(Security {
             is_key_identity: self.is_key_identity,
             encryption: match is_held {
+                _ if is_under_way => Encryption::SettingUp,
                 true if self.identity.is_half_reset().await? => Encryption::SettingUp,
                 true => Encryption::Ready,
                 false => self.missing(before.map(|before| before.encryption), set_up, is_elsewhere),
             },
             recovery: recovery.map(|recovery| recovery.has),
             reminds_of_recovery: remind_from.is_some_and(|from| from <= self.clock.now()),
+            key_replacement,
             concerns,
             shows_qr_code: link.is_some() && shows_qr_code,
             link,

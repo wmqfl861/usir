@@ -2,7 +2,7 @@
 
 //! How safe the account is, as the app hears of it.
 
-use usir_security::provider::{Concern, Recovery, SetUp};
+use usir_security::provider::{Concern, Recovery, Replacement, SetUp};
 use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
@@ -58,6 +58,7 @@ fn nothing(is_key_identity: bool) -> Security {
         encryption: Encryption::Unknown,
         recovery: None,
         reminds_of_recovery: false,
+        key_replacement: Replacement::None,
         concerns: Vec::new(),
         link: None,
         shows_qr_code: false,

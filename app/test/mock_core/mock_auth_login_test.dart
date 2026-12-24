@@ -610,6 +610,33 @@ void main() {
       await expectLater(auth.logInAgainWithKey(), throwsNoKey);
     });
 
+    test('with a key identity goes on replacing its key', () async {
+      final phone = MockPhone.keyIdentity();
+      final auth = MockUsirApp(phone: phone).auth();
+      phone
+        ..updateSecurity(
+          keyReplacement: KeyReplacement.underWay,
+          alerts: [SecurityAlert.keyLeaked, SecurityAlert.identityReplaced],
+        )
+        ..endSession(SessionReason.logInAgain);
+      await auth.logInAgainWithKey();
+      final SecurityState(:encryption, :keyReplacement, :alerts) =
+          phone.security.value;
+      expect(keyReplacement, KeyReplacement.underWay);
+      expect(encryption, EncryptionState.settingUp);
+      // It gets its identity from the server again.
+      expect(alerts, [SecurityAlert.keyLeaked]);
+
+      // Another phone knows nothing of that.
+      await auth.logOut(keepMessages: false);
+      await auth.logInWithMnemonic(
+        server: _server,
+        mnemonic: MockMnemonics.text(0),
+      );
+      expect(phone.security.value.keyReplacement, KeyReplacement.none);
+      expect(phone.security.value.alerts, isEmpty);
+    });
+
     test('with a key identity whose archive is lost', () async {
       final phone = MockPhone.keyIdentity();
       final userId = phone.session.value.userId;

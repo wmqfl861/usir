@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use usir_types::{Result, Timestamp};
+use usir_types::{Result, Timestamp, UsirError};
 
 use super::set_up::Contact;
 
@@ -67,11 +67,20 @@ impl Pace {
         };
         (self.due, self.last) = (now.saturating_add(pause), contact);
     }
+
+    /// Until what has just failed with `error` is done, something does not
+    /// work: it is time again soon, however often it has failed. A server that
+    /// asks for more time gets it.
+    pub(super) fn hurry(&mut self, error: &UsirError, now: Timestamp) {
+        if error.retry_after_ms.is_none() {
+            self.due = self.due.min(now.saturating_add(FIRST_WAIT));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use usir_types::{ErrorKind, UsirError};
+    use usir_types::ErrorKind;
 
     use super::*;
 
@@ -124,6 +133,27 @@ mod tests {
         assert_eq!(waits([Err(asks(5)), Err(asks(7200))]), [MINUTE, 7200]);
     }
 
+    /// What keeps something from working until it is done is tried again soon,
+    /// also when it only seems to fail again.
+    #[test]
+    fn what_is_urgent_does_not_wait_long() {
+        let here = Contact::default();
+        let mut pace = Pace::new(NOW, here);
+        let mut wait = |kind, retry_after_ms| {
+            let error = UsirError {
+                retry_after_ms,
+                ..fails(kind)
+            };
+            pace.done::<()>(&Err(error.clone()), NOW, here);
+            pace.hurry(&error, NOW);
+            pace.due.saturating_duration_since(NOW).as_secs()
+        };
+        for kind in [ErrorKind::Network, ErrorKind::Network, ErrorKind::Internal] {
+            assert_eq!(wait(kind, None), MINUTE);
+        }
+        assert_eq!(wait(ErrorKind::RateLimited, Some(7_200_000)), 7200);
+    }
+
     /// Whether it is time at once when the user is back, and when something
     /// about the devices or the keys has changed.
     fn reasons(outcome: Result<()>) -> (bool, bool) {
@@ -131,7 +161,7 @@ mod tests {
             times: 3,
             changes: 2,
             returns: 1,
-            restores: 0,
+            at_keys: 0,
         };
         let mut pace = Pace::new(NOW, Contact::default());
         pace.done(&outcome, NOW, here);

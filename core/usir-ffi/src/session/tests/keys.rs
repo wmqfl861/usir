@@ -8,12 +8,17 @@ use usir_security::backup::codes as backup_codes;
 use usir_security::stored_key::codes as key_codes;
 use usir_types::error_codes::{USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_KEY_NOT_REGISTERED};
 use usir_types::identity::codes as identity_codes;
+use usir_types::matrix::codes as matrix_codes;
 use usir_types::{UserId, UsirError};
 
+use super::security::nobody;
+use super::settings::shows;
 use super::*;
 use crate::api::auth::MnemonicLanguage;
 use crate::api::backup::{BackupApi, BackupInfo, BackupOrigin};
-use crate::api::security::{KeyBackupCheck, NewKey, SecurityApi};
+use crate::api::security::{
+    EncryptionState, KeyBackupCheck, KeyReplacement, NewKey, RecoveryState, SecurityAlert, SecurityApi, SecurityState,
+};
 
 const PASSWORD: &str = "a boat on the lake";
 
@@ -252,6 +257,128 @@ async fn whoever_is_logged_in_with_a_key_checks_their_backup() {
         code(api.save_key_file(regular.file("key.usir"), password()).await),
     ] {
         assert_eq!(refusal, identity_codes::NO_KEY_IDENTITY);
+    }
+}
+
+/// What the app hears of a key identity when all is well.
+fn all_is_well() -> SecurityState {
+    SecurityState {
+        key_identity: true,
+        encryption: EncryptionState::Ready,
+        recovery: RecoveryState::IdentityBackup,
+        ..nobody()
+    }
+}
+
+#[tokio::test]
+async fn the_user_puts_a_new_key_in_place() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let words = phone.sign_up().await.join(" ");
+    let api = SecurityApi::new(phone.core.clone());
+    let mut shown = phone.security();
+    shows(&mut shown, all_is_well()).await;
+    assert_eq!(api.replace_key().await.err().unwrap().kind, ErrorKind::NotFound);
+    assert!(api.new_key().await.unwrap().is_none());
+
+    let language = MnemonicLanguage::English;
+    let key = api.prepare_key_replacement(language).await.unwrap();
+    let waits = SecurityState {
+        key_replacement: KeyReplacement::Prepared,
+        ..all_is_well()
+    };
+    shows(&mut shown, waits.clone()).await;
+    assert_eq!(Some(key.user_id()), phone.core.user_id());
+    assert_eq!(key.server_name(), SERVER);
+    let second = api.prepare_key_replacement(language).await;
+    assert_eq!(code(second), identity_codes::KEY_IDENTITY_EXISTS);
+    assert_eq!(code(api.replace_key().await), key_codes::BACKUP_UNCHECKED);
+    let (path, password) = (phone.file("next.usir"), || PASSWORD.to_owned());
+    key.save_key_file(path.clone(), password()).await.unwrap();
+    assert!(key.check_key_file(path.clone(), password()).await.unwrap());
+    let same = api.new_key().await.unwrap().unwrap();
+    assert!(same.backed_up().await.unwrap());
+    let backups = async || {
+        let file = api.check_key_file(path.clone(), password()).await.unwrap();
+        [api.check_mnemonic_backup(words.clone()).await.unwrap(), file]
+    };
+    assert_eq!(backups().await, [KeyBackupCheck::Current, KeyBackupCheck::Next]);
+
+    // The user thinks better of it at the last moment.
+    let task = api.replace_key().await.unwrap();
+    task.cancel().await.unwrap();
+    assert_eq!(task.wait().await.unwrap_err().kind, ErrorKind::Cancelled);
+    assert_eq!(backups().await, [KeyBackupCheck::Current, KeyBackupCheck::Next]);
+
+    api.replace_key().await.unwrap().wait().await.unwrap();
+    let replaced = SecurityState {
+        alerts: vec![SecurityAlert::KeyReplaced],
+        ..all_is_well()
+    };
+    shows(&mut shown, replaced).await;
+    assert_eq!(backups().await, [KeyBackupCheck::Earlier, KeyBackupCheck::Current]);
+    for key in [key, same] {
+        assert_eq!(key.backed_up().await.unwrap_err().kind, ErrorKind::NotFound);
+    }
+    api.dismiss_alert(SecurityAlert::KeyReplaced).await.unwrap();
+    shows(&mut shown, all_is_well()).await;
+
+    // Another one can be dropped.
+    let key = api.prepare_key_replacement(language).await.unwrap();
+    shows(&mut shown, waits).await;
+    api.discard_new_key().await.unwrap();
+    shows(&mut shown, all_is_well()).await;
+    assert_eq!(key.words().await.unwrap_err().kind, ErrorKind::NotFound);
+}
+
+/// The task fails for lack of an answer. The app says how it stands, and the
+/// phone comes to the end of it without the user.
+#[tokio::test]
+async fn a_new_key_gets_in_place_without_the_user() {
+    let world = World::new();
+    let phone = world.phone().await;
+    phone.sign_up().await;
+    let api = SecurityApi::new(phone.core.clone());
+    let mut shown = phone.security();
+    shows(&mut shown, all_is_well()).await;
+    let language = MnemonicLanguage::English;
+    let key = api.prepare_key_replacement(language).await.unwrap();
+    let answer = words_at(&key.words().await.unwrap(), &key.quiz().await.unwrap());
+    assert!(key.answer_quiz(answer).await.unwrap());
+
+    world.server.set_reachable(false);
+    let failed = api.replace_key().await.unwrap().wait().await.unwrap_err();
+    assert_eq!(failed.kind, ErrorKind::Network);
+    let under_way = SecurityState {
+        encryption: EncryptionState::SettingUp,
+        key_replacement: KeyReplacement::UnderWay,
+        ..all_is_well()
+    };
+    shows(&mut shown, under_way).await;
+    let password = || PASSWORD.to_owned();
+    for refused in [
+        code(api.prepare_key_replacement(language).await),
+        code(api.discard_new_key().await),
+        code(phone.backup().export_backup(phone.file("all.usir"), password()).await),
+    ] {
+        assert_eq!(refused, matrix_codes::KEY_ROTATION_UNDER_WAY);
+    }
+    assert!(api.new_key().await.unwrap().is_none());
+
+    world.server.set_reachable(true);
+    let replaced = SecurityState {
+        alerts: vec![SecurityAlert::KeyReplaced],
+        ..all_is_well()
+    };
+    let time_goes_by = async {
+        loop {
+            SystemClock.sleep(Duration::from_millis(10)).await;
+            world.clock.advance(Duration::from_secs(5));
+        }
+    };
+    tokio::select! {
+        () = shows(&mut shown, replaced) => {}
+        () = time_goes_by => {}
     }
 }
 

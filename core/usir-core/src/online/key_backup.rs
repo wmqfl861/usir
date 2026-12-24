@@ -2,8 +2,8 @@
 
 //! The backup of the key identity that is logged in (C1 `SecurityApi`): the
 //! user looks whether what they have of it is right, and saves it once more.
-//! That of a new key, before there is an account, is
-//! [`KeyBackup`](crate::KeyBackup).
+//! That of a new key, before there is an account or before it takes the place
+//! of the present one, is [`KeyBackup`](crate::KeyBackup).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,15 +25,15 @@ impl Online {
 
     /// Whose key the key file or backup file at `path` holds
     /// ([`DeviceIdentity::whose_backup`](usir_security::provider::DeviceIdentity::whose_backup)).
-    /// One with the present key is read to its end, as it is good only when
-    /// it is whole. Fails as [`BackupFile::open`], [`BackupFile::check`] and
+    /// One with the present key, or the next one, is read to its end, as it is
+    /// good only when it is whole. Fails as [`BackupFile::open`], [`BackupFile::check`] and
     /// [`Self::check_mnemonic`].
     pub async fn check_key_file(&self, path: PathBuf, password: &str) -> Result<KeyInBackup> {
         let file = BackupFile::open(path, password).await?;
         let found = self
             .with(async |modules| modules.identity.whose_backup(file.front()).await)
             .await?;
-        if found == KeyInBackup::Current {
+        if matches!(found, KeyInBackup::Current | KeyInBackup::Next) {
             file.check(|_| Ok(())).await?;
         }
         Ok(found)

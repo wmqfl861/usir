@@ -30573,10 +30573,10 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
       RustLib.instance.api.crateApiSecuritySecurityApiDiscardNewKey(that: this);
 
   /// The user has read `alert`. [`SecurityAlert::OldKeyUsed`],
-  /// [`SecurityAlert::EarlierMessagesLost`] and
-  /// [`SecurityAlert::IdentityRebuilt`] go away with it, and
-  /// [`SecurityAlert::RecoveryMissing`] for 30 days; the others stay until
-  /// what they are about is settled.
+  /// [`SecurityAlert::EarlierMessagesLost`],
+  /// [`SecurityAlert::IdentityRebuilt`] and [`SecurityAlert::KeyReplaced`]
+  /// go away with it, and [`SecurityAlert::RecoveryMissing`] for 30 days; the
+  /// others stay until what they are about is settled.
   Future<void> dismissAlert({required SecurityAlert alert}) => RustLib
       .instance
       .api
@@ -30664,26 +30664,29 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
       .api
       .crateApiSecuritySecurityApiRemoveDevice(that: this, deviceId: deviceId);
 
-  /// Puts the new key in place, or goes on with it after it stopped
-  /// ([`KeyReplacement::UnderWay`]), for example for lack of a network.
-  /// Returns at once with the task, whose `stage` is
+  /// Puts the new key in place, or goes on with that at once after it
+  /// stopped ([`KeyReplacement::UnderWay`]), for example for lack of a
+  /// network. Returns at once with the task, whose `stage` is
   ///
   /// - `submit`: telling the server, which logs the other devices out;
   /// - `identity`: making and publishing the new encryption identity;
   /// - `messages`: fetching the keys of earlier messages from the server
   ///   and backing them up again.
   ///
-  /// Cancelling works in `submit` only while nothing was sent; after that
-  /// the task pauses, and has to be started again. When it is done, the
-  /// app says that the old words and key files can be destroyed.
+  /// While nothing was sent, cancelling it leaves the new key as it was.
+  /// After that there is no way back ([`KeyReplacement::UnderWay`]): this
+  /// phone goes on by itself when the task is cancelled or fails, so the app
+  /// lets the user leave the page instead. Once everything is done there is
+  /// [`SecurityAlert::KeyReplaced`], also while they are still on that page.
   ///
   /// Fails with `USIR_SECURITY_BACKUP_UNCHECKED` before a backup was
   /// checked, and with `USIR_CLIENT_NOT_FOUND` when no new key waits. The
   /// task fails with `USIR_AUTH_KEY_ROTATION_CONFLICT` (`Conflict`) when
-  /// somebody else has replaced the key before: the account is theirs, and
-  /// as [`Self::prepare_key_replacement`] says, nothing brings it back. The
-  /// app says so, and has the user export the messages
-  /// (`BackupApi::export_backup`).
+  /// somebody else has replaced the key before, and with
+  /// `USIR_AUTH_KEY_SUPERSEDED` (`Unauthorized`) when they replaced the new
+  /// one: the account is theirs, and as [`Self::prepare_key_replacement`]
+  /// says, nothing brings it back. The app says so, and has the user export
+  /// the messages (`BackupApi::export_backup`).
   Future<TaskHandle> replaceKey() =>
       RustLib.instance.api.crateApiSecuritySecurityApiReplaceKey(that: this);
 

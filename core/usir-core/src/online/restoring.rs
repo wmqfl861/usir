@@ -34,17 +34,17 @@ impl Online {
     /// [`DeviceIdentity::restore_room_keys`]: usir_security::provider::DeviceIdentity::restore_room_keys
     pub async fn restore_from_server(&self, secret: Option<&str>) -> Result<RoomKeys> {
         let restored = self.with(|modules| async move {
-            let restoring = modules.start_restoring();
+            let at_keys = modules.user_is_at_keys();
             let restored = modules.identity.restore_keys(secret).await;
             modules.security.look().await;
-            restored.map(|outcome| (outcome, restoring))
+            restored.map(|outcome| (outcome, at_keys))
         });
-        let (outcome, restoring) = restored.await?;
+        let (outcome, at_keys) = restored.await?;
         Ok(match outcome {
             RecoveryOutcome::Complete => {
                 let connection = self.connection();
                 let room_keys = self.with(|modules| room_keys(modules, connection));
-                room_keys.inspect(move |_| drop(restoring)).boxed()
+                room_keys.inspect(move |_| drop(at_keys)).boxed()
             }
             RecoveryOutcome::WithoutKeyBackup => ready(Ok(None)).boxed(),
         })

@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What this phone does for the encryption of the account without the user
-//! ([`DeviceIdentity::set_up`]). Until that is done nobody can tell this phone
-//! from one that somebody else has logged in: other accounts send it nothing
-//! encrypted.
+//! ([`DeviceIdentity::set_up_with`]). Until that is done nobody can tell this
+//! phone from one that somebody else has logged in: other accounts send it
+//! nothing encrypted.
+//!
+//! It also goes on with replacing the key of a key identity, which the user has
+//! begun (`replacement.rs`), once the server has been told: until everything is
+//! made anew, nothing encrypted goes out.
 
 use std::sync::Arc;
 
 use tokio::sync::watch;
-use usir_security::provider::{DeviceIdentity, SetUp};
+use usir_security::provider::{DeviceIdentity, Replacement, SetUp};
 use usir_types::Clock;
 
 use super::modules::Turn;
 use super::pace::Pace;
-use crate::account::Account;
+use crate::account::{Account, Login};
 
 /// What those who wait for the server go by.
 #[derive(Clone, Copy, Debug, Default)]
@@ -26,28 +30,27 @@ pub(super) struct Contact {
     /// How many times the user had come back to the app by then, or the phone
     /// had got another network: what failed before may work now.
     pub(super) returns: u64,
-    /// How often the user is just bringing the keys of the account to this
-    /// phone ([`Restoring`]).
-    pub(super) restores: u32,
+    /// How often the user is at the keys of the account just now ([`AtKeys`]).
+    pub(super) at_keys: u32,
 }
 
 /// While this is there, the user is bringing the keys of the account to this
-/// phone, which leaves them alone until then: it would fetch the room keys at
-/// the same time. Afterwards it sets itself up with what it has got, whichever
-/// way that has ended.
-pub(super) struct Restoring(watch::Sender<Contact>);
+/// phone, or replacing them, and waits for it. This phone leaves them alone
+/// until then: it would do the same at the same time. Afterwards it sets itself
+/// up with what it has got, whichever way that has ended.
+pub(super) struct AtKeys(watch::Sender<Contact>);
 
-impl Restoring {
+impl AtKeys {
     pub(super) fn new(contact: &watch::Sender<Contact>) -> Self {
-        contact.send_modify(|contact| contact.restores += 1);
+        contact.send_modify(|contact| contact.at_keys += 1);
         Self(contact.clone())
     }
 }
 
-impl Drop for Restoring {
+impl Drop for AtKeys {
     fn drop(&mut self) {
         self.0.send_modify(|contact| {
-            contact.restores -= 1;
+            contact.at_keys -= 1;
             contact.changes += 1;
         });
     }
@@ -58,9 +61,10 @@ impl Drop for Restoring {
 /// devices or keys. After a failure it tries again soon, and at once when the
 /// user is back: some of it needs a phone that is unlocked. Not while another
 /// phone is taking the account over, for that one does it then, nor during
-/// [`Restoring`]. Tells `says` how far it is.
+/// [`AtKeys`], for which it stops at once. Tells `says` how far it is.
 pub(super) async fn keep_set_up(
     identity: Arc<DeviceIdentity>,
+    login: Login,
     turn: Turn,
     mut contact: watch::Receiver<Contact>,
     says: watch::Sender<Option<SetUp>>,
@@ -73,16 +77,26 @@ pub(super) async fn keep_set_up(
     let mut pace = Pace::new(clock.now(), *contact.borrow());
     while contact.changed().await.is_ok() {
         let now = *contact.borrow_and_update();
-        if now.times == 0 || now.restores > 0 || !pace.is_due(clock.now(), now) || turn.ends() {
+        if now.times == 0 || now.at_keys > 0 || !pace.is_due(clock.now(), now) || turn.ends() {
             continue;
         }
-        let done = identity.set_up().await;
+        let mut user = contact.clone();
+        let done = tokio::select! {
+            biased;
+            _ = user.wait_for(|contact| contact.at_keys > 0) => continue,
+            done = identity.set_up_with(&*login.server, &|_| {}) => done,
+        };
+        pace.done(&done, clock.now(), now);
         match &done {
             Ok(set_up) => {
                 says.send_replace(Some(*set_up));
             }
-            Err(e) => account.refused(turn.device(), e).await,
+            Err(e) => {
+                account.refused(&login.device_id, e).await;
+                if matches!(identity.replacement().await, Ok(Replacement::UnderWay)) {
+                    pace.hurry(e, clock.now());
+                }
+            }
         }
-        pace.done(&done, clock.now(), now);
     }
 }

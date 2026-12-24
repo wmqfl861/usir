@@ -451,7 +451,9 @@ impl Vault {
         RecoveryKey::new(self.key.to_base58())
     }
 
-    /// The description of the key, as it is stored.
+    /// The description of the key, as it is stored. Only of a new key: one that
+    /// a remembered recovery key opened lacks what makes it from a passphrase,
+    /// and would take the way in from the account if it were stored.
     pub(crate) fn description(&self) -> Result<Value> {
         as_stored(self.key.event_content())
     }

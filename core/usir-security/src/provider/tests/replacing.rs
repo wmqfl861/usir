@@ -197,8 +197,16 @@ async fn everything_is_new(world: &World<'_>, phone: &Real<'_>, replacing: &Repl
 }
 
 /// The new key has taken the place of the old one, and nothing is left to do
-/// on the phone.
+/// on the phone. The user hears of that, once.
 async fn is_replaced(world: &World<'_>, replacing: &Replacing<'_>, what: &str) {
+    let phone = &replacing.before.phone;
+    assert_eq!(concerns(phone).await, [Concern::KeyReplaced], "{what}");
+    phone.identity.was_read(Concern::KeyReplaced).await.unwrap();
+    is_in_place(world, replacing, what).await;
+}
+
+/// The same, when the user has read that, or does not hear of it.
+async fn is_in_place(world: &World<'_>, replacing: &Replacing<'_>, what: &str) {
     let Replacing { before, old, new } = replacing;
     let phone = &before.phone;
     let refused = world.lets_in(old).await.expect_err(what);
@@ -210,11 +218,11 @@ async fn is_replaced(world: &World<'_>, replacing: &Replacing<'_>, what: &str) {
     assert!(new.is_here(&*phone.identity.secrets).await.expect(what), "{what}");
     let names = world.setup.harness.secrets(&phone.identity).store.names();
     assert_eq!(names.len(), 2, "{what}: {names:?}");
+    assert_eq!(concerns(phone).await, [], "{what}");
     for record in [RENEWAL_RECORD, NEWS_RECORD] {
         let kept = phone.identity.archive.record(MODULE, record).await.unwrap();
         assert_eq!(kept, None, "{what}: {record}");
     }
-    assert_eq!(concerns(phone).await, [], "{what}");
     everything_is_new(world, phone, replacing, what).await;
 
     world.setup.harness.network.requests();
@@ -222,6 +230,7 @@ async fn is_replaced(world: &World<'_>, replacing: &Replacing<'_>, what: &str) {
     assert_eq!(set_up, Ok(SetUp::Ready), "{what}");
     let asked = world.setup.harness.network.requests();
     assert!(asked.len() <= 3, "{what}: {asked:?}");
+    assert_eq!(concerns(phone).await, [], "{what}");
 }
 
 /// The server has not taken the new key, and everything is as it was. The new
@@ -403,6 +412,10 @@ async fn goes_on(world: &World<'_>, mut replacing: Replacing<'_>, way: (Left, Th
             let replaced = phone.identity.replace_key(&server, QUIET).await;
             assert_eq!(replaced, Ok(SetUp::Ready), "{what}");
             is_replaced(world, &replacing, what).await;
+        }
+        // What it had to tell the user in the end went with the record.
+        (Replacement::None, _) if left == Left::NoRecord && concerns(phone).await.is_empty() => {
+            is_in_place(world, &replacing, what).await;
         }
         _ => is_replaced(world, &replacing, what).await,
     }
@@ -778,41 +791,70 @@ fn somebody_else_was_first() {
 }
 
 /// The server took the new key, and somebody who has that as well replaced it
-/// before this phone heard of it. It holds back everything from then on: the
-/// key that it has opens nothing.
+/// before this phone heard of it. Whatever it cannot write down then, it holds
+/// back everything from there on: the key that it has opens nothing, or only
+/// what they made with it.
 #[test]
 fn the_new_key_was_replaced_as_well() {
-    let harness = RealIdentityHarness::new();
-    let world = World::new(&harness);
+    let superseded = (ErrorKind::Unauthorized, USIR_AUTH_KEY_SUPERSEDED.to_owned());
     block_on(async {
-        let replacing = world.about_to_replace(1780).await;
-        let phone = &replacing.before.phone;
-        let server = world.reached_by(phone);
-        harness.network.break_at("rotate_key", true);
-        let broken = phone.identity.replace_key(&server, QUIET).await.unwrap_err();
-        assert_eq!(broken.kind, ErrorKind::Network);
-        let theirs = world.setup.stranger_key(1781).await;
-        let keys = [replacing.old.public_key(), replacing.new.public_key(), theirs];
-        world.accounts.add_key_account(&keys);
+        for (made_by_them, is_done) in [(false, false), (false, true), (true, false), (true, true)] {
+            for written in 0.. {
+                let what = format!("{written} written, the next one: {is_done}, by them: {made_by_them}");
+                let harness = RealIdentityHarness::new();
+                let world = World::new(&harness);
+                let replacing = world.about_to_replace(1780).await;
+                let phone = &replacing.before.phone;
+                let server = world.reached_by(phone);
+                harness.network.break_at("rotate_key", true);
+                let broken = phone.identity.replace_key(&server, QUIET).await.unwrap_err();
+                assert_eq!(broken.kind, ErrorKind::Network);
+                if made_by_them {
+                    let them = world.with_the_key(&replacing.new, 1785).await;
+                    let made = them.identity.set_up_with(&world.reached_by(&them), QUIET).await;
+                    assert_eq!(made, Ok(SetUp::Ready));
+                }
+                let shown = world.setup.server.shown_identity(&phone.user_id());
+                let theirs = world.setup.stranger_key(1781).await;
+                let keys = [replacing.old.public_key(), replacing.new.public_key(), theirs];
+                world.accounts.add_key_account(&keys);
 
-        let superseded = (ErrorKind::Unauthorized, USIR_AUTH_KEY_SUPERSEDED.to_owned());
-        let first = phone.identity.set_up_with(&server, QUIET).await.unwrap_err();
-        assert_eq!(code(first), superseded);
-        harness.network.requests();
-        for identity in [&phone.identity, &restarted(&phone.identity)] {
-            let again = identity.set_up_with(&server, QUIET).await.unwrap_err();
-            assert_eq!(code(again), superseded);
-            let again = identity.replace_key(&server, QUIET).await.unwrap_err();
-            assert_eq!(code(again), superseded);
-            assert_eq!(identity.replacement().await, Ok(Replacement::UnderWay));
-            let too_late = identity.discard_next_key().await.unwrap_err();
-            assert_eq!(too_late.code, matrix_codes::KEY_ROTATION_UNDER_WAY);
+                harness.network.fail_to_write_after(written, is_done);
+                let told = phone.identity.set_up_with(&server, QUIET).await.unwrap_err();
+                let nothing_failed = harness.network.can_write();
+                harness.network.fail_to_write_after(usize::MAX, false);
+                let next = restarted(&phone.identity);
+                if nothing_failed {
+                    assert_eq!(code(told), superseded, "{what}");
+                } else {
+                    let told = next.set_up_with(&server, QUIET).await.unwrap_err();
+                    assert_eq!(code(told), superseded, "{what}");
+                }
+                harness.network.requests();
+                for identity in [&next, &restarted(&phone.identity)] {
+                    let again = identity.set_up_with(&server, QUIET).await.unwrap_err();
+                    assert_eq!(code(again), superseded, "{what}");
+                    let again = identity.replace_key(&server, QUIET).await.unwrap_err();
+                    assert_eq!(code(again), superseded, "{what}");
+                    assert_eq!(identity.replacement().await, Ok(Replacement::UnderWay), "{what}");
+                    let too_late = identity.discard_next_key().await.unwrap_err();
+                    assert_eq!(too_late.code, matrix_codes::KEY_ROTATION_UNDER_WAY, "{what}");
+                }
+                assert_eq!(harness.network.requests(), [""; 0], "{what}");
+                let held_back = try_to_write(phone, &replacing.before.messages[0].0).await;
+                assert_eq!(
+                    held_back.unwrap_err().code,
+                    matrix_codes::KEY_ROTATION_UNDER_WAY,
+                    "{what}"
+                );
+                assert_eq!(world.setup.server.shown_identity(&phone.user_id()), shown, "{what}");
+                assert!(replacing.new.is_here(&*phone.identity.secrets).await.unwrap(), "{what}");
+                if nothing_failed {
+                    assert!(written > 2, "{written}");
+                    break;
+                }
+            }
         }
-        assert_eq!(harness.network.requests(), [""; 0]);
-        let held_back = try_to_write(phone, &replacing.before.messages[0].0).await;
-        assert_eq!(held_back.unwrap_err().code, matrix_codes::KEY_ROTATION_UNDER_WAY);
-        assert!(!is_another(&world.setup, &replacing.before));
-        assert!(replacing.new.is_here(&*phone.identity.secrets).await.unwrap());
     });
 }
 
@@ -935,7 +977,7 @@ fn another_phone_goes_on_from_where_the_first_one_was_lost() {
             }
             assert_eq!(first.identity.replacement().await, Ok(Replacement::None), "{what}");
             assert!(!first.client.paused_for_key_rotation().unwrap(), "{what}");
-            assert_eq!(concerns(&first).await, [], "{what}");
+            assert_eq!(concerns(&first).await, [Concern::KeyReplaced], "{what}");
             assert_eq!(concerns(&next).await, says, "{what}");
             let (room, record) = dm();
             let sealed = first.identity.seal(CTX, &room, &record).await.expect(&what);
@@ -995,7 +1037,9 @@ fn two_phones_at_once_come_to_an_end() {
                     assert_eq!(replacement, Ok(Replacement::None), "{what}");
                     let mut says = concerns(phone).await;
                     says.retain(|concern| *concern != Concern::IdentityRebuilt);
-                    assert_eq!(says, [], "{what}");
+                    // Only one of them is where the user replaced the key.
+                    let expected = Vec::from_iter(std::ptr::eq(phone, first).then_some(Concern::KeyReplaced));
+                    assert_eq!(says, expected, "{what}");
                 }
                 assert_eq!(first.master_key().await, next.master_key().await, "{what}");
                 assert_eq!(declared_keys(&world, &first.user_id()), 2, "{what}");
@@ -1067,6 +1111,7 @@ fn hiding_everything_has_no_phone_in_use_start_over() {
         let first = &replacing.before.phone;
         let replaced = first.identity.replace_key(&world.reached_by(first), QUIET).await;
         assert_eq!(replaced, Ok(SetUp::Ready));
+        first.identity.was_read(Concern::KeyReplaced).await.unwrap();
         let next = world.with_the_key(&replacing.new, 1841).await;
         let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
         assert_eq!(set_up, Ok(SetUp::Ready));
@@ -1146,7 +1191,7 @@ fn an_identity_that_somebody_else_holds_is_made_anew() {
 
         assert_ne!(phone.master_key().await, master_key);
         assert_ne!(backup(&world.setup, phone), first);
-        assert_eq!(concerns(phone).await, [Concern::OldKeyUsed]);
+        assert_eq!(concerns(phone).await, [Concern::OldKeyUsed, Concern::KeyReplaced]);
         assert!(phone.identity.standing().await.unwrap().shows_qr_code);
         replacing.before.messages.extend([message, meanwhile, afterwards]);
         everything_is_new(&world, &replacing.before.phone, &replacing, "after that").await;
@@ -1233,7 +1278,7 @@ fn nothing_is_made_anew_for_a_key_that_leaked() {
         harness.set_declaration(&user, says.clone());
         // It holds the identity, and says what it knows.
         assert_eq!(phone.identity.set_up_with(&server, QUIET).await, Ok(SetUp::Ready));
-        assert_eq!(concerns(phone).await, [Concern::KeyLeaked]);
+        assert_eq!(concerns(phone).await, [Concern::KeyLeaked, Concern::KeyReplaced]);
 
         let master_key = phone.master_key().await;
         harness.set_declaration(&user, says);
@@ -1254,7 +1299,7 @@ fn nothing_is_made_anew_for_a_key_that_leaked() {
         assert_eq!(phone.identity.replacement().await, Ok(Replacement::None));
         assert_eq!(declared_keys(&world, &user), 3);
         // The longer chain was made with a key that is a replaced one now.
-        assert_eq!(concerns(phone).await, [Concern::OldKeyUsed]);
+        assert_eq!(concerns(phone).await, [Concern::OldKeyUsed, Concern::KeyReplaced]);
         let next = world.with_the_key(&third, 1863).await;
         let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
         assert_eq!(set_up, Ok(SetUp::Ready));
@@ -1281,7 +1326,7 @@ fn a_suspended_account_replaces_its_key() {
         assert_eq!(phone.identity.replace_key(&server, QUIET).await, Ok(SetUp::Ready));
         assert_eq!(phone.identity.replacement().await, Ok(Replacement::None));
         assert!(!phone.client.paused_for_key_rotation().unwrap());
-        assert_eq!(concerns(phone).await, []);
+        assert_eq!(concerns(phone).await, [Concern::KeyReplaced]);
         assert_eq!(declared_keys(&world, &user), 1);
         let next = world.with_the_key(&replacing.new, 1871).await;
         let set_up = next.identity.set_up_with(&world.reached_by(&next), QUIET).await;
@@ -1329,7 +1374,8 @@ fn messages_that_do_not_come_back_are_said_once() {
             for identity in [&phone.identity, &restarted(&phone.identity)] {
                 assert_eq!(identity.set_up_with(&server, QUIET).await, Ok(SetUp::Ready), "{what}");
                 let says = identity.standing().await.unwrap();
-                assert_eq!(says.concerns, [Concern::EarlierMessagesLost], "{what}");
+                let heard = [Concern::EarlierMessagesLost, Concern::KeyReplaced];
+                assert_eq!(says.concerns, heard, "{what}");
                 assert!(says.shows_qr_code, "{what}");
             }
             phone.identity.was_read(Concern::EarlierMessagesLost).await.unwrap();
@@ -1362,7 +1408,9 @@ fn what_a_later_version_wrote_down_waits_for_the_update() {
         let written = fake.account_data(&user, KEY_ROTATION_SECRET);
 
         let next = world.with_the_key(&replacing.new, 1891).await;
-        for phone in [first, &next] {
+        // The user replaced it on the first one, and hears of that as well.
+        let phones = [(first, true), (&next, false)];
+        for (phone, is_first) in phones {
             let mut events = phone.identity.subscribe();
             let server = world.reached_by(phone);
             assert_eq!(phone.identity.set_up_with(&server, QUIET).await, Ok(SetUp::Ready));
@@ -1372,7 +1420,9 @@ fn what_a_later_version_wrote_down_waits_for_the_update() {
             for identity in [&phone.identity, &restarted(&phone.identity)] {
                 assert_eq!(identity.set_up_with(&server, QUIET).await, Ok(SetUp::Ready));
                 identity.was_read(Concern::UpdateNeeded).await.unwrap();
-                assert_eq!(identity.standing().await.unwrap().concerns, [Concern::UpdateNeeded]);
+                let mut says = vec![Concern::UpdateNeeded];
+                says.extend(is_first.then_some(Concern::KeyReplaced));
+                assert_eq!(identity.standing().await.unwrap().concerns, says);
             }
             assert_eq!(drain(&mut events), []);
             assert_eq!(fake.account_data(&user, KEY_ROTATION_SECRET), written);
@@ -1381,10 +1431,11 @@ fn what_a_later_version_wrote_down_waits_for_the_update() {
 
         // The later version has come to the end on whichever phone.
         fake.set_account_data(&user, KEY_ROTATION_SECRET, None).unwrap();
-        for phone in [first, &next] {
+        for (phone, is_first) in phones {
             let set_up = phone.identity.set_up_with(&world.reached_by(phone), QUIET).await;
             assert_eq!(set_up, Ok(SetUp::Ready));
-            assert_eq!(concerns(phone).await, []);
+            let says = Vec::from_iter(is_first.then_some(Concern::KeyReplaced));
+            assert_eq!(concerns(phone).await, says);
         }
     });
 }
@@ -1410,5 +1461,43 @@ fn no_other_phone_hands_over_the_identity_from_before() {
         assert_eq!(code(refused), under_way);
         let refused = next.accept_verification("a request").await.err().unwrap();
         assert_eq!(code(refused), under_way);
+    });
+}
+
+/// Another phone makes another identity, and an answer gets lost on the way.
+/// The user hears of the new identity all the same.
+#[test]
+fn an_identity_made_in_two_goes_is_said() {
+    block_on(async {
+        for request in [
+            "submit_cross_signing_reset",
+            "finish_cross_signing_reset",
+            "store_cross_signing_keys",
+            "reset_key_backup",
+            "set_profile_field",
+            "set_secret",
+            "finish_key_rotation",
+        ] {
+            for heard in [false, true] {
+                let what = format!("{request}, heard: {heard}");
+                let harness = RealIdentityHarness::new();
+                let world = World::new(&harness);
+                let replacing = world.about_to_replace(1950).await;
+                let first = &replacing.before.phone;
+                harness.network.break_at("rotate_key", true);
+                let broken = first.identity.replace_key(&world.reached_by(first), QUIET).await;
+                assert_eq!(broken.unwrap_err().kind, ErrorKind::Network);
+                let next = world.with_the_key(&replacing.new, 1951).await;
+                let found = next.master_key().await;
+                let server = world.reached_by(&next);
+                harness.network.break_at(request, heard);
+                let broken = next.identity.set_up_with(&server, QUIET).await;
+                assert_eq!(broken.unwrap_err().kind, ErrorKind::Network, "{what}");
+                let set_up = next.identity.set_up_with(&server, QUIET).await;
+                assert_eq!(set_up, Ok(SetUp::Ready), "{what}");
+                assert_ne!(next.master_key().await, found, "{what}");
+                assert_eq!(concerns(&next).await, [Concern::IdentityRebuilt], "{what}");
+            }
+        }
     });
 }
