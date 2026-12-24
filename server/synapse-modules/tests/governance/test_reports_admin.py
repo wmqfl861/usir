@@ -6,6 +6,7 @@ reopening, and deleting the content and the reporter after the retention period
 from __future__ import annotations
 
 import base64
+import json
 import logging
 from typing import Any
 
@@ -18,7 +19,10 @@ from wp10_report_fakes import (
     DM_BOB,
     DM_CAROL,
     HERE,
+    LOCAL_SPACE,
     OPEN,
+    OTHER_SPACE,
+    SPACE,
     THERE,
     A,
     World,
@@ -298,11 +302,100 @@ def test_the_list_by_state_and_origin(world: World) -> None:
     assert listed(state="open", origin="local") == [open_one]
 
 
+def ids_about(world: World, subject: str, **query: str) -> list[str]:
+    status, answer = world.admin("GET", "/reports", query={"about": subject, **query})
+    assert status == 200, answer
+    return [r["report_id"] for r in answer["items"]]
+
+
+def test_the_list_about_one_community_or_account(world: World) -> None:
+    of_space = encrypted_report(world)
+    world.api.clock.advance(1)
+    of_bob = submit(world, report_body(dm(DM_BOB, BOB), room(DM_BOB, "$bob")))
+    world.api.clock.advance(1)
+    of_space_again = submit(world, report_body(community()))
+    world.api.clock.advance(1)
+    of_carol = submit(world, report_body(dm(DM_CAROL, CAROL), direct(("reported", 1, "滚"))))
+    resolve_report(world, of_space, "no_action")
+    # Whatever became of them, newest first, unless one state is asked for.
+    assert ids_about(world, SPACE) == [of_space_again, of_space]
+    assert ids_about(world, SPACE, state="open") == [of_space_again]
+    assert ids_about(world, SPACE, state="resolved", origin="local") == [of_space]
+    assert ids_about(world, BOB) == [of_bob]
+    assert ids_about(world, OTHER_SPACE) == []
+    # Carol was reported herself, and she wrote what was reported in the community.
+    assert ids_about(world, CAROL) == [of_carol, of_space]
+
+
+def test_whoever_reports_is_not_found_by_it(world: World) -> None:
+    """The list says who was reported how often. It is no register of who reports."""
+    encrypted_report(world)
+    submit(world, report_body(dm(DM_BOB, BOB), room(DM_BOB, "$bob")))
+    submit(world, report_body(dm(DM_CAROL, CAROL), direct(("reporter", 1, "你好"))))
+    assert ids_about(world, ALICE) == []
+
+
+def test_an_account_is_found_once_the_content_is_deleted(world: World) -> None:
+    resolve(world.module.ctx.tunables.update({REPORT_RETENTION_DAYS: 30}))
+    ids = [encrypted_report(world)]
+    world.api.clock.advance(1)
+    ids.append(submit(world, report_body(dm(DM_CAROL, CAROL), direct(("reported", 1, "滚")))))
+    for report_id in ids:
+        resolve_report(world, report_id, "action_taken")
+    world.api.clock.advance(30 * DAY_MS + 1)
+    assert all(report.content is None for report in purge(world, *ids))
+    assert ids_about(world, CAROL) == ids[::-1]
+
+
+@pytest.mark.parametrize(
+    ("column", "stored"),
+    [
+        ("target", {"kind": "dm", "room_id": "!r:x"}),
+        ("evidence", [{"type": "megolm", "status": "verified", "event_id": "$a"}]),
+    ],
+)
+def test_another_account_with_nearly_the_same_name_is_not_meant(
+    world: World, column: str, stored: Any
+) -> None:
+    others = ("@axb:hs2.usir.test", "@A_B:hs2.usir.test", "@a_b:hs2.usir.test.example")
+    for user_id in (*others, 'x","sender":"@a_b:hs2.usir.test'):
+        report_id = submit(world, report_body(community()))
+        named = (
+            {**stored, "user_id": user_id}
+            if column == "target"
+            else [{**stored[0], "sender": user_id}]
+        )
+        update = f"UPDATE usir_governance_reports SET {column} = ? WHERE report_id = ?"  # noqa: S608
+        text = json.dumps(named, ensure_ascii=False, separators=(",", ":"))
+        world.api.db.query(update, (text, report_id))
+    assert ids_about(world, "@a_b:hs2.usir.test") == []
+    assert len(ids_about(world, "@axb:hs2.usir.test")) == 1
+
+
+def test_the_list_about_one_community_is_paged(world: World) -> None:
+    world.allow_many()
+    ids = []
+    for _ in range(PAGE_SIZE + 2):
+        ids.append(submit(world, report_body(community())))
+        submit(world, report_body(community(LOCAL_SPACE, HERE)))
+        world.api.clock.advance(1)
+    _, first = world.admin("GET", "/reports", query={"about": SPACE})
+    query = {"about": SPACE, "cursor": first["next_cursor"]}
+    _, second = world.admin("GET", "/reports", query=query)
+    assert [r["report_id"] for r in first["items"] + second["items"]] == ids[::-1]
+    assert "next_cursor" not in second
+
+
 @pytest.mark.parametrize(
     "query",
     [
         {"state": "closed"},
         {"origin": "remote"},
+        {"about": ""},
+        {"about": "carol"},
+        {"about": "#games:hs2.usir.test"},
+        {"about": "@carol"},
+        {"about": "@" + "c" * 250 + ":hs2.usir.test"},
         {"cursor": "!!!"},
         {"cursor": base64.urlsafe_b64encode(b"12|nope").decode().rstrip("=")},
         {"cursor": base64.urlsafe_b64encode(b"x|r_" + b"A" * 22).decode().rstrip("=")},

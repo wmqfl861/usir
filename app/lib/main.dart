@@ -4,6 +4,7 @@
 // directories and hand it to the shell. main_mock.dart starts the app on the
 // mock core instead.
 
+import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 
@@ -17,6 +18,7 @@ import 'platform/data_directory.dart';
 import 'platform/network.dart';
 import 'platform/phone_services.dart';
 import 'platform/push.dart';
+import 'platform/updates.dart';
 import 'shell/languages.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
@@ -36,6 +38,7 @@ void main() {
       open: () async {
         final core = await openCore();
         openPush(core);
+        if (isFromWebsite) unawaited(AppUpdates.start(core));
         return core;
       },
       system: PhoneServices(),

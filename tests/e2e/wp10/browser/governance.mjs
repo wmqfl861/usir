@@ -22,7 +22,10 @@
 // gone. The page decrypts
 // the reported picture and shows it, also once it is quarantined; the deleted one too, as
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
-// saves, under a name that nothing opens. The resolved report is found again by the number
+// saves, under a name that nothing opens. From the report the operator goes to the account
+// that sent the files, to its reports, to the community and its owner, and with the
+// browser's back button to the same report; no ID gets into the address or the browser's
+// history. The resolved report is found again by the number
 // that its reporter was given. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The community is listed before it is closed: the page shows that the
@@ -347,7 +350,12 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    // The browser reports every answer of 400 and up as an error. hs1 answers 404 for the
+    // space made up for this run, which it does not know.
+    const expected =
+      m.text().includes("a status of 404") &&
+      m.location().url === `${HS1}${ADMIN}/communities/${q(aheadSpace)}`;
+    if (m.type() === "error" && !expected) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
   const requests = recordRequests(page);
@@ -550,11 +558,72 @@ try {
     "until the operator deletes it in the page",
     viewed.status === 404 && (await deleted.locator("img").count()) === 0 && (await quiet(page)),
   );
-  await report.getByRole("button", { name: "处理完", exact: true }).click();
-  await report.getByText("已经处理（在备注里写明做了什么）").click();
-  await report.locator("textarea").fill(notes.resolution);
-  await report.getByRole("button", { name: "确定", exact: true }).click();
-  await report.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
+
+  // -- from the report to whom it is about, and back -----------------------------------
+  const opened = page.locator("main article.entry", { hasText: `举报编号：${receipt.report_id}` });
+  /** Clicks a button that leads to another page, and waits for that one's name. */
+  const lead = async (button, name) => {
+    await button.click();
+    await page.locator("main h2", { hasText: name }).waitFor({ timeout: WAIT_MS });
+    await idle(page);
+  };
+  const back = async (name) => {
+    await page.goBack();
+    await page.locator("main h2", { hasText: name }).waitFor({ timeout: WAIT_MS });
+    await idle(page);
+  };
+  const line = (within, text) => within.locator("li", { hasText: text });
+  const toRead = (within, text) =>
+    line(within, text).getByRole("button", { name: "去看", exact: true });
+  const about = await opened.innerText();
+  check(
+    "the report names the community and its owner, and says that there is no other on it",
+    ["治理后台检查", `群主：${owner.userId}`, "关于它的举报：只有这一条"].every((text) =>
+      about.includes(text),
+    ),
+  );
+  await lead(opened.getByRole("button", { name: `账号 ${forgetful.userId}` }), "账号");
+  const sender = await found.innerText();
+  check(
+    "it leads to the account that sent the files, with what became of it before",
+    [forgetful.userId, "关于它的举报：1 条", "对它做过的操作：1 条"].every((text) =>
+      sender.includes(text),
+    ),
+  );
+  await lead(toRead(found, "关于它的举报"), "举报");
+  const reported = page.locator("main ul.entries article.entry");
+  check(
+    "from there to the reports on what the account sent, which is this one",
+    (await reported.count()) === 1 && (await reported.innerText()).includes(space),
+  );
+  await back("账号");
+  await back("举报");
+  await lead(opened.getByRole("button", { name: "这个社群", exact: true }), "社群");
+  const community = page.locator("main > section > section").nth(0).locator("article.entry");
+  await lead(community.getByRole("button", { name: "群主的账号", exact: true }), "账号");
+  check(
+    "and to the community, its owner, and the communities that the owner has",
+    (await found.innerText()).includes(owner.userId) &&
+      (await toRead(found, "治理后台检查").count()) === 1,
+  );
+  const kept = await page.evaluate(() => [location.href, JSON.stringify(history.state)]);
+  check(
+    "neither the address nor the browser's history has an ID",
+    kept[0] === `${HS1}/admin/accounts` && /^\{"entry":\d+\}$/.test(kept[1]),
+  );
+  await back("社群");
+  await back("举报");
+  check(
+    "the back button leads to the same report, with its evidence closed again",
+    (await opened.count()) === 1 &&
+      (await opened.locator(".attachments").count()) === 0 &&
+      (await quiet(page)),
+  );
+  await opened.getByRole("button", { name: "处理完", exact: true }).click();
+  await opened.getByText("已经处理（在备注里写明做了什么）").click();
+  await opened.locator("textarea").fill(notes.resolution);
+  await opened.getByRole("button", { name: "确定", exact: true }).click();
+  await opened.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
   check("the report is resolved in the page, with a note", await quiet(page));
   // Its reporter asks what became of it, with the number that the app showed once.
   await page.locator("main form.add input").fill(` ${receipt.report_id} `);
@@ -619,12 +688,21 @@ try {
   );
   await pick(space);
   const close = panel.getByRole("button", { name: "关闭社群", exact: true });
+  await close.waitFor({ timeout: WAIT_MS });
+  const known = await panel.innerText();
+  check(
+    "picked by its ID, the page says which community it is, and offers to close it alone",
+    ["治理后台检查", "建在本服务器上", `群主：${owner.userId}`].every((text) =>
+      known.includes(text),
+    ) && (await panel.getByRole("button", { name: "屏蔽", exact: true }).count()) === 0,
+  );
   await close.click();
   check("closing waits for the space ID typed again", await close.isDisabled());
   await panel.locator("input.confirm-input").fill(space);
   await panel.locator("textarea").fill(notes.close);
   await close.click();
   await panel.getByText("已经关闭").waitFor({ timeout: WAIT_MS });
+  await panel.locator(".flag", { hasText: "正在关闭" }).waitFor({ timeout: WAIT_MS });
   // hs1 freezes it: its members stay, and none of them can write.
   let answered = await ownerWrites(403);
   check(
@@ -674,6 +752,7 @@ try {
   );
 
   await pick(aheadSpace);
+  await panel.getByText("这台服务器不认识这个社群").waitFor({ timeout: WAIT_MS });
   await panel.getByRole("button", { name: "屏蔽", exact: true }).click();
   await panel.locator("textarea").fill(notes.block);
   await panel.getByRole("button", { name: "屏蔽", exact: true }).click();

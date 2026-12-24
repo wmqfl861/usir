@@ -40,6 +40,7 @@ use usir_types::identity::{
     Registration, ScannedIdentity, ShownIdentity, Unsealed, codes,
 };
 use usir_types::matrix::codes as matrix_codes;
+use usir_types::secret_store::codes as store_codes;
 use usir_types::{
     CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, RoomId, SecretBytes, Timestamp, UserId, UsirError,
     canonical_json,
@@ -119,6 +120,16 @@ pub trait IdentityHarness: Send + Sync {
     /// it.
     async fn make_key_identity_unreadable(&self, provider: &Self::Provider, newer: bool);
 
+    /// Nobody can read the seed of `provider`'s key identity any more, as
+    /// when the phone's hardware has lost the key to it.
+    fn lose_seed(&self, provider: &Self::Provider);
+
+    /// The phone of `provider` is locked from now on, or unlocked.
+    fn set_phone_locked(&self, provider: &Self::Provider, locked: bool);
+
+    /// The English mnemonic of the current key of `provider`'s key identity.
+    async fn mnemonic(&self, provider: &Self::Provider) -> String;
+
     /// The keys of the chain of `provider`'s key identity, root key first.
     async fn chain(&self, provider: &Self::Provider) -> Vec<IdentityPublicKey>;
 
@@ -166,6 +177,9 @@ macro_rules! identity_conformance_tests {
             wrong_mnemonics_fail_with_their_codes,
             the_key_identity_of_the_logged_in_account_is_not_forgotten,
             a_key_identity_that_cannot_be_read_goes_only_when_the_user_agrees,
+            a_locked_phone_waits_only_with_what_needs_the_seed,
+            a_locked_phone_takes_no_key_identity,
+            a_lost_seed_comes_back_with_its_mnemonic,
             what_is_stored_does_not_matter_to_another_account,
             key_logins_are_signed_for_the_accounts_server_with_the_current_key,
             second_verifications_are_signed_apart_from_logins,
@@ -965,6 +979,226 @@ pub async fn a_key_identity_that_cannot_be_read_goes_only_when_the_user_agrees<H
         assert_eq!(published, OwnDeclaration::Published);
         let opened = identity.unseal(CTX, &room, &sealed).await.unwrap();
         assert_eq!(opened, Unsealed::Record(record.clone()));
+    }
+}
+
+/// What needs the seed of the key identity `identity`, which is logged in and
+/// has a record key.
+async fn with_the_seed(identity: &impl IdentityProvider) -> [Result<()>; 4] {
+    [
+        identity.recovery_secret().await.map(drop),
+        identity.sign_key_login(&[1; 32]).await.map(drop),
+        identity
+            .sign_key_reauth(&[1; 32], ReauthPurpose::MatrixUia)
+            .await
+            .map(drop),
+        identity.set_up_record_key(None).await,
+    ]
+}
+
+/// A record that a key identity's device has sealed.
+struct SealedBefore {
+    room: RoomId,
+    record: Value,
+    sealed: Value,
+}
+
+impl SealedBefore {
+    /// Seals one on `phone`, whose account gets a record key.
+    async fn on(phone: &Phone<'_, impl IdentityHarness>) -> Self {
+        phone.identity.set_up_record_key(None).await.unwrap();
+        let room = RoomId::new("!dm:hs1.usir.test");
+        let record = json!({ "v": 1, "room_id": room.as_str() });
+        let sealed = phone.identity.seal(CTX, &room, &record).await.unwrap();
+        Self { room, record, sealed }
+    }
+
+    async fn is_read_on(&self, phone: &Phone<'_, impl IdentityHarness>) {
+        let opened = phone.identity.unseal(CTX, &self.room, &self.sealed).await.unwrap();
+        assert_eq!(opened, Unsealed::Record(self.record.clone()));
+    }
+
+    /// `phone`, whose declaration is published, does all that comes with
+    /// messages from `contact` and needs no seed.
+    async fn comes_in_on(&self, phone: &Phone<'_, impl IdentityHarness>, contact: &UserId, own: &OwnKeyIdentity) {
+        let identity = &phone.identity;
+        assert_eq!(identity.own_key_identity().await.unwrap().as_ref(), Some(own));
+        let found = identity.check_own_declaration().await.unwrap();
+        assert_eq!(found, OwnDeclaration::Published);
+        // The server can have lost it, and this device has the one it signed.
+        phone.harness.set_declaration(&own.user_id, None);
+        let found = identity.check_own_declaration().await.unwrap();
+        assert_eq!(found, OwnDeclaration::Outdated);
+        identity.publish_declaration().await.unwrap();
+        let check = phone.check(contact).await;
+        assert_eq!(check.verdict(), IdentityVerdict::NoObjection);
+        assert_eq!(identity.last_check(contact).await.unwrap(), Some(check));
+        self.is_read_on(phone).await;
+        let again = Self {
+            sealed: identity.seal(CTX, &self.room, &self.record).await.unwrap(),
+            room: self.room.clone(),
+            record: self.record.clone(),
+        };
+        again.is_read_on(phone).await;
+    }
+}
+
+fn is_locked() -> (ErrorKind, String) {
+    (ErrorKind::Unavailable, store_codes::LOCKED.to_owned())
+}
+
+/// While the phone is locked nobody can read the seed. What comes in then is
+/// taken all the same: whose phone this is, how its own declaration and its
+/// contacts stand, and the records that are sealed. What needs the seed
+/// changes nothing, says why, and works once the phone is unlocked.
+pub async fn a_locked_phone_waits_only_with_what_needs_the_seed<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let bob = setup.regular_account("bob", 350).await.user_id();
+    for (seed, rotated) in [(351, false), (352, true)] {
+        let alice = setup.key_account(seed).await;
+        if rotated {
+            setup.rotate(&alice).await;
+        }
+        let identity = &alice.identity;
+        let before = SealedBefore::on(&alice).await;
+        let own = identity.own_key_identity().await.unwrap().unwrap();
+        let recovery = identity.recovery_secret().await.unwrap();
+        let mnemonic = harness.mnemonic(identity).await;
+
+        harness.set_phone_locked(identity, true);
+        before.comes_in_on(&alice, &bob, &own).await;
+        // Whoever has what opens secret storage needs no seed either.
+        identity.receive_record_key(&recovery).await.unwrap();
+        let other = identity.create_key_identity(SERVER, MnemonicLanguage::English).await;
+        let exists = (ErrorKind::Conflict, codes::KEY_IDENTITY_EXISTS.to_owned());
+        assert_eq!(code(other.unwrap_err()), exists);
+        for answer in with_the_seed(identity).await.into_iter().chain([
+            identity.restore_key_identity(&mnemonic, SERVER).await.map(drop),
+            // Nobody can tell whether the seed is lost.
+            identity.discard_unreadable_key_identity().await,
+        ]) {
+            assert_eq!(code(answer.unwrap_err()), is_locked());
+        }
+
+        // Only the seed can tell whether a master key is made after the
+        // rotation, and signs the declaration that names it.
+        let declared = harness.declaration(&own.user_id);
+        setup.reset_cross_signing(&alice).await;
+        let found = identity.check_own_declaration().await.map_err(code);
+        assert_eq!(
+            found,
+            if rotated {
+                Err(is_locked())
+            } else {
+                Ok(OwnDeclaration::Outdated)
+            }
+        );
+        assert_eq!(code(identity.publish_declaration().await.unwrap_err()), is_locked());
+        assert_eq!(harness.declaration(&own.user_id), declared);
+
+        harness.set_phone_locked(identity, false);
+        let found = identity.check_own_declaration().await.unwrap();
+        if rotated {
+            assert_eq!(found, OwnDeclaration::NotReset);
+            setup.go_on_with_rotation(&alice).await;
+        } else {
+            assert_eq!(found, OwnDeclaration::Outdated);
+            identity.publish_declaration().await.unwrap();
+        }
+        for answer in with_the_seed(identity).await {
+            answer.unwrap();
+        }
+        let restored = identity.restore_key_identity(&mnemonic, SERVER).await.unwrap();
+        assert_eq!(restored, own);
+    }
+
+    // A phone that never read the record key gets it after that.
+    let carol = setup.key_account(353).await;
+    let before = SealedBefore::on(&carol).await;
+    let phone = setup.on_a_new_phone(&carol, 354).await;
+    setup.recover_from(&carol, &phone).await;
+    harness.set_phone_locked(&phone.identity, true);
+    let opened = phone.identity.unseal(CTX, &before.room, &before.sealed).await;
+    assert_eq!(code(opened.unwrap_err()), is_locked());
+    harness.set_phone_locked(&phone.identity, false);
+    before.is_read_on(&phone).await;
+}
+
+/// A key identity comes to a phone only while that is unlocked, and nothing
+/// of it stays otherwise. It can go at any time.
+pub async fn a_locked_phone_takes_no_key_identity<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let phone = setup.phone(355).identity;
+    let created = phone.create_key_identity(SERVER, MnemonicLanguage::English).await;
+    let mnemonic = created.unwrap().mnemonic.expose().to_owned();
+    harness.set_phone_locked(&phone, true);
+    phone.forget_key_identity().await.unwrap();
+    assert_eq!(phone.own_key_identity().await.unwrap(), None);
+
+    let created = phone.create_key_identity(SERVER, MnemonicLanguage::English).await;
+    assert_eq!(code(created.unwrap_err()), is_locked());
+    let restored = phone.restore_key_identity(&mnemonic, SERVER).await;
+    assert_eq!(code(restored.unwrap_err()), is_locked());
+    assert_eq!(phone.own_key_identity().await.unwrap(), None);
+    let missing = phone.recovery_secret().await.unwrap_err();
+    assert_eq!(code(missing), (ErrorKind::NotFound, codes::NO_KEY_IDENTITY.into()));
+    phone.discard_unreadable_key_identity().await.unwrap();
+
+    harness.set_phone_locked(&phone, false);
+    assert_eq!(phone.own_key_identity().await.unwrap(), None);
+    phone.restore_key_identity(&mnemonic, SERVER).await.unwrap();
+    phone.recovery_secret().await.unwrap();
+}
+
+/// Nobody can read the seed any more. The account goes on with all that needs
+/// none, and the words of its current key bring the seed back, whether or not
+/// that key replaced another. Nobody else's do. Or the user has what is left
+/// removed.
+pub async fn a_lost_seed_comes_back_with_its_mnemonic<H: IdentityHarness>(harness: &H) {
+    let setup = Setup::new(harness);
+    let bob = setup.regular_account("bob", 360).await.user_id();
+    let stranger = setup.phone(361).identity;
+    let created = stranger.create_key_identity(SERVER, MnemonicLanguage::English).await;
+    let strangers = created.unwrap().mnemonic.expose().to_owned();
+    let unreadable = (ErrorKind::Internal, codes::KEY_IDENTITY_UNREADABLE.to_owned());
+    let exists = (ErrorKind::Conflict, codes::KEY_IDENTITY_EXISTS.to_owned());
+    for (seed, rotated) in [(362, false), (363, true)] {
+        let alice = setup.key_account(seed).await;
+        if rotated {
+            setup.rotate(&alice).await;
+        }
+        let identity = &alice.identity;
+        let before = SealedBefore::on(&alice).await;
+        let own = identity.own_key_identity().await.unwrap().unwrap();
+        let mnemonic = harness.mnemonic(identity).await;
+
+        harness.lose_seed(identity);
+        before.comes_in_on(&alice, &bob, &own).await;
+        for answer in with_the_seed(identity).await {
+            assert_eq!(code(answer.unwrap_err()), unreadable);
+        }
+        for answer in [
+            identity
+                .create_key_identity(SERVER, MnemonicLanguage::English)
+                .await
+                .map(drop),
+            identity.restore_key_identity(&strangers, SERVER).await.map(drop),
+            // The same key has another account there.
+            identity.restore_key_identity(&mnemonic, OTHER_SERVER).await.map(drop),
+        ] {
+            assert_eq!(code(answer.unwrap_err()), exists);
+        }
+
+        let restored = identity.restore_key_identity(&mnemonic, SERVER).await.unwrap();
+        assert_eq!(restored, own);
+        for answer in with_the_seed(identity).await {
+            answer.unwrap();
+        }
+        before.comes_in_on(&alice, &bob, &own).await;
+
+        harness.lose_seed(identity);
+        identity.discard_unreadable_key_identity().await.unwrap();
+        assert_eq!(identity.own_key_identity().await.unwrap(), None);
     }
 }
 

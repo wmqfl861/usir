@@ -45,6 +45,9 @@ pub const PUSH_SERVICES: &[&str] = &[
     "up.conversations.im",
 ];
 
+/// Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder.
+pub const ANDROID_RELEASE_KEY: &str = "TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw";
+
 /// Client ID of the project's web client at Google. The app logs in with it on Google's page in the browser, on every server, which has to take the tokens made out to it (install.sh --google-client-ids). A placeholder.
 pub const GOOGLE_WEB_CLIENT_ID: &str = "dev-web.apps.googleusercontent.com";
 

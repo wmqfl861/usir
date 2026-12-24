@@ -15,7 +15,7 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yEdC6SpXMrstI8iywEw7UqWuk1x6sLOOFNxS+5yZXfs='; style-src 'sha256-A044Zli7X5+d9V23ZojZZSrNV6+rYSl+5zzciLIXyRY='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mpsMPjT1AWz31yKHxDQMaxNTmWAtQgyTtcrFeVuR6cc='; style-src 'sha256-A044Zli7X5+d9V23ZojZZSrNV6+rYSl+5zzciLIXyRY='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
 <meta name="viewport" content="width=device-width">
 <title>U社 发布签名</title>
 <style>
@@ -319,6 +319,7 @@ const KINDS = new Map(Object.entries({
       version_name: "版本",
       version_code: "版本号",
       min_version_code: "低于这个版本号的必须更新",
+      min_sdk: "最低的安卓系统，按 API 级别",
       url: "安装包的地址",
       sha256: "安装包的 SHA-256",
       size: "安装包的字节数",
@@ -326,7 +327,7 @@ const KINDS = new Map(Object.entries({
       ts: "发布时间",
       next_keys: "换过的密钥",
     },
-    optional: ["next_keys"],
+    optional: ["min_sdk", "next_keys"],
   },
   "usir:release-key-rotation:v1": {
     purpose: "android",

@@ -6,10 +6,11 @@
 //! `sealed-record.md`; this module connects them to the device's storage and
 //! to the servers:
 //!
-//! - the seed, the account and the rotation chain of this device's key
-//!   identity are one secret in the platform's secure storage
-//!   ([`SecretStore`]), which works before there is an account. The seed is
-//!   read only to sign or to open secret storage and wiped right after;
+//! - this device's key identity is in the platform's secure storage
+//!   ([`SecretStore`]), which works before there is an account: the account
+//!   and the rotation chain where they can be read any time, the seed where
+//!   it can be only while the phone is unlocked (`own.rs`). The seed is read
+//!   only to sign or to open secret storage and wiped right after;
 //! - what is remembered about contacts, the last check of each, the
 //!   declaration this device signed last and the record key it keeps are
 //!   records of the module `identity` in the local [`Archive`]. Every change
@@ -36,6 +37,7 @@
 //! [`IdentityEvent::DevicesChanged`], which C2 does not report yet.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -68,7 +70,7 @@ use crate::contacts::{self, Contact, Declared, Fetched, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey, VerifiedDeclaration};
 use crate::links::Site;
 use crate::mnemonic;
-use crate::own::{self, Own, OwnKey, word_list};
+use crate::own::{self, Own, OwnKey, Public, word_list};
 use crate::own_chain::{IDENTITY_CHAIN_SECRET, read_identity_chain};
 use crate::record_key::RECORD_KEY_MESSAGE;
 use crate::sealed::{self, KID_BYTES, OpenError, SealError};
@@ -112,6 +114,8 @@ pub struct DeviceIdentity {
     /// The public part of the key identity, once it was read from the secure
     /// storage. Held while the key identity changes.
     own: AsyncMutex<Option<Option<Arc<Own>>>>,
+    /// The seed was there, and could be read, when it was read last.
+    has_seed: AtomicBool,
     /// One at a time: signing and publishing a declaration.
     publishing: AsyncMutex<()>,
     /// One at a time: reading what is remembered, deciding and writing it.
@@ -154,6 +158,7 @@ impl DeviceIdentity {
             clock,
             rng,
             own: AsyncMutex::default(),
+            has_seed: AtomicBool::default(),
             publishing: AsyncMutex::default(),
             remembering: AsyncMutex::default(),
             checking: Mutex::default(),
@@ -191,8 +196,8 @@ impl DeviceIdentity {
 
     /// The logged-in account's own user link (`links.md`), whose QR code
     /// others scan to verify it: with the keys that this device holds, never
-    /// with what a server shows. `None` while it holds none or cannot read the
-    /// key of its key identity, and for an account that links cannot name.
+    /// with what a server shows. `None` while it holds none or cannot read its
+    /// key identity, and for an account that links cannot name.
     pub async fn own_link(&self) -> Result<Option<String>> {
         let no_key = [codes::KEY_IDENTITY_UNREADABLE, codes::KEY_IDENTITY_NEWER];
         let account = match self.account().await {
@@ -295,14 +300,17 @@ impl DeviceIdentity {
     // -----------------------------------------------------------------------
     // This device's key identity
 
-    /// The key identity in the secure storage, with its seed.
+    /// The key identity in the secure storage, with its seed; fails with
+    /// [`LOCKED`](usir_types::secret_store::codes::LOCKED) while the phone is
+    /// locked.
     async fn read_own_key(&self) -> Result<Option<OwnKey>> {
-        let secret = self.secrets.get(own::SECRET_NAME).await?;
-        secret.map(|secret| OwnKey::from_secret(&secret)).transpose()
+        let read = OwnKey::read(&*self.secrets).await;
+        self.has_seed.store(matches!(read, Ok(Some(_))), Ordering::Relaxed);
+        read
     }
 
     /// The public part of this device's key identity, from memory once it
-    /// was read.
+    /// was read. Needs no seed, so a locked phone has it too.
     async fn own(&self) -> Result<Option<Arc<Own>>> {
         let mut known = self.own.lock().await;
         self.own_of(&mut known).await
@@ -312,7 +320,8 @@ impl DeviceIdentity {
         if let Some(own) = known {
             return Ok(own.clone());
         }
-        let own = self.read_own_key().await?.map(|key| Arc::new(key.own));
+        let own = Public::read(&*self.secrets).await?;
+        let own = own.map(|public| Arc::new(public.own));
         *known = Some(own.clone());
         Ok(own)
     }
@@ -327,7 +336,14 @@ impl DeviceIdentity {
     async fn keep_own_key(&self, known: &mut Option<Option<Arc<Own>>>, key: &OwnKey) -> Result<()> {
         // Read again the next time: a call that fails may have stored it.
         *known = None;
-        self.secrets.put(own::SECRET_NAME, key.to_secret()).await
+        key.store(&*self.secrets).await
+    }
+
+    /// Brings back the seed `seed` of `own`, this device's key identity, when
+    /// nobody can read it here any more.
+    async fn keep_seed(&self, own: &Own, seed: &IdentitySeed) -> Result<OwnKeyIdentity> {
+        own::store_seed(&*self.secrets, seed).await?;
+        Ok(own.identity())
     }
 
     /// The key identity, when the logged-in account is its account.
@@ -615,7 +631,14 @@ impl IdentityProvider for DeviceIdentity {
         let StoredKey(key) = StoredKey::from_mnemonic(mnemonic, server_name)?;
         let mut known = self.own.lock().await;
         match self.own_of(&mut known).await? {
-            Some(own) if *own == key.own => Ok(own.identity()),
+            // The words are those of its current key, also when that replaced
+            // another. Its account is known here, and its chain.
+            Some(own)
+                if own.server_name() == key.own.server_name()
+                    && own.chain.current_key() == key.own.chain.current_key() =>
+            {
+                self.keep_seed(&own, &key.seed).await
+            }
             Some(_) => Err(key_identity_exists()),
             None => {
                 self.keep_own_key(&mut known, &key).await?;
@@ -648,8 +671,8 @@ impl IdentityProvider for DeviceIdentity {
                 "logged in to the key identity's account",
             ));
         }
-        // The seed last: a call that failed halfway can be repeated as long
-        // as it is there.
+        // The key identity last: a call that failed halfway can be repeated
+        // as long as this device knows whose it is.
         for key in [
             DECLARATION_RECORD.to_owned(),
             DECLARED_TS_RECORD.to_owned(),
@@ -659,7 +682,7 @@ impl IdentityProvider for DeviceIdentity {
             self.write_record(key, None).await?;
         }
         *known = None;
-        self.secrets.delete(own::SECRET_NAME).await
+        own::delete(&*self.secrets).await
     }
 
     async fn discard_unreadable_key_identity(&self) -> Result<()> {
@@ -670,7 +693,7 @@ impl IdentityProvider for DeviceIdentity {
             Ok(Some(_)) => Err(key_identity_exists()),
             Err(error) if error.code == codes::KEY_IDENTITY_UNREADABLE => {
                 *known = None;
-                self.secrets.delete(own::SECRET_NAME).await
+                own::delete(&*self.secrets).await
             }
             Err(error) => Err(error),
         }

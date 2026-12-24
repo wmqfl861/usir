@@ -128,6 +128,36 @@ def test_a_full_last_page_has_no_next_one(log: Log) -> None:
     assert len(page["items"]) == PAGE_SIZE and "next_cursor" not in page
 
 
+def test_only_what_was_done_to_one_thing(log: Log) -> None:
+    ids = []
+    for i in range(PAGE_SIZE + 1):
+        ids.append(log.record("account.note", "@a_b:hs1.usir.test", str(i)))
+        log.record("account.note", "@axb:hs1.usir.test", str(i))
+        log.record("account.note", "@a_b:hs1.usir.test.example", str(i))
+    log.record("report.resolve", "@a_b:hs1.usir.test")  # of another kind
+    _, first = log.read(target="@a_b:hs1.usir.test", kind="account")
+    _, second = log.read(target="@a_b:hs1.usir.test", kind="account", cursor=first["next_cursor"])
+    assert [item["action_id"] for item in first["items"] + second["items"]] == ids[::-1]
+    assert "next_cursor" not in second
+    assert len(log.read(target="@a_b:hs1.usir.test")[1]["items"]) == PAGE_SIZE
+    # Exactly that, letter for letter: the ID of a space may differ only in its case.
+    log.record("community.block", "!AbC")
+    assert log.read(target="!abc")[1]["items"] == []
+    assert len(log.read(target="!AbC")[1]["items"]) == 1
+
+
+def test_the_longest_target_there_is_can_be_asked_for(log: Log) -> None:
+    uri = f"mxc://{'a' * 255}/{'b' * 255}"
+    log.record("media.view", uri)
+    assert [item["target"] for item in log.read(target=uri)[1]["items"]] == [uri]
+
+
+@pytest.mark.parametrize("target", ["", "x" * 601, "a\x00b"])
+def test_a_target_that_is_none_is_refused(log: Log, target: str) -> None:
+    status, answer = log.read(target=target)
+    assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM")
+
+
 def test_only_the_actions_on_one_kind_of_thing(log: Log) -> None:
     for i in range(PAGE_SIZE + 1):
         log.record("account.suspend", f"@a{i}:hs1.usir.test")

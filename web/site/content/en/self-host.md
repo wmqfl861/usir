@@ -182,11 +182,13 @@ Every piece of evidence shows what checking it found:
 - “other.example says: Confirmed (not checked by this server)”: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
 - “Not verified (sent from phone to phone)”: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
 
+A report on a community first says which one it is: its name, its owner, how many are in it, and whether it is being closed or blocked already. Then look at “Reports about it” and “What was done to it before”: with “Show” you see whether this is the first time. The buttons after “Deal with” open that community, the account that sent the messages or the other server, so there is no ID to copy. When you are done there, your browser's back button returns to this report.
+
 This is what you can do:
 
 | About | On the page | What |
 | --- | --- | --- |
-| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
+| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone. If it still owns communities, which the page lists below the account, close them first and wait until they are dissolved |
 | A community created on your server | Communities | Close it. First it is frozen for 7 days: nobody can write, join or change its settings any more, but its members still see what is there. During these days you can take that back, and everything is as it was. After them it is dissolved: its channels are deleted with their messages and files, which cannot be undone |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |

@@ -7,13 +7,19 @@
 // senders and operators wrote is only ever rendered as text.
 // Whoever reported something gets its number from the app, the only trace that they have
 // of it, and asks the operator with it: so a report can be looked up by its number.
+// A report on a community says which one it is, how often what was reported was reported
+// before (subject.tsx), and leads to the pages where something can be done about it.
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type EvidenceItem, EvidenceList } from "./evidence.tsx";
+import type { KnownCommunityAnswer } from "./governance.ts";
+import type { Go } from "./places.ts";
 import {
   type EvidenceAnswer,
   type HandedOver,
+  type Involved,
+  involved,
   REPORT_OUTCOMES,
   type Report,
   type ReportAnswer,
@@ -35,23 +41,40 @@ import {
   REPORT_TEXT as R,
   reasonLabel,
   reportLookupNotice,
+  SUBJECT_TEXT as S,
 } from "./strings.ts";
-import { Failure, GuideLink, NoteForm, useFailure } from "./ui.tsx";
+import { Before, CommunityFacts, CommunityName } from "./subject.tsx";
+import { Failure, GuideLink, NoteForm, useFailure, useRead } from "./ui.tsx";
 
-export interface ReportsPageProps {
+interface ReportProps {
   api: AdminApi;
+  onNavigate: Go;
   /** The backend session ended while a call was made: back to the login notice. */
   onSessionEnded: () => void;
 }
 
-interface Filters {
-  state: ReportState;
-  origin: ReportOrigin | "";
+export interface ReportsPageProps extends ReportProps {
+  /** The number of a report to open, or an account or a community: only reports about it. */
+  about?: string | undefined;
 }
 
-export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
-  const [filters, setFilters] = useState<Filters>({ state: "open", origin: "" });
+interface Filters {
+  state: ReportState | "";
+  origin: ReportOrigin | "";
+  about: string | null;
+}
+
+const OPEN_ONES: Filters = { state: "open", origin: "", about: null };
+
+export function ReportsPage({ about, ...props }: ReportsPageProps) {
+  const { api, onSessionEnded } = props;
+  const number = about !== undefined && validReportId(about) ? about : null;
+  const [filters, setFilters] = useState<Filters>(
+    about === undefined || number !== null ? OPEN_ONES : { state: "", origin: "", about },
+  );
   const [found, setFound] = useState<Report | null>(null);
+  /** Until the report that the page was opened for is there. */
+  const [opening, setOpening] = useState(number !== null);
   return (
     <>
       <p class="hint">
@@ -59,22 +82,24 @@ export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
         {C.sentenceGap}
         <GuideLink section="reports" />
       </p>
-      <ReportLookup api={api} onSessionEnded={onSessionEnded} onFound={setFound} />
-      {found === null ? (
-        <ReportList
-          api={api}
-          onSessionEnded={onSessionEnded}
-          filters={filters}
-          onFilters={setFilters}
-        />
-      ) : (
+      <ReportLookup
+        first={number}
+        api={api}
+        onSessionEnded={onSessionEnded}
+        onFound={setFound}
+        onTried={() => setOpening(false)}
+      />
+      {opening && <p class="state">{C.loading}</p>}
+      {!opening && found === null && (
+        <ReportList {...props} filters={filters} onFilters={setFilters} />
+      )}
+      {found !== null && (
         <section class="found">
           <ReportEntry
             key={found.report_id}
             summary={found}
             opened={found}
-            api={api}
-            onSessionEnded={onSessionEnded}
+            {...props}
             onChanged={setFound}
           />
           <p class="actions">
@@ -89,16 +114,21 @@ export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
 }
 
 function ReportLookup({
+  first,
   api,
   onSessionEnded,
   onFound,
+  onTried,
 }: {
+  /** The number to begin with, if there is one; ``onTried`` once it was looked up. */
+  first: string | null;
+  onTried: () => void;
   api: AdminApi;
   onSessionEnded: () => void;
   /** The report with the number, or null while there is none. */
   onFound: (report: Report | null) => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(first ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { failure, fail, clear } = useFailure(onSessionEnded, reportLookupNotice);
@@ -121,6 +151,12 @@ function ReportLookup({
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (first !== null) {
+      void find().finally(onTried);
+    }
+  }, []);
 
   return (
     <section>
@@ -152,25 +188,33 @@ function ReportLookup({
 }
 
 function ReportList({
-  api,
-  onSessionEnded,
-  filters: { state, origin },
+  filters,
   onFilters,
-}: ReportsPageProps & { filters: Filters; onFilters: (filters: Filters) => void }) {
+  ...props
+}: ReportProps & { filters: Filters; onFilters: (filters: Filters) => void }) {
+  const { api, onSessionEnded } = props;
+  const { state, origin, about } = filters;
   const [items, setItems] = useState<ReportSummary[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded, adminNotice);
 
   const read = (from: string | null) => {
-    const query = new URLSearchParams({ state });
+    const query = new URLSearchParams();
+    if (state !== "") {
+      query.set("state", state);
+    }
     if (origin !== "") {
       query.set("origin", origin);
+    }
+    if (about !== null) {
+      query.set("about", about);
     }
     if (from !== null) {
       query.set("cursor", from);
     }
-    return api.call<ReportPage>("GET", `/reports?${query.toString()}`);
+    const search = query.toString();
+    return api.call<ReportPage>("GET", search === "" ? "/reports" : `/reports?${search}`);
   };
 
   useEffect(() => {
@@ -194,7 +238,7 @@ function ReportList({
     return () => {
       cancelled = true;
     };
-  }, [api, state, origin, round]);
+  }, [api, state, origin, about, round]);
 
   const more = async () => {
     if (cursor === null) {
@@ -216,17 +260,26 @@ function ReportList({
 
   return (
     <>
+      {about !== null && (
+        <p class="filters">
+          <span>{R.onlyAbout(about)}</span>
+          <button type="button" onClick={() => onFilters(OPEN_ONES)}>
+            {C.showAll}
+          </button>
+        </p>
+      )}
       <p class="filters">
         <label>
           {C.state}{" "}
           <select
             value={state}
             onChange={(event) =>
-              onFilters({ state: event.currentTarget.value as ReportState, origin })
+              onFilters({ ...filters, state: event.currentTarget.value as ReportState | "" })
             }
           >
             <option value="open">{C.open}</option>
             <option value="resolved">{C.resolved}</option>
+            <option value="">{C.all}</option>
           </select>
         </label>{" "}
         <label>
@@ -234,7 +287,7 @@ function ReportList({
           <select
             value={origin}
             onChange={(event) =>
-              onFilters({ state, origin: event.currentTarget.value as ReportOrigin | "" })
+              onFilters({ ...filters, origin: event.currentTarget.value as ReportOrigin | "" })
             }
           >
             <option value="">{C.all}</option>
@@ -253,12 +306,7 @@ function ReportList({
         <ul class="entries">
           {items.map((item) => (
             <li key={item.report_id}>
-              <ReportEntry
-                summary={item}
-                api={api}
-                onSessionEnded={onSessionEnded}
-                onChanged={changed}
-              />
+              <ReportEntry summary={item} {...props} onChanged={changed} />
             </li>
           ))}
         </ul>
@@ -275,17 +323,15 @@ function ReportList({
 function ReportEntry({
   summary,
   opened = null,
-  api,
-  onSessionEnded,
   onChanged,
-}: {
+  ...props
+}: ReportProps & {
   summary: ReportSummary;
   /** Its details, to begin with these open. */
   opened?: Report | null;
-  api: AdminApi;
-  onSessionEnded: () => void;
   onChanged: (report: Report) => void;
 }) {
+  const { api, onSessionEnded } = props;
   const [report, setReport] = useState<Report | null>(opened);
   const [open, setOpen] = useState(opened !== null);
   const { failure, fail, clear } = useFailure(onSessionEnded, adminNotice);
@@ -333,8 +379,7 @@ function ReportEntry({
         <ReportDetails
           report={report}
           path={path}
-          api={api}
-          onSessionEnded={onSessionEnded}
+          {...props}
           fail={fail}
           clear={clear}
           onChanged={update}
@@ -383,15 +428,14 @@ function ReportDetails({
   report,
   path,
   api,
+  onNavigate,
   onSessionEnded,
   fail,
   clear,
   onChanged,
-}: {
+}: ReportProps & {
   report: Report;
   path: string;
-  api: AdminApi;
-  onSessionEnded: () => void;
   fail: (error: unknown) => void;
   clear: () => void;
   onChanged: (report: Report) => void;
@@ -438,8 +482,36 @@ function ReportDetails({
   };
 
   const hasContent = shown?.some((item) => item.content !== undefined) ?? false;
+
+  const { target } = report;
+  const space = target.kind === "community" ? target.community.space_id : null;
+  const read = useRead<KnownCommunityAnswer>(
+    api,
+    space === null ? null : `/communities/${segment(space)}`,
+    onSessionEnded,
+  );
+  const community = read !== null && "value" in read ? read.value.community : null;
   return (
     <div class="details">
+      {community !== null && (
+        <>
+          <p>
+            <strong>
+              <CommunityName community={community} />
+            </strong>
+          </p>
+          <CommunityFacts community={community} />
+        </>
+      )}
+      {read !== null && "failed" in read && read.missing && <p>{S.unknown}</p>}
+      <Before
+        subject={target.kind === "community" ? target.community.space_id : target.user_id}
+        here={report.report_id}
+        reportOnIt
+        api={api}
+        onNavigate={onNavigate}
+        onSessionEnded={onSessionEnded}
+      />
       <p class="ids">{R.id(report.report_id)}</p>
       {report.origin === "local" && (
         <p>{report.reporter === undefined ? R.reporterGone : R.reporter(report.reporter)}</p>
@@ -482,6 +554,7 @@ function ReportDetails({
           </p>
         </div>
       )}
+      <GoTo report={report} owner={community?.owner} onNavigate={onNavigate} />
       {report.resolution !== undefined && (
         <p class="resolution">
           <strong>{OUTCOME_LABELS[report.resolution.outcome]}</strong>
@@ -533,6 +606,54 @@ function ReportDetails({
       )}
     </div>
   );
+}
+
+/** The pages where something can be done about what was reported, before it is resolved. */
+function GoTo({
+  report,
+  owner,
+  onNavigate,
+}: {
+  report: Report;
+  owner: string | undefined;
+  onNavigate: Go;
+}) {
+  const { target, report_id } = report;
+  const { accounts, servers } = involved(report, owner);
+  return (
+    <p class="actions">
+      <span>{R.goTo}</span>
+      {target.kind === "community" && (
+        <button
+          type="button"
+          onClick={() => onNavigate("communities", target.community.space_id, report_id)}
+        >
+          {R.goToCommunity}
+        </button>
+      )}
+      {accounts.map((account) => (
+        <button
+          key={account.userId}
+          type="button"
+          onClick={() => onNavigate("accounts", account.userId, report_id)}
+        >
+          {R.goToAccount(account.userId)}
+          {C.aside(partOf(account))}
+        </button>
+      ))}
+      {servers.map((server) => (
+        <button key={server} type="button" onClick={() => onNavigate("servers", server, report_id)}>
+          {R.goToServer(server)}
+        </button>
+      ))}
+    </p>
+  );
+}
+
+function partOf({ reported, owner, sent }: Involved): string {
+  return [reported && R.isReported, owner && R.isOwner, sent > 0 && R.hasSent(sent)]
+    .filter((part) => part !== false)
+    .join(C.listGap);
 }
 
 function HandedOverList({ items }: { items: HandedOver[] }) {

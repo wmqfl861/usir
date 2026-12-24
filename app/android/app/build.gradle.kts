@@ -14,6 +14,10 @@ val measuring = (findProperty("target") as String?).orEmpty().endsWith("lib/main
 val website =
     Regex("websiteDomain = '(.+)';").find(file("../../lib/generated/usir_constants.g.dart").readText())!!.groupValues[1]
 
+// No store takes an app that brings its own updates. So the code and the
+// permission for that are only in the app from the website.
+val fromWebsite: Boolean by rootProject.extra
+
 android {
     namespace = "org.usir.app"
     compileSdk = flutter.compileSdkVersion
@@ -45,12 +49,20 @@ android {
         versionName = flutter.versionName
     }
 
+    sourceSets.getByName("main").java.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")
+
     buildTypes {
         release {
             // Signed with the debug keys until the release signing of WP9:
             // the CI packages are for tests only.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        if (fromWebsite) variant.sources.manifests.addStaticManifestFile("src/website/AndroidManifest.xml")
     }
 }
 

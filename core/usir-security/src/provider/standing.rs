@@ -3,12 +3,14 @@
 //! What this device keeps of the checks of its own declaration
 //! (`standing.rs`), and what the app shows of that.
 
-use usir_types::Result;
+use std::sync::atomic::Ordering;
+
 use usir_types::identity::{OwnDeclaration, codes};
+use usir_types::{Result, UserId};
 
 use super::{DeviceIdentity, master_key_bytes};
 use crate::contacts;
-use crate::own::Own;
+use crate::own::{self, Own};
 use crate::signing::PublicKey;
 use crate::standing::{Concern, Notes, Standing};
 
@@ -25,15 +27,11 @@ impl DeviceIdentity {
         let mut concerns = Vec::new();
         let own = match self.own().await {
             Ok(own) => own.filter(|own| own.user_id == user),
-            Err(error) if error.code == codes::KEY_IDENTITY_NEWER => {
-                concerns.push(Concern::UpdateNeeded);
-                None
-            }
-            Err(error) if error.code == codes::KEY_IDENTITY_UNREADABLE => None,
+            Err(error) if own::is_unusable(&error) => None,
             Err(error) => return Err(error),
         };
-        if is_key_identity && own.is_none() && concerns.is_empty() {
-            concerns.push(Concern::KeyUnreadable);
+        if is_key_identity && (own.is_none() || !self.has_seed.load(Ordering::Relaxed)) {
+            concerns.extend(self.key_concern(&user).await);
         }
 
         // A rotation of the key goes on and replaces the identity as well.
@@ -62,6 +60,19 @@ impl DeviceIdentity {
             concerns,
             shows_qr_code: may_be_shown && !is_paused,
         })
+    }
+
+    /// What is wrong with the key of the key identity `user` on this phone, if
+    /// anything is. While the phone is locked nobody can tell, and it is
+    /// looked at again the next time.
+    async fn key_concern(&self, user: &UserId) -> Option<Concern> {
+        match self.read_own_key().await {
+            Ok(Some(key)) if key.own.user_id == *user => None,
+            Ok(_) => Some(Concern::KeyUnreadable),
+            Err(error) if error.code == codes::KEY_IDENTITY_UNREADABLE => Some(Concern::KeyUnreadable),
+            Err(error) if error.code == codes::KEY_IDENTITY_NEWER => Some(Concern::UpdateNeeded),
+            Err(_) => None,
+        }
     }
 
     /// The user has read about [`Concern::OldKeyUsed`]: it goes away until

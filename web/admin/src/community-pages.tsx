@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The communities page: close a community created on this server, block one created on
-// another, those that are being closed (closing-communities.tsx), what the directory said
+// The communities page: say which community an ID stands for (subject.tsx) and close it if
+// it was created on this server, or block it if on another; those that are being closed
+// (closing-communities.tsx), what the directory said
 // about the listed ones (listed-communities.tsx), and the list of blocked communities,
 // whose note can change and whose block can be lifted (admin-governance.yaml). Closing
 // stops everybody in the community at once and can only be undone for some days, so the
@@ -15,21 +16,31 @@ import { Foreign } from "./foreign.tsx";
 import {
   type BlockedCommunity,
   type ClosingCommunity,
+  type KnownCommunityAnswer,
   type Listed,
+  serverOf,
   validRoomId,
+  withoutPort,
 } from "./governance.ts";
 import { ListedCommunities } from "./listed-communities.tsx";
+import type { Go } from "./places.ts";
 import {
   COMMON_TEXT as C,
   communityNotice,
   delistNotice,
   formatTime,
+  REPORT_TEXT as R,
+  SUBJECT_TEXT as S,
   COMMUNITY_TEXT as T,
 } from "./strings.ts";
-import { Confirm, ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
+import { Before, CommunityFacts, CommunityName } from "./subject.tsx";
+import { Confirm, ConfirmForm, Failure, NoteForm, useFailure, useRead } from "./ui.tsx";
 
 export interface CommunitiesPageProps {
   api: AdminApi;
+  onNavigate: Go;
+  /** The space ID of a community to choose at once. */
+  about?: string | undefined;
   directory: DirectoryApi;
   /** Whether this backend manages the directory (the official server); null while asked. */
   hasDirectory: boolean | null;
@@ -53,11 +64,15 @@ export function CommunitiesPage({
   api,
   directory,
   hasDirectory,
+  about,
+  onNavigate,
   onSessionEnded,
 }: CommunitiesPageProps) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(about ?? "");
   const [problem, setProblem] = useState<string | null>(null);
-  const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [spaceId, setSpaceId] = useState<string | null>(
+    about !== undefined && validRoomId(about) ? about : null,
+  );
 
   const [items, setItems] = useState<BlockedCommunity[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -149,14 +164,17 @@ export function CommunitiesPage({
           </p>
         )}
         {spaceId !== null && (
-          <Community
-            key={spaceId}
-            spaceId={spaceId}
-            api={api}
-            onSessionEnded={onSessionEnded}
-            onClosed={() => setClosures(closures + 1)}
-            onBlocked={blocked}
-          />
+          <div class="found">
+            <Community
+              key={spaceId}
+              spaceId={spaceId}
+              api={api}
+              onNavigate={onNavigate}
+              onSessionEnded={onSessionEnded}
+              onClosed={() => setClosures(closures + 1)}
+              onBlocked={blocked}
+            />
+          </div>
         )}
       </section>
       {/* Read again after each closure of this page. */}
@@ -206,24 +224,42 @@ export function CommunitiesPage({
   );
 }
 
-/** What can be done with a space ID: close it if it is this server's, or block it. */
+/** The community of a space ID, and what can be done with it: close it if it is this
+ * server's, or block it. */
 function Community({
   spaceId,
   api,
+  onNavigate,
   onSessionEnded,
   onClosed,
   onBlocked,
 }: {
   spaceId: string;
   api: AdminApi;
+  onNavigate: Go;
   onSessionEnded: () => void;
   onClosed: () => void;
   onBlocked: (community: BlockedCommunity) => void;
 }) {
   const [action, setAction] = useState<"close" | "block" | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded, communityNotice);
   const path = segment(spaceId);
+
+  const read = useRead<KnownCommunityAnswer>(api, `/communities/${path}`, onSessionEnded, round);
+  const known = read !== null && "value" in read ? read.value.community : null;
+  const unknown = read !== null && "failed" in read && read.missing === true;
+  // One of this server is always known. When it could not be read, the module still refuses
+  // what does not apply.
+  const canClose = known === null ? !unknown : known.local && known.state === "active";
+  const canBlock = known === null || (!known.local && !known.blocked);
+  const elsewhere = known === null || known.local ? null : withoutPort(known.server_name);
+  /** The owner, if the accounts page can do something about them. */
+  const owner =
+    known?.owner !== undefined && known.local && serverOf(known.owner) === known.server_name
+      ? known.owner
+      : undefined;
 
   const close = async (note: string) => {
     clear();
@@ -235,6 +271,7 @@ function Community({
       );
       setAction(null);
       setDone(T.closed(formatTime(answer.community.dissolves_ts)));
+      setRound(round + 1);
       onClosed();
     } catch (error) {
       fail(error);
@@ -246,6 +283,7 @@ function Community({
       const answer = await api.call<Answer>("PUT", `/blocked_communities/${path}`, withNote(note));
       setAction(null);
       setDone(T.blockedNow);
+      setRound(round + 1);
       onBlocked(answer.community);
     } catch (error) {
       fail(error);
@@ -254,7 +292,25 @@ function Community({
 
   return (
     <article class="entry">
-      <h3>{spaceId}</h3>
+      <h3>{known === null ? spaceId : <CommunityName community={known} />}</h3>
+      {read === null && <p class="state">{C.loading}</p>}
+      {unknown && <p>{S.unknown}</p>}
+      {known !== null && (
+        <>
+          <p class="ids">
+            {spaceId} · {known.local ? S.createdHere : T.createdOn(known.server_name)}
+          </p>
+          <CommunityFacts community={known} />
+        </>
+      )}
+      <Before
+        subject={spaceId}
+        here={spaceId}
+        round={round}
+        api={api}
+        onNavigate={onNavigate}
+        onSessionEnded={onSessionEnded}
+      />
       <Failure text={failure} />
       {done !== null && <p class="done">{done}</p>}
       {action === "close" && (
@@ -272,14 +328,33 @@ function Community({
           <p class="hint">{T.blockHint}</p>
         </NoteForm>
       )}
-      {action === null && done === null && (
+      {action === null && read !== null && (
         <p class="actions">
-          <button type="button" onClick={() => setAction("close")}>
-            {T.close}
-          </button>
-          <button type="button" onClick={() => setAction("block")}>
-            {T.block}
-          </button>
+          {done === null && canClose && (
+            <button type="button" onClick={() => setAction("close")}>
+              {T.close}
+            </button>
+          )}
+          {done === null && canBlock && (
+            <button type="button" onClick={() => setAction("block")}>
+              {T.block}
+            </button>
+          )}
+          {owner !== undefined && (
+            <button type="button" onClick={() => onNavigate("accounts", owner, spaceId)}>
+              {S.ownerAccount}
+            </button>
+          )}
+          {known !== null && (
+            <button type="button" onClick={() => onNavigate("media", spaceId, spaceId)}>
+              {S.files}
+            </button>
+          )}
+          {elsewhere !== null && (
+            <button type="button" onClick={() => onNavigate("servers", elsewhere, spaceId)}>
+              {R.goToServer(elsewhere)}
+            </button>
+          )}
         </p>
       )}
     </article>

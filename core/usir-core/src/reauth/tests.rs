@@ -6,7 +6,7 @@
 use std::sync::Mutex as Lock;
 use std::time::Duration;
 
-use usir_security::stored_key::codes as key_codes;
+use usir_security::stored_key::{self, codes as key_codes};
 use usir_testkit::clock::ManualClock;
 use usir_types::crypto::CrossSigningReset;
 use usir_types::error::codes as error_codes;
@@ -15,13 +15,13 @@ use usir_types::error_codes::{
     USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_REAUTH_WRONG_ACCOUNT,
 };
 use usir_types::identity::codes as identity_codes;
-use usir_types::{Clock, CryptoGateway, ErrorKind, MasterKey, SecretStore};
+use usir_types::secret_store::codes as store_codes;
+use usir_types::{Clock, CryptoGateway, ErrorKind, MasterKey};
 
 use super::*;
 use crate::account::{Account, Phase, Reason};
 use crate::test_phone::{
-    ALICE, BOB, KEY, KEY_NAME, World, alices_phone, by_mail, code_for, googles_phone, key_identity, keys_phone,
-    sign_in, stands,
+    ALICE, BOB, KEY, World, alices_phone, by_mail, code_for, googles_phone, key_identity, keys_phone, sign_in, stands,
 };
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -348,7 +348,12 @@ async fn the_key_of_a_key_identity_signs() {
     let refused = elsewhen.confirm(errand.clone()).await.err().unwrap();
     assert_eq!(refused.code, key_codes::CLOCK_WRONG);
 
-    phone.edge.secrets.delete(KEY_NAME).await.unwrap();
+    // Nobody unlocks the phone, and then the key is gone.
+    phone.edge.secrets.set_locked(true);
+    let refused = logins.confirm(errand.clone()).await.err().unwrap();
+    assert_eq!(refused.code, store_codes::LOCKED);
+    phone.edge.secrets.set_locked(false);
+    stored_key::delete(&*phone.edge, None).await.unwrap();
     let refused = logins.confirm(errand.clone()).await.err().unwrap();
     assert_eq!(refused.code, identity_codes::NO_KEY_IDENTITY);
     // Neither does another key.

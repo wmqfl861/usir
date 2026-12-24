@@ -17,7 +17,7 @@ use usir_testkit::identity::conformance::{
     CTX, IdentityHarness, OTHER_SERVER, Phone, SERVER, START, Setup, code, drain, passphrase, regular,
 };
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
-use usir_testkit::platform::{MemorySecretStore, SeededRng};
+use usir_testkit::platform::SeededRng;
 use usir_types::SecretAccess;
 use usir_types::identity::{ChainEnd, DeclarationStatus, KnownAccounts};
 use usir_types::matrix::{DeviceTarget, ToDeviceEvent};
@@ -49,6 +49,8 @@ struct RealIdentityHarness {
     clock: Arc<ManualClock>,
     /// The crypto gateway of every provider made.
     devices: Mutex<Vec<Arc<Keys>>>,
+    /// The secure storage of every provider made.
+    stores: Mutex<Vec<Arc<SeenSecretStore>>>,
 }
 
 impl RealIdentityHarness {
@@ -57,6 +59,7 @@ impl RealIdentityHarness {
             network: Arc::default(),
             clock: Arc::new(ManualClock::new(Timestamp::from_millis(START))),
             devices: Mutex::default(),
+            stores: Mutex::default(),
         }
     }
 
@@ -67,6 +70,15 @@ impl RealIdentityHarness {
             .iter()
             .find(|keys| std::ptr::addr_eq(Arc::as_ptr(keys), Arc::as_ptr(&provider.crypto)));
         keys.expect("a provider of this harness").clone()
+    }
+
+    /// The secure storage of `provider`.
+    fn secrets(&self, provider: &DeviceIdentity) -> Arc<SeenSecretStore> {
+        let stores = lock(&self.stores);
+        let store = stores
+            .iter()
+            .find(|store| std::ptr::addr_eq(Arc::as_ptr(store), Arc::as_ptr(&provider.secrets)));
+        store.expect("a provider of this harness").clone()
     }
 
     /// Steps 2 and 4 of a rotation from `old` to `key` for the logged-in
@@ -93,17 +105,18 @@ impl IdentityHarness for RealIdentityHarness {
     fn provider(&self, matrix: Arc<dyn MatrixGateway>, crypto: Arc<dyn CryptoGateway>, seed: u64) -> DeviceIdentity {
         let keys = Arc::new(Keys::new(crypto, self.network.clone()));
         lock(&self.devices).push(keys.clone());
-        let secrets = SeenSecretStore {
-            store: MemorySecretStore::new(),
+        let secrets = Arc::new(SeenSecretStore {
             network: self.network.clone(),
-        };
+            ..SeenSecretStore::default()
+        });
+        lock(&self.stores).push(secrets.clone());
         DeviceIdentity::new(
             Arc::new(Profiles {
                 device: matrix,
                 network: self.network.clone(),
             }),
             keys,
-            Arc::new(secrets),
+            secrets,
             Arc::new(SlowArchive::default()),
             self.clock.clone(),
             Arc::new(SeededRng::new(seed)),
@@ -187,6 +200,19 @@ impl IdentityHarness for RealIdentityHarness {
             .await
             .unwrap();
         *known = None;
+    }
+
+    fn lose_seed(&self, provider: &DeviceIdentity) {
+        self.secrets(provider).store.lose(own::SEED_NAME);
+    }
+
+    fn set_phone_locked(&self, provider: &DeviceIdentity, locked: bool) {
+        self.secrets(provider).store.set_locked(locked);
+    }
+
+    async fn mnemonic(&self, provider: &DeviceIdentity) -> String {
+        let key = provider.own_key().await.unwrap();
+        mnemonic::to_text(&key.seed, word_list(MnemonicLanguage::English)).to_string()
     }
 
     async fn chain(&self, provider: &DeviceIdentity) -> Vec<IdentityPublicKey> {
@@ -1153,9 +1179,13 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
             archive: alice.identity.archive.clone(),
             ..logged_out
         };
+        assert_eq!(
+            harness.secrets(&phone).store.names(),
+            [own::SECRET_NAME, own::SEED_NAME]
+        );
         phone.forget_key_identity().await.unwrap();
         assert_eq!(phone.own_key_identity().await.unwrap(), None);
-        assert_eq!(phone.secrets.get(own::SECRET_NAME).await.unwrap(), None);
+        assert_eq!(harness.secrets(&phone).store.names(), [""; 0]);
         for key in [
             DECLARATION_RECORD.to_owned(),
             record_key_record(&user),
@@ -1163,6 +1193,41 @@ fn a_forgotten_key_identity_leaves_nothing_behind() {
         ] {
             assert_eq!(phone.archive.record(MODULE, &key).await.unwrap(), None, "{key}");
         }
+    });
+}
+
+/// The app was started while the phone is locked, by a push for example. What
+/// it kept of the record key is all it has until the user is there: it reads
+/// and writes with that, and leaves a record of another key alone.
+#[test]
+fn a_phone_started_while_it_is_locked_has_the_record_key_it_kept() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(495).await;
+        alice.identity.set_up_record_key(None).await.unwrap();
+        let (room, record) = dm();
+        let first = alice.identity.seal(CTX, &room, &record).await.unwrap();
+        let other = setup.on_a_new_phone(&alice, 496).await;
+        setup.recover_from(&alice, &other).await;
+        harness.reset_record_key(&other.identity).await;
+        let second = other.identity.seal(CTX, &room, &record).await.unwrap();
+        assert_ne!(first["kid"], second["kid"]);
+
+        let phone = restarted(&alice.identity);
+        let mut events = phone.subscribe();
+        let read = async |sealed: &Json| phone.unseal(CTX, &room, sealed).await.unwrap();
+        harness.set_phone_locked(&phone, true);
+        assert_eq!(read(&first).await, Unsealed::Record(record.clone()));
+        assert_eq!(sealed_with(&phone).await, first["kid"]);
+        assert_eq!(read(&second).await, Unsealed::OtherRecordKey);
+        assert_eq!(drain(&mut events), []);
+
+        harness.set_phone_locked(&phone, false);
+        assert_eq!(read(&second).await, Unsealed::Record(record.clone()));
+        assert_eq!(drain(&mut events), [IdentityEvent::RecordKeyChanged]);
+        assert_eq!(sealed_with(&phone).await, second["kid"]);
+        assert_eq!(read(&first).await, Unsealed::Unreadable);
     });
 }
 

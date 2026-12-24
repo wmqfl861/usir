@@ -36,6 +36,8 @@ never keeps users' IP addresses. So far:
 - ``communities``: closing a community created on this server through the admin API: it is
   frozen first, which can be taken back, and dissolved some days later. WP2's reconciler
   carries it out (``hooks.freeze_community``, ``unfreeze_community``, ``close_community``).
+- ``known``: which community an ID stands for, its name, owner and size, for an operator
+  who is about to do something about it, and which ones an account owns.
 - ``media``: looking at and quarantining files, this server's and its copies of other
   servers', and deleting this server's, through the admin API (``hooks.media_deleted``
   tells WP2); ``files`` reads them from Synapse's media repository.
@@ -122,6 +124,7 @@ from usir_synapse.governance.ingress import PATH as FEDERATION_CHECK_PATH
 from usir_synapse.governance.ingress import FederationCheck
 from usir_synapse.governance.kept import KeptFiles
 from usir_synapse.governance.kept import define_tunables as define_kept_tunables
+from usir_synapse.governance.known import KnownCommunities, StoredJoined
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
@@ -312,6 +315,13 @@ class Governance:
         self.communities_admin = CommunitiesAdmin(
             ctx.api, ctx.rooms, ctx.hooks, ctx.tunables, self.log, ctx.clock_ms
         )
+        self.known_communities = KnownCommunities(
+            ctx.api,
+            ctx.rooms,
+            ctx.service.user_id,
+            self.blocked_communities.is_blocked,
+            StoredJoined(ctx.api),
+        )
         files = Files(ctx.api)
         self.kept = KeptFiles(ctx.api, files, ctx.tunables)
         self.media_admin = MediaAdmin(
@@ -474,6 +484,7 @@ class Governance:
         self.blocked_communities_admin.register(self.ctx.router)
         self.accounts_admin.register(self.ctx.router)
         self.communities_admin.register(self.ctx.router)
+        self.known_communities.register(self.ctx.router)
         self.media_admin.register(self.ctx.router)
         self.announcements_admin.register(self.ctx.router)
         self.actions_admin.register(self.ctx.router)

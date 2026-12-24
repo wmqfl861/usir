@@ -4,11 +4,13 @@
 // is over (admin-governance.yaml). Deactivating cannot be undone, so the operator
 // types the account ID again, which the module also asks for (confirm_user_id). For an
 // owner who forgot the login passphrase and has no logged-in device left, the operator
-// can remove it (admin-auth.yaml), once sure that it is the owner who asks.
+// can remove it (admin-auth.yaml), once sure that it is the owner who asks. An account that
+// is looked up also shows what became of it before and its communities (subject.tsx).
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type Account, type AccountAnswer, type Listed, validUserId } from "./governance.ts";
+import type { Go } from "./places.ts";
 import {
   ACCOUNT_TEXT as A,
   ACCOUNT_STATES,
@@ -18,19 +20,29 @@ import {
   formatTime,
   loginGuardNotice,
 } from "./strings.ts";
+import { Before, Owned } from "./subject.tsx";
 import { ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
 export interface AccountsPageProps {
   api: AdminApi;
+  onNavigate: Go;
   onSessionEnded: () => void;
+  /** The ID of an account to look up at once. */
+  about?: string | undefined;
   /** The time the appeal periods are compared with; Date.now outside tests. */
   now?: () => number;
 }
 
 type ListState = "suspended" | "deactivated";
 
-export function AccountsPage({ api, onSessionEnded, now = Date.now }: AccountsPageProps) {
-  const [draft, setDraft] = useState("");
+export function AccountsPage({
+  api,
+  onNavigate,
+  onSessionEnded,
+  about,
+  now = Date.now,
+}: AccountsPageProps) {
+  const [draft, setDraft] = useState(about ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<Account | null>(null);
   const lookup = useFailure(onSessionEnded, accountNotice);
@@ -101,6 +113,12 @@ export function AccountsPage({ api, onSessionEnded, now = Date.now }: AccountsPa
     }
   };
 
+  useEffect(() => {
+    if (about !== undefined) {
+      void find();
+    }
+  }, []);
+
   const changed = (account: Account) => {
     setFound((current) => (current?.user_id === account.user_id ? account : current));
     setItems((current) =>
@@ -108,10 +126,13 @@ export function AccountsPage({ api, onSessionEnded, now = Date.now }: AccountsPa
     );
   };
 
-  const entry = (account: Account) => (
+  const entry = (account: Account, lookedUp = false) => (
     <AccountEntry
+      key={account.user_id}
       account={account}
+      details={lookedUp}
       api={api}
+      onNavigate={onNavigate}
       onSessionEnded={onSessionEnded}
       onChanged={changed}
       now={now}
@@ -147,7 +168,7 @@ export function AccountsPage({ api, onSessionEnded, now = Date.now }: AccountsPa
           </p>
         )}
         <Failure text={lookup.failure} />
-        {found !== null && <div class="found">{entry(found)}</div>}
+        {found !== null && <div class="found">{entry(found, true)}</div>}
       </section>
       <section>
         <p class="filters">
@@ -189,19 +210,27 @@ type Action = "suspend" | "note" | "deactivate" | "guard";
 
 function AccountEntry({
   account,
+  details,
   api,
+  onNavigate,
   onSessionEnded,
   onChanged,
   now,
 }: {
   account: Account;
+  /** Whether to begin with its communities and what became of it before. */
+  details: boolean;
   api: AdminApi;
+  onNavigate: Go;
   onSessionEnded: () => void;
   onChanged: (account: Account) => void;
   now: () => number;
 }) {
   const [action, setAction] = useState<Action | null>(null);
   const [guardRemoved, setGuardRemoved] = useState(false);
+  const [detailed, setDetailed] = useState(details);
+  /** What was done to it, by this page too, is read again after each action. */
+  const [round, setRound] = useState(0);
   const { failure, fail, clear } = useFailure(onSessionEnded, accountNotice);
   const guard = useFailure(onSessionEnded, loginGuardNotice);
   const path = `/accounts/${segment(account.user_id)}`;
@@ -221,6 +250,7 @@ function AccountEntry({
     try {
       onChanged((await api.call<AccountAnswer>(method, url, body)).account);
       setAction(null);
+      setRound(round + 1);
     } catch (error) {
       fail(error);
     }
@@ -235,6 +265,7 @@ function AccountEntry({
       await api.call("DELETE", `${path}/login_guard`, withNote(note));
       setGuardRemoved(true);
       setAction(null);
+      setRound(round + 1);
     } catch (error) {
       guard.fail(error);
     }
@@ -263,6 +294,32 @@ function AccountEntry({
           ` · ${A.tierUpgrade(formatTime(account.tier_upgrade_ts))}`}
       </p>
       {account.note !== undefined && <p class="note">{C.note(account.note)}</p>}
+      {detailed ? (
+        <>
+          <Before
+            subject={account.user_id}
+            here={account.user_id}
+            round={round}
+            api={api}
+            onNavigate={onNavigate}
+            onSessionEnded={onSessionEnded}
+          />
+          {account.state !== "deactivated" && (
+            <Owned
+              userId={account.user_id}
+              api={api}
+              onNavigate={onNavigate}
+              onSessionEnded={onSessionEnded}
+            />
+          )}
+        </>
+      ) : (
+        <p class="actions">
+          <button type="button" onClick={() => setDetailed(true)}>
+            {A.details}
+          </button>
+        </p>
+      )}
       <Failure text={failure} />
       <Failure text={guard.failure} />
       {guardRemoved && <p class="state">{A.guardRemoved}</p>}
