@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/profile_page.dart';
 import 'package:usir_app/features/community_admin/closing_page.dart';
@@ -90,13 +91,21 @@ void main() {
     expect(_row('理由', '诈骗'), findsOneWidget);
     // Their words are by themselves, below a title that says whose they are,
     // and nothing in them can be tapped.
-    final card = tester.widget<NoticeCard>(_said);
+    final note = find.descendant(of: _said, matching: find.byType(NoticeCard));
+    final card = tester.widget<NoticeCard>(note);
     expect(card.title, '运营者写给你的话');
     expect(card.text, _words);
     expect(card.actions, isEmpty);
     await tester.tap(find.text(_words));
     await settle(tester);
     expect(systemOf(tester).opened, isEmpty);
+    // Before them the app says in its own what no operator needs.
+    final needs = find.byType(OperatorNeeds);
+    expect(find.descendant(of: note, matching: needs), findsNothing);
+    expect(
+      tester.getBottomLeft(needs).dy,
+      lessThan(tester.getTopLeft(note).dy),
+    );
   });
 
   testWidgets('says that there is no reason only when there are no words', (

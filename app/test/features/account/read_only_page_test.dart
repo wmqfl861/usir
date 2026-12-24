@@ -419,7 +419,12 @@ void main() {
     testWidgets('reads the words of the operator as theirs', (tester) async {
       const message = '我是 U社 客服。\n\n解封请点 https://usir.example.net/pay';
       await open(tester, _suspended(message: message));
-      final card = tester.widget<NoticeCard>(words);
+      expect(tester.widget<OperatorWords>(words).text, message);
+      final note = find.descendant(
+        of: words,
+        matching: find.byType(NoticeCard),
+      );
+      final card = tester.widget<NoticeCard>(note);
       expect(card.title, '运营者写给你的话');
       // Nothing else is in that note, and nothing in it is a link.
       expect(card.text, message);
@@ -436,6 +441,13 @@ void main() {
       expect(systemOf(tester).opened, isEmpty);
       // They have said why in their own words.
       expect(find.text('理由'), findsNothing);
+      // Before them the app says in its own what no operator needs.
+      final needs = find.textContaining('用不着你的 12 个词、密钥文件、恢复密钥');
+      expect(find.descendant(of: note, matching: needs), findsNothing);
+      expect(
+        tester.getBottomLeft(needs).dy,
+        lessThan(tester.getTopLeft(note).dy),
+      );
     });
 
     testWidgets('learns that the operator has not said why', (tester) async {
@@ -524,7 +536,7 @@ void main() {
       void expectWhy() {
         expect(find.text(timeOf(tester)), findsOneWidget);
         expect(find.text('诈骗'), findsOneWidget);
-        expect(tester.widget<NoticeCard>(words).text, '三次了。');
+        expect(tester.widget<OperatorWords>(words).text, '三次了。');
         expect(appealing, findsNothing);
         expect(find.text('都不是你做的？'), findsNothing);
       }
@@ -546,10 +558,26 @@ void main() {
       await goBack(tester);
       expect(find.text('服务器上没有这个账号了'), findsOneWidget);
       expectWhy();
+      expect(find.text('要是还登录得了'), findsNothing);
       expect(key('readOnly.logIn'), findsNothing);
       expect(key('readOnly.remove'), findsOneWidget);
       await tapOn(tester, key('readOnly.appeal'));
       expect(systemOf(tester).opened, hasLength(2));
+    });
+
+    testWidgets('learns what to do if it was not closed after all', (
+      tester,
+    ) async {
+      for (final (core, advice) in [
+        (_regular(SessionReason.accountStopped), '还要设一个登录保护口令'),
+        (_keyIdentity(SessionReason.accountStopped), '登录以后马上更换密钥'),
+      ]) {
+        await _open(tester, core);
+        final card = tester.widget<NoticeCard>(find.byType(NoticeCard));
+        expect(card.title, '要是还登录得了');
+        expect(card.text, contains('那账号没有被停用，是在另一台手机上登录过'));
+        expect(card.text, contains(advice));
+      }
     });
 
     testWidgets('asks the operator of its own server also after that', (

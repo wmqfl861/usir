@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -315,7 +318,7 @@ def test_issuing_listing_and_revoking_invite_codes(server: Server) -> None:
 def test_invite_pages(server: Server) -> None:
     cookie = server.admin_login()
     for _ in range(101):
-        resolve(server.auth.invites.create())
+        server.invite()
     status, first, _ = server.admin_request("GET", "/invite_codes", cookie=cookie)
     assert len(first["items"]) == 100 and first["next_cursor"]
     status, second, _ = server.admin_request(
@@ -455,6 +458,93 @@ def test_what_changes_nothing_is_not_in_the_governance_log(server: Server) -> No
     ):
         server.admin_request(method, path, body, cookie=cookie)
     assert governance_log(server) == []
+
+
+#: What the database says when the log takes no row. The module knows of no such error.
+FULL = "this takes no row"
+
+
+@contextmanager
+def full_log(server: Server) -> Iterator[None]:
+    """The governance log takes no row, and the caller gets to see that."""
+    server.api.db.conn.execute(
+        "CREATE TRIGGER full BEFORE INSERT ON usir_governance_actions"
+        f" BEGIN SELECT RAISE(ABORT, '{FULL}'); END"
+    )
+    with pytest.raises(Exception, match=FULL):
+        yield
+    server.api.db.conn.execute("DROP TRIGGER full")
+
+
+def changeable(server: Server) -> tuple[Any, ...]:
+    """All that the changes below are about, as it is now."""
+    tables = ("usir_auth_invite_codes", "usir_common_tunables", "usir_auth_login_guards")
+    rows = [server.api.db.query(f"SELECT * FROM {table}") for table in tables]  # noqa: S608
+    return rows, server.module.ctx.tunables.snapshot()
+
+
+def issue_a_code(_: Server) -> tuple[str, str, Any]:
+    return "POST", "/invite_codes", {"v": 1}
+
+
+def revoke_a_code(server: Server) -> tuple[str, str, Any]:
+    return "DELETE", f"/invite_codes/{server.invite().code}", None
+
+
+def change_tunables(_: Server) -> tuple[str, str, Any]:
+    values = {"auth.registration_key": False, "auth.pow_difficulty_key": 3}
+    return "PATCH", "/config", {"v": 1, "values": values}
+
+
+def remove_a_passphrase(server: Server) -> tuple[str, str, Any]:
+    user_id = "@someone:hs1.usir.test"
+    resolve(server.auth.login_guard.guards.set(user_id, None, (), "a hash", None))
+    return "DELETE", f"/accounts/{quote(user_id)}/login_guard", None
+
+
+#: operationId -> the request, on a server where it has something to do, and what the log
+#: gets of it.
+CHANGES: dict[str, tuple[Callable[[Server], tuple[str, str, Any]], list[str]]] = {
+    "createInviteCode": (issue_a_code, ["invite.create"]),
+    "revokeInviteCode": (revoke_a_code, ["invite.revoke"]),
+    "updateConfig": (change_tunables, ["config.set", "config.set"]),
+    "removeLoginGuard": (remove_a_passphrase, ["account.remove_login_guard"]),
+}
+
+
+def test_no_change_is_left_out() -> None:
+    """Those of the sessions have tests of their own."""
+    changing = {
+        operation.name
+        for operation in contracts.operations()
+        if operation.group is Group.ADMIN and operation.owner == "wp1" and operation.method != "GET"
+    }
+    sessions = {"createAdminSession", "deleteAdminSession", "endAdminSessions"}
+    assert changing == CHANGES.keys() | sessions
+
+
+@pytest.mark.parametrize("operation", CHANGES)
+def test_what_cannot_be_logged_is_not_done(server: Server, operation: str) -> None:
+    prepare, logged = CHANGES[operation]
+    cookie = server.admin_login()
+    method, path, body = prepare(server)
+    before = changeable(server)
+    with full_log(server):
+        server.admin_request(method, path, body, cookie=cookie)
+    assert changeable(server) == before
+    # Doing it again later is safe.
+    assert server.admin_request(method, path, body, cookie=cookie)[0] == 200
+    assert changeable(server) != before
+    assert [action for _, action, _, _ in governance_log(server)] == logged
+
+
+@pytest.mark.parametrize("path", ["/session", "/sessions"])
+def test_sessions_end_also_when_that_cannot_be_logged(server: Server, path: str) -> None:
+    """Whoever is not to be in the back end has to go."""
+    cookie = server.admin_login()
+    with full_log(server):
+        server.admin_request("DELETE", path, cookie=cookie)
+    assert server.admin_request("GET", "/session", cookie=cookie)[0] == 401
 
 
 def test_the_admin_endpoints_work_without_governance() -> None:

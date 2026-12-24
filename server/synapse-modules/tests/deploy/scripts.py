@@ -178,6 +178,8 @@ SETTINGS = (
     "https_url",
     "sms_url",
     "client_ids",
+    "decided",
+    "client_ids_of",
     "sms_signature",
     "load_official_settings",
     "apns_key",
@@ -239,11 +241,15 @@ ROOT_CERTIFICATES = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE----
 
 
 def configure(
-    home: Path, *options: str, smtp_host: str = "", roots: str = ROOT_CERTIFICATES
+    home: Path,
+    *options: str,
+    smtp_host: str = "",
+    roots: str = ROOT_CERTIFICATES,
+    source: Path = ROOT,
 ) -> subprocess.CompletedProcess[str]:
     """One run of install.sh with these options, as far as its settings go. Its options for
     the mail server are not among them: ``smtp_host`` is what they leave. ``roots`` is what
-    the server's image has for root certificates."""
+    the server's image has for root certificates, ``source`` where the version to install is."""
     parts = ("config", "data/postgres", "data/synapse", "secrets/synapse", "secrets/push")
     for part in parts:  # prepare_home, which only root can run
         (home / part).mkdir(parents=True, exist_ok=True)
@@ -251,7 +257,7 @@ def configure(
     return bash(
         "install.sh",
         SETTINGS,
-        f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}'\nparse_args {quoted}\n"
+        f"{_OTHER_SETTINGS}\nSMTP_HOST='{smtp_host}' root='{source}'\nparse_args {quoted}\n"
         "load_update_settings\nload_admin_from\nload_official_settings\nload_push_settings\n"
         "load_directory_settings\nload_site_settings\nensure_secrets\nbuild_directory_image\n"
         "build_site_image\nwrite_server_yaml\nwrite_push_config\nwrite_directory_config\n"

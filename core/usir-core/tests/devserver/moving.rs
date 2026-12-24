@@ -20,11 +20,10 @@ use usir_security::backup::import::Imported;
 use usir_security::links::{Link, MigrationCode, Site};
 use usir_security::migration::State;
 use usir_security::stored_key::StoredKey;
-use usir_testkit::block_on;
 use usir_types::RoomId;
 
 use super::account::{Phone, stands};
-use super::apps::eventually;
+use super::apps::{eventually, run};
 use super::channels::text;
 use super::keys::{logins, new_key};
 use super::online::{App, becomes};
@@ -110,7 +109,7 @@ fn scan(shown: Option<State>) -> MigrationCode {
 /// what others say from now on reaches the new one alone.
 #[test]
 fn a_regular_account_goes_on_where_the_old_phone_stopped() {
-    block_on(async {
+    run(async {
         let first = Arc::new(SynapseHarness::new().await);
         let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
         let person = first.new_person();
@@ -152,7 +151,7 @@ fn a_regular_account_goes_on_where_the_old_phone_stopped() {
 /// the user changes their mind once everything is on the new one.
 #[test]
 fn a_key_identity_goes_on_where_the_user_wants_it() {
-    block_on(async {
+    run(async {
         let server = Arc::new(SynapseHarness::new().await);
         let name = server.address.name.clone();
         let (old_phone, new_phone) = (Phone::new(&server), Phone::new(&server));

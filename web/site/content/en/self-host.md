@@ -89,11 +89,13 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--public-ip ADDR` | The relay's public IPv4 address; by default the domain's A record |
 | `--home DIR` | Where to install, `/opt/usir` by default; an upgrade does not need it again |
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
-| `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
+| `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
 | `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
+| `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
+| `--apple-client-ids app` | People can sign up with an Apple account; you need not register anything with Apple either |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
@@ -104,7 +106,7 @@ Only the first installation needs this. When you upgrade later, the release that
 
 To change one of these later, give it to `sudo usir-admin upgrade`, see [Upgrading](#upgrade). What you do not give stays as it is.
 
-The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option, in Chinese.
+The script has a few more options, for signing up with a phone number and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option, in Chinese.
 
 ### When the installation stops {#trouble}
 

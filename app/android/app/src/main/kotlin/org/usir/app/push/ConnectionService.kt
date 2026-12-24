@@ -82,13 +82,16 @@ class ConnectionService :
         flags: Int,
         startId: Int,
     ): Int {
-        try {
-            startForeground(NOTICE, notice())
-        } catch (e: IllegalStateException) {
-            // The system has ended the app, started this anew and does not let it go on like that.
-            Log.w(TAG, "no connection until the user opens the app")
-            stopSelf()
-        }
+        val isShown =
+            try {
+                startForeground(NOTICE, notice())
+                true
+            } catch (e: IllegalStateException) {
+                // The system has ended the app, started this anew and does not let it go on like that.
+                Log.w(TAG, "no connection until the user opens the app")
+                false
+            }
+        stayOrGo(this, isShown)
         return START_STICKY
     }
 
@@ -188,6 +191,9 @@ class ConnectionService :
 
         @Volatile private var isRunning = false
 
+        /** It has been asked for, and has not shown its notification yet. */
+        private var isAwaited = false
+
         /** The user wants it from now on, until [stop]. */
         fun start(context: Context) {
             kept(context).edit().putBoolean(WANTED, true).apply()
@@ -195,20 +201,38 @@ class ConnectionService :
         }
 
         /** The next [start] is about what comes after it. */
+        @Synchronized
         fun stop(context: Context) {
-            isRunning = false
             kept(context).edit().clear().apply()
+            // The system ends the whole app if the service goes while it is awaited. So it is left to
+            // [stayOrGo].
+            if (isAwaited) return
+            isRunning = false
             context.stopService(Intent(context, ConnectionService::class.java))
+        }
+
+        /** The service has shown its notification, or may not. It goes if nobody wants it by now. */
+        @Synchronized
+        private fun stayOrGo(
+            service: ConnectionService,
+            isShown: Boolean,
+        ) {
+            isAwaited = false
+            if (isShown && kept(service).getBoolean(WANTED, false)) return
+            isRunning = false
+            service.stopSelf()
         }
 
         /**
          * Starts it if the user wants it, but not twice: that would bring back the notification
          * when they have removed it.
          */
+        @Synchronized
         fun resume(context: Context) {
-            if (isRunning || !kept(context).getBoolean(WANTED, false)) return
+            if (isRunning || isAwaited || !kept(context).getBoolean(WANTED, false)) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, ConnectionService::class.java))
+                isAwaited = true
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "no connection until the user opens the app")
             }

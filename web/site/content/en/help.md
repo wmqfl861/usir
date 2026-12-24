@@ -24,7 +24,7 @@ Do not log out on the old phone yet, and do not delete the app there. Log in to 
 
 - “Straight from the old phone”: with both phones next to each other, all messages and keys come over;
 - “With a backup file”: export one first, under “Me” on the old phone;
-- “Restore from the server”: only what the server still keeps, which is 3 days of private chats on the official server. To open what is encrypted, confirm on the old phone, or enter the recovery key or the recovery password. Whom you blocked, “Never through the server” and “Hide IP” are not on the server, so set them again.
+- “Restore from the server”: only what the server still keeps, which is 3 days of private chats on the official server. To open what is encrypted, confirm on the old phone, or enter the recovery key or the recovery password. The app cannot check who wrote what comes back this way, and says so in the chat. Whom you blocked, “Never through the server” and “Hide IP” are not on the server, so set them again.
 
 ## If you lost your phone {#lost-phone}
 

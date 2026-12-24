@@ -1473,12 +1473,6 @@ abstract class CommunityAdminLocalizations {
   /// **'运营者没有写明，可以去问。'**
   String get adminClosingNoReason;
 
-  /// Title above the words of the operator, which the app only passes on.
-  ///
-  /// In zh, this message translates to:
-  /// **'运营者写给你的话'**
-  String get adminClosingWords;
-
   /// Title of the note about appealing against the closing of a community.
   ///
   /// In zh, this message translates to:

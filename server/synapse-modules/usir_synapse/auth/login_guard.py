@@ -276,11 +276,9 @@ class Guards:
             )
         )
 
-    async def drop(self, user_id: str) -> bool:
-        """Remove it whoever asks (the operator, a deactivation); False without one."""
-        return bool(
-            await self._db.run_db_interaction("usir_auth_login_guard_drop", _drop_txn, user_id)
-        )
+    async def drop(self, user_id: str) -> None:
+        """Remove it, if there is one, whoever asks (the operator, a deactivation)."""
+        await self._db.run_db_interaction("usir_auth_login_guard_drop", _drop_txn, user_id)
 
     async def attempt(self, user_id: str) -> Attempt | None:
         """Count one try, as a wrong one for now; ``None`` without a passphrase."""
@@ -483,9 +481,8 @@ def _remove_txn(txn: Any, user_id: str, credential: str, now: int) -> bool:
     return True
 
 
-def _drop_txn(txn: Any, user_id: str) -> bool:
+def _drop_txn(txn: Any, user_id: str) -> None:
     txn.execute("DELETE FROM usir_auth_login_guards WHERE user_id = ?", (user_id,))
-    return int(txn.rowcount) == 1
 
 
 def _attempt_txn(txn: Any, user_id: str, now: int) -> Attempt | None:

@@ -112,8 +112,10 @@ usage() {
 
 官方服务器，以及自己构建 App 的人用的（README.md 的“官方服务器”）：
 
-  --google-client-ids IDS App 和官网在 Google 的客户端 ID，用逗号分开。给了就开放用 Google 账号注册
-  --apple-client-ids IDS  App 的 bundle ID 和官网的 Services ID，用逗号分开。给了就开放用 Apple 账号注册
+  --google-client-ids IDS App 和官网在 Google 的客户端 ID，用逗号分开。给了就开放用 Google 账号注册。写 app 就是
+                          官方的 App 里写好的那一个：用户用它的自建服务器，不用自己去 Google 登记
+  --apple-client-ids IDS  App 的 bundle ID 和官网的 Services ID，用逗号分开。给了就开放用 Apple 账号注册。写 app
+                          也一样
   --sms-url URL           发短信验证码用的短信网关的地址。给了就开放手机号注册
   --sms-token-file F      存着短信网关令牌的文件。令牌不要写在命令行上
   --sms-signature NAME    短信开头【】里的签名，默认 U社
@@ -716,6 +718,27 @@ sms_signature() {
   plain "$1" && [[ ! $1 =~ [][【】[:space:]] ]] && [ "${#1}" -ge 2 ] && [ "${#1}" -le 18 ]
 }
 
+# built_in NAME: what the apps of this version have in them (contracts/constants.yaml).
+built_in() { sed -n "s/^export const $1 = \"\(.*\)\";\$/\1/p" "$root/web/shared/constants.ts"; }
+
+# decided NAME: whether that is the real value, and not one that holds its place.
+decided() {
+  ! grep -B 1 "^export const $1 = " "$root/web/shared/constants.ts" | grep -qF "A placeholder. */"
+}
+
+# client_ids_of IDS NAME...: the word app stands for these of the values built in. Written
+# down as that word, it follows the app from version to version.
+client_ids_of() {
+  local ids=$1 name
+  shift
+  if [ "$ids" = app ]; then
+    ids=""
+    for name in "$@"; do ids+=,$(built_in "$name"); done
+    ids=${ids#,}
+  fi
+  printf '%s' "$ids"
+}
+
 # Accounts of Google and Apple and codes by SMS. An empty value given now removes what
 # was set before.
 load_official_settings() {
@@ -725,6 +748,10 @@ load_official_settings() {
     die "--google-client-ids 要是客户端 ID，用逗号分开，不能重复，最多 20 个：$GOOGLE_CLIENT_IDS" 2
   [ -z "$APPLE_CLIENT_IDS" ] || client_ids "$APPLE_CLIENT_IDS" ||
     die "--apple-client-ids 要是 bundle ID 和 Services ID，用逗号分开，不能重复，最多 20 个：$APPLE_CLIENT_IDS" 2
+  [ "$GOOGLE_CLIENT_IDS" != app ] || decided GOOGLE_WEB_CLIENT_ID ||
+    die "--google-client-ids app：App 里还没有写上 Google 的编号，U社 正式上线以后才能用" 2
+  [ "$APPLE_CLIENT_IDS" != app ] || decided APPLE_SERVICES_ID ||
+    die "--apple-client-ids app：App 里还没有写上 Apple 的编号，U社 正式上线以后才能用" 2
 
   SMS_URL=$(pick --sms-url USIR_SMS_URL)
   SMS_SIGNATURE=$(pick --sms-signature USIR_SMS_SIGNATURE U社)
@@ -857,9 +884,9 @@ load_site_settings() {
     die "--site-domain 要是一个域名，和推送网关、社群目录的域名都不同，比如 www.$DOMAIN 或者 $DOMAIN：$SITE_DOMAIN" 2
   SITE_GOOGLE_CLIENT_ID=$(pick --site-google-client-id USIR_SITE_GOOGLE_CLIENT_ID)
   SITE_APPLE_CLIENT_ID=$(pick --site-apple-client-id USIR_SITE_APPLE_CLIENT_ID)
-  one_of "$SITE_GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_IDS" ||
+  one_of "$SITE_GOOGLE_CLIENT_ID" "$(client_ids_of "$GOOGLE_CLIENT_IDS" GOOGLE_WEB_CLIENT_ID)" ||
     die "--site-google-client-id 要是 --google-client-ids 里的一个：$SITE_GOOGLE_CLIENT_ID" 2
-  one_of "$SITE_APPLE_CLIENT_ID" "$APPLE_CLIENT_IDS" ||
+  one_of "$SITE_APPLE_CLIENT_ID" "$(client_ids_of "$APPLE_CLIENT_IDS" APP_ID APPLE_SERVICES_ID)" ||
     die "--site-apple-client-id 要是 --apple-client-ids 里的一个：$SITE_APPLE_CLIENT_ID" 2
 }
 
@@ -1570,7 +1597,7 @@ update_url() {
 
 write_server_yaml() {
   local email="" operator="" sms="" google="" apple="" directory="" directory_admin="" updates=""
-  local old_keys delayed="" names="\"$DOMAIN\"" name
+  local old_keys delayed="" names="\"$DOMAIN\"" name ids
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1606,15 +1633,17 @@ write_server_yaml() {
     fi
   fi
   if [ -n "$GOOGLE_CLIENT_IDS" ]; then
+    ids=$(client_ids_of "$GOOGLE_CLIENT_IDS" GOOGLE_WEB_CLIENT_ID)
     google="
         # The audiences of the identity tokens accepted, the app's and the website's.
         google:
-          client_ids: [\"${GOOGLE_CLIENT_IDS//,/\", \"}\"]"
+          client_ids: [\"${ids//,/\", \"}\"]"
   fi
   if [ -n "$APPLE_CLIENT_IDS" ]; then
+    ids=$(client_ids_of "$APPLE_CLIENT_IDS" APP_ID APPLE_SERVICES_ID)
     apple="
         apple:
-          client_ids: [\"${APPLE_CLIENT_IDS//,/\", \"}\"]"
+          client_ids: [\"${ids//,/\", \"}\"]"
   fi
   if [ "$UPDATE_CHECK" = yes ]; then
     updates="
@@ -2218,9 +2247,6 @@ issue_first_access() {
   FIRST_LINK=$("$HOME_DIR/bin/usir-admin" link --name install --minutes "$LINK_MINUTES" 2>/dev/null) ||
     warn "后台的登录链接没有签发出来，看原因：usir-admin link --name install"
 }
-
-# built_in NAME: what the apps of this version have in them (contracts/constants.yaml).
-built_in() { sed -n "s/^export const $1 = \"\(.*\)\";\$/\1/p" "$root/web/shared/constants.ts"; }
 
 site_summary() {
   local app_has missing=""
