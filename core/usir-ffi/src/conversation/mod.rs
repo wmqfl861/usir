@@ -18,8 +18,13 @@ use usir_types::{ConversationId, UsirError};
 use crate::api::conversation::{ConversationState, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
 
+mod channel;
+mod content;
+mod mentions;
 pub(crate) mod timeline;
 pub(crate) mod window;
+
+pub(crate) use self::channel::Channel;
 
 /// What there is behind a [`Conversation`] of one kind, whose documentation
 /// says what each of these does and how it fails. A message goes by the ID

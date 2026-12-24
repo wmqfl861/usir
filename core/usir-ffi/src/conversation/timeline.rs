@@ -8,8 +8,8 @@ use std::future::{Future, ready};
 
 use futures::StreamExt;
 use futures::stream::{BoxStream, pending};
-use usir_types::archive::{Archive, ArchiveChange, MessageRecord};
-use usir_types::{ConversationId, MessageId, UsirError};
+use usir_types::archive::{Archive, ArchiveChange, MessageRecord, Window};
+use usir_types::{ConversationId, ErrorKind, MessageId, UsirError};
 
 use crate::api::conversation::{HistoryStart, TimelineItem};
 
@@ -113,4 +113,41 @@ pub(crate) enum Anew {
     Message(MessageId),
     /// All, for example because somebody has another name.
     All,
+}
+
+/// Goes through the messages that the user has not read, from the latest one
+/// on: as many of those that are unread at first as the archive counts.
+pub(crate) async fn each_unread<T: Timeline>(
+    timeline: &T,
+    batch: usize,
+    mut each: impl FnMut(MessageRecord) + Send,
+) -> Result<(), UsirError> {
+    let (archive, ours) = (timeline.archive(), timeline.conversation());
+    let mut left = archive.unread(ours).await?;
+    let mut part = Window::Latest { limit: batch };
+    while left > 0 {
+        let records = none_if_gone(archive.messages(ours, part).await)?;
+        let Some(oldest) = records.first() else {
+            break;
+        };
+        part = Window::Before {
+            anchor: oldest.id.clone(),
+            limit: batch,
+        };
+        for record in records.into_iter().rev() {
+            if left > 0 && timeline.is_unread_at_first(&record) {
+                left -= 1;
+                each(record);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Nothing, when what was looked for or from is not there any more.
+pub(crate) fn none_if_gone(records: Result<Vec<MessageRecord>, UsirError>) -> Result<Vec<MessageRecord>, UsirError> {
+    match records {
+        Err(error) if error.kind == ErrorKind::NotFound => Ok(Vec::new()),
+        records => records,
+    }
 }

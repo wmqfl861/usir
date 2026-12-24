@@ -838,7 +838,6 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    #[cfg_attr(not(test), expect(dead_code, reason = "until the first kind is there"))]
     pub(crate) fn new(core: Arc<Core>, backend: Arc<dyn Backend>) -> Self {
         Self { core, backend }
     }

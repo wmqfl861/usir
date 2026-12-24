@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Whom a text in a channel mentions. `m.mentions` of Matrix says who that is,
+//! for whatever notifies them: their servers, or their phones where a server
+//! cannot read it. Where in the text they are mentioned says the field
+//! `org.usir.mentions` of C4.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use usir_types::{UserId, UsirError};
+
+use super::content::char_ends;
+use crate::api::conversation::{Mention, MentionTarget};
+
+const WHO: &str = "m.mentions";
+const WHERE: &str = "org.usir.mentions";
+
+/// How many mentions of a text show.
+const MAX_SHOWN: usize = 100;
+
+/// A mention in a text, as it is sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Entry {
+    /// Where it begins, in UTF-16 code units.
+    pub(super) start: u32,
+    /// The position after its last code unit.
+    pub(super) end: u32,
+    #[serde(flatten)]
+    pub(super) target: Target,
+}
+
+/// Whom it mentions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Target {
+    /// A member.
+    UserId(UserId),
+    /// Everyone; always `true`.
+    Room(bool),
+}
+
+/// Whether a message mentions `user` by name.
+pub(super) fn names(content: &Value, user: &UserId) -> bool {
+    let users = content[WHO]["user_ids"].as_array();
+    users.is_some_and(|users| users.iter().any(|named| named.as_str() == Some(user.as_str())))
+}
+
+/// Whether a message mentions everyone. Only one of the owner or an admin
+/// does, whatever others write.
+pub(super) fn names_everyone(content: &Value) -> bool {
+    content[WHO]["room"] == true
+}
+
+/// Where `text` mentions whom, in its order. What does not fit the text, or
+/// `m.mentions`, is left out: nobody was told of such a mention.
+pub(super) fn read(content: &Value, text: &str) -> Vec<Entry> {
+    let Some(entries) = content[WHERE].as_array().filter(|entries| !entries.is_empty()) else {
+        return Vec::new();
+    };
+    let ends = char_ends(text);
+    let is_one = |entry: &Entry| {
+        let is_named = match &entry.target {
+            Target::UserId(user) => names(content, user),
+            Target::Room(is_everyone) => *is_everyone && names_everyone(content),
+        };
+        is_named && entry.start < entry.end && ends.contains(&entry.start) && ends.contains(&entry.end)
+    };
+    let entries = entries.iter().filter_map(|entry| Entry::deserialize(entry).ok());
+    let mut entries: Vec<Entry> = entries.filter(is_one).collect();
+    entries.sort_by_key(|entry| entry.start);
+    let mut end = 0;
+    entries.retain(|entry| {
+        let follows = end <= entry.start;
+        if follows {
+            end = entry.end;
+        }
+        follows
+    });
+    entries.truncate(MAX_SHOWN);
+    entries
+}
+
+/// Puts the mentions of a text into its content. `account` says who a member
+/// is, by the handle that the app has for them.
+pub(super) fn write(
+    content: &mut Map<String, Value>,
+    mentions: Vec<Mention>,
+    account: impl Fn(&str) -> Option<UserId>,
+) -> Result<(), UsirError> {
+    let mut entries = Vec::with_capacity(mentions.len());
+    let (mut users, mut is_everyone) = (Vec::new(), false);
+    for Mention { start, end, target } in mentions {
+        let target = match target {
+            MentionTarget::Everyone => {
+                is_everyone = true;
+                Target::Room(true)
+            }
+            MentionTarget::Member { member_id } => {
+                let user = account(&member_id).ok_or_else(|| UsirError::invalid_input("no such member"))?;
+                if !users.contains(&user) {
+                    users.push(user.clone());
+                }
+                Target::UserId(user)
+            }
+            MentionTarget::Me => return Err(UsirError::invalid_input("nobody mentions themselves")),
+        };
+        entries.push(Entry { start, end, target });
+    }
+    // Matrix wants it with every message: without it a server would look for
+    // names in the text.
+    let mut who = Map::new();
+    if !users.is_empty() {
+        who.insert("user_ids".to_owned(), json!(users));
+    }
+    if is_everyone {
+        who.insert("room".to_owned(), true.into());
+    }
+    content.insert(WHO.to_owned(), who.into());
+    if !entries.is_empty() {
+        content.insert(WHERE.to_owned(), json!(entries));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(name: &str) -> UserId {
+        UserId::new(format!("@{name}:usir.test"))
+    }
+
+    fn at(start: u32, end: u32, target: Target) -> Entry {
+        Entry { start, end, target }
+    }
+
+    fn mention(start: u32, end: u32, target: MentionTarget) -> Mention {
+        Mention { start, end, target }
+    }
+
+    fn member(handle: &str) -> MentionTarget {
+        MentionTarget::Member {
+            member_id: handle.to_owned(),
+        }
+    }
+
+    fn sent(mentions: Vec<Mention>) -> Result<Value, UsirError> {
+        let mut content = Map::new();
+        let account = |handle: &str| handle.strip_prefix('#').map(user);
+        write(&mut content, mentions, account)?;
+        Ok(content.into())
+    }
+
+    #[test]
+    fn a_text_says_whom_it_mentions_and_where() {
+        let content = sent(vec![
+            mention(0, 4, member("#ada")),
+            mention(5, 9, MentionTarget::Everyone),
+            mention(10, 14, member("#ada")),
+        ])
+        .unwrap();
+        let expected = json!({
+            "m.mentions": { "user_ids": ["@ada:usir.test"], "room": true },
+            "org.usir.mentions": [
+                { "start": 0, "end": 4, "user_id": "@ada:usir.test" },
+                { "start": 5, "end": 9, "room": true },
+                { "start": 10, "end": 14, "user_id": "@ada:usir.test" },
+            ],
+        });
+        assert_eq!(content, expected);
+        let ada = Target::UserId(user("ada"));
+        assert_eq!(
+            read(&content, "@Ada @all @Ada"),
+            [at(0, 4, ada.clone()), at(5, 9, Target::Room(true)), at(10, 14, ada)]
+        );
+        assert!(names(&content, &user("ada")) && names_everyone(&content));
+        assert!(!names(&content, &user("ben")));
+
+        let nobody = sent(Vec::new()).unwrap();
+        assert_eq!(nobody, json!({ "m.mentions": {} }));
+        assert_eq!(read(&nobody, "@Ada"), []);
+        assert!(sent(vec![mention(0, 4, member("who"))]).is_err());
+        assert!(sent(vec![mention(0, 4, MentionTarget::Me)]).is_err());
+    }
+
+    #[test]
+    fn what_does_not_fit_is_left_out() {
+        let shown = |entries: Value| {
+            let content = json!({
+                "m.mentions": { "user_ids": ["@ada:usir.test"] },
+                "org.usir.mentions": entries,
+            });
+            read(&content, "👍 @Ada!")
+        };
+        let ada = |start: u32, end: u32| json!({ "start": start, "end": end, "user_id": "@ada:usir.test" });
+        let there = at(3, 7, Target::UserId(user("ada")));
+        assert_eq!(shown(json!([ada(3, 7)])), [there.clone()]);
+        for odd in [
+            // Half a character, nothing, and beyond the end.
+            ada(1, 7),
+            ada(3, 3),
+            ada(7, 3),
+            ada(3, 9),
+            json!({ "start": -1, "end": 7, "user_id": "@ada:usir.test" }),
+            // Nobody told them.
+            json!({ "start": 0, "end": 2, "user_id": "@ben:usir.test" }),
+            json!({ "start": 0, "end": 2, "room": true }),
+            json!({ "start": 0, "end": 2 }),
+            json!("@ada:usir.test"),
+            json!(null),
+        ] {
+            assert_eq!(shown(json!([odd, ada(3, 7)])), [there.clone()], "{odd}");
+        }
+        assert_eq!(shown(json!({ "start": 3 })), []);
+        // They come in the order of the text, and no two at one place.
+        let (all, first) = (shown(json!([ada(7, 8), ada(5, 8), ada(3, 7)])), there);
+        assert_eq!(all, [first, at(7, 8, Target::UserId(user("ada")))]);
+
+        let content =
+            json!({ "m.mentions": { "room": false }, "org.usir.mentions": [{ "start": 0, "end": 1, "room": false }] });
+        assert_eq!(read(&content, "@all"), []);
+        assert!(!names_everyone(&content));
+    }
+
+    #[test]
+    fn a_text_shows_100_mentions_at_most() {
+        let all: Vec<Mention> = (0..150).map(|n| mention(n, n + 1, member("#ada"))).collect();
+        let content = sent(all).unwrap();
+        assert_eq!(read(&content, &"@".repeat(150)).len(), MAX_SHOWN);
+    }
+}

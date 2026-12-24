@@ -35,7 +35,7 @@ use usir_core::online::Present;
 use usir_types::archive::{ArchiveChange, MessageRecord, Window as Part};
 use usir_types::{Clock, ErrorKind, MessageId, Timestamp, UsirError};
 
-use super::timeline::{Anew, Shown, Timeline};
+use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
 use crate::api::conversation::{
     GapState, TimelineDiff, TimelineItem, WindowEdge, WindowEdges, WindowPlace, WindowStart,
 };
@@ -568,26 +568,8 @@ impl<T: Timeline> Look<'_, T> {
 
     /// The first message that the user has not read.
     async fn first_unread(&self) -> Result<Option<MessageRecord>, UsirError> {
-        let archive = self.timeline.archive();
-        let mut left = archive.unread(self.timeline.conversation()).await?;
-        let (mut first, limit) = (None, self.size.batch);
-        let mut part = Part::Latest { limit };
-        while left > 0 {
-            let records = none_if_gone(self.read(part).await)?;
-            let Some(oldest) = records.first() else {
-                break;
-            };
-            part = Part::Before {
-                anchor: oldest.id.clone(),
-                limit,
-            };
-            for record in records.into_iter().rev() {
-                if left > 0 && self.timeline.is_unread_at_first(&record) {
-                    left -= 1;
-                    first = Some(record);
-                }
-            }
-        }
+        let mut first = None;
+        each_unread(self.timeline, self.size.batch, |record| first = Some(record)).await?;
         Ok(first)
     }
 
@@ -742,14 +724,6 @@ impl<T: Timeline> Look<'_, T> {
             });
         }
         Ok(entries)
-    }
-}
-
-/// Nothing, when what was looked for or from is not there any more.
-fn none_if_gone(records: Result<Vec<MessageRecord>, UsirError>) -> Result<Vec<MessageRecord>, UsirError> {
-    match records {
-        Err(error) if error.kind == ErrorKind::NotFound => Ok(Vec::new()),
-        records => records,
     }
 }
 
