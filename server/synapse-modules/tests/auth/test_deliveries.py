@@ -124,7 +124,8 @@ def test_so_do_the_letters_to_the_operator() -> None:
 
 
 def hour(server: Server) -> None:
-    server.api.clock.advance(MAIL_CHECK_MS)
+    # A little less since the last one was through: logging in takes its time as well.
+    server.api.clock.advance(MAIL_CHECK_MS - 5_000)
     resolve(server.module.ctx.tasks.run_now(MAIL_CHECK_TASK))
 
 

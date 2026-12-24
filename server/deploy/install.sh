@@ -593,6 +593,16 @@ domain_name() {
 # single quotes and into YAML between double quotes.
 plain() { [[ $1 != *[\'\"\\]* && $1 != *$'\n'* ]]; }
 
+# The usual port for mail that is encrypted in this way. There is none for "none", which is
+# for the dev environment's Mailpit: mail is sent encrypted only (threat model wp1-login).
+mail_port() {
+  case $1 in
+    starttls) echo 587 ;;
+    tls) echo 465 ;;
+    *) return 1 ;;
+  esac
+}
+
 load_settings() {
   [[ $HOME_DIR =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--home 要写成绝对路径，只用字母、数字和 ._/-" 2
   local stored_domain
@@ -621,15 +631,16 @@ load_settings() {
     SMTP_SECURITY=$(pick --smtp-security USIR_SMTP_SECURITY starttls)
     SMTP_USER=$(pick --smtp-user USIR_SMTP_USER)
     MAIL_FROM=$(pick --mail-from USIR_MAIL_FROM)
-    local default_port
-    # Mail is sent encrypted only (threat model wp1-login): "none" is for the
-    # dev environment's Mailpit.
-    case $SMTP_SECURITY in
-      starttls) default_port=587 ;;
-      tls) default_port=465 ;;
-      *) die "--smtp-security 只能是 starttls 或 tls：验证码不能不加密地发出去" 2 ;;
-    esac
-    SMTP_PORT=$(pick --smtp-port USIR_SMTP_PORT "$default_port")
+    local usual_port
+    usual_port=$(mail_port "$SMTP_SECURITY") ||
+      die "--smtp-security 只能是 starttls 或 tls：验证码不能不加密地发出去" 2
+    SMTP_PORT=$(pick --smtp-port USIR_SMTP_PORT "$usual_port")
+    # Another way to encrypt than last time, and no word about the port: the usual one of
+    # the old way goes with it. One that the operator chose stays.
+    if [ -z "${ARG[--smtp-port]+set}" ] &&
+      [ "$SMTP_PORT" = "$(mail_port "$(stored USIR_SMTP_SECURITY)")" ]; then
+      SMTP_PORT=$usual_port
+    fi
   fi
   if [ -n "$SMTP_HOST" ]; then
     [[ $SMTP_HOST =~ ^[A-Za-z0-9.-]+$ ]] || die "--smtp-host 要是一个主机名：$SMTP_HOST" 2
