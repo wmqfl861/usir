@@ -16,6 +16,7 @@ import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
 import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
+import '../scenarios/login_passphrase.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 
@@ -42,13 +43,15 @@ void main() {
   testWidgets('signs up, uses the app and logs out', variant: _phones, (
     tester,
   ) async {
+    Future<String> code() async => MockCodeCheck.code;
     await emailSignUp(
       tester,
       MockUsirApp(),
       address: 'me@example.org',
-      code: () async => MockCodeCheck.code,
+      code: code,
     );
     await changeSettings(tester);
+    await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
   });
 

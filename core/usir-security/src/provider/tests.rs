@@ -26,7 +26,7 @@ use super::record_key::{MAX_OFFERED, MAX_OTHER_KEYS};
 use super::*;
 use crate::record_key::{BoundRecordKey, RECORD_KEY_SECRET};
 use crate::sealed::RecordKey;
-use crate::{own_chain, signing};
+use crate::{key_reauth, own_chain, signing};
 
 mod migrating;
 mod moving;

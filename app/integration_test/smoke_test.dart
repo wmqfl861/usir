@@ -16,6 +16,7 @@ import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
+import '../test/scenarios/login_passphrase.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -23,13 +24,15 @@ void main() {
   setUpAll(installThrowingCore);
 
   testWidgets('signs up, uses the app and logs out', (tester) async {
+    Future<String> code() async => MockCodeCheck.code;
     await emailSignUp(
       tester,
       MockUsirApp(),
       address: 'me@example.org',
-      code: () async => MockCodeCheck.code,
+      code: code,
     );
     await changeSettings(tester);
+    await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
   });
 
