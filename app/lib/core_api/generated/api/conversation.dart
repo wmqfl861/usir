@@ -189,8 +189,10 @@ abstract class MessageWindow implements RustOpaqueInterface {
 
 /// The file of an image, a voice message or a file.
 class AttachmentInfo {
-  /// Its name, as the sender gave it, without a path, control characters
-  /// and characters that turn the direction of the text.
+  /// Its name, as the sender gave it, without a path, line breaks and other
+  /// control characters, and characters that turn the direction of the
+  /// text. It has 255 bytes in UTF-8 at most, as file systems want it: the
+  /// middle of a longer one is left out.
   final String? name;
 
   /// Its size in bytes, as the sender gave it.
@@ -261,7 +263,8 @@ class ConversationState {
   final NoSendReason? noSend;
 
   /// Messages of others that the user has not read, as far as this phone
-  /// has them: what fills a [`TimelineItem::Gap`] can add to it.
+  /// has them: what fills a [`TimelineItem::Gap`] can add to it. One that
+  /// was taken back does not count, and neither do lines.
   final int unread;
 
   /// How many of those mention the user, by name or together with
@@ -1085,6 +1088,10 @@ sealed class TimelineNote with _$TimelineNote {
 
   /// The peer left the private chat.
   const factory TimelineNote.peerLeft() = TimelineNote_PeerLeft;
+
+  /// This account's server ended the private chat, because its operator
+  /// blocked the server of the peer.
+  const factory TimelineNote.serverBlocked() = TimelineNote_ServerBlocked;
 
   /// The user confirmed a new identity of the peer: what comes after this
   /// line went to the new one. So did what was still waiting then, although

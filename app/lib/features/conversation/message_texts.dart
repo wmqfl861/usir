@@ -235,6 +235,8 @@ String noteText(BuildContext context, TimelineNote note) {
       return texts.conversationChatStarted;
     case TimelineNote_PeerLeft():
       return texts.conversationPeerLeft;
+    case TimelineNote_ServerBlocked():
+      return texts.conversationServerBlocked;
     case TimelineNote_PeerConfirmed():
       return texts.conversationPeerConfirmed;
     case TimelineNote_Member(:final name, :final change, :final byOperator):

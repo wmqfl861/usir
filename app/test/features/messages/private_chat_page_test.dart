@@ -111,6 +111,10 @@ void main() {
     ('chat_requested', _requested),
     ('chat_declined', chatWith(state: ChatState.declined)),
     ('chat_peer_left', chatWith(state: ChatState.peerLeft)),
+    (
+      'chat_server_blocked',
+      chatWith(state: ChatState.peerLeft, ended: ChatEnd.serverBlocked),
+    ),
     ('chat_blocked', chatWith(blocked: true)),
     // One alert that stops the chat, each.
     for (final alert in ChatAlert.values)
@@ -264,6 +268,21 @@ void main() {
       expect(core.chatsApi.chats.first.state, ChatState.requested);
       await goBack(tester);
       expect(belowPage, findsOneWidget, reason: state.name);
+    }
+  });
+
+  testWidgets('what the own server ended does not begin again from here', (
+    tester,
+  ) async {
+    for (final (state, text) in [
+      (ChatState.declined, '这个请求作废了'),
+      (ChatState.peerLeft, '这段私聊结束了'),
+    ]) {
+      final chat = chatWith(state: state, ended: ChatEnd.serverBlocked);
+      await pumpPage(tester, _core(chat), _page);
+      expect(find.textContaining(text), findsOneWidget, reason: state.name);
+      expect(key('chat.askAgain'), findsNothing, reason: state.name);
+      expect(_input, findsNothing, reason: state.name);
     }
   });
 

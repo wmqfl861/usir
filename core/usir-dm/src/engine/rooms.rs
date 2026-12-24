@@ -5,14 +5,19 @@
 
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
+use usir_types::archive::TimelineNote;
 use usir_types::matrix::{KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, SyncItem};
-use usir_types::{ConversationId, ErrorKind, RoomId, UserId, UsirError};
+use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError};
 
 use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Change, Chat, ChatRequest, ChatState, has_extra, has_left};
-use crate::events::{POLICY, RECALL, RECEIPT, REQUEST};
+use crate::events::{POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
+
+fn is_membership(event: &RoomEvent, membership: &str) -> bool {
+    event.content["membership"] == membership
+}
 
 /// A room this account still has to leave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,11 +92,14 @@ impl Core {
     async fn on_member(&mut self, event: &RoomEvent) {
         let id = Chat::id_of(&event.room_id);
         if self.chats.contains_key(&id) {
-            self.refresh(&id).await;
-        } else if event.state_key.as_deref() == Some(self.me.as_str()) && event.content["membership"] != "invite" {
+            if let Some(members) = self.members_of(&event.room_id).await {
+                self.take_members(&event.room_id, members, Some(event));
+            }
+            self.on_server_blocked(&id, event);
+        } else if event.state_key.as_deref() == Some(self.me.as_str()) && !is_membership(event, "invite") {
             // The invitation was withdrawn, or answered elsewhere.
             self.forget_invite(&event.room_id);
-            if event.content["membership"] != "join" {
+            if !is_membership(event, "join") {
                 self.forget_set_aside(&event.room_id);
             }
         }
@@ -163,7 +171,7 @@ impl Core {
     /// archive.
     pub async fn look_for(&mut self, room: &RoomId) {
         if let Some(members) = self.members_of(room).await {
-            self.take_members(room, members);
+            self.take_members(room, members, None);
         }
     }
 
@@ -182,7 +190,7 @@ impl Core {
     async fn place_rooms(&mut self) {
         for room in std::mem::take(&mut self.unknown_rooms) {
             match self.deps.matrix.members(&room).await {
-                Ok(members) => self.take_members(&room, members),
+                Ok(members) => self.take_members(&room, members, None),
                 Err(error) if error.kind == ErrorKind::NotFound => self.out_of(&room),
                 Err(_) => {
                     self.unknown_rooms.insert(room);
@@ -203,7 +211,7 @@ impl Core {
             membership: Membership::Leave,
             display_name: None,
         };
-        self.take_members(room, vec![member]);
+        self.take_members(room, vec![member], None);
     }
 
     /// Brings a chat up to date with the members of its room; an event only
@@ -214,7 +222,9 @@ impl Core {
         }
     }
 
-    fn take_members(&mut self, room: &RoomId, members: Vec<Member>) {
+    /// `members` are those of `room` now. `event` is one of the events that
+    /// changed them, if this phone has any.
+    fn take_members(&mut self, room: &RoomId, members: Vec<Member>, event: Option<&RoomEvent>) {
         if has_left(&self.me, &members) {
             self.forget_invite(room);
             self.forget_set_aside(room);
@@ -225,6 +235,15 @@ impl Core {
         };
         let change = chat.change(&self.me, &members);
         let extra = has_extra(&members, [&self.me, &chat.peer]);
+        let membership = if change == Change::Joined { "join" } else { "leave" };
+        let says_when = |event: &&RoomEvent| {
+            event.state_key.as_deref() == Some(chat.peer.as_str()) && is_membership(event, membership)
+        };
+        // The clock of a server can be ahead of the one of this phone.
+        let now = self.now();
+        let at = event
+            .filter(says_when)
+            .map_or(now, |event| event.origin_server_ts.min(now));
         let peer = members.into_iter().find(|member| member.user_id == chat.peer);
         let display_name = peer.and_then(|peer| peer.display_name);
 
@@ -238,21 +257,22 @@ impl Core {
         }
         match change {
             Change::None => {}
-            Change::Joined => self.activate(id),
-            Change::Declined => self.over(id, ChatState::Declined),
-            Change::Left => self.over(id, ChatState::PeerLeft),
+            Change::Joined => self.activate(id, at),
+            Change::Declined => self.over(id, ChatState::Declined, at),
+            Change::Left => self.over(id, ChatState::PeerLeft, at),
             Change::Withdrawn => drop(self.remove(id)),
             Change::Deserted => self.leave(id),
         }
     }
 
-    /// Both accounts are in the chat.
-    pub fn activate(&mut self, id: &ConversationId) {
+    /// Both accounts are in the chat, since `at` as far as this phone knows.
+    pub fn activate(&mut self, id: &ConversationId, at: Timestamp) {
         let now = self.now();
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
         let before = std::mem::replace(&mut chat.state, ChatState::Active);
+        chat.server_blocked = false;
         if before == ChatState::Incoming {
             chat.record_due = true;
             self.tasks.schedule(Task::WriteRecord(id.clone()), now);
@@ -270,28 +290,56 @@ impl Core {
             self.tell_settings(id);
         }
         self.open_line(id);
+        // Only the account that got the request can have accepted it.
+        let own = before != ChatState::Incoming;
         if let Some(ChatRequest {
-            note: Some(note), at, ..
+            note: Some(note),
+            at: sent,
+            ..
         }) = request
         {
-            // Only the account that got the request can have accepted it.
-            let own = before != ChatState::Incoming;
-            self.deliver(id, |line, _| line.begin(&note, own, at));
+            self.deliver(id, |line, _| line.begin(&note, own, sent));
         }
+        let accepted_by = if own { peer } else { self.me.clone() };
+        self.deliver(id, |line, _| line.note_started(&accepted_by, at));
         self.take_up_later(id);
     }
 
-    /// The peer declined or left. The chat stays in the list, and this
-    /// account in the room, until the user deletes it.
-    pub fn over(&mut self, id: &ConversationId, state: ChatState) {
+    /// The peer declined or left, `at` that time as far as this phone knows.
+    /// The chat stays in the list, and this account in the room, until the
+    /// user deletes it.
+    pub fn over(&mut self, id: &ConversationId, state: ChatState, at: Timestamp) {
         self.part(id);
         if let Some(chat) = self.chats.get_mut(id) {
             chat.state = state;
             self.tasks.cancel(&Task::SendRequest(id.clone()));
             self.unsaved.insert(Kept::Chat(id.clone()));
+            let peer = chat.peer.clone();
+            self.deliver(id, |line, _| line.note_over(TimelineNote::PeerLeft, &peer, at));
             // This phone does not look for the peer's any more.
             self.take_up_later(id);
         }
+    }
+
+    /// The server of this account says that it was the one who ended the
+    /// chat. It does that in the account's own name.
+    fn on_server_blocked(&mut self, id: &ConversationId, event: &RoomEvent) {
+        if event.sender == self.me && is_server_blocked(&event.content) {
+            self.ended_by_server(id, event.origin_server_ts.min(self.now()));
+        }
+    }
+
+    /// A chat that is over was ended `at` that time by the server of this
+    /// account, and not by the peer.
+    pub fn ended_by_server(&mut self, id: &ConversationId, at: Timestamp) {
+        let is_over = |chat: &&mut Chat| matches!(chat.state, ChatState::Declined | ChatState::PeerLeft);
+        let Some(chat) = self.chats.get_mut(id).filter(is_over) else {
+            return;
+        };
+        chat.server_blocked = true;
+        self.unsaved.insert(Kept::Chat(id.clone()));
+        let me = self.me.clone();
+        self.deliver(id, |line, _| line.note_over(TimelineNote::ServerBlocked, &me, at));
     }
 
     /// Takes a chat out of the list and leaves its room.

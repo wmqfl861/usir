@@ -33,7 +33,7 @@ fn posts(phone: &Phone) -> usize {
 }
 
 /// A message as any client can write it.
-fn message(body: &str, seq: u64) -> Value {
+pub fn message(body: &str, seq: u64) -> Value {
     json!({
         "msgtype": "m.text",
         "body": body,

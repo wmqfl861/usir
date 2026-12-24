@@ -784,6 +784,39 @@ void main() {
     await reading.cancel();
   });
 
+  test('what was taken back is not unread', () async {
+    final conversation = MockConversation(
+      'c',
+      items: [
+        ..._messages(4),
+        TimelineItem.message(message: _message('own', outgoing: true)),
+        TimelineItem.message(message: _message('last', mentionsMe: true)),
+      ],
+      state: _state(unread: 3, mentions: 1),
+    );
+    (int, int) unread() =>
+        (conversation.current.unread, conversation.current.unreadMentions);
+    // One that the user has read, and one of their own.
+    conversation.recallByOther('m1');
+    conversation.recallByOther('own', by: RecalledBy.operator_);
+    expect(unread(), (3, 1));
+    conversation.recallByOther('m2');
+    expect(unread(), (2, 1));
+    // Twice is once.
+    conversation.recallByOther('m2', by: RecalledBy.operator_);
+    expect(unread(), (2, 1));
+    final window = await conversation.openWindow(
+      start: const WindowStart.firstUnread(),
+    );
+    expect(window.place().firstUnread, 'm3');
+    conversation.recallByOther('last');
+    expect(unread(), (1, 0));
+    await conversation.markRead(messageId: 'm2');
+    expect(unread(), (1, 0));
+    await conversation.markRead(messageId: 'm3');
+    expect(unread(), (0, 0));
+  });
+
   group('attachments', () {
     MockConversation withFile(AttachmentState state) => MockConversation(
       'c',

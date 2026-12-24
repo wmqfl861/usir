@@ -189,6 +189,12 @@ abstract class ConversationLocalizations {
   /// **'对方退出了这段私聊'**
   String get conversationPeerLeft;
 
+  /// A line in a private chat: the operator of the user's server blocked the server of the peer.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不再和对方的服务器来往，这段私聊结束了'**
+  String get conversationServerBlocked;
+
   /// A line in a private chat.
   ///
   /// In zh, this message translates to:

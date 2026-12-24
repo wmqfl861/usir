@@ -533,6 +533,21 @@ fn an_attempt_ends_on_both_sides_when_the_app_of_one_closes() {
 }
 
 #[test]
+fn a_channel_that_comes_too_late_for_the_app_closes() {
+    let (mut world, alice, bob, chat) = apps_open();
+    // Bob has her answer, and the channel is up, before the server tells her
+    // that the answer went.
+    let gate = alice.network.hold_answer(Call::SendToDevice);
+    let _shown = world.show(&bob, &chat);
+    world.sync_all(&[&alice, &bob]);
+    assert!(is_connected(&world, &alice));
+    world.show_app(&alice, false);
+    gate.open();
+    world.run();
+    assert!(!is_connected(&world, &alice));
+}
+
+#[test]
 fn chats_that_are_not_on_the_screen_take_turns() {
     let mut world = World::new();
     let alice = world.phone("alice");

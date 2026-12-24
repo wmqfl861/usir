@@ -118,6 +118,8 @@ struct Mail {
     /// They come before their keys.
     locked: bool,
     without_key: BTreeSet<EventId>,
+    /// Why servers take their accounts out of rooms.
+    cause: Option<Value>,
 }
 
 impl Mail {
@@ -128,7 +130,10 @@ impl Mail {
         }
     }
 
-    fn deliver(&mut self, event: RoomEvent) -> Option<RoomEvent> {
+    fn deliver(&mut self, mut event: RoomEvent) -> Option<RoomEvent> {
+        if let Some(cause) = self.cause.clone().filter(|_| event.event_type == "m.room.member") {
+            event.content["org.usir.cause"] = cause;
+        }
         if self.expires && event.event_type == MSG {
             self.expired.insert(event.event_id.clone());
         }
@@ -243,6 +248,11 @@ impl Network {
     /// gets them, or it does so no longer.
     pub fn expire_messages(&self, expire: bool) {
         lock(&self.mail).expires = expire;
+    }
+
+    /// From now on the server says `cause` in every membership event.
+    pub fn name_cause(&self, cause: Value) {
+        lock(&self.mail).cause = Some(cause);
     }
 
     /// From now on messages come before their keys.

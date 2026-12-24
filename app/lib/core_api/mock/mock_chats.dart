@@ -495,6 +495,21 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     _update(chat, _copy(chat.summary, state: ChatState.peerLeft));
   }
 
+  /// The operator of this account's server blocks the server of the peer,
+  /// which ends the chat or the request.
+  void serverBlocksPeer(String chatId) {
+    final chat = _chat(chatId);
+    final state = switch (chat.summary.state) {
+      ChatState.requested => ChatState.declined,
+      ChatState.active => ChatState.peerLeft,
+      _ => throw MockChatErrors.wrongState,
+    };
+    _update(
+      chat,
+      _copy(chat.summary, state: state, ended: ChatEnd.serverBlocked),
+    );
+  }
+
   /// The user confirmed that the account [userId] is who they think, or
   /// verified it in person ([MockSecurityApi.onTrusted]): the alerts about
   /// its identity are over.
@@ -776,6 +791,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
   static ChatSummary _copy(
     ChatSummary summary, {
     ChatState? state,
+    ChatEnd? ended,
     String? Function()? peerName,
     String? Function()? peerUserId,
     ChatRequest? Function()? request,
@@ -789,6 +805,7 @@ class MockChatsApi with MockOpaque implements ChatsApi {
     peerName: peerName == null ? summary.peerName : peerName(),
     peerUserId: peerUserId == null ? summary.peerUserId : peerUserId(),
     state: state ?? summary.state,
+    ended: ended ?? summary.ended,
     request: request == null ? summary.request : request(),
     lastMessage: lastMessage ?? summary.lastMessage,
     unreadCount: unreadCount ?? summary.unreadCount,
