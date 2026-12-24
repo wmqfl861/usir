@@ -253,8 +253,9 @@ pub struct MatrixClient {
     pending_reset: AsyncMutex<Option<PendingReset>>,
     /// The sync that waits for the server.
     waiting: Arc<Waiting>,
-    /// What files go with.
-    files: reqwest::Client,
+    /// What files go to the server with, and what they come with.
+    uploads: reqwest::Client,
+    downloads: reqwest::Client,
 }
 
 /// What a sync has to know of those before it. Whoever syncs holds it.
@@ -374,13 +375,15 @@ impl MatrixClient {
             verifier: Arc::new(verifier),
             pending_reset: AsyncMutex::new(None),
             waiting,
-            files: http::for_files()?,
+            uploads: http::for_uploads()?,
+            downloads: http::for_downloads()?,
         })
     }
 
-    /// A request of the account for a file.
+    /// A request of the account for a file, with one of the two clients.
     fn for_file(
         &self,
+        client: &reqwest::Client,
         method: Method,
         api: [&str; 2],
         path: &[&str],
@@ -388,7 +391,7 @@ impl MatrixClient {
     ) -> Result<RequestBuilder> {
         let token = self.client.access_token().ok_or_else(UsirError::no_session)?;
         let url = address(self.client.homeserver().as_str(), api, path, query)?;
-        Ok(self.files.request(method, url).bearer_auth(token))
+        Ok(client.request(method, url).bearer_auth(token))
     }
 
     fn recovery(&self) -> Result<Recovery<'_>> {
@@ -2154,7 +2157,7 @@ impl MatrixGateway for MatrixClient {
 
     async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
         let path = ["upload", to.server_name(), to.media_id()];
-        let request = self.for_file(Method::PUT, ["media", "v3"], &path, &[])?;
+        let request = self.for_file(&self.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
         media::upload(request, media_type, size, bytes).await
     }
 
@@ -2162,7 +2165,7 @@ impl MatrixGateway for MatrixClient {
         let path = ["media", "download", from.server_name(), from.media_id()];
         // Whoever has the address of a file that is still to come asks again.
         let at_once = [("timeout_ms", "0")];
-        let request = self.for_file(Method::GET, ["client", "v1"], &path, &at_once)?;
+        let request = self.for_file(&self.downloads, Method::GET, ["client", "v1"], &path, &at_once)?;
         media::download(request).await
     }
 

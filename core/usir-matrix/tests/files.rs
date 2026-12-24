@@ -250,7 +250,7 @@ fn a_file_comes_as_the_server_sends_it() {
         let (go_on, goes_on) = channel::<()>();
         let goes_on = Mutex::new(goes_on);
         let server = Homeserver::new(move |stream| {
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n")?;
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n")?;
             stream.write_all(&[1; 100])?;
             // The first time all of it comes, then the connection breaks.
             if goes_on.lock().unwrap().recv().is_ok() {

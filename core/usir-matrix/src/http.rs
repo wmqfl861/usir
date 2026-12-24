@@ -17,7 +17,7 @@
 //!   afterwards it cannot: the server gives most of a sync only once, and the
 //!   SDK writes down that it has it before anybody else has seen it.
 //!
-//! Files go with another one ([`for_files`]).
+//! Files go with others ([`for_uploads`], [`for_downloads`]).
 
 use std::error::Error;
 use std::iter;
@@ -40,6 +40,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ASK_AFTER: Duration = Duration::from_secs(15);
 const SAY_WITHIN: Duration = Duration::from_secs(10);
 
+/// How long it has while a file goes there. The question waits behind what has
+/// been written of the file, which is as much as the server takes in before it
+/// has looked at any: with ours 1 MiB, for which a slow network needs more
+/// than a minute.
+const SAY_WITHIN_AN_UPLOAD: Duration = Duration::from_secs(90);
+
 /// How long a connection stays open for the next request. Longer than a sync
 /// waits for news, or each would need a new one.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -51,16 +57,25 @@ pub(crate) fn client(waiting: Arc<Waiting>) -> Result<reqwest::Client> {
         .map_err(|_| UsirError::internal("http: no client"))
 }
 
-/// The client for files. It has connections of its own, so that nothing else
-/// waits behind the bytes of a file. A request may take as long as it does.
-pub(crate) fn for_files() -> Result<reqwest::Client> {
-    of_files()
+/// The client for files that go to the server. This one and the next have
+/// connections of their own, so that nothing else waits behind the bytes of a
+/// file. A request may take as long as it does.
+pub(crate) fn for_uploads() -> Result<reqwest::Client> {
+    of_files(SAY_WITHIN_AN_UPLOAD)
         .build()
-        .map_err(|_| UsirError::internal("http: no client for files"))
+        .map_err(|_| UsirError::internal("http: no client for uploads"))
 }
 
-fn of_files() -> reqwest::ClientBuilder {
-    builder(Arc::default(), ASK_AFTER, SAY_WITHIN)
+/// The client for files that come from the server. It finds out sooner than
+/// the one for uploads that a connection is dead.
+pub(crate) fn for_downloads() -> Result<reqwest::Client> {
+    of_files(SAY_WITHIN)
+        .build()
+        .map_err(|_| UsirError::internal("http: no client for downloads"))
+}
+
+fn of_files(say_within: Duration) -> reqwest::ClientBuilder {
+    builder(Arc::default(), ASK_AFTER, say_within)
         // What unpacks an answer does not say how long it is.
         .no_gzip()
         // The homeserver has them itself.
@@ -192,6 +207,10 @@ pub(crate) mod tests {
 
     pub(crate) type Connection = h2::server::Connection<TcpStream, Bytes>;
 
+    /// How many bytes the server takes in before it has looked at any. This is
+    /// what Go does, and so Caddy, which stands in front of our servers.
+    const WINDOW: u32 = 1 << 20;
+
     /// A homeserver that speaks HTTP/2 without TLS, until this is dropped.
     pub(crate) struct Homeserver {
         pub(crate) url: String,
@@ -206,12 +225,16 @@ pub(crate) mod tests {
         {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
+            let mut settings = h2::server::Builder::new();
+            settings
+                .initial_window_size(WINDOW)
+                .initial_connection_window_size(WINDOW);
             let mut connections = JoinSet::new();
             connections.spawn(async move {
                 let mut connections = JoinSet::new();
                 for number in 0.. {
                     let (socket, _) = listener.accept().await.unwrap();
-                    let connection = h2::server::handshake(socket).await.unwrap();
+                    let connection = settings.handshake(socket).await.unwrap();
                     connections.spawn(serve(number, connection));
                 }
             });
@@ -234,9 +257,13 @@ pub(crate) mod tests {
         builder.http2_prior_knowledge().build().unwrap()
     }
 
-    /// The client for files, to be used with such a server.
-    pub(crate) fn client_for_files() -> reqwest::Client {
-        of_files().http2_prior_knowledge().build().unwrap()
+    /// The clients for uploads and for downloads, to be used with such a
+    /// server.
+    pub(crate) fn clients_for_files() -> [reqwest::Client; 2] {
+        [SAY_WITHIN_AN_UPLOAD, SAY_WITHIN].map(|say_within| {
+            let builder = of_files(say_within);
+            builder.http2_prior_knowledge().build().unwrap()
+        })
     }
 
     async fn ask(client: &reqwest::Client, server: &Homeserver) -> reqwest::Result<u16> {
@@ -248,7 +275,7 @@ pub(crate) mod tests {
     #[test]
     fn nobody_gets_into_the_connection() {
         let own = format!("{:?}", builder(Arc::default(), ASK_AFTER, SAY_WITHIN));
-        let of_files = format!("{:?}", of_files());
+        let of_files = format!("{:?}", of_files(SAY_WITHIN_AN_UPLOAD));
         assert!(!own.contains("redirect_policy"), "{own}");
         for settings in [own, of_files] {
             assert!(settings.contains("tls_version_min: Version(Tls1_2)"), "{settings}");
