@@ -1313,6 +1313,7 @@ impl Recovery<'_> {
         if sent.is_empty() {
             return Ok(());
         }
+        self.check_not_paused()?;
         let cross_signing = self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?;
         self.take_current(&cross_signing.private, &sent).await.map(drop)
     }

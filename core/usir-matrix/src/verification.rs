@@ -526,12 +526,13 @@ impl Verifier {
         let mut steps = self.state.steps.lock().await;
         let steps = &mut *steps;
         let events = self.of_own_devices(events);
-        if events.iter().any(|event| event["type"] == "m.secret.send")
-            && let Ok(recovery) = self.recovery()
-        {
-            // Also when no verification waits for them any more: the app may
-            // have stopped in between.
-            let _ = recovery.note_held_identity().await;
+        // Also when no verification waits for the keys any more: the app may
+        // have stopped in between.
+        if let Ok(recovery) = self.recovery() {
+            if events.iter().any(|event| event["type"] == "m.secret.send") {
+                let _ = recovery.note_held_identity().await;
+            }
+            let _ = recovery.take_sent_backup_key().await;
         }
         if let Some(flow) = &mut steps.flow {
             let now = self.now();
@@ -689,15 +690,8 @@ impl Verifier {
         if !(own.device_signed && own.has_private_keys) {
             return Ok(None);
         }
-        let Some(backup) = recovery.current_backup().await? else {
-            return Ok(Some(VerificationState::Done));
-        };
-        let mut backup_key = recovery.held_backup_key(Some(&backup)).await?;
-        if backup_key.is_none() {
-            recovery.take_sent_backup_key().await?;
-            backup_key = recovery.held_backup_key(Some(&backup)).await?;
-        }
-        if is_all || backup_key.is_some() {
+        let backup = recovery.current_backup().await?;
+        if is_all || backup.is_none() || recovery.held_backup_key(backup.as_ref()).await?.is_some() {
             return Ok(Some(VerificationState::Done));
         }
         let now = self.now();

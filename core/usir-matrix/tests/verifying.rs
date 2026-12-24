@@ -835,28 +835,39 @@ fn a_backup_key_that_nobody_has_is_not_waited_for() {
 
 /// The new phone cannot ask the server which key backup there is just when
 /// the key of it arrives. It takes the key afterwards, and says only then that
-/// it is done.
+/// it is done; and it takes it when its app has started again in between.
 #[test]
 fn a_backup_key_is_not_forgotten_when_the_connection_breaks() {
     usir_testkit::block_on(async {
-        let server = Server::start();
-        let (old, new) = phones(&server).await;
-        let both = compare(&old, &new).await;
-        server.hold_the_keys_back();
-        both.confirm().await;
-        sync_until([&new, &old], "the keys", || server.readers().len() == 4).await;
-        server.let_go();
-        server.state().lost = Some("room_keys/version");
-        new.sync().await;
-        assert!(new.holds_the_identity().await);
-        assert_eq!(both.new.state(), VerificationState::WaitingForOther);
-        server.state().lost = None;
-        new.sync().await;
-        assert_eq!(both.new.state(), VerificationState::Done);
-        let [ours, theirs] = [&new, &old].map(|phone| phone.client.export_private_keys());
-        let ours = ours.await.expect("keys");
-        assert!(ours.key_backup.is_some());
-        assert_eq!(ours, theirs.await.expect("keys"));
+        for restarts in [false, true] {
+            let server = Server::start();
+            let (old, mut new) = phones(&server).await;
+            let both = compare(&old, &new).await;
+            server.hold_the_keys_back();
+            both.confirm().await;
+            sync_until([&new, &old], "the keys", || server.readers().len() == 4).await;
+            if restarts {
+                new = new.restarted(&server).await;
+            }
+            server.let_go();
+            server.state().lost = Some("room_keys/version");
+            new.sync().await;
+            assert!(new.holds_the_identity().await);
+            let keys = new.client.export_private_keys().await.expect("keys");
+            assert!(keys.key_backup.is_none());
+            if !restarts {
+                assert_eq!(both.new.state(), VerificationState::WaitingForOther);
+            }
+            server.state().lost = None;
+            new.sync().await;
+            if !restarts {
+                assert_eq!(both.new.state(), VerificationState::Done);
+            }
+            let [ours, theirs] = [&new, &old].map(|phone| phone.client.export_private_keys());
+            let ours = ours.await.expect("keys");
+            assert!(ours.key_backup.is_some());
+            assert_eq!(ours, theirs.await.expect("keys"));
+        }
     });
 }
 
