@@ -192,6 +192,7 @@
 
 | 日期 | 约定 | 改动 | 使用方 | PR |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | C3 后台、C6 目录的管理接口：举报按理由筛选 | 原有的请求不变。`http/admin-governance.yaml` 0.10.1 → 0.11.0，`listReports` 多了可选的 `reason`：只要为它举报的。`http/directory.yaml` 0.8.0 → 0.9.0，`adminListReports` 也多了 `reason`；`adminCountWaiting` 的应答多了 `reports_minors`：待处理的举报里，理由是“伤害未成年人”（`minors`）的有几条，最近的一条是什么时候来的，运营者要最先看它们 | 没有别的使用方要改：后台在同一个 PR 里用上 | #1082 |
 | 2026-12-24 | C3 举报的证据，只改说明 | `http/client-governance.yaml` 0.7.0 → 0.7.1，格式不变：`DirectEvidence` 写明是私聊里只有举报人的手机上还有的消息，除了直连传的（还没有回答的请求里的附言也是），还有过了保留期、服务器已经删掉的，和手机没有密钥的（WP6 的 #1037 起）。服务器上还有、手机也有密钥的，照旧用 `MegolmEvidence`。`http/public-governance.yaml` 0.6.0 → 0.6.1，`EvidenceResult` 里 `direct` 的说明跟着改 | WP6（核心库已经这样交）、WP8（举报页上“没有经过服务器”的那句说明不再总是对的，已经告诉它） | #1050 |
 | 2026-12-24 | C6 目录的管理接口：各有几条在等 | `http/directory.yaml` 0.7.0 → 0.8.0，原有的请求和应答不变。新接口 `adminCountWaiting`（`GET /admin/v1/waiting`）答等审核的社群和待处理的举报各有几条，最近的一条是什么时候来的，不用把两个队列读一遍 | 没有别的使用方要改：后台的概况页在同一个 PR 里用上 | #1044 |
 | 2026-12-24 | C3 后台，登录和退出记进治理日志 | `http/admin-governance.yaml` 0.10.0 → 0.10.1，格式不变：治理日志多了两种操作，`session.start`（登录后台）和 `session.end`（退出），`target` 是会话的编号，同一次的两条一样，没有备注。`http/admin-auth.yaml`（WP1 的）0.6.0 → 0.6.1，只补说明：登录先记再给 Cookie，记不下来就不让进；自己到期的会话和被拒的链接不记；命令行的每条命令也登录、退出一次，一样记 | 没有别的使用方要改：后台的网页在同一个 PR 里改好了 | #1036 |

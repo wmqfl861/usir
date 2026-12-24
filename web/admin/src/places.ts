@@ -14,7 +14,8 @@ export interface Place {
   entry: number;
   /** null for a path that is no page. */
   page: PagePath | null;
-  /** The ID of an account, a community or a report, a file's address or a server's name. */
+  /** The ID of an account, a community or a report, a file's address, a server's name, or
+   * what the reports were made for. */
   about?: string | undefined;
 }
 

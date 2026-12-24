@@ -568,13 +568,14 @@ class ReportStore:
         self,
         state: str | None,
         origin: str | None,
+        reason: str | None,
         about: Sequence[Mention],
         after: tuple[int, str] | None,
         limit: int,
     ) -> list[Report]:
         """Newest first. ``about``: only reports with one of these, unless there is none."""
         return await self._db.run_db_interaction(
-            "usir_governance_report_page", _page_txn, state, origin, about, after, limit
+            "usir_governance_report_page", _page_txn, state, origin, reason, about, after, limit
         )
 
     async def open_reports(self, now_ms: int) -> OpenReports:
@@ -702,6 +703,7 @@ def _page_txn(
     txn: Any,
     state: str | None,
     origin: str | None,
+    reason: str | None,
     about: Sequence[Mention],
     after: tuple[int, str] | None,
     limit: int,
@@ -715,6 +717,9 @@ def _page_txn(
     if origin is not None:
         where.append("origin = ?")
         args.append(origin)
+    if reason is not None:
+        where.append("reason = ?")
+        args.append(reason)
     if about:
         # LIKE would read _ and % in an account ID as wildcards, and in SQLite capitals as
         # small letters.
@@ -1099,11 +1104,14 @@ class ReportsApi:
             raise invalid("state")
         if origin is not None and origin not in ORIGINS:
             raise invalid("origin")
+        reason = call.query("reason")
+        if reason is not None and REASON_RE.fullmatch(reason) is None:
+            raise invalid("reason")
         subject = call.query("about")
         about = mentions(subject) if subject is not None else ()
         cursor = call.query("cursor")
         after = decode_cursor(cursor) if cursor is not None else None
-        rows = await self._reports.store.page(state, origin, about, after, PAGE_SIZE + 1)
+        rows = await self._reports.store.page(state, origin, reason, about, after, PAGE_SIZE + 1)
         body: dict[str, Any] = {"v": 1, "items": [r.summary() for r in rows[:PAGE_SIZE]]}
         if len(rows) > PAGE_SIZE:
             body["next_cursor"] = encode_cursor(rows[PAGE_SIZE - 1])

@@ -27,6 +27,7 @@ import { EvidenceList } from "./evidence.tsx";
 import { Foreign } from "./foreign.tsx";
 import { blockedServerEntry, withoutPort } from "./governance.ts";
 import type { Go } from "./places.ts";
+import { isReason, type ReportReason } from "./reports.ts";
 import type { DirectoryPath } from "./routes.ts";
 import {
   DIRECTORY_TEXT as D,
@@ -35,7 +36,7 @@ import {
   reasonLabel,
   STATUS_LABELS,
 } from "./strings.ts";
-import { Failure, NoteForm, useFailure as useNotice } from "./ui.tsx";
+import { Failure, NoteForm, ReasonFilter, useFailure as useNotice } from "./ui.tsx";
 
 const MAX_ITEM = 255;
 const MAX_NAME = 64;
@@ -49,7 +50,7 @@ interface CallProps {
 
 /** For the pages that lead to others, and that others lead to. */
 interface PlaceProps extends CallProps {
-  /** The ID of a community or a report, or the name of a server, to begin with. */
+  /** The ID of a community or a report, the name of a server or a reason, to begin with. */
   about?: string | undefined;
   onNavigate: Go;
 }
@@ -454,8 +455,9 @@ function Reports({
   onNavigate,
 }: PlaceProps & { api: AdminApi }) {
   const [state, setState] = useState<"open" | "resolved">("open");
+  const [reason, setReason] = useState<ReportReason | "">(isReason(about) ? about : "");
   /** The only report to show, which another page led to. */
-  const [only, setOnly] = useState<string | undefined>(about);
+  const [only, setOnly] = useState<string | undefined>(isReason(about) ? undefined : about);
   const [items, setItems] = useState<DirectoryReport[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const { failure, fail, clear } = useFailure(onSessionEnded);
@@ -474,6 +476,9 @@ function Reports({
       }
     }
     const query = new URLSearchParams({ state });
+    if (reason !== "") {
+      query.set("reason", reason);
+    }
     if (cursor !== null) {
       query.set("cursor", cursor);
     }
@@ -501,7 +506,7 @@ function Reports({
     return () => {
       cancelled = true;
     };
-  }, [directory, state, only]);
+  }, [directory, state, reason, only]);
 
   const more = async () => {
     if (next === null) {
@@ -541,7 +546,8 @@ function Reports({
               <option value="open">{D.open}</option>
               <option value="resolved">{D.resolved}</option>
             </select>
-          </label>
+          </label>{" "}
+          <ReasonFilter value={reason} onChange={setReason} />
         </p>
       )}
       <Failure text={failure} />

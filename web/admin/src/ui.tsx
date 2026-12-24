@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pieces several pages share: what a page reads for one of its parts, the notice of a failed
-// call, the link to the guide, the note form and the step that has to be confirmed.
+// call, the link to the guide, the choice of a report's reason, the note form and the step
+// that has to be confirmed.
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, ApiError } from "./api.ts";
 import { type GuideSection, guideUrl } from "./guide.ts";
 import { LANGUAGE } from "./language.ts";
-import { COMMON_TEXT as C, GUIDE_SECTIONS } from "./strings.ts";
+import { REPORT_REASONS, type ReportReason } from "./reports.ts";
+import { COMMON_TEXT as C, GUIDE_SECTIONS, reasonLabel } from "./strings.ts";
 
 /** What a page reads for one of its parts; null while it is being read. ``missing``: the
  * server has nothing under that name. */
@@ -87,6 +89,33 @@ export function GuideLink({ section }: { section: GuideSection }) {
     <a href={guideUrl(LANGUAGE, section)} target="_blank" rel="noreferrer">
       {C.guide(GUIDE_SECTIONS[section])}
     </a>
+  );
+}
+
+/** For a list of reports: only those made for one reason, or all. */
+export function ReasonFilter({
+  value,
+  onChange,
+}: {
+  value: ReportReason | "";
+  onChange: (reason: ReportReason | "") => void;
+}) {
+  return (
+    <label>
+      {C.reason}{" "}
+      <select
+        name="reason"
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.value as ReportReason | "")}
+      >
+        <option value="">{C.all}</option>
+        {REPORT_REASONS.map((reason) => (
+          <option key={reason} value={reason}>
+            {reasonLabel(reason)}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
