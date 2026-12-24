@@ -128,6 +128,10 @@ for apk in "$@"; do
   fi
   if grep -q StandIn "$work/dex"; then not_here "$name" 'a stand-in for the tests'; fi
 
+  unzip -Z1 "$apk" 'assets/flutter_assets/*' >"$work/assets"
+  only_when_website no "$name" "the notices of Google's libraries" \
+    "$work/assets" assets/flutter_assets/notices_of_google.json
+
   # A phone takes the package if it has any library for its processor.
   unzip -Z1 "$apk" 'lib/*' >"$work/libraries"
   for processor in $(cut -d / -f 2 "$work/libraries" | sort -u); do
