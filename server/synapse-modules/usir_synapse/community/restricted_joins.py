@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Joins of channels without reading the event of every member.
+"""Joins of channels: who stands for them, without reading the event of every member.
 
 A community's channels are ``restricted``: whoever is in the space may join, and the join
 names someone in the channel who may invite, which stands for the invitation. Synapse
@@ -10,8 +10,16 @@ read most of them from the database.
 
 Only users with power in the room can invite, unless its power levels let everybody: its
 creators and those the power levels name. ``install`` leaves the other members out of the
-state that Synapse searches, so it finds the same users. Written against Synapse 1.167.1;
-``tests/community/test_synapse_community.py`` joins channels there.
+state that Synapse searches, so it finds the same users.
+
+Synapse names any of them. An admin of today may not be one tomorrow, and when a late event
+has the state of the channel worked out from both sides again (``merges``), a join that such
+an admin stands for does not count any more. Nobody can take the power to invite from whoever
+created the room, so here it is always them: in a community's channels the service account.
+On a server that the creator is not of, it is as Synapse has it.
+
+Written against Synapse 1.167.1; ``tests/community/test_synapse_community.py`` joins channels
+there.
 """
 
 from __future__ import annotations
@@ -51,6 +59,24 @@ async def relevant(
     }
 
 
+async def lasting(
+    state_ids: StateIds,
+    get_event: Callable[[str], Awaitable[Any]],
+    is_mine_id: Callable[[str], bool],
+) -> str | None:
+    """Whoever created the room, if they are in it, are of this server, and nobody can take
+    their power from them."""
+    if CREATE not in state_ids:
+        return None
+    create = await get_event(state_ids[CREATE])
+    member = state_ids.get((MEMBER, create.sender))
+    if not create.room_version.msc4289_creator_power_enabled or member is None:
+        return None
+    if not is_mine_id(create.sender) or (await get_event(member)).membership != "join":
+        return None
+    return str(create.sender)
+
+
 def install(api: Any) -> None:
     hs = getattr(api, "_hs", None)
     if hs is None:
@@ -85,6 +111,9 @@ def install(api: Any) -> None:
         return bool(remote), list(hosts)
 
     async def get_user_which_could_invite(room_id: str, current_state_ids: StateIds) -> str:
+        creator = await lasting(current_state_ids, get_event, hs.is_mine_id)
+        if creator is not None:
+            return creator
         return str(await who_could_invite(room_id, await relevant(current_state_ids, get_event)))
 
     members._should_perform_remote_join = _should_perform_remote_join
