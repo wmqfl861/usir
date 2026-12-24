@@ -51,7 +51,7 @@ USIR_DEV_BUILD_CA=<代理的 CA 证书包> tools/dev/env.sh up   # 在重新终�
 
 1. `baseline.yaml`：配置基线的初版，按计划“技术方案”页的“服务器的配置基线”一节写出。这个文件归 WP1（`OWNERS.yaml`），WP1 实测后调整数值，正式部署也从这份出发。
 2. `common.yaml`：开发环境共用的设置：监听端口、经入口代理联邦、信任 Caddy 的本地 CA、放行开发网络的出站请求、联邦的退避（见“已经核实的行为”）、加载两个模块，U社 模块的邮箱登录、后台的登录链接和通话中继（见下文）。模块的配置只有一处每台服务器不同：中继地址里 coturn 的端口。`modules` 是一个顶层键，没法按服务器拆开，所以这里写成 `@TURN_PORT@`，Synapse 容器启动时把它换成这台服务器的 `USIR_TURN_PORT`（`compose.yaml`，hs1 是 3478，hs2 是 3479），加载换好的 `/data/common.yaml`。同样的道理，模块的配置也没法按限速模式拆开：行尾注释是 `@limits=loose@` 或 `@limits=baseline@` 的行，只在 `USIR_DEV_LIMITS` 是这种模式时留在 `/data/common.yaml` 里。
-3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。发消息的频率由模块按账号计数（#84，可调数值 `common.messages_per_minute` 和 `common.message_burst`，默认每分钟 12 条、连发 10 条），这两份文件管不到；宽松模式下 `common.yaml` 里标了 `@limits=loose@` 的一行把它设成 0，模块不计数，基线模式按模块的默认值计数。
+3. `limits-loose.yaml` 或 `limits-baseline.yaml`：限速。默认是宽松的那份，因为测试会从同一个地址连续登录、建房和发消息。`USIR_DEV_LIMITS=baseline` 时换成空文件，限速完全按基线，WP1 实测限速和检查基线时用它。CI 两种都跑一遍冒烟测试。发消息的频率由模块按账号计数（#84，可调数值 `common.messages_per_minute` 和 `common.message_burst`，默认每分钟 12 条、连发 10 条），这两份文件管不到；宽松模式下 `common.yaml` 里标了 `@limits=loose@` 的一行把它设成 0，模块不计数，基线模式按模块的默认值计数。模块按客户端地址的限速也一样：本机来的请求都算同一个地址，测试一起登录就要互相等，所以宽松模式下开发登录模块把它关掉（`address_limits: false`），按账号、按服务器和按收件人的仍然有效。
 4. `hs1.yaml`、`hs2.yaml`：服务器名、数据库和签名密钥。
 
 这四步是 hs1 和 hs2 的，`hs3.yaml` 是另一台不带模块的服务器的，见“不带 U社 模块的服务器”。

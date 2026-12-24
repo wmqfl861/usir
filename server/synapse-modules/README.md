@@ -8,9 +8,10 @@
 `pyproject.toml` 定义的发布包 `usir-synapse` 只包含 `usir_synapse`（连同各子包的升级脚本）。开发环境通过 `PYTHONPATH` 直接加载源码，两个包都能用。
 
 ```sh
-pip install -r requirements-dev.txt   # Synapse 1.167.1、pytest、ruff
+pip install -r requirements-dev.txt   # Synapse 1.167.1、pytest 和 pytest-xdist、ruff
 ruff check . && ruff format --check .
 python -m pytest                      # 全部测试，含真实 Synapse 上的集成测试
+python -m pytest -n auto --dist loadfile   # 同样的测试，每个处理器各跑一部分文件；CI 这样跑
 python -m pytest -m "not integration" # 只跑单元测试
 ```
 
@@ -56,6 +57,7 @@ modules:
 | `room_state.py` | 事件回调按需读房间的状态。只要有模块注册了 `check_event_allowed` 或 `on_new_event`，Synapse 就在每个事件前后各读一遍整个房间的状态，5000 人的频道里每条消息要读一万个事件。`build_context` 在 Synapse 的这两个方法前面装上自己的：回调收到的 `state_events` 不是字典，用 `await state_of(state_events, [(类型, 状态键), …])` 读自己要的几条（状态键写 `None` 表示这个类型的全部），直接当字典查会报错。服务器上另有别的模块注册这两个回调时，仍由 Synapse 自己读全部状态，`state_of` 的写法不变。对着 Synapse 1.167.1 写，升级时由 `tests/common/test_room_state.py` 和 `tests/community/test_synapse_community.py` 把关 |
 | `deletion.py` | 删除一个房间，连同还在里面的成员：`await delete_room(api, 房间)`。Synapse 的管理接口先把本服务器的成员一个个移出，几千人的房间要很久；这里直接用 Synapse 内部的清除，再让 Synapse 不再相信它记得的、已经没有共同房间的人的设备名单（清除会跳过这一步，以后开始的私聊就会按旧名单加密）。它不通知任何人，只用于谁也不能再用、成员从别处知道已经结束的房间：解散的社群的频道和副本。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由真实 Synapse 上的 `tests/community/test_synapse_community.py`、`tests/retention/test_synapse_retention.py` 和两台服务器的 `tests/e2e/wp2/test_retention.py` 把关，设备名单那一步只有最后这个查得到 |
 | `devices.py` | 别的服务器的用户有哪些设备，Synapse 记着一份名单。`await recheck_devices(api, 账号们)` 让它不再把记着的当成最新的，下一次有人查就重新问对方的服务器，30 秒内没人查它自己也会去问；没有记着的账号和本服务器的账号不动。`dm` 在私聊开始时调用，`community` 在别的服务器的人进社群时调用，原因见下文“私聊的服务器端规则”。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_devices.py`（用到的两个方法还在不在）和两台服务器的 `tests/e2e/wp1/dm_rules.py`、`tests/e2e/wp2/test_federation.py` 把关 |
+| `lost_rooms.py` | 从备份恢复以后，找回备份之后才进的房间：私聊，和别的服务器上的社群。别的服务器都知道这里的人在里面，照样写来，Synapse 不认识这个房间，收下就丢掉。这里等它处理完一批事件，再向写来的服务器问房间的状态，里面有本服务器的用户在那段时间里签过名的加入，就让他经建房的服务器重新加入；频道回来以后，它的空间也这样找回来，别的频道由 App 自己加入。备份之前就有这里的人在里面的社群，频道由 Synapse 接上，空间没有人写，所以频道里来了消息时，向写来的服务器问一次空间最新的事件，缺的交给 Synapse。不知道的是哪一段时间，由 `after-restore.sql` 写进 `usir_common_restores`；从来没有恢复过的服务器什么也不做。什么样的加入算数，最多问多少，见威胁模型 wp1-login 的 T66。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_lost_rooms.py`（用到的方法还在不在）和两台服务器上的 `tests/e2e/wp2/test_recovery.py` 查 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群、运营者经 `auth` 的后台接口做的改动（记进治理日志；这三个出错会传给调用方）、社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件（这四个只通知，出错只记日志） |
 | `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达、按编号读本服务器保存的事件（`event`：经房间的上下文接口，不带前后的事件、几乎不读房间状态，得到成员看到的客户端格式，撤回的事件是裁掉内容、带 `unsigned.redacted_because` 的那份；本服务器没有这个事件、或者它不在给出的房间里时为 `None`）。访问令牌只在内存里，日志里也没有：每次启动建一台新设备、换一个新令牌，管理接口答得上来以后把以前的设备都登出，所以数据库的旧副本里的令牌过了下一次启动就没有用；运行中被登出时，在另一台新设备上再登录一次 |
 | `http.py` | 向别的服务发 HTTP：`TimedHttpSender(api, timeout_ms=…, max_bytes=…)` 给整个来回一个期限，给应答一个大小上限（`HttpTimeout`、`ResponseTooLarge`）。Synapse 会把每个请求的网址写进日志，所以网址里不能有个人信息。`directory` 用它问官方目录，`auth` 用它取 Google 和 Apple 的公钥 |
@@ -296,7 +298,7 @@ relay:
 
 私聊开始时重新问对方的设备（`common/devices.py`，总是生效）：邀请（发出的和收到的）和加入的那一刻，Synapse 记着的、对方那份设备名单不再当成最新的，App 接着来查时去问对方的服务器。两台服务器只在有共同的房间时互相告知新设备，而解散的社群的频道，每台服务器在自己知道解散以后 10 到 20 分钟删，停过机的可能晚几天才知道。有人在中间换了手机，先删的一方不再告知，后删的一方以为名单还是新的；这时开始的私聊会让旧名单一直留着，新手机解不开收到的消息（#542 的安全评审提出）。两个时刻都要问：发出邀请以后 App 就按名单加密请求里的附言，邀请和加入之间换的手机也没有人告知。自己发出的邀请在建立之前就标好，因为 Synapse 不等模块处理完自己的事件就回答 App；别的服务器的人邀请的第三个人不标，他的服务器没有签过，不然别人能一个邀请换一次查询。社群也这样做：别的服务器的人进社群的空间时重新问一次，这个社群在哪台服务器上都一样（`community/callbacks.py`）。反过来，本服务器的头一个用户进一个已经有很多人的社群时，不问里面的人：几千人要逐个问。所以留下一个已知的限制：在两台服务器删掉旧社群的频道之间换了手机、这时已经在新社群里的人，解不开后来的人在新频道里发的消息，直到自己发一条（Synapse 看到不认识的设备会重新问）。
 
-开发包（`usir_synapse_dev`）带一个关掉两条规则的开关，`GET`、`PUT /_usir/client/v1/auth/dev/dm_rules`（`contracts/http/dev.yaml`），供对抗测试扮演恶意的运营者，或者需要任意房间的测试使用；开发环境默认关掉 `rooms`、打开 `two_person`，测试自己打开，结束时放回原值。同一个包里的 `POST /_usir/client/v1/auth/dev/delete_room` 把一个房间从这台服务器上删掉，供测试看手机怎样发现服务器删掉的房间，登录了的账号都能用。发布的镜像里没有开发包，规则全部生效，部署自检核对开关的路径答 404。
+开发包（`usir_synapse_dev`）带一个关掉两条规则的开关，`GET`、`PUT /_usir/client/v1/auth/dev/dm_rules`（`contracts/http/dev.yaml`），供对抗测试扮演恶意的运营者，或者需要任意房间的测试使用；开发环境默认关掉 `rooms`、打开 `two_person`，测试自己打开，结束时放回原值。配置里的 `address_limits: false` 关掉按客户端地址的限速（`common/ratelimit.py`），开发环境的宽松模式用它，因为本机来的请求都算同一个地址；按账号、按服务器和按收件人的限制照旧。同一个包里的 `POST /_usir/client/v1/auth/dev/delete_room` 把一个房间从这台服务器上删掉，供测试看手机怎样发现服务器删掉的房间，登录了的账号都能用。发布的镜像里没有开发包，规则全部生效，部署自检核对开关的路径答 404。
 
 ## 数据表和升级脚本
 

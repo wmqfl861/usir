@@ -45,6 +45,9 @@ jobs:
       core: ${{ steps.changes.outputs.core }}
       integration: ${{ steps.changes.outputs.integration }}
       app: ${{ steps.changes.outputs.app }}
+      bindings: ${{ steps.changes.outputs.bindings }}
+      licenses: ${{ steps.changes.outputs.licenses }}
+      font: ${{ steps.changes.outputs.font }}
       web: ${{ steps.changes.outputs.web }}
       tools: ${{ steps.changes.outputs.tools }}
       release: ${{ steps.changes.outputs.release }}
@@ -156,6 +159,21 @@ jobs:
     if: needs.plan.outputs.app == 'true'
     uses: ./.github/workflows/app.yml
 
+  bindings:
+    needs: plan
+    if: needs.plan.outputs.bindings == 'true'
+    uses: ./.github/workflows/bindings.yml
+
+  licenses:
+    needs: plan
+    if: needs.plan.outputs.licenses == 'true'
+    uses: ./.github/workflows/licenses.yml
+
+  font:
+    needs: plan
+    if: needs.plan.outputs.font == 'true'
+    uses: ./.github/workflows/font.yml
+
   web:
     needs: plan
     if: needs.plan.outputs.web == 'true'
@@ -178,7 +196,7 @@ jobs:
     # a failure that nobody has to look into, and the newer run waits until a
     # machine has done so.
     if: ${{ !cancelled() }}
-    needs: [plan, policy, contracts, server, directory, core, integration, app, web, tools, release]
+    needs: [plan, policy, contracts, server, directory, core, integration, app, bindings, licenses, font, web, tools, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

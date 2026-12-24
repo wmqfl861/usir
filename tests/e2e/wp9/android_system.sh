@@ -8,8 +8,9 @@
 #
 # Runs app/integration_test/system_test.dart through tools/ci/device-test.sh
 # and does what a user does each time the test prints a step: opens links,
-# types the PIN, chooses files and a picture, looks at the screen. At the end
-# the emulator has no PIN and no picture and is in its networks again.
+# types the PIN, chooses files and pictures, lets the camera look at a code,
+# taps notifications, looks at the screen. At the end the emulator has no PIN
+# and no picture and is in its networks again.
 #
 # The emulator's camera has to look at the code of pictures.py:
 #
@@ -309,6 +310,33 @@ do_step() {
       until_true 20 is_not_ringing || fail 'the phone still rings'
       ;;
     see-camera-off) until_true 20 camera_is_off || fail 'the app still has the camera' ;;
+    allow-notices)
+      # From Android 13 on the system asks.
+      if until_true 10 in_front permissioncontroller; then tap 'Allow|允许'; fi
+      until_true 30 in_front "$package/" || fail 'the question is still there'
+      ;;
+    push-seen)
+      push '!seen:usir.test' 1
+      sleep 5
+      ! has_notice || fail 'a notification about what the user is looking at'
+      ;;
+    push-other)
+      push '!other:usir.test' 2
+      until_true 20 has_notice || fail 'no notification'
+      ;;
+    push-behind-and-tap)
+      # It is gone once the user is back in the app.
+      shell 'input keyevent HOME'
+      until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+      shell "am start -n $package/.MainActivity" >/dev/null
+      until_true 20 has_no_notice || fail 'the notification is still there'
+      shell 'input keyevent HOME'
+      until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+      push '!behind:usir.test' 3
+      until_true 20 has_notice || fail 'no notification'
+      tap_notice
+      until_true 20 in_front "$package/" || fail 'the notification does not open the app'
+      ;;
     leave-network) networks disable ;;
     come-back) networks enable ;;
     *) fail 'the test wants what this script does not know' ;;

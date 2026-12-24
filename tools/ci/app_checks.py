@@ -6,6 +6,8 @@
                               where the mock core can stand in, see below
     app_checks.py l10n        every feature's texts exist in every language,
                               with the same placeholders
+    app_checks.py host-core   the tests that need the core library are where
+                              CI runs them
 
 ffi-calls: only instance methods of opaque Rust types are abstract in the
 generated Dart; their implementation classes live in frb_generated*.dart.
@@ -13,6 +15,9 @@ Static methods, free functions and methods of data types are written into
 the api/ files and call ``RustLib.instance.api`` directly, which a mock
 cannot intercept. So outside frb_generated*.dart only the entry points in
 ``ALLOWED_DIRECT_CALLS`` may do that (core/usir-ffi/src/api/mod.rs).
+
+host-core: the app pipeline leaves out the tests with this tag, and the
+bindings pipeline runs those of app/test/host_core/.
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATED = Path("app/lib/core_api/generated")
 FEATURES = Path("app/lib/features")
+TESTS = Path("app/test")
+HOST_CORE = TESTS / "host_core"
 
 # UsirApp.open and the self-check, which exist only in the real core.
 ALLOWED_DIRECT_CALLS = {"crateApiAppUsirAppOpen", "crateApiSelfcheckRunSelfcheck"}
@@ -137,11 +144,23 @@ def check_l10n(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
+def check_host_core(root: Path = REPO_ROOT) -> list[str]:
+    return [
+        f"{file.relative_to(root).as_posix()}: has the tag host-core and is not in {HOST_CORE}/, "
+        "so that no pipeline runs it"
+        for file in sorted((root / TESTS).rglob("*_test.dart"))
+        if "'host-core'" in file.read_text(encoding="utf-8") and root / HOST_CORE not in file.parents
+    ]
+
+
+CHECKS = {"ffi-calls": check_ffi_calls, "l10n": check_l10n, "host-core": check_host_core}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("check", choices=["ffi-calls", "l10n"])
+    parser.add_argument("check", choices=list(CHECKS))
     args = parser.parse_args(argv)
-    errors = check_ffi_calls() if args.check == "ffi-calls" else check_l10n()
+    errors = CHECKS[args.check]()
     for error in errors:
         print(f"::error::{error}")
     if errors:

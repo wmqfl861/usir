@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notice_channel_messages">消息</string>
+    <string name="notice_new_message">有新消息</string>
+</resources>

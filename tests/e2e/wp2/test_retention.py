@@ -163,8 +163,9 @@ def seen_in_the_space(user: User, space_id: str, since: str) -> tuple[bool, str]
     return (DISSOLVED, "") in now, str(removal["sender"])
 
 
-def private_chat(user: User, invited: User) -> str:
-    """A private chat as the app creates it (usir_synapse/dm/template.py)."""
+def asks_to_chat(user: User, invited: User) -> str:
+    """A private chat as the app creates it (usir_synapse/dm/template.py), which the other has
+    not accepted yet."""
     encryption = {"type": "m.room.encryption", "state_key": "", "content": {"algorithm": MEGOLM}}
     marker = {"type": "org.usir.dm", "state_key": "", "content": {"v": 1}}
     body = {
@@ -172,7 +173,11 @@ def private_chat(user: User, invited: User) -> str:
         "is_direct": True,
         "initial_state": [encryption, marker],
     }
-    room_id = str(user.ok("POST", "/_matrix/client/v3/createRoom", body)["room_id"])
+    return str(user.ok("POST", "/_matrix/client/v3/createRoom", body)["room_id"])
+
+
+def private_chat(user: User, invited: User) -> str:
+    room_id = asks_to_chat(user, invited)
     status, answer = invited.join(room_id, user.server.name)
     assert status == 200, answer
     return room_id
