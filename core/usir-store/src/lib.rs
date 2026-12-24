@@ -15,8 +15,7 @@
 //! SQLCipher. The SDK's own databases are plain SQLite files whose contents
 //! the SDK encrypts itself.
 //!
-//! Still to add: encrypted attachments, opening an archive read-only, and
-//! the size statistics.
+//! Still to add: encrypted attachments and the size statistics.
 
 mod archive;
 mod claim;
