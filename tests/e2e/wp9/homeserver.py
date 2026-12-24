@@ -13,6 +13,8 @@ For the notice itself the phone fetches the message. Here every message in the c
 same text of the same member, whose name the phone does not know, and mentions the account when
 its ID begins with "$mention". Every one in the chat asks the user to come online.
 
+The app itself, once it is open, gets nothing here, and hears when its login is over.
+
 An emulator on this computer finds it at 10.0.2.2. The test brings the news and sees what the
 phone does:
 
@@ -34,8 +36,11 @@ CHANNEL = "!channel:a.usir.test"
 CHAT = "!chat:a.usir.test"
 ANNA = "@anna:a.usir.test"
 CAROL = "@carol:a.usir.test"
+VERSIONS = "/_matrix/client/versions"
 SYNC = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 NOTICES = "/_matrix/client/v3/notifications"
+# What needs a login.
+OF_ACCOUNT = ("/_matrix/client/v3/", SYNC)
 EVENT = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/event/([^/]+)")
 MEMBER = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/state/m\.room\.member/([^/]+)")
 
@@ -77,13 +82,17 @@ class Handler(BaseHTTPRequestHandler):
         address = urlsplit(self.path)
         if address.path == "/test/asked":
             self.answer(200, self.server.asked)
-        elif address.path == NOTICES and self.is_logged_in():
+        elif address.path == VERSIONS:
+            self.answer(200, {"versions": ["v1.12"]})
+        elif address.path.startswith(OF_ACCOUNT) and not self.is_logged_in():
+            return
+        elif address.path == NOTICES:
             limit = int(parse_qs(address.query)["limit"][0])
             self.server.log(f"looks at the newest {limit}")
             self.answer(200, {"notifications": self.newest(limit)})
-        elif (names := self.names_in(EVENT, address.path)) and self.is_logged_in():
+        elif names := self.names_in(EVENT, address.path):
             self.message(*names)
-        elif self.names_in(MEMBER, address.path) == [CHANNEL, CAROL] and self.is_logged_in():
+        elif self.names_in(MEMBER, address.path) == [CHANNEL, CAROL]:
             self.answer(200, {"membership": "join", "displayname": "Carol"})
         else:
             self.answer(404, {"errcode": "M_UNRECOGNIZED", "error": ""})
@@ -118,7 +127,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.news.notify_all()
             self.server.log("the login ends")
             self.answer(200, {})
-        elif address.path == SYNC and self.is_logged_in():
+        elif address.path.startswith(OF_ACCOUNT) and not self.is_logged_in():
+            return
+        elif address.path == SYNC:
             self.sync(int(query.get("pos", ["-1"])[0]), int(query["timeout"][0]) / 1000)
         else:
             self.answer(404, {"errcode": "M_UNRECOGNIZED", "error": ""})
@@ -169,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         ]
 
     def is_logged_in(self) -> bool:
+        """Otherwise it has answered."""
         if self.server.token and self.headers.get("Authorization") == f"Bearer {self.server.token}":
             return True
         self.server.log("is not logged in")
