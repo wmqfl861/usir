@@ -30,6 +30,7 @@ void main() {
   late bool allowed;
   late List<String> possible;
   String? chosen;
+  late bool anotherDistributor;
   late MockStreamHandlerEventSink sink;
 
   setUp(() {
@@ -37,17 +38,29 @@ void main() {
     allowed = true;
     possible = ['google'];
     chosen = null;
+    anotherDistributor = false;
     messenger.setMockMethodCallHandler(system, (call) async {
       if (call.method == 'ways') {
         return {'possible': possible, 'chosen': chosen};
       }
       asked.add((call.method, call.arguments));
-      if (call.method == 'choose') chosen = call.arguments as String?;
-      return call.method.startsWith('allow') ? allowed : null;
+      switch (call.method) {
+        case 'choose':
+          chosen = call.arguments as String?;
+        case 'allow' || 'allowed':
+          return allowed;
+        case 'refuse':
+          return anotherDistributor;
+      }
+      return null;
     });
     messenger.setMockStreamHandler(
       events,
-      MockStreamHandler.inline(onListen: (_, events) => sink = events),
+      MockStreamHandler.inline(
+        onListen: (_, events) {
+          sink = events;
+        },
+      ),
     );
     addTearDown(() {
       messenger.setMockMethodCallHandler(system, null);
@@ -152,11 +165,39 @@ void main() {
   );
 
   test('a push service that the gateway does not send to', () async {
+    const elsewhere = {'address': 'https://push.example.org/up'};
     final core = MockUsirApp(session: signedIn);
     final push = await start(core);
-    await say('address', {'address': 'https://push.example.org/up'});
+    asked.clear();
+    await say('address', elsewhere);
     expect(push.problem.value, NoticeProblem.serviceNotSupported);
     expect(core.pushApi.target, isNull);
+    expect(asked, [('refuse', null)]);
+
+    // The user has installed another distributor in the meantime.
+    asked.clear();
+    await comeBack();
+    expect(asked, [('allowed', null), ('register', key)]);
+    asked.clear();
+    anotherDistributor = true;
+    await say('address', elsewhere);
+    expect(asked, [('refuse', null), ('allowed', null), ('register', key)]);
+    await say('address', {'address': address});
+    expect(push.problem.value, isNull);
+    expect(core.pushApi.target, const PushTarget.webPush(endpoint: address));
+  });
+
+  test('a bug in one round does not end the next ones', () async {
+    final reported = <Object>[];
+    final report = FlutterError.onError;
+    FlutterError.onError = (details) => reported.add(details.exception);
+    addTearDown(() => FlutterError.onError = report);
+    possible = ['a way that nobody knows'];
+    await start(MockUsirApp(session: signedIn));
+    expect(reported, [isArgumentError]);
+    possible = ['google'];
+    await comeBack();
+    expect(asked, [('allow', null), ('register', key)]);
   });
 
   test('a withdrawn address is replaced', () async {
@@ -172,6 +213,11 @@ void main() {
   test('the user chooses another way', () async {
     final core = MockUsirApp(session: signedIn);
     final push = await start(core);
+    await say('none');
+    expect(push.problem.value, NoticeProblem.noService);
+    await push.choose(null);
+    expect(push.problem.value, isNull);
+    await settle();
     await say('address', {'address': address});
     expect(push.ways.value.possible, [NoticeWay.google]);
     expect(push.ways.value.chosen, isNull);

@@ -17,7 +17,7 @@
 
 1. **谷歌和 UnifiedPush 用同一种推送**：加密的网页推送（Web Push，[RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) 和 [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)）。App 向手机上的谷歌服务要地址时，交出网关的 VAPID 公钥，得到一个 `https://fcm.googleapis.com/…` 的地址，以后和别的推送服务一样用。不用 Firebase 的组件，不建 Firebase 项目。登记时写什么，见[推送的约定](../../contracts/events/push/README.md)。
 2. **解密的密钥由核心库生成和保管**（`core/usir-notify/src/webpush.rs`），放在手机的安全存储里，Kotlin 和 Dart 都拿不到；每次登录换一套，退出时删掉。推送来了，Kotlin 把整段密文交给核心库，得到房间和消息的编号，再照 [ADR 0023](0023-notification-extension.md) 去读那条消息。
-3. **按这个顺序选：谷歌，UnifiedPush，自己保持连接。** 前两条都登记不上时，App 告诉用户有第三条，由用户打开。用户也可以自己换：国内有的手机装着谷歌服务，却连不上谷歌。
+3. **按这个顺序选：谷歌，UnifiedPush，自己保持连接。** 前两条都登记不上时，App 告诉用户有第三条，由用户打开。用户也可以自己换：国内有的手机装着谷歌服务，却连不上谷歌。分发应用用的推送服务，网关不送时，App 退掉那个地址，换手机上的下一个分发应用；都不行才告诉用户，用户回到 App 时从头再试一遍。
 4. **网关给安卓的推送都标成紧急**（`Urgency: high`），不看服务器写的 `prio`。手机睡着时，谷歌只马上送紧急的，别的等手机醒来才送。Sygnal 发网页推送时只会写 `normal` 和 `low`，要由 WP1 加上。反过来，每一条推送都要让用户看到一条通知，否则谷歌会把这个 App 的推送[降成普通的](https://firebase.google.com/docs/cloud-messaging/android-message-priority)；免打扰的会话本来就不发推送。
 5. **自己保持连接时，另开一条只问“有没有新消息”的同步**，不用 App 自己的那一条：
    - 用服务器的简化滑动同步（MSC4186），单独的 `conn_id`，不带任何扩展，每个房间只要最新一条。它不拿走服务器给 App 留着的设备间消息；用普通的 `/sync` 会拿走，加密的消息就再也解不开。

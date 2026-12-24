@@ -105,6 +105,8 @@ class PhonePush {
   /// app again. The app remembers it.
   Future<void> choose(NoticeWay? way) async {
     await _system.invokeMethod<void>('choose', way?.name);
+    // That was about the way from before.
+    _problem.value = null;
     await _tell((push) => push.unregister());
     _registered = false;
     _update();
@@ -128,8 +130,20 @@ class PhonePush {
     _ => false,
   };
 
-  /// One after the other: the user can take a while to answer.
-  void _update() => _updating = _updating.then((_) => _registerOrNot());
+  /// One after the other: the user can take a while to answer. A bug in one
+  /// is reported like any uncaught error, and the next one runs all the same.
+  void _update() => _updating = _updating
+      .then((_) => _registerOrNot())
+      .catchError(
+        (Object error, StackTrace stack) => FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'usir_app',
+            context: ErrorDescription('while registering for pushes'),
+          ),
+        ),
+      );
 
   Future<void> _registerOrNot() async {
     await _lookUpWays();
@@ -205,9 +219,12 @@ class PhonePush {
     try {
       await what(_core.push());
     } on UsirError catch (error) {
-      if (error.code == 'USIR_PUSH_SERVICE_NOT_SUPPORTED') {
-        _problem.value = NoticeProblem.serviceNotSupported;
-      }
+      if (error.code != 'USIR_PUSH_SERVICE_NOT_SUPPORTED') return;
+      _problem.value = NoticeProblem.serviceNotSupported;
+      // Tried again when the user comes back to the app, or at once by way of
+      // another distributor.
+      _registered = false;
+      if (await _system.invokeMethod<bool>('refuse') ?? false) _update();
     }
   }
 

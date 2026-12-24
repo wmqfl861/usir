@@ -83,6 +83,7 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 unregister()
                 result.success(null)
             }
+            "refuse" -> result.success(UnifiedPush.refuse(context))
             "show" -> {
                 MessageNotice.show(context, call.arguments as String)
                 result.success(null)

@@ -34,7 +34,9 @@ internal object UnifiedPush {
         val here = distributors(context)
         val kept = kept(context)
         val before = kept.getString("distributor", null)
-        val distributor = before?.takeIf(here::contains) ?: here.firstOrNull() ?: return false
+        val refused = kept.getStringSet("refused", null).orEmpty()
+        val distributor =
+            before?.takeIf(here::contains) ?: here.firstOrNull { it !in refused } ?: here.firstOrNull() ?: return false
         // The same token gets the same address again; an address is bound to one VAPID key.
         val token =
             token(context)?.takeIf { distributor == before && vapidKey == kept.getString("vapid", null) }
@@ -52,6 +54,21 @@ internal object UnifiedPush {
             putExtra("vapid", vapidKey)
             putExtra("message", name)
         }
+        return true
+    }
+
+    /**
+     * The gateway does not send to the push service of the distributor: gives its address up.
+     * Whether there is another distributor to ask, which is then the next one. Once all have
+     * been refused it begins with the first again: the user may have given it another service.
+     */
+    fun refuse(context: Context): Boolean {
+        val kept = kept(context)
+        val distributor = kept.getString("distributor", null) ?: return false
+        val refused = kept.getStringSet("refused", null).orEmpty() + distributor
+        unregister(context)
+        if (distributors(context).all(refused::contains)) return false
+        kept.edit().putStringSet("refused", refused).apply()
         return true
     }
 
