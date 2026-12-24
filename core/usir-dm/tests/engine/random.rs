@@ -565,6 +565,9 @@ impl Run {
         let community = Service::new(&mut world).community(&mut world, &members);
         for phone in &phones {
             world.show_app(phone, shown);
+            // A chat that comes with the first sync of a phone is taken for
+            // one from before it.
+            world.sync(phone);
         }
         Self {
             world,
@@ -1028,9 +1031,10 @@ impl Run {
         self.phones.insert(i, new);
         self.moved_on[i] = true;
         self.locked[i] = locked;
+        let mut unclear = Vec::new();
         match to {
             Move::Archive => self.hold(i),
-            Move::Backup(import) => self.take_in(i, &backup.rows, import),
+            Move::Backup(import) => unclear = self.take_in(i, &backup.rows, import),
             Move::Server { .. } => {
                 self.start_from_server(i);
                 self.check_restored(i, if locked { Vec::new() } else { recorded });
@@ -1046,6 +1050,7 @@ impl Run {
             true => (backup.read, backup.allowed),
             false => Default::default(),
         };
+        self.read[i].extend(unclear.into_iter().map(|id| (id, None)));
         self.full[i] = false;
         self.expires[i] = false;
     }
@@ -1149,7 +1154,8 @@ impl Run {
             locked: self.locked[i],
             ended,
         };
-        self.take_in(i, &backup.rows, import);
+        let unclear = self.take_in(i, &backup.rows, import);
+        self.read[i].extend(unclear.into_iter().map(|id| (id, None)));
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         for message in self.come_back(i, &ids) {
             if let Some(kept) = backup.allowed.get(&message) {
@@ -1158,8 +1164,11 @@ impl Run {
         }
     }
 
-    /// Phone `i` takes in the rows of a backup.
-    fn take_in(&mut self, i: usize, rows: &[ArchiveRow], import: Import) {
+    /// Phone `i` takes in the rows of a backup. Gives the chats of which it
+    /// may count too many messages as unread: the import ended early, and
+    /// some that the count of the backup has came from the server, too, while
+    /// the app was open.
+    fn take_in(&mut self, i: usize, rows: &[ArchiveRow], import: Import) -> Vec<ConversationId> {
         let Import {
             from, synced, ended, ..
         } = import;
@@ -1170,9 +1179,25 @@ impl Run {
             let shown = self.phones[i].chats().into_iter();
             self.incoming[i].extend(shown.map(|chat| chat.id));
         }
+        let mut unclear = Vec::new();
         if let Some(ended) = ended {
-            let first = &rows[..ended.index(rows.len() + 1)];
+            let (first, rest) = rows.split_at(ended.index(rows.len() + 1));
+            let mut missing: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+            for row in rest {
+                if let ArchiveRow::Message(message) = row {
+                    let of_chat = missing.entry(&message.conversation).or_default();
+                    of_chat.insert(&message.id);
+                }
+            }
+            // Of these the phone keeps its own count.
+            missing.retain(|id, _| self.world.archived(&self.phones[i], id).is_empty());
             self.world.import(&mut self.phones[i], first, from);
+            for (id, missing) in missing {
+                let there = self.world.archived(&self.phones[i], id);
+                if there.iter().any(|message| missing.contains(&message.id)) {
+                    unclear.push(id.clone());
+                }
+            }
         }
         let imported = self.world.import(&mut self.phones[i], rows, from);
         assert_eq!(imported.skipped, 0);
@@ -1183,6 +1208,7 @@ impl Run {
             if synced { counted >= held } else { counted == held },
             "{user}: {counted}, not {held}"
         );
+        unclear
     }
 
     /// Notes which messages of phone `i` wait for the user.
@@ -1851,6 +1877,8 @@ impl Run {
         for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
                 if chat.alerts.contains(&ChatAlert::PeerUnconfirmed) {
+                    // The page where the user confirms an account checks it.
+                    self.world.check_elsewhere(&self.phones[i], peer_of(&chat));
                     self.confirm(i, self.place(peer_of(&chat)));
                 }
             }
