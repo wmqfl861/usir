@@ -936,6 +936,12 @@ def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
     assert status == 200, login
     assert login["user_id"] == first["user_id"] and login["device_id"] == first["device_id"]
     old_token = login["access_token"]
+    # A key identity starts with no name, and never the account ID (R07-30): Synapse falls
+    # back to the localpart only when the display name is None, and we register with "".
+    status, _, profile = server.request(
+        "GET", f"/_matrix/client/v3/profile/{first['user_id']}", token=old_token
+    )
+    assert (status, profile) == (200, {})
     # The same token again: used up.
     assert token_login(server, first)[0] == 403
 
@@ -1054,6 +1060,11 @@ def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None
     status, login = token_login(server, first)
     assert status == 200, login
     assert login["user_id"] == first["user_id"]
+    # A fresh account has no display name — above all not the account ID (R07-30).
+    status, _, profile = server.request(
+        "GET", f"/_matrix/client/v3/profile/{first['user_id']}", token=login["access_token"]
+    )
+    assert (status, profile) == (200, {})
 
     other = email_login(server, smtp, "integration.bob@example.org")
     assert other["user_id"] != first["user_id"]
