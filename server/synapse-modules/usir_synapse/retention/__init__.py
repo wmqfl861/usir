@@ -10,6 +10,8 @@ retention support only filters what clients get. Never decrypts anything.
   the deletion of this server's copies of communities dissolved on their server: the
   channels minutes later, for which a round comes early, the space after
   ``community.dissolved_days``.
+- ``left``: which rooms go because nobody of this server is in them any more, above all
+  private chats that were deleted.
 - ``copies``: which community each such copy belongs to and which communities were
   dissolved, written down while the rooms' state is there (``store``, ``migrations/``).
 - ``existence``: asks the communities' servers once a day whether they were dissolved,
@@ -38,6 +40,7 @@ from usir_synapse.retention.existence import Existence, federation_join_info
 from usir_synapse.retention.guard import ExpiredEvents
 from usir_synapse.retention.history import History
 from usir_synapse.retention.hours import Hours
+from usir_synapse.retention.left import LeftRooms
 from usir_synapse.retention.policy import DAY_MS, Days
 from usir_synapse.retention.purger import Dissolved, Purger, RoundStats, creator_of
 from usir_synapse.retention.rooms import RoomPolicies
@@ -125,6 +128,13 @@ class Retention:
         self.copies = Copies(ctx.api, ctx.rooms, self.store, ctx.api.server_name, ctx.clock_ms)
         self.hours = Hours(self.store, ctx.clock_ms)
         self.guard = ExpiredEvents(self.policies, self.copies, self.hours, ctx.clock_ms)
+        left = LeftRooms(
+            ctx.api,
+            ctx.config.service_localpart,
+            creator_of=partial(creator_of, ctx.api),
+            day_ms=lambda: int(t.get("retention.day_ms")),
+            clock_ms=ctx.clock_ms,
+        )
         self.purger = Purger(
             ctx.api,
             ctx.admin,
@@ -132,6 +142,7 @@ class Retention:
             self.store,
             self.hours,
             History(ctx.api),
+            left,
             creator_of=partial(creator_of, ctx.api),
             delete_room=partial(delete_room, ctx.api),
             dissolved=self.dissolved,
@@ -225,7 +236,8 @@ class Retention:
         logger.info(
             "purge round over %d rooms took %d ms, the slowest %d ms, %d rooms of a second"
             " or more %d ms together: %d purged, %d with nothing to purge, %d with nothing"
-            " due, %d kept, %d copies deleted, %d failed; %d messages that no purge gets to"
+            " due, %d kept, %d copies deleted, %d deleted that nobody here was in any more, %d"
+            " failed; %d messages that no purge gets to"
             " lost their content; %d expired events from other servers refused since the"
             " last round",
             stats.rooms,
@@ -238,6 +250,7 @@ class Retention:
             stats.quiet,
             stats.kept,
             stats.deleted,
+            stats.left,
             stats.failed,
             stats.stripped,
             self.guard.take_refused(),

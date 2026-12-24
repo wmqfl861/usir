@@ -22,8 +22,15 @@ class FakeSynapse:
 
     def __init__(self, rooms: dict[str, list[str]]) -> None:
         self.rooms = rooms
+        #: Who came into each room, which a purge does not touch.
+        self.log = {room_id: list(users) for room_id, users in rooms.items()}
         self.unsubscribed: set[str] = set()
         self.failure: Exception | None = None
+        self.db_pool = SimpleNamespace(simple_delete=self._simple_delete)
+
+    async def _simple_delete(self, table: str, keyvalues: dict[str, str], desc: str) -> int:
+        assert table == "current_state_delta_stream" and set(keyvalues) == {"room_id"}
+        return len(self.log.pop(keyvalues["room_id"], []))
 
     async def get_users_in_room(self, room_id: str) -> list[str]:
         return self.rooms.get(room_id, [])
@@ -55,6 +62,16 @@ def test_a_room_goes_with_its_members_and_new_devices_of_strangers_are_no_longer
     # Synapse asks for the devices of @cat anew; @dan's server still tells it about them.
     assert synapse.unsubscribed == {CAT}
     resolve(delete_room(api, "!over"))  # it is gone already
+
+
+def test_the_log_of_who_came_and_went_goes_too_and_first() -> None:
+    """Nobody asks for the deletion again once the room is gone."""
+    api, synapse = start({"!over": [ANN, CAT], "!dm": [ANN, DAN]})
+    synapse.failure = RuntimeError("database gone")
+    with pytest.raises(RuntimeError):
+        resolve(delete_room(api, "!over"))
+    assert "!over" in synapse.rooms
+    assert synapse.log == {"!dm": [ANN, DAN]}
 
 
 def test_what_synapse_says_of_a_failed_deletion_gets_through() -> None:
