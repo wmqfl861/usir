@@ -11,11 +11,12 @@
 
 use std::collections::BTreeSet;
 
+use usir_types::media::InCommunity;
 use usir_types::server_api::{
     CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
     ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
 };
-use usir_types::{CommunityRef, EventId, JoinMode, RoomId};
+use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, RoomId};
 
 use super::*;
 use crate::matrix::KnownCommunity;
@@ -501,14 +502,19 @@ impl FakeServerApi {
 /// A file of `user` with `size` bytes, for [`FakeServer::add_file`]:
 /// `name` tells it from the others of the community, and gives the order of
 /// the list. It is in the channel `channel_key` with a message.
+///
+/// # Panics
+///
+/// Panics when `name` cannot be in the address of a file.
 pub fn file_of(user: &UserId, name: &str, channel_key: &str, size: u64, uploaded: Timestamp) -> CommunityFile {
     CommunityFile {
         claim_id: name.to_owned(),
-        mxc_uri: format!("mxc://{}/{name}", user.server_name().unwrap_or("a.server")),
+        uri: MediaUri::parse(&format!("mxc://{}/{name}", user.server_name().unwrap_or("a.server")))
+            .expect("the address of a file"),
+        used_for: InCommunity::Channel(channel_key.to_owned()),
         size,
         user_id: user.clone(),
         uploaded,
-        channel_key: Some(channel_key.to_owned()),
         event_id: Some(EventId::new(format!("${name}"))),
     }
 }

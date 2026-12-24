@@ -262,13 +262,14 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesAnswer => '你的回答';
 
   @override
-  String get communitiesAnswerSeen => '回答不加密，审核的人看得到，经手的服务器也看得到。';
+  String get communitiesAnswerSeen =>
+      '回答不加密，除了审核的人，社群里别的人和经手的服务器也可能看到。申请处理完或者撤回以后就删掉。';
 
   @override
   String get communitiesJoinSeen => '加入以后，社群里的人会看到你的名字和头像，也查得到你的账号 ID。';
 
   @override
-  String get communitiesApplySeen => '审核的人会看到你的名字和账号 ID。';
+  String get communitiesApplySeen => '审核的人会看到你的名字和账号 ID，社群里别的人也查得到。';
 
   @override
   String communitiesOwnNameless(String name) {
