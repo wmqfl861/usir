@@ -78,9 +78,15 @@ enum Told {
 
 impl DeviceIdentity {
     /// How far replacing the key of the logged-in key identity is; `None` for
-    /// any other account. Asks no server, and works while the phone is locked.
+    /// any other account, and when nobody can read the key here any more, which
+    /// [`Self::standing`] says. Asks no server, and works while the phone is
+    /// locked.
     pub async fn replacement(&self) -> Result<Replacement> {
-        let Some(public) = self.public().await? else {
+        let public = match self.public().await {
+            Err(error) if own::is_unusable(&error) => None,
+            public => public?,
+        };
+        let Some(public) = public else {
             return Ok(Replacement::None);
         };
         if self.is_replacing(&public).await? {
@@ -213,6 +219,16 @@ impl DeviceIdentity {
         }
     }
 
+    /// Whether [`Self::replace_key`] has anything to do, and may. Fails as that
+    /// does with `NotFound` and [`BACKUP_UNCHECKED`](key_codes::BACKUP_UNCHECKED).
+    pub async fn may_replace_key(&self) -> Result<()> {
+        match self.replacement().await? {
+            Replacement::None => Err(none_waits()),
+            Replacement::Prepared { backed_up: false } => Err(unchecked()),
+            Replacement::Prepared { backed_up: true } | Replacement::UnderWay => Ok(()),
+        }
+    }
+
     /// Puts the new key that waits in the place of the present one, or goes on
     /// with that after it stopped (steps 2 to 5). `server` is that of the
     /// account, logged in as this device, and `stages` hears how far it is.
@@ -247,13 +263,7 @@ impl DeviceIdentity {
         match &public.next {
             _ if self.is_replacing(&public).await? => {}
             None => return Err(none_waits()),
-            Some(next) if !next.new.backed_up => {
-                return Err(UsirError::new(
-                    ErrorKind::Conflict,
-                    key_codes::BACKUP_UNCHECKED,
-                    "the user has not shown yet that they have a backup of the new key",
-                ));
-            }
+            Some(next) if !next.new.backed_up => return Err(unchecked()),
             Some(next) => {
                 stages(ReplacementStage::Submit);
                 opener = Opener::with(self.begin(next).await?);
@@ -326,6 +336,12 @@ impl DeviceIdentity {
             Err(error) => return Err(error),
         };
 
+        if matches!(told, Told::TakenAndReplaced) {
+            // First: stopped after the next step, this device would go on.
+            let mut renewal = Renewal::of_a_new_key(&key);
+            renewal.is_replaced_again();
+            self.keep_renewal(&renewal).await?;
+        }
         {
             let mut known = self.own.lock().await;
             *known = None;
@@ -335,9 +351,6 @@ impl DeviceIdentity {
         // same, and goes once everything is anew.
         let _ = own::delete_replaced_seed(&*self.secrets).await;
         if matches!(told, Told::TakenAndReplaced) {
-            let mut renewal = Renewal::of_a_new_key(&key);
-            renewal.is_replaced_again();
-            self.keep_renewal(&renewal).await?;
             return Err(superseded());
         }
         opener.is(next.0.recovery()?).await;
@@ -360,7 +373,7 @@ impl DeviceIdentity {
         };
         match server.verify_key(&login).await {
             Ok(granted) if granted.user_id == *next.user_id() => Ok(Told::Taken),
-            Ok(_) => Ok(Told::NotTaken),
+            Ok(_) => Err(UsirError::internal("the server has the new key for another account")),
             Err(error) if error.code == USIR_AUTH_KEY_SUPERSEDED => Ok(Told::TakenAndReplaced),
             Err(error) if error.code == USIR_AUTH_KEY_NOT_REGISTERED => Ok(Told::NotTaken),
             Err(error) => Err(why_refused(error, server, now)),
@@ -401,6 +414,15 @@ impl DeviceIdentity {
 /// No new key waits to replace the present one.
 fn none_waits() -> UsirError {
     UsirError::not_found("no new key waits to replace the present one")
+}
+
+/// The user could lose the account with the new key.
+fn unchecked() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        key_codes::BACKUP_UNCHECKED,
+        "the user has not shown yet that they have a backup of the new key",
+    )
 }
 
 /// The account has another key than this device by now.

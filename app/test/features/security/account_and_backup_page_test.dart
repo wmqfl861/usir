@@ -158,6 +158,15 @@ void main() {
       await settle(tester);
       expect(find.text(atIt), findsNothing);
     }
+
+    // While the key is replaced the row about that says it.
+    final phone = MockPhone.keyIdentity();
+    await showOn(tester, phone, page());
+    phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
+    await settle(tester);
+    expect(phone.security.value.encryption, EncryptionState.settingUp);
+    expect(find.text(atIt), findsNothing);
+    expect(find.text('正在换'), findsOneWidget);
   });
 
   testWidgets('says what is set, and what is not', (tester) async {

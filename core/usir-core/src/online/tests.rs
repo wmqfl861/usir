@@ -12,6 +12,7 @@ mod moving;
 mod notices;
 mod profile;
 mod quiet;
+mod replacing;
 mod reset;
 mod restoring;
 mod security;

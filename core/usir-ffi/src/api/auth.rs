@@ -759,7 +759,7 @@ impl AuthApi {
     /// lower case or an account is logged in.
     pub async fn create_key_identity(&self, server: String, language: MnemonicLanguage) -> Result<NewKey, UsirError> {
         let key = self.core.account.create_key(&server, language.into()).await?;
-        Ok(NewKey::waiting(&self.core, &key))
+        Ok(NewKey::of(&key, &self.core.key_backup))
     }
 
     /// The key identity that waits on this phone, after the app was closed;
@@ -777,7 +777,7 @@ impl AuthApi {
     /// with that.
     pub async fn unregistered_key_identity(&self) -> Result<Option<NewKey>, UsirError> {
         let waiting = self.core.account.waiting_key().await?;
-        Ok(waiting.map(|key| NewKey::waiting(&self.core, &key)))
+        Ok(waiting.map(|key| NewKey::of(&key, &self.core.key_backup)))
     }
 
     /// Drops the key identity that waits on this phone, or one that cannot

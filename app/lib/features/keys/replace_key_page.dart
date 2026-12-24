@@ -23,7 +23,9 @@ import 'replace_key_parts.dart';
 /// do, has the user make a backup of the new key, and puts it in place.
 ///
 /// The core library keeps how far this has come, also when the app is
-/// closed ([SecurityState.keyReplacement]), and the page begins there.
+/// closed ([SecurityState.keyReplacement]), and the page begins there. Once
+/// the server has been told, it goes on by itself, whether the user stays
+/// here or not.
 class ReplaceKeyPage extends StatefulWidget {
   const ReplaceKeyPage({super.key});
 
@@ -128,7 +130,11 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
   }
 
   Future<void> _onReplace() async {
-    if (!await _isOwner() || !mounted) return;
+    if (await _isOwner() && mounted) await _goOn();
+  }
+
+  /// Puts it in place, or goes on with that, which nobody can stop any more.
+  Future<void> _goOn() async {
     final security = CoreScope.of(context).security();
     final isDone = await _replace.run(() async {
       final task = await security.replaceKey();
@@ -154,16 +160,22 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
 
   Widget _page(BuildContext context, SecurityState state) {
     if (_isDone) return const KeyReplacedPage();
-    if (_replace.running) return ReplacingKeyPage(task: _replace);
-    if (_replace.error?.code == UsirErrorCodes.authKeyRotationConflict) {
+    if (_replace.error?.code
+        case UsirErrorCodes.authKeyRotationConflict ||
+            UsirErrorCodes.authKeySuperseded) {
       return const AccountTakenPage();
     }
+    if (_replace.running || state.keyReplacement == KeyReplacement.underWay) {
+      return ReplacingKeyPage(task: _replace, goOn: _goOn);
+    }
+    if (state.alerts.contains(SecurityAlert.keyReplaced)) {
+      return const KeyReplacedPage();
+    }
     return switch (state.keyReplacement) {
-      KeyReplacement.underWay => _halfWay(context),
       // Under the first backup the page stays what the user came from.
       KeyReplacement.prepared when !_make.running =>
         _isBackedUp ? _ready(context) : _waiting(context),
-      KeyReplacement.none || KeyReplacement.prepared => _before(context, state),
+      _ => _before(context, state),
     };
   }
 
@@ -245,23 +257,6 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
     busy: _drop.running,
     onPressed: _open.running ? null : _onDrop,
   );
-
-  /// It stopped before it was done, and only going on helps.
-  Widget _halfWay(BuildContext context) {
-    final texts = KeysLocalizations.of(context);
-    return StepPage(
-      heading: texts.keysReplaceHalf,
-      intro: texts.keysReplaceHalfText,
-      actions: [
-        UsirButton(
-          key: const Key('replaceKey.go'),
-          label: texts.keysReplaceGoOn,
-          onPressed: _onReplace,
-        ),
-      ],
-      children: [?_error(context, _replace.error)],
-    );
-  }
 
   static Widget? _error(BuildContext context, UsirError? error) => error == null
       ? null

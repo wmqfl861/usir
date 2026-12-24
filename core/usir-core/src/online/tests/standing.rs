@@ -31,6 +31,17 @@ impl App {
         let (account, suspension) = (self.account.clone(), suspension.clone());
         eventually(move || account.state().suspension == suspension)
     }
+
+    /// The operator suspends the account, or lets it go on, and what works for
+    /// it on this phone goes by that.
+    pub(super) async fn is_told(&self, world: &World, suspension: Option<Suspension>) {
+        world.server.set_suspension(&self.user_id(), suspension.clone());
+        takes(world, SECOND, self.knows(&suspension)).await;
+        in_time(world, || async {
+            self.modules().await.suspended == suspension.is_some()
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

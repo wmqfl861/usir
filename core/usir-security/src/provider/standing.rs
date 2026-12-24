@@ -53,6 +53,7 @@ impl DeviceIdentity {
                 (news.rebuilt, Concern::IdentityRebuilt),
                 (news.lost, Concern::EarlierMessagesLost),
                 (news.needs_update, Concern::UpdateNeeded),
+                (news.replaced, Concern::KeyReplaced),
             ]
             .into_iter()
             .filter_map(|(is_there, concern)| is_there.then_some(concern)),
@@ -91,6 +92,7 @@ impl DeviceIdentity {
             Concern::OldKeyUsed => self.note(Notes::told).await,
             Concern::IdentityRebuilt => self.tell(|news| news.rebuilt = false, None).await,
             Concern::EarlierMessagesLost => self.tell(|news| news.lost = false, None).await,
+            Concern::KeyReplaced => self.tell(|news| news.replaced = false, None).await,
             Concern::KeyLeaked | Concern::IdentityReplaced | Concern::KeyUnreadable | Concern::UpdateNeeded => Ok(()),
         }
     }

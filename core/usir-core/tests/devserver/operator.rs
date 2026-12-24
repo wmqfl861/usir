@@ -26,9 +26,9 @@ use futures::{FutureExt, StreamExt};
 use usir_dm::engine::{ChatAlert, Progress, WaitsFor};
 use usir_dm::events::PEER_RECORD;
 use usir_dm::view::ChatView;
+use usir_types::ConversationId;
 use usir_types::crypto::CrossSigningReset;
 use usir_types::matrix::{EventEncryption, codes};
-use usir_types::{ConversationId, IdentityProvider};
 
 use super::account::Phone;
 use super::apps::{eventually, run};
@@ -68,17 +68,6 @@ impl App {
             !progress.is_empty() && progress.iter().all(|message| message.progress == waits)
         })
         .await;
-    }
-
-    /// The user has asked `peer` in some other way, and confirms the identity
-    /// that their account shows.
-    async fn confirms(&self, peer: &UserId) {
-        let confirmed = self.online.with(|modules| async move {
-            let seen = modules.identity.check_contact(peer).await?;
-            let shown = seen.shown().expect("the account has an identity");
-            modules.identity.confirm_contact(peer, &shown).await
-        });
-        confirmed.await.unwrap();
     }
 
     /// The user says that it is `peer` whom `chat` is with.

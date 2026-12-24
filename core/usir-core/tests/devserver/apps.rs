@@ -16,7 +16,7 @@ use usir_security::provider::SetUp;
 use usir_testkit::block_on;
 use usir_types::archive::Window;
 use usir_types::clock::timeout;
-use usir_types::{Archive, ConversationId};
+use usir_types::{Archive, ConversationId, IdentityProvider};
 
 use super::account::Phone;
 use super::online::App;
@@ -137,6 +137,17 @@ impl App {
             .online
             .with(|modules| async move { modules.chats.accept(chat, false).await });
         accepted.await.unwrap();
+    }
+
+    /// The user has asked `peer` in some other way, and confirms the identity
+    /// that their account shows.
+    pub(super) async fn confirms(&self, peer: &UserId) {
+        let confirmed = self.online.with(|modules| async move {
+            let seen = modules.identity.check_contact(peer).await?;
+            let shown = seen.shown().expect("the account has an identity");
+            modules.identity.confirm_contact(peer, &shown).await
+        });
+        confirmed.await.unwrap();
     }
 
     pub(super) async fn send(&self, chat: &ConversationId, body: &str) {

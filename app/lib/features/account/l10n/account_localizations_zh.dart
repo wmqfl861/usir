@@ -700,7 +700,7 @@ class AccountLocalizationsZh extends AccountLocalizations {
   }
 
   @override
-  String get accountNoticeKeyReplacement => '密钥换到一半，发不了加密的消息';
+  String get accountNoticeKeyReplacement => '正在换密钥，加密的消息换完再发';
 
   @override
   String get accountNoticeNotHeld => '这台手机还读不了加密的消息';

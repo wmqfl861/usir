@@ -5,8 +5,8 @@
 // a recovery key, goes through the three tabs, looks at the account, checks
 // its backup, changes settings, sets up the encryption anew, comes back with a
 // backup file, changes phones, with the keys from the server or from the phone
-// before, logs out and deletes accounts, the same scenarios as on the mock core
-// in test/shell/.
+// before, replaces a key, logs out and deletes accounts, the same scenarios as
+// on the mock core in test/shell/.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -31,6 +31,7 @@ import '../test/scenarios/google_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
+import '../test/scenarios/replace_key.dart';
 import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
 import '../test/support/core_harness.dart';
@@ -89,8 +90,10 @@ void main() {
         other: (await tester.runAsync(_open))!,
         words: words,
         server: devServer,
+        system: files,
       );
     }
+    await replaceKey(tester, words: words, server: devServer);
     await deleteKeyIdentity(tester);
   });
 

@@ -307,9 +307,20 @@ impl OwnKey {
     }
 
     /// Stores it in place of what there is. Of the same key, a key that is
-    /// about to replace it stays.
+    /// about to replace it stays. When it is that key itself, and has been
+    /// submitted, it comes to its place ([`accept_next`]): the server has
+    /// taken it.
     pub(crate) async fn store(&self, secrets: &dyn SecretStore) -> Result<()> {
         let before = Public::read(secrets).await?;
+        if let Some(before) = &before
+            && before.has_submitted(&self.own)
+        {
+            put_missing_seed(secrets, before.place.other(), &self.seed).await?;
+            accept_next(secrets, &self.own.chain.current_key()).await?;
+            // It opens nothing any more, and when this fails it is nobody's.
+            let _ = delete_replaced_seed(secrets).await;
+            return Ok(());
+        }
         let place = before.as_ref().map_or(Place::First, |before| before.place);
         match &before {
             Some(_) => put_missing_seed(secrets, place, &self.seed).await?,
@@ -374,6 +385,13 @@ impl Public {
     pub(crate) async fn read(secrets: &dyn SecretStore) -> Result<Option<Self>> {
         let secret = get(secrets, SECRET_NAME).await?;
         secret.map(|secret| Self::from_secret(&secret)).transpose()
+    }
+
+    /// Whether `own` is the account here with the key that is about to replace
+    /// the current one, and the server may have taken that.
+    pub(crate) fn has_submitted(&self, own: &Own) -> bool {
+        let next = self.next.as_ref().filter(|next| next.submitted);
+        own.user_id == self.own.user_id && next.is_some_and(|next| next.chain == own.chain)
     }
 
     fn to_secret(&self) -> SecretBytes {
@@ -719,7 +737,7 @@ pub(crate) mod tests {
     }
 
     /// The key `byte`, which is to replace `key`.
-    fn successor(key: &OwnKey, byte: u8) -> OwnKey {
+    pub(crate) fn successor(key: &OwnKey, byte: u8) -> OwnKey {
         key.successor(seed(byte), MnemonicLanguage::English, now()).unwrap()
     }
 

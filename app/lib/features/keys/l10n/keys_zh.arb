@@ -573,9 +573,9 @@
   "@keysReplaceKeepOld": {
     "description": "Above keysReplaceKeepOldText"
   },
-  "keysReplaceKeepOldText": "换到一半的时候，说不准哪一份能登录。等这里说换好了，再把原来的销毁。",
+  "keysReplaceKeepOldText": "换完以前，说不准哪一份能登录。等手机说换好了，再把原来的销毁。",
   "@keysReplaceKeepOldText": {
-    "description": "Before the user puts the new key in place"
+    "description": "Below keysReplaceKeepOld: the old backup may still be the one that logs in until the new key is in place"
   },
   "keysReplaceGo": "现在换上",
   "@keysReplaceGo": {
@@ -585,9 +585,9 @@
   "@keysReplacing": {
     "description": "Heading while the new key goes in place"
   },
-  "keysReplacingText": "可能要几分钟。请连着网，不要关掉 App。换完以前，这台手机发不了加密的消息。",
+  "keysReplacingText": "可能要几分钟，请连着网。可以离开这一页，手机会自己接着换，换好了告诉你。换完以前，加密的消息先等着，新的和原来的备份都要留着。",
   "@keysReplacingText": {
-    "description": "Below keysReplacing"
+    "description": "On the page that shows how far replacing the key has come: the user may leave it, because the phone goes on by itself and says so when it is done; what waits until then"
   },
   "keysReplacingSubmit": "正在告诉服务器",
   "@keysReplacingSubmit": {
@@ -601,21 +601,9 @@
   "@keysReplacingMessages": {
     "description": "What goes on: the keys of earlier messages come from the server and are stored again under the new key"
   },
-  "keysReplacePause": "先停下",
-  "@keysReplacePause": {
-    "description": "Button: stops replacing the key for now"
-  },
-  "keysReplaceHalf": "密钥换到一半",
-  "@keysReplaceHalf": {
-    "description": "Heading: replacing the key has stopped half way"
-  },
-  "keysReplaceHalfText": "服务器可能已经收到了，所以不能撤回，只能接着换完。换完以前，这台手机发不了加密的消息；新的和原来的备份都要留着。",
-  "@keysReplaceHalfText": {
-    "description": "Below keysReplaceHalf"
-  },
-  "keysReplaceGoOn": "接着换",
+  "keysReplaceGoOn": "看看换到哪里了",
   "@keysReplaceGoOn": {
-    "description": "Button: goes on replacing the key"
+    "description": "Button that leads to the page that shows how far replacing the key has come"
   },
   "keysReplaced": "新的密钥换好了",
   "@keysReplaced": {
@@ -681,9 +669,9 @@
   "@keysReplaceRowWaiting": {
     "description": "Beside keysReplace: a new key waits on the phone"
   },
-  "keysReplaceRowHalf": "换到一半",
+  "keysReplaceRowHalf": "正在换",
   "@keysReplaceRowHalf": {
-    "description": "Beside keysReplace: it has stopped half way"
+    "description": "Value of the row that leads to replacing the key: the phone is putting the new one in place"
   },
   "keysBackupSaveAnother": "对的那一份找不到了，就在这台手机上再存一份密钥文件。",
   "@keysBackupSaveAnother": {

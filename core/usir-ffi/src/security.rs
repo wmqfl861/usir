@@ -3,14 +3,13 @@
 //! Between C1 and how safe the account is, as `usir-core` finds it.
 
 use usir_core::online::{AccountDevice, Encryption, Security};
-use usir_security::provider::{Concern, KeyInBackup, Recovery};
+use usir_security::provider::{Concern, KeyInBackup, Recovery, Replacement, ReplacementStage};
 
 use crate::api::security::{
     self, EncryptionState, KeyBackupCheck, KeyReplacement, OwnLink, RecoveryState, SecurityAlert, SecurityState,
 };
+use crate::api::task::TaskProgress;
 
-/// Not all alerts can come yet: those about replacing the key do once WP4
-/// brings that in, together with [`KeyReplacement`].
 pub(crate) fn security_state(security: &Security) -> SecurityState {
     // The most urgent first, as in the enum.
     let mut alerts: Vec<_> = security.concerns.iter().map(alert).collect();
@@ -32,7 +31,11 @@ pub(crate) fn security_state(security: &Security) -> SecurityState {
             Some(Recovery::Key) => RecoveryState::Key,
             Some(Recovery::Password) => RecoveryState::Password,
         },
-        key_replacement: KeyReplacement::None,
+        key_replacement: match security.key_replacement {
+            Replacement::None => KeyReplacement::None,
+            Replacement::Prepared { .. } => KeyReplacement::Prepared,
+            Replacement::UnderWay => KeyReplacement::UnderWay,
+        },
         alerts,
     }
 }
@@ -46,6 +49,21 @@ fn alert(concern: &Concern) -> SecurityAlert {
         Concern::EarlierMessagesLost => SecurityAlert::EarlierMessagesLost,
         Concern::KeyUnreadable => SecurityAlert::KeyUnreadable,
         Concern::UpdateNeeded => SecurityAlert::UpdateNeeded,
+        Concern::KeyReplaced => SecurityAlert::KeyReplaced,
+    }
+}
+
+/// How far replacing the key is, for its task.
+pub(crate) fn progress(stage: ReplacementStage) -> TaskProgress {
+    let stage = match stage {
+        ReplacementStage::Submit => "submit",
+        ReplacementStage::Identity => "identity",
+        ReplacementStage::Messages => "messages",
+    };
+    TaskProgress {
+        done: 0,
+        total: None,
+        stage: stage.to_owned(),
     }
 }
 
@@ -69,12 +87,11 @@ impl From<AccountDevice> for security::AccountDevice {
     }
 }
 
-/// That of a new key which is about to take the place of the present one comes
-/// with that ([`KeyBackupCheck::Next`]).
 impl From<KeyInBackup> for KeyBackupCheck {
     fn from(found: KeyInBackup) -> Self {
         match found {
             KeyInBackup::Current => Self::Current,
+            KeyInBackup::Next => Self::Next,
             KeyInBackup::Earlier => Self::Earlier,
             KeyInBackup::Other => Self::Other,
         }

@@ -1191,10 +1191,10 @@ abstract class AccountLocalizations {
   /// **'这台服务器不再接受{method, select, email{用邮箱} phone{用手机号} google{用 Google 账号} apple{用 Apple 账号} other{这样}}登录，这个账号又没有别的登录方式。请联系服务器的运营者。'**
   String accountErrorWayClosed(String method);
 
-  /// At the top of the tabs: replacing the key of the account has stopped half way. A tap goes on
+  /// At the top of the tabs: this phone is replacing the key of the account and goes on with that by itself. A tap shows how far it is
   ///
   /// In zh, this message translates to:
-  /// **'密钥换到一半，发不了加密的消息'**
+  /// **'正在换密钥，加密的消息换完再发'**
   String get accountNoticeKeyReplacement;
 
   /// At the top of the tabs: this phone has not got the encryption keys of the account; a tap leads to the ways to bring them over

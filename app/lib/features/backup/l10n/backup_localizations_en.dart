@@ -453,7 +453,7 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupErrorHalfReplaced =>
-      'Your key is only half replaced. Finish that first, then export.';
+      'Your key is being replaced. You can export once that is done.';
 
   @override
   String get backupLogIn => 'Log in with it';

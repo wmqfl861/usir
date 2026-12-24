@@ -3,7 +3,8 @@
 // The smoke test of an app build on the Android emulator and the iOS
 // simulator: on the mock core, sign up in three ways, keep a recovery key, go
 // through the three tabs, look at the account, change settings, set up the
-// encryption anew, log out and delete accounts, the same scenarios as in test/.
+// encryption anew, change phones, replace a key, log out and delete accounts,
+// the same scenarios as in test/.
 //
 //   flutter test integration_test/smoke_test.dart -d <device>
 
@@ -23,6 +24,7 @@ import '../test/scenarios/google_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
+import '../test/scenarios/replace_key.dart';
 import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
 import '../test/support/fake_system.dart';
@@ -50,7 +52,8 @@ void main() {
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
     final core = MockUsirApp();
-    final words = await keySignUp(tester, core, system: FakeSystem(core));
+    final system = FakeSystem(core);
+    final words = await keySignUp(tester, core, system: system);
     await seeOwnCode(tester);
     await checkWords(tester, words);
     await backUp(tester);
@@ -61,7 +64,9 @@ void main() {
       core: core,
       other: secondPhone(core),
       words: words,
+      system: system,
     );
+    await replaceKey(tester, words: words);
     await deleteKeyIdentity(tester);
   });
 
