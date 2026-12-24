@@ -4,6 +4,7 @@
 // directories and hand it to the shell. main_mock.dart starts the app on the
 // mock core instead.
 
+import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
@@ -15,6 +16,7 @@ import 'core_api/library.dart';
 import 'platform/data_directory.dart';
 import 'platform/network.dart';
 import 'platform/phone_services.dart';
+import 'platform/push.dart';
 import 'shell/languages.dart';
 import 'shell/start_up.dart';
 import 'shell/uncaught_errors.dart';
@@ -29,7 +31,16 @@ const appVersion = String.fromEnvironment(
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   if (kReleaseMode) logErrorsWithoutTheirTexts();
-  runApp(StartUp(open: openCore, system: PhoneServices()));
+  runApp(
+    StartUp(
+      open: () async {
+        final core = await openCore();
+        openPush(core);
+        return core;
+      },
+      system: PhoneServices(),
+    ),
+  );
 }
 
 /// Loads the core library, opens it on the app's data and cache directories
@@ -55,3 +66,8 @@ Future<UsirApp> openCore() async {
   phoneNetwork().listen((network) => core.setNetwork(network: network));
   return core;
 }
+
+/// Has pushes come to [core]; null where that cannot be yet: on iOS it comes
+/// with the developer account.
+PhonePush? openPush(UsirApp core) =>
+    Platform.isAndroid ? PhonePush(core) : null;

@@ -10,7 +10,7 @@
 //! test plays the server. The first case records what the SDK does by itself:
 //! when a later version makes it fail, look again at what is left to clear
 //! (`docs/adr/0010-secret-storage-account-data.md`). Two of this crate's
-//! clients verify each other in `verifying.rs`.
+//! clients verify each other in `verifying/`.
 
 use std::collections::BTreeMap;
 

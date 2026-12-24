@@ -58,9 +58,9 @@
 | T10 | 给运营者看的和当初发的不是同一个：换掉文件，编造证据 | R | 证据的核对结果如实写出，没有核对的写明只是线索（[0003](../adr/0003-report-evidence-decryption.md)）。收到举报时在本服务器上的文件当时就留下一份；加密的文件由网页核对 SHA-256，对不上的不显示；没有加密、又不是留下的，写明核对不了 | `file-entry.test.tsx`“is said to be another one when it is not what the message was sent with”；`governance/test_kept.py::test_the_file_kept_for_the_report_comes_first`；`report-pages.test.tsx`“say in words why a check failed” |
 | T11 | 运营者翻看别人的私聊，不留痕迹 | O | 举报的详情里没有内容。内容和文件都要点了、确认了才给，每次都记进治理日志，记不下来就不给 | `governance/test_reports_admin.py::test_a_report_shows_the_check_results_without_content`、`test_decrypting_shows_the_content_and_is_recorded`；`governance/test_media.py::test_nothing_is_shown_that_is_not_in_the_log` |
 | T12 | 做了事不认账 | O | 每次改动都写进治理日志：时间、谁、对什么、做了什么、备注。接口里没有改和删，日志一直保留 | `governance/test_actions.py::test_the_log_says_who_did_what_and_when_newest_first`、`test_the_contract_names_every_action_of_governance`；`auth/test_admin.py::test_changes_go_into_the_governance_log` |
-| T13 | 会话落到别人手里：电脑丢了，人离开了，用的是公用的电脑 | O | 会话 8 小时到期，不延长；点“退出”马上结束；`bin/logout-all` 结束所有的会话，换掉链接密钥能让没用过的链接作废（[wp1-login](wp1-login.md) 的 T57） | `auth/test_admin.py::test_sessions_end`、`test_logging_out`；`session.test.ts`；真浏览器“logging out ends the session” |
+| T13 | 会话落到别人手里：电脑丢了，人离开了，用的是公用的电脑 | O | 会话 8 小时到期，不延长；点“退出”马上结束。概况页列出现在登录着的每一个：名字、什么时候登录的、哪一个是自己。一个按钮或者 `usir-admin logout-operators` 结束所有人的会话，自己的也算，因为别人拿到的可能正是它；以前签发的链接一起作废，抢先拿到链接的人也进不来；用户的登录不受影响（[0007](../adr/0007-admin-console.md) 的第 3 条）。签发链接的密钥也落到了别人手里时要换掉它，用旧的签发的链接和登录着的会话随着失效（[wp1-login](wp1-login.md) 的 T57） | `auth/test_admin.py::test_sessions_end`、`test_logging_out`、`test_who_else_is_logged_in`、`test_ending_every_session`、`test_ending_every_session_voids_the_links_made_before`、`test_replacing_the_link_key_ends_the_sessions`；`session.test.ts`；`overview-page.test.tsx`；真浏览器“logging out ends the session”“ending every login ends the operator's own”“a link made before that no longer opens the console” |
 | T14 | 从浏览器里读到能登录的东西 | R、W | Cookie 是 `HttpOnly`，网页拿不到；链接里的令牌一打开就从地址栏和历史里去掉，才发出去；网页什么都不存，本身也不缓存，不把自己的地址告诉别的网站 | `app.test.tsx`“takes the token out of the address before it sends it, then shows who is logged in”；真浏览器“scripts cannot read the session cookie”“nothing is kept in web storage”“going back and forth finds no link in the history” |
-| T15 | 从日志、数据库或备份里读到会话、链接或者举报的内容 | E | 数据库只存会话的散列；链接的令牌在 `#` 后面，不进任何日志；举报的内容用单独的密钥封存；日志里只有编号和条数，没有内容和备注 | `auth/test_admin.py::test_the_database_holds_no_cookie`；`governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_kept.py::test_the_log_names_no_file` |
+| T15 | 从日志、数据库或备份里读到会话、链接或者举报的内容 | E | 数据库只存会话的散列；链接的令牌在 `#` 后面，不进任何日志；举报的内容用单独的密钥封存；日志里只有编号和条数，没有内容和备注 | `auth/test_admin.py::test_the_database_holds_neither_cookie_nor_key`；`governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_kept.py::test_the_log_names_no_file` |
 | T16 | 网页里带进第三方的脚本、统计或字体，把看到的发出去 | D | 网页只连本站（官方服务器的另加目录），什么第三方服务都不用；运行时只有 Preact 一个依赖。依赖写死版本和完整性散列，构建时不运行它们的安装脚本，基础镜像按摘要固定 | `governance/test_console.py::test_other_origins_are_only_ever_added_to_connect_src`；`licenses.test.ts`；真浏览器“the page calls nothing but the admin API: …” |
 | T17 | 把运营者引到不加密的 HTTP 上，读走会话 | N | 80 端口只跳转到 HTTPS；Cookie 是 `Secure`；`Strict-Transport-Security` 让来过的浏览器一年内只用 HTTPS，证书不对时点不过去 | `governance/test_console.py::test_plain_http_is_over_where_the_server_has_https` |
 | T18 | 管官方的目录：拿别的服务器的断言，用偷来的断言，在别的网页上借运营者的断言 | W、N | 断言由模块用 Ed25519 签，写明由谁签、给谁、什么时候到期，5 分钟，不超过会话的到期时间；只有配了密钥的服务器有。它只在网页的内存里，不带 Cookie；目录只让后台所在的来源读它的应答 | `governance/test_assertions.py::test_the_directory_accepts_what_the_module_signs`、`test_assertions_never_outlive_the_backend_session`、`test_servers_without_the_key_have_no_such_route`；`server/directory/tests/admin.rs` 的 `only_assertions_of_the_official_server_open_the_admin_api`、`only_the_backend_origin_reads_the_answers`；`directory.test.ts`“calls the directory with the module's assertion, and without cookies or referrer” |
@@ -75,7 +75,7 @@
 ## 接受的剩余风险
 
 - R1 运营者的权限都一样大，没有“只能看举报”这样的分级。首版的服务器多半只有一两个运营者，分级要到有人需要时再做。名字由签发链接的人写，所以日志分得清谁是谁，靠的是各用各的链接（部署说明写明）。
-- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，关闭社群最少 3 天以后才解散、在那以前能撤销（T7），改短保存期要等 7 天（T24）。马上生效、又撤不掉的有删除文件，还有关掉一个账号的登录保护口令；屏蔽一台服务器移出的人，解除以后要自己回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。发现以后运行 `bin/logout-all`，它也会让所有用户重新登录；只结束后台会话的命令见“后续工作”。
+- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，关闭社群最少 3 天以后才解散、在那以前能撤销（T7），改短保存期要等 7 天（T24）。马上生效、又撤不掉的有删除文件，还有关掉一个账号的登录保护口令；屏蔽一台服务器移出的人，解除以后要自己回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。他登录着的时候，概况页的列表里看得到；名字是签发链接时写的，抢先打开链接的人显示的是链接主人的名字，所以要看时间和个数。发现以后结束所有人的会话（T13），再从治理日志里看他改过什么；他在那以前为目录取的断言，最多还能用 5 分钟（T18）。
 - R3 登录链接谁先打开谁登录。被别人先用掉的，运营者自己打不开，看得出来，部署说明写了这时怎么办。
 - R4 模块先做改动，再写治理日志。中间数据库正好出错，就会有一次改动没有记录，后台会报错。看内容和文件的顺序相反：先记，再给。目录在同一个事务里做这两件事。
 - R5 治理日志防的是经后台和命令行做事的人。有 shell 的人能直接改数据库，日志挡不住他。
@@ -88,5 +88,4 @@
 
 ## 后续工作
 
-- WP1：只结束后台会话的命令和接口（`usir-admin logout-operators`），概况页加一个按钮。做好以后改 T13 和 R2。
-- 登录和退出现在只在 Synapse 的日志里，不在治理日志里。几个人共用时可以加一个“正在登录的”列表，等有人需要再做。
+- 登录和退出现在只在 Synapse 的日志里，不在治理日志里；概况页只列现在登录着的，已经退出和到期的不留。几个人共用时要不要也记进治理日志，等有人需要再做。

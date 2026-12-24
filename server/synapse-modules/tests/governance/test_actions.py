@@ -165,16 +165,15 @@ def test_the_log_needs_a_session(log: Log) -> None:
 
 
 def test_the_contract_names_every_action_of_governance() -> None:
-    """Every name the code records is in the contract, where the backend's page and
-    other clients take them from. Those of ``auth`` come through a hook and are WP1's."""
+    """Every name the code records is in the contract, where the backend's page and other
+    clients take them from, and the contract names no other. Those of ``auth`` come through
+    a hook and are WP1's."""
     recorded: set[str] = set()
-    for path in (MODULE / "governance").glob("*.py"):
-        for call in re.findall(r"_log\.record\((.*?)\)\n", path.read_text("utf-8"), re.DOTALL):
-            recorded.update(re.findall(r'"([a-z]+\.[a-z_]+)"', call))
-    assert len(recorded) >= 20 and "server.block" in recorded and "community.note" in recorded
+    for part, record in (("governance", r"_log\.record"), ("auth", r"self\._record")):
+        for path in (MODULE / part).glob("*.py"):
+            calls = re.findall(record + r"\((.*?)\)\n", path.read_text("utf-8"), re.DOTALL)
+            for call in calls:
+                recorded.update(re.findall(r'"([a-z]+\.[a-z_]+)"', call))
+    assert len(recorded) >= 25 and {"server.block", "community.note", "config.set"} <= recorded
     schema = yaml.safe_load(CONTRACT.read_text("utf-8"))["components"]["schemas"]["Action"]
-    named = set(schema["properties"]["action"]["examples"])
-    assert recorded <= named
-    assert {name for name in named - recorded if not name.startswith(("invite.", "config."))} <= {
-        "account.remove_login_guard"
-    }
+    assert recorded == set(schema["properties"]["action"]["examples"])

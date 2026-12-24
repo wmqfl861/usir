@@ -41,6 +41,7 @@ const OVERVIEW_READS = [
   "blocked_communities",
   "closing_communities",
   "config",
+  "sessions",
 ];
 const WAIT_MS = 15_000;
 
@@ -177,7 +178,7 @@ try {
     toDirectory.every((r) => r.cookie === null && r.referer === null),
   );
   const own = requests.filter((r) => r.origin === SERVERS.hs2 && !r.path.startsWith("/admin/"));
-  // Besides, the overview (the first page) reads five lists and the tunables once.
+  // Besides, the overview (the first page) reads six lists and the tunables once.
   const overview = OVERVIEW_READS.map((path) => `/_usir/admin/v1/${path}`);
   check(
     "from hs2 the page asks for the session, the server's version, the overview's reads and one assertion, which lasts the whole run",

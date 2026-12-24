@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import pytest
@@ -180,10 +181,107 @@ def test_logging_out(server: Server) -> None:
     assert server.admin_request("GET", "/config", cookie=other)[0] == 200
 
 
-def test_the_database_holds_no_cookie(server: Server) -> None:
+def test_who_else_is_logged_in(server: Server) -> None:
+    first = server.admin_login("install")
+    server.api.clock.advance(60_000)
+    cookie = server.admin_login("ak")
+    status, answer, _ = server.admin_request("GET", "/sessions", cookie=cookie)
+    now = server.api.clock.now_ms
+
+    def session(actor: str, started: int, current: bool) -> dict[str, Any]:
+        expires = started + SESSION_TTL_MS
+        return {"actor": actor, "created_ts": started, "expires_ts": expires, "current": current}
+
+    assert status == 200
+    # The newest first; nothing in it helps to take a session over.
+    assert answer == {
+        "v": 1,
+        "items": [session("ak", now, True), session("install", now - 60_000, False)],
+    }
+    _, answer, _ = server.admin_request("GET", "/sessions", cookie=first)
+    assert [(s["actor"], s["current"]) for s in answer["items"]] == [
+        ("ak", False),
+        ("install", True),
+    ]
+    # Neither one that has logged out nor one that has expired is there any more.
+    server.admin_request("DELETE", "/session", cookie=cookie)
+    third = server.admin_login("bea")
+    server.api.clock.advance(SESSION_TTL_MS - 60_000)
+    _, answer, _ = server.admin_request("GET", "/sessions", cookie=third)
+    assert [s["actor"] for s in answer["items"]] == ["bea"]
+
+
+def test_ending_every_session(server: Server) -> None:
+    """For when somebody else may have got in: the caller's own ends too, because it may be
+    the one that they have."""
+    server.admin_login("gone")
+    server.api.clock.advance(SESSION_TTL_MS)  # over by itself: not counted below
+    cookie, other = server.admin_login("ak"), server.admin_login("install")
+    status, answer, request = server.admin_request("DELETE", "/sessions", cookie=cookie)
+    assert (status, answer) == (200, {"v": 1, "ended": 1})
+    cleared = request.set_cookies["usir_admin_session"]
+    assert (cleared["value"], cleared["max_age"], cleared["path"]) == ("", "0", "/_usir/admin/")
+    for ended in (cookie, other):
+        status, answer, _ = server.admin_request("GET", "/session", cookie=ended)
+        assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+    assert governance_log(server) == [("ak", "session.end_all", "1", None)]
+    # With a new link one is in again, and alone.
+    server.api.clock.advance(1)
+    cookie = server.admin_login("ak")
+    assert server.admin_request("DELETE", "/sessions", cookie=cookie)[1]["ended"] == 0
+
+
+def test_ending_every_session_voids_the_links_made_before(server: Server) -> None:
+    unused = link(server, "install", ttl_ms=24 * 3600 * 1000)
+    server.api.clock.advance(1)
+    cookie = server.admin_login("ak")
+    server.admin_request("DELETE", "/sessions", cookie=cookie)
+    same_moment = link(server)
+    for token in (unused, same_moment):
+        status, answer, request = exchange(server, token)
+        assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+        assert answer["error"] == "every login was ended after the link was made"
+        assert request.set_cookies == {}
+    server.api.clock.advance(1)
+    assert exchange(server, link(server))[0] == 200
+    server.api.clock.advance(12 * 3600 * 1000)
+    assert exchange(server, unused)[0] == 401
+
+
+def test_a_clock_that_was_fast_locks_nobody_out(server: Server) -> None:
+    """Every session was ended while the clock was a day ahead; put right, it would refuse
+    each new link for a day."""
+    server.admin_request("DELETE", "/sessions", cookie=server.admin_login("ak"))
+    server.api.clock.advance(-24 * 3600 * 1000)
+    assert exchange(server, link(server))[0] == 200
+
+
+def test_replacing_the_link_key_ends_the_sessions(server: Server) -> None:
+    """Whoever had the old key could make a link until it was replaced, and log in with it."""
+    cookie = server.admin_login("ak")
+    restarted = make_server(admin=True, restart_of=server)
+    assert restarted.admin_request("GET", "/session", cookie=cookie)[0] == 200
+    other_key = base64.b64encode(bytes(range(32))).decode("ascii")
+    replaced = make_server({"auth": {"admin_link_key": other_key}}, restart_of=server)
+    status, answer, _ = replaced.admin_request("GET", "/session", cookie=cookie)
+    assert (status, errcode(answer)) == (401, "USIR_ADMIN_SESSION_INVALID")
+    # Nor is it listed or counted any more.
+    own = replaced.admin_login("bea")
+    _, answer, _ = replaced.admin_request("GET", "/sessions", cookie=own)
+    assert [session["actor"] for session in answer["items"]] == ["bea"]
+    without_a_key = make_server(restart_of=server)
+    for ended in (cookie, own):
+        assert without_a_key.admin_request("GET", "/session", cookie=ended)[0] == 401
+    assert replaced.admin_request("DELETE", "/sessions", cookie=own)[1]["ended"] == 0
+
+
+def test_the_database_holds_neither_cookie_nor_key(server: Server) -> None:
     cookie = server.admin_login()
     dump = "\n".join(server.api.db.conn.iterdump())
-    assert cookie not in dump
+    assert KEY.fingerprint in dump
+    key = base64.b64decode(ADMIN_LINK_KEY)
+    for secret in (cookie, ADMIN_LINK_KEY, b64url(key), key.hex()):
+        assert secret not in dump
 
 
 # -- invite codes -------------------------------------------------------------------------
@@ -254,6 +352,8 @@ def test_admin_calls_need_the_session(server: Server) -> None:
         ("PATCH", "/config"),
         ("GET", "/session"),
         ("DELETE", "/session"),
+        ("GET", "/sessions"),
+        ("DELETE", "/sessions"),
     ):
         body = {"v": 1} if method in ("POST", "PATCH") else None
         status, answer, _ = server.admin_request(method, path, body)
@@ -294,6 +394,7 @@ def test_what_changes_nothing_is_not_in_the_governance_log(server: Server) -> No
     for method, path, body in (
         ("GET", "/invite_codes", None),
         ("GET", "/config", None),
+        ("GET", "/sessions", None),
         ("POST", "/invite_codes", {"v": 1, "max_uses": 0}),
         ("DELETE", "/invite_codes/ZZZZ-ZZZZ-ZZZZ", None),
         ("PATCH", "/config", {"v": 1, "values": {"auth.pow_difficulty_key": 99}}),
@@ -307,6 +408,7 @@ def test_the_admin_endpoints_work_without_governance() -> None:
     server = make_server({"subpackages": ["auth"]}, admin=True)
     cookie = server.admin_login()
     assert server.admin_request("POST", "/invite_codes", {"v": 1}, cookie=cookie)[0] == 200
+    assert server.admin_request("DELETE", "/sessions", cookie=cookie)[0] == 200
 
 
 # -- tunables ---------------------------------------------------------------------------

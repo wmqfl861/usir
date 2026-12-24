@@ -257,6 +257,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     final view = community.current;
     switch (view.state) {
       case CommunityState_Applied():
+        answers[communityId] = answer;
         return;
       case CommunityState_Dissolved():
         throw MockCommunityErrors.dissolved;

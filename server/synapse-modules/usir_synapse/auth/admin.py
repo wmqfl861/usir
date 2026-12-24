@@ -17,10 +17,17 @@ into a session of their choosing (``Access.ADMIN_LOGIN``).
 
 Without an admin link key no session can start: every admin call answers 401.
 
+Ending every session. When somebody else may have got in, ``DELETE /sessions`` (a button of
+the UI, ``logout-operators`` on the command line) ends all of them, the caller's own
+included: it may be the very one that somebody else has. Every link made until then is void
+as well (``usir_auth_admin_links``), so from then on only a new one lets anybody in, and
+only who can run commands on the server makes those. Nothing changes for the users.
+
 Every change goes into the governance log with the session's actor (``hooks.admin_action``):
 ``invite.create`` and ``invite.revoke`` with the first group of the code, never the whole
-code, ``config.set`` with the key of each tunable and its new value, and
-``account.remove_login_guard`` with the account ID and the operator's note.
+code, ``config.set`` with the key of each tunable and its new value,
+``account.remove_login_guard`` with the account ID and the operator's note, and
+``session.end_all`` with how many sessions it ended besides the caller's own.
 """
 
 from __future__ import annotations
@@ -61,6 +68,7 @@ logger = logging.getLogger(__name__)
 
 OWNER = "wp1"
 LINK_LABEL = b"usir:admin-link:v1"
+KEY_LABEL = b"usir:admin-link-key:v1"
 LINK_PURPOSE = "admin-link"
 LINK_TTL_MS = 15 * 60 * 1000
 MAX_LINK_TTL_MS = 24 * 60 * 60 * 1000
@@ -71,9 +79,14 @@ ACTOR_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
 #: no address under /_usir/admin/, one limit for all of them. Good links are never counted.
 LINK_LIMIT = Limit(per_second=0.2, burst=10)
 INVITE_PAGE = 100
+#: The most sessions that are listed, the newest first. Each takes a link of its own.
+SESSION_PAGE = 100
 MAX_INVITE_USES = 1_000_000
 MAX_NOTE = 1000
-_LINK_HEAD = struct.Struct(">BQ16s")
+#: In front of every link token: this, when the link was made, when it expires, its nonce.
+#: Version 1 did not say when it was made.
+LINK_VERSION = 2
+_LINK_HEAD = struct.Struct(">BQQ16s")
 _MAC_BYTES = 32
 #: The JSON Schema type of each kind of tunable, for the UI's input fields.
 _TYPE_NAMES = {bool: "boolean", int: "integer", float: "number", str: "string"}
@@ -81,17 +94,24 @@ _TYPE_NAMES = {bool: "boolean", int: "integer", float: "number", str: "string"}
 
 class AdminLinkKey(SecretKey):
     """The secret behind the login links. Separate from the identity key, so that it can
-    be replaced at any time: that only voids links not used yet."""
+    be replaced at any time: that voids the links made with it, and ends the sessions that
+    they started."""
 
     def mac(self, server_name: str, data: bytes) -> bytes:
         message = b"\x00".join([LINK_LABEL, server_name.encode("utf-8"), data])
         return hmac.new(self._key, message, hashlib.sha256).digest()
+
+    @property
+    def fingerprint(self) -> str:
+        """Identifies the key without revealing it: safe to store and to compare."""
+        return hashlib.sha256(KEY_LABEL + b"\x00" + self._key).hexdigest()[:32]
 
 
 @dataclass(frozen=True)
 class LoginLink:
     actor: str
     nonce: bytes
+    issued_ts: int
     expires_ts: int
 
 
@@ -108,7 +128,7 @@ def make_link_token(
     if not 0 < ttl_ms <= MAX_LINK_TTL_MS:
         raise ValueError("a link is valid for at most 24 hours")
     nonce = secrets.token_bytes(16) if nonce is None else nonce
-    data = _LINK_HEAD.pack(1, now_ms + ttl_ms, nonce) + actor.encode("ascii")
+    data = _LINK_HEAD.pack(LINK_VERSION, now_ms, now_ms + ttl_ms, nonce) + actor.encode("ascii")
     return b64url(data + key.mac(server_name, data))
 
 
@@ -123,13 +143,13 @@ def read_link_token(key: AdminLinkKey, server_name: str, token: str, now_ms: int
     data, mac = raw[:-_MAC_BYTES], raw[-_MAC_BYTES:]
     if not hmac.compare_digest(mac, key.mac(server_name, data)):
         raise ValueError("not a link token of this server")
-    version, expires_ts, nonce = _LINK_HEAD.unpack_from(data)
+    version, issued_ts, expires_ts, nonce = _LINK_HEAD.unpack_from(data)
     actor = data[_LINK_HEAD.size :].decode("ascii", "replace")
-    if version != 1 or ACTOR_RE.fullmatch(actor) is None:
+    if version != LINK_VERSION or ACTOR_RE.fullmatch(actor) is None:
         raise ValueError("not a link token")
     if expires_ts <= now_ms:
         raise ValueError("the link expired")
-    return LoginLink(actor, nonce, expires_ts)
+    return LoginLink(actor, nonce, issued_ts, expires_ts)
 
 
 def _session_hash(token: str) -> str:
@@ -137,21 +157,29 @@ def _session_hash(token: str) -> str:
 
 
 class AdminSessionStore:
-    """``AdminSessions`` for the router: sessions in ``usir_auth_admin_sessions``."""
+    """``AdminSessions`` for the router: sessions in ``usir_auth_admin_sessions``.
 
-    def __init__(self, db: DatabaseRunner, clock_ms: Callable[[], int]) -> None:
+    Each is good for as long as the server has the key that its link was made with: whoever
+    got hold of a key that was replaced since is out, however they came in."""
+
+    def __init__(
+        self, db: DatabaseRunner, clock_ms: Callable[[], int], link_key: AdminLinkKey | None
+    ) -> None:
         self._db = db
         self._clock_ms = clock_ms
+        #: Without a key no session starts, and none that another key started goes on.
+        self._key = "" if link_key is None else link_key.fingerprint
 
-    async def create(self, actor: str) -> tuple[str, AdminSession]:
+    async def create(self, link: LoginLink) -> tuple[str, AdminSession] | None:
+        """A session for who opened ``link``, or None when ``end_all`` came after the link."""
         token = b64url(secrets.token_bytes(32))
         digest = _session_hash(token)
         now = self._clock_ms()
         expires_ts = now + SESSION_TTL_MS
-        await self._db.run_db_interaction(
-            "usir_auth_admin_session_create", _create_txn, digest, actor, now, expires_ts
+        started = await self._db.run_db_interaction(
+            "usir_auth_admin_session_create", _create_txn, digest, link, self._key, now, expires_ts
         )
-        return token, AdminSession(digest[:16], actor, expires_ts)
+        return (token, AdminSession(digest[:16], link.actor, expires_ts)) if started else None
 
     async def verify(self, token: str) -> AdminSession | None:
         try:
@@ -159,17 +187,35 @@ class AdminSessionStore:
         except UnicodeEncodeError:
             return None
         row = await self._db.run_db_interaction(
-            "usir_auth_admin_session_get", _get_txn, digest, self._clock_ms()
+            "usir_auth_admin_session_get", _get_txn, digest, self._key, self._clock_ms()
         )
         if row is None:
             return None
         actor, expires_ts = row
         return AdminSession(digest[:16], str(actor), int(expires_ts))
 
+    async def open(self) -> list[tuple[AdminSession, int]]:
+        """The sessions that still work, the newest first, each with when it started."""
+        rows = await self._db.run_db_interaction(
+            "usir_auth_admin_session_open", _open_txn, self._key, self._clock_ms()
+        )
+        return [
+            (AdminSession(str(digest)[:16], str(actor), int(expires_ts)), int(created_ts))
+            for digest, actor, created_ts, expires_ts in rows
+        ]
+
     async def delete(self, token: str) -> None:
         await self._db.run_db_interaction(
             "usir_auth_admin_session_delete", _delete_txn, _session_hash(token)
         )
+
+    async def end_all(self, own: AdminSession) -> int:
+        """Ends every session and voids every link made so far; how many sessions still
+        worked besides ``own``."""
+        ended = await self._db.run_db_interaction(
+            "usir_auth_admin_session_end_all", _end_all_txn, self._key, self._clock_ms()
+        )
+        return sum(str(digest)[:16] != own.session_id for (digest,) in ended)
 
     async def sweep(self) -> int:
         return int(
@@ -216,6 +262,8 @@ class AdminApi:
             ("POST", "/session", self.create_session, login),
             ("GET", "/session", self.get_session, admin),
             ("DELETE", "/session", self.delete_session, admin),
+            ("GET", "/sessions", self.list_sessions, admin),
+            ("DELETE", "/sessions", self.end_sessions, admin),
             ("GET", "/invite_codes", self.list_invites, admin),
             ("POST", "/invite_codes", self.create_invite, admin),
             ("DELETE", "/invite_codes/{code}", self.revoke_invite, admin),
@@ -231,26 +279,18 @@ class AdminApi:
         body = call.json()
         payload.version(body)
         token = payload.string(body, "link_token", required=True, max_length=512)
-        link, reason = await self._use_link(token)  # type: ignore[arg-type]
-        if link is None:
+        started, reason = await self._use_link(token)  # type: ignore[arg-type]
+        if started is None:
             # Only refusals count: guessing a link is hopeless, this keeps the log quiet.
             await self._limit("auth.admin_link", call.client_address, LINK_LIMIT)
             raise UsirError(USIR_ADMIN_SESSION_INVALID, reason)
-        cookie, session = await self._sessions.create(link.actor)
-        call.request.addCookie(
-            ADMIN_SESSION_COOKIE,
-            cookie,
-            path=COOKIE_PATH,
-            max_age=str(SESSION_TTL_MS // 1000),
-            secure=True,
-            httpOnly=True,
-            sameSite="strict",
-        )
-        logger.info("admin session started for %s", link.actor)
+        cookie, session = started
+        _set_cookie(call, cookie, SESSION_TTL_MS // 1000)
+        logger.info("admin session started for %s", session.actor)
         return 200, {"v": 1, "expires_ts": session.expires_ts}
 
-    async def _use_link(self, token: str) -> tuple[LoginLink | None, str]:
-        """The link, used up now; or None and why not."""
+    async def _use_link(self, token: str) -> tuple[tuple[str, AdminSession] | None, str]:
+        """The session that the link starts, used up now; or None and why not."""
         if self._link_key is None:
             return None, "no admin link key configured"
         try:
@@ -259,29 +299,42 @@ class AdminApi:
             return None, str(e)
         if not await self._nonces.use_once(LINK_PURPOSE, link.nonce, link.expires_ts):
             return None, "the link was used already"
-        return link, ""
+        started = await self._sessions.create(link)
+        return started, "" if started else "every login was ended after the link was made"
 
     async def get_session(self, call: Call) -> tuple[int, dict[str, Any]]:
         """Who is logged in: the UI cannot read the ``HttpOnly`` cookie."""
-        session = call.admin
-        if session is None:  # the router checked it; Access.ADMIN
-            raise UsirError(USIR_ADMIN_SESSION_INVALID)
-        return 200, {"v": 1, "actor": session.actor, "expires_ts": session.expires_ts}
+        own = _session(call)
+        return 200, {"v": 1, "actor": own.actor, "expires_ts": own.expires_ts}
 
     async def delete_session(self, call: Call) -> tuple[int, dict[str, Any]]:
         cookie = call.request.getCookie(ADMIN_SESSION_COOKIE.encode("ascii"))
         if cookie:
             await self._sessions.delete(cookie.decode("ascii", "replace"))
-        call.request.addCookie(
-            ADMIN_SESSION_COOKIE,
-            "",
-            path=COOKIE_PATH,
-            max_age="0",
-            secure=True,
-            httpOnly=True,
-            sameSite="strict",
-        )
+        _set_cookie(call, "", 0)
         return 200, {"v": 1}
+
+    async def list_sessions(self, call: Call) -> tuple[int, dict[str, Any]]:
+        """Who else is logged in, so that a session nobody knows of is seen."""
+        own = _session(call)
+        items = [
+            {
+                "actor": session.actor,
+                "created_ts": created_ts,
+                "expires_ts": session.expires_ts,
+                "current": session.session_id == own.session_id,
+            }
+            for session, created_ts in await self._sessions.open()
+        ]
+        return 200, {"v": 1, "items": items}
+
+    async def end_sessions(self, call: Call) -> tuple[int, dict[str, Any]]:
+        own = _session(call)
+        ended = await self._sessions.end_all(own)
+        logger.info("admin %s ended every admin session", own.actor)
+        await self._record(own.actor, "session.end_all", str(ended), None)
+        _set_cookie(call, "", 0)
+        return 200, {"v": 1, "ended": ended}
 
     # -- invite codes --------------------------------------------------------------------
 
@@ -385,6 +438,24 @@ def config_body(tunables: Tunables) -> dict[str, Any]:
     return {"v": 1, "values": values}
 
 
+def _session(call: Call) -> AdminSession:
+    if call.admin is None:  # the router checked it; Access.ADMIN
+        raise UsirError(USIR_ADMIN_SESSION_INVALID)
+    return call.admin
+
+
+def _set_cookie(call: Call, value: str, max_age_s: int) -> None:
+    call.request.addCookie(
+        ADMIN_SESSION_COOKIE,
+        value,
+        path=COOKIE_PATH,
+        max_age=str(max_age_s),
+        secure=True,
+        httpOnly=True,
+        sameSite="strict",
+    )
+
+
 def _actor(call: Call) -> str:
     return call.admin.actor if call.admin is not None else "?"
 
@@ -403,25 +474,59 @@ def _optional_int(body: dict[str, Any], name: str, minimum: int, maximum: int) -
     return value
 
 
-def _create_txn(txn: Any, digest: str, actor: str, now: int, expires_ts: int) -> None:
+def _create_txn(
+    txn: Any, digest: str, link: LoginLink, key: str, now: int, expires_ts: int
+) -> bool:
+    # Changes nothing: the row is written so that of this and an ``_end_all_txn`` at the same
+    # time the second waits, and then sees the first. A time that is still to come was
+    # written while the clock was fast, and would keep everybody out until then.
     txn.execute(
-        "INSERT INTO usir_auth_admin_sessions (session_hash, actor, created_ts, expires_ts)"
-        " VALUES (?, ?, ?, ?)",
-        (digest, actor, now, expires_ts),
+        "UPDATE usir_auth_admin_links SET void_until_ts = void_until_ts"
+        " WHERE void_until_ts < ? OR void_until_ts > ?",
+        (link.issued_ts, now),
     )
+    if txn.rowcount == 0:
+        return False
+    txn.execute(
+        "INSERT INTO usir_auth_admin_sessions"
+        " (session_hash, actor, link_key, created_ts, expires_ts) VALUES (?, ?, ?, ?, ?)",
+        (digest, link.actor, key, now, expires_ts),
+    )
+    return True
 
 
-def _get_txn(txn: Any, digest: str, now: int) -> tuple[Any, ...] | None:
+def _get_txn(txn: Any, digest: str, key: str, now: int) -> tuple[Any, ...] | None:
     txn.execute(
         "SELECT actor, expires_ts FROM usir_auth_admin_sessions"
-        " WHERE session_hash = ? AND expires_ts > ?",
-        (digest, now),
+        " WHERE session_hash = ? AND link_key = ? AND expires_ts > ?",
+        (digest, key, now),
     )
     return txn.fetchone()  # type: ignore[no-any-return]
 
 
+def _open_txn(txn: Any, key: str, now: int) -> list[tuple[Any, ...]]:
+    txn.execute(
+        "SELECT session_hash, actor, created_ts, expires_ts FROM usir_auth_admin_sessions"
+        " WHERE link_key = ? AND expires_ts > ?"
+        " ORDER BY created_ts DESC, session_hash LIMIT ?",
+        (key, now, SESSION_PAGE),
+    )
+    return list(txn.fetchall())
+
+
 def _delete_txn(txn: Any, digest: str) -> None:
     txn.execute("DELETE FROM usir_auth_admin_sessions WHERE session_hash = ?", (digest,))
+
+
+def _end_all_txn(txn: Any, key: str, now: int) -> list[tuple[Any, ...]]:
+    txn.execute("UPDATE usir_auth_admin_links SET void_until_ts = ?", (now,))
+    txn.execute(
+        "SELECT session_hash FROM usir_auth_admin_sessions WHERE link_key = ? AND expires_ts > ?",
+        (key, now),
+    )
+    ended = list(txn.fetchall())
+    txn.execute("DELETE FROM usir_auth_admin_sessions")
+    return ended
 
 
 def _sweep_txn(txn: Any, now: int) -> int:

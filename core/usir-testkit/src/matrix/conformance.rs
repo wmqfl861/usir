@@ -424,6 +424,7 @@ macro_rules! matrix_conformance_tests {
             a_request_does_not_wait_forever,
             a_pause_ends_a_verification,
             recovering_ends_a_verification,
+            a_reset_ends_a_verification,
             an_app_that_stops_loses_its_verification,
             the_ids_of_rooms_prove_their_creation,
             false_creations_are_found_out,
