@@ -95,6 +95,11 @@ def test_members_of_the_other_server_follow_the_space(
     rita = hs2.login(f"rita{stamp}")
     join_everything(rita, space_id, channels, hs1.name)
     assert memberships(owner, channels, rita.user_id) == {"join"}
+    # The community's own account stands for her, or it had invited her by then: nobody can
+    # take its power away.
+    joins = [rita.content(room_id, MEMBER, rita.user_id) for room_id in channels.values()]
+    stands = {join.get("join_authorised_via_users_server") for join in joins}
+    assert stands <= {None, f"@usir-service:{hs1.name}"}
     # Her server shows the creation events as they are: the app checks them against the
     # room IDs to know which rooms are channels of this community.
     for room_id in (space_id, *channels.values()):
