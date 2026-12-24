@@ -7,14 +7,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
 use serde_json::{Value, json};
 use usir_dm::delivery::OutgoingState;
-use usir_dm::engine::{Block, ChatAlert, ChatState, NEVER_SERVER, Progress, WaitsFor};
+use usir_dm::engine::{Block, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, Progress, Registered, WaitsFor};
 use usir_dm::view::ChatRow;
-use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, ModuleImported};
-use usir_types::{Archive, ConversationId, MessageId, RoomId};
+use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, ModuleImported, RecalledBy};
+use usir_types::{Archive, ConversationId, CryptoGateway, MessageId, RoomId};
 
-use crate::world::{Phone, RECALLED, World, room_of, said, start_with, talking, through_server, waiting};
+use crate::world::{Phone, RECALLED, World, room_of, said, start, start_with, talking, through_server, waiting};
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -159,7 +160,16 @@ fn what_waited_in_a_file_goes_when_the_user_says_so() {
     assert_eq!(world.messages(&bob, &chat), said(&[("alice", "This is my new phone")]));
     assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
 
+    world.block(&alice, &bob.user).unwrap();
+    let blocked = world.send(&alice, &chat, "Hello").unwrap_err();
+    assert_eq!(world.progress(&alice, &chat), [Progress::Failed(blocked)]);
+    world.unblock(&alice, &bob.user).unwrap();
+    assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
+    world.set_online(&alice, false);
     world.send_now(&alice, &chat, &message).unwrap();
+    assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::Network)]);
+    assert_eq!(world.outgoing(&alice, &chat, &message), waiting());
+    world.set_online(&alice, true);
     world.sync_all(&[&alice, &bob]);
     let talk = said(&[("alice", "Are you there?"), ("alice", "This is my new phone")]);
     for phone in [&alice, &bob] {
@@ -190,6 +200,18 @@ fn what_waited_in_a_file_can_be_taken_back() {
 }
 
 #[test]
+fn nothing_waits_for_the_user_in_a_chat_that_is_over() {
+    let (mut world, alice, bob, chat, _) = waiting_for_bob();
+    world.delete(&bob, &chat).unwrap();
+    world.sync(&alice);
+    let rows = world.backup(&alice);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    assert_eq!(world.import(&mut alice, &rows, ImportSource::File), unsent(0));
+    let over = world.send(&alice, &chat, "Hello").unwrap_err();
+    assert_eq!(world.progress(&alice, &chat), [Progress::Failed(over)]);
+}
+
+#[test]
 fn what_the_server_took_lately_goes_again_by_itself() {
     // The server keeps a message for three days, and nobody can tell what
     // became of an older one.
@@ -214,17 +236,23 @@ fn what_the_server_took_lately_goes_again_by_itself() {
 
 #[test]
 fn the_messages_of_the_old_phone_go_on_by_themselves() {
-    let (mut world, alice, bob, chat, message) = waiting_for_bob();
-    let rows = world.backup(&alice);
-    let mut alice = world.blank_phone(alice, &[&bob]);
-    assert_eq!(world.import(&mut alice, &rows, ImportSource::OldPhone), unsent(0));
-    world.sync_all(&[&alice, &bob]);
-    assert_eq!(world.outgoing(&alice, &chat, &message), waiting());
-    assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::PeerChoice)]);
-    world.set_default(&bob, NEVER_SERVER, false);
-    world.sync_all(&[&alice, &bob, &alice]);
-    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
-    assert_eq!(world.progress(&alice, &chat), []);
+    // Also when they waited in a file before.
+    for has_file in [false, true] {
+        let (mut world, alice, bob, chat, message) = waiting_for_bob();
+        let rows = world.backup(&alice);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        if has_file {
+            world.import(&mut alice, &rows, ImportSource::File);
+        }
+        assert_eq!(world.import(&mut alice, &rows, ImportSource::OldPhone), unsent(0));
+        world.sync_all(&[&alice, &bob]);
+        assert_eq!(world.outgoing(&alice, &chat, &message), waiting());
+        assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::PeerChoice)]);
+        world.set_default(&bob, NEVER_SERVER, false);
+        world.sync_all(&[&alice, &bob, &alice]);
+        assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
+        assert_eq!(world.progress(&alice, &chat), []);
+    }
 }
 
 #[test]
@@ -315,9 +343,13 @@ fn an_old_backup_undoes_nothing_on_the_phone_that_wrote_it() {
 }
 
 /// Alice moves to a new phone, which hears of Bob before the backup of the
-/// old one comes. Meanwhile the server shows another identity for him.
-fn another_identity_before_the_backup() -> (World, Phone, Phone, [ConversationId; 2], Vec<ArchiveRow>) {
+/// old one comes. Meanwhile the server shows another identity for him. She
+/// may have deleted the chat on the old phone.
+fn another_identity_before_the_backup(deleted: bool) -> (World, Phone, Phone, [ConversationId; 2], Vec<ArchiveRow>) {
     let (mut world, alice, bob, chat) = talking();
+    if deleted {
+        world.delete(&alice, &chat).unwrap();
+    }
     let rows = world.backup(&alice);
     world.pass(DAY);
     let impostor = Arc::new(world.server.replace_identity(&bob.user).unwrap());
@@ -334,7 +366,7 @@ fn another_identity_before_the_backup() -> (World, Phone, Phone, [ConversationId
 
 #[test]
 fn an_identity_that_the_server_showed_before_the_import_has_to_be_confirmed() {
-    let (mut world, mut alice, bob, chats, rows) = another_identity_before_the_backup();
+    let (mut world, mut alice, bob, chats, rows) = another_identity_before_the_backup(false);
     let shown = world.master_key(&bob.user);
     let genuine = rows.iter().find_map(|row| match row {
         ArchiveRow::Conversation(chat) => Some(chat.data["registration"]["master_key"].clone()),
@@ -376,7 +408,7 @@ fn an_identity_that_the_server_showed_before_the_import_has_to_be_confirmed() {
 
 #[test]
 fn an_identity_that_the_user_confirmed_on_the_new_phone_counts() {
-    let (mut world, mut alice, bob, chats, rows) = another_identity_before_the_backup();
+    let (mut world, mut alice, bob, chats, rows) = another_identity_before_the_backup(false);
     let shown = world.master_key(&bob.user);
     world.confirm(&alice, &bob.user);
     world.import(&mut alice, &rows, ImportSource::File);
@@ -384,6 +416,25 @@ fn an_identity_that_the_user_confirmed_on_the_new_phone_counts() {
     for chat in &chats {
         assert_eq!(alice.view(chat).unwrap().alerts, []);
         assert_eq!(world.registered(&alice, chat).unwrap(), shown);
+    }
+}
+
+/// The same goes for whom she had a chat with and has none.
+#[test]
+fn the_identity_of_somebody_without_a_chat_comes_with_the_backup() {
+    for confirmed in [false, true] {
+        let (mut world, mut alice, bob, [_, chat], rows) = another_identity_before_the_backup(true);
+        let shown = world.registered(&alice, &chat).unwrap();
+        if confirmed {
+            world.confirm(&alice, &bob.user);
+        }
+        world.delete(&alice, &chat).unwrap();
+        world.import(&mut alice, &rows, ImportSource::File);
+        let (engine, user) = (alice.engine(), bob.user.clone());
+        let registered = world.call(async move { engine.registered(user).await.unwrap() });
+        assert_eq!(registered == Registered::Key(shown), confirmed);
+        // The user is asked before anything goes to him.
+        assert_eq!(world.start(&alice, start(&bob.user)).is_ok(), confirmed);
     }
 }
 
@@ -462,6 +513,23 @@ fn a_chat_that_the_phone_is_leaving_does_not_come_back() {
 }
 
 #[test]
+fn a_chat_that_is_here_stays_although_the_old_phone_was_leaving_it() {
+    let (mut world, alice, bob, chat) = talking();
+    let before = world.backup(&alice);
+    world.set_online(&alice, false);
+    world.delete(&alice, &chat).unwrap();
+    let after = world.backup(&alice);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    for rows in [&before, &after] {
+        assert_eq!(world.import(&mut alice, rows, ImportSource::File), unsent(0));
+    }
+    world.sync(&alice);
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+}
+
+#[test]
 fn a_chat_goes_as_far_as_it_went_on_either_phone() {
     // The user accepted Bob's request on the old phone after the backup, or
     // on the new one before it.
@@ -483,6 +551,34 @@ fn a_chat_goes_as_far_as_it_went_on_either_phone() {
     assert_eq!(alice.view(&chat).unwrap().request, None);
     assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
     assert_eq!(world.unread(&alice, &chat), 1);
+}
+
+#[test]
+fn the_halves_of_a_request_that_has_come_since_do_not_stay() {
+    let mut world = World::new();
+    let [mut alice, bob] = ["alice", "bob"].map(|name| world.phone(name));
+    let room = world.invite(&bob.client(), &alice.user);
+    let nowhere = RoomId::new("!nowhere:hs1.usir.test");
+    world.send_request(&bob.client(), &alice.user, &nowhere, "Hello");
+    world.sync(&alice);
+    let halves = |world: &mut World, alice: &Phone| ["invite/", "request/"].map(|kind| world.kept(alice, kind).len());
+    assert_eq!(halves(&mut world, &alice), [1, 1]);
+    let mut rows = world.backup(&alice);
+    for row in &mut rows {
+        if let ArchiveRow::Record { key, value, .. } = row {
+            // As if the request had come first.
+            *key = key.replace(nowhere.as_str(), room.as_str());
+            *value = String::from_utf8_lossy(value)
+                .replace(nowhere.as_str(), room.as_str())
+                .into();
+        }
+    }
+    world.send_request(&bob.client(), &alice.user, &room, "Hello");
+    world.sync(&alice);
+    assert_eq!(alice.chats().len(), 1);
+    assert_eq!(halves(&mut world, &alice), [0, 1], "one is without an invitation");
+    assert_eq!(world.import(&mut alice, &rows, ImportSource::File), unsent(0));
+    assert_eq!(halves(&mut world, &alice), [0, 1]);
 }
 
 #[test]
@@ -523,17 +619,21 @@ fn a_request_that_still_waits_goes_to_a_new_phone_of_the_peer_after_the_import()
 #[test]
 fn whom_to_hide_the_address_from_holds_for_all_chats_with_a_peer() {
     // Bob left the first chat, and asks for another one after Alice moved.
-    let (mut world, alice, bob, first) = talking();
-    world.set_hide_ip(&alice, &first, Some(true)).unwrap();
-    world.delete(&bob, &first).unwrap();
-    world.sync(&alice);
-    let rows = world.backup(&alice);
-    let mut alice = world.blank_phone(alice, &[&bob]);
-    let second = world.chat(&bob, &alice);
-    assert!(!alice.view(&second).unwrap().settings.hide_ip_on);
-    world.import(&mut alice, &rows, ImportSource::File);
-    for chat in [&first, &second] {
-        assert!(alice.view(chat).unwrap().settings.hide_ip_on);
+    // She has made no choice for that one.
+    for (choice, default) in [(true, false), (false, true)] {
+        let (mut world, alice, bob, first) = talking();
+        world.set_hide_ip(&alice, &first, Some(choice)).unwrap();
+        world.delete(&bob, &first).unwrap();
+        world.sync(&alice);
+        let rows = world.backup(&alice);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        world.set_default(&alice, HIDE_IP, default);
+        let second = world.chat(&bob, &alice);
+        assert_eq!(alice.view(&second).unwrap().settings.hide_ip_on, default);
+        world.import(&mut alice, &rows, ImportSource::File);
+        let [first, second] = [&first, &second].map(|chat| alice.view(chat).unwrap().settings);
+        assert!(first.hide_ip_on && second.hide_ip_on, "{choice}");
+        assert_eq!(first.hide_ip, second.hide_ip);
     }
 }
 
@@ -546,31 +646,60 @@ fn backup_with(world: &mut World, phone: &Phone, prefix: &str, meanwhile: impl F
     rows.truncate(last + 1);
     meanwhile(world);
     let rest = world.rows_after(phone, rows.last(), usize::MAX);
-    rows.extend(rest);
+    rows.extend(rest.into_iter().filter(|row| !is_under(row)));
     rows
 }
 
 #[test]
 fn what_the_user_wrote_while_the_app_wrote_the_backup_waits_as_well() {
-    // The record of the message is in the file, or only the message.
-    for prefix in ["delivery/", "out/"] {
+    // The record of the message is in the file, or only the message. The
+    // engine reads a hundred of those at a time.
+    for (prefix, count) in [("delivery/", 1), ("out/", 101)] {
         let (mut world, alice, bob, chat, first) = waiting_for_bob();
-        let mut second = None;
+        let mut others = Vec::new();
         let rows = backup_with(&mut world, &alice, prefix, |world| {
-            second = world.send(&alice, &chat, "Please answer").ok();
+            others.extend((0..count).map(|_| world.send(&alice, &chat, "Please answer").unwrap()));
         });
         let mut alice = world.blank_phone(alice, &[&bob]);
         world.import(&mut alice, &rows, ImportSource::File);
         world.set_default(&bob, NEVER_SERVER, false);
         world.sync_all(&[&alice, &bob, &alice]);
-        assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP, FROM_BACKUP], "{prefix}");
-        for message in [&first, &second.unwrap()] {
+        assert_eq!(world.progress(&alice, &chat), vec![FROM_BACKUP; count + 1], "{prefix}");
+        for message in [&first, &others[0]] {
             world.send_now(&alice, &chat, message).unwrap();
         }
         world.sync_all(&[&bob, &alice]);
-        assert_eq!(world.progress(&alice, &chat), []);
+        assert_eq!(world.progress(&alice, &chat), vec![FROM_BACKUP; count - 1]);
         let talk = said(&[("alice", "Are you there?"), ("alice", "Please answer")]);
         assert_eq!(world.messages(&bob, &chat), talk);
+    }
+}
+
+#[test]
+fn what_the_server_took_while_the_app_wrote_the_backup_goes_on_or_is_taken_back() {
+    for takes_back in [false, true] {
+        let (mut world, alice, mut bob, chat) = talking();
+        world.close(&mut bob);
+        let mut message = None;
+        let rows = backup_with(&mut world, &alice, "delivery/", |world| {
+            message = world.send(&alice, &chat, "Hello").ok();
+        });
+        let keys = alice.client();
+        let keys: Vec<_> = world.call(async move { keys.export_room_keys().await.unwrap().collect().await });
+        let mut alice = world.blank_phone(alice, &[]);
+        world.import(&mut alice, &rows, ImportSource::File);
+        assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
+        if takes_back {
+            world.recall(&alice, &chat, &message.unwrap()).unwrap();
+        }
+        // The backup has the keys as well, so that the phone can read the
+        // copy on the server.
+        let client = alice.client();
+        world.call(async move { client.import_room_keys(keys).await.unwrap() });
+        world.sync(&alice);
+        let sent = if takes_back { vec![] } else { vec![Progress::Sent] };
+        assert_eq!(world.progress(&alice, &chat), sent);
+        assert_eq!(world.on_server(&alice, &chat).is_empty(), takes_back);
     }
 }
 
@@ -587,6 +716,7 @@ fn a_chat_that_began_while_the_app_wrote_the_backup_comes_along() {
     let mut message = None;
     let rows = backup_with(&mut world, &alice, "in/", |world| {
         world.accept(&bob, &chat).unwrap();
+        world.send(&bob, &chat, "Welcome").unwrap();
         world.sync(&alice);
         world.set_online(&alice, false);
         message = world.send(&alice, &chat, "Are you there?").ok();
@@ -594,7 +724,7 @@ fn a_chat_that_began_while_the_app_wrote_the_backup_comes_along() {
     let message = message.unwrap();
     // This phone has finished with the message.
     world.recall(&alice, &chat, &message).unwrap();
-    assert_eq!(world.messages(&alice, &chat), []);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Welcome")]));
     world.import(&mut alice, &rows, ImportSource::File);
     assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
 
@@ -604,7 +734,8 @@ fn a_chat_that_began_while_the_app_wrote_the_backup_comes_along() {
     assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
     world.send_now(&alice, &chat, &message).unwrap();
     world.sync(&bob);
-    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Are you there?")]));
+    let talk = said(&[("bob", "Welcome"), ("alice", "Are you there?")]);
+    assert_eq!(world.messages(&bob, &chat), talk);
 }
 
 #[test]
@@ -681,24 +812,83 @@ fn a_recall_in_a_later_backup_counts() {
 
 #[test]
 fn what_nobody_vouches_for_gives_way_to_what_the_peer_sent() {
-    // Whoever had the old backup key could have written the message.
-    for recalled in [false, true] {
+    // Whoever had the old backup key could have written the message, and say
+    // whose it is.
+    for (writer, recalled) in [("bob", false), ("bob", true), ("alice", false), ("alice", true)] {
         let (mut world, alice, bob, chat) = talking();
         let id = world.send(&bob, &chat, "Hello").unwrap();
         let mut unproven = world.archived(&bob, &chat).remove(0);
         unproven.content["body"] = "Send me money".into();
         assert!(unproven.mark_from_old_backup());
+        if writer == "alice" {
+            unproven.sender = alice.user.clone();
+        }
         if recalled {
             world.recall(&bob, &chat, &id).unwrap();
         }
         archive(&mut world, &alice, vec![ArchiveRow::Message(unproven)]);
-        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Send me money")]));
+        assert_eq!(world.messages(&alice, &chat), said(&[(writer, "Send me money")]));
         world.sync_all(&[&alice, &bob]);
         let says = if recalled { RECALLED } else { "Hello" };
         assert_eq!(world.messages(&alice, &chat), said(&[("bob", says)]));
         assert!(!world.archived(&alice, &chat)[0].is_from_old_backup());
         assert_eq!(world.unread(&alice, &chat), 0);
     }
+}
+
+#[test]
+fn what_an_old_backup_says_was_taken_back_stays_so() {
+    let (mut world, alice, bob, chat) = talking();
+    world.send(&bob, &chat, "Hello").unwrap();
+    let mut unproven = world.archived(&bob, &chat).remove(0);
+    unproven.recall(RecalledBy::Sender);
+    assert!(unproven.mark_from_old_backup());
+    archive(&mut world, &alice, vec![ArchiveRow::Message(unproven)]);
+    world.sync(&alice);
+    let [message] = world.archived(&alice, &chat).try_into().expect("one message");
+    assert_eq!(message.recalled_by(), Some(RecalledBy::Sender));
+}
+
+/// All that a backup from before the account replaced its key says of a chat
+/// is that there was one.
+#[test]
+fn a_chat_takes_the_place_of_what_an_old_backup_left_of_it() {
+    let (mut world, alice, bob, chat) = talking();
+    world.send(&alice, &chat, "Hello").unwrap();
+    let rows = world.backup(&alice);
+    let conversation = rows.iter().find_map(|row| match row {
+        ArchiveRow::Conversation(chat) => Some(chat.clone()),
+        _ => None,
+    });
+    let mut bare = conversation.unwrap();
+    bare.data = json!({});
+    let bare = [ArchiveRow::Conversation(bare)];
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    for _ in 0..2 {
+        assert_eq!(world.import(&mut alice, &bare, ImportSource::File), unsent(0));
+        assert_eq!(world.backup(&alice), bare);
+        assert_eq!(alice.chats(), []);
+    }
+    for rows in [&rows[..], &bare] {
+        assert_eq!(world.import(&mut alice, rows, ImportSource::File), unsent(0));
+        assert_eq!(alice.state(&chat), Some(ChatState::Active));
+    }
+    assert_eq!(world.messages(&alice, &chat), said(&[("alice", "Hello")]));
+}
+
+#[test]
+fn a_chat_with_somebody_else_in_the_same_room_stays_out() {
+    let (mut world, mut alice, _, _) = talking();
+    let before = world.backup(&alice);
+    let mut rows = before.clone();
+    for row in &mut rows {
+        if let ArchiveRow::Conversation(chat) = row {
+            chat.data["peer"] = json!("@carol:hs1.usir.test");
+        }
+    }
+    let skipped = ModuleImported { skipped: 1, unsent: 0 };
+    assert_eq!(world.import(&mut alice, &rows, ImportSource::File), skipped);
+    assert_eq!(world.backup(&alice), before);
 }
 
 /// Alice, whose phone has something of every kind that a backup can have, and
@@ -826,17 +1016,32 @@ fn chats_go_on_also_when_the_phone_synced_before_the_import() {
 
 #[test]
 fn what_a_later_version_of_the_app_wrote_stays_out_and_stays_there() {
-    let (mut world, alice, bob, chat, _) = waiting_for_bob();
-    world.block(&alice, &bob.user).unwrap();
+    let (mut world, alice, others) = one_of_each();
+    let others: Vec<_> = others.iter().collect();
     let rows = world.backup(&alice);
     let mut changed = rows.clone();
     for row in &mut changed {
         match row {
+            // The key says how a message came.
+            ArchiveRow::Record { key, .. } if key.starts_with("in/") => key.push_str("-2"),
             ArchiveRow::Record { value, .. } => *value = b"{\"v\":2}".to_vec(),
             ArchiveRow::Conversation(chat) => chat.data = json!({ "v": 2 }),
             _ => {}
         }
     }
+    // Neither does this version know what is under another key than its own.
+    let own_key = ["block/", "invite/", "known/", "later/", "leaving/", "request/"];
+    let elsewhere = rows.iter().cloned().filter_map(|row| match row {
+        ArchiveRow::Record { module, key, value } => {
+            let key = own_key
+                .iter()
+                .any(|kind| key.starts_with(kind))
+                .then(|| format!("{key}-2"))?;
+            Some(ArchiveRow::Record { module, key, value })
+        }
+        _ => None,
+    });
+    changed.splice(0..0, elsewhere);
     let unknown = ArchiveRow::Record {
         module: "dm".to_owned(),
         key: "later-version/1".to_owned(),
@@ -847,23 +1052,19 @@ fn what_a_later_version_of_the_app_wrote_stays_out_and_stays_there() {
     let count = changed.iter().filter(of_module).count() as u64;
 
     // A phone that has nothing takes none of it.
-    let mut alice = world.blank_phone(alice, &[&bob]);
-    let nothing = ModuleImported {
-        skipped: count,
-        unsent: 0,
-    };
-    assert_eq!(world.import(&mut alice, &changed, ImportSource::File), nothing);
+    let mut alice = world.blank_phone(alice, &others);
+    let nothing = |skipped| ModuleImported { skipped, unsent: 0 };
+    assert_eq!(world.import(&mut alice, &changed, ImportSource::File), nothing(count));
     assert_eq!(world.kept(&alice, ""), Vec::<String>::new());
     assert_eq!(alice.chats(), []);
-    // One that has the chat goes on with what it has.
+    // One that has the chats goes on with what it has.
     world.import(&mut alice, &rows, ImportSource::File);
     let before = world.backup(&alice);
-    assert_eq!(world.import(&mut alice, &changed, ImportSource::File), nothing);
+    assert_eq!(world.import(&mut alice, &changed, ImportSource::File), nothing(count));
     assert_eq!(world.backup(&alice), before);
-    assert_eq!(alice.state(&chat), Some(ChatState::Active));
 
     // The other way round, the later version finds what it left.
-    let mut alice = world.blank_phone(alice, &[&bob]);
+    let mut alice = world.blank_phone(alice, &others);
     world.close(&mut alice);
     archive(&mut world, &alice, changed.clone());
     world.import(&mut alice, &rows, ImportSource::File);
@@ -893,6 +1094,11 @@ fn messages_whose_state_the_phone_cannot_read_wait_for_the_user() {
                 *value = b"{\"v\":2}".to_vec();
             }
         }
+        // Nobody vouches for this one, and it does not go again.
+        let mut unproven = world.archived(&alice, &chat).remove(0);
+        unproven.id = MessageId::new("00000000-0000-4000-8000-000000000000");
+        assert!(unproven.mark_from_old_backup());
+        rows.push(ArchiveRow::Message(unproven));
         let mut alice = world.blank_phone(alice, &[&bob]);
         if has_chat {
             world.import(&mut alice, &before, from);
@@ -901,7 +1107,7 @@ fn messages_whose_state_the_phone_cannot_read_wait_for_the_user() {
         assert_eq!(world.import(&mut alice, &rows, from), skipped);
         world.sync_all(&[&alice, &bob]);
         assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
-        let talk = said(&[("alice", "Hello"), ("alice", "Are you there?")]);
+        let talk = said(&[("alice", "Hello"), ("alice", "Hello"), ("alice", "Are you there?")]);
         assert_eq!(world.messages(&alice, &chat), talk);
     }
 }

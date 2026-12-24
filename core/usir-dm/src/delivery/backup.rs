@@ -26,7 +26,7 @@ use usir_types::{DeviceId, EventId, MessageId, Timestamp};
 
 use super::outgoing::{Message, Outgoing, Slot, What, note_copy};
 use super::wire::split_fields;
-use super::{Chat, Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, State, Step, timestamp};
+use super::{Chat, Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path, State, Step, timestamp};
 
 /// The saved state of a delivery ([`Delivery::record_key`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +124,7 @@ impl Saved {
         let place = self.0.outgoing.iter().position(is_idle)?;
         let mut status = self.0.outgoing[place].status()?;
         self.0.outgoing.remove(place);
-        status.add(theirs);
+        add_ways(&mut status.paths, &mut status.events, theirs.paths, &theirs.events);
         status.state = OutgoingState::Delivered;
         Some(status)
     }
@@ -135,7 +135,7 @@ impl Outgoing {
     fn move_here(&mut self, from: ImportSource, now: Timestamp) {
         let kept = DeliveryConfig::default().server_retention;
         let is_there = |posted: Timestamp| posted.saturating_add(kept) >= now;
-        let is_on_server = self.slot == Slot::OnServer && self.posted.is_some_and(is_there);
+        let is_on_server = self.posted.is_some_and(is_there);
         self.number_anew();
         let Some(message) = self.message_mut() else {
             return;
@@ -152,10 +152,7 @@ impl Outgoing {
     fn take_in(&mut self, theirs: Self, copies: &mut Vec<EventId>) -> Option<OutgoingStatus> {
         match (self.message_mut(), theirs.what) {
             (Some(ours), What::Message(other)) => {
-                for copy in &other.events {
-                    note_copy(&mut ours.paths, &mut ours.events, copy);
-                }
-                ours.paths.extend(other.paths);
+                add_ways(&mut ours.paths, &mut ours.events, other.paths, &other.events);
                 ours.exception = ours.exception.or(other.exception);
                 ours.had_elsewhere = true;
                 if self.slot == Slot::FromBackup {
@@ -177,14 +174,17 @@ impl Outgoing {
     }
 }
 
-impl OutgoingStatus {
-    /// Adds the ways and the copies that `other` has of the same message.
-    fn add(&mut self, other: Self) {
-        for copy in &other.events {
-            note_copy(&mut self.paths, &mut self.events, copy);
-        }
-        self.paths.extend(other.paths);
+/// Adds the ways that a message took on another phone, and its copies.
+fn add_ways(
+    paths: &mut BTreeSet<Path>,
+    events: &mut Vec<EventId>,
+    other_paths: BTreeSet<Path>,
+    other_events: &[EventId],
+) {
+    for copy in other_events {
+        note_copy(paths, events, copy);
     }
+    paths.extend(other_paths);
 }
 
 /// What the archive has of a message of this account
@@ -230,7 +230,6 @@ impl Delivery {
         }
         // In the order in which they were written.
         self.state.outgoing.sort_by_key(|entry| entry.clock);
-        self.flush(&mut step, false);
         self.finish(&mut step);
         step
     }
@@ -239,25 +238,21 @@ impl Delivery {
         let Found { id, message, status } = found;
         let is_taken_back = message.as_ref().is_some_and(|message| message.recalled_by().is_some());
         let Some(place) = self.state.outgoing.iter().position(|entry| entry.id == id) else {
-            match message {
-                None => step.mutations.push(self.set_status(&id, None)),
-                Some(message) if !is_taken_back => self.take_up(&message, status),
-                Some(_) => {}
+            if let Some(message) = message.filter(|_| !is_taken_back) {
+                self.take_up(&message, status);
             }
             return;
         };
         let entry = &mut self.state.outgoing[place];
         let is_message = entry.message().is_some();
         match message {
-            None if is_message && entry.seq.is_none() => {
+            None if is_message => {
                 self.state.outgoing.remove(place);
                 step.mutations.push(self.set_status(&id, None));
             }
             Some(_) if is_message && is_taken_back => {
-                if let Some(mut status) = entry.take_back() {
-                    self.state.redactions.append(&mut status.events);
-                    step.mutations.push(self.set_status(&id, Some(&status)));
-                }
+                let status = entry.take_back();
+                self.note_taken_back(&id, status, step);
             }
             Some(message) if !is_message && !is_taken_back => {
                 let taken_back = self.recall(&message, status);

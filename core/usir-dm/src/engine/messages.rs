@@ -224,12 +224,10 @@ impl Core {
         Ok(())
     }
 
-    /// The messages of this account after `time` that stand.
+    /// The messages of this account after `time`. Nobody vouches for one from
+    /// an old backup.
     async fn own_after(&self, id: &ConversationId, time: Timestamp) -> Result<BTreeSet<MessageId>> {
-        let stands = |message: &MessageRecord| {
-            let is_told = message.is_note() || message.is_from_old_backup() || message.recalled_by().is_some();
-            message.sender == self.me && !is_told
-        };
+        let is_own = |message: &MessageRecord| message.sender == self.me && !message.is_from_old_backup();
         let limit = READ_AT_ONCE;
         let (mut own, mut window) = (BTreeSet::new(), Window::Latest { limit });
         loop {
@@ -237,7 +235,7 @@ impl Core {
             messages.retain(|message| message.timestamp > time);
             let goes_on = messages.len() == limit;
             let first = messages.first().map(|message| message.id.clone());
-            own.extend(messages.into_iter().filter(stands).map(|message| message.id));
+            own.extend(messages.into_iter().filter(is_own).map(|message| message.id));
             match first.filter(|_| goes_on) {
                 Some(anchor) => window = Window::Before { anchor, limit },
                 None => return Ok(own),
@@ -698,9 +696,6 @@ impl Core {
             return Ok(());
         }
         let (peer, now) = (self.may_send(id)?.peer.clone(), self.now());
-        // As for one that the user writes now: whether it waits for a
-        // channel.
-        self.align_ways(id, true);
         self.deliver(id, |line, _| line.let_go(message));
         for task in [Task::FindPhones(peer), Task::Post(id.clone())] {
             if !self.tasks.is_running(&task) {

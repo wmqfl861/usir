@@ -74,11 +74,9 @@ impl Core {
         if chat.state == ChatState::Incoming {
             return;
         }
-        let before = self.known.remove(&chat.peer).map(|known| known.registration);
-        let registration = chat.registration.clone();
         let known = Known {
             user: chat.peer.clone(),
-            registration: before.into_iter().fold(registration, Registration::or),
+            registration: chat.registration.clone(),
         };
         self.known.insert(chat.peer.clone(), known);
         self.unsaved.insert(Kept::Known(chat.peer.clone()));

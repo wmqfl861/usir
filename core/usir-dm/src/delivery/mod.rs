@@ -851,14 +851,20 @@ impl Delivery {
             let mut recalled = record.clone();
             recalled.recall(RecalledBy::Sender);
             step.mutations.push(Mutation::PutMessage(recalled));
-            if let Some(mut status) = status {
-                self.state.redactions.append(&mut status.events);
-                step.mutations.push(self.set_status(&record.id, Some(&status)));
-            }
+            self.note_taken_back(&record.id, status, &mut step);
         }
         self.flush(&mut step, false);
         self.finish(&mut step);
         step
+    }
+
+    /// The user took the message `id` back, of which `status` was the record:
+    /// its copies on the server are to be deleted.
+    fn note_taken_back(&mut self, id: &MessageId, status: Option<OutgoingStatus>, step: &mut Step) {
+        if let Some(mut status) = status {
+            self.state.redactions.append(&mut status.events);
+            step.mutations.push(self.set_status(id, Some(&status)));
+        }
     }
 
     /// The server has the copy `event` of a message of this phone: a post
@@ -877,10 +883,11 @@ impl Delivery {
             self.state.redactions.push(event.clone());
         } else if let Some(entry) = entry.filter(|entry| entry.message().is_some()) {
             let noted = |message: &mut Message| note_copy(&mut message.paths, &mut message.events, event);
-            if !entry.message_mut().is_some_and(noted) {
+            if !entry.message_mut().is_some_and(noted) && entry.slot != Slot::FromBackup {
                 return step;
             }
             self.touched.insert(record.id.clone());
+            // The peer gets it anyway.
             self.let_out(&record.id, &mut step);
         } else if let Some(mut status) = status {
             if note_copy(&mut status.paths, &mut status.events, event) {
