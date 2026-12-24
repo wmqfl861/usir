@@ -9,9 +9,13 @@ second; in a text of an event U+0000 is replaced on the way there.
 
 from __future__ import annotations
 
+import re
 from typing import Any, TypeGuard
 
 REPLACEMENT = "\ufffd"
+#: ``ReportReason`` of client-governance.yaml: why something was reported, or why an account
+#: is suspended. Unknown ones are kept, and shown as ``other``.
+REASON_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 
 def is_text(value: Any, length: int) -> TypeGuard[str]:

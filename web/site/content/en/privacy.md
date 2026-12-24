@@ -106,7 +106,7 @@ Whoever runs a server can do these things technically, whether they should or no
 - **Add a new phone to your account.** It has to be confirmed by your old phone or with your recovery key before it can read anything encrypted. The app sends no keys to a phone that has not been confirmed.
 - **Deal with reports and abuse.** Operators can suspend and deactivate accounts, close communities, look at, quarantine and delete files, and block other servers. Of a file that is end-to-end encrypted and was not reported they see only ciphertext; files in communities that anybody can join, and all profile pictures, they can see.
 
-Each of these steps goes into the server's moderation log: when, by whom, on which account, community or file, and the note that the operator wrote. Looking at what was reported and looking at a file count too. Only the operators of that server can see the log. It is kept for good, and your account ID stays in it after you delete your account.
+Each of these steps goes into the server's moderation log: when, by whom, on which account, community or file, the note that the operator wrote and, for a suspended account, what its owner was told. Looking at what was reported and looking at a file count too. Only the operators of that server can see the log. It is kept for good, and your account ID stays in it after you delete your account.
 
 ## Being online, direct connections and “Hide IP” {#direct}
 

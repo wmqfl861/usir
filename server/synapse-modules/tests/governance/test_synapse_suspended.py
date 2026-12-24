@@ -171,6 +171,7 @@ OPEN = {
         GET /_usir/client/v1/directory/categories
         POST /_usir/client/v1/directory/search
         GET /_usir/client/v1/directory/communities/{space_id}
+        GET /_usir/client/v1/account/standing
         GET /_usir/client/v1/media/list
         GET /_usir/client/v1/media/usage
         GET /_usir/client/v1/servers/{server_name}/reachability
