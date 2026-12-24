@@ -3,7 +3,7 @@
 //! Which files are to come to this phone, in which order, and what became of
 //! those that did not.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -142,6 +142,10 @@ pub(crate) struct Files {
     missing: BTreeMap<Which, State>,
     /// How many have been asked for so far.
     asked: u64,
+    /// How often the state of one has changed so far.
+    changes: u64,
+    /// Which of these changes the last one of each was.
+    changed: BTreeMap<Which, u64>,
 }
 
 struct Coming {
@@ -221,12 +225,26 @@ impl Files {
         }
     }
 
-    /// The same for all messages of a conversation.
-    pub(crate) fn states(&self, conversation: &ConversationId) -> BTreeMap<MessageId, State> {
-        let ours = |which: &&Which| which.conversation == *conversation && !which.is_small;
-        let all: BTreeSet<&Which> = self.coming.keys().chain(self.missing.keys()).filter(ours).collect();
-        let states = all.into_iter().map(|which| (which.message.clone(), self.state(which)));
-        states.filter_map(|(message, state)| Some((message, state?))).collect()
+    /// How often [`Self::state`] has changed so far, of all files together.
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// The messages of a conversation whose file has got another state since
+    /// there were so many [`Self::changes`]. It may be the old one again: who
+    /// has looked in between has seen something else.
+    pub(crate) fn changed_since(&self, changes: u64, conversation: &ConversationId) -> Vec<MessageId> {
+        let ours = |(which, number): &(&Which, &u64)| {
+            which.conversation == *conversation && !which.is_small && **number > changes
+        };
+        let ours = self.changed.iter().filter(ours);
+        ours.map(|(which, _)| which.message.clone()).collect()
+    }
+
+    /// `which` has another state now.
+    fn note(&mut self, which: &Which) {
+        self.changes += 1;
+        self.changed.insert(which.clone(), self.changes);
     }
 
     /// How much of it has come, for as long as it is coming.
@@ -245,6 +263,7 @@ impl Files {
             return false;
         }
         self.missing.remove(&which);
+        self.note(&which);
         let coming = Coming {
             lane,
             for_whom,
@@ -269,16 +288,20 @@ impl Files {
         {
             let oldest = oldest.clone();
             self.coming.remove(&oldest);
+            self.note(&oldest);
         }
     }
 
     /// `which` need not come any more.
     pub(crate) fn give_up(&mut self, which: &Which) -> bool {
-        let coming = self.coming.remove(which);
-        if let Some(at_work) = coming.as_ref().and_then(|coming| coming.at_work.as_ref()) {
+        let Some(coming) = self.coming.remove(which) else {
+            return false;
+        };
+        if let Some(at_work) = coming.at_work {
             at_work.abort();
         }
-        coming.is_some()
+        self.note(which);
+        true
     }
 
     /// The next one to bring in `lane`, if there is a place for it: first what
@@ -343,6 +366,7 @@ impl Files {
         if let Some(missing) = missing {
             self.missing.insert(which.clone(), missing);
         }
+        self.note(which);
         true
     }
 }
