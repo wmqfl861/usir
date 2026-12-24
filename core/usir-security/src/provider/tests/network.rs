@@ -558,6 +558,11 @@ impl CryptoGateway for Keys {
         self.network.request("recovery_takes_passphrase", takes).await
     }
 
+    async fn default_recovery_key_id(&self) -> Result<Option<String>> {
+        let key_id = self.device.default_recovery_key_id();
+        self.network.request("default_recovery_key_id", key_id).await
+    }
+
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
         let enabled = self.device.enable_recovery(secret);
         self.network.request("enable_recovery", enabled).await
