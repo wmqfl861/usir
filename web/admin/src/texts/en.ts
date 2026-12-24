@@ -562,7 +562,7 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "governance.nudges_per_hour":
     "How many times in an hour an account can call the same person to come online",
   "governance.report_emails":
-    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email): once a day at most, and only how many there are",
+    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email) that only says how many there are; once a day at most, but one about harm to minors does not wait for the next day",
   "governance.report_files_bytes":
     "The files kept for reports: how much they can take for each reporter, and for each server that hands reports over; 0: none are kept",
   "governance.report_retention_days":

@@ -26,8 +26,8 @@ never keeps users' IP addresses. So far:
 - ``handover``: reports handed over to the community's server, the other account's
   server and the directory against one-time pickup tokens, and the reports other
   servers hand over to this one, checked again against this server's copy.
-- ``letters``: at most once a day, an email to the operator that new reports are waiting
-  (``hooks.write_to_operator``).
+- ``letters``: at most once a day, or a few hours after the last one for harm to a minor,
+  an email to the operator that new reports are waiting (``hooks.write_to_operator``).
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what, also through the admin endpoints of ``auth``
   (``hooks.admin_action``).

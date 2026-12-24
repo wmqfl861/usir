@@ -188,7 +188,7 @@ Before you send a report, the app says who gets it and what they can see.
 - **Communities that anybody can join** are not encrypted, and operators can read them anyway.
 - **How long.** What was reported is stored encrypted, together with a copy of the pictures, voice messages and files in it, for 90 days after the report was dealt with, even if the sender deletes the message or it expires. Then it is deleted, along with your account and your comment. What stays is who was reported, the reason, the result of the check and the outcome. When a private chat was reported, which chat, which messages and when they were sent is deleted as well. 90 days is the default, and the operator of each server can change it. The community directory keeps the reports that it gets for 90 days too, and no files. Reports to the owner and the admins stay on their phones and yours for 30 days.
 - **Files.** The files kept for your reports take up 1 GB at most; when there is no more room, those of reports that were dealt with go first. A file that the server did not have when you sent the report is not kept. To look at it, the operator has to get it from the server that has it, and that server can see that somebody did.
-- **Emails.** When new reports come in, a server can send its operator an email. It says only how many there are and on which day the oldest came in.
+- **Emails.** When new reports come in, a server can send its operator an email. It says only how many there are, how many of them are about harm to minors, and on which day the oldest came in.
 
 ## Making sure who somebody is {#identity}
 

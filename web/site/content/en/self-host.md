@@ -241,7 +241,7 @@ Nobody keeps the console open all day. If you have set a mail server and leave a
 sudo usir-admin upgrade --operator-email you@example.org
 ```
 
-It writes once a day at most, and not at all when nothing new has come in. The email only says how many reports are waiting and on which day the oldest came in: email is not encrypted, so it does not say who was reported, by whom or for what. There is no link in it to follow, either. Anybody can send an email in your server's name, and one that asks you to sign in through a link is not from your server. To stop these emails, run this; those about security updates still come:
+It writes once a day at most, and not at all when nothing new has come in. The email only says how many reports are waiting and on which day the oldest came in. A new report about harm to minors does not wait for the next day: the subject then says that it is urgent, and the email how many such reports there are. Email is not encrypted, so it does not say who was reported or by whom, nor what the reports contain. There is no link in it to follow, either. Anybody can send an email in your server's name, and one that asks you to sign in through a link is not from your server. To stop these emails, run this; those about security updates still come:
 
 ```sh
 usir-admin config set governance.report_emails=false
