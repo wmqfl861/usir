@@ -312,6 +312,24 @@ describe("what a chat shows of a link", () => {
   });
 });
 
+describe("somebody who cannot see the page, or has no mouse", () => {
+  it("is told the lists of links apart", () => {
+    for (const [file, page] of pages) {
+      const lists = page.match(/<nav\b[^>]*>/g) ?? [];
+      const names = lists.map((list) => / aria-label="([^"]+)"/.exec(list)?.[1]);
+      expect(names, file).not.toContain(undefined);
+      expect(new Set(names).size, file).toBe(names.length);
+    }
+  });
+
+  it("gets to the end of a command that is wider than the screen", () => {
+    expect(pages.get("self-host.html")).toContain("<pre");
+    for (const [file, page] of pages) {
+      expect(page.match(/<pre(?! tabindex="0")/g), file).toBeNull();
+    }
+  });
+});
+
 describe("the source code", () => {
   it("is linked at the bottom of every ordinary page", () => {
     for (const page of PAGES.filter((p) => !["/u", "/c", "/oidc", "/404"].includes(p.path))) {
