@@ -92,6 +92,13 @@
 //!   that. When there is none that this phone can read, nothing goes out in
 //!   the chat, and nothing comes in, until the user confirms the peer, or
 //!   says which account it is.
+//! - What the two wrote in the days before a chat came to this phone is still
+//!   on the server. This phone shows as much of it as the key backup or a
+//!   backup file has the keys of. Such a key does not say who wrote a
+//!   message, so these bear a mark, and nothing else goes by them: the peer
+//!   gets no receipt, they do not count as unread, and own ones do not go
+//!   again. The same message takes the place of its marked copy once it comes
+//!   from somebody who vouches for it, the peer's phone or a backup.
 //! - What a backup has comes in while the engine rests ([`BackupImport`]),
 //!   and what this phone has stays. Of two registrations of a peer the one
 //!   counts that the user confirmed, then the one that was seen first. A
@@ -129,8 +136,8 @@
 //!   the suspension. What the peers write comes in meanwhile, and they get
 //!   receipts, settings and the word on what the user takes back.
 //!
-//! Still to come: the messages from before a new phone that has no backup,
-//! files, and the block list on the server (C2 has no call for it yet).
+//! Still to come: files, and the block list on the server (C2 has no call for
+//! it yet).
 
 mod calls;
 mod channels;
@@ -142,6 +149,7 @@ mod jobs;
 mod link;
 mod messages;
 mod nudges;
+mod past;
 mod peers;
 mod progress;
 mod recalls;
@@ -169,7 +177,8 @@ use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
     AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, Signaling, Timestamp, UserId, UsirError,
+    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, RoomId, RoomKeyId, Signaling, Timestamp, UserId,
+    UsirError,
 };
 
 #[cfg(doc)]
@@ -385,6 +394,7 @@ impl Engine {
             commands: received,
             settings: settings_changes(deps.archive.as_ref()).fuse(),
             items: deps.matrix.subscribe().fuse(),
+            keys: deps.matrix.room_keys().fuse(),
             syncs: synced,
             identity: deps.identity.subscribe().fuse(),
             signals: deps.signaling.subscribe().fuse(),
@@ -682,6 +692,7 @@ pub struct Runner {
     commands: mpsc::UnboundedReceiver<Command>,
     settings: Fuse<BoxStream<'static, ()>>,
     items: Fuse<BoxStream<'static, SyncItem>>,
+    keys: Fuse<BoxStream<'static, Vec<(RoomId, RoomKeyId)>>>,
     syncs: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     identity: Fuse<BoxStream<'static, IdentityEvent>>,
     signals: Fuse<BoxStream<'static, IncomingSignal>>,
@@ -698,6 +709,8 @@ enum Input {
     Done(Done),
     Identity(IdentityEvent),
     Item(SyncItem),
+    /// Room keys came, from wherever.
+    Keys(Vec<(RoomId, RoomKeyId)>),
     Signal(Box<IncomingSignal>),
     /// Something happened to a channel, or a step that nobody waits for is
     /// over.
@@ -732,6 +745,7 @@ impl Runner {
                 Input::Done(done) => self.core.on_done(done).await,
                 Input::Identity(event) => self.core.on_identity(event).await,
                 Input::Item(item) => self.core.on_item(item).await,
+                Input::Keys(keys) => self.core.on_room_keys(keys),
                 Input::Signal(signal) => self.core.on_signal(*signal).await,
                 Input::Channel(happened) => {
                     if let Some(happened) = happened {
@@ -782,6 +796,7 @@ impl Runner {
             command = self.commands.next() => command.map_or(Input::Closed, Input::Command),
             done = self.jobs.select_next_some() => Input::Done(done),
             item = self.items.select_next_some() => Input::Item(item),
+            keys = self.keys.select_next_some() => Input::Keys(keys),
             // An offer of the peer comes before the answer that it gave
             // later, which the connector takes in.
             signal = self.signals.select_next_some() => Input::Signal(Box::new(signal)),

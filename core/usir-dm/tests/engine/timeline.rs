@@ -12,7 +12,7 @@ use usir_dm::delivery::{Delivery, MSG};
 use usir_dm::engine::{ChatAlert, ChatState, StartChat};
 use usir_dm::events::RECALL;
 use usir_dm::view;
-use usir_types::archive::{MessageRecord, Mutation, TimelineNote};
+use usir_types::archive::{ImportSource, MessageRecord, Mutation, TimelineNote};
 use usir_types::error::codes;
 use usir_types::{Archive, Clock, ConversationId, MatrixGateway, MessageId, Timestamp};
 
@@ -166,6 +166,26 @@ fn nothing_but_the_note_comes_before_the_start_whatever_the_clocks_say() {
 }
 
 #[test]
+fn the_start_that_a_backup_brings_makes_way_for_what_came_before_it() {
+    let (mut world, alice, bob, chat) = talking();
+    let backup = world.backup(&alice);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    world.sync_all(&[&alice, &bob]);
+    // Bob's phone is an hour behind the servers.
+    let now = world.clock.now();
+    world.clock.set(now.saturating_sub(HOUR));
+    world.send(&bob, &chat, "Hi!").unwrap();
+    world.clock.set(now);
+    world.sync(&alice);
+    assert_eq!(shown(&mut world, &alice, &chat), said(&[("bob", "Hi!")]));
+    for _ in 0..2 {
+        world.import(&mut alice, &backup, ImportSource::File);
+        let all = said(&[("bob", "ChatStarted"), ("bob", "Hi!")]);
+        assert_eq!(shown(&mut world, &alice, &chat), all);
+    }
+}
+
+#[test]
 fn nothing_comes_after_the_end_whatever_the_clocks_say() {
     let (mut world, mut alice, bob, chat) = talking();
     world.pass(MINUTE);
@@ -262,6 +282,7 @@ fn a_chat_that_goes_on_is_not_over() {
     let mut all = said(&[("bob", "ChatStarted"), ("alice", "one"), ("bob", "PeerLeft")]);
     assert_eq!(shown(&mut world, &alice, &chat), all);
     world.restart(&mut alice);
+    let backup = world.backup(&alice);
 
     // Another client can do this.
     world.pass(MINUTE);
@@ -275,6 +296,9 @@ fn a_chat_that_goes_on_is_not_over() {
     assert_eq!(shown(&mut world, &alice, &chat), all);
     world.send(&alice, &chat, "two").unwrap();
     all.extend(said(&[("alice", "two")]));
+    assert_eq!(shown(&mut world, &alice, &chat), all);
+    // Whatever a backup says that was written while it was over.
+    world.import(&mut alice, &backup, ImportSource::File);
     assert_eq!(shown(&mut world, &alice, &chat), all);
     world.pass(MINUTE);
     let (his, room) = (bob.client(), room_of(&chat));
@@ -564,16 +588,20 @@ fn unread_messages_count_however_many_there_are() {
         event_id: None,
         content: json!({ "msgtype": "m.text", "body": "Hello" }),
     };
-    let mut there: Vec<_> = (1..=400)
-        .map(|number| Mutation::InsertMessage(record(number)))
-        .collect();
+    // One is as old as the one before it.
+    let twin = MessageRecord {
+        id: MessageId::new("301b"),
+        ..record(301)
+    };
+    let there = (1..=400).map(record).chain([twin]);
+    let mut there: Vec<_> = there.map(Mutation::InsertMessage).collect();
     there.push(Mutation::SetUnread {
         conversation: chat.clone(),
-        count: 360,
+        count: 361,
     });
     let disk = bob.disk.clone();
     world.call(async move { disk.commit(there).await.unwrap() });
-    for (last, unread) in [(30, 333), (200, 180), (201, 179), (300, 90), (400, 0)] {
+    for (last, unread) in [(30, 334), (200, 181), (201, 180), (301, 90), (400, 0)] {
         let last = MessageId::new(format!("{last:03}"));
         world.mark_read_to(&bob, &chat, &last).unwrap();
         assert_eq!(world.unread(&bob, &chat), unread, "after {last}");
@@ -597,6 +625,40 @@ fn what_was_taken_back_is_not_unread() {
     assert_eq!(world.unread(&bob, &chat), 2);
     world.mark_read_to(&bob, &chat, &ids[1]).unwrap();
     assert_eq!(world.unread(&bob, &chat), 1, "the last one");
+}
+
+/// Alice has no network. What she writes comes in front of what Bob writes and
+/// sees meanwhile.
+#[test]
+fn what_comes_in_front_of_the_last_message_that_was_seen_is_unread() {
+    let (mut world, alice, mut bob, chat, ids) = three_new_ones();
+    world.set_online(&alice, false);
+    let late = ["four", "five", "six"].map(|text| {
+        world.pass(SECOND);
+        world.send(&alice, &chat, text).unwrap()
+    });
+    world.pass(SECOND);
+    let own = world.send(&bob, &chat, "Are you there?").unwrap();
+    world.mark_read_to(&bob, &chat, &own).unwrap();
+    world.set_online(&alice, true);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.unread(&bob, &chat), 3);
+
+    // He had read the first one.
+    for (id, unread) in [(&ids[0], 3), (&late[1], 2), (&late[1], 2)] {
+        world.recall(&alice, &chat, id).unwrap();
+        world.sync(&bob);
+        assert_eq!(world.unread(&bob, &chat), unread);
+    }
+    world.restart(&mut bob);
+    world.mark_read_to(&bob, &chat, &ids[2]).unwrap();
+    assert_eq!(world.unread(&bob, &chat), 2);
+    world.mark_read_to(&bob, &chat, &late[0]).unwrap();
+    assert_eq!(world.unread(&bob, &chat), 1);
+    world.close(&mut bob);
+    let marked = view::mark_read(&*bob.disk, &chat, &own).now_or_never();
+    marked.expect("nothing to wait for").unwrap();
+    assert_eq!(world.unread(&bob, &chat), 0);
 }
 
 #[test]

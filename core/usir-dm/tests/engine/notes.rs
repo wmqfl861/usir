@@ -9,7 +9,7 @@ use std::time::Duration;
 use usir_dm::delivery::{Delivery, OutgoingState};
 use usir_dm::engine::{ChatState, StartChat};
 use usir_dm::events::{REQUEST, Request};
-use usir_types::archive::MessageRecord;
+use usir_types::archive::{ImportSource, MessageRecord, TimelineNote};
 use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId};
 
@@ -107,14 +107,32 @@ fn a_note_can_be_taken_back_by_who_wrote_it() {
     let not_his = world.recall(&bob, &chat, &id).unwrap_err();
     assert_eq!(not_his.code, codes::NOT_FOUND);
 
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
     world.recall(&alice, &chat, &id).unwrap();
     world.sync(&bob);
+    let left = said(&[("alice", RECALLED), ("alice", "Hello")]);
     for phone in [&alice, &bob] {
-        assert_eq!(world.messages(phone, &chat), said(&[("alice", RECALLED)]));
+        assert_eq!(world.messages(phone, &chat), left);
         assert!(!world.keeps(phone, NOTE), "nothing of it is left");
     }
+    // He saw it before he accepted.
+    assert_eq!(world.unread(&bob, &chat), 1);
     world.restart(&mut bob);
-    assert_eq!(world.messages(&bob, &chat), said(&[("alice", RECALLED)]));
+    assert_eq!(world.messages(&bob, &chat), left);
+}
+
+#[test]
+fn the_note_is_the_first_message_after_an_import_too() {
+    let (mut world, alice, bob, chat) = begun();
+    let backup = world.backup(&bob);
+    let mut bob = world.blank_phone(bob, &[&alice]);
+    world.import(&mut bob, &backup, ImportSource::File);
+    world.sync(&bob);
+    let timeline = world.timeline(&bob, &chat).into_iter();
+    let lines: Vec<_> = timeline.map(|message| message.note()).collect();
+    assert_eq!(lines, [None, Some(TimelineNote::ChatStarted)]);
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", NOTE)]));
 }
 
 #[test]

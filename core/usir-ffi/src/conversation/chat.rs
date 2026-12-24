@@ -24,7 +24,7 @@ use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord};
 use usir_types::error::codes;
 use usir_types::{Clock, ConversationId, MessageId, UserId, UsirError};
 
-use super::content::{content, quoted, text_to_send};
+use super::content::{content, quoted, text_to_send, unproven};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline};
 use super::window::Window;
@@ -32,8 +32,8 @@ use super::{Backend, draft, not_here};
 use crate::api::chats::ChatAlert;
 use crate::api::conversation::{
     ConversationState, Draft, HistoryStart, MessageAction, MessageContent, MessageSender, MessageView, MuteState,
-    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, UnprovenReason,
-    WaitReason, WindowStart,
+    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason,
+    WindowStart,
 };
 use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
@@ -502,7 +502,7 @@ impl Timeline for Messages {
             content,
             quote,
             mentions_me: false,
-            unproven: record.is_from_old_backup().then_some(UnprovenReason::OldBackup),
+            unproven: unproven(record),
             sending,
             path: mark(&paths),
         };
@@ -511,7 +511,7 @@ impl Timeline for Messages {
     }
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
-        record.sender != self.me && !record.is_note() && record.recalled_by().is_none()
+        record.sender != self.me && view::counts_as_unread(record)
     }
 
     fn about(&self, change: &ArchiveChange) -> Anew {

@@ -19,8 +19,9 @@
 //! - A phone that logged in before the user picked the backup file gets what
 //!   it passed over from its server once more (item 3).
 //! - A new phone without a backup goes on with the chats, whose peers the
-//!   account has noted on its server, and the peer's phone finds it by itself
-//!   (items 3 and 18).
+//!   account has noted on its server, and shows what was written before, with
+//!   the keys from the key backup. The peer's phone finds it by itself (items
+//!   3 and 18).
 //! - When the operator of one side's server puts a third account into the
 //!   room, both conversations say so and take in none of its messages (item
 //!   18).
@@ -366,18 +367,23 @@ fn what_came_before_an_import_comes_from_the_server_again() {
 }
 
 /// Bob lost his phone, and has no file. With what opens his account the new
-/// one learns from the server which chats there are and who the others are.
-/// Alice's phone hears of it without being asked.
+/// one learns from the server which chats there are and who the others are,
+/// and from the key backup what they wrote. Alice's phone hears of it without
+/// being asked.
 #[test]
 fn a_new_phone_goes_on_with_nothing_but_what_the_server_has() {
     run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
         let bob = App::new(&world, &world.second).await;
+        bob.gets_a_key_backup().await;
         let chat = start_chat(&alice, &bob, false).await;
         let id = alice.send(&chat, "to the old phone").await;
         alice.delivered(&chat, &id).await;
+        let id = bob.send(&chat, "from the old phone").await;
+        bob.delivered(&chat, &id).await;
         bob.has_noted_the_peer(&chat).await;
+        bob.has_backed_up_both_keys().await;
 
         let (new, recovery) = bob.moves(&world).await;
         alice.knows(&new).await;
@@ -386,15 +392,32 @@ fn a_new_phone_goes_on_with_nothing_but_what_the_server_has() {
             view.state == ChatState::Active && view.peer.as_ref() == Some(&alice.phone.id) && view.alerts.is_empty()
         };
         bob.until(&chat, "the chat with Alice", is_with_alice).await;
+        let got = bob.phone.matrix.restore_room_keys_from_backup().await;
+        assert!(got.expect("the keys") >= 2);
+        let all = [
+            NOTE,
+            "to the old phone",
+            "from the old phone",
+            "to the new phone",
+            "from the new phone",
+        ];
+        bob.shows(&chat, &all[1..3]).await;
+        assert_eq!(bob.archive.unread(&chat).await.expect("the archive"), 0);
+
         let id = alice.send(&chat, "to the new phone").await;
-        bob.shows(&chat, &["to the new phone"]).await;
-        // First it tries for a while whether what the old phone got opens.
         assert_eq!(alice.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
+        bob.shows(&chat, &all[1..4]).await;
+        assert_eq!(bob.archive.unread(&chat).await.expect("the archive"), 1);
         let id = bob.send(&chat, "from the new phone").await;
         assert_eq!(bob.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
-        assert_eq!(bob.texts(&chat).await, ["to the new phone", "from the new phone"]);
-        let all = [NOTE, "to the old phone", "to the new phone", "from the new phone"];
+        assert_eq!(bob.texts(&chat).await, all[1..]);
         assert_eq!(alice.texts(&chat).await, all);
+        // The key backup does not say who wrote those from before.
+        let messages = bob.archive.messages(&chat, Window::Latest { limit: 100 }).await;
+        let messages = messages.expect("the archive");
+        let proven = messages.iter().filter(|message| !message.is_note());
+        let proven: Vec<_> = proven.map(|message| !message.is_unproven()).collect();
+        assert_eq!(proven, [false, false, true, true]);
     });
 }
 
@@ -536,6 +559,28 @@ impl App {
             .expect("the identity of the account");
         old.matrix.log_out().await.expect("log the old phone out");
         (new, recovery)
+    }
+
+    /// The account of this phone gets a key backup on its server.
+    async fn gets_a_key_backup(&self) {
+        let made = self.phone.matrix.reset_key_backup(&self.recovery).await;
+        made.expect("a key backup");
+    }
+
+    /// Waits until the key backup has what opens the messages of both sides
+    /// of the only chat.
+    async fn has_backed_up_both_keys(&self) {
+        let path = "/_matrix/client/v3/room_keys/version";
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let backup = self.phone.server.get_json(path, &self.phone.token()).await;
+            let count = backup.expect("the key backup")["count"].as_u64();
+            if count >= Some(2) {
+                return;
+            }
+            assert!(DevClock.now() < deadline, "{} has {count:?}", self.phone.id);
+            DevClock.sleep(Duration::from_millis(200)).await;
+        }
     }
 
     /// Waits until this side's server has what the phone notes about the peer

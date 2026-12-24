@@ -25,13 +25,13 @@ use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
 use usir_core::content::{names, names_everyone};
 use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
 use usir_store::SqlArchive;
-use usir_types::archive::{self, Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
+use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
 use usir_types::{
     Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
 };
 
-use super::content::{content, quoted, text_to_send, unvouched};
+use super::content::{content, quoted, text_to_send, unproven, unvouched};
 use super::mentions::{self, Target};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
@@ -41,7 +41,7 @@ use crate::api::community::CommunityRole;
 use crate::api::conversation::{
     ConversationState, Draft, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
     MessageContent, MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState,
-    TimelineItem, TimelineNote, UnprovenReason, WaitReason, WindowStart,
+    TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -628,11 +628,6 @@ impl Messages {
             *mentions = self.mentions(record, text);
         }
         let sending = outgoing.then(|| self.sending(record));
-        let unproven = match record.marks().doubt {
-            _ if record.is_from_old_backup() => Some(UnprovenReason::OldBackup),
-            Some(Doubt::HandedOver) => Some(UnprovenReason::HandedOver),
-            _ => None,
-        };
         MessageView {
             message_id: record.id.to_string(),
             sender: is_vouched.then(|| self.sender(&record.sender)),
@@ -642,7 +637,7 @@ impl Messages {
             content,
             quote: None,
             mentions_me: self.mentions_me(record),
-            unproven,
+            unproven: unproven(record),
             sending,
             path: None,
         }

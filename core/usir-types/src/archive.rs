@@ -660,7 +660,7 @@ impl ArchiveRow {
 /// already.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Imported {
-    /// The rows that the archive did not have.
+    /// The rows that the archive did not have, or not as good.
     pub added: u64,
     /// The rows that it does not take: not [`ArchiveRow::is_carried`], or of
     /// a conversation that it does not have.
@@ -875,6 +875,11 @@ pub trait Archive: Send + Sync {
     /// direct chat, where a message has the same ID on all phones. There the
     /// server, which says what the events are, could make the messages of a
     /// backup disappear with that.
+    ///
+    /// One message does not stay as it is: that of which this phone does not
+    /// know who wrote it, or what it says, and the backup does
+    /// ([`MessageRecord::better_copy`]). It got that from the server, before
+    /// the backup came.
     ///
     /// The caller has found out who wrote the backup, and leaves out what is
     /// for the modules to take in (C7 `backup.md`, "导入").
