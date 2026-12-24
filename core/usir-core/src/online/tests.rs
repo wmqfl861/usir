@@ -5,6 +5,7 @@ mod channels;
 mod communities;
 mod contacts;
 mod devices;
+mod importing;
 mod key_backup;
 mod modules;
 mod notices;

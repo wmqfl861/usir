@@ -525,6 +525,14 @@ class BackupLocalizationsEn extends BackupLocalizations {
   String get backupBringOver => 'From a backup file or from the server';
 
   @override
+  String get backupNotChecked =>
+      'It is not known yet whether it can be imported';
+
+  @override
+  String get backupNotCheckedText =>
+      'The server has to say first whether the keys in it are those that the account uses now.';
+
+  @override
   String backupContactsTitle(String time) {
     return 'Contacts and communities from U社, written down on $time.\nOpen a link on a phone with U社 to find them again.';
   }

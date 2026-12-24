@@ -63,6 +63,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 14. **离开屏幕 15 秒以后全部停下，写完了才让系统冻住 App**（`Online::rest_in_background`，C1 `UsirApp.restInBackground`，C2 `LifecycleState::Suspending`）。iOS 几秒以后就把后台的 App 冻住；要是正好写到一半，占着共享容器里的文件锁，[系统会结束它](https://developer.apple.com/documentation/xcode/sigkill)。所以 App 一离开屏幕就向系统要一段后台时间，约有半分钟：
     - 前 15 秒里，正在发的接着发；这时回来的，什么都还是原样；
     - 然后各模块收尾，存档的日志搬进文件。再有谁要写存档，都等着，直到 App 回到前台。没有登录、正在迁移时也一样。
+    - 正在导入备份文件的，手上那一批写完了才停，下一批等到回到前台再写。房间密钥直接写进 SDK 的数据库，那里不跟着存档等，所以它每写一批之前先拿一把锁；停下的时候，这把锁在同步循环手里（`online/rest.rs` 的 `may_write`）。
     - 安卓也会冻住后台的 App，但不为这个结束它，所以不用这样做。
 
 ### 一次同步带多少
@@ -113,6 +114,7 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 - 新房间的缺口：两台开发服务器上，`core/usir-matrix/tests/devserver.rs` 的 `nothing_is_left_out_that_the_server_fetched_from_another_one`，一台服务器上的第二、第三个人也拿得到全部消息；`core/usir-matrix/tests/requests.rs` 核对问的是哪一段。
 - 第一次同步要多久，用 `core/usir-community/tests/devserver.rs` 的 `what_a_large_community_costs_a_phone` 再量。
 - 系统冻住 App 之前停下：`core/usir-core/src/online/tests/modules.rs` 的 `everything_rests_before_the_system_suspends_the_app`；`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上离开 App 45 秒，它要在第 15 到 22 秒之间停下、被冻住。没有这一段时只有两秒左右；没有人告诉系统停好了，系统要等到第 27 秒左右。
+- 导入备份文件到一半，系统要冻住 App：正在写的写完了才停下，下一批等 App 回到前台，`core/usir-core/src/online/tests/importing.rs` 的 `an_import_pauses_while_the_system_suspends_the_app`、`the_system_waits_for_a_write` 和 `the_system_waits_for_the_end_of_an_import`。
 - 登录做到一半、存档还开着时又打开一次 App：`core/usir-core/src/account/tests.rs` 的 `an_app_that_opens_waits_for_a_login`、`an_app_that_opens_waits_for_the_one_before_it`。把锁拿掉，前一个测试失败。
 
 ### 剩下的缺口
@@ -124,13 +126,13 @@ App 要知道的事几乎都来自账号所在服务器的 `/sync`：新消息�
 - **苹果手机冻住 App 之前停不停得完，只在模拟器上看过。** 模拟器会冻住 App，但从来不为这个结束它。有了真的 iPhone，要看系统的崩溃报告里有没有 `0xdead10cc`；有的话，停下时把存档和 SDK 的数据库也关上（SDK 0.21 起有 `Client::pause` 和 `Client::resume`）。
 - **停好以后，还有四种情形会写 SDK 的数据库**，都很少碰上。真的 iPhone 上有了 `0xdead10cc`，先看是不是它们：
   - SDK 上传房间密钥备份的任务不跟着同步停下，每传完 100 把写一次。刚登录、刚取回备份以后，可能连着传很久。
-  - 导入备份文件、面对面迁移时，房间密钥直接写进 SDK 的数据库，不经过存档。
+  - 面对面迁移时，新手机把房间密钥直接写进 SDK 的数据库，不经过存档。接上核心库的时候，和导入备份文件一样做（第 14 条）。
   - 第一次同步很大时，手机上要处理一阵，中间切不断，停下时可能还没有写完。
   - 正好有一份很大的成员名单到了。没有人等着的，一离开屏幕就不问了；正在发的消息要用的，停下那一刻才断开。
 
 ## 影响
 
-- WP4：面对面迁移要停下的同步循环（`usir_security::migration::Rest`）在接上各模块的 PR 里给。
+- WP4：面对面迁移和导入备份文件用 `Online::rest` 停下同步循环，做完再接着同步；停着的时候要往手机上写东西，先拿 `may_write`，写完马上放开。
 - WP4、WP5、WP6：处理同步带来的东西时，答成功就是已经写进了存档，或者用不着；写不进要答错误，会再给一次。App 重开以后同一项可能再来，要认得出已经存过的。
 - WP5、WP6：引擎不自己同步，由 `usir-core` 把每一项交给它们。新的 `SyncItem::OwnDevices` 和你们无关，忽略就行。在等待接管时，私聊的引擎还不能运行。
 - WP6：`members` 和 `state_events` 在名单不全时自己去问服务器，引擎不用先要一次整份名单；第一次读一个大社群的成员要等一会儿。

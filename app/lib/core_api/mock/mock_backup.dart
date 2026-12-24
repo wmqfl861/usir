@@ -304,28 +304,41 @@ class MockBackupFile with MockOpaque implements BackupFile {
   /// The file.
   final MockBackup file;
 
+  /// The login that knows whose keys are in it.
+  Object? _checkedBy;
+
   @override
   BackupInfo info() {
     final phone = _api.phone;
+    final isOfAccount =
+        phone.isLoggedIn && phone.session.value.userId == file.userId;
     return BackupInfo(
       userId: file.userId,
       createdAtMs: file.createdAtMs,
       keyFile: file.keyFile,
-      origin: phone.originOf(file),
+      origin: isOfAccount && _checkedBy != phone.login
+          ? BackupOrigin.notChecked
+          : phone.originOf(file),
       canLogIn: file.key != null && phone.canSignIn(file.userId),
     );
   }
+
+  @override
+  Future<void> checkOrigin() async => _checkedBy = _api.phone.checkOrigin();
 
   @override
   Future<void> logIn() async {
     final key = file.key;
     if (key == null) throw MockBackupErrors.noKey;
     _api.phone.signInWithBackup(key, MockPhone.serverOf(file.userId));
+    _checkedBy = _api.phone.login;
   }
 
   @override
   Future<TransferTask> importIntoAccount({required bool acceptDamaged}) async {
-    if (info().origin == BackupOrigin.unknown) throw MockBackupErrors.notOwn;
+    if (info().origin case BackupOrigin.unknown || BackupOrigin.notChecked) {
+      throw MockBackupErrors.notOwn;
+    }
     return _api._transfer(() {
       if (file.damaged && !acceptDamaged) throw MockBackupErrors.damaged;
       if (info().origin == BackupOrigin.own) {
@@ -598,7 +611,15 @@ class MockBackupApi with MockOpaque implements BackupApi {
   Future<BackupFile> openBackup({
     required String path,
     required String password,
-  }) async => MockBackupFile._(this, phone.openFile(path, password));
+  }) async {
+    final file = MockBackupFile._(this, phone.openFile(path, password));
+    try {
+      await file.checkOrigin();
+    } on UsirError {
+      // It opens all the same.
+    }
+    return file;
+  }
 
   MockMigration _migration({
     required bool isNewPhone,

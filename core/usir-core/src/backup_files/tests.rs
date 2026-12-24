@@ -87,7 +87,7 @@ async fn a_key_file_is_written_once_and_read_again() {
     let file = open(&path).await.unwrap();
     assert!(file.is_key_file());
     assert_eq!(*file.front(), key_file());
-    file.check().await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
 
     // What is there stays.
     let written = fs::read(&path).unwrap();
@@ -109,7 +109,7 @@ async fn a_backup_with_more_in_it_is_no_key_file() {
         let file = open(&path).await.unwrap();
         assert!(!file.is_key_file());
         assert_eq!(*file.front(), front);
-        file.check().await.unwrap();
+        file.check(|_| Ok(())).await.unwrap();
     }
     let path = write(&dir, &key_file(), 0);
     assert!(open(&path).await.unwrap().is_key_file());
@@ -145,21 +145,21 @@ async fn the_rest_of_a_file_is_only_read_when_it_is_checked() {
     let path = write(&dir, &key_file(), 300);
     let whole = fs::read(&path).unwrap();
     let file = open(&path).await.unwrap();
-    file.check().await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
     let mut changed = whole.clone();
     changed[whole.len() - 1000] ^= 1;
     for bytes in [&whole[..whole.len() / 2], &changed] {
         fs::write(&path, bytes).unwrap();
         for file in [&file, &open(&path).await.unwrap()] {
             assert!(!file.is_key_file());
-            assert_eq!(code(file.check().await), codes::DAMAGED);
+            assert_eq!(code(file.check(|_| Ok(())).await), codes::DAMAGED);
         }
     }
     // It can be read as often as it takes.
     fs::write(&path, &whole).unwrap();
-    file.check().await.unwrap();
+    file.check(|_| Ok(())).await.unwrap();
     fs::remove_file(&path).unwrap();
-    assert_eq!(file.check().await.unwrap_err().kind, ErrorKind::NotFound);
+    assert_eq!(file.check(|_| Ok(())).await.unwrap_err().kind, ErrorKind::NotFound);
 }
 
 #[test]

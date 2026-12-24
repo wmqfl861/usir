@@ -55,7 +55,8 @@
 //!   writing one. The app asks the user to close other apps and to try
 //!   again.
 //! - `USIR_BACKUP_NOT_OWN` (`Forbidden`): the file cannot be imported here,
-//!   only read ([`BackupOrigin::Unknown`]).
+//!   only read ([`BackupOrigin::Unknown`]), or not before the app has asked
+//!   again whose it is ([`BackupOrigin::NotChecked`]).
 //! - `USIR_BACKUP_NO_KEY` (`NotFound`): the file holds no key of a key
 //!   identity.
 //! - `USIR_BACKUP_MIGRATION_OTHER_PHONE` (`Conflict`): the QR code is not
@@ -150,11 +151,15 @@ pub enum BackupOrigin {
     /// written it, or somebody who got hold of that key. Only messages can
     /// be imported, and they stay marked as unproven.
     BeforeKeyReplacement,
-    /// Nobody can tell: it is of another account, no account is logged in,
-    /// it does not hold the keys of this one, as after the encryption
-    /// identity was reset, or the server that knows them did not answer. It
-    /// can only be read.
+    /// Nobody can tell: it is of another account, no account is logged in, or
+    /// it does not hold the keys of this one, as after the encryption identity
+    /// was reset. It can only be read.
     Unknown,
+    /// It is of the account that is logged in, and nobody has told yet whether
+    /// it holds the keys of that one: the server that knows them did not
+    /// answer, or the user has logged in since the file was opened. It can be
+    /// read, and the app offers to ask again ([`BackupFile::check_origin`]).
+    NotChecked,
 }
 
 /// What came over, or went out, in a [`TransferTask`] or a [`Migration`].
@@ -237,10 +242,6 @@ pub struct BackupFile {
 }
 
 impl BackupFile {
-    fn not_yet(&self) -> UsirError {
-        UsirError::unsupported("importing backup files is not implemented yet")
-    }
-
     /// What the file is, as things stand now.
     #[frb(sync)]
     pub fn info(&self) -> BackupInfo {
@@ -248,13 +249,16 @@ impl BackupFile {
         let front = self.file.front();
         let is_here = now.account.is_some_and(|known| known.user_id == front.user_id);
         let login = now.login.filter(|_| is_here).map(|login| login.device_id);
-        let origin = lock(&self.origin).clone();
-        let origin = origin.filter(|(device, _)| Some(device) == login.as_ref());
+        let origin = match (login, &*lock(&self.origin)) {
+            (None, _) => BackupOrigin::Unknown,
+            (Some(login), Some((device, origin))) if *device == login => (*origin).into(),
+            (Some(_), _) => BackupOrigin::NotChecked,
+        };
         BackupInfo {
             user_id: front.user_id.to_string(),
             created_at_ms: front.created.as_millis(),
             key_file: self.file.is_key_file(),
-            origin: origin.map_or(BackupOrigin::Unknown, |(_, origin)| origin.into()),
+            origin,
             can_log_in: front.identity.is_some() && self.core.account.is_open_to_key_of(&front.user_id),
         }
     }
@@ -277,6 +281,15 @@ impl BackupFile {
         Ok(())
     }
 
+    /// Asks again who wrote the file, which [`Self::info`] says afterwards: for
+    /// [`BackupOrigin::NotChecked`]. Fails when nobody can tell now either, with
+    /// `Network` when the server does not answer.
+    pub async fn check_origin(&self) -> Result<(), UsirError> {
+        let origin = self.core.online.backup_origin(self.file.front()).await?;
+        *lock(&self.origin) = Some(origin);
+        Ok(())
+    }
+
     /// Imports the file into the account that is logged in. What this phone
     /// has already stays as it is; the file adds what is missing. So it is
     /// with contacts: whom the user confirmed or verified on this phone
@@ -288,17 +301,36 @@ impl BackupFile {
     /// [`BackupInfo::origin`] lets in, and asks. It adds that only files the
     /// user exported themselves belong here, and that one whose password
     /// somebody told them can only be read. Fails with
-    /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`], and the task ends
-    /// with it when the origin is no longer the one that [`Self::info`] gave,
-    /// for example because the key was replaced in between.
+    /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`] and
+    /// [`BackupOrigin::NotChecked`], and the task ends with it when the origin
+    /// is no longer the one that [`Self::info`] gave, for example because the
+    /// key was replaced in between.
     ///
     /// The task reads the file through before it imports anything. When it
     /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks
     /// whether to import what is still good, and calls this again with
     /// `accept_damaged`.
+    ///
+    /// While the file comes in, everything else of the account rests: nothing
+    /// is sent or received, what the app shows stays as it is, and whatever
+    /// needs the server fails with `USIR_CLIENT_CLOSED`. So the app keeps the
+    /// user on the page. Afterwards everything goes on, with what came in. The
+    /// task ends with `USIR_CLIENT_CLOSED` as well when the login ends.
     pub async fn import_into_account(&self, accept_damaged: bool) -> Result<TransferTask, UsirError> {
-        let _ = accept_damaged;
-        Err(self.not_yet())
+        let agreed = lock(&self.origin).clone();
+        let file = Arc::clone(&self.file);
+        let import = self.core.online.for_import(file, agreed, accept_damaged)?;
+        let (task, report) = backup::run(&self.core, move |reporter| {
+            async move {
+                tokio::select! {
+                    biased;
+                    () = reporter.cancelled() => Err(cancelled_error()),
+                    imported = import.run(steps(reporter)) => imported.map(Into::into),
+                }
+            }
+            .boxed()
+        });
+        Ok(TransferTask { task, report })
     }
 
     /// Opens the file as an archive that can only be read, whosever it is
@@ -668,8 +700,8 @@ impl BackupApi {
     /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
     /// there is no such file. While this phone does not hold the encryption
     /// identity of the account that is logged in, it asks the server for it,
-    /// to tell whose file it is. When that does not answer, nobody can tell
-    /// ([`BackupOrigin::Unknown`]) until the file is opened once more.
+    /// to tell whose file it is. When that does not answer, the file opens all
+    /// the same ([`BackupOrigin::NotChecked`]).
     pub async fn open_backup(&self, path: String, password: String) -> Result<BackupFile, UsirError> {
         let password = Zeroizing::new(password);
         let file = backup_files::BackupFile::open(path.into(), &password).await?;

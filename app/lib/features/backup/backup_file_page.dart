@@ -59,6 +59,7 @@ class BackupFilePage extends StatefulWidget {
 }
 
 class _BackupFilePageState extends State<BackupFilePage> {
+  final _check = UserAction();
   final _import = UserTask();
   final _read = UserTask();
   ReadOnlyArchive? _archive;
@@ -84,6 +85,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
 
   @override
   void dispose() {
+    _check.dispose();
     _import
       ..stop()
       ..dispose();
@@ -158,7 +160,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
     builder: (context, session) => CoreValue(
       stream: (core) => core.security().securityState(),
       builder: (context, security) => ListenableBuilder(
-        listenable: Listenable.merge([_import, _read]),
+        listenable: Listenable.merge([_check, _import, _read]),
         builder: (context, _) {
           final texts = BackupLocalizations.of(context);
           if (_import.running) {
@@ -195,8 +197,9 @@ class _BackupFilePageState extends State<BackupFilePage> {
     final canImport = switch (info.origin) {
       BackupOrigin.own => !info.keyFile || hasGap,
       BackupOrigin.beforeKeyReplacement => !info.keyFile,
-      BackupOrigin.unknown => false,
+      BackupOrigin.unknown || BackupOrigin.notChecked => false,
     };
+    final error = _import.error ?? _read.error ?? _check.error;
     return StepPage(
       heading: info.keyFile ? texts.backupOfKey : texts.backupOf,
       intro: info.keyFile ? texts.backupOfKeyText : null,
@@ -231,7 +234,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
       ],
       children: [
         if (_isStopped) NoticeCard(text: texts.backupStopped, announce: true),
-        if (_import.error ?? _read.error case final error?)
+        if (error != null)
           ErrorNotice(error: error, text: backupErrorText(context, error)),
         Section(
           footer: canImport && !info.keyFile ? texts.backupImportText : null,
@@ -253,7 +256,23 @@ class _BackupFilePageState extends State<BackupFilePage> {
     );
   }
 
-  static Widget _aboutBackup(
+  /// Nobody has told yet whose keys are in the file.
+  Widget _notChecked(BackupLocalizations texts) => NoticeCard(
+    title: texts.backupNotChecked,
+    text: texts.backupNotCheckedText,
+    actions: [
+      UsirButton(
+        key: const Key('backup.check'),
+        label: CommonLocalizations.of(context).commonRetry,
+        rank: ButtonRank.plain,
+        expand: false,
+        busy: _check.running,
+        onPressed: () => _check.run(widget.backup.file.checkOrigin),
+      ),
+    ],
+  );
+
+  Widget _aboutBackup(
     BackupLocalizations texts,
     BackupInfo info,
     SessionState? session,
@@ -285,9 +304,10 @@ class _BackupFilePageState extends State<BackupFilePage> {
         _ => texts.backupUnknownKeys,
       },
     ),
+    BackupOrigin.notChecked => _notChecked(texts),
   };
 
-  static Widget? _aboutKeyFile(
+  Widget? _aboutKeyFile(
     BuildContext context,
     BackupInfo info, {
     required bool hasGap,
@@ -312,6 +332,7 @@ class _BackupFilePageState extends State<BackupFilePage> {
         tone: Tone.warning,
         text: keyTexts.keysBackupOtherFile,
       ),
+      BackupOrigin.notChecked => _notChecked(texts),
     };
   }
 }

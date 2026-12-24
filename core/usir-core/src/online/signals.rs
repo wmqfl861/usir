@@ -23,7 +23,7 @@ pub(super) struct Session {
 }
 
 impl Session {
-    fn of(state: &State) -> Option<Self> {
+    pub(super) fn of(state: &State) -> Option<Self> {
         Some(Self {
             user_id: state.account.as_ref()?.user_id.clone(),
             login: state.login.clone()?,

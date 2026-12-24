@@ -464,6 +464,12 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupBringOver => '用备份文件，或者从服务器恢复';
 
   @override
+  String get backupNotChecked => '还不知道能不能导入';
+
+  @override
+  String get backupNotCheckedText => '里面的密钥是不是这个账号现在用的，要先问服务器。';
+
+  @override
   String backupContactsTitle(String time) {
     return '$time 从 U社 导出的联系人和社群。\n在装了 U社 的手机上点开链接，就能重新找到他们。';
   }

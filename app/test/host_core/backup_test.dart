@@ -101,9 +101,14 @@ void main() {
       canLogIn: true,
     );
     expect(file.info(), info);
+    // It takes an account to import it, and to tell whose it is.
     await expectLater(
       file.importIntoAccount(acceptDamaged: false),
-      _throwsUnsupported,
+      _fails('USIR_BACKUP_NOT_OWN', ErrorKind.forbidden),
+    );
+    await expectLater(
+      file.checkOrigin(),
+      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
     );
 
     final archive = await (await file.openReadOnly()).wait().timeout(_wait);

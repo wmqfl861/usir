@@ -906,6 +906,18 @@ abstract class BackupLocalizations {
   /// **'用备份文件，或者从服务器恢复'**
   String get backupBringOver;
 
+  /// Notice: the file is of the account on this phone, and nobody has told yet whether it holds its keys
+  ///
+  /// In zh, this message translates to:
+  /// **'还不知道能不能导入'**
+  String get backupNotChecked;
+
+  /// Below backupNotChecked, above a button that asks again
+  ///
+  /// In zh, this message translates to:
+  /// **'里面的密钥是不是这个账号现在用的，要先问服务器。'**
+  String get backupNotCheckedText;
+
   /// First lines of the text file with the contacts and communities, below the heading of which each has a name and a link
   ///
   /// In zh, this message translates to:

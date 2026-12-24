@@ -468,6 +468,9 @@ class MockPhone {
   /// answer [MockUsirApp.openLink] takes.
   MockServiceCheck? serviceCheck;
 
+  /// Stands for the login on this phone: another one after every [signIn].
+  Object login = Object();
+
   /// The key of the key identity that is logged in; `null` for a regular
   /// account.
   int? key;
@@ -566,6 +569,7 @@ class MockPhone {
     final before = session.value.userId;
     if (before != null && before != userId) throw MockLoginErrors.otherAccount;
     _hadMessages = before != null;
+    login = Object();
     this.key = key;
     keyWithoutArchive = null;
     if (key != null) waitingKey = null;
@@ -805,6 +809,17 @@ class MockPhone {
       throw MockBackupErrors.wrongPassword;
     }
     return file;
+  }
+
+  /// Finds out what [originOf] says, and gives the login that knows it now.
+  /// While this phone does not hold the encryption identity of its regular
+  /// account, it asks the server for that.
+  Object checkOrigin() {
+    if (!isLoggedIn) throw MockErrors.noSession;
+    if (key == null && security.value.encryption != EncryptionState.ready) {
+      throwServerError();
+    }
+    return login;
   }
 
   /// Who wrote [file], as far as this phone can tell: not at all without a

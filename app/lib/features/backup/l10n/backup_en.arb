@@ -135,6 +135,8 @@
   "backupImportedPart": "The file is damaged: nothing after the damaged part was imported.",
   "backupUnknownDeleted": "This account was deleted, so there is nowhere to import its messages.",
   "backupBringOver": "From a backup file or from the server",
+  "backupNotChecked": "It is not known yet whether it can be imported",
+  "backupNotCheckedText": "The server has to say first whether the keys in it are those that the account uses now.",
   "backupContactsTitle": "Contacts and communities from U社, written down on {time}.\nOpen a link on a phone with U社 to find them again.",
   "backupContactsPeople": "Contacts",
   "backupContactsCommunities": "Communities",

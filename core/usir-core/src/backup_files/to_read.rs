@@ -15,28 +15,22 @@
 //! one when the app is stopped in between goes when the app starts the next
 //! time ([`clear`]).
 
-use std::fs::{self, File};
-use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::{mem, thread};
+use std::{fs, io, mem, thread};
 
 use async_trait::async_trait;
-use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Front};
+use usir_security::backup::body::{BackupSecrets, BackupWriter, Front};
 use usir_security::backup::export::Export;
-use usir_security::backup::file::HEADER_BYTES;
 use usir_security::backup::import::{Import, Imported};
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_types::{Result, Rng, SecretAccess, SecretBytes, SecretStore, Timestamp, UserId};
 
-use super::{BackupFile, Progress, Stage, on_disk};
+use super::{BackupFile, Progress, Stage};
 use crate::disk;
 
 /// Where these archives are in the app's cache directory.
 const DIRECTORY: &str = "reading";
-
-/// How much of a file is read at once.
-const PIECE_BYTES: u64 = 1 << 20;
 
 /// An archive with what a backup file holds. It is gone when nobody has this
 /// any more.
@@ -70,21 +64,14 @@ impl BackupFile {
         };
         let archive = Arc::new(SqlArchive::open(&config, &KeepsNothing, rng).await?);
         passing.archive = Some(archive.clone());
-        let mut import = Import::to_read(BackupReader::from_file(self.unlocked.again()), archive.clone(), true);
-        let mut rest = Rest::of(self.path.clone()).await?;
-        let mut progress = Progress {
-            stage: Stage::Messages,
-            done: HEADER_BYTES as u64,
-            total: Some(rest.size),
-        };
-        loop {
-            step(progress)?;
-            let (now, piece) = rest.next().await?;
-            rest = now;
-            if piece.is_empty() || !import.push(&piece).await? {
+        let mut import = Import::to_read(self.reader(), archive.clone(), true);
+        let mut pieces = self.pieces().await?;
+        step(pieces.progress(Stage::Messages))?;
+        while let Some(piece) = pieces.next().await? {
+            if !import.push(&piece).await? {
                 break;
             }
-            progress.done += piece.len() as u64;
+            step(pieces.progress(Stage::Messages))?;
         }
         let imported = import.end().await?;
         Ok(FileArchive {
@@ -139,35 +126,6 @@ pub async fn clear(cache_dir: &Path) -> Result<()> {
         _ => Ok(()),
     };
     disk::blocking("remove the archives of files", clear).await
-}
-
-/// The file after its header.
-struct Rest {
-    file: File,
-    /// Of the whole file.
-    size: u64,
-}
-
-impl Rest {
-    async fn of(path: PathBuf) -> Result<Self> {
-        on_disk("open a backup file", move || {
-            let mut file = File::open(path)?;
-            let size = file.metadata()?.len();
-            file.seek(SeekFrom::Start(HEADER_BYTES as u64))?;
-            Ok(Self { file, size })
-        })
-        .await
-    }
-
-    /// The next piece of it; empty at the end.
-    async fn next(mut self) -> Result<(Self, Vec<u8>)> {
-        on_disk("read a backup file", move || {
-            let mut piece = Vec::new();
-            (&mut self.file).take(PIECE_BYTES).read_to_end(&mut piece)?;
-            Ok((self, piece))
-        })
-        .await
-    }
 }
 
 /// An archive that goes with this, once it is there, and the directory that it
