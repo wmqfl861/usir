@@ -28,6 +28,7 @@ use crate::record_key::{BoundRecordKey, RECORD_KEY_SECRET};
 use crate::sealed::RecordKey;
 use crate::{key_reauth, own_chain, signing};
 
+mod checking;
 mod migrating;
 mod moving;
 mod network;

@@ -15,8 +15,9 @@ import 'three_tabs.dart';
 
 /// Signs up with a new key on [server], or on the official one, with [core],
 /// which has no account yet: the risks, the 12 words, the check of what was
-/// written down, and the registration. Then goes through the three tabs.
-Future<void> keySignUp(
+/// written down, and the registration. Then goes through the three tabs. Gives
+/// the words.
+Future<List<String>> keySignUp(
   WidgetTester tester,
   UsirApp core, {
   String? server,
@@ -60,4 +61,5 @@ Future<void> keySignUp(
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
   await tester.pumpAndSettle();
   await visitTabs(tester);
+  return words;
 }

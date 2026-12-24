@@ -199,8 +199,7 @@ impl SecurityKeeper {
     /// to be there and it is time to.
     pub(super) async fn keep_asking(self: Arc<Self>) {
         let (mut contact, mut set_up) = (self.contact.clone(), self.set_up.clone());
-        let mut pace = Pace::new(self.clock.now());
-        let mut changes = contact.borrow().changes;
+        let mut pace = Pace::new(self.clock.now(), *contact.borrow());
         let mut was_held = false;
         loop {
             tokio::select! {
@@ -213,16 +212,16 @@ impl SecurityKeeper {
             // this phone gets while it holds the identity.
             let is_held = self.login.device.crypto.held_master_key().await;
             let is_held = is_held.is_ok_and(|held| held.is_some());
-            let has_changed = now.changes != changes || is_held && !was_held;
-            if now.times == 0 || !has_changed && !pace.is_due(self.clock.now()) {
+            let is_new = is_held && !was_held;
+            if now.times == 0 || !is_new && !pace.is_due(self.clock.now(), now) {
                 continue;
             }
-            (changes, was_held) = (now.changes, is_held);
+            was_held = is_held;
             let asked = self.ask().await;
             if let Err(refusal) = &asked {
                 self.account.refused(&self.login.device_id, refusal).await;
             }
-            pace.done(&asked, self.clock.now());
+            pace.done(&asked, self.clock.now(), now);
             self.look().await;
         }
     }

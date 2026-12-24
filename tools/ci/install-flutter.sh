@@ -40,8 +40,8 @@ if grep -q "\"frameworkVersion\": \"$VERSION\"" <<<"$installed"; then
   echo "Flutter $VERSION already in $FLUTTER_HOME"
 elif [ "${GITHUB_ACTIONS:-}" != "true" ] && [ -n "$(ls -A "$FLUTTER_HOME" 2>/dev/null)" ]; then
   # docs/building.md sends people here, and it may be the Flutter of their other apps.
-  echo "error: $FLUTTER_HOME is not Flutter $VERSION. Remove it, or choose another directory:" >&2
-  echo "  export FLUTTER_HOME=\"\$HOME/flutter-$VERSION\"" >&2
+  echo "error: $FLUTTER_HOME is not Flutter $VERSION. Remove it, or choose another directory," >&2
+  echo "whose bin/ then belongs on your PATH: export FLUTTER_HOME=\"\$HOME/flutter-$VERSION\"" >&2
   exit 1
 else
   tmp="$(mktemp -d)"

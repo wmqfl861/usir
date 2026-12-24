@@ -153,6 +153,10 @@
   "@backupOnlyReadNotHeld": {
     "description": "Below backupOnlyRead: a new phone that does not have the encryption keys of the account yet"
   },
+  "backupOnlyReadLoggedOut": "账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。",
+  "@backupOnlyReadLoggedOut": {
+    "description": "Below backupOnlyRead: the login of an account without a key of its own is over, and only its messages are still on this phone"
+  },
   "backupOnlyReadNoKey": "这台手机上没有账号的密钥，或者读不出来，写不进文件里。",
   "@backupOnlyReadNoKey": {
     "description": "Below backupOnlyRead: the phone of a key identity that does not have its key any more, or cannot read it"

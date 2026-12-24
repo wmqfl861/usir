@@ -103,7 +103,7 @@ iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios 任务�
 
 ## App（Flutter）
 
-`app/` 是 Flutter App，目录和常用命令见 [app/README.md](app/README.md)，测试的写法见 `CONTRIBUTING.md` 的“App 的界面测试”。
+`app/` 是 Flutter App，目录和常用命令见 [app/README.md](app/README.md)，测试的写法见 `CONTRIBUTING.md` 的“App 的界面测试”。想从源码编一个装到自己的手机上，从一台什么都没装的电脑开始的步骤见 [docs/building.md](docs/building.md)。
 
 要装的工具：
 

@@ -11,17 +11,15 @@
 //! private keys ([`crate::recovery::Recovery::take_keys`]).
 //!
 //! A server takes the first keys of an account without another word.
-//! Otherwise a U社 server asks for Matrix user-interactive auth with the
-//! single stage `org.usir.reauth`, whose credential the app gets from the
-//! server's second verification (C3 `reauth/start` and `reauth/verify`,
-//! purpose `matrix_uia`). Uploading the very keys the account has needs no
-//! auth either, so an upload whose answer was lost is simply repeated.
+//! Otherwise it asks for a second verification ([`crate::uia`]). Uploading
+//! the very keys the account has needs none either, so an upload whose answer
+//! was lost is simply repeated.
 
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::keys::upload_signing_keys;
-use matrix_sdk::ruma::api::client::uiaa::{AuthData, UiaaInfo};
+use matrix_sdk::ruma::api::client::uiaa::AuthData;
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{CanonicalJsonValue, OwnedUserId, UserId as MatrixUserId};
+use matrix_sdk::ruma::{CanonicalJsonValue, OwnedUserId};
 use matrix_sdk_base::crypto::types::CrossSigningSecrets;
 use matrix_sdk_base::crypto::vodozemac::Ed25519SecretKey;
 use serde_json::{Map, Value, json};
@@ -29,10 +27,7 @@ use usir_types::crypto::{CrossSigningReset, ReauthCredential};
 use usir_types::matrix::codes;
 use usir_types::{ErrorKind, MasterKey, Result, UsirError};
 
-use crate::error::http_error;
-
-/// The Matrix UIA stage of the second verification (C3).
-const REAUTH_STAGE: &str = "org.usir.reauth";
+use crate::uia;
 
 /// What the upload is called in errors.
 const STEP: &str = "upload the new cross-signing keys";
@@ -115,33 +110,17 @@ impl PendingReset {
         let Err(error) = client.send(self.request(None)?).await else {
             return Ok(CrossSigningReset::Done);
         };
-        let Some(info) = error.as_uiaa_response() else {
-            return Err(http_error(STEP, &error));
-        };
-        match &info.session {
-            Some(uia_session) if offers_reauth(info) => {
-                self.uia_session = Some(uia_session.clone());
-                Ok(CrossSigningReset::NeedsReauth {
-                    uia_session: uia_session.clone(),
-                })
-            }
-            _ => Err(UsirError::unsupported(
-                "the server asks for another verification than org.usir.reauth",
-            )),
-        }
+        let uia_session = uia::session_of(STEP, &error)?;
+        self.uia_session = Some(uia_session.clone());
+        Ok(CrossSigningReset::NeedsReauth { uia_session })
     }
 
     /// Uploads the keys with `credential`, the second verification for the
     /// session that [`Self::submit`] got.
     pub(crate) async fn finish(&self, client: &Client, credential: &ReauthCredential) -> Result<()> {
-        let uia_session = self.uia_session.clone().ok_or_else(not_started)?;
-        let auth = reauth(&self.user, uia_session, credential)?;
-        match client.send(self.request(Some(auth))?).await {
-            Ok(_) => Ok(()),
-            // Whether the server says why or only lists the stages again.
-            Err(error) if error.as_uiaa_response().is_some() => Err(refused()),
-            Err(error) => Err(http_error(STEP, &error)),
-        }
+        let uia_session = self.uia_session.as_deref().ok_or_else(not_started)?;
+        let auth = uia::auth(&self.user, uia_session, credential)?;
+        uia::outcome(STEP, client.send(self.request(Some(auth))?).await)
     }
 }
 
@@ -149,33 +128,6 @@ fn raw<T>(json: &Value) -> Result<Raw<T>> {
     Raw::new(json)
         .map(Raw::cast_unchecked)
         .map_err(|e| UsirError::internal(format!("describe a cross-signing key: {e}")))
-}
-
-/// Whether `info` offers a flow of the single stage [`REAUTH_STAGE`].
-fn offers_reauth(info: &UiaaInfo) -> bool {
-    info.flows
-        .iter()
-        .any(|flow| matches!(flow.stages.as_slice(), [stage] if stage.as_str() == REAUTH_STAGE))
-}
-
-/// The answer to the UIA session `uia_session` of `user`.
-fn reauth(user: &MatrixUserId, uia_session: String, credential: &ReauthCredential) -> Result<AuthData> {
-    let mut data = Map::new();
-    data.insert("credential".to_owned(), Value::String(credential.expose().to_owned()));
-    data.insert(
-        "identifier".to_owned(),
-        json!({ "type": "m.id.user", "user": user.as_str() }),
-    );
-    AuthData::new(REAUTH_STAGE, Some(uia_session), data)
-        .map_err(|e| UsirError::internal(format!("describe the second verification: {e}")))
-}
-
-fn refused() -> UsirError {
-    UsirError::new(
-        ErrorKind::Forbidden,
-        codes::REAUTH_REFUSED,
-        "the server refused the credential of the second verification",
-    )
 }
 
 /// No new keys wait for what was asked.
@@ -190,30 +142,11 @@ pub(crate) fn not_started() -> UsirError {
 #[cfg(test)]
 mod tests {
     use matrix_sdk::ruma::api::client::keys::get_keys;
-    use matrix_sdk::ruma::api::client::uiaa::{AuthFlow, AuthType};
     use matrix_sdk::ruma::{device_id, owned_user_id};
     use matrix_sdk_base::crypto::OlmMachine;
     use matrix_sdk_base::crypto::olm::PrivateCrossSigningIdentity;
 
     use super::*;
-
-    fn info(flows: &[&[&str]]) -> UiaaInfo {
-        UiaaInfo::new(
-            flows
-                .iter()
-                .map(|stages| AuthFlow::new(stages.iter().map(|stage| AuthType::from(*stage)).collect()))
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn only_the_single_reauth_stage_is_offered() {
-        assert!(offers_reauth(&info(&[&["org.usir.reauth"]])));
-        assert!(offers_reauth(&info(&[&["m.login.password"], &["org.usir.reauth"]])));
-        assert!(!offers_reauth(&info(&[&["m.login.password"]])));
-        assert!(!offers_reauth(&info(&[&["org.usir.reauth", "m.login.terms"]])));
-        assert!(!offers_reauth(&info(&[])));
-    }
 
     /// matrix-sdk takes the three public keys that the server shows for an
     /// identity of the account, which it does only with the right

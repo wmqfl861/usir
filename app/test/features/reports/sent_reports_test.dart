@@ -121,6 +121,12 @@ void main() {
     size: const Size(360, 960),
   );
   pageGolden(
+    'sent_report_minors',
+    core: () => (Reporting()..sent(reason: ReportReason.minors)).core,
+    page: () => _page(first),
+    size: const Size(360, 960),
+  );
+  pageGolden(
     'sent_report_forget',
     core: () => (Reporting()..sent()).core,
     page: () => _page(first),

@@ -1391,7 +1391,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   @override
   Future<KeyBackupCheck> checkMnemonicBackup({required String mnemonic}) async {
     _key();
-    return _backupOf(MockMnemonics.keyOf(mnemonic));
+    final key = MockMnemonics.keyOf(mnemonic);
+    _askWhichKeyIsPresent();
+    return _backupOf(key);
   }
 
   @override
@@ -1403,7 +1405,15 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     final file = phone.openFile(path, password);
     final key = file.key;
     if (key == null) throw MockBackupErrors.noKey;
+    _askWhichKeyIsPresent();
     return _backupOf(key);
+  }
+
+  /// Fails like the server: a phone that cannot read its key may not know
+  /// itself which one the account has now.
+  void _askWhichKeyIsPresent() {
+    final alerts = phone.security.value.alerts;
+    if (alerts.contains(SecurityAlert.keyUnreadable)) phone.throwServerError();
   }
 
   @override
