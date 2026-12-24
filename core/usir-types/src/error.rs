@@ -121,6 +121,10 @@ pub mod codes {
     pub const M_PROFILE_TOO_LARGE: &str = "M_PROFILE_TOO_LARGE";
     /// See [`M_FORBIDDEN`]. Somebody logs in to an account that was deleted.
     pub const M_USER_DEACTIVATED: &str = "M_USER_DEACTIVATED";
+    /// The address for a file has one already, or gets it right now.
+    pub const M_CANNOT_OVERWRITE_MEDIA: &str = "M_CANNOT_OVERWRITE_MEDIA";
+    /// The address for a file is reserved, and nothing is there yet.
+    pub const M_NOT_YET_UPLOADED: &str = "M_NOT_YET_UPLOADED";
 }
 
 /// What some codes of the server come with, for the text that the app shows.

@@ -65,8 +65,9 @@ use serde_json::Value;
 
 use crate::crypto::ReauthCredential;
 use crate::ids::string_id;
+use crate::media::{MediaDownload, MediaStream};
 use crate::{
-    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, MediaUri, PushRules, Pushers, Result, RoomCreation, RoomId,
     RoomKeyId, Timestamp, UserId, UsirError,
 };
 
@@ -1685,6 +1686,55 @@ pub trait MatrixGateway: Send + Sync {
     async fn nudge(&self, room: &RoomId) -> Result<()> {
         let _ = room;
         Err(UsirError::unsupported("nudge"))
+    }
+
+    /// Reserves an address on the account's server for a file. The server
+    /// keeps it for a day, and lets an account have a few at a time.
+    ///
+    /// Fails with `RateLimited` `M_LIMIT_EXCEEDED` when it has too many that
+    /// nothing was uploaded to.
+    async fn reserve_media(&self) -> Result<MediaUri> {
+        Err(UsirError::unsupported("reserve_media"))
+    }
+
+    /// Uploads a file of `size` bytes to an address that
+    /// [`Self::reserve_media`] gave and that the server knows what for
+    /// ([`crate::ServerApi::declare_media`]). An encrypted file has the
+    /// `media_type` `application/octet-stream`. Nothing says its name: the
+    /// server would keep that.
+    ///
+    /// `bytes` is asked for more as the server takes them. Nothing here ends
+    /// an upload that takes long: whoever calls sees by `bytes` whether it
+    /// goes on, and drops the future to give it up. The server has then
+    /// nothing of it, and it can start again at the same address.
+    ///
+    /// Fails
+    /// - with the error of `bytes`;
+    /// - with `Conflict` `M_CANNOT_OVERWRITE_MEDIA` when a file is there or
+    ///   just comes in: an earlier upload whose answer got lost;
+    /// - with `NotFound` when the address is not reserved (any more);
+    /// - with `InvalidInput` when the server does not take the file, for one
+    ///   because its size is not the declared one.
+    async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        let _ = (to, media_type, size, bytes);
+        Err(UsirError::unsupported("upload_media"))
+    }
+
+    /// Asks the account's server for a file, which it gets from the one that
+    /// has it. Returns when the first bytes come. As with
+    /// [`Self::upload_media`] nothing here ends a download that takes long.
+    ///
+    /// Anybody can have put anything there. Whoever asks for an encrypted file
+    /// finds out from its message whether it is the right one; about any other
+    /// there is only the word of the servers.
+    ///
+    /// Fails
+    /// - with `NotFound` when there is no such file (any more);
+    /// - with `Unavailable` when the server that has it cannot be reached, and
+    ///   with that and `M_NOT_YET_UPLOADED` when it is still to come.
+    async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
+        let _ = from;
+        Err(UsirError::unsupported("download_media"))
     }
 
     /// The devices of `user`, asking the server when this device does not
