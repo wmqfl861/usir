@@ -838,7 +838,6 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    #[expect(dead_code, reason = "used once a chat or a channel opens")]
     pub(crate) fn new(core: Arc<Core>, backend: Arc<dyn Backend>) -> Self {
         Self { core, backend }
     }
