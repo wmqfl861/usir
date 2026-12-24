@@ -31,6 +31,9 @@
 //! sync, such as new one-time keys, waits for the app, and so does the renewal
 //! of an access token.
 //!
+//! What the SDK does on opening a store it does here as well: it gives free
+//! pages back and moves the log into the file. No row changes by that.
+//!
 //! # Only stores of its own version
 //!
 //! The SDK changes its stores to the form of its own version when it opens
@@ -44,7 +47,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use matrix_sdk::deserialized_responses::{TimelineEvent, UnableToDecryptInfo};
-use matrix_sdk::reqwest::{self, Response, redirect};
+use matrix_sdk::reqwest::{self, redirect};
 use matrix_sdk::ruma::api::client::sync::sync_events::DeviceLists;
 use matrix_sdk::ruma::events::AnyToDeviceEvent;
 use matrix_sdk::ruma::events::secret::request::SecretName;
@@ -70,7 +73,6 @@ use matrix_sdk_base::store::{StateStore, StateStoreDataKey, StateStoreDataValue}
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-use serde_json::{Map, Value};
 use usir_types::error::codes;
 use usir_types::matrix::{EventReader, KeyRule, RoomEvent, Session as AccountSession};
 use usir_types::{ErrorKind, EventId, Result as UsirResult, RoomId as RoomIdent, UsirError};
@@ -79,6 +81,7 @@ use zeroize::Zeroizing;
 use crate::client::{MatrixConfig, not_shown, parse_event, parse_room, parse_user};
 use crate::convert::{self, Senders};
 use crate::key_rules::shows;
+use crate::request::{address, answer, unreadable};
 use crate::store_version;
 
 /// How long the server may take for one answer. The system ends an iOS
@@ -510,26 +513,9 @@ impl MatrixReader {
 
     /// Asks the server's client API. Reads at most `most` bytes of the answer.
     async fn get<T: DeserializeOwned>(&self, path: &[&str], query: &[(&str, &str)], most: usize) -> UsirResult<T> {
-        let step = path[0];
-        let no_address = || UsirError::invalid_input("not the address of a homeserver");
-        let mut url = reqwest::Url::parse(&self.homeserver_url).map_err(|_| no_address())?;
-        url.path_segments_mut()
-            .map_err(|()| no_address())?
-            .pop_if_empty()
-            .extend(["_matrix", "client", "v3"])
-            .extend(path);
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(query);
-        }
+        let url = address(&self.homeserver_url, "v3", path, query)?;
         let request = self.http.get(url).bearer_auth(&self.access_token);
-        let response = request.send().await.map_err(|e| failed(step, &e))?;
-        let status = response.status().as_u16();
-        let body = body(step, response, most).await?;
-        if status != 200 {
-            let fields: Map<String, Value> = serde_json::from_slice(&body).unwrap_or_default();
-            return Err(UsirError::from_answer(step, status, &fields));
-        }
-        serde_json::from_slice(&body).map_err(|_| unreadable(step))
+        answer(path[0], request, most).await
     }
 }
 
@@ -585,31 +571,6 @@ fn settings() -> DecryptionSettings {
     DecryptionSettings {
         sender_device_trust_requirement: TrustRequirement::Untrusted,
     }
-}
-
-/// The body of `response`, which must not have more than `most` bytes.
-async fn body(step: &str, mut response: Response, most: usize) -> UsirResult<Vec<u8>> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| failed(step, &e))? {
-        if body.len() + chunk.len() > most {
-            return Err(UsirError::internal(format!("{step}: the answer is too long")));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
-}
-
-/// The error text can name the server, so it stays out.
-fn failed(step: &str, err: &reqwest::Error) -> UsirError {
-    UsirError::network(format!(
-        "{step}: request failed (timeout: {}, connect: {})",
-        err.is_timeout(),
-        err.is_connect()
-    ))
-}
-
-fn unreadable(step: &str) -> UsirError {
-    UsirError::internal(format!("{step}: the server sent something that cannot be read"))
 }
 
 #[derive(Deserialize)]

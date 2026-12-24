@@ -28,6 +28,7 @@ void main() {
   /// ways, which comes before all others.
   final asked = <(String, Object?)>[];
   late bool allowed;
+  late bool worksAsleep;
   late List<String> possible;
   String? chosen;
   late bool anotherDistributor;
@@ -36,6 +37,7 @@ void main() {
   setUp(() {
     asked.clear();
     allowed = true;
+    worksAsleep = false;
     possible = ['google'];
     chosen = null;
     anotherDistributor = false;
@@ -44,15 +46,13 @@ void main() {
         return {'possible': possible, 'chosen': chosen};
       }
       asked.add((call.method, call.arguments));
-      switch (call.method) {
-        case 'choose':
-          chosen = call.arguments as String?;
-        case 'allow' || 'allowed':
-          return allowed;
-        case 'refuse':
-          return anotherDistributor;
-      }
-      return null;
+      if (call.method == 'choose') chosen = call.arguments as String?;
+      return switch (call.method) {
+        'allow' || 'allowed' => allowed,
+        'refuse' => anotherDistributor,
+        'worksAsleep' => worksAsleep,
+        _ => null,
+      };
     });
     messenger.setMockStreamHandler(
       events,
@@ -225,7 +225,7 @@ void main() {
     // They have installed a distributor in the meantime.
     possible = ['google', 'unifiedPush'];
     await comeBack();
-    expect(push.ways.value.possible, NoticeWay.values);
+    expect(push.ways.value.possible, [NoticeWay.google, NoticeWay.unifiedPush]);
 
     asked.clear();
     await push.choose(NoticeWay.unifiedPush);
@@ -242,6 +242,37 @@ void main() {
     await push.choose(null);
     await settle();
     expect(push.ways.value.chosen, isNull);
+  });
+
+  test('the app stays connected itself if the user wants it to', () async {
+    possible = ['ownConnection'];
+    final core = MockUsirApp(session: signedIn);
+    final push = await start(core);
+    await say('none');
+    expect(push.problem.value, NoticeProblem.noService);
+
+    asked.clear();
+    await push.choose(NoticeWay.ownConnection);
+    await settle();
+    expect(asked, [
+      ('choose', 'ownConnection'),
+      ('allowed', null),
+      ('worksAsleep', null),
+      ('register', key),
+    ]);
+    expect(push.problem.value, NoticeProblem.heldBack);
+
+    asked.clear();
+    await push.askToWorkAsleep();
+    worksAsleep = true;
+    await comeBack();
+    expect(asked, [
+      ('askToWorkAsleep', null),
+      ('allowed', null),
+      ('worksAsleep', null),
+    ]);
+    expect(push.problem.value, isNull);
+    expect(core.pushApi.target, isNull);
   });
 
   test('the core library says whether a signal needs a notice', () async {

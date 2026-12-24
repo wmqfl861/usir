@@ -17,6 +17,11 @@ internal enum class NoticeWay(
     },
     UNIFIED_PUSH("unifiedPush") {
         override fun isHere(context: Context) = UnifiedPush.distributors(context).isNotEmpty()
+    },
+
+    /** [ConnectionService]. The app never takes it by itself: it shows a notification all the time. */
+    OWN_CONNECTION("ownConnection") {
+        override fun isHere(context: Context) = true
     }, ;
 
     /** Whether the phone has what it needs. */

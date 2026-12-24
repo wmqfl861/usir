@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 usir-types.workspace = true
 usir-core.workspace = true
+usir-matrix.workspace = true
 usir-platform.workspace = true
 async-trait.workspace = true
 aws-lc-rs.workspace = true
@@ -27,8 +28,6 @@ jni.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 usir-testkit = { workspace = true, features = ["devlogin"] }
-# tests/devserver.rs: the real client against the development environment.
-usir-matrix.workspace = true
 
 # Needs the development environment, like usir-matrix's own: run with
 # `--features usir-matrix/devserver --test devserver`.
