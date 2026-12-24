@@ -318,7 +318,9 @@ class MockAuthApi with MockOpaque implements AuthApi {
       }
       known.checkGuard(loginGuard);
       phone.signIn(known.userId, identity: identity, recovery: known.recovery);
-      phone.recoverySecret ??= known.recoverySecret;
+      phone
+        ..recoverySecret ??= known.recoverySecret
+        ..encryptionIdentity = known.encryptionIdentity;
       _login = null;
       return LoginOutcome.existingAccount;
     }

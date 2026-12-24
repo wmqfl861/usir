@@ -24,8 +24,9 @@ use usir_types::error_codes::{
 };
 use usir_types::matrix::StateEvent;
 
+use super::pictures::AVATAR;
 use super::*;
-use crate::events::{FileUploaders, RejectReason};
+use crate::events::{FileUploaders, Picture, RejectReason};
 use crate::ops::Outcome;
 use crate::roles::{MemberAction, Role};
 
@@ -33,9 +34,6 @@ use crate::roles::{MemberAction, Role};
 /// a change. The reconciler reports once it has applied it to every
 /// channel, which takes seconds with 30 of them.
 pub const CONFIRM_WITHIN: Duration = Duration::from_secs(20);
-
-/// The longest `mxc://` URI, as when a community is created (C3).
-const MAX_AVATAR: usize = 255;
 
 /// The content of a state event.
 type Content = Map<String, Value>;
@@ -47,8 +45,10 @@ pub enum Change {
     Name(String),
     /// The description, at most 1,000 characters; `None` takes it away.
     Description(Option<String>),
-    /// The picture, an `mxc://` URI; `None` takes it away.
-    Avatar(Option<String>),
+    /// The picture; `None` takes it away. The engine sees to its claim from
+    /// here on, and to that of the one that it takes the place of
+    /// ([`super::pictures`]).
+    Avatar(Option<Picture>),
     /// How people join. From [`JoinMode::Open`] to another, the reconciler
     /// encrypts every channel, and there is no way back. A community that
     /// only invited people join is not in the directory: that change also
@@ -189,6 +189,7 @@ impl Engine {
         let waiters = {
             let _op = self.ops.lock().await;
             self.may(space, &change.permission())?;
+            self.note_picture(space, &change).await?;
             let draft = self.draft(space, &change).await?;
             let waiters = self.write(draft).await?;
             self.remember(space, &change).await?;
@@ -318,13 +319,9 @@ impl Engine {
                 let topic = json!({ "topic": description(new.as_deref())? });
                 draft.put("m.room.topic", "", topic).await?;
             }
-            Change::Avatar(avatar) => {
-                let content = match avatar {
-                    Some(uri) if uri.starts_with("mxc://") && uri.len() <= MAX_AVATAR => json!({ "url": uri }),
-                    Some(_) => return Err(UsirError::invalid_input("the picture is not an mxc:// URI")),
-                    None => json!({}),
-                };
-                draft.put("m.room.avatar", "", content).await?;
+            Change::Avatar(picture) => {
+                let shown = picture.as_ref().map(|picture| json!({ "url": picture.uri }));
+                draft.put(AVATAR, "", shown.unwrap_or_else(|| json!({}))).await?;
             }
             Change::JoinMode(mode) => {
                 let encrypted = self.lock().followed.get(space).is_some_and(|f| f.space.encrypted());

@@ -29,7 +29,7 @@ fn names(space: &str, channels: &str) -> Names {
 
 impl Community {
     /// `localpart` with a global name, joined and in every channel.
-    async fn named_member(&self, localpart: &str) -> (Member, Knobs) {
+    pub(super) async fn named_member(&self, localpart: &str) -> (Member, Knobs) {
         self.server.logged_in_client(localpart).await;
         self.server.set_global_name(&user(localpart), Some(GLOBAL)).unwrap();
         let (member, knobs) = self.flaky_member(localpart).await;
@@ -42,7 +42,7 @@ impl Community {
     }
 
     /// Another phone of the same account, after its first sync.
-    async fn other_phone(&self, member: &Member) -> (Member, Knobs) {
+    pub(super) async fn other_phone(&self, member: &Member) -> (Member, Knobs) {
         let (phone, knobs) = self.flaky_member(member.id.localpart().unwrap()).await;
         phone.settle().await;
         (phone, knobs)
@@ -71,7 +71,7 @@ impl Community {
 }
 
 impl Member {
-    async fn set_nickname(&self, c: &Community, nickname: Option<&str>) -> usir_types::Result<()> {
+    pub(super) async fn set_nickname(&self, c: &Community, nickname: Option<&str>) -> usir_types::Result<()> {
         let updates = self.engine.set_nickname(&c.space, nickname).await?;
         assert_eq!(updates, [Update::Changed(c.space.clone())]);
         Ok(())
@@ -83,7 +83,7 @@ impl Member {
 
     /// Waits until the engine wants to do something, and lets it. How long
     /// that was.
-    async fn at_the_deadline(&self, c: &Community) -> Duration {
+    pub(super) async fn at_the_deadline(&self, c: &Community) -> Duration {
         let now = c.clock.now();
         let at = self.engine.next_deadline().expect("something to do");
         let wait = at.saturating_duration_since(now);

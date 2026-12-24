@@ -85,8 +85,8 @@ usage() {
   --smtp-password-file F  存着 SMTP 密码的文件。密码不要写在命令行上
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
-  --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信每天最多一封，只写有几条。
-                          要有 --smtp-host；给空的值（""）就去掉
+  --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信只写有几条，每天最多一封，
+                          “伤害未成年人”的不等到第二天。要有 --smtp-host；给空的值（""）就去掉
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。

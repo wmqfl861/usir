@@ -11,16 +11,18 @@ the server writes to them when something new waits in the back end:
   directory.yaml).
 
 Email is not encrypted, and whoever carries it reads along. So the letter says how many
-wait, the day on which the oldest report came in, and the command that makes a login link:
-no accounts, communities, reasons or words of anybody, and no address to follow, which a
-forged letter would have, too. It is in Chinese and English (texts/), as the server does
-not know the operator's language.
+wait, how many of these are about harm to a minor, the day on which the oldest report came
+in, and the command that makes a login link: no accounts, communities or words of anybody,
+no other reason, and no address to follow, which a forged letter would have, too. It is in
+Chinese and English (texts/), as the server does not know the operator's language.
 
 At most one a day goes out, however much comes in, and none when nothing new did, even if
-something still waits. The tunable ``governance.report_emails`` turns them off. What the
-last one told is kept in ``usir_governance_meta``, so that a restart does not repeat it. If
-the mail server does not take one, the next is a day later all the same: it may have
-arrived after all.
+something still waits. A new report about harm to a minor alone does not wait until the day
+is over (``URGENT_EVERY_MS``): an operator looks at those first, and the one of the official
+server promises to deal with them within a day (web/site/content/zh/child-safety.md). The
+tunable ``governance.report_emails`` turns the letters off. What the last one told is kept
+in ``usir_governance_meta``, so that a restart does not repeat it. If the mail server does
+not take one, the next is as much later as if it had: it may have arrived after all.
 """
 
 from __future__ import annotations
@@ -52,6 +54,9 @@ TASK = "governance_letters"
 #: How often the module looks whether there is something to write about.
 TICK_MS = 60 * 60 * 1000
 EVERY_MS = 24 * 60 * 60 * 1000
+#: The same for news of ``URGENT``: soon enough, and still no more than a few letters a day
+#: for somebody who makes such reports up.
+URGENT_EVERY_MS = 6 * 60 * 60 * 1000
 REPORT_EMAILS = "governance.report_emails"
 LANGUAGES = ("zh", "en")
 
@@ -64,14 +69,24 @@ SESSION_ID = session_id_of("letters")
 #: Where the last letter is remembered, in ``usir_governance_meta``.
 META = "letters"
 
+#: The queues that a letter tells of. The reports about harm to a minor are a part of the
+#: reports, and a queue of their own here.
+REPORTS = "reports"
+REPORTS_MINORS = "reports_minors"
+DIRECTORY_REVIEW = "directory_review"
+DIRECTORY_REPORTS = "directory_reports"
+DIRECTORY_REPORTS_MINORS = "directory_reports_minors"
+#: What does not wait until a day is over, and what it is a part of.
+URGENT = {REPORTS_MINORS: REPORTS, DIRECTORY_REPORTS_MINORS: DIRECTORY_REPORTS}
+
 
 def define_tunables(tunables: Tunables) -> None:
     tunables.define(
         REPORT_EMAILS,
         True,
         doc=(
-            "有新的举报时，给运营者的邮箱发一封信（安装时用 --operator-email 留的那个）；"
-            "每天最多一封，只写有几条"
+            "有新的举报时，给运营者的邮箱发一封信（安装时用 --operator-email 留的那个），"
+            "只写有几条；每天最多一封，“伤害未成年人”的不等到第二天"
         ),
     )
 
@@ -92,6 +107,8 @@ class Directory:
 
     review: Queue
     reports: Queue
+    #: Those of the reports that are about harm to a minor.
+    reports_minors: Queue
 
 
 class DirectoryQueues:
@@ -120,7 +137,7 @@ class DirectoryQueues:
 
 def parse_waiting(raw: bytes) -> Directory:
     body = json.loads(raw)
-    return Directory(_queue(body["review"]), _queue(body["reports"]))
+    return Directory(*(_queue(body[name]) for name in ("review", "reports", "reports_minors")))
 
 
 def _queue(value: Any) -> Queue:
@@ -153,22 +170,31 @@ def letter(
     *,
     runs_directory: bool = False,
     directory: Directory | None = None,
+    urgent: bool = False,
 ) -> tuple[str, str]:
     """Subject and text. A server that runs the directory, but got no answer from it
-    (``directory``), says so."""
+    (``directory``), says so. ``urgent``: there is news of ``URGENT``."""
     names = ["reports" if reports.count else "no_reports"]
     values: dict[str, Any] = {
         "server_name": server_name,
         "reports": reports.count,
+        "minors": reports.minors,
         "oldest": day_of(reports.oldest_ts),
     }
+    if reports.minors:
+        names.append("minors")
     if runs_directory:
         names.append("directory" if directory is not None else "directory_silent")
     if directory is not None:
         values["directory_review"] = directory.review.count
         values["directory_reports"] = directory.reports.count
+        values["directory_minors"] = directory.reports_minors.count
+        if directory.reports_minors.count:
+            names.append("directory_minors")
     names.append("closing")
     subject = "subject_directory" if runs_directory else "subject"
+    if urgent:
+        subject = "subject_urgent"
     subjects = [_TEXTS[language][subject].substitute(values) for language in LANGUAGES]
     texts = [
         "\n\n".join(_TEXTS[language][name].substitute(values) for name in names)
@@ -219,25 +245,32 @@ class Letters:
         tasks.every(TASK, TICK_MS, self.run)
 
     async def run(self) -> None:
-        """Every hour (``TICK_MS``): write if the last letter is a day old and something new
-        waits."""
+        """Every hour (``TICK_MS``): write if something new waits and the last letter is a day
+        old, or a few hours if it is news of ``URGENT``."""
         if not self._write.owners or not self._tunables.get(REPORT_EMAILS):
             return
         now = self._clock_ms()
         last = await self._db.run_db_interaction("usir_governance_letters_get", _get_txn)
         if last is not None and last.written_ts > now:
             last = None  # the clock was wrong then, and waiting for that day could take years
-        for ts in (self._tried_ts, last.written_ts if last is not None else None):
-            if ts is not None and 0 <= now - ts < EVERY_MS:
-                return
+        tries = (self._tried_ts, last.written_ts if last is not None else None)
+        since = min((now - ts for ts in tries if ts is not None and ts <= now), default=EVERY_MS)
+        if since < min(EVERY_MS, URGENT_EVERY_MS):
+            return
         reports = await self._open_reports(now)
         directory = await self.directory.ask(now) if self.directory is not None else None
-        newest = {"reports": reports.newest_ts}
+        newest = {REPORTS: reports.newest_ts, REPORTS_MINORS: reports.newest_minors_ts}
         if directory is not None:
-            newest["directory_review"] = directory.review.newest_ts
-            newest["directory_reports"] = directory.reports.newest_ts
+            newest[DIRECTORY_REVIEW] = directory.review.newest_ts
+            newest[DIRECTORY_REPORTS] = directory.reports.newest_ts
+            newest[DIRECTORY_REPORTS_MINORS] = directory.reports_minors.newest_ts
         told = dict(last.newest) if last is not None else {}
-        if not any(ts > told.get(queue, 0) for queue, ts in newest.items()):
+        for part, whole in URGENT.items():
+            # A letter from before they were told apart told of all reports.
+            told.setdefault(part, told.get(whole, 0))
+        news = {queue for queue, ts in newest.items() if ts > told.get(queue, 0)}
+        urgent = not news.isdisjoint(URGENT)
+        if not news or (since < EVERY_MS and not urgent):
             return
         self._tried_ts = now
         subject, text = letter(
@@ -245,11 +278,12 @@ class Letters:
             reports,
             runs_directory=self.directory is not None,
             directory=directory,
+            urgent=urgent,
         )
         try:
             await self._write(subject, text)
         except Exception as e:  # its text could carry the address: the type only
-            logger.warning("no letter about new reports today: %s", type(e).__name__)
+            logger.warning("no letter about new reports: %s", type(e).__name__)
             return
         for queue, ts in newest.items():
             # An empty queue forgets nothing: a report that is opened again is not new. And

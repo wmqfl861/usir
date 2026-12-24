@@ -561,8 +561,8 @@ class MockPhone {
   /// comes with its [key], with which the core library fetches the
   /// account's other keys on its own. A regular account that is not new
   /// ([isNew]) has to bring them over, and [recovery] says what it has set
-  /// up for that. An account whose messages are on this phone already goes
-  /// on as it was.
+  /// up for that. The messages of an account that was here before are still
+  /// there, but its keys were those of that login.
   void signIn(
     String userId, {
     int? key,
@@ -584,8 +584,9 @@ class MockPhone {
           : SessionPhase.signedIn,
       userId: userId,
     );
-    if (before != null) return;
-    profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+    if (before == null) {
+      profile.value = profiles[userId] ??= OwnProfile(userId: userId);
+    }
     final onItsOwn = key != null || isNew;
     security.value = SecurityState(
       keyIdentity: key != null,
@@ -1106,6 +1107,9 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// The verifications started or accepted so far, the latest last.
   final List<MockDeviceVerification> verifications = [];
 
+  /// Takes each of them as it begins, for a test with two phones.
+  void Function(MockDeviceVerification verification)? onVerification;
+
   /// The second verifications the app was asked for so far, the latest
   /// last.
   final List<MockReauth> reauths = [];
@@ -1307,6 +1311,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     }
     phone
       ..encryptionIdentity += 1
+      ..account?.encryptionIdentity = phone.encryptionIdentity
       ..updateSecurity(encryption: EncryptionState.ready, recovery: recovery)
       ..settle({SecurityAlert.identityReplaced, SecurityAlert.recoveryMissing});
   }
@@ -1372,6 +1377,7 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   ) {
     final verification = MockDeviceVerification._(first, onDone: onDone);
     verifications.add(verification);
+    onVerification?.call(verification);
     return verification;
   }
 

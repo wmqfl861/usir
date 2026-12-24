@@ -9,6 +9,7 @@ use usir_types::error_codes::{
     USIR_COMMUNITY_INVALID_MUTE_TARGET, USIR_COMMUNITY_INVALID_STATE, USIR_COMMUNITY_LIMIT_EXCEEDED,
     USIR_COMMUNITY_UNSUPPORTED_CHANGE,
 };
+use usir_types::media::InCommunity;
 
 use super::*;
 use crate::events::{FileUploaders, RejectReason};
@@ -39,7 +40,7 @@ impl Community {
     }
 
     /// The content of one of them.
-    async fn content(&self, event_type: &str, state_key: &str) -> Option<Value> {
+    pub(super) async fn content(&self, event_type: &str, state_key: &str) -> Option<Value> {
         self.service.state(&self.space, event_type, state_key).await.unwrap()
     }
 
@@ -234,9 +235,9 @@ async fn the_profile_is_in_effect_once_a_sync_brings_it() {
             json!({ "topic": "一起读书" }),
         ),
         (
-            Change::Avatar(Some("mxc://hs1.usir.test/abc".into())),
+            Change::Avatar(Some(c.upload(&owner, InCommunity::Picture))),
             "m.room.avatar",
-            json!({ "url": "mxc://hs1.usir.test/abc" }),
+            json!({ "url": "mxc://hs1.usir.test/picture1" }),
         ),
     ] {
         applied(&c, &owner, change).await;
@@ -244,7 +245,7 @@ async fn the_profile_is_in_effect_once_a_sync_brings_it() {
     }
     let view = owner.view(&c);
     assert_eq!(view.description.as_deref(), Some("一起读书"));
-    assert_eq!(view.avatar.as_deref(), Some("mxc://hs1.usir.test/abc"));
+    assert_eq!(view.avatar.as_deref(), Some("mxc://hs1.usir.test/picture1"));
 
     applied(&c, &owner, Change::Description(None)).await;
     applied(&c, &owner, Change::Avatar(None)).await;
@@ -575,8 +576,6 @@ async fn texts_and_lists_out_of_bounds_are_not_written() {
         Change::Name("  ".into()),
         Change::Name(long(65)),
         Change::Description(Some(long(1001))),
-        Change::Avatar(Some("https://example.org/a.png".into())),
-        Change::Avatar(Some(format!("mxc://hs1.usir.test/{}", "a".repeat(255)))),
         Change::AddChannel { name: long(65) },
         Change::RenameChannel {
             key: "talk".into(),

@@ -218,7 +218,17 @@ nav section h2 {
   min-height: 4rem;
 }
 
+.add textarea {
+  flex: 1 1 20rem;
+  max-width: 40rem;
+}
+
+/* The lists of keywords and refused servers can be long. */
 .items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: 0 1rem;
+  max-width: 60rem;
   padding: 0;
   list-style: none;
 }
