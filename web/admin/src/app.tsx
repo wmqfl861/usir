@@ -50,11 +50,14 @@ export function App({ api, directory, window }: AppProps) {
   const [page, setPage] = useState<PagePath | null>(pageOf(window.location.pathname));
   /** Whether this backend manages the directory; null while that is being asked. */
   const [hasDirectory, setHasDirectory] = useState<boolean | null>(null);
+  /** Whether the list of pages is open where it hides behind a button (styles.css). */
+  const [menu, setMenu] = useState(false);
 
   /** What belongs to the session until now goes: the assertion for the directory. */
   const leave = (next: State) => {
     directory.forget();
     setHasDirectory(null);
+    setMenu(false);
     setState(next);
   };
   const signOut = (notice: Notice) => leave({ kind: "signed-out", notice });
@@ -78,7 +81,10 @@ export function App({ api, directory, window }: AppProps) {
         void begin();
       }
     };
-    const onPopState = () => setPage(pageOf(window.location.pathname));
+    const onPopState = () => {
+      setPage(pageOf(window.location.pathname));
+      setMenu(false);
+    };
     window.addEventListener("hashchange", onHashChange);
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -131,6 +137,8 @@ export function App({ api, directory, window }: AppProps) {
   const navigate = (to: PagePath) => {
     window.history.pushState(null, "", hrefOf(to));
     setPage(to);
+    setMenu(false);
+    window.scrollTo(0, 0);
   };
 
   const onLogOut = async () => {
@@ -166,6 +174,15 @@ export function App({ api, directory, window }: AppProps) {
     <div class="frame">
       <header>
         <h1>{TEXT.title}</h1>
+        <button
+          type="button"
+          class="menu"
+          aria-expanded={menu}
+          aria-controls="pages"
+          onClick={() => setMenu(!menu)}
+        >
+          {TEXT.menu}
+        </button>
         <p class="who">
           {TEXT.signedInAs(state.session.actor, formatTime(state.session.expiresTs))}
         </p>
@@ -173,7 +190,7 @@ export function App({ api, directory, window }: AppProps) {
           {TEXT.logOut}
         </button>
       </header>
-      <nav>
+      <nav id="pages" class={menu ? "open" : undefined}>
         <ul>{PAGES.map(link)}</ul>
         {hasDirectory === true && (
           <section aria-label={DIRECTORY_TEXT.group}>

@@ -16,7 +16,8 @@
 // nothing lands in web storage, and that the content security policy allows the
 // directory and is never violated. hs1 has a key too, but the directory answers hs2's
 // backend only: the browser stops hs1's calls, its backend says it cannot reach the
-// directory, and the directory's log shows that none of hs1's assertions arrived.
+// directory, and the directory's log shows that none of hs1's assertions arrived. Each
+// page of the backend, the directory's and the others, fits the screen of a phone.
 // Neither links nor assertions are printed. USIR_E2E_CHROMIUM names a Chromium to use
 // instead of Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end.
 
@@ -44,6 +45,8 @@ const OVERVIEW_READS = [
   "sessions",
 ];
 const WAIT_MS = 15_000;
+/** The narrowest screen in use, and the width that WCAG 1.4.10 asks every page to fit. */
+const PHONE = { width: 320, height: 640 };
 
 const results = [];
 function check(name, ok) {
@@ -204,6 +207,25 @@ try {
   const violations = await page.evaluate(() => window.__csp);
   check(`no content security policy violations (${violations.length})`, violations.length === 0);
   check(`no errors in the console (${errors.length})`, errors.length === 0);
+
+  // On a phone: the list of pages hides behind a button, and no page is wider than the
+  // screen, or the browser would show all of it too small to read.
+  const names = await page.locator("nav a").allTextContents();
+  await page.setViewportSize(PHONE);
+  const wider = [];
+  for (const name of names) {
+    await page.getByRole("button", { name: "菜单" }).click();
+    await open(page, name);
+    await idle(page);
+    const width = await page.evaluate(() => document.scrollingElement.scrollWidth);
+    if (width > PHONE.width || (await page.locator("nav").isVisible())) {
+      wider.push(`${name} ${width}`);
+    }
+  }
+  check(
+    `each of the ${names.length} pages fits a phone's screen${wider.length ? `, but not ${wider.join(", ")}` : ""}`,
+    names.length === 18 && wider.length === 0,
+  );
 
   // hs1 has an assertion key too, but the directory answers hs2's backend only: the
   // preflight from hs1's origin gets no permission, so the browser stops the call and

@@ -16,6 +16,7 @@ import type { Action } from "./governance.ts";
 
 export const TEXT = {
   title: "U社 治理后台",
+  menu: "菜单",
   checking: "正在确认登录状态……",
   signedOutTitle: "请用登录链接进入",
   signedOutBody:

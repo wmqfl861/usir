@@ -123,7 +123,7 @@ If you ask someone for help, you can show them what the script printed: there ar
 
 ### The web console {#console}
 
-The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
+The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser, on a computer or a phone, and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
 
 If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The overview page of the console also lists who is signed in to it, and since when. If one of those sign-ins belongs to none of you, or a computer that is signed in to the console was lost, use the button below the list, or run this on the server:
 

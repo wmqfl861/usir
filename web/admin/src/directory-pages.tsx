@@ -749,51 +749,53 @@ function CategoriesPage({ directory, onSessionEnded }: CallProps) {
       <p class="hint">{D.categoriesHint}</p>
       <p class="meta">{D.categoriesVersion(current.version)}</p>
       <Failure text={failure} />
-      <table>
-        <thead>
-          <tr>
-            <th>{D.categoryKey}</th>
-            <th>{D.categoryZh}</th>
-            <th>{D.categoryEn}</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr key={index}>
-              <Cell
-                value={row.key}
-                max={32}
-                label={D.categoryKey}
-                onInput={(v) => change(index, "key", v)}
-              />
-              <Cell
-                value={row.names["zh-Hans"] ?? ""}
-                max={MAX_NAME}
-                label={D.categoryZh}
-                onInput={(v) => change(index, "zh-Hans", v)}
-              />
-              <Cell
-                value={row.names.en ?? ""}
-                max={MAX_NAME}
-                label={D.categoryEn}
-                onInput={(v) => change(index, "en", v)}
-              />
-              <td>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSaved(false);
-                    setRows(rows.filter((_, i) => i !== index));
-                  }}
-                >
-                  {D.delete}
-                </button>
-              </td>
+      <div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th>{D.categoryKey}</th>
+              <th>{D.categoryZh}</th>
+              <th>{D.categoryEn}</th>
+              <th />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                <Cell
+                  value={row.key}
+                  max={32}
+                  label={D.categoryKey}
+                  onInput={(v) => change(index, "key", v)}
+                />
+                <Cell
+                  value={row.names["zh-Hans"] ?? ""}
+                  max={MAX_NAME}
+                  label={D.categoryZh}
+                  onInput={(v) => change(index, "zh-Hans", v)}
+                />
+                <Cell
+                  value={row.names.en ?? ""}
+                  max={MAX_NAME}
+                  label={D.categoryEn}
+                  onInput={(v) => change(index, "en", v)}
+                />
+                <td>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaved(false);
+                      setRows(rows.filter((_, i) => i !== index));
+                    }}
+                  >
+                    {D.delete}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p class="actions">
         <button
           type="button"

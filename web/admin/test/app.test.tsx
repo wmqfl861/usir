@@ -217,6 +217,33 @@ describe("signed in", () => {
     pushState.mockRestore();
   });
 
+  it("closes the list of pages, which a phone opens with a button, once a page is chosen", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    open("/admin/", server);
+    await shows("ak 已登录");
+    const menu = root.querySelector<HTMLButtonElement>("header .menu");
+    const pages = root.querySelector("nav");
+    const state = () => [menu?.getAttribute("aria-expanded"), pages?.className];
+    expect(menu?.textContent).toBe(TEXT.menu);
+    expect(menu?.getAttribute("aria-controls")).toBe(pages?.id);
+    expect(state()).toEqual(["false", ""]);
+
+    menu?.click();
+    await vi.waitFor(() => expect(state()).toEqual(["true", "open"]));
+    root.querySelector<HTMLAnchorElement>("a[href='/admin/accounts']")?.click();
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("账号"));
+    expect(state()).toEqual(["false", ""]);
+
+    // Going back closes it as well.
+    menu?.click();
+    await vi.waitFor(() => expect(state()).toEqual(["true", "open"]));
+    window.history.replaceState(null, "", "/admin/");
+    window.dispatchEvent(new window.Event("popstate"));
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("概况"));
+    expect(state()).toEqual(["false", ""]);
+  });
+
   const CONFIG = "/_usir/admin/v1/config";
   const EMPTY = { v: 1, items: [] };
   const NO_VALUES = { v: 1, values: {} };
@@ -294,7 +321,7 @@ describe("signed in", () => {
     await shows("ak 已登录");
     await asked(server);
 
-    root.querySelector<HTMLButtonElement>("header button")?.click();
+    root.querySelector<HTMLButtonElement>("header button:not(.menu)")?.click();
 
     await shows(NOTICES.loggedOut);
     expect(server.calls.at(-1)?.method).toBe("DELETE");
