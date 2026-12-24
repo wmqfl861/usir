@@ -401,6 +401,6 @@ async fn a_power_cut_while_it_goes_leaves_nothing_behind() {
             }
             steps.push(step);
         }
-        assert_eq!(steps.len(), if keep { 6 } else { 8 }, "{steps:?}");
+        assert_eq!(steps.len(), if keep { 8 } else { 10 }, "{steps:?}");
     }
 }

@@ -278,7 +278,7 @@ impl DeviceIdentity {
     /// Has `secret` open the record key of the identity that this device
     /// holds.
     pub(super) async fn put_record_key_under(&self, secret: &RecoverySecret) -> Result<()> {
-        match self.make_record_key(Some(secret)).await {
+        match self.make_record_key(secret).await {
             // A newer version of the app has put it there.
             Err(error) if error.code == codes::RECORD_KEY_PENDING => Ok(()),
             made => made,

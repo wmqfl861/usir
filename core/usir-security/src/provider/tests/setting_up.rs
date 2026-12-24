@@ -84,14 +84,19 @@ pub(super) async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
 /// The same in a `room` that [`write_message`] made. The phone goes on with
 /// the session that it has there, if any.
 pub(super) async fn write_another(phone: &Real<'_>, room: &RoomId) -> (RoomId, EventId) {
+    try_to_write(phone, room).await.unwrap()
+}
+
+/// The same on a phone that may hold back what it would send.
+pub(super) async fn try_to_write(phone: &Real<'_>, room: &RoomId) -> Result<(RoomId, EventId)> {
     if phone.client.key_rule(room).is_none() {
         let rule = KeyRule::Community { space: room.clone() };
         phone.client.set_key_rule(room, rule).await.unwrap();
     }
     let text = json!({ "msgtype": "m.text", "body": "from the first phone" });
-    let sent = phone.client.send_message(room, "m.room.message", text).await.unwrap();
+    let sent = phone.client.send_message(room, "m.room.message", text).await?;
     phone.client.sync_once(Duration::ZERO).await.unwrap();
-    (room.clone(), sent)
+    Ok((room.clone(), sent))
 }
 
 pub(super) async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, EventId)) -> bool {
@@ -121,6 +126,35 @@ pub(super) async fn comes_back(setup: &Setup<'_, RealIdentityHarness>, phone: &R
     let checked = next.identity.check_own_declaration().await.unwrap();
     assert_eq!(checked, OwnDeclaration::Published, "{what}");
     assert_eq!(setup.harness.network.profile(&phone.user_id()), declared, "{what}");
+}
+
+/// Making a key from the seed's passphrase takes a phone a second or so, and
+/// the user waits for it after the login: a run does it once at most, however
+/// often it opens secret storage.
+#[test]
+fn a_run_makes_the_key_once() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let derived = async |phone: &Real<'_>| {
+            phone.client.sync_once(Duration::ZERO).await.unwrap();
+            let before = setup.server.derivations();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+            setup.server.derivations() - before
+        };
+        let phone = registered(&setup, 1009).await;
+        assert_eq!(derived(&phone).await, 1, "a new account");
+        assert_eq!(derived(&phone).await, 0, "with nothing to do");
+        harness.clock.advance(DAY);
+        assert_eq!(derived(&phone).await, 1, "a day later");
+        let next = with_the_words_of(&setup, &phone, 1010).await;
+        assert_eq!(derived(&next).await, 1, "another phone");
+        // The profile is empty there, so the phone signs a declaration of its
+        // own.
+        harness.set_declaration(&phone.user_id(), None);
+        let third = with_the_words_of(&setup, &phone, 1011).await;
+        assert_eq!(derived(&third).await, 1, "another phone that signs");
+    });
 }
 
 /// The 12 words bring everything back from the moment on when the phone that

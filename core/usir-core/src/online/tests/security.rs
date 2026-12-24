@@ -339,7 +339,7 @@ async fn the_user_hears_what_is_wrong_with_the_identity() {
     app.modules().await.archive.commit(vec![used]).await.unwrap();
     goes_by(&world, Duration::from_secs(30)).await;
     heard.is(|now| now.concerns == [Concern::OldKeyUsed]).await;
-    app.online.old_key_use_was_read().await.unwrap();
+    app.online.was_read(Concern::OldKeyUsed).await.unwrap();
     heard.is(|now| now.concerns.is_empty()).await;
 
     let mut phone = app.close().await;

@@ -56,7 +56,7 @@ fn a_leaked_key_is_said_until_it_is_replaced() {
         for phone in [&alice.identity, &restarted(&alice.identity)] {
             let found = phone.check_own_declaration().await.unwrap();
             assert_eq!(found, OwnDeclaration::Published);
-            phone.old_key_use_was_read().await.unwrap();
+            phone.was_read(Concern::OldKeyUsed).await.unwrap();
             let leaked = standing(&[Concern::KeyLeaked], false);
             assert_eq!(phone.standing().await.unwrap(), leaked);
         }
@@ -85,7 +85,7 @@ fn each_use_of_a_replaced_key_is_said_once() {
             assert_eq!(alice.identity.check_own_declaration().await.unwrap(), FOREIGN);
             assert_eq!(alice.identity.standing().await.unwrap(), used);
             if is_read_first {
-                alice.identity.old_key_use_was_read().await.unwrap();
+                alice.identity.was_read(Concern::OldKeyUsed).await.unwrap();
                 assert_eq!(alice.identity.check_own_declaration().await.unwrap(), FOREIGN);
                 assert_eq!(alice.identity.standing().await.unwrap(), fine);
             }
@@ -96,7 +96,7 @@ fn each_use_of_a_replaced_key_is_said_once() {
             );
             if !is_read_first {
                 assert_eq!(restarted(&alice.identity).standing().await.unwrap(), used);
-                alice.identity.old_key_use_was_read().await.unwrap();
+                alice.identity.was_read(Concern::OldKeyUsed).await.unwrap();
             }
             assert_eq!(alice.identity.standing().await.unwrap(), fine);
         }
@@ -137,7 +137,7 @@ fn a_master_key_that_somebody_else_holds_is_not_vouched_for() {
         setup.go_on_with_rotation(&alice).await;
         let used = standing(&[Concern::OldKeyUsed], true);
         assert_eq!(alice.identity.standing().await.unwrap(), used);
-        alice.identity.old_key_use_was_read().await.unwrap();
+        alice.identity.was_read(Concern::OldKeyUsed).await.unwrap();
         assert_eq!(alice.identity.standing().await.unwrap(), standing(&[], true));
     });
 }
@@ -262,13 +262,13 @@ fn a_backup_takes_along_what_was_noted() {
         show(&harness, &alice, &chain, &other);
         alice.identity.publish_declaration().await.unwrap();
         let next = moves(1474, &used).await;
-        next.old_key_use_was_read().await.unwrap();
+        next.was_read(Concern::OldKeyUsed).await.unwrap();
         // What was read here is not said again because the old phone did not
         // know that.
         let body = backup_of(&alice).await;
         show(&harness, &alice, &chain, &other);
         next.check_own_declaration().await.unwrap();
-        next.old_key_use_was_read().await.unwrap();
+        next.was_read(Concern::OldKeyUsed).await.unwrap();
         take(&next, &body, Origin::Own).await.unwrap();
         assert_eq!(next.standing().await.unwrap(), fine);
 

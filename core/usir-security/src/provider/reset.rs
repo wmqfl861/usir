@@ -244,12 +244,18 @@ impl DeviceIdentity {
     /// identity, and this device holds that. One that never got so far, or
     /// whose identity the account has replaced since, is none.
     pub(super) async fn taken_reset(&self) -> Result<Option<Reset>> {
-        let Some(reset) = self.kept_reset().await? else {
-            return Ok(None);
-        };
+        match self.kept_reset().await? {
+            Some(reset) if self.has_taken(&reset.master_key).await? => Ok(Some(reset)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the server has taken the new identity `master_key` of a reset
+    /// that this device has started, and this device holds it.
+    pub(super) async fn has_taken(&self, master_key: &MasterKey) -> Result<bool> {
         let shown = self.crypto.own_cross_signing().await?;
-        if shown.master_key.as_ref() != Some(&reset.master_key) {
-            return Ok(None);
+        if shown.master_key.as_ref() != Some(master_key) {
+            return Ok(false);
         }
         if !shown.has_private_keys {
             // Its answer got lost. The server says again that these are the
@@ -260,8 +266,7 @@ impl DeviceIdentity {
             }
         }
         // Not by what the server shows: it can show any master key.
-        let held = self.crypto.held_master_key().await?;
-        Ok(held.filter(|held| *held == reset.master_key).map(|_| reset))
+        Ok(self.crypto.held_master_key().await?.as_ref() == Some(master_key))
     }
 
     /// Does what is left to do for the new identity of `reset`, which this
