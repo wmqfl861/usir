@@ -27,8 +27,22 @@ impl MatrixDevices {
 #[async_trait]
 impl Devices for MatrixDevices {
     async fn open(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> Result<Device> {
-        let config = MatrixConfig::new(homeserver_url, store_dir).with_clock(Arc::clone(&self.clock));
+        let mut config = MatrixConfig::new(homeserver_url, store_dir).with_clock(Arc::clone(&self.clock));
+        config.device_display_name = kind_of_phone().map(ToOwned::to_owned);
         let client = MatrixClient::new(config, store_key).await?;
         Ok(Device::new(Arc::new(client)))
+    }
+}
+
+/// What a new device is called among those of its account, until its owner
+/// calls it something else. The model of the phone, or the name that its owner
+/// has given it, would tell the server and everybody who talks to the account
+/// more than they need. "iOS" for an iPhone as well as for an iPad. `None` on
+/// what is not a phone.
+fn kind_of_phone() -> Option<&'static str> {
+    match std::env::consts::OS {
+        "android" => Some("Android"),
+        "ios" => Some("iOS"),
+        _ => None,
     }
 }

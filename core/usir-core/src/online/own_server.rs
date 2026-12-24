@@ -1,26 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the account's server says about itself: how long it keeps messages,
-//! whether it has a relay, what its operator announces. This phone remembers
-//! it for when the server does not answer, and asks again every few minutes
-//! while the app is in front.
+//! whether it has a relay, what its operator announces, and which of that the
+//! user has seen. This phone remembers it for when the server does not answer,
+//! and asks again every few minutes while the app is in front.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
 use futures::future::ready;
-use futures::stream::{BoxStream, once, unfold};
+use futures::stream::{BoxStream, once};
 use tokio::sync::watch;
 use usir_store::SqlArchive;
 use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
-use usir_types::server_api::ServerInfo;
+use usir_types::server_api::{Announcement, ServerInfo};
 use usir_types::{Archive, Clock, Result, UsirError};
 
 use super::Online;
-use super::present::{Present, changes_only};
+use super::present::{Present, changes_only, together, values};
 use super::set_up::Contact;
+use super::settings::{Seen, all_seen};
 use crate::account::{Account, Login};
 
 /// Where it is in the archive.
@@ -33,28 +34,42 @@ const PAUSE: Duration = Duration::from_secs(5 * 60);
 /// How long the server has to answer.
 const LIMIT: Duration = Duration::from_secs(10);
 
+/// What the account's server says about itself, and what of it is news to the
+/// user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnServer {
+    /// What the server says.
+    pub info: ServerInfo,
+    seen: Seen,
+}
+
+impl OwnServer {
+    /// Whether the user has not seen `announcement` as it is now
+    /// ([`Online::mark_seen`]).
+    pub fn is_unread(&self, announcement: &Announcement) -> bool {
+        self.seen.get(&announcement.id) != Some(&announcement.updated)
+    }
+}
+
 impl Online {
     /// What the account's server says about itself: what this phone last
     /// heard of it first, then every change; `None` without an account, or
     /// before it has heard anything.
-    pub fn server_info(&self) -> BoxStream<'static, Option<ServerInfo>> {
-        changes_only(self.follow(|present| match present {
-            Present::AtWork(modules) => values(modules.server_info),
-            Present::Kept(kept) => once(async move { last_known(&kept.archive).await }).boxed(),
-            Present::Nothing => once(ready(None)).boxed(),
+    pub fn server_info(&self) -> BoxStream<'static, Option<OwnServer>> {
+        changes_only(self.follow(|present| {
+            let Some(archive) = present.archive().cloned() else {
+                return once(ready(None)).boxed();
+            };
+            let seen = all_seen(&archive);
+            let says = match present {
+                Present::AtWork(modules) => values(modules.server_info),
+                Present::Kept(_) | Present::Nothing => once(async move { last_known(&archive).await }).boxed(),
+            };
+            together(says, seen)
+                .map(|(info, seen)| info.map(|info| OwnServer { info, seen }))
+                .boxed()
         }))
     }
-}
-
-/// What it says now, and whenever that changes.
-fn values<T: Clone + Send + Sync + 'static>(mut says: watch::Receiver<T>) -> BoxStream<'static, T> {
-    says.mark_changed();
-    let next = |mut says: watch::Receiver<T>| async {
-        says.changed().await.ok()?;
-        let now = says.borrow_and_update().clone();
-        Some((now, says))
-    };
-    unfold(says, next).boxed()
 }
 
 /// What this phone last heard from the server of the account in `archive`.

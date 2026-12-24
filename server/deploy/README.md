@@ -84,6 +84,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--logout-all` | 和 `--restore` 一起用：恢复出来的服务器上，所有设备都要重新登录（见“从备份恢复”） |
 | `--new-secrets` | 换掉这台服务器能换的密钥，包括签名密钥、证书和备份的密钥（见“数据库或备份落到别人手里”） |
 | `--check` | 不安装，只自检 |
+| `--delayed-events DUR` | 只给测试服务器：打开 Synapse 的定时发送（MSC4140，`max_event_delay_duration`），密钥身份可以请服务器把事件延后最多这么久再发。给一段时长，比如 `2d`、`12h`、`30m`。只有跑安卓推送到达率测量的公网测试服务器要开它；正式服务器不给就保持关（Synapse 默认）。给空的值（`""`）就去掉 |
 
 装好以后要改这些选项，把新的给 `sudo usir-admin upgrade`（见“升级”），没有给的沿用上次的设置。
 
