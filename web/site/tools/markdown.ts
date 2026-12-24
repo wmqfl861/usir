@@ -456,7 +456,8 @@ class Parser {
       case "paragraph":
         return `<p>${this.inline(block.text, block.line)}</p>`;
       case "code":
-        return `<pre><code>${escapeHtml(block.text)}</code></pre>`;
+        // It scrolls sideways on a phone, so the arrow keys have to get to it as well.
+        return `<pre tabindex="0"><code>${escapeHtml(block.text)}</code></pre>`;
       case "quote":
         return `<blockquote>\n${this.render(block.blocks)}\n</blockquote>`;
       case "list": {

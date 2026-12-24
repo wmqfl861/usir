@@ -232,7 +232,7 @@ pub(crate) mod tests {
             let mut connections = JoinSet::new();
             connections.spawn(async move {
                 let mut connections = JoinSet::new();
-                for number in 0.. {
+                for number in 0..=usize::MAX {
                     let (socket, _) = listener.accept().await.unwrap();
                     let connection = settings.handshake(socket).await.unwrap();
                     connections.spawn(serve(number, connection));

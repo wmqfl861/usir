@@ -6,8 +6,8 @@
 //! what a phone remembers of it; and the account's own link.
 
 use futures::{FutureExt, poll};
+use usir_types::EventId;
 use usir_types::crypto::RecoveryOutcome;
-use usir_types::{EventId, MatrixGateway as _};
 
 use super::setting_up::{DAY, DEFAULT_KEY, MASTER_SECRET, reads_message, registered, write_message};
 use super::*;

@@ -148,9 +148,15 @@ interface Site {
   source: string;
   /** The link to the same page in the other language. */
   other: { lang: Page["lang"]; name: string };
-  /** The note on a page whose text is not final, and the name of a list of sections. */
+  /** The note on a page whose text is not final. */
   draft: string;
+  /**
+   * What a screen reader calls the three lists of links of a page: at the top, of its
+   * sections, and at the bottom.
+   */
+  bar: string;
   contents: string;
+  pages: string;
 }
 
 const SITE: Readonly<Record<Language, Site>> = {
@@ -161,7 +167,9 @@ const SITE: Readonly<Record<Language, Site>> = {
     source: "源代码",
     other: { lang: "en", name: "English" },
     draft: "草稿：这一页还没有定稿。",
+    bar: "下载和语言",
     contents: "这一页的内容",
+    pages: "全部页面",
   },
   en: {
     lang: "en",
@@ -170,7 +178,9 @@ const SITE: Readonly<Record<Language, Site>> = {
     source: "Source code",
     other: { lang: "zh-CN", name: "中文" },
     draft: "Draft: this page is not final yet.",
+    bar: "Download and language",
     contents: "On this page",
+    pages: "All pages",
   },
 };
 
@@ -261,11 +271,11 @@ function frame(language: Language, path: string, content: Html, wide = false): H
     (name) => html`<a href="${site.prefix}/${name}">${titleOf(language, name)}</a>`,
   );
   const deletion = html`<a href="${site.prefix}/${DELETION_PAGE}">${DELETION[language].title}</a>`;
-  return html`<header class="bar${room}">${brand(`${site.prefix}/`)}<nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
+  return html`<header class="bar${room}">${brand(`${site.prefix}/`)}<nav aria-label="${site.bar}"><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
 <main${wide ? raw(' class="wide"') : ""}>
 ${content}
 </main>
-<footer class="foot${room}"><nav>${links}${deletion}<a href="${SOURCE}">${site.source}</a></nav><p>U社</p></footer>`;
+<footer class="foot${room}"><nav aria-label="${site.pages}">${links}${deletion}<a href="${SOURCE}">${site.source}</a></nav><p>U社</p></footer>`;
 }
 
 /** What the server's scripts print, which the English page quotes in Chinese. */

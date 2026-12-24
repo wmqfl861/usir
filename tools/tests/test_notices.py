@@ -132,14 +132,16 @@ def test_the_parts_of_rusts_own_library():
             on_the_page(file.format("library/std/src/sys/sync/mutex/fuchsia.rs"), "BSD-2-Clause"),
             on_the_page("<h3>📦 fold-hash-0.2.0</h3>", "BSD-3-Clause", BSD.replace("Bob", "&#39;Bob&#39;")),
             on_the_page("<h3>📦 wasip2-1.0.3+wasi-0.2.9</h3>", "MPL-2.0"),
+            on_the_page("<h3>📦 getopts-0.2.24</h3>", "MPL-2.0"),
         ]
     )
-    assert shown(*notices.parts_of_rust(page)) == {
+    crates = {"std", "fold_hash", "getopts"}
+    assert shown(*notices.parts_of_rust(page, crates)) == {
         "Rust standard library": {APACHE, standard("Unicode-3.0")},
         "fold-hash": {BSD.replace("Bob", "'Bob'")},
     }
     with pytest.raises(NoticeError, match="has changed"):
-        list(notices.parts_of_rust(page.replace("<b>License:</b>", "<b>Licenses:</b>")))
+        list(notices.parts_of_rust(page.replace("<b>License:</b>", "<b>Licenses:</b>"), crates))
 
 
 def test_the_source_of_a_c_library_that_nobody_knows():

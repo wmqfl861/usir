@@ -5,7 +5,6 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use futures::stream::StreamExt as _;
 use usir_testkit::archive::MemoryArchive;
 use usir_types::archive::{
     ArchiveRow, ConversationKind, ConversationRecord, ImportSource, Marks, MessageRecord, ModuleImport, ModuleImported,

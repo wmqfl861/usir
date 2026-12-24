@@ -289,7 +289,7 @@ async fn write_until_killed(config: ArchiveConfig, key: &str) {
         .unwrap();
     let c = ConversationId::new("c");
     let body = "long enough for the log to move into the file now and then ".repeat(100);
-    for number in archive.unread(&c).await.unwrap() + 1.. {
+    for number in archive.unread(&c).await.unwrap() + 1..=u32::MAX {
         let commit = archive.commit(vec![
             Mutation::InsertMessage(message("c", &format!("m{number}"), i64::from(number), &body)),
             Mutation::SetUnread {

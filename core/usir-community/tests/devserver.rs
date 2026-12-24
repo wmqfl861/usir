@@ -301,7 +301,7 @@ impl MatrixGateway for CutOff {
     ) -> usir_types::Result<()> {
         let left = self
             .history_invites
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         if left.is_err() {
             return Err(UsirError::network("upload: the network is gone"));
         }

@@ -4,7 +4,7 @@ U社是一个基于 Matrix 的社群管理系统：手机 App（iOS 和 Android�
 
 本仓库包含全部代码：Rust 核心库、Flutter App、Synapse 模块、目录服务、管理后台和官网，以及它们之间的接口约定。开发按工作包分工进行，规范见 [CONTRIBUTING.md](CONTRIBUTING.md)，每个文件归哪个工作包见 [OWNERS.yaml](OWNERS.yaml)。
 
-许可证是 [AGPL-3.0](LICENSE)。贡献协议见 [CLA.md](CLA.md)，正式文本确定之前暂不接受外部贡献。
+许可证是 [AGPL-3.0](LICENSE)。贡献协议见 [CLA.md](CLA.md)，正式文本确定之前暂不接受外部贡献。发现了安全漏洞，照 [SECURITY.md](SECURITY.md) 私下告诉我们，不要写进 issue（how to report a vulnerability in private）。
 
 ## 目录
 
@@ -63,7 +63,7 @@ python3 tools/ci/owners.py who <路径>            # 某个文件归哪个工作
 
 要装的工具：
 
-- Rust：装好 [rustup](https://rustup.rs) 即可。`core/rust-toolchain.toml` 固定了 1.97.0、rustfmt、clippy 和手机的编译目标，第一次在 `core/` 里运行 `cargo` 时 rustup 会自动下载并校验。
+- Rust：装好 [rustup](https://rustup.rs) 即可。`core/rust-toolchain.toml` 固定了 1.100.1、rustfmt、clippy 和手机的编译目标，第一次在 `core/` 里运行 `cargo` 时 rustup 会自动下载并校验。
 - 系统软件包：C 编译器、`make`、`perl`、`pkg-config` 和 `libssl-dev`。SQLCipher 在 Linux 上链接系统的 libcrypto，aws-lc 和 SQLCipher 用 C 编译器编译，Android 上从源码编译 OpenSSL 要用 perl 和 make。Ubuntu 上是 `sudo apt-get install build-essential perl pkg-config libssl-dev`。
 - cargo-deny 0.22.3，检查依赖的许可证和安全公告：`cargo install cargo-deny --version 0.22.3 --locked`。
 

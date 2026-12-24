@@ -111,7 +111,7 @@ describe("facts", () => {
       '<p><a href="/rules">Write to a.b+c@example.org</a></p>',
     );
     expect(withFacts("`{{who}}`\n\n```\n{{mail}} {{other}}\n```")).toBe(
-      "<p><code>{{who}}</code></p>\n<pre><code>{{mail}} {{other}}</code></pre>",
+      '<p><code>{{who}}</code></p>\n<pre tabindex="0"><code>{{mail}} {{other}}</code></pre>',
     );
     expect(withFacts("\\{\\{who}}")).toBe("<p>{{who}}</p>");
   });
@@ -241,7 +241,7 @@ describe("lists", () => {
       '<li>\n<p>ports:</p>\n<div class="table"><table>',
     );
     expect(body("- run:\n\n  ```sh\n  ls\n  ```")).toBe(
-      "<ul>\n<li>\n<p>run:</p>\n<pre><code>ls</code></pre>\n</li>\n</ul>",
+      '<ul>\n<li>\n<p>run:</p>\n<pre tabindex="0"><code>ls</code></pre>\n</li>\n</ul>',
     );
   });
 
@@ -262,13 +262,13 @@ describe("code, quotes and tables", () => {
     expect(
       body("```sh\n<script>alert(1)</script> **x** [a](https://evil.example)\n  kept\n```"),
     ).toBe(
-      "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt; **x** [a](https://evil.example)\n  kept</code></pre>",
+      '<pre tabindex="0"><code>&lt;script&gt;alert(1)&lt;/script&gt; **x** [a](https://evil.example)\n  kept</code></pre>',
     );
     expect(refusalOf("```\nnever closed")).toBe("test.md:3: ``` without its closing ```");
     expect(refusalOf("```bad lang\nx\n```")).toBe(
       "test.md:3: a code block starts with ``` and maybe a language, like ```sh",
     );
-    expect(body("text\n```js\nx\n```")).toBe("<p>text</p>\n<pre><code>x</code></pre>");
+    expect(body("text\n```js\nx\n```")).toBe('<p>text</p>\n<pre tabindex="0"><code>x</code></pre>');
   });
 
   it("quote any of the rest", () => {
@@ -316,7 +316,7 @@ describe("a ::: block", () => {
   it("is there when the build knows its name, with what it knows", () => {
     const text = "::: a-release\n## No. {number} {#no}\n\n```\necho {hash} | {number}\n```\n:::";
     expect(shown(`Before\n\n${text}\n\nafter {number}`)).toBe(
-      '<p>Before</p>\n<h2 id="no">No. 7</h2>\n<pre><code>echo 0a1b | 7</code></pre>\n<p>after {number}</p>',
+      '<p>Before</p>\n<h2 id="no">No. 7</h2>\n<pre tabindex="0"><code>echo 0a1b | 7</code></pre>\n<p>after {number}</p>',
     );
   });
 
@@ -418,7 +418,7 @@ describe("whatever is written", () => {
     "&lt;script&gt; &amp;",
   ];
 
-  it("gives only these tags, and no attributes but href, id and class", () => {
+  it("gives only these tags, and of their attributes only these", () => {
     const TAGS = new Set([
       "p",
       "h2",
@@ -444,8 +444,9 @@ describe("whatever is written", () => {
       for (const [, tag = "", attributes = ""] of out.matchAll(/<\/?([a-z0-9]+)([^>]*)>/g)) {
         expect(TAGS.has(tag), `${tag} in ${out}`).toBe(true);
         const names = [...attributes.matchAll(/([a-z-]+)=/g)].map((m) => m[1]);
+        const known = tag === "pre" ? ["tabindex"] : ["href", "id", "class"];
         for (const name of names) {
-          expect(["href", "id", "class"], `${name} in ${out}`).toContain(name);
+          expect(known, `${name} in ${out}`).toContain(name);
         }
       }
       expect(out).not.toMatch(/<(?:script|style|img|iframe|svg|form|input|object|embed)/i);

@@ -577,7 +577,7 @@ describe("the self-hosting guide", () => {
       const added = ids(signed).filter((id) => !ids(page).includes(id));
       expect(added).toEqual(["### verify", "### without-github"]);
       const section = /<h3 id="verify">[\s\S]*?(?=<h[23] )/.exec(signed.body.text)?.[0] ?? "";
-      const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(section) ?? [];
+      const [block = ""] = /(?<=<pre tabindex="0"><code>)[\s\S]*?(?=<\/code>)/.exec(section) ?? [];
       expect(decode(block).trimEnd().split("\n")).toEqual([
         `curl -fsSLO ${script}`,
         `echo "${RELEASE.installSha256}  install.sh" | sha256sum --check &&`,
@@ -619,7 +619,7 @@ describe("the self-hosting guide", () => {
       expect(steps).toEqual(["sudo usir-admin upgrade"]);
       const page = TEXTS[language]["self-host"];
       const upgrade = /<h2 id="upgrade">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0] ?? "";
-      const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(upgrade) ?? [];
+      const [block = ""] = /(?<=<pre tabindex="0"><code>)[\s\S]*?(?=<\/code>)/.exec(upgrade) ?? [];
       expect(decode(block).trimEnd().split("\n")).toEqual(steps);
       // Where the letter sends for what each version changes.
       const [releases] = letter.filter((line) => line.endsWith("/RELEASES.md"));

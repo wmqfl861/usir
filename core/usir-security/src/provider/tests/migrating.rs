@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use futures::stream::{BoxStream, StreamExt as _};
+use futures::stream::BoxStream;
 use tokio::sync::{Semaphore, watch};
 use usir_testkit::transport::{FakeLocalNetwork, LoopbackLink};
 use usir_types::ConversationId;
