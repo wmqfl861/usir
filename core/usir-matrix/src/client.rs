@@ -699,14 +699,11 @@ impl MatrixClient {
     /// the sync started from.
     async fn note_gaps(&self, response: &SyncResponse, since: Option<String>) -> Result<()> {
         for (room, joined) in &response.rooms.joined {
-            let timeline = &joined.timeline;
-            let (true, Some(prev_batch)) = (timeline.limited, &timeline.prev_batch) else {
+            let Some(mut gap) = Gap::left_by(&joined.timeline, since.as_deref(), &response.next_batch) else {
                 continue;
             };
-            let gap = Gap {
-                from: prev_batch.clone(),
-                to: since.clone(),
-            };
+            // A history invite can go through those once more.
+            gap.known.clear();
             self.history
                 .add_gap(self.crypto_store.as_ref(), room, gap)
                 .await
@@ -762,6 +759,7 @@ impl MatrixClient {
                 let left = Gap {
                     from: end,
                     to: current.to.clone(),
+                    known: Vec::new(),
                 };
                 self.history
                     .update_gap(store, room, &current, Some(left.clone()))
@@ -1849,9 +1847,9 @@ impl MatrixGateway for MatrixClient {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;
         // Without a token the server begins with the latest event.
-        let (from, to) = match Gap::from_text(gap) {
-            Some(gap) => (Some(gap.from), gap.to),
-            None if *gap == TimelineGap::whole_timeline() => (None, None),
+        let (from, to, mut known) = match Gap::from_text(gap) {
+            Some(gap) => (Some(gap.from), gap.to, gap.known),
+            None if *gap == TimelineGap::whole_timeline() => (None, None, Vec::new()),
             None => return Err(UsirError::invalid_input("not a gap of a timeline")),
         };
         let mut options = MessagesOptions::backward().from(from.as_deref());
@@ -1872,7 +1870,9 @@ impl MatrixGateway for MatrixClient {
         self.note_sessions_used(&timeline).await?;
         let senders = Senders::of(self.crypto_store.as_ref(), &timeline, &[]).await?;
         let room_id = sdk_room.room_id().to_owned();
-        let events = page.chunk.iter().rev().filter(|event| !convert::is_deleted(event));
+        let is_known = |event: &TimelineEvent| known.iter().any(|known| event.event_id() == Some(known));
+        let events = page.chunk.iter().rev();
+        let events = events.filter(|event| !convert::is_deleted(event) && !is_known(event));
         let mut events: Vec<RoomEvent> = events
             .filter_map(|event| convert::room_event(&room_id, event, &senders))
             .collect();
@@ -1881,7 +1881,9 @@ impl MatrixGateway for MatrixClient {
         let end = page.end.filter(|end| Some(end) != from.as_ref() && !is_all);
         events.retain(|event| self.shows(event, &own_user));
         self.follow(unknown_senders(&events)).await;
-        let left = end.map(|from| Gap { from, to }.to_text());
+        let came: HashSet<_> = history::ids(&page.chunk).collect();
+        known.retain(|event| !came.contains(&**event));
+        let left = end.map(|from| Gap { from, to, known }.to_text());
         Ok(GapPage { events, left })
     }
 
