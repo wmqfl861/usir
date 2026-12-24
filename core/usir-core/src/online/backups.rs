@@ -12,7 +12,7 @@ use serde_json::Value as Json;
 use tokio::sync::watch;
 use usir_security::backup::body::Front;
 use usir_security::backup::export::{Export, Exported};
-use usir_security::backup::origin::Origin;
+use usir_security::backup::origin::{Origin, has_keys};
 use usir_security::password::Password;
 use usir_security::provider::kept_front;
 use usir_store::SqlArchive;
@@ -26,7 +26,7 @@ use crate::backup_files::{self, Progress};
 /// What a backup of the account on this phone is made of. The keys in it are
 /// those that there were when it was asked for.
 pub struct ForBackup {
-    front: Front,
+    pub(super) front: Front,
     /// `None` when nobody is logged in: they went with the login.
     room_keys: Option<BoxStream<'static, Json>>,
     archive: Arc<SqlArchive>,
@@ -74,6 +74,24 @@ impl Online {
                 .await
             }
         }
+    }
+
+    /// Whether a backup of the account on this phone holds the keys that make
+    /// it more than something to read ([`has_keys`]), as things are now. Asks
+    /// no server. Fails as [`Self::for_backup`].
+    pub async fn backup_has_keys(&self) -> Result<bool> {
+        let front = match self.present().await? {
+            Present::Nothing => return Err(UsirError::no_session()),
+            Present::Kept(Kept { user_id, archive }) if self.account.state().login.is_none() => {
+                let secrets = self.account.secrets();
+                kept_front(&user_id, &*secrets, &*archive, self.clock.now()).await?
+            }
+            Present::Kept(_) | Present::AtWork(_) => {
+                self.with(|modules| async move { modules.identity.backup_front(&modules.user_id).await })
+                    .await?
+            }
+        };
+        Ok(has_keys(&front))
     }
 
     /// Who wrote the backup that begins with `front`, as this phone can tell

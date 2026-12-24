@@ -140,7 +140,7 @@ async fn find(modules: &Modules, contact: ContactRef) -> Result<Contact, UsirErr
         ContactRef::Chat { chat_id } => {
             let chat = chats::read(modules, chat_id).await?;
             Contact {
-                shows_id: !chats::is_through_community(&chat),
+                shows_id: !chat.is_through_community(),
                 user: chat.peer.ok_or_else(chats::no_peer)?,
                 is_there: true,
             }

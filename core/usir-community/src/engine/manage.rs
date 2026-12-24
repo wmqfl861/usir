@@ -211,7 +211,7 @@ impl Engine {
         let reason = reason_given(reason)?;
         self.take_admin_role(space, user).await?;
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.kick(space, user, reason)
+            self.in_room(space, || self.matrix.kick(space, user, reason))
         })
         .await?;
         Ok(())
@@ -229,7 +229,7 @@ impl Engine {
         // back, but not of a ban: the invitation would stay there.
         if self.membership_in(space, user) == Some(Membership::Invite) {
             let taken_back = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-                self.matrix.kick(space, user, reason)
+                self.in_room(space, || self.matrix.kick(space, user, reason))
             });
             match taken_back.await {
                 // They declined it just now.
@@ -238,7 +238,7 @@ impl Engine {
             }
         }
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.ban(space, user, reason)
+            self.in_room(space, || self.matrix.ban(space, user, reason))
         })
         .await?;
         Ok(())
@@ -253,7 +253,7 @@ impl Engine {
             return Err(UsirError::not_found("the account is not banned"));
         }
         with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.unban(space, user, None)
+            self.in_room(space, || self.matrix.unban(space, user, None))
         })
         .await?;
         Ok(())
@@ -456,7 +456,7 @@ impl Engine {
         let (space, mut waiters) = (draft.space, draft.earlier);
         for event in draft.events {
             let (id, _) = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-                self.matrix.send_state(space, event.clone())
+                self.in_room(space, || self.matrix.send_state(space, event.clone()))
             })
             .await?;
             let now = self.clock.now();

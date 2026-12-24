@@ -58,7 +58,7 @@ void main() {
   // used the sound, also when that has given it back.
   //
   // The system ends an app that it suspends while that writes into its
-  // databases. The simulator suspends it too, but ends none.
+  // databases. The simulator suspends it too, but does not end it for that.
   phoneTest('the core library rests before the system suspends the app', (
     tester,
   ) async {
@@ -105,9 +105,11 @@ void main() {
     await recordAndPlay(system);
 
     final path = await system.newFile();
-    await recordUntil(system, path, () => outside('leave-app'));
+    // A slow machine takes its time to leave the app and to come back.
+    final length = await recordUntil(system, path, () => outside('leave-app'));
     final player = system.openVoice(File(path).readAsBytesSync());
-    await until(player.state, (state) => state == VoicePlayerState.ended);
+    bool isOver(VoicePlayerState state) => state == VoicePlayerState.ended;
+    await until(player.state, isOver, longer: length);
     player.close();
   });
 

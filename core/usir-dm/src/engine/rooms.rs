@@ -471,8 +471,8 @@ impl Core {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming) else {
             return;
         };
-        // The gateway gives nobody the keys of a room without a rule.
-        let Some(master_key) = chat.master_key().cloned() else {
+        // The gateway gives nobody the keys of a room without one.
+        let Some(rule) = chat.key_rule() else {
             return;
         };
         if !chat.room_checked {
@@ -491,10 +491,6 @@ impl Core {
                 }
             }
         }
-        let rule = KeyRule::Direct {
-            peer: chat.peer.clone(),
-            master_key,
-        };
         // Setting the same rule again would repeat its alerts.
         if self.deps.matrix.key_rule(&chat.room_id).as_ref() != Some(&rule)
             && self.deps.matrix.set_key_rule(&chat.room_id, rule).await.is_err()

@@ -48,6 +48,7 @@ use usir_types::{
 };
 
 pub(crate) use self::arrivals::News;
+pub use self::kept::KeptChannel;
 use self::kept::{About, Waiting};
 use self::stamp::Suspect;
 use self::work::Work;

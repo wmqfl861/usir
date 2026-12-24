@@ -25,12 +25,14 @@ mod content;
 mod draft;
 mod forward;
 mod mentions;
+mod on_screen;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
 pub(crate) use self::channel::{Channel, Messages, Phone, Place, until_answered};
 pub(crate) use self::chat::Chat;
 pub(crate) use self::forward::forward;
+pub(crate) use self::on_screen::OnScreen;
 
 /// What there is behind a [`Conversation`] of one kind, whose documentation
 /// says what each of these does and how it fails. A message goes by the ID

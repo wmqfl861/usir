@@ -5,27 +5,31 @@
 //! before it: the reading of a push, or the app's own connection.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use async_trait::async_trait;
+use futures::FutureExt;
+#[cfg(any(test, all(target_os = "android", debug_assertions)))]
+use serde_json::json;
 use tokio::runtime::Builder;
-use usir_core::{SystemClock, install_tls_provider};
-use usir_types::{Result, RoomId, UsirError};
+use usir_core::account::{KeptLogin, kept_login};
+use usir_core::{PhoneFile, SystemClock, install_tls_provider};
+use usir_matrix::{MatrixConfig, MatrixReader};
+use usir_store::SqlArchive;
+use usir_types::matrix::EventReader;
+use usir_types::{Archive, Result, SecretStore, UsirError};
 #[cfg(any(target_os = "android", test))]
 use {
     crate::connection::{Phone, Told, stay_connected},
     crate::webpush::PushKeys,
-    std::sync::Arc,
     tokio::sync::watch,
-    usir_core::{OsRng, account::kept_login},
+    usir_core::OsRng,
     usir_matrix::MatrixWatch,
-    usir_types::{ErrorKind, SecretStore},
+    usir_types::ErrorKind,
 };
-#[cfg(any(test, all(target_os = "android", debug_assertions)))]
-use {serde_json::json, usir_types::SecretBytes};
 
-use crate::{AppData, Notice, Outcome, RoomAccess, notice};
+use crate::{AppData, Notice, Outcome, Text, notice};
 
 /// The most that reading a message may put on the stack. It takes only as much
 /// memory as it needs of this.
@@ -38,15 +42,50 @@ compile_error!("usir-notify needs panic = \"unwind\"");
 
 /// The [`Notice`] for `event` of `room` as JSON. Blocks the calling thread
 /// for `limit_ms` at most.
-pub(crate) fn notice_json(data_dir: &str, room: &str, event: &str, limit_ms: u32) -> String {
+pub(crate) fn notice_json(
+    data_dir: &str,
+    secrets: &Arc<dyn SecretStore>,
+    room: &str,
+    event: &str,
+    limit_ms: u32,
+) -> String {
     let (room, event) = (room.into(), event.into());
     let limit = Duration::from_millis(limit_ms.into());
-    let data = DataDir(Path::new(data_dir));
-    let outcome = run(async || Ok(notice(&data, &SystemClock, &room, &event, limit).await));
-    let notice = outcome.unwrap_or_else(|error| Notice {
-        outcome: Outcome::from(&error),
-    });
+    let app = app_data(Path::new(data_dir), secrets);
+    let notice = run(async || Ok(notice(app, &SystemClock, &room, &event, limit).await));
+    let notice = notice.unwrap_or_else(|error| Notice::new(Outcome::from(&error), Text::default()));
     serde_json::to_string(&notice).unwrap_or_default()
+}
+
+/// What the app keeps in `data_dir`; `None` when nobody is logged in.
+async fn app_data(data_dir: &Path, secrets: &Arc<dyn SecretStore>) -> Result<Option<AppData>> {
+    if !data_dir.is_dir() {
+        return Err(UsirError::internal("this process does not see the app's data"));
+    }
+    let Some(login) = kept_login(data_dir, secrets).await? else {
+        return Ok(None);
+    };
+    let KeptLogin {
+        account,
+        session,
+        store_dir,
+        store_key,
+        archive,
+    } = login;
+    let settings = PhoneFile::open(data_dir).await?.follow();
+    let language = settings.borrow().language;
+    let archive = SqlArchive::open_to_read(&archive, &**secrets).await?;
+    let reader = async move {
+        let config = MatrixConfig::new(account.server.url, store_dir);
+        let reader = MatrixReader::open(&config, &store_key, &session).await?;
+        Ok(Box::new(reader) as Box<dyn EventReader>)
+    };
+    Ok(Some(AppData {
+        me: account.user_id,
+        language,
+        archive: archive.map(|archive| Box::new(archive) as Box<dyn Archive>),
+        reader: reader.boxed(),
+    }))
 }
 
 /// Which message `push` is about, the body of a web push: a
@@ -106,35 +145,6 @@ pub(crate) fn seal(secrets: &dyn SecretStore, room: &str, event: &str) -> Result
     })
 }
 
-/// Makes this phone look as if somebody had logged in with `token` at the
-/// homeserver at `url`, for the tests of [`stay`] on an emulator. It keeps
-/// what `usir_core::account` keeps of a login.
-#[cfg(any(test, all(target_os = "android", debug_assertions)))]
-pub(crate) fn log_in(data_dir: &str, secrets: &dyn SecretStore, url: &str, token: &str) -> Result<()> {
-    const PLACE: &str = "0000000000000000";
-    let (user, device) = ("@anna:a.usir.test", "STANDIN");
-    let account = json!({
-        "v": 1,
-        "account": {
-            "server": { "name": "a.usir.test", "url": url },
-            "user_id": user,
-            "archive": PLACE,
-            "device": { "id": device, "stores": PLACE, "takeover": null },
-        },
-        "ended": null,
-        "devices": [device],
-        "forget_key": null,
-    });
-    let secret = json!({
-        "store_key": "A".repeat(43),
-        "session": { "user_id": user, "device_id": device, "access_token": token, "refresh_token": null },
-    });
-    std::fs::write(Path::new(data_dir).join("account.json"), account.to_string())
-        .map_err(|e| UsirError::internal(format!("write a login: {e}")))?;
-    let secret = SecretBytes::new(secret.to_string().into());
-    run(async || secrets.put(&format!("matrix.{PLACE}"), secret).await)
-}
-
 /// Runs `work` on a thread with [`STACK_BYTES`]. The one that calls from Swift
 /// has 512 KB, but reading a message whose key has not arrived yet took
 /// 825 KB in a debug build.
@@ -152,7 +162,7 @@ fn on_own_thread<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> 
 }
 
 /// Runs `work` to its end, on a thread of its own.
-fn run<T: Send>(work: impl AsyncFnOnce() -> Result<T> + Send) -> Result<T> {
+pub(crate) fn run<T: Send>(work: impl AsyncFnOnce() -> Result<T> + Send) -> Result<T> {
     on_own_thread(|| {
         usir_platform::check_ready()?;
         install_tls_provider();
@@ -167,32 +177,18 @@ fn run<T: Send>(work: impl AsyncFnOnce() -> Result<T> + Send) -> Result<T> {
     })
 }
 
-/// The app's data directory.
-struct DataDir<'a>(&'a Path);
-
-#[async_trait]
-impl AppData for DataDir<'_> {
-    async fn access(&self, _room: &RoomId) -> Result<Option<RoomAccess>> {
-        if !self.0.is_dir() {
-            return Err(UsirError::internal("this process does not see the app's data"));
-        }
-        // The app keeps no login yet. Once it does (WP3), a
-        // `usir_matrix::MatrixReader` with that login comes here, and the
-        // rule of the room from the archive (WP5, WP6).
-        Ok(None)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::hint::black_box;
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
+    use serde_json::Value;
     use usir_testkit::platform::MemorySecretStore;
     use usir_types::push::Arrived;
 
     use super::*;
+    use crate::stand_in::{CHANNEL, CHAT, PEER, log_in};
 
     #[test]
     fn the_callers_stack_does_not_matter() {
@@ -260,7 +256,7 @@ mod tests {
         // nothing to say to the second.
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
-        log_in(data_dir, &*secrets, &url, "token").unwrap();
+        log_in(data_dir, &secrets, &url, "token", false).unwrap();
         thread::spawn(move || {
             let body = r#"{"errcode":"M_UNKNOWN_TOKEN","error":""}"#;
             let (mut first, _) = server.accept().unwrap();
@@ -282,11 +278,107 @@ mod tests {
         assert_eq!(stay(), "failed");
     }
 
+    /// A homeserver with one message in each room that [`log_in`] leaves on
+    /// the phone: a text of somebody whom the phone does not know, and a nudge.
+    fn homeserver() -> String {
+        const CAROL: &str = "@carol:a.usir.test";
+        fn answer(path: &str) -> Value {
+            let event = |event_type: &str, sender: &str, content: Value| {
+                json!({
+                    "event_id": "$event",
+                    "type": event_type,
+                    "sender": sender,
+                    "origin_server_ts": 10,
+                    "content": content,
+                })
+            };
+            let rooms = "/_matrix/client/v3/rooms";
+            if path == format!("{rooms}/{CHANNEL}/event/$event") {
+                event("m.room.message", CAROL, json!({ "msgtype": "m.text", "body": "hello" }))
+            } else if path == format!("{rooms}/{CHANNEL}/state/m.room.member/{CAROL}") {
+                json!({ "membership": "join", "displayname": "Carol" })
+            } else if path == format!("{rooms}/{CHAT}/event/$event") {
+                event("org.usir.dm.nudge", PEER, json!({}))
+            } else {
+                Value::Null
+            }
+        }
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        thread::spawn(move || {
+            for connection in server.incoming() {
+                let mut connection = BufReader::new(connection.unwrap());
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") {
+                    if connection.read_line(&mut request).unwrap() == 0 {
+                        break;
+                    }
+                }
+                let body = answer(request.split(' ').nth(1).unwrap_or_default());
+                let status = if body.is_null() { "404 Not Found" } else { "200 OK" };
+                let body = body.to_string();
+                let length = body.len();
+                let headers = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}");
+                write!(connection.get_mut(), "{headers}\r\n\r\n{body}").unwrap();
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_notice_says_as_much_as_the_user_wants() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+        let url = homeserver();
+        let notice = |room: &str| -> Value {
+            let notice = notice_json(data_dir, &secrets, room, "$event", 10_000);
+            serde_json::from_str(&notice).unwrap()
+        };
+
+        log_in(data_dir, &secrets, &url, "token", false).unwrap();
+        let little = json!({
+            "outcome": "read",
+            "is_news": true,
+            "title": "Garden",
+            "community": "Birds",
+            "kind": "message",
+        });
+        assert_eq!(notice(CHANNEL), little);
+
+        log_in(data_dir, &secrets, &url, "token", true).unwrap();
+        std::fs::write(dir.path().join("phone.json"), r#"{ "language": "zh-Hans" }"#).unwrap();
+        let much = json!({
+            "outcome": "read",
+            "is_news": true,
+            "language": "zh-Hans",
+            "title": "Garden",
+            "community": "Birds",
+            "sender": "Carol",
+            "kind": "text",
+            "text": "hello",
+        });
+        assert_eq!(notice(CHANNEL), much);
+        let nudge = json!({
+            "outcome": "read",
+            "is_news": true,
+            "language": "zh-Hans",
+            "title": "Bob",
+            "kind": "nudge",
+        });
+        assert_eq!(notice(CHAT), nudge);
+    }
+
     #[test]
     fn nobody_is_logged_in_yet() {
         let dir = tempfile::tempdir().unwrap();
-        let ask = |dir: &Path| notice_json(dir.to_str().unwrap(), "!room:a.usir.test", "$event", 1_000);
-        assert_eq!(ask(dir.path()), r#"{"outcome":"not_set_up"}"#);
-        assert_eq!(ask(&dir.path().join("missing")), r#"{"outcome":"failed"}"#);
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+        let outcome = |dir: &Path| {
+            let notice = notice_json(dir.to_str().unwrap(), &secrets, "!room:a.usir.test", "$event", 1_000);
+            let notice: Value = serde_json::from_str(&notice).unwrap();
+            notice["outcome"].clone()
+        };
+        assert_eq!(outcome(dir.path()), "not_set_up");
+        assert_eq!(outcome(&dir.path().join("missing")), "failed");
     }
 }

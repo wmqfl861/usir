@@ -16,6 +16,7 @@ use std::time::Duration;
 use futures::stream::{BoxStream, ReadyChunks, unfold};
 use futures::{FutureExt, StreamExt, select_biased};
 use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRecord, Window};
+use usir_types::matrix::KeyRule;
 use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use crate::chat::Chat;
@@ -85,6 +86,21 @@ pub struct ChatSettings {
 }
 
 impl ChatView {
+    /// Whether all that this account knows of the peer is from a community's
+    /// member list: the request came through that, and nobody has accepted it.
+    pub fn is_through_community(&self) -> bool {
+        let request = self.request.as_ref();
+        request.is_some_and(|request| request.source.is_some())
+    }
+
+    /// The name that the app shows for the peer.
+    pub fn peer_name(&self) -> Option<&String> {
+        match self.is_through_community() {
+            true => self.name.as_ref(),
+            false => self.display_name.as_ref(),
+        }
+    }
+
     fn of(chat: &Chat, blocked: bool, unread: u32) -> Self {
         Self {
             id: chat.id(),
@@ -182,6 +198,18 @@ pub async fn hides_from(archive: &dyn Archive, user: &UserId) -> Result<bool> {
     let chats = records.iter().filter_map(Chat::from_record);
     let states: Vec<_> = chats.filter(|chat| chat.peer == *user).map(|chat| chat.state).collect();
     Ok(states.contains(&ChatState::Incoming) && !states.iter().any(|state| state.is_wanted()))
+}
+
+/// The rule that the engine has set for the room keys of a chat, for whoever
+/// reads one of its messages while the app is not open. `None` when it has
+/// not set any: there is no such chat, the user has not accepted it, this
+/// phone has not seen yet that the room is the chat's, or nobody knows who the
+/// peer is.
+pub async fn read_key_rule(archive: &dyn Archive, id: &ConversationId) -> Result<Option<KeyRule>> {
+    let record = archive.conversation(id).await?;
+    let chat = record.as_ref().and_then(Chat::from_record);
+    let has_one = |chat: &Chat| chat.room_checked && chat.state != ChatState::Incoming;
+    Ok(chat.filter(has_one).and_then(|chat| chat.key_rule()))
 }
 
 /// The accounts that the user has blocked now.

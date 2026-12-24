@@ -89,6 +89,19 @@ void main() {
     page: page,
   );
 
+  // The user has set up encryption anew, and was cut off.
+  pageGolden(
+    'account_and_backup_setting_up',
+    core: () => MockUsirApp(
+      phone: MockPhone.regular()
+        ..updateSecurity(
+          encryption: EncryptionState.settingUp,
+          alerts: const [SecurityAlert.recoveryMissing],
+        ),
+    ),
+    page: page,
+  );
+
   const alerts = [
     SecurityAlert.keyLeaked,
     SecurityAlert.oldKeyUsed,
@@ -119,6 +132,32 @@ void main() {
     phone.settle({...alerts});
     await settle(tester);
     expect(find.text('安全提醒'), findsNothing);
+  });
+
+  testWidgets('says that the encryption is not ready yet', (tester) async {
+    const atIt = '还在为这个账号准备加密';
+    const again = '重新设置加密还没有做完';
+    for (final (phone, alerts) in [
+      (MockPhone.regular(), const <SecurityAlert>[]),
+      (MockPhone.keyIdentity(), const <SecurityAlert>[]),
+      (MockPhone.regular(), const [SecurityAlert.recoveryMissing]),
+    ]) {
+      await showOn(tester, phone, page());
+      expect(find.text(atIt), findsNothing);
+      phone.updateSecurity(
+        encryption: EncryptionState.settingUp,
+        alerts: alerts,
+      );
+      await settle(tester);
+      expect(find.text(atIt), findsOneWidget);
+      expect(
+        find.textContaining(again),
+        alerts.isEmpty ? findsNothing : findsOneWidget,
+      );
+      phone.updateSecurity(encryption: EncryptionState.ready);
+      await settle(tester);
+      expect(find.text(atIt), findsNothing);
+    }
   });
 
   testWidgets('says what is set, and what is not', (tester) async {

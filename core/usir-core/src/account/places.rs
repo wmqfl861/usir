@@ -163,13 +163,17 @@ impl Places {
         .await
     }
 
-    /// Opens the archive in `place`, or makes one there.
-    pub(super) async fn open_archive(&self, place: &Place) -> Result<Arc<SqlArchive>> {
-        let config = ArchiveConfig {
+    /// The archive in `place`.
+    pub(super) fn archive(&self, place: &Place) -> ArchiveConfig {
+        ArchiveConfig {
             dir: self.dir(place),
             key_name: place.secret(),
-        };
-        let archive = SqlArchive::open(&config, &*self.secrets, &*self.rng).await?;
+        }
+    }
+
+    /// Opens the archive in `place`, or makes one there.
+    pub(super) async fn open_archive(&self, place: &Place) -> Result<Arc<SqlArchive>> {
+        let archive = SqlArchive::open(&self.archive(place), &*self.secrets, &*self.rng).await?;
         Ok(Arc::new(archive))
     }
 

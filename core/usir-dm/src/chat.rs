@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::{ConversationKind, ConversationRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
-use usir_types::matrix::{Member, Membership, TimelineGap};
+use usir_types::matrix::{KeyRule, Member, Membership, TimelineGap};
 use usir_types::{
     CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError,
 };
@@ -524,6 +524,14 @@ impl Chat {
     pub fn registered(&self) -> identity::Registration<'_> {
         self.master_key()
             .map_or(identity::Registration::Lost, identity::Registration::Key)
+    }
+
+    /// The rule for the room keys of the chat: they are for the registered
+    /// peer alone.
+    pub fn key_rule(&self) -> Option<KeyRule> {
+        let master_key = self.master_key()?.clone();
+        let peer = self.peer.clone();
+        Some(KeyRule::Direct { peer, master_key })
     }
 
     /// The peer record that the registration gives.

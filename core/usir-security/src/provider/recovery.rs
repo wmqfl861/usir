@@ -254,13 +254,13 @@ impl DeviceIdentity {
 
     /// Has `secret`, and nothing else, open all that a new phone needs.
     async fn put_under(&self, secret: &RecoverySecret) -> Result<()> {
-        self.crypto.enable_recovery(secret).await?;
+        let key = RecoverySecret::Key(self.crypto.enable_recovery(secret).await?);
         // That leaves the record key where it was, for the one from before.
-        self.put_record_key_under(secret).await?;
+        self.put_record_key_under(&key).await?;
         // Only when it lacks the key of the backup: a new backup has none of
         // the room keys that this device never had.
-        if self.crypto.recover(secret).await? == RecoveryOutcome::WithoutKeyBackup {
-            self.crypto.reset_key_backup(secret).await?;
+        if self.crypto.recover(&key).await? == RecoveryOutcome::WithoutKeyBackup {
+            self.crypto.reset_key_backup(&key).await?;
         }
         Ok(())
     }

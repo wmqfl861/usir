@@ -119,8 +119,12 @@ impl Community {
 /// back at once is not waited for.
 async fn make(c: &Community, admin: &Member, change: Change, answer: Answer) -> usir_types::Result<Effect> {
     let mut asked = Box::pin(admin.engine.change(&c.space, change));
-    if let Poll::Ready(result) = futures::poll!(asked.as_mut()) {
-        return result;
+    // It may let others go first, a few times in a row.
+    for _ in 0..20 {
+        if let Poll::Ready(result) = futures::poll!(asked.as_mut()) {
+            return result;
+        }
+        tokio::task::yield_now().await;
     }
     c.reconcile(answer).await;
     admin.settle().await;
@@ -128,7 +132,7 @@ async fn make(c: &Community, admin: &Member, change: Change, answer: Answer) -> 
 }
 
 /// A change that takes effect.
-async fn applied(c: &Community, admin: &Member, change: Change) {
+pub(super) async fn applied(c: &Community, admin: &Member, change: Change) {
     let before = c.newest().await;
     let named = format!("{change:?}");
     assert_eq!(

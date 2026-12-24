@@ -8,7 +8,7 @@
 use futures::poll;
 use usir_testkit::identity::conformance::{declared, valid};
 use usir_types::MatrixGateway as _;
-use usir_types::crypto::ReauthCredential;
+use usir_types::crypto::{ReauthCredential, RecoveryOutcome};
 use usir_types::identity::{ChainComparison, IdentityVerdict, MasterKeyBinding};
 
 use super::recovering::{
@@ -803,6 +803,61 @@ fn the_keys_of_messages_go_along() {
             }
         }
         panic!("the key backup was not asked");
+    });
+}
+
+/// Making a key from a password is slow by design, and the user waits for
+/// it: it happens once to look whether the new password opens the old
+/// identity, and for the new one only where a key may be made.
+#[test]
+fn the_new_password_is_seldom_made_into_a_key() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1735).await;
+        harness.network.derivations();
+        let verified = verified(&setup, &before.phone, given(false)).await.unwrap();
+        assert_eq!(harness.network.derivations(), ["opens_recovery_key"]);
+        let finishing = before
+            .phone
+            .identity
+            .finish_reset(&verified.pending, &verified.credential);
+        finishing.await.unwrap();
+        let makes_one = ["create_default_recovery_key", "enable_recovery"];
+        assert_eq!(harness.network.derivations(), makes_one);
+        has_started_over(&setup, &before.phone, &before, "with the key").await;
+    });
+}
+
+/// Another app of the user may remove the key that this phone has just made.
+/// The password opens the one that comes in its place, too.
+#[test]
+fn the_password_opens_a_key_that_is_made_in_the_end() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1736).await;
+        let phone = &before.phone;
+        let verified = verified(&setup, phone, given(false)).await.unwrap();
+        // Who gets the new record key is what it asks before the last step.
+        harness.network.slow_down("devices");
+        let removing = async {
+            harness.network.slow_request().await;
+            let made = phone.client.default_recovery_key_id().await.unwrap().unwrap();
+            let description = format!("m.secret_storage.key.{made}");
+            let removed = setup
+                .server
+                .set_account_data(&phone.user_id(), &description, Some(json!({})));
+            removed.unwrap();
+            made
+        };
+        let finishing = phone.identity.finish_reset(&verified.pending, &verified.credential);
+        let (finished, made) = join(finishing, removing).await;
+        finished.unwrap();
+        assert_ne!(phone.client.default_recovery_key_id().await.unwrap(), Some(made));
+        let new = new_phone(&setup, phone, 1737).await;
+        let recovered = new.client.recover(&typed(NEXT, &new)).await.unwrap();
+        assert_eq!(recovered, RecoveryOutcome::Complete);
     });
 }
 

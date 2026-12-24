@@ -553,6 +553,11 @@ struct Vault {
 }
 
 impl Vault {
+    /// The key itself, which opens the same without a passphrase.
+    fn recovery_key(&self) -> RecoveryKey {
+        RecoveryKey::new(encode_recovery_key(&self.material))
+    }
+
     fn encrypt(&self, name: &str, value: &[u8]) -> Value {
         let iv = &digest(&[b"iv", &self.material, name.as_bytes(), value])[..16];
         let ciphertext = xor_stream(&self.material, name, iv, value);
@@ -1019,7 +1024,12 @@ impl Server {
         }
     }
 
-    pub(super) fn enable_recovery(&mut self, user: &UserId, device: &DeviceId, secret: &RecoverySecret) -> Result<()> {
+    pub(super) fn enable_recovery(
+        &mut self,
+        user: &UserId,
+        device: &DeviceId,
+        secret: &RecoverySecret,
+    ) -> Result<RecoveryKey> {
         self.check_not_paused(user, device)?;
         let held = self.held_cross_signing_keys(user, device).ok_or_else(keys_missing)?;
         let mut values: Vec<(String, Vec<u8>)> = CROSS_SIGNING
@@ -1039,7 +1049,7 @@ impl Server {
             None => self.create_key(user, secret)?,
         };
         self.rekey(user, &target, &values);
-        Ok(())
+        Ok(target.recovery_key())
     }
 
     pub(super) fn recover(
@@ -1321,13 +1331,17 @@ impl Server {
         Ok(self.opened_by(user, &self.all_keys(user), secret)?.is_some())
     }
 
-    pub(super) fn create_default_recovery_key(&mut self, user: &UserId, secret: &RecoverySecret) -> Result<()> {
+    pub(super) fn create_default_recovery_key(
+        &mut self,
+        user: &UserId,
+        secret: &RecoverySecret,
+    ) -> Result<RecoveryKey> {
         let target = match self.opened_by(user, &self.all_keys(user), secret)? {
             Some(vault) => vault,
             None => self.create_key(user, secret)?,
         };
         self.put(user, DEFAULT_KEY, json!({ "key": target.id }));
-        Ok(())
+        Ok(target.recovery_key())
     }
 
     // -- the verification of a device ----------------------------------------------------

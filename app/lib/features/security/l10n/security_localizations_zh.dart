@@ -132,6 +132,16 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
   String get securityGuardIsOff => '登录保护口令关掉了';
 
   @override
+  String get securitySettingUp => '还在为这个账号准备加密';
+
+  @override
+  String get securitySettingUpText => '连上服务器就会做完，不用你做什么。';
+
+  @override
+  String get securitySettingUpAgainText =>
+      '上次重新设置加密还没有做完，连上服务器就会接着做。做完以前，旧的恢复密钥和恢复密码可能还有用。';
+
+  @override
   String get securityLostPhone => '丢了手机怎么办';
 
   @override
