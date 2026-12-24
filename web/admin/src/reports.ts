@@ -12,6 +12,26 @@ export type ReportOutcome = "no_action" | "action_taken" | "invalid";
 
 export const REPORT_OUTCOMES: readonly ReportOutcome[] = ["no_action", "action_taken", "invalid"];
 
+/** client-governance.yaml ReportReason: the words that there are now, as the app offers them. */
+export const REPORT_REASONS = [
+  "spam",
+  "scam",
+  "harassment",
+  "hate",
+  "violence",
+  "sexual",
+  "minors",
+  "illegal",
+  "impersonation",
+  "other",
+] as const;
+
+export type ReportReason = (typeof REPORT_REASONS)[number];
+
+export function isReason(word: string | undefined): word is ReportReason {
+  return REPORT_REASONS.some((reason) => reason === word);
+}
+
 /** public-governance.yaml ReportId: the number that the app shows to who reported. */
 const REPORT_ID_RE = /^r_[A-Za-z0-9_-]{22}$/;
 

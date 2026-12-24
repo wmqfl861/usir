@@ -551,8 +551,10 @@ export const INVITE_STATES = {
 export const OVERVIEW_TEXT = {
   intro: "这台服务器现在要处理的事和注册的设置。数字是第一页的条数，多于一页时写“以上”。",
   reports: "待处理的举报",
+  minors: "举报伤害未成年人的，先看",
   directoryReview: "目录里等审核的社群",
   directoryReports: "目录里待处理的举报",
+  directoryMinors: "目录里举报伤害未成年人的，先看",
   suspended: "暂停中的账号",
   blockedServers: "屏蔽的服务器",
   blockedCommunities: "屏蔽的社群",
@@ -738,6 +740,7 @@ export const COMMON_TEXT = {
   all: "全部",
   showAll: "看全部",
   state: "状态",
+  reason: "理由",
   open: "待处理",
   resolved: "已处理",
   noteLabel: "备注（只有运营者看得到，最多 1000 字，不要写姓名、号码和邮箱）",

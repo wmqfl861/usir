@@ -486,7 +486,7 @@ abstract class ReportsLocalizations {
   /// Error after the user sent a report to the operators.
   ///
   /// In zh, this message translates to:
-  /// **'一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。'**
+  /// **'一份举报最多附 20 条消息。去掉几条再试。'**
   String get reportsTooManyMessages;
 
   /// Error after the user sent a report to the operators.

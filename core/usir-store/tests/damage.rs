@@ -7,8 +7,10 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use common::{TestArchive, conversation, message};
+use futures::FutureExt;
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_testkit::block_on;
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
@@ -138,6 +140,39 @@ fn a_settled_archive_has_everything_in_its_file() {
         std::fs::write(copy.file(), &files["archive.db"]).unwrap();
         let there = copy.open().await.unwrap().conversations().await.unwrap();
         assert_eq!(there, [conversation("b", 1)]);
+    });
+}
+
+/// While an archive is paused its files stay as they are. It can be read, and
+/// what is to be written waits.
+#[test]
+fn a_paused_archive_is_only_read() {
+    block_on(async {
+        let place = TestArchive::new();
+        let archive = Arc::new(place.open().await.unwrap());
+        let write = |id| archive.commit(vec![Mutation::PutConversation(conversation(id, 1))]);
+        write("a").await.unwrap();
+        let paused = archive.pause().await.unwrap();
+        let files = place.files();
+        assert!(files["archive.db-wal"].is_empty());
+
+        let mut later = write("b");
+        assert!(later.as_mut().now_or_never().is_none());
+        assert_eq!(archive.conversations().await.unwrap(), [conversation("a", 1)]);
+        assert_eq!(place.files()["archive.db"], files["archive.db"]);
+        assert!(place.files()["archive.db-wal"].is_empty());
+        assert!(later.as_mut().now_or_never().is_none());
+
+        drop(paused);
+        later.await.unwrap();
+        assert_eq!(archive.conversations().await.unwrap().len(), 2);
+
+        // It stays open for as long.
+        let paused = archive.pause().await.unwrap();
+        drop(archive);
+        assert_eq!(place.open().await.err().unwrap().code, codes::BUSY);
+        drop(paused);
+        place.open().await.unwrap();
     });
 }
 

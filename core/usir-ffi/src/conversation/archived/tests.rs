@@ -17,9 +17,11 @@ use super::*;
 use crate::api::chats::PreviewKind;
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
-    GapState, MentionTarget, MessageContent, MessageView, TimelineNote, UnprovenReason, WindowEdge, WindowEdges,
+    ForwardTarget, GapState, MentionTarget, MessageContent, MessageView, TimelineNote, UnprovenReason, WindowEdge,
+    WindowEdges,
 };
 use crate::backup::tests::{PASSWORD, change, direct_chat, talk};
+use crate::conversation::forward;
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone, World};
 
@@ -184,12 +186,12 @@ async fn a_chat_shows_as_it_was() {
     };
     let window = page.open_window(at).await.unwrap();
     assert_eq!(window.place().message_id.as_deref(), Some("$1"));
-    assert_eq!(page.message("$2").await.unwrap().sender, alice_id);
-    assert_eq!(page.message("$9").await.unwrap_err().kind, ErrorKind::NotFound);
-    assert_eq!(
-        page.recall("$2".to_owned()).await.unwrap_err().kind,
-        ErrorKind::Unsupported
-    );
+    let chat_id = id.to_string();
+    let sent_on = forward(&alice.core, &*page, "$2", ForwardTarget::Chat { chat_id }).await;
+    let taken_back = page.recall("$2".to_owned()).await;
+    for answer in [sent_on, taken_back] {
+        assert_eq!(answer.unwrap_err().kind, ErrorKind::Unsupported);
+    }
 }
 
 /// The files that belong to an archive are there as long as a page shows it.
@@ -243,7 +245,7 @@ async fn a_channel_shows_who_is_who_without_pictures() {
     answer["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$1" } });
     let messages = vec![
         (&alice_id, to_alice),
-        (&alice_id, json!({ "org.usir.gap": {} })),
+        (&alice_id, json!({ "org.usir.local": { "gap": "g" } })),
         (&bob_id, answer),
     ];
     has(&alice, &id, ConversationKind::Channel, messages).await;

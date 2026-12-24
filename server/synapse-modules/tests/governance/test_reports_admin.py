@@ -302,6 +302,29 @@ def test_the_list_by_state_and_origin(world: World) -> None:
     assert listed(state="open", origin="local") == [open_one]
 
 
+def test_the_list_of_one_reason(world: World) -> None:
+    """Such as those about harm to minors, which the operator looks at first."""
+    ids = []
+    for reason in ("minors", "spam", "a_word_of_tomorrow", "minors"):
+        ids.append(submit(world, report_body(community(), reason=reason)))
+        world.api.clock.advance(1)
+    first, _, of_tomorrow, last = ids
+    resolve_report(world, first, "action_taken")
+
+    def listed(**query: str) -> list[str]:
+        status, answer = world.admin("GET", "/reports", query=query)
+        assert status == 200
+        return [r["report_id"] for r in answer["items"]]
+
+    assert listed(reason="minors") == [last, first]
+    assert listed(reason="minors", state="open") == [last]
+    assert listed(reason="a_word_of_tomorrow") == [of_tomorrow]
+    assert listed(reason="hate") == []
+    for no_reason in ("", "Minors", "minors ", "x" * 33):
+        status, answer = world.admin("GET", "/reports", query={"reason": no_reason})
+        assert (status, answer["errcode"]) == (400, "M_INVALID_PARAM"), no_reason
+
+
 def ids_about(world: World, subject: str, **query: str) -> list[str]:
     status, answer = world.admin("GET", "/reports", query={"about": subject, **query})
     assert status == 200, answer

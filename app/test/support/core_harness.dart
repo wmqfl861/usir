@@ -73,12 +73,14 @@ Future<void> tapUntilFound(
 
 Future<void> _bringIntoView(WidgetTester tester, Finder finder) async {
   await pumpUntilFound(tester, finder);
-  await tester.pumpAndSettle();
   // The keyboard of a slow phone comes up late and makes the page shorter,
-  // which builds only what is near.
-  if (finder.evaluate().isEmpty) await scrollTo(tester, finder);
-  await tester.ensureVisible(finder);
-  await tester.pumpAndSettle();
+  // which builds only what is near. It may come after the page was scrolled.
+  do {
+    await tester.pumpAndSettle();
+    if (finder.evaluate().isEmpty) await scrollTo(tester, finder);
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+  } while (finder.evaluate().isEmpty);
 }
 
 /// Scrolls the page to what [finder] finds, once the page has come to its

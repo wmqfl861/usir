@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { EvidenceItem } from "../src/evidence.tsx";
 import { ReportsPage } from "../src/report-pages.tsx";
-import type { Report, ReportSummary } from "../src/reports.ts";
+import { REPORT_REASONS, type Report, type ReportSummary } from "../src/reports.ts";
 import {
   ADMIN_TEXT,
   COMMON_TEXT as C,
@@ -221,6 +221,43 @@ describe("the list of reports", () => {
     await called(server, "GET", `${API}/reports?state=resolved&origin=inbound`, 2);
   });
 
+  it("are filtered by what they were made for", async () => {
+    const server = new FakeServer();
+    const scams = `${API}/reports?state=open&reason=scam`;
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    server.answer("GET", scams, 200, page([summary({ reason: "scam" })], "c1"));
+    const second = summary({ report_id: OTHER_ID, reason: "scam" });
+    server.answer("GET", `${scams}&cursor=c1`, 200, page([second]));
+    show(server);
+    await shows(C.empty);
+    const reasons = [...(root.querySelector('select[name="reason"]')?.children ?? [])];
+    expect(reasons.map((option) => option.textContent)).toEqual([
+      C.all,
+      ...REPORT_REASONS.map(reasonLabel),
+    ]);
+    choose(2, "scam");
+    await shows(C.more);
+    click(button(C.more));
+    await vi.waitFor(() => expect(articles()).toHaveLength(2));
+  });
+
+  it("begin with the open ones made for one reason, where the overview leads to them", async () => {
+    const server = new FakeServer();
+    const minors = summary({ reason: "minors" });
+    server.answer("GET", `${API}/reports?state=open&reason=minors`, 200, page([minors]));
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    show(server, { about: "minors" });
+    await shows(` · ${reasonLabel("minors")}`);
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("");
+    expect([...root.querySelectorAll("select")].map((s) => s.value)).toEqual([
+      "open",
+      "",
+      "minors",
+    ]);
+    choose(2, "");
+    await shows(C.empty);
+  });
+
   it("say what failed, and leave the page when the session has ended", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 500, { errcode: "M_UNKNOWN" });
@@ -252,7 +289,7 @@ describe("the page about an account or a community", () => {
     );
     server.answer("GET", `${API}/reports?state=open`, 200, page([]));
     show(server, { about: MALLORY });
-    await shows(reasonLabel("scam"));
+    await shows(` · ${reasonLabel("scam")}`);
     expect(articles()).toHaveLength(2);
     expect(root.textContent).toContain(R.onlyAbout(MALLORY));
     expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("");
@@ -274,7 +311,7 @@ describe("the page about an account or a community", () => {
     show(server, { about: MALLORY });
     await shows(C.more);
     click(button(C.more));
-    await shows(reasonLabel("scam"));
+    await shows(` · ${reasonLabel("scam")}`);
     type(root.querySelector("form.add input"), ID);
     click(button(R.find));
     await shows(R.id(ID));
@@ -307,7 +344,7 @@ describe("the page about one report", () => {
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary({ reason: "scam" })]));
     show(server, { about: ID });
     await shows(R.unknownId);
-    await shows(reasonLabel("scam"));
+    await shows(` · ${reasonLabel("scam")}`);
     expect(root.textContent).not.toContain(C.loading);
   });
 });
@@ -328,7 +365,7 @@ describe("looking a report up by its number", () => {
     show(server);
     await shows(C.empty);
     choose(0, "resolved");
-    await shows(reasonLabel("scam"));
+    await shows(` · ${reasonLabel("scam")}`);
 
     lookUp(` ${ID}\n`);
     await shows(R.id(ID));
@@ -338,7 +375,7 @@ describe("looking a report up by its number", () => {
     expect(server.callsTo("GET", REPORT)).toHaveLength(1);
 
     click(button(R.backToList));
-    await shows(reasonLabel("scam"));
+    await shows(` · ${reasonLabel("scam")}`);
     expect(root.textContent).not.toContain(R.id(ID));
     await called(server, "GET", `${API}/reports?state=resolved`, 2);
   });

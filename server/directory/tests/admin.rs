@@ -1275,12 +1275,75 @@ async fn operators_work_through_the_report_queue() {
     dir.finish().await;
 }
 
+/// Those about harm to minors are found and counted by themselves: they come first.
+#[tokio::test]
+async fn the_queue_of_one_reason() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    let reasons = ["minors", "spam", "a_word_of_tomorrow", "minors"];
+    let mut taken_ts = Vec::new();
+    for (seed, reason) in (1..).zip(reasons) {
+        dir.clock.advance(1000);
+        let mut copy = handed_over(&report_id(seed), HS1, &listed, BOB);
+        copy["report"]["reason"] = json!(reason);
+        hs1.offer(&report_id(seed), &token(seed), Answer::Json(copy));
+        dir.announce(HS1, &report_id(seed), &token(seed)).await;
+        dir.pick_up().await;
+        taken_ts.push(dir.clock.now_ms());
+    }
+    let listed = async |query: &str| -> Vec<String> {
+        let path = format!("/admin/v1/reports?{query}");
+        let (status, page) = dir.admin("GET", &path, None).await;
+        assert_eq!(status, 200, "{query}");
+        let items = page["items"].as_array().expect("items");
+        let id = |r: &Value| r["report"]["report_id"].as_str().expect("id").to_owned();
+        items.iter().map(id).collect()
+    };
+    let ids = |seeds: &[u8]| seeds.iter().map(|s| report_id(*s)).collect::<Vec<_>>();
+    assert_eq!(listed("reason=minors").await, ids(&[4, 1]));
+    assert_eq!(listed("reason=a_word_of_tomorrow").await, ids(&[3]));
+    assert_eq!(listed("reason=hate").await, ids(&[]));
+    assert_eq!(listed("reason=").await, ids(&[4, 3, 2, 1]));
+    for bad in ["Minors", "minors%20", &"x".repeat(33)] {
+        let path = format!("/admin/v1/reports?reason={bad}");
+        let (status, got) = dir.admin("GET", &path, None).await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (400, Some("M_INVALID_PARAM")),
+            "{bad}"
+        );
+    }
+
+    let (_, waiting) = dir.admin("GET", "/admin/v1/waiting", None).await;
+    assert_eq!(
+        (&waiting["reports"], &waiting["reports_minors"]),
+        (
+            &json!({"count": 4, "newest_ts": taken_ts[3]}),
+            &json!({"count": 2, "newest_ts": taken_ts[3]})
+        )
+    );
+    let (_, page) = dir
+        .admin("GET", "/admin/v1/reports?reason=minors", None)
+        .await;
+    for (at, left) in [(0, Some(taken_ts[0])), (1, None)] {
+        let id = page["items"][at]["id"].as_str().expect("id");
+        let resolved = json!({"v": 1, "state": "resolved"});
+        dir.admin("PUT", &format!("/admin/v1/reports/{id}"), Some(resolved))
+            .await;
+        let (_, waiting) = dir.admin("GET", "/admin/v1/waiting", None).await;
+        assert_eq!(waiting["reports_minors"]["newest_ts"].as_i64(), left);
+    }
+    assert_eq!(listed("reason=minors&state=open").await, ids(&[]));
+    assert_eq!(listed("reason=minors&state=resolved").await, ids(&[4, 1]));
+    dir.finish().await;
+}
+
 #[tokio::test]
 async fn what_waits_for_an_operator_is_counted() {
     let (hs1, _hs2, dir, listed) = setup().await;
     let waiting = async || {
         let (status, got) = dir.admin("GET", "/admin/v1/waiting", None).await;
         assert_eq!((status, got["v"].as_i64()), (200, Some(1)));
+        assert_eq!(got["reports_minors"], json!({"count": 0}));
         (got["review"].clone(), got["reports"].clone())
     };
     let nothing = json!({"count": 0});

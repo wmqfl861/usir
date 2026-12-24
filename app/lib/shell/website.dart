@@ -17,6 +17,9 @@ enum WebsitePage {
 
   /// Why accounts are suspended, and how to appeal.
   appeals,
+
+  /// Where to get the app.
+  download,
 }
 
 /// The address of [page] in the language of the app.

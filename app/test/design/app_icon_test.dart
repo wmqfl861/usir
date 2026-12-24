@@ -95,6 +95,28 @@ void main() {
     }
   });
 
+  test('the website and the console show the same icon', () {
+    final drawing = File('../web/shared/icon.svg').readAsStringSync();
+    List<String> all(String attribute) => [
+      for (final match in RegExp('$attribute="([^"]+)"').allMatches(drawing))
+        match[1]!,
+    ];
+    final Rect(:left, :top, :width, :height) = AppIcon.square;
+    expect(all('viewBox').single.split(' ').map(double.parse), [
+      left,
+      top,
+      width,
+      height,
+    ]);
+    expect(all('stop-color'), [
+      for (final color in AppIcon.background) _hex(color),
+    ]);
+    expect(all(' d').map(_path), [
+      _covers(Path()..addRRect(AppIcon.outline())),
+      _covers(AppIcon.mark()),
+    ]);
+  });
+
   test('Android has the colours of the app', () {
     for (final name in ['ic_launcher_background', 'launch_mark']) {
       final drawing = File('$_android/drawable/$name.xml').readAsStringSync();

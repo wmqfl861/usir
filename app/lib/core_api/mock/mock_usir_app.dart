@@ -252,6 +252,12 @@ class MockUsirApp with MockOpaque implements UsirApp {
   void setForeground({required bool foreground}) =>
       this.foreground = foreground;
 
+  /// Until this is done nothing rests.
+  Future<void> Function() rest = () async {};
+
+  @override
+  Future<void> restInBackground() => rest();
+
   @override
   void setNetwork({required NetworkKind network}) => this.network = network;
 

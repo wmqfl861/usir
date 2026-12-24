@@ -2,6 +2,7 @@
 
 //! Starting a chat, and the answer of the other side.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -330,7 +331,7 @@ fn the_phone_that_takes_the_place_of_the_requesters_sends_the_request_again() {
     assert_eq!(bob.chats(), []);
 
     let mut alice = world.move_to(new, alice);
-    world.sync(&bob);
+    world.sync_all(&[&alice, &bob]);
     let view = bob.view(&chat).unwrap();
     assert_eq!(note_of(&view), Some("Hello"));
     alice.network.take_calls();
@@ -462,6 +463,73 @@ fn a_newer_request_of_the_same_account_replaces_the_older_one() {
         assert!(in_first.contains(&(bob.user.clone(), Membership::Leave)));
         assert_eq!(world.kept(&bob, "leaving/"), Vec::<String>::new());
     }
+}
+
+/// The room of a request of `from` with `note`.
+fn ask(world: &mut World, from: &Arc<FakeMatrixClient>, to: &UserId, note: &str) -> RoomId {
+    let room = world.invite(from, to);
+    world.send_request(from, to, &room, note);
+    room
+}
+
+/// The rooms of the chats that `phone` shows.
+fn rooms_of(phone: &Phone) -> BTreeSet<RoomId> {
+    phone.chats().iter().map(|chat| room_of(&chat.id)).collect()
+}
+
+#[test]
+fn the_last_request_shows_whichever_is_checked_first() {
+    let mut world = World::new();
+    let bob = world.phone("bob");
+    let alice = world.device("alice");
+    let first = ask(&mut world, &alice, &bob.user, "Hello");
+    let gate = bob.network.hold_answer(Call::CheckContact);
+    world.sync(&bob);
+    let second = ask(&mut world, &alice, &bob.user, "Hello again");
+    world.sync(&bob);
+    assert_eq!(rooms_of(&bob), [second.clone()].into());
+    gate.open();
+    world.run();
+    assert_eq!(rooms_of(&bob), [second.clone()].into());
+    assert_eq!(world.kept(&bob, ""), [format!("leaving/{first}")]);
+    // The answer to the last one is one to both.
+    world.decline(&bob, &bob.chats()[0].id).unwrap();
+    for room in [first, second] {
+        assert!(members(&mut world, &bob, &room).contains(&(bob.user.clone(), Membership::Leave)));
+    }
+    assert_eq!(world.kept(&bob, ""), Vec::<String>::new());
+}
+
+#[test]
+fn a_request_that_the_user_accepted_gives_way_to_no_other() {
+    let mut world = World::new();
+    let bob = world.phone("bob");
+    let alice = world.device("alice");
+    let first = ask(&mut world, &alice, &bob.user, "Hello");
+    world.sync(&bob);
+    let gate = bob.network.hold(Call::Join);
+    let chat = bob.chats()[0].id.clone();
+    let accepting = world.begin(bob.accepting(&chat));
+    let second = ask(&mut world, &alice, &bob.user, "Hello again");
+    world.sync(&bob);
+    gate.open();
+    world.run();
+    accepting.answer().unwrap().unwrap();
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    assert_eq!(rooms_of(&bob), [first, second].into());
+}
+
+#[test]
+fn a_request_that_comes_after_the_clock_was_set_back_shows() {
+    let mut world = World::new();
+    let bob = world.phone("bob");
+    let alice = world.device("alice");
+    ask(&mut world, &alice, &bob.user, "Hello");
+    world.sync(&bob);
+    world.clock.set(world.clock.now() - HOUR);
+    let second = ask(&mut world, &alice, &bob.user, "Hello again");
+    world.sync(&bob);
+    assert_eq!(rooms_of(&bob), [second].into());
 }
 
 #[test]

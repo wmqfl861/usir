@@ -31,7 +31,7 @@ umask 022
 
 # The texts that can be given: all but the guide for people with a server of their own,
 # which has to fit the scripts of this version.
-TEXTS="home announcements rules privacy appeals"
+TEXTS="home announcements rules privacy appeals child-safety"
 # Who the build runs as, in the image too.
 NOBODY=65534
 # How long a run waits for another one to finish, in seconds.
@@ -51,8 +51,9 @@ usage() {
   --android-package FILE  清单指着的安装包
   --app-store-id ID       App 在 App Store 里的编号，一串数字
   --google-play yes|no    App 有没有在 Google Play 上架
-  --text DIR              几页的文字：首页、公告、使用规则、隐私说明、封号的理由和申诉。DIR 和仓库的
-                          web/site/content 一样，里面有 zh/ 和 en/。和这一版自带的不同的才留下
+  --text DIR              几页的文字：首页、公告、使用规则、隐私说明、封号的理由和申诉、儿童安全标准。
+                          DIR 和仓库的 web/site/content 一样，里面有 zh/ 和 en/。和这一版自带的
+                          不同的才留下
   -h, --help              显示这段说明
 EOF
 }

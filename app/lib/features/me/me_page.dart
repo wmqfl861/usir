@@ -6,8 +6,12 @@ import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
+import '../../platform/push.dart';
+import '../../platform/updates.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../../shell/phone_notices.dart';
+import '../../shell/updates_scope.dart';
 import '../../shell/website.dart';
 import '../account/account_banner.dart';
 import '../account/l10n/account_localizations.dart';
@@ -22,6 +26,8 @@ import '../security/devices_page.dart';
 import '../security/l10n/security_localizations.dart';
 import '../security/log_out_page.dart';
 import '../security/remove_account_page.dart';
+import '../updates/l10n/updates_localizations.dart';
+import '../updates/update_page.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';
@@ -84,13 +90,7 @@ class MePage extends StatelessWidget {
                   title: texts.mePrivacy,
                   onTap: () => openPage<void>(context, const PrivacyPage()),
                 ),
-                SectionRow(
-                  key: const Key('me.notifications'),
-                  leading: const Icon(Icons.notifications_outlined),
-                  title: texts.meNotifications,
-                  onTap: () =>
-                      openPage<void>(context, const NotificationsPage()),
-                ),
+                const _NotificationsRow(),
                 SectionRow(
                   key: const Key('me.language'),
                   leading: const Icon(Icons.language),
@@ -149,6 +149,8 @@ class MePage extends StatelessWidget {
                 title: accountTexts.accountPrivacy,
                 onTap: () => openWebsite(context, WebsitePage.privacy),
               ),
+              if (UpdatesScope.of(context) case final updates?)
+                _UpdatesRow(updates: updates),
               SectionRow(
                 key: const Key('me.about'),
                 leading: const Icon(Icons.info_outline),
@@ -248,6 +250,59 @@ class _AccountRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What notifications show and how they come, and whether they do not.
+class _NotificationsRow extends StatelessWidget {
+  const _NotificationsRow();
+
+  @override
+  Widget build(BuildContext context) => switch (PhoneNotices.pushOf(context)) {
+    null => _row(context, null),
+    final push => ValueListenableBuilder(
+      valueListenable: push.problem,
+      builder: (context, problem, _) => _row(context, problem),
+    ),
+  };
+
+  static Widget _row(BuildContext context, NoticeProblem? problem) {
+    final texts = MeLocalizations.of(context);
+    return SectionRow(
+      key: const Key('me.notifications'),
+      leading: const Icon(Icons.notifications_outlined),
+      title: texts.meNotifications,
+      value: switch (problem) {
+        null => null,
+        NoticeProblem.heldBack => texts.meNoticesLate,
+        NoticeProblem.notAllowed ||
+        NoticeProblem.noService ||
+        NoticeProblem.serviceNotSupported => texts.meNoticesMissing,
+      },
+      onTap: () => openPage<void>(context, const NotificationsPage()),
+    );
+  }
+}
+
+/// Whether there is a newer version of the app.
+class _UpdatesRow extends StatelessWidget {
+  const _UpdatesRow({required this.updates});
+
+  final AppUpdates updates;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: updates.newest,
+    builder: (context, newest, _) {
+      final texts = UpdatesLocalizations.of(context);
+      return SectionRow(
+        key: const Key('me.updates'),
+        leading: const Icon(Icons.system_update_outlined),
+        title: texts.updatesTitle,
+        value: newest == null ? null : texts.updatesNewShort,
+        onTap: () => openPage<void>(context, const UpdatePage()),
+      );
+    },
+  );
 }
 
 /// The account, which opens its profile.

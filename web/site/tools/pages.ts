@@ -160,7 +160,14 @@ export function counterpart(language: Language, path: string): string {
  * how) and served at /<name> and /en/<name>. The footer of every ordinary page lists
  * them in this order, by their titles, then the deletion page and the source code.
  */
-export const TEXT_PAGES = ["announcements", "rules", "privacy", "appeals", "self-host"] as const;
+export const TEXT_PAGES = [
+  "announcements",
+  "rules",
+  "privacy",
+  "appeals",
+  "child-safety",
+  "self-host",
+] as const;
 
 export type TextPage = (typeof TEXT_PAGES)[number];
 

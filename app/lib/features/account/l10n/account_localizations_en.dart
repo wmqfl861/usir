@@ -693,4 +693,8 @@ class AccountLocalizationsEn extends AccountLocalizations {
   @override
   String get accountNoticeNotHeld =>
       'This phone cannot read encrypted messages yet';
+
+  @override
+  String get accountNoticeNoNotifications =>
+      'No notifications of new messages while the app is closed';
 }

@@ -41,7 +41,7 @@ async fn setup(config: &str) -> (FakeHomeserver, FakeHomeserver, TestDirectory, 
 }
 
 async fn queue(dir: &TestDirectory) -> Vec<ReportRow> {
-    let page = dir.store.list_reports(None, 50, i64::MAX, 0).await;
+    let page = dir.store.list_reports(None, None, 50, i64::MAX, 0).await;
     page.expect("queue").0
 }
 

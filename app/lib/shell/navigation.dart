@@ -13,14 +13,11 @@ Future<T?> openPage<T>(
   BuildContext context,
   Widget page, {
   bool modal = false,
-}) => Navigator.of(context).push<T>(
-  MaterialPageRoute<T>(builder: (context) => page, fullscreenDialog: modal),
-);
+}) => Navigator.of(context).push<T>(_routeOf(page, modal: modal));
 
 /// Opens [page] in place of the current one.
-Future<T?> replacePage<T>(BuildContext context, Widget page) => Navigator.of(
-  context,
-).pushReplacement<T, void>(MaterialPageRoute<T>(builder: (context) => page));
+Future<T?> replacePage<T>(BuildContext context, Widget page) =>
+    Navigator.of(context).pushReplacement<T, void>(_routeOf(page));
 
 /// Opens [page] in place of every page above the first: the ones before it
 /// are over, and going back leads to the first page.
@@ -32,15 +29,44 @@ Future<T?> openOverFirstPage<T>(
   BuildContext context,
   Widget page, {
   bool stays = false,
-}) => Navigator.of(context).pushAndRemoveUntil<T>(
-  MaterialPageRoute<T>(
-    builder: (context) => page,
-    settings: RouteSettings(arguments: stays ? _stays : null),
-  ),
-  (route) => route.isFirst,
+}) => Navigator.of(
+  context,
+).pushAndRemoveUntil<T>(_routeOf(page, stays: stays), (route) => route.isFirst);
+
+MaterialPageRoute<T> _routeOf<T>(
+  Widget page, {
+  bool modal = false,
+  bool stays = false,
+}) => MaterialPageRoute<T>(
+  builder: (context) => page,
+  fullscreenDialog: modal,
+  settings: RouteSettings(arguments: _Opened(page, stays: stays)),
 );
 
-const _stays = Object();
+/// What a route knows of the page that one of the functions here opened.
+class _Opened {
+  const _Opened(this.page, {required this.stays});
+
+  final Widget page;
+
+  /// See [openOverFirstPage].
+  final bool stays;
+}
+
+/// The page that the user has in front of them, if one of the functions here
+/// opened it; null for the first page and a dialog.
+Widget? pageOnTop(BuildContext context) {
+  Object? opened;
+  Navigator.of(context).popUntil((route) {
+    opened = route.settings.arguments;
+    // Closes nothing.
+    return true;
+  });
+  return switch (opened) {
+    _Opened(:final page) => page,
+    _ => null,
+  };
+}
 
 /// Closes the current page, or the dialog on top of it, with [result].
 void closePage<T>(BuildContext context, [T? result]) =>
@@ -72,5 +98,8 @@ void backToPage(BuildContext context) {
 /// Closes every page above the tabs, but for one that stays
 /// ([openOverFirstPage]).
 void backToTabs(BuildContext context) => Navigator.of(context).popUntil(
-  (route) => route.isFirst || identical(route.settings.arguments, _stays),
+  (route) => switch (route.settings.arguments) {
+    _Opened(stays: true) => true,
+    _ => route.isFirst,
+  },
 );

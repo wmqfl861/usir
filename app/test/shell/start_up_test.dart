@@ -19,12 +19,17 @@ import 'package:usir_app/features/account/welcome_page.dart';
 import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/messages/chat_row.dart';
 import 'package:usir_app/features/security/locked_page.dart';
+import 'package:usir_app/platform/updates.dart';
+import 'package:usir_app/shell/phone_notices.dart';
 import 'package:usir_app/shell/session_gate.dart';
 import 'package:usir_app/shell/start_up.dart';
 import 'package:usir_app/shell/system_services.dart';
+import 'package:usir_app/shell/updates_scope.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../support/fake_push.dart';
 import '../support/fake_system.dart';
+import '../support/fake_updates.dart';
 import '../support/page_goldens.dart';
 
 const _tooNew = UsirError(
@@ -138,6 +143,59 @@ void main() {
     await tester.pumpAndSettle();
     expect(tries, 2);
     expect(find.byType(SessionGate), findsOneWidget);
+  });
+
+  testWidgets('has the user hear of new messages once the core library is '
+      'open', (tester) async {
+    final cores = <UsirApp>[];
+    final push = FakePush();
+    final opened = MockUsirApp();
+    var tries = 0;
+    await tester.pumpWidget(
+      StartUp(
+        open: () async => ++tries == 1 ? throw _tooNew : opened,
+        push: (core) {
+          cores.add(core);
+          return push;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(cores, isEmpty);
+    await tester.tap(find.byKey(const Key('page.retry')));
+    await tester.pumpAndSettle();
+    expect(cores, [same(opened)]);
+    final gate = tester.element(find.byType(SessionGate));
+    expect(PhoneNotices.pushOf(gate), same(push));
+  });
+
+  testWidgets('looks for a newer version once the core library is open, and '
+      'does not wait for it', (tester) async {
+    final updates = FakeUpdates();
+    final started = Completer<AppUpdates>();
+    final opened = MockUsirApp();
+    final cores = <UsirApp>[];
+    var tries = 0;
+    await tester.pumpWidget(
+      StartUp(
+        open: () async => ++tries == 1 ? throw _tooNew : opened,
+        updates: (core) {
+          cores.add(core);
+          return started.future;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(cores, isEmpty);
+    await tester.tap(find.byKey(const Key('page.retry')));
+    await tester.pumpAndSettle();
+    expect(cores, [same(opened)]);
+    AppUpdates? known() =>
+        UpdatesScope.of(tester.element(find.byType(SessionGate)));
+    expect(known(), isNull);
+    started.complete(updates);
+    await tester.pumpAndSettle();
+    expect(known(), same(updates));
   });
 
   testWidgets('an archive that is only out of reach for now', (tester) async {

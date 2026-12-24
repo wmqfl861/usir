@@ -246,6 +246,9 @@ fn sending(is_recalled: bool, kept: Option<OutgoingState>, progress: Option<Prog
         (Some(OutgoingState::Pending), None) => SendState::Waiting {
             reason: WaitReason::Network,
         },
+        (Some(OutgoingState::FromBackup), None) => SendState::Waiting {
+            reason: WaitReason::FromBackup,
+        },
         (Some(OutgoingState::NotReceived), None) => SendState::NotReceived,
         (Some(OutgoingState::Sent) | None, None) => SendState::Sent,
     }
@@ -568,6 +571,7 @@ impl From<WaitsFor> for WaitReason {
             WaitsFor::BothChoices => Self::BothChoices,
             WaitsFor::PeerChoiceUnknown => Self::PeerChoiceUnknown,
             WaitsFor::PeerIdentity => Self::PeerIdentity,
+            WaitsFor::FromBackup => Self::FromBackup,
         }
     }
 }

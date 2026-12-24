@@ -4,45 +4,46 @@
 //! somebody is and what the user may do says the community engine, or what the
 //! phone has kept of it.
 
-use std::future::{pending, ready};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeSet, HashMap};
+use std::future::{Future, pending, ready};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::channel::mpsc;
 use futures::future::BoxFuture;
-use futures::stream::{BoxStream, once, select};
+use futures::stream::{BoxStream, iter, once, select, select_all};
 use futures::{FutureExt, StreamExt};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 use usir_community::view::{Hint, opaque};
 use usir_community::{
-    Action, ChannelAccess, ChannelKind, ChannelView, CommunityState, CommunityView, FileUploaders, HistoryAccess,
-    KeptCommunities, Update,
+    Action, ChannelAccess, ChannelKind, ChannelView, CommunityState, CommunityView, FileUploaders, KeptCommunities,
+    Update,
 };
-use usir_core::online::{Communities, InUse, Kept, Modules, Present, changes_only};
+use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
+use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, changes_only};
 use usir_store::SqlArchive;
-use usir_types::archive::{Archive, ArchiveChange, MessageRecord};
-use usir_types::{Clock, CommunityRef, ConversationId, MessageId, RoomId, UserId, UsirError};
+use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
+use usir_types::error::codes;
+use usir_types::{Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, UserId, UsirError};
 
-use super::content::{content, quoted};
+use super::content::{content, quoted, text_to_send, unvouched};
 use super::mentions::{self, Target};
-use super::timeline::{Anew, Shown, Timeline, each_unread};
+use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
 use super::window::Window;
 use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
     ConversationState, Draft, GapState, HistoryStart, Mention, MentionTarget, MessageAction, MessageContent,
-    MessageSender, MessageView, MuteState, NoSendReason, Quote, SendState, TimelineItem, UnprovenReason, WaitReason,
-    WindowStart,
+    MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState, TimelineItem,
+    UnprovenReason, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
 
-/// The field of the messages that stand for some that are missing. Nobody
-/// else can write one.
-const GAP: &str = "org.usir.gap";
-
-/// The field of those that are a line between the others.
-const NOTE: &str = "org.usir.note";
+/// The field of a message's content that says which one it answers.
+const RELATES: &str = "m.relates_to";
 
 /// How many changes are looked at together at most.
 const AT_ONCE: usize = 64;
@@ -53,12 +54,26 @@ const BATCH: usize = 100;
 /// How long until an archive is read again that could not be.
 const READ_AGAIN: Duration = Duration::from_secs(5);
 
+/// How many quoted messages the server is asked for at a time.
+const ASKED_AT_ONCE: usize = 4;
+
+/// How long until the server is asked again for one that it did not give.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
+
 /// Where a channel is.
 #[derive(Clone)]
 pub(super) struct Place {
     pub(super) community: CommunityRef,
     pub(super) key: String,
+    pub(super) room: RoomId,
     pub(super) id: ConversationId,
+}
+
+/// What else there is on the phone.
+#[derive(Clone)]
+pub(super) struct Phone {
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) connection: watch::Receiver<Connection>,
 }
 
 /// A channel that the app has open.
@@ -77,7 +92,12 @@ impl Channel {
             .and_then(|channel| channel.room_id);
         let room = RoomId::new(room.ok_or_else(|| UsirError::not_found("no such channel"))?);
         let id = ConversationId::of_channel(&room);
-        let place = Place { community, key, id };
+        let place = Place {
+            community,
+            key,
+            room,
+            id,
+        };
         Ok(Self { core, place })
     }
 
@@ -87,10 +107,30 @@ impl Channel {
         messages.ok_or_else(UsirError::no_session)
     }
 
+    fn phone(&self) -> Phone {
+        Phone {
+            clock: self.core.clock.clone(),
+            connection: self.core.online.connection(),
+        }
+    }
+
     /// Makes the messages out of whatever there is of the account.
-    fn messages(&self) -> impl Fn(Present) -> BoxFuture<'static, Option<Messages>> + Send + use<> {
-        let (place, clock) = (self.place.clone(), self.core.clock.clone());
-        move |present| Messages::of(present, place.clone(), clock.clone()).boxed()
+    pub(crate) fn messages(&self) -> impl Fn(Present) -> BoxFuture<'static, Option<Messages>> + Send + use<> {
+        let (place, phone) = (self.place.clone(), self.phone());
+        move |present| Messages::of(present, place.clone(), phone.clone()).boxed()
+    }
+
+    /// Does something with the messages by what works for the account.
+    async fn at_work<T, F>(&self, work: impl FnOnce(Messages, Channels) -> F) -> Result<T, UsirError>
+    where
+        F: Future<Output = Result<T, UsirError>>,
+    {
+        let (place, phone) = (self.place.clone(), self.phone());
+        let works = |modules: Modules| async move {
+            let channels = modules.channels.clone();
+            work(Messages::at_work(modules, place, phone).await, channels).await
+        };
+        self.core.online.with(works).await
     }
 }
 
@@ -113,7 +153,7 @@ impl Backend for Channel {
 
     async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError> {
         let found = self.now().await?.find(message_id).await?;
-        found.ok_or_else(|| UsirError::not_found("no such message"))
+        found.ok_or_else(no_such_message)
     }
 
     async fn draft(&self) -> Result<Option<Draft>, UsirError> {
@@ -122,19 +162,58 @@ impl Backend for Channel {
     }
 
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
-        let place = self.place.clone();
-        let saves = |modules: Modules| async move {
-            let engine = modules.communities.engine().await;
-            let account = |handle: &str| engine.member(&place.community.space_id, handle);
-            draft::write(&*modules.archive, &place.id, draft, account).await
+        let saves = |messages: Messages, _| async move {
+            let account = |handle: &str| messages.account(handle);
+            draft::write(messages.archive(), &messages.place.id, draft, account).await
         };
-        self.core.online.with(saves).await
+        self.at_work(saves).await
+    }
+
+    async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
+        let (room, message) = (self.place.room.clone(), MessageId::new(message_id));
+        let marks = |modules: Modules| async move { modules.channels.mark_read(&room, &message).await };
+        self.core.online.with(marks).await
+    }
+
+    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
+        let sends = |messages: Messages, channels: Channels| async move {
+            let content = messages.to_send(message).await?;
+            let id = channels.send(&messages.place.room, content).await?;
+            Ok(id.to_string())
+        };
+        self.at_work(sends).await
+    }
+
+    async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
+        let (room, message) = (self.place.room.clone(), MessageId::new(message_id));
+        let sends = |modules: Modules| async move { modules.channels.send_again(&room, &message).await };
+        self.core.online.with(sends).await
+    }
+
+    async fn recall(&self, message_id: String) -> Result<(), UsirError> {
+        let recalls = |messages: Messages, channels: Channels| async move {
+            match messages.to_take_back(message_id, MessageAction::Recall).await? {
+                Some(id) => channels.recall(&messages.place.room, &id).await,
+                None => Ok(()),
+            }
+        };
+        self.at_work(recalls).await
+    }
+
+    async fn delete(&self, message_id: String) -> Result<(), UsirError> {
+        let deletes = |messages: Messages, channels: Channels| async move {
+            match messages.to_take_back(message_id, MessageAction::Delete).await? {
+                Some(id) => channels.delete(&messages.place.room, &id).await,
+                None => Ok(()),
+            }
+        };
+        self.at_work(deletes).await
     }
 }
 
 /// The messages of a channel, by whatever there is of the account.
 #[derive(Clone)]
-pub(super) struct Messages {
+pub(crate) struct Messages {
     place: Place,
     archive: Arc<SqlArchive>,
     /// The account.
@@ -142,15 +221,32 @@ pub(super) struct Messages {
     known: Arc<Known>,
     /// As of the last look.
     may: Arc<Mutex<May>>,
-    clock: Arc<dyn Clock>,
+    /// How far the own messages are that the server has not confirmed.
+    outgoing: Arc<Mutex<HashMap<MessageId, OutgoingState>>>,
+    quoted: Arc<Mutex<Elsewhere>>,
+    phone: Phone,
 }
 
-/// What is known of the communities.
+/// What is known of the community and of what is not in the archive.
 enum Known {
     /// All, by what works for the account.
-    AtWork(Communities, InUse),
+    AtWork {
+        communities: Communities,
+        engine: InUse,
+        channels: Channels,
+    },
     /// What the phone has kept; `None` when that cannot be read.
     Kept(Option<KeptCommunities>),
+}
+
+/// Messages that others quote and that the archive does not have.
+struct Elsewhere {
+    /// What the server gave; `None` when it has not, or does not have it.
+    came: HashMap<EventId, Option<MessageRecord>>,
+    /// Asks for one.
+    asks: mpsc::UnboundedSender<EventId>,
+    /// What it is asked for, until somebody waits for the answers.
+    asked: Option<mpsc::UnboundedReceiver<EventId>>,
 }
 
 /// What the user may do with the messages.
@@ -167,22 +263,43 @@ struct May {
 }
 
 impl Messages {
-    pub(super) async fn of(present: Present, place: Place, clock: Arc<dyn Clock>) -> Option<Self> {
-        let (me, archive, known) = match present {
-            Present::Nothing => return None,
+    pub(super) async fn of(present: Present, place: Place, phone: Phone) -> Option<Self> {
+        match present {
+            Present::Nothing => None,
             Present::Kept(Kept { user_id, archive }) => {
                 let kept = KeptCommunities::read(&*archive, user_id.clone()).await;
-                (user_id, archive, Known::Kept(kept.ok()))
+                Some(Self::new(place, archive, user_id, Known::Kept(kept.ok()), phone))
             }
-            Present::AtWork(Modules {
-                user_id,
-                archive,
-                communities,
-                ..
-            }) => {
-                let engine = communities.engine().await;
-                (user_id, archive, Known::AtWork(communities, engine))
-            }
+            Present::AtWork(modules) => Some(Self::at_work(modules, place, phone).await),
+        }
+    }
+
+    async fn at_work(modules: Modules, place: Place, phone: Phone) -> Self {
+        let Modules {
+            user_id,
+            archive,
+            communities,
+            channels,
+            ..
+        } = modules;
+        let engine = communities.engine().await;
+        let outgoing = channels.outgoing(&place.room).next().await;
+        let known = Known::AtWork {
+            communities,
+            engine,
+            channels,
+        };
+        let messages = Self::new(place, archive, user_id, known, phone);
+        messages.are_on_their_way(outgoing.unwrap_or_default());
+        messages
+    }
+
+    fn new(place: Place, archive: Arc<SqlArchive>, me: UserId, known: Known, phone: Phone) -> Self {
+        let (asks, asked) = mpsc::unbounded();
+        let quoted = Elsewhere {
+            came: HashMap::new(),
+            asks,
+            asked: Some(asked),
         };
         let messages = Self {
             place,
@@ -190,18 +307,28 @@ impl Messages {
             me,
             known: Arc::new(known),
             may: Arc::default(),
-            clock,
+            outgoing: Arc::default(),
+            quoted: Arc::new(Mutex::new(quoted)),
+            phone,
         };
         messages.look();
-        Some(messages)
+        messages
+    }
+
+    /// What brings the messages.
+    fn channels(&self) -> Result<&Channels, UsirError> {
+        match &*self.known {
+            Known::AtWork { channels, .. } => Ok(channels),
+            Known::Kept(_) => Err(UsirError::no_session()),
+        }
     }
 
     /// The community as it is now, if it is in the list.
     fn community(&self) -> Option<CommunityView> {
         let space = &self.place.community.space_id;
         match &*self.known {
-            Known::AtWork(_, engine) => engine.view(space),
-            Known::Kept(kept) => kept.as_ref()?.view(space, self.clock.now()),
+            Known::AtWork { engine, .. } => engine.view(space),
+            Known::Kept(kept) => kept.as_ref()?.view(space, self.phone.clock.now()),
         }
     }
 
@@ -220,18 +347,29 @@ impl Messages {
             report: actions.contains(&Action::Report),
             delete: community.as_ref().is_some_and(manages),
         };
-        *self.may.lock().unwrap_or_else(PoisonError::into_inner) = may;
+        *lock(&self.may) = may;
     }
 
     fn may(&self) -> May {
-        *self.may.lock().unwrap_or_else(PoisonError::into_inner)
+        *lock(&self.may)
+    }
+
+    /// Notes how far the own messages are, and gives those for which that is
+    /// new.
+    fn are_on_their_way(&self, outgoing: Vec<Outgoing>) -> Vec<Anew> {
+        let now = outgoing.into_iter().map(|message| (message.id, message.state));
+        let mut known = lock(&self.outgoing);
+        let before = std::mem::replace(&mut *known, now.collect());
+        let all: BTreeSet<&MessageId> = before.keys().chain(known.keys()).collect();
+        let is_new = |id: &&MessageId| before.get(id) != known.get(id);
+        all.into_iter().filter(is_new).cloned().map(Anew::Message).collect()
     }
 
     fn no_send(&self, community: Option<&CommunityView>) -> Option<NoSendReason> {
         match (&*self.known, community) {
             (Known::Kept(_), _) => Some(NoSendReason::AccountReadOnly),
-            (Known::AtWork(..), Some(community)) => no_send(community, &self.place.key),
-            (Known::AtWork(..), None) => Some(NoSendReason::NotInChannel),
+            (Known::AtWork { .. }, Some(community)) => no_send(community, &self.place.key),
+            (Known::AtWork { .. }, None) => Some(NoSendReason::NotInChannel),
         }
     }
 
@@ -252,7 +390,7 @@ impl Messages {
             ready(changes.iter().any(|change| may_count_anew(change, ours)).then_some(()))
         });
         let views = match &*self.known {
-            Known::AtWork(communities, _) => {
+            Known::AtWork { communities, .. } => {
                 let updates = communities.updates();
                 let is_another = move |updates: Vec<Update>| ready(in_community.concerns(&updates).then_some(()));
                 updates.filter_map(is_another).boxed()
@@ -273,7 +411,7 @@ impl Messages {
         let counts = loop {
             match self.unread().await {
                 Ok(counts) => break counts,
-                Err(_) => self.clock.sleep(READ_AGAIN).await,
+                Err(_) => self.phone.clock.sleep(READ_AGAIN).await,
             }
         };
         let community = self.community();
@@ -292,7 +430,7 @@ impl Messages {
     fn sender(&self, user: &UserId) -> MessageSender {
         let space = &self.place.community.space_id;
         let known = match &*self.known {
-            Known::AtWork(_, engine) => engine.sender(space, user),
+            Known::AtWork { engine, .. } => engine.sender(space, user),
             Known::Kept(kept) => kept.as_ref().and_then(|kept| kept.sender(space, user)),
         };
         match known {
@@ -330,27 +468,119 @@ impl Messages {
         self.sender(user).member_id
     }
 
+    /// The account of the member that the app calls `handle`.
+    fn account(&self, handle: &str) -> Option<UserId> {
+        match &*self.known {
+            Known::AtWork { engine, .. } => engine.member(&self.place.community.space_id, handle),
+            Known::Kept(_) => None,
+        }
+    }
+
     fn is_from_admin(&self, record: &MessageRecord) -> bool {
         let role = self.sender(&record.sender).role;
         matches!(role, Some(CommunityRole::Owner | CommunityRole::Admin))
     }
 
-    /// What the answer to the message `id` shows of it.
-    async fn quote(&self, id: &MessageId) -> Result<Quote, UsirError> {
-        let message = self.archive.message(&self.place.id, id).await?;
-        let message = message.filter(|message| !is_line(message));
-        Ok(Quote {
+    /// What the answer to `event` shows of it, and which message that is.
+    async fn quote(&self, event: &EventId) -> Result<(Quote, MessageId), UsirError> {
+        let kept = self.archive.message_of_event(&self.place.id, event).await?;
+        let message = kept.or_else(|| self.elsewhere(event));
+        let id = match &message {
+            Some(message) => message.id.clone(),
+            None => MessageId::of_event(event),
+        };
+        let message = message.filter(|message| {
+            let is_readable = message.marks().unreadable.is_none();
+            !is_line(message) && is_readable && unvouched(message).is_none()
+        });
+        let quote = Quote {
             message_id: id.to_string(),
             quoted: message.map(|message| {
                 let outgoing = message.sender == self.me;
                 quoted(&message, self.sender(&message.sender).name, outgoing)
             }),
-        })
+        };
+        Ok((quote, id))
     }
 
-    /// What the user may do with a message that says `says`.
-    fn actions(&self, record: &MessageRecord, says: &MessageContent) -> Vec<MessageAction> {
-        let (may, outgoing) = (self.may(), record.sender == self.me);
+    /// A quoted message that the archive does not have. It comes from the
+    /// server, a little later when this is the first that asks for it.
+    fn elsewhere(&self, event: &EventId) -> Option<MessageRecord> {
+        let mut quoted = lock(&self.quoted);
+        if let Some(came) = quoted.came.get(event) {
+            return came.clone();
+        }
+        quoted.came.insert(event.clone(), None);
+        // Nobody asks when there is nobody to answer.
+        let _ = quoted.asks.unbounded_send(event.clone());
+        None
+    }
+
+    /// Asks the server for a quoted message.
+    async fn ask_for(&self, event: EventId) -> Option<Anew> {
+        let channels = self.channels().ok()?;
+        let asks = || channels.message(&self.place.room, &event);
+        let message = until_answered(&self.phone, asks).await??;
+        let is_there = Anew::Message(MessageId::of_event(&event));
+        lock(&self.quoted).came.insert(event, Some(message));
+        Some(is_there)
+    }
+
+    /// How far a message of this account is.
+    fn sending(&self, record: &MessageRecord) -> SendState {
+        let waits = |reason| SendState::Waiting { reason };
+        if record.event_id.is_some() {
+            return SendState::Sent;
+        }
+        match lock(&self.outgoing).get(&record.id) {
+            Some(OutgoingState::Sending) => SendState::Sending,
+            Some(OutgoingState::Waiting) => waits(WaitReason::Network),
+            Some(OutgoingState::FromBackup) => waits(WaitReason::FromBackup),
+            Some(OutgoingState::Failed(error)) => SendState::Failed { error: error.clone() },
+            // The archive says so in a moment.
+            None if self.channels().is_ok() => SendState::Sent,
+            None => waits(WaitReason::Network),
+        }
+    }
+
+    /// How a message shows, but for what it quotes.
+    fn view(&self, record: &MessageRecord) -> MessageView {
+        let is_vouched = unvouched(record).is_none();
+        let outgoing = is_vouched && record.sender == self.me;
+        let mut content = content(record);
+        if let MessageContent::Text { text, mentions } = &mut content {
+            *mentions = self.mentions(record, text);
+        }
+        let sending = outgoing.then(|| self.sending(record));
+        let unproven = match record.marks().doubt {
+            _ if record.is_from_old_backup() => Some(UnprovenReason::OldBackup),
+            Some(Doubt::HandedOver) => Some(UnprovenReason::HandedOver),
+            _ => None,
+        };
+        MessageView {
+            message_id: record.id.to_string(),
+            sender: is_vouched.then(|| self.sender(&record.sender)),
+            outgoing,
+            sent_at_ms: record.sent_at().as_millis(),
+            actions: self.actions(record, &content, sending.as_ref()),
+            content,
+            quote: None,
+            mentions_me: self.mentions_me(record),
+            unproven,
+            sending,
+            path: None,
+        }
+    }
+
+    /// What the user may do with a message that says `says`, and that is so
+    /// far on its way if it is an own one.
+    fn actions(
+        &self,
+        record: &MessageRecord,
+        says: &MessageContent,
+        sending: Option<&SendState>,
+    ) -> Vec<MessageAction> {
+        let (may, outgoing) = (self.may(), sending.is_some());
         let is_sent = record.event_id.is_some();
         let is_there = !matches!(says, MessageContent::Recalled { .. });
         let is_known = matches!(
@@ -360,17 +590,71 @@ impl Messages {
                 | MessageContent::Voice { .. }
                 | MessageContent::File { .. }
         );
-        let is_at_work = matches!(*self.known, Known::AtWork(..));
+        let is_up_to_the_user = matches!(
+            sending,
+            Some(
+                SendState::Failed { .. }
+                    | SendState::Waiting {
+                        reason: WaitReason::FromBackup
+                    }
+            )
+        );
+        let is_at_work = self.channels().is_ok();
         [
+            (MessageAction::SendNow, is_there && is_up_to_the_user && may.send),
             (MessageAction::Quote, is_known && is_sent && may.send),
             (MessageAction::Forward, is_known && is_at_work),
-            (MessageAction::Recall, is_there && outgoing && (may.recall || !is_sent)),
+            (
+                MessageAction::Recall,
+                is_there && outgoing && (may.recall || (is_at_work && !is_sent)),
+            ),
             (MessageAction::Delete, is_there && !outgoing && may.delete),
             (MessageAction::Report, is_known && !outgoing && may.report),
         ]
         .into_iter()
         .filter_map(|(action, may)| may.then_some(action))
         .collect()
+    }
+
+    /// The content of a new message, as it goes out.
+    async fn to_send(&self, message: NewMessage) -> Result<Value, UsirError> {
+        let may = self.may();
+        if !may.send {
+            return Err(not_allowed());
+        }
+        let NewContent::Text { text, mentions } = message.content else {
+            return Err(UsirError::unsupported("files are not sent yet"));
+        };
+        let (text, mentions) = text_to_send(&text, mentions)?;
+        let names_everyone = mentions.iter().any(|mention| mention.target == MentionTarget::Everyone);
+        if names_everyone && !may.delete {
+            return Err(not_allowed());
+        }
+        let mut content = Map::new();
+        content.insert("msgtype".to_owned(), "m.text".into());
+        content.insert("body".to_owned(), text.into());
+        mentions::write(&mut content, mentions, |handle| self.account(handle))?;
+        if let Some(id) = message.reply_to {
+            let event = self.find(&id).await?.and_then(|message| message.event_id);
+            let event = event.ok_or_else(no_such_message)?;
+            content.insert(RELATES.to_owned(), json!({ "m.in_reply_to": { "event_id": event } }));
+        }
+        Ok(content.into())
+    }
+
+    /// The message `id` to be taken back in this way; `None` when it was
+    /// already.
+    async fn to_take_back(&self, id: String, way: MessageAction) -> Result<Option<MessageId>, UsirError> {
+        let message = self.archive.message(&self.place.id, &MessageId::new(id)).await?;
+        let message = message.ok_or_else(no_such_message)?;
+        let view = self.view(&message);
+        if matches!(view.content, MessageContent::Recalled { .. }) {
+            return Ok(None);
+        }
+        match view.actions.contains(&way) {
+            true => Ok(Some(message.id)),
+            false => Err(not_allowed()),
+        }
     }
 }
 
@@ -384,68 +668,57 @@ impl Timeline for Messages {
     }
 
     async fn show(&self, record: &MessageRecord) -> Result<Option<Shown>, UsirError> {
-        let id = record.id.to_string();
-        if is_line(record) {
-            // Of the lines between the messages this version knows only one.
-            let state = GapState::Open;
-            let gap = Shown {
-                item: TimelineItem::Gap { id, state },
-                quotes: None,
+        if record.is_note() {
+            // This version does not know any of a channel.
+            return Ok(None);
+        }
+        if record.marks().gap.is_some() {
+            // One before all messages stands for all that is older, which the
+            // app hears of as the edge.
+            let (anchor, limit) = (record.id.clone(), 1);
+            let before = self.archive.messages(&self.place.id, Part::Before { anchor, limit });
+            let item = TimelineItem::Gap {
+                id: record.id.to_string(),
+                state: GapState::Open,
             };
-            return Ok(record.content.get(GAP).map(|_| gap));
+            let is_between = !none_if_gone(before.await)?.is_empty();
+            return Ok(is_between.then_some(Shown { item, quotes: None }));
         }
-        let mut content = content(record);
-        if let MessageContent::Text { text, mentions } = &mut content {
-            *mentions = self.mentions(record, text);
+        let mut message = self.view(record);
+        let answered = answered(&record.content).filter(|_| message.sender.is_some());
+        let mut quotes = None;
+        if let Some(event) = answered {
+            let (quote, id) = self.quote(&event).await?;
+            message.quote = Some(quote);
+            quotes = Some(id);
         }
-        let quotes = answered(&record.content);
-        let quote = match &quotes {
-            Some(quoted) => Some(self.quote(quoted).await?),
-            None => None,
-        };
-        let outgoing = record.sender == self.me;
-        let sending = match record.event_id {
-            Some(_) => SendState::Sent,
-            None => SendState::Waiting {
-                reason: WaitReason::Network,
-            },
-        };
-        let message = MessageView {
-            message_id: id,
-            sender: Some(self.sender(&record.sender)),
-            outgoing,
-            sent_at_ms: record.timestamp.as_millis(),
-            actions: self.actions(record, &content),
-            content,
-            quote,
-            mentions_me: self.mentions_me(record),
-            unproven: record.is_from_old_backup().then_some(UnprovenReason::OldBackup),
-            sending: outgoing.then_some(sending),
-            path: None,
-        };
         let item = TimelineItem::Message { message };
         Ok(Some(Shown { item, quotes }))
     }
 
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool {
-        record.sender != self.me && !is_line(record)
+        channels::counts_as_unread(record, &self.me)
     }
 
     fn mentions_me(&self, record: &MessageRecord) -> bool {
         let content = &record.content;
         record.sender != self.me
+            && unvouched(record).is_none()
             && (mentions::names(content, &self.me) || (mentions::names_everyone(content) && self.is_from_admin(record)))
     }
 
     fn news(&self) -> BoxStream<'static, Anew> {
-        let Known::AtWork(communities, _) = &*self.known else {
+        let Known::AtWork {
+            communities, channels, ..
+        } = &*self.known
+        else {
             return pending().into_stream().boxed();
         };
         // From before the look, which so misses nothing.
         let updates = communities.updates();
         self.look();
         let messages = self.clone();
-        let news = updates.filter_map(move |updates| {
+        let of_community = updates.filter_map(move |updates| {
             let is_another = messages.concerns(&updates);
             if is_another {
                 messages.look();
@@ -453,23 +726,93 @@ impl Timeline for Messages {
             // Somebody may have another name or role.
             ready(is_another.then_some(Anew::All))
         });
-        news.boxed()
+        let messages = self.clone();
+        let outgoing = channels.outgoing(&self.place.room);
+        let of_sending = outgoing.flat_map(move |outgoing| iter(messages.are_on_their_way(outgoing)));
+        let messages = self.clone();
+        let asked = lock(&self.quoted).asked.take();
+        let of_quotes = iter(asked).flatten().map(move |event| {
+            let messages = messages.clone();
+            async move { messages.ask_for(event).await }
+        });
+        let of_quotes = of_quotes.buffer_unordered(ASKED_AT_ONCE).filter_map(ready);
+        select_all([of_community.boxed(), of_sending.boxed(), of_quotes.boxed()]).boxed()
+    }
+
+    async fn find(&self, message_id: &str) -> Result<Option<MessageRecord>, UsirError> {
+        let ours = &self.place.id;
+        let kept = self.archive.message(ours, &MessageId::new(message_id)).await?;
+        // The others only this phone has ever had.
+        if kept.is_some() || !message_id.starts_with('$') {
+            return Ok(kept);
+        }
+        let event = EventId::new(message_id);
+        match self.channels() {
+            Ok(channels) => channels.fetch(&self.place.room, &event).await,
+            Err(_) => self.archive.message_of_event(ours, &event).await,
+        }
     }
 
     async fn start(&self) -> Result<Option<HistoryStart>, UsirError> {
-        Ok(Some(start(self.community().as_ref(), &self.place.key)))
+        let start = channels::start(&*self.archive, &self.place.room).await?;
+        Ok(start.map(Into::into))
+    }
+
+    async fn fetch_older(&self) -> Result<(), UsirError> {
+        let channels = self.channels()?;
+        // The latest ones come first, with the sync that brings the channel.
+        let mut changes = self.archive.changes();
+        while self.archive.conversation(&self.place.id).await?.is_none() {
+            changes.next().await;
+        }
+        channels.fetch_older(&self.place.room).await
+    }
+
+    async fn fill_gap(&self, gap_id: &str) -> Result<(), UsirError> {
+        let gap = MessageId::new(gap_id);
+        self.channels()?.fill_gap(&self.place.room, &gap).await
     }
 }
 
-/// Why the messages of the channel `key` begin where they do.
-fn start(community: Option<&CommunityView>, key: &str) -> HistoryStart {
-    let channel = community.and_then(|community| channel(community, key));
-    match channel.map(|channel| channel.access) {
-        Some(ChannelAccess::Joined {
-            history: HistoryAccess::SinceJoined { reason, .. },
-        }) => HistoryStart::Joined { reason: reason.into() },
-        _ => HistoryStart::Beginning,
+impl From<Start> for HistoryStart {
+    fn from(start: Start) -> Self {
+        match start {
+            Start::Beginning => Self::Beginning,
+            Start::Deleted => Self::Deleted,
+            Start::Joined(reason) => Self::Joined { reason: reason.into() },
+        }
     }
+}
+
+fn lock<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
+    one.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the server answers to what `asks`, however long it takes until it can
+/// be reached; `None` when it refuses.
+async fn until_answered<T, F>(phone: &Phone, asks: impl Fn() -> F) -> Option<T>
+where
+    F: Future<Output = Result<T, UsirError>>,
+{
+    let mut connection = phone.connection.clone();
+    loop {
+        let is_there = connection.wait_for(|now| *now == Connection::Connected);
+        is_there.await.ok()?;
+        match asks().await {
+            Ok(answer) => return Some(answer),
+            Err(error) if error.is_retryable() => phone.clock.sleep(ASK_AGAIN).await,
+            Err(_) => return None,
+        }
+    }
+}
+
+fn no_such_message() -> UsirError {
+    UsirError::not_found("no such message")
+}
+
+fn not_allowed() -> UsirError {
+    let message = "the account may not do this in the channel";
+    UsirError::new(ErrorKind::Forbidden, codes::M_FORBIDDEN, message)
 }
 
 /// How a channel of `community` is, with so many messages that the user has
@@ -556,13 +899,13 @@ fn no_send(community: &CommunityView, key: &str) -> Option<NoSendReason> {
 
 /// Whether it stands for no message, but for a line between the others.
 fn is_line(record: &MessageRecord) -> bool {
-    [GAP, NOTE].iter().any(|line| record.content.get(line).is_some())
+    record.is_note() || record.marks().gap.is_some()
 }
 
 /// The message that one with this content answers.
-fn answered(content: &Value) -> Option<MessageId> {
-    let event = content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str()?;
-    Some(MessageId::new(event))
+fn answered(content: &Value) -> Option<EventId> {
+    let event = content[RELATES]["m.in_reply_to"]["event_id"].as_str()?;
+    Some(EventId::new(event))
 }
 
 /// Whether the counts of unread messages in `ours` can be others after

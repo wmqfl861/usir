@@ -17,7 +17,7 @@ use usir_security::backup::import::Imported;
 use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
 use usir_types::archive::{Archive, ConversationKind, Window};
-use usir_types::{CommunityRef, ConversationId, DeviceId, Timestamp, UserId, UsirError};
+use usir_types::{CommunityRef, ConversationId, DeviceId, RoomId, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::api::backup::{ArchivedConversation, ArchivedKind, BackupOrigin, MissingParts, TransferReport};
@@ -137,6 +137,7 @@ impl From<Origin> for BackupOrigin {
 pub(crate) struct ArchivedChannel {
     pub(crate) community: CommunityRef,
     pub(crate) key: String,
+    pub(crate) room: RoomId,
     name: String,
     community_name: String,
 }
@@ -154,13 +155,15 @@ pub(crate) async fn channels(
             let Some(room) = channel.room else {
                 continue;
             };
+            let id = ConversationId::of_channel(&room);
             let known = ArchivedChannel {
                 community: view.community.clone(),
                 key: channel.key,
+                room,
                 name: channel.name,
                 community_name: view.name.clone(),
             };
-            channels.insert(ConversationId::of_channel(&room), known);
+            channels.insert(id, known);
         }
     }
     Ok(channels)

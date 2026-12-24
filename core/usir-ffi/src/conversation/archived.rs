@@ -16,7 +16,7 @@ use usir_core::online::{Kept, Present};
 use usir_types::archive::{Archive, ConversationKind, MessageRecord};
 use usir_types::{CommunityRef, ConversationId, RoomId, UsirError};
 
-use super::channel::{self, Place};
+use super::channel::{self, Phone, Place};
 use super::content::file_of;
 use super::timeline::{Shown, Timeline};
 use super::window::Window;
@@ -56,6 +56,7 @@ pub(crate) async fn open(
                 Some(channel) => Place {
                     community: channel.community,
                     key: channel.key,
+                    room: channel.room,
                     id,
                 },
                 // Its messages are there all the same, and nobody has a name.
@@ -65,10 +66,12 @@ pub(crate) async fn open(
                         space_id: RoomId::new(""),
                     },
                     key: String::new(),
+                    room: RoomId::new(""),
                     id,
                 },
             };
-            let messages = channel::Messages::of(present, place, clock).await;
+            let connection = core.online.connection();
+            let messages = channel::Messages::of(present, place, Phone { clock, connection }).await;
             Archived::open(core, contents, messages)
         }
     }
@@ -115,9 +118,8 @@ impl<T: Timeline + Clone + 'static> Backend for Archived<T> {
         Window::open_kept(&self.core, start, self.timeline.clone()).await
     }
 
-    async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError> {
-        let found = self.timeline.find(message_id).await?;
-        found.ok_or_else(|| UsirError::not_found("no such message"))
+    async fn message(&self, _message_id: &str) -> Result<MessageRecord, UsirError> {
+        Err(UsirError::unsupported("nothing goes from an archive to somebody else"))
     }
 
     async fn draft(&self) -> Result<Option<Draft>, UsirError> {
