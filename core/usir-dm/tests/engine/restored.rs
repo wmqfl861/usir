@@ -1261,6 +1261,36 @@ fn what_one_record_says_counts_for_every_chat_with_the_peer() {
     }
 }
 
+/// The record of one chat with Bob names the identity from before, and the
+/// one of the other chat comes later.
+#[test]
+fn a_record_that_comes_late_counts_for_the_other_chats_too() {
+    let (mut world, alice, bob, over) = talking();
+    world.delete(&bob, &over).unwrap();
+    world.sync(&alice);
+    let chat = world.chat(&bob, &alice);
+    let (first, before) = (world.server_record(&alice, &over), world.master_key(&bob.user));
+    world.pass(DAY);
+    world.reset_identity(&bob.client());
+    world.sync(&alice);
+    world.check_peer(&alice, &chat).unwrap();
+    world.confirm(&alice, &bob.user);
+    let (last, confirmed) = (world.server_record(&alice, &chat), world.master_key(&bob.user));
+    put_record(&world, &alice.user, &over, first);
+    put_record(&world, &alice.user, &chat, None);
+    let alice = restored(&mut world, alice, &[&bob]);
+    assert_eq!(world.registered(&alice, &over), Some(before));
+    assert_eq!(world.registered(&alice, &chat), None);
+
+    put_record(&world, &alice.user, &chat, last);
+    world.sync(&alice);
+    for chat in [&chat, &over] {
+        assert_eq!(world.registered(&alice, chat), Some(confirmed.clone()));
+        let record = world.peer_record(&alice, chat).unwrap();
+        assert_eq!(record["peer_master_key"], written(&confirmed));
+    }
+}
+
 /// The backup knows who the peer is. No record makes it somebody else.
 #[test]
 fn a_record_that_names_somebody_else_than_the_backup_does_not_count() {

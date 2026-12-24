@@ -123,7 +123,6 @@ impl Core {
             if let Some(counts) = registration {
                 chat.go_by(counts);
                 self.rules_due.insert(id.clone());
-                self.resume(&id);
             }
         }
     }
