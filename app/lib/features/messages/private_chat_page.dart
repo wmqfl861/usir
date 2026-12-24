@@ -10,6 +10,8 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../conversation/conversation_view.dart';
+import '../reports/operator_report_page.dart';
+import '../reports/operator_subject.dart';
 import 'alert_card.dart';
 import 'chat_actions.dart';
 import 'chat_info_page.dart';
@@ -75,6 +77,13 @@ class PrivateChatPage extends StatelessWidget {
     id: chatId,
     open: (core) => core.chats().openConversation(chatId: chatId),
     onForward: forwardMessage,
+    onReport: (context, message) => openPage<void>(
+      context,
+      OperatorReportPage(
+        subject: ReportedChat(chat),
+        messages: [(channel: null, messageId: message.messageId)],
+      ),
+    ),
     describe: chatErrorText,
     notices: (context, state) => _notices(context, chat, state.otherAccounts),
     panel: (context, reason) => switch (reason) {

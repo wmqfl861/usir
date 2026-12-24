@@ -11,7 +11,7 @@
 - 做到哪一步在 `Modules::set_up` 里，WP4 接 C1 `SecurityApi` 时用。
 - 测试：`core/usir-core/src/online/tests/modules.rs` 的 `a_new_account_gets_its_identity`、`only_the_phone_that_has_the_account_sets_it_up`；两台真的开发服务器上的两个 App（`core/usir-core/tests/devserver/apps.rs`）也都由自己建好，不再由测试代劳。
 
-App 在哪一刻被停掉，同步带来的东西都不丢（PR #NNN）。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 6 到 8 条。
+App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 6 到 8 条。
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`position`、`taken`、`repeat`。用的人都存好了，才告诉设备“到这里都收下了”；App 重开以后，没有收下的再来一次。
 - 真实的客户端（`core/usir-matrix/src/syncs.rs`）自己记着收到哪里，打开数据库时把 SDK 记的位置退回到这里。发给这台设备的消息和这个位置写在一起，直到收下，最多 1 MiB。

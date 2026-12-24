@@ -14,11 +14,14 @@ import '../support/core_harness.dart';
 /// every tab.
 Future<void> threeTabs(WidgetTester tester, UsirApp core) async {
   await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
-  await visitTabs(tester, core);
+  await visitTabs(tester);
 }
 
 /// Visits every tab of a new account.
-Future<void> visitTabs(WidgetTester tester, UsirApp core) async {
+///
+/// Without [isWhole] the core library does not know the user's own name and
+/// picture, as the real one does not yet.
+Future<void> visitTabs(WidgetTester tester, {bool isWhole = true}) async {
   await pumpUntilFound(tester, find.text('还没有私聊'));
 
   await tester.tap(find.byKey(const Key('tab.communities')));
@@ -26,8 +29,10 @@ Future<void> visitTabs(WidgetTester tester, UsirApp core) async {
   expect(find.text('还没有私聊'), findsNothing);
 
   await tester.tap(find.byKey(const Key('tab.me')));
-  await pumpUntilFound(tester, find.byKey(const Key('me.profile')));
-  expect(find.text('我的二维码'), findsOneWidget);
+  await pumpUntilFound(tester, find.text('我的二维码'));
+  if (isWhole) {
+    await pumpUntilFound(tester, find.byKey(const Key('me.profile')));
+  }
 
   await tester.tap(find.byKey(const Key('tab.messages')));
   await pumpUntilFound(tester, find.text('还没有私聊'));

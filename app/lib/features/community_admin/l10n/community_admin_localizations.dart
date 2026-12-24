@@ -870,14 +870,26 @@ abstract class CommunityAdminLocalizations {
   /// Row on the page adminManage, and title of the page that it opens.
   ///
   /// In zh, this message translates to:
-  /// **'名称和简介'**
+  /// **'头像、名称和简介'**
   String get adminProfile;
 
   /// On the page adminProfile.
   ///
   /// In zh, this message translates to:
-  /// **'名称和简介都不加密。有社群链接的人看得到名称，上架以后，别人在社群目录里两样都看得到。'**
+  /// **'头像、名称和简介都不加密。有社群链接的人看得到头像和名称，上架以后，别人在社群目录里都看得到。'**
   String get adminProfileText;
+
+  /// Shown for a moment once the community has another picture.
+  ///
+  /// In zh, this message translates to:
+  /// **'头像换好了'**
+  String get adminPictureChanged;
+
+  /// Shown for a moment once the community has no picture any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'头像去掉了'**
+  String get adminPictureRemoved;
 
   /// Below the three ways to join, in a community that anyone can join.
   ///

@@ -40,7 +40,12 @@ class PagePlaceholder extends StatelessWidget {
     return Center(
       // Scrolls when the text is larger than the page.
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(Gaps.xxl),
+        padding: EdgeInsets.fromLTRB(
+          Gaps.xxl,
+          Gaps.xxl,
+          Gaps.xxl,
+          Gaps.xxl + MediaQuery.paddingOf(context).bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

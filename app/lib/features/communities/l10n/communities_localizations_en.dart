@@ -417,7 +417,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesBlockInviterText =>
-      'They can no longer invite you either. This invitation is declined as well.';
+      'They can no longer invite you either. This invitation is declined as well, so if you want to report it, do so first.';
 
   @override
   String get communitiesAppliedText =>
@@ -888,6 +888,49 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesNicknameSaved =>
       'Saved. The channels follow within seconds';
+
+  @override
+  String get communitiesPictureSet => 'Add a picture';
+
+  @override
+  String get communitiesPictureChange => 'Change the picture';
+
+  @override
+  String get communitiesPictureNew => 'Choose another one';
+
+  @override
+  String get communitiesPictureRemove => 'Remove it';
+
+  @override
+  String get communitiesPictureUnsupported =>
+      'This picture cannot be used. Try another one.';
+
+  @override
+  String get communitiesOwnPicture => 'Your picture here';
+
+  @override
+  String get communitiesOwnPictureThere => 'There is one';
+
+  @override
+  String communitiesOwnPictureText(String name) {
+    return 'Only for “$name”. Everywhere else people see the picture of your account. It is not encrypted, so servers can see it too.';
+  }
+
+  @override
+  String communitiesOwnPictureNoneText(String name) {
+    return 'People see the picture of your account here. You can choose another one only for “$name”. It is not encrypted, so servers can see it too.';
+  }
+
+  @override
+  String get communitiesOwnPictureNote => 'It is still the same account';
+
+  @override
+  String get communitiesOwnPictureChanged =>
+      'Saved. The channels follow within seconds';
+
+  @override
+  String get communitiesOwnPictureRemoved =>
+      'Removed. The channels follow within seconds';
 
   @override
   String get communitiesErrorNotFound =>

@@ -264,6 +264,12 @@ class ScannerBody extends StatelessWidget {
       ),
       child: below,
     );
+    // The text below keeps clear of the phone's buttons, not the picture.
+    final scanner = MediaQuery.removePadding(
+      context: context,
+      removeBottom: true,
+      child: this.scanner,
+    );
     if (TextSizes.areLarge(context)) {
       // Half a page has room for a few words only, so all of it scrolls.
       return SingleChildScrollView(child: Column(children: [scanner, text]));

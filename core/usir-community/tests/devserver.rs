@@ -58,7 +58,7 @@ use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, RoomProfile, Session,
-    StateEvent, SyncItem, ToDeviceReport,
+    StateEvent, SyncItem, SyncPosition, ToDeviceReport,
 };
 use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{

@@ -362,9 +362,11 @@ struct Device {
     hidden: bool,
     /// What the next sync returns.
     inbox: Vec<SyncItem>,
-    /// The to-device messages that it returns before those: what was not
-    /// stored when the device was opened again.
-    waiting: Vec<SyncItem>,
+    /// What it returns ahead of that: what a sync gave out before, but was
+    /// not stored when the device was opened again.
+    again: Vec<SyncItem>,
+    /// The to-device messages among that, as they were given out.
+    messages_again: Vec<SyncItem>,
     /// How the last sync left the device.
     stand: Stand,
     /// How the last one did whose items are stored, where the device goes
@@ -1424,9 +1426,10 @@ impl Server {
             return (Vec::new(), Vec::new());
         };
         let first = !std::mem::replace(&mut device.stand.synced, true);
-        let mut inbox = std::mem::take(&mut device.inbox);
+        let mut inbox = std::mem::take(&mut device.again);
+        inbox.append(&mut device.inbox);
         let taken = inbox.clone();
-        let waiting = std::mem::take(&mut device.waiting);
+        let messages_again = std::mem::take(&mut device.messages_again);
         let followed = std::mem::replace(&mut device.stand.followed, joined.clone());
         device.stand.followed.extend(followed.intersection(&deleted).cloned());
         // The sync asks for the identities of the members it shows before it
@@ -1508,7 +1511,7 @@ impl Server {
                 inbox.remove(index);
             }
         }
-        items.extend(waiting);
+        items.extend(messages_again);
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
             for (room_id, events) in left_out {
@@ -1566,23 +1569,24 @@ impl Server {
         };
         device.stand = device.taken.clone();
         let is_first = !device.stand.synced;
-        let mut inbox = Vec::new();
         for given in std::mem::take(&mut device.given) {
-            inbox.extend(given.inbox);
-            device.waiting.extend(given.messages);
+            device.again.extend(given.inbox);
+            device.messages_again.extend(given.messages);
         }
-        inbox.append(&mut device.inbox);
-        inbox.retain_mut(|item| {
-            let SyncItem::Timeline(event) = item else {
-                return true;
-            };
-            let room = &self.rooms[&event.room_id];
-            let position = room.positions[&event.event_id];
-            *event = room.event_for(&event.room_id, position, me);
-            !is_first || !room.was_left_by(&me.0)
-        });
+        let mut lists = [&mut device.again, &mut device.inbox].map(std::mem::take);
+        for list in &mut lists {
+            list.retain_mut(|item| {
+                let SyncItem::Timeline(event) = item else {
+                    return true;
+                };
+                let room = &self.rooms[&event.room_id];
+                let position = room.positions[&event.event_id];
+                *event = room.event_for(&event.room_id, position, me);
+                !is_first || !room.was_left_by(&me.0)
+            });
+        }
         if let Some(device) = self.device_mut(me) {
-            device.inbox = inbox;
+            [device.again, device.inbox] = lists;
         }
     }
 
@@ -1619,7 +1623,8 @@ impl Server {
         } = &device.stand;
         !synced
             || !device.inbox.is_empty()
-            || !device.waiting.is_empty()
+            || !device.again.is_empty()
+            || !device.messages_again.is_empty()
             || *other_devices != self.other_devices(me)
             || asks_for_rooms && followed.iter().any(|room| self.deleted_rooms.contains_key(room))
     }
@@ -1711,7 +1716,7 @@ impl Server {
     }
 
     /// Whether the next sync of `me` brings an invite to `room` or the own
-    /// knock on it.
+    /// knock on it that none has brought before.
     fn is_waiting(&self, me: &(UserId, DeviceId), room: &RoomId) -> bool {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
         let mut inbox = device.into_iter().flat_map(|device| &device.inbox);
@@ -2175,8 +2180,8 @@ impl FakeMatrix {
         let accounts = server.accounts.values_mut();
         for device in accounts.flat_map(|account| account.devices.values_mut()) {
             let given = device.given.iter_mut().map(|given| &mut given.inbox);
-            for inbox in given.chain([&mut device.inbox]) {
-                inbox.retain(|item| room_of(item) != Some(room));
+            for list in given.chain([&mut device.again, &mut device.inbox]) {
+                list.retain(|item| room_of(item) != Some(room));
             }
         }
         Ok(())

@@ -490,9 +490,9 @@
   "@communitiesBlockInviter": {
     "description": "Button on the page of an invitation: blocks the account that sent it and declines the invitation."
   },
-  "communitiesBlockInviterText": "对方也不能再邀请你。这个邀请会一起拒绝。",
+  "communitiesBlockInviterText": "对方也不能再邀请你。这个邀请会一起拒绝。要举报的话，先举报再拉黑。",
   "@communitiesBlockInviterText": {
-    "description": "Follows what blocking does in the question before communitiesBlockInviter blocks."
+    "description": "Follows what blocking does in the question before communitiesBlockInviter blocks. The way to report the community is on the same page."
   },
   "communitiesAppliedText": "没有通过的话，消息不一定送得到你这里。等了很久没有结果，可以撤回，再申请一次。",
   "@communitiesAppliedText": {
@@ -1114,6 +1114,66 @@
   "communitiesNicknameSaved": "昵称改好了，各个频道过几秒跟着变",
   "@communitiesNicknameSaved": {
     "description": "Shown for a moment after the nickname was saved."
+  },
+  "communitiesPictureSet": "设置头像",
+  "@communitiesPictureSet": {
+    "description": "Button below the picture of a community, or of the user in one, where there is none yet: lets them choose one of their pictures."
+  },
+  "communitiesPictureChange": "换头像",
+  "@communitiesPictureChange": {
+    "description": "The same button where there is a picture: asks what to do with it."
+  },
+  "communitiesPictureNew": "换一张",
+  "@communitiesPictureNew": {
+    "description": "In what communitiesPictureChange asks."
+  },
+  "communitiesPictureRemove": "去掉头像",
+  "@communitiesPictureRemove": {
+    "description": "In what communitiesPictureChange asks. A community shows with the first letter of its name then, the user with the picture of the account."
+  },
+  "communitiesPictureUnsupported": "这张图片用不了，换一张试试。",
+  "@communitiesPictureUnsupported": {
+    "description": "The core library cannot read the picture that the user chose."
+  },
+  "communitiesOwnPicture": "我在本群的头像",
+  "@communitiesOwnPicture": {
+    "description": "Row on the profile of a community, and the page that it opens: the picture that the user has in this community alone. Below communitiesNickname."
+  },
+  "communitiesOwnPictureThere": "已经设置",
+  "@communitiesOwnPictureThere": {
+    "description": "Screen readers say this in communitiesOwnPicture where others see the picture."
+  },
+  "communitiesOwnPictureText": "只用在“{name}”里，别处还是你的全局头像。头像不加密，服务器也看得到。",
+  "@communitiesOwnPictureText": {
+    "description": "Below the picture on the page communitiesOwnPicture, where the user has one in this community alone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "communitiesOwnPictureNoneText": "大家看到的是你的全局头像。可以另选一张，只用在“{name}”里。头像不加密，服务器也看得到。",
+  "@communitiesOwnPictureNoneText": {
+    "description": "The same where the user has none in this community alone.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "communitiesOwnPictureNote": "换了头像，账号还是同一个",
+  "@communitiesOwnPictureNote": {
+    "description": "Title of the notice on the page communitiesOwnPicture. Its text is communitiesNicknameNoteText."
+  },
+  "communitiesOwnPictureChanged": "头像换好了，各个频道过几秒跟着变",
+  "@communitiesOwnPictureChanged": {
+    "description": "Shows for a moment once the user has another picture in a community."
+  },
+  "communitiesOwnPictureRemoved": "头像去掉了，各个频道过几秒跟着变",
+  "@communitiesOwnPictureRemoved": {
+    "description": "Shows for a moment once the user has no picture of their own in a community any more."
   },
   "communitiesErrorNotFound": "找不到这个社群。链接可能不完整，也可能它已经不在了。",
   "@communitiesErrorNotFound": {

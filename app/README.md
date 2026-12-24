@@ -18,7 +18,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
 | `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
-| `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，连 HTTPS 服务器的测试，测量 App 的测试 |
+| `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，对着真实的服务器注册（`server_test.dart`），连 HTTPS 服务器的测试，测量 App 的测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
 
 ## 写一个页面
@@ -39,6 +39,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 - **再验证一次身份**：核心库的函数给出 `Reauth` 时，操作还没有做，要用户再证明一次账号是自己的。用 `verifyAgain`（`lib/features/account/reauth.dart`），给它这个对象，和写明要确认什么、会怎样的文字：用邮箱和手机号登录的账号收一次验证码，用 Google 和 Apple 登录的去那边登录一次。它给出 `true` 才算做成了，会话因此结束、页面被 App 关掉的也算。密钥身份没有这一步，核心库直接就做，所以先用 `confirm` 问清楚。
 - **文件**：要交给用户的文件先写到 `SystemServices.newFile()` 给的路径，再用 `keepFile` 让用户选地方存，页面关掉时 `deleteFile`；读用户的文件用 `PickedFile` 和 `FileField`，它们只读一份复制件，关掉页面就删；知道这种文件最大多少的给 `limit`，更大的不复制，直接说不是。要发出去的图片用 `pickPictures` 选，一次可以选几张，每张一份复制件；核心库没有接手的，页面自己删，显示时用 `ResizeImage` 缩小了再解码。给文件设密码用 `NewPassword` 和 `NewPasswordFields`，可以自己设，也可以让 App 生成。打开一个有密码的文件用 `OpenFilePage`，打开以后它接着给出 `next` 做的那一页，两页都关掉才放开文件；关掉以后还要用的，拿着那个 `OpenedBackup` 调 `hold()`，用完 `release()`。这几个在 `lib/features/backup/`，密钥文件和备份文件共用。
 - **颜色和间距**：只用 `UsirColors.of(context)` 和 `Gaps`，不写颜色的数值。提示的轻重用 `Tone`。
+- **屏幕的边上**：页面铺满整个屏幕，顶上的时间和底下的返回键浮在页面上面。`UsirPage` 和 `StepPage` 已经照顾到：滚到底时最后一行在按键上面，时间和按键跟着页面的深浅变色。自己写 `Scaffold`、列表或者固定在底部的东西时，底下留出 `MediaQuery.paddingOf(context).bottom`；深浅和主题相反的页面，外面套一层 `SystemBars`（`lib/design/system_bars.dart`）。
 - **大字体**：手机上把字调大以后，页面照样要读得完、点得到。组件已经照顾到的：标题比别的字少放大一些；一行只放得下几个字的时候（`TextSizes.areLarge`），图标和头像放到文字上面；一直在屏幕上的提示条最多放大一倍。写页面时要注意三件事：
   - 标题、名字和按钮上的字用 `WholeText`，有一个词放不下时字小一点，不把词拆成两行。
   - 输入框外面套一层 `LabeledField`，不用 `labelText`：名称在框里放不下时写到框的上面，不会切掉。
@@ -57,7 +58,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
   - 标题和按钮要短，标题换行以后第二行不要只剩一个词。改完看一遍重画的截图，英文多半比中文长。
 - **启动画面**：点开 App 以后，手机自己的启动画面一直留到有内容可看，最多 2 秒，中间不闪空白页。`PageLoading` 已经照顾到；启动时别的空页面，外面套一层 `KeepStartScreen`（`lib/design/start_screen.dart`）。
 - **时间**：现在几点用 `clock.now()`，不用 `DateTime.now()`，测试才能让它停住。
-- **测试**：`pageGolden('名字', page: () => 页面())` 画出中英文 × 浅色深色的截图，顺带检查点按的大小、读屏的名称、打开时念不念得出标题，还有对比度；再放到最小的手机（320 × 568）上，字号调到最大（苹果手机的“更大的辅助功能字体”，3.1 倍），中英文各从头滚到尾，看有没有溢出。还只放得下两倍字号（安卓最大的）的页面列在 `page_goldens.dart` 的 `_roomForAndroidOnly`，改好一页就从里面去掉。页面里各种状态的数据可以从 `demoCore()` 取。按钮和输入另写交互测试，控件用 `Key` 找。一页念出来是什么、按什么顺序，用 `readAloud(tester)` 查（`test/support/read_aloud.dart`）。
+- **测试**：`pageGolden('名字', page: () => 页面())` 画出中英文 × 浅色深色的截图，顺带检查点按的大小、读屏的名称、打开时念不念得出标题，还有对比度；再放到最小的手机（320 × 568）上，字号调到最大（苹果手机的“更大的辅助功能字体”，3.1 倍），中英文各从头滚到尾，看有没有溢出，有没有字被顶上的时间或者底下的按键挡住。还只放得下两倍字号（安卓最大的）的页面列在 `page_goldens.dart` 的 `_roomForAndroidOnly`，改好一页就从里面去掉。页面里各种状态的数据可以从 `demoCore()` 取。按钮和输入另写交互测试，控件用 `Key` 找。一页念出来是什么、按什么顺序，用 `readAloud(tester)` 查（`test/support/read_aloud.dart`）。
 
 ## 常用命令
 
@@ -71,6 +72,7 @@ flutter run --release -t lib/main_measure.dart --dart-define=USIR_MEASURE_SERVER
 flutter test --exclude-tags host-core    # 对着 Mock 核心
 flutter test --update-goldens test/features/<功能>   # 重新画截图，只在 Linux 上，逐张看过再提交
 (cd ../core && cargo build -p usir-ffi) && flutter test --tags host-core   # 对着本机版的核心库
+../tests/e2e/wp7/app.sh                  # 整个 App 对着本机版的核心库和开发环境的服务器，先跑 ../tools/dev/env.sh up
 flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
 flutter build ios --release --no-codesign
 flutter test integration_test/selfcheck_test.dart -d <模拟器>   # 核心库的自检

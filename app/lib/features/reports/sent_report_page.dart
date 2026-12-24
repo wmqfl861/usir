@@ -12,6 +12,8 @@ import '../communities/community_value.dart';
 import '../community_admin/admin_page.dart';
 import 'held_back_card.dart';
 import 'l10n/reports_localizations.dart';
+import 'operator_report_page.dart';
+import 'operator_subject.dart';
 import 'report_parts.dart';
 import 'report_texts.dart';
 import 'report_values.dart';
@@ -141,6 +143,22 @@ class _SentState extends State<_Sent> {
     super.dispose();
   }
 
+  /// Reports the community to the operators, with the message that this
+  /// report is about.
+  void _onInstead() => openPage<void>(
+    context,
+    OperatorReportPage(
+      subject: ReportedCommunity.of(widget.community),
+      messages: [
+        if (widget.report.message case ChannelMessage(
+          :final channel,
+          :final messageId,
+        ))
+          (channel: channel, messageId: messageId),
+      ],
+    ),
+  );
+
   Future<void> _onForget() async {
     final texts = ReportsLocalizations.of(context);
     final core = CoreScope.of(context);
@@ -171,6 +189,10 @@ class _SentState extends State<_Sent> {
     final community = widget.community;
     final report = widget.report;
     final (:tone, :title, :text) = report.status(context);
+    // The owner has nobody above them to report their own community to.
+    final instead =
+        report.state == SentReportState.unanswered &&
+        community.role != CommunityRole.owner;
     return AdminPage(
       community: community,
       title: texts.reportsMine,
@@ -179,7 +201,17 @@ class _SentState extends State<_Sent> {
           key: const Key('report.status'),
           tone: tone,
           title: title,
-          text: text,
+          text: instead ? '$text\n${texts.reportsInstead}' : text,
+          actions: [
+            if (instead)
+              UsirButton(
+                key: const Key('report.instead'),
+                label: texts.reportsCommunityRow,
+                rank: ButtonRank.plain,
+                expand: false,
+                onPressed: _onInstead,
+              ),
+          ],
         ),
         if (report.state != SentReportState.unanswered)
           for (final ReportRecipient(:person, :delivery) in report.recipients)

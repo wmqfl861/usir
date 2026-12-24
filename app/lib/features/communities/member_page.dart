@@ -24,6 +24,7 @@ import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'member_parts.dart';
 import 'nickname_page.dart';
+import 'own_picture_page.dart';
 
 /// What the user sees of a member of a community, and what they can do: ask
 /// for a private chat, report them or block them. Only the owner and the
@@ -132,7 +133,12 @@ class _MemberPageState extends State<MemberPage> {
             ],
           ),
         if (member.isMe)
-          _nickname(context, community, readOnly: readOnly)
+          Section(
+            children: [
+              NicknameRow(community: community, readOnly: readOnly),
+              OwnPictureRow(community: community, readOnly: readOnly),
+            ],
+          )
         else ...[
           if (!member.invited)
             UsirButton(
@@ -222,14 +228,6 @@ class _MemberPageState extends State<MemberPage> {
       ],
     );
   }
-
-  Widget _nickname(
-    BuildContext context,
-    CommunityView community, {
-    required bool readOnly,
-  }) => Section(
-    children: [NicknameRow(community: community, readOnly: readOnly)],
-  );
 
   /// What the user can do against somebody who bothers them.
   Widget _against(

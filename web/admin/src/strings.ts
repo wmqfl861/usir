@@ -102,6 +102,16 @@ export function adminNotice(error: unknown): string {
 }
 
 export const REPORT_TEXT = {
+  lookup: "按编号找一条举报",
+  idLabel: "举报编号",
+  idPlaceholder: "r_……",
+  find: "查找",
+  badId: "这不是举报编号。它是 r_ 加上 22 个字母、数字、- 或 _，大小写有区别。",
+  unknownId:
+    "这台服务器上没有这个编号的举报。请对照举报人 App 上的编号再看一遍，大小写也要一样。举报人的账号在别的服务器上的，那个编号只有那台服务器查得到。",
+  backToList: "回到列表",
+  /** The same as in the reporter's app. */
+  id: (id: string) => `举报编号：${id}`,
   origin: "来源",
   local: "本服务器的用户举报的",
   inbound: "别的服务器转来的",
@@ -727,6 +737,13 @@ export function inviteNotice(error: unknown): string {
     return INVITE_TEXT.notFound;
   }
   return adminNotice(error);
+}
+
+/** What to tell the operator about a report that could not be looked up by its number. */
+export function reportLookupNotice(error: unknown): string {
+  return error instanceof ApiError && error.status === 404
+    ? REPORT_TEXT.unknownId
+    : adminNotice(error);
 }
 
 /** What to tell the operator about a failed call on an account. */

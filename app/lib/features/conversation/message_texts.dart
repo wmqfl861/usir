@@ -188,6 +188,26 @@ String nameOfSender(
       (inChannel ? texts.conversationNameless : texts.conversationPeer);
 }
 
+/// When [message] was sent. With [dated] the day is not the one that the
+/// lines above it say.
+String sentAtText(
+  BuildContext context,
+  MessageView message, {
+  required bool dated,
+}) {
+  final time = DateTime.fromMillisecondsSinceEpoch(message.sentAtMs);
+  return dated ? fullTime(context, time) : timeOfDay(context, time);
+}
+
+/// The line in place of a message that nobody vouches for.
+String unvouchedText(BuildContext context, UnvouchedReason reason) {
+  final texts = ConversationLocalizations.of(context);
+  return switch (reason) {
+    UnvouchedReason.notEncrypted => texts.conversationNotEncrypted,
+    UnvouchedReason.unknownDevice => texts.conversationUnknownDevice,
+  };
+}
+
 /// The line in place of a message that was taken back. [name] is the name of
 /// its sender in a channel, `null` in a private chat.
 String recalledText(

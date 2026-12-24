@@ -167,6 +167,8 @@ void main() {
     await pumpPage(tester, signedIn(chats), _page);
     await tapOn(tester, key('info.block'));
     expect(find.textContaining('对方不会知道'), findsOneWidget);
+    // The chat stays, and with it the way to report them.
+    expect(find.textContaining('先举报再拉黑'), findsNothing);
     await tapOn(tester, agree);
     expect(chats.blockedUserIds, {ada});
     expect(key('info.block'), findsNothing);

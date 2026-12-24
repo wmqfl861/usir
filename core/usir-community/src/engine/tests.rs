@@ -27,7 +27,7 @@ use usir_testkit::server_api::{FakeServer, FakeServerApi};
 use usir_types::identity::IdentityEvent;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member as RoomMember, Session,
-    StateEvent, ToDeviceReport,
+    StateEvent, SyncPosition, ToDeviceReport,
 };
 use usir_types::room_creation::PROVABLE_VERSION;
 use usir_types::server_api::{CommunityMedia, CommunityPreview, NewCommunity, Reachability, ServerAddress};

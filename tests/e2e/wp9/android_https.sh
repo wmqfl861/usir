@@ -26,29 +26,18 @@ serial="$1"
 log="$(realpath -m "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb"
+# shellcheck source=tests/e2e/wp9/emulator.sh
+. "$here/emulator.sh"
 
 # The keys are in here; only this user can read it.
 work="$(mktemp -d)"
 servers=
 user_file=
 
-# on_device <argument...>: runs the shell script of standard input there.
-on_device() { "$adb" -s "$serial" shell sh -s -- "$@"; }
-
 cleanup() {
   if [ -n "$user_file" ]; then
-    on_device "$user_file" <<'SCRIPT' || true
-module=/apex/com.android.conscrypt/cacerts
-if [ -d "$module" ]; then
-  for zygote in $(pidof zygote zygote64); do
-    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/umount "$module"
-  done
-else
-  umount /system/etc/security/cacerts
-fi 2>/dev/null
-rm -rf /data/local/tmp/usir-https "/data/misc/user/0/cacerts-added/$1"
-SCRIPT
+    trust_no_more || true
+    shell "rm -f /data/local/tmp/user_ca.pem /data/misc/user/0/cacerts-added/$user_file" || true
   fi
   [ -z "$servers" ] || kill "$servers" 2>/dev/null || true
   rm -rf "$work"
@@ -62,49 +51,20 @@ until grep -q '^ready$' "$work/requests.log"; do
   sleep 0.5
 done
 
-"$adb" -s "$serial" root >/dev/null
-for _ in $(seq 30); do
-  [ "$("$adb" -s "$serial" shell id -u 2>/dev/null | tr -d '\r')" != 0 ] || break
-  sleep 1
-done
-
+become_root
 # Android finds an authority by the hash of its name.
-system_file="$(openssl x509 -in "$work/system_ca.pem" -noout -subject_hash_old).0"
 user_file="$(openssl x509 -in "$work/user_ca.pem" -noout -subject_hash_old).0"
-"$adb" -s "$serial" shell 'rm -rf /data/local/tmp/usir-https && mkdir -m 700 /data/local/tmp/usir-https'
-"$adb" -s "$serial" push "$work/system_ca.pem" "$work/user_ca.pem" /data/local/tmp/usir-https/ >/dev/null
-on_device "$system_file" "$user_file" <<'SCRIPT'
+trust "$work/system_ca.pem"
+"$adb" -s "$serial" push "$work/user_ca.pem" /data/local/tmp/user_ca.pem >/dev/null
+script_there "$user_file" <<'SCRIPT'
 set -e
-cd /data/local/tmp/usir-https
-module=/apex/com.android.conscrypt/cacerts
-system=/system/etc/security/cacerts
-[ ! -d "$module" ] || system="$module"
-cp -R "$system" cacerts
-cp system_ca.pem "cacerts/$1"
-chown -R root:root cacerts
-chmod 755 cacerts
-chmod 644 cacerts/*
-chcon -R u:object_r:system_file:s0 cacerts
-# The copy with our authority goes on top of the real directory, which nothing
-# can write to.
-if [ "$system" = "$module" ]; then
-  # Android 14 and later: each process sees the module through a mount
-  # namespace, and apps get theirs from zygote.
-  for zygote in $(pidof zygote zygote64); do
-    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/mount -o bind "$PWD/cacerts" "$module"
-    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/ls "$module/$1" >/dev/null
-  done
-else
-  mount -o bind "$PWD/cacerts" "$system"
-fi
-
 # Where the settings of Android put an authority that the user installs.
 installed=/data/misc/user/0/cacerts-added
 mkdir -p "$installed"
-cp user_ca.pem "$installed/$2"
+cp /data/local/tmp/user_ca.pem "$installed/$1"
 chown -R system:system "$installed"
 chmod 755 "$installed"
-chmod 644 "$installed/$2"
+chmod 644 "$installed/$1"
 restorecon -R "$installed"
 SCRIPT
 

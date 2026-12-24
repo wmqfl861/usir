@@ -370,7 +370,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesBlockInviter => '拉黑邀请人';
 
   @override
-  String get communitiesBlockInviterText => '对方也不能再邀请你。这个邀请会一起拒绝。';
+  String get communitiesBlockInviterText => '对方也不能再邀请你。这个邀请会一起拒绝。要举报的话，先举报再拉黑。';
 
   @override
   String get communitiesAppliedText =>
@@ -798,6 +798,46 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesNicknameSaved => '昵称改好了，各个频道过几秒跟着变';
+
+  @override
+  String get communitiesPictureSet => '设置头像';
+
+  @override
+  String get communitiesPictureChange => '换头像';
+
+  @override
+  String get communitiesPictureNew => '换一张';
+
+  @override
+  String get communitiesPictureRemove => '去掉头像';
+
+  @override
+  String get communitiesPictureUnsupported => '这张图片用不了，换一张试试。';
+
+  @override
+  String get communitiesOwnPicture => '我在本群的头像';
+
+  @override
+  String get communitiesOwnPictureThere => '已经设置';
+
+  @override
+  String communitiesOwnPictureText(String name) {
+    return '只用在“$name”里，别处还是你的全局头像。头像不加密，服务器也看得到。';
+  }
+
+  @override
+  String communitiesOwnPictureNoneText(String name) {
+    return '大家看到的是你的全局头像。可以另选一张，只用在“$name”里。头像不加密，服务器也看得到。';
+  }
+
+  @override
+  String get communitiesOwnPictureNote => '换了头像，账号还是同一个';
+
+  @override
+  String get communitiesOwnPictureChanged => '头像换好了，各个频道过几秒跟着变';
+
+  @override
+  String get communitiesOwnPictureRemoved => '头像去掉了，各个频道过几秒跟着变';
 
   @override
   String get communitiesErrorNotFound => '找不到这个社群。链接可能不完整，也可能它已经不在了。';

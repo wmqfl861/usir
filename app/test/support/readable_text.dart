@@ -76,6 +76,48 @@ Future<List<String>> textsThatFade(WidgetTester tester, ui.Image screen) async {
   return faded;
 }
 
+/// Finds the texts, the icons and the fields that lie behind what the phone
+/// puts over the page: the clock, down to [top], or the buttons at the
+/// bottom, which are [bottom] high. A list goes on behind them; its first
+/// and last lines must be in the clear once the user has scrolled there.
+///
+/// Skips what lies below a dialog and what is out of sight.
+List<String> textsBehindBars(
+  WidgetTester tester, {
+  double top = 0,
+  double bottom = 0,
+}) {
+  final screen = Offset.zero & tester.binding.renderViews.single.size;
+  final free = Rect.fromLTRB(
+    screen.left,
+    screen.top + top,
+    screen.right,
+    screen.bottom - bottom,
+  );
+  return [
+    for (final element in [
+      ...find.byType(RichText).evaluate(),
+      ...find.byType(EditableText).evaluate(),
+    ])
+      if (ModalRoute.of(element)?.isCurrent ?? true)
+        if (!_isHidden(element))
+          if (_areaInSight(element.renderObject! as RenderBox).intersect(screen)
+              case final area
+              when area.width >= 1 &&
+                  area.height >= 1 &&
+                  (area.top < free.top || area.bottom > free.bottom))
+            '${_whatIs(element)} at $area',
+  ];
+}
+
+String _whatIs(Element element) => switch (element.widget) {
+  EditableText(:final controller) => 'the field "${controller.text}"',
+  _ => switch (element.findAncestorWidgetOfExactType<Icon>()) {
+    null => '"${(element.widget as RichText).text.toPlainText()}"',
+    final icon => 'icon ${icon.icon}',
+  },
+};
+
 /// Whether something above [element] makes it invisible.
 bool _isHidden(Element element) {
   var hidden = false;

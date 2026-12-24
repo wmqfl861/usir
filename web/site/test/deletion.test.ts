@@ -891,7 +891,7 @@ describe("in English", () => {
     expect(en.wait(60_000)).toBe("1 minute");
     expect(en.wait(7_200_000)).toBe("2 hours");
     expect(en.codeInvalid(1)).toContain("1 try left");
-    expect(en.ownsCommunities(1, "12:00")).toContain("1 community: transfer or close it");
+    expect(en.ownsCommunities(1, "12:00")).toContain("1 community: hand it over or dissolve it");
     expect(zh.wait(59_999)).toBe("60 秒");
     expect(zh.wait(3_600_000)).toBe("1 小时");
   });

@@ -7,6 +7,7 @@ import '../../core_api/generated/api/reports.dart';
 import '../../design/design.dart';
 import '../../shell/core_picture.dart';
 import '../../shell/navigation.dart';
+import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../communities/channels_page.dart';
 import '../communities/community_texts.dart';
@@ -17,6 +18,71 @@ import '../community_admin/admin_page.dart';
 import '../community_admin/person_card.dart';
 import 'l10n/reports_localizations.dart';
 import 'report_texts.dart';
+
+/// The reasons for a report: a tap on one goes on with it.
+class ReasonsSection extends StatelessWidget {
+  const ReasonsSection({super.key, required this.onChosen, this.footer});
+
+  /// Takes the reason.
+  final ValueChanged<ReportReason> onChosen;
+
+  /// An explanation below.
+  final String? footer;
+
+  @override
+  Widget build(BuildContext context) => Section(
+    footer: footer,
+    children: [
+      for (final reason in ReportReason.values)
+        SectionRow(
+          key: Key('report.reason.${reason.name}'),
+          title: reason.label(context),
+          onTap: () => onChosen(reason),
+        ),
+    ],
+  );
+}
+
+/// The field for what the user wants to add to a report. It says so when
+/// that is too long.
+class ReportCommentField extends StatelessWidget {
+  const ReportCommentField({
+    super.key,
+    required this.comment,
+    required this.send,
+    this.advice,
+  });
+
+  /// What they wrote. Whoever builds this builds it again when that changes.
+  final TextEditingController comment;
+
+  /// Sends the report. Its error goes away when the user writes on.
+  final UserAction send;
+
+  /// What to keep in mind while writing.
+  final String? advice;
+
+  @override
+  Widget build(BuildContext context) => LabeledField(
+    label: ReportsLocalizations.of(context).reportsComment,
+    field: (label) => TextField(
+      key: const Key('report.comment'),
+      controller: comment,
+      enabled: !send.running,
+      minLines: 3,
+      maxLines: 8,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: InputDecoration(
+        label: label,
+        alignLabelWithHint: true,
+        helperText: advice,
+        helperMaxLines: 10,
+        errorText: tooLongText(context, comment.text, maxReportComment),
+      ),
+      onChanged: (_) => send.clear(),
+    ),
+  );
+}
 
 /// The picture of somebody in a report, in the same colour as beside their
 /// messages.

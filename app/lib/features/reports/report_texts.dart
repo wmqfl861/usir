@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/reports.dart';
+import '../../generated/usir_error_codes.g.dart';
+import '../common/common.dart';
 import '../communities/community_texts.dart';
 import 'l10n/reports_localizations.dart';
 
@@ -23,6 +25,17 @@ abstract final class ReportErrorCodes {
 
   /// The member, the message or the report is not there.
   static const notFound = 'USIR_CLIENT_NOT_FOUND';
+}
+
+/// The error codes of the reports to the operators of servers
+/// (`ReportsApi`), besides those of the contracts.
+abstract final class OperatorErrorCodes {
+  /// The server has something else in the place of one of the messages than
+  /// this phone shows, or the phone does not have its key.
+  static const messageDiffers = 'USIR_REPORT_MESSAGE_DIFFERS';
+
+  /// The operator of the user's server suspended the account.
+  static const suspended = 'M_USER_SUSPENDED';
 }
 
 /// How the app shows why somebody or something is reported.
@@ -67,5 +80,57 @@ String reportErrorText(BuildContext context, UsirError error) {
     ReportErrorCodes.tooMany => texts.reportsTooMany,
     ReportErrorCodes.notFound => texts.reportsNotFound,
     _ => memberErrorText(context, error),
+  };
+}
+
+/// How the app shows the operators who get a report.
+extension OperatorKindTexts on OperatorKind {
+  /// Who it is.
+  String label(BuildContext context) {
+    final texts = ReportsLocalizations.of(context);
+    return switch (this) {
+      OperatorKind.ownServer => texts.reportsOwnOperator,
+      OperatorKind.communityServer => texts.reportsCommunityOperator,
+      OperatorKind.peerServer => texts.reportsPeerOperator,
+      OperatorKind.directory => texts.reportsProject,
+    };
+  }
+}
+
+/// Why the app cannot tell who would get a report to the operators.
+String operatorErrorText(BuildContext context, UsirError error) {
+  final texts = ReportsLocalizations.of(context);
+  return switch (error.code) {
+    UsirErrorCodes.governanceTargetInvalid => texts.reportsTargetInvalid,
+    OperatorErrorCodes.suspended => texts.reportsSuspended,
+    _ => errorText(context, error),
+  };
+}
+
+/// Why a report to the operators did not go through. It was about a request
+/// for a private chat, or else took along so many [messages].
+String submitErrorText(
+  BuildContext context,
+  UsirError error, {
+  required bool isRequest,
+  required int messages,
+}) {
+  final texts = ReportsLocalizations.of(context);
+  return switch (error) {
+    UsirError(code: OperatorErrorCodes.messageDiffers) =>
+      texts.reportsMessageDiffers,
+    UsirError(code: UsirErrorCodes.governanceTargetInvalid) =>
+      texts.reportsTargetInvalid,
+    // The page makes sure of the rest.
+    UsirError(kind: ErrorKind.invalidInput) => texts.reportsTooManyMessages,
+    UsirError(kind: ErrorKind.notFound) when isRequest =>
+      texts.reportsRequestGone,
+    UsirError(kind: ErrorKind.notFound) when messages > 0 =>
+      texts.reportsMessageGone,
+    UsirError(kind: ErrorKind.notFound) => texts.reportsTargetInvalid,
+    UsirError(kind: ErrorKind.rateLimited) => texts.reportsTooManyToday,
+    UsirError(kind: ErrorKind.network || ErrorKind.unavailable) =>
+      texts.reportsNobodyKnows,
+    _ => operatorErrorText(context, error),
   };
 }

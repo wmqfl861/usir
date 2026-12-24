@@ -16,6 +16,8 @@ import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../directory/card_tags.dart';
 import '../me/own_code_page.dart';
+import '../reports/operator_report_page.dart';
+import '../reports/operator_subject.dart';
 import 'community_page.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
@@ -139,7 +141,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
     // While the user is getting in, the page stays as it is.
     final known = community == null || _enter.running
         ? null
-        : _known(context, community);
+        : _known(context, community, readOnly: readOnly);
     return UsirPage(
       title: texts.communitiesCommunity,
       banner: banner,
@@ -152,6 +154,7 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
                 communityId: widget.communityId,
                 serverName: widget.serverName,
                 card: widget.card,
+                readOnly: readOnly,
                 builder: (context, preview) =>
                     _wayIn(context, preview, readOnly: readOnly),
               ),
@@ -163,7 +166,11 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
 
   /// What to do with a community that the user is in, or cannot join; null
   /// for any other one. Its server is not asked.
-  List<Widget>? _known(BuildContext context, CommunityView community) {
+  List<Widget>? _known(
+    BuildContext context,
+    CommunityView community, {
+    required bool readOnly,
+  }) {
     final texts = CommunitiesLocalizations.of(context);
     final (text, button) = switch (community.state) {
       CommunityState_Member() => (
@@ -198,6 +205,11 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
             context,
             CommunityPage(communityId: community.communityId),
           ),
+        )
+      else
+        ReportCommunityButton(
+          subject: ReportedCommunity.of(community),
+          readOnly: readOnly,
         ),
     ];
   }
@@ -320,12 +332,14 @@ class _Preview extends StatefulWidget {
     required this.communityId,
     required this.serverName,
     required this.card,
+    required this.readOnly,
     required this.builder,
   });
 
   final String communityId;
   final String serverName;
   final DirectoryCard? card;
+  final bool readOnly;
   final List<Widget> Function(BuildContext context, CommunityPreview preview)
   builder;
 
@@ -424,6 +438,14 @@ class _PreviewState extends State<_Preview> {
             )
           else
             const SizedBox(height: 120, child: PageLoading()),
+          if (name != null)
+            ReportCommunityButton(
+              subject: ReportedCommunity(
+                communityId: widget.communityId,
+                name: name,
+              ),
+              readOnly: widget.readOnly,
+            ),
         ],
       );
     },

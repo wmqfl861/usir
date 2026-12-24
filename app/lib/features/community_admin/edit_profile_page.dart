@@ -4,14 +4,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
+import '../../shell/core_scope.dart';
+import '../communities/community_parts.dart';
 import '../communities/community_texts.dart';
 import '../communities/create_page.dart';
 import '../communities/l10n/communities_localizations.dart';
+import '../communities/picture_editor.dart';
+import 'changes.dart';
 import 'l10n/community_admin_localizations.dart';
 import 'setting_page.dart';
 
-/// Lets the owner of a community change its name and what it says about
-/// itself.
+/// Lets the owner of a community change its picture, its name and what it
+/// says about itself. The picture changes at once, the texts together.
 class EditProfilePage extends StatefulWidget {
   const EditProfilePage({super.key, required this.community});
 
@@ -57,6 +61,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
   Widget build(BuildContext context) {
     final texts = CommunityAdminLocalizations.of(context);
     final communities = CommunitiesLocalizations.of(context);
+    final core = CoreScope.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([_name, _description]),
       builder: (context, _) => SettingPage(
@@ -65,6 +70,25 @@ class _EditProfilePageState extends State<EditProfilePage> {
         needs: CommunityAction.editProfile,
         part: null,
         builder: (context, community, {required locked}) => [
+          PictureEditor(
+            kind: AvatarKind.community,
+            avatar: CommunityAvatar.of(
+              community,
+              size: ProfileHeader.avatarSize,
+            ),
+            hasPicture: community.avatar != null,
+            locked: locked,
+            onChange: (path) => changeCommunity(
+              core,
+              community.communityId,
+              CommunityChange.picture(path: path),
+            ),
+            describe: (context, error) => error.code == unconfirmed.code
+                ? texts.adminUnconfirmed
+                : changeErrorText(context, error),
+            changed: texts.adminPictureChanged,
+            removed: texts.adminPictureRemoved,
+          ),
           TextField(
             key: const Key('profile.name'),
             controller: _name,

@@ -158,8 +158,10 @@ fn state_events(items: &[SyncItem], room: &RoomId, event_type: &str) -> usize {
     events.filter(|event| event.event_type == event_type).count()
 }
 
-/// How the account came into rooms and out of them, and that another device
-/// of it has come, comes again as well as long as nobody has stored it.
+/// How the account came into rooms and out of them, that it was invited, and
+/// that another device of it has come, comes again as well as long as nobody
+/// has stored it. What the device knows of an invitation it does not forget
+/// until then.
 pub async fn unstored_changes_of_the_rooms_come_again(harness: &dyn MatrixHarness) {
     let (alice, bob) = (harness.new_account().await, harness.new_account().await);
     let mut rooms = Vec::new();
@@ -179,6 +181,8 @@ pub async fn unstored_changes_of_the_rooms_come_again(harness: &dyn MatrixHarnes
     let joined = plain_room(&alice, Vec::new()).await;
     alice.matrix.invite(&joined, &bob.user_id).await.expect("invite");
     bob.matrix.join(&joined).await.expect("join");
+    let waiting = plain_room(&alice, Vec::new()).await;
+    alice.matrix.invite(&waiting, &bob.user_id).await.expect("invite");
     // It shows its keys with its first sync.
     let other = harness.new_device(&bob).await;
     other.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
@@ -198,18 +202,22 @@ pub async fn unstored_changes_of_the_rooms_come_again(harness: &dyn MatrixHarnes
         let kicked = |item: &&SyncItem| membership_event(item, removed, &bob.user_id, "leave").is_some();
         let kicked = items.iter().filter(kicked).count();
         let created = state_events(&items, &joined, "m.room.create");
+        let invited = items.iter().filter(|item| invited(item, &waiting).is_some()).count();
         let devices = items.iter().filter(|item| **item == SyncItem::OwnDevices).count();
         let expected = if time == "third" {
-            (vec![], 0, 0, 0)
+            (vec![], 0, 0, 0, 0)
         } else {
-            (vec![deleted], 1, 1, 1)
+            (vec![deleted], 1, 1, 1, 1)
         };
-        assert_eq!((gone, kicked, created, devices), expected, "the {time} time: {items:?}");
+        let brought = (gone, kicked, created, invited, devices);
+        assert_eq!(brought, expected, "the {time} time: {items:?}");
         bob = if time == "first" {
             harness.reopen(bob).await
         } else {
             harness.restart(bob).await
         };
+        let creator = bob.matrix.room_creator(&waiting).await;
+        assert_eq!(creator, Ok(Some(alice.user_id.clone())), "after the {time} time");
     }
 }
 

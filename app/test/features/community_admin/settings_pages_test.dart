@@ -3,6 +3,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
@@ -10,11 +12,15 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
+import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/community_admin/edit_profile_page.dart';
 import 'package:usir_app/features/community_admin/join_mode_page.dart';
 import 'package:usir_app/features/community_admin/join_question_page.dart';
 import 'package:usir_app/features/community_admin/retention_page.dart';
 
+import '../communities/pictures.dart';
+import '../conversation/conversations.dart' as talk;
 import 'people.dart';
 
 const _about = '每个周末走一条线，新手友好。';
@@ -26,6 +32,7 @@ TestCommunities _owned({
   int retentionDays = 90,
   bool listed = false,
   int applications = 0,
+  String? picture,
 }) {
   final view = managed(
     role: CommunityRole.owner,
@@ -37,6 +44,7 @@ TestCommunities _owned({
     views: [
       MockCommunity.copyView(
         view,
+        avatar: () => picture,
         description: () => _about,
         settings: MockCommunity.copySettings(
           view.settings!,
@@ -89,10 +97,22 @@ final _save = key('setting.save');
 void main() {
   setUpGoldens();
 
+  late Map<String, Uint8List> files;
+  setUpAll(() async => files = await pictures());
+
   pageGolden(
     'edit_profile',
     page: () => EditProfilePage(community: _owned().inside.current),
     core: () => signedIn(_owned()),
+  );
+  pageGolden(
+    'edit_picture',
+    page: () => EditProfilePage(community: _owned().inside.current),
+    core: () => signedIn(_owned(picture: seaside))..pictures.addAll(files),
+    act: (tester) async {
+      await talk.loadImages(tester);
+      await tapOn(tester, key('picture.change'));
+    },
   );
   pageGolden(
     'join_question',
@@ -254,6 +274,103 @@ void main() {
     expect(canTap(tester, _save), isTrue);
   });
 
+  group('the picture', () {
+    /// Opens the page of [communities] on which the owner changes it.
+    Future<void> open(
+      WidgetTester tester,
+      TestCommunities communities, {
+      SessionPhase phase = SessionPhase.signedIn,
+    }) => pumpPage(
+      tester,
+      signedIn(communities, phase: phase)..pictures.addAll(files),
+      EditProfilePage(community: communities.inside.current),
+    );
+
+    testWidgets('is set, replaced and taken away at once', (tester) async {
+      final now = _owned();
+      String? picture() => now.inside.current.avatar;
+      await open(tester, now);
+      // What the user has written stays, and waits until they save it.
+      await typeInto(tester, key('profile.name'), '周末徒步');
+      await choosePicture(tester, files[seaside]!);
+      expect(cuttingFor(tester), AvatarKind.community);
+      await usePicture(tester);
+      final first = picture();
+      expect(first, isNotNull);
+      expect(picturesShown(tester), [first]);
+      expect(find.text('头像换好了'), findsOneWidget);
+      expect(now.inside.current.name, '周末爬山');
+      expect(find.text('周末徒步'), findsOneWidget);
+
+      await choosePicture(tester, files[portrait]!, wish: '换一张');
+      await usePicture(tester);
+      expect(picture(), isNot(anyOf(isNull, first)));
+      // The copies for the core library are gone.
+      expect(systemOf(tester).written, isEmpty);
+
+      await tapOn(tester, key('picture.change'));
+      await tapOn(tester, find.text('去掉头像'));
+      expect(picture(), isNull);
+      expect(picturesShown(tester), isEmpty);
+      expect(now.inside.changes, hasLength(3));
+
+      await tapOn(tester, _save);
+      expect(now.inside.current.name, '周末徒步');
+    });
+
+    testWidgets('says why it did not change', (tester) async {
+      final now = _owned();
+      await open(tester, now);
+      await choosePicture(tester, files[seaside]!);
+      for (final MapEntry(key: text, value: error) in {
+        '网络': offline,
+        '这张图片用不了': MockCommunityErrors.pictureUnsupported,
+        '社群的文件空间（1 GB）用完了': MockCommunityErrors.noFileSpace(
+          scope: 'community',
+          limitBytes: 1 << 30,
+          usedBytes: 1 << 30,
+        ),
+      }.entries) {
+        now.inside.changeError = error;
+        await tester.tap(key('picture.use'));
+        await letPicturesLoad(
+          tester,
+          until: () => find.textContaining(text).evaluate().isNotEmpty,
+        );
+      }
+      now.inside
+        ..changeError = null
+        ..confirmsChanges = false;
+      await tester.tap(key('picture.use'));
+      await letPicturesLoad(
+        tester,
+        until: () => find.textContaining('它还没有确认').evaluate().isNotEmpty,
+      );
+      expect(now.inside.current.avatar, isNull);
+      expect(systemOf(tester).written, isEmpty);
+    });
+
+    testWidgets('says why it was not taken away', (tester) async {
+      final now = _owned(picture: seaside);
+      now.inside.changeError = offline;
+      await open(tester, now);
+      await tapOn(tester, key('picture.change'));
+      await tapOn(tester, find.text('去掉头像'));
+      expect(find.byType(ErrorNotice), findsOneWidget);
+      expect(now.inside.current.avatar, seaside);
+    });
+
+    testWidgets('stays while the account can only be read', (tester) async {
+      await open(
+        tester,
+        _owned(picture: seaside),
+        phase: SessionPhase.readOnly,
+      );
+      final change = tester.widget<UsirButton>(key('picture.change'));
+      expect(change.onPressed, isNull);
+    });
+  });
+
   group('the name and the description', () {
     testWidgets('are saved one after the other', (tester) async {
       final communities = _owned();
@@ -274,6 +391,11 @@ void main() {
     });
 
     testWidgets('must fit', (tester) async {
+      // The button has to be there to be looked at.
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(400, 1200);
+      addTearDown(tester.view.reset);
       final communities = _owned();
       await pumpPage(
         tester,

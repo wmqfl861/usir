@@ -176,8 +176,9 @@ class UsirFrame extends StatelessWidget {
     supportedLocales: supportedLocales,
     localeListResolutionCallback: (preferred, _) => chooseLocale(preferred),
     localizationsDelegates: localizationsDelegates,
-    builder: (context, child) =>
-        TextSizes(child: builder?.call(context, child) ?? child!),
+    builder: (context, child) => SystemBars(
+      child: TextSizes(child: builder?.call(context, child) ?? child!),
+    ),
     home: home,
   );
 }
