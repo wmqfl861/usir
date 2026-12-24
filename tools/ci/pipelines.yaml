@@ -215,6 +215,8 @@ pipelines:
     - .github/
     # tools/tests checks the requirements trace table.
     - docs/trace/
+    # ... and the tool for the releases of the app.
+    - app/release/
     # ... and that the dev homeservers keep the configuration baseline.
     - server/deploy/dev/compose.yaml
     - server/deploy/dev/synapse/
