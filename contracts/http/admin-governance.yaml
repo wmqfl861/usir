@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.12.0
+  version: 0.13.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -271,17 +271,7 @@ paths:
         suspended (M_INVALID_PARAM), and a deactivated account answers 404.
       parameters:
         - $ref: '#/components/parameters/UserId'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [v]
-              properties:
-                v: {$ref: 'common.yaml#/components/schemas/V'}
-                note: {$ref: '#/components/schemas/Note'}
-                told: {$ref: '#/components/schemas/Told'}
+      requestBody: {$ref: '#/components/requestBodies/NoteAndTold'}
       responses:
         '200': {$ref: '#/components/responses/Account'}
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
@@ -395,15 +385,20 @@ paths:
         reported, and reports received before keep their evidence.
 
 
+        Everybody in it sees that it is being closed and until when; its owner also reads
+        told, never the note (getCommunityClosure of client-governance.yaml).
+
+
         Should freezing or dissolving it fail, the server tries again every minute. A
         community that is being closed already keeps its times: closing it again only
-        changes the note. One that is dissolved answers USIR_COMMUNITY_DISSOLVED, and
-        USIR_COMMUNITY_NOT_FOUND once its members are out, like a room that is not a
-        community's space, such as a channel. A community created on another server cannot
-        be closed here (USIR_GOVERNANCE_NOT_LOCAL): block it instead.
+        replaces the note and told, as updateCommunityClosure does. One that is dissolved
+        answers USIR_COMMUNITY_DISSOLVED, and USIR_COMMUNITY_NOT_FOUND once its members are
+        out, like a room that is not a community's space, such as a channel. A community
+        created on another server cannot be closed here (USIR_GOVERNANCE_NOT_LOCAL): block
+        it instead.
       parameters:
         - $ref: '#/components/parameters/SpaceId'
-      requestBody: {$ref: '#/components/requestBodies/Note'}
+      requestBody: {$ref: '#/components/requestBodies/NoteAndTold'}
       responses:
         '200':
           description: The entry of the list of communities that are being closed.
@@ -427,6 +422,33 @@ paths:
         - USIR_COMMUNITY_NOT_FOUND
         - USIR_COMMUNITY_DISSOLVED
         - USIR_GOVERNANCE_NOT_LOCAL
+    put:
+      operationId: updateCommunityClosure
+      summary: Change what is written about a community that is being closed
+      description: >
+        Replaces the note and told, which are gone when the request has none. The log gets
+        community.note and community.tell for what is different. This never closes a
+        community: 404 (M_NOT_FOUND) when it is not being closed, for example because
+        another operator gave it back meanwhile, and once it is being dissolved.
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      requestBody: {$ref: '#/components/requestBodies/NoteAndTold'}
+      responses:
+        '200':
+          description: The entry of the list of communities that are being closed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, community]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  community: {$ref: '#/components/schemas/ClosingCommunity'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+        '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
     delete:
       operationId: reopenCommunity
       summary: Give a community back that is being closed
@@ -1090,13 +1112,13 @@ components:
     Told:
       type: object
       description: >
-        What the owner of a suspended account reads in the app about why, both optional:
-        the rule that it broke, which the app says in the user's language, and the
-        operator's own words, for example about which content it is and where to write for
-        an appeal. The operator must not say who reported the account.
+        What the owner of a suspended account, or of a community that is being closed, reads
+        in the app about why, both optional: the rule that was broken, which the app says in
+        the user's language, and the operator's own words, for example about which content
+        it is and where to write for an appeal. The operator must not say who reported it.
       properties:
         reason: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
-        message: {$ref: 'client-governance.yaml#/components/schemas/SuspensionMessage'}
+        message: {$ref: 'client-governance.yaml#/components/schemas/OperatorMessage'}
     ReportOutcome:
       description: >
         no_action: nothing wrong was found. action_taken: something was done, for
@@ -1343,6 +1365,9 @@ components:
           maxLength: 64
           description: The community's name when it was closed, if it had one; U+FFFD stands for U+0000.
         note: {$ref: '#/components/schemas/Note'}
+        told:
+          description: Absent when the owner is told nothing.
+          $ref: '#/components/schemas/Told'
         closed_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         dissolves_ts:
           description: Until when it can be given back. It is dissolved then, or a few minutes later.
@@ -1414,6 +1439,7 @@ components:
             - community.reopen
             - community.block
             - community.note
+            - community.tell
             - community.unblock
             - media.view
             - media.quarantine
@@ -1445,7 +1471,8 @@ components:
           type: string
           description: >
             The operator's note, if there was one; for config.set the new value as JSON,
-            for account.tell a Told as JSON, {} when the owner is told nothing any more.
+            for account.tell and community.tell a Told as JSON, {} when the owner is told
+            nothing any more.
             Never message content.
     AnnouncementId:
       type: string
@@ -1491,6 +1518,17 @@ components:
             properties:
               v: {$ref: 'common.yaml#/components/schemas/V'}
               note: {$ref: '#/components/schemas/Note'}
+    NoteAndTold:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [v]
+            properties:
+              v: {$ref: 'common.yaml#/components/schemas/V'}
+              note: {$ref: '#/components/schemas/Note'}
+              told: {$ref: '#/components/schemas/Told'}
     Announcement:
       required: true
       content:

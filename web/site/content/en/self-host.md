@@ -217,7 +217,7 @@ This is what you can do:
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
-The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
+The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. When you close a community, you can choose a reason and write a few words to its owner. Nobody else gets to know them, and you can still change them in that list. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
 
 While an account is suspended, its app sends nothing in private chats. A modified app can ignore that, though, and go on in the chats it already has: those messages go straight from phone to phone, past your server, so you cannot stop them. Ask the person who is harassed to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
 

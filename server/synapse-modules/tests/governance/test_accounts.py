@@ -26,13 +26,8 @@ from usir_synapse.common.testing import (
 )
 from usir_synapse.common.tunables import TunableError
 from usir_synapse.governance import Governance
-from usir_synapse.governance.accounts import (
-    MESSAGE_MAX,
-    PAGE_SIZE,
-    Sanction,
-    Told,
-    decode_cursor,
-)
+from usir_synapse.governance.accounts import PAGE_SIZE, Sanction, decode_cursor
+from usir_synapse.governance.told import MESSAGE_MAX, Told
 from usir_synapse.governance.usage import DAY_MS
 
 HERE = "hs1.usir.test"

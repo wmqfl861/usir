@@ -168,6 +168,7 @@ OPEN = {
         POST /publicRooms
         POST /user_directory/search
         GET /_usir/client/v1/communities/preview
+        GET /_usir/client/v1/communities/{space_id}/closure
         GET /_usir/client/v1/directory/categories
         POST /_usir/client/v1/directory/search
         GET /_usir/client/v1/directory/communities/{space_id}

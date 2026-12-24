@@ -21,7 +21,7 @@ import {
   loginGuardNotice,
 } from "./strings.ts";
 import { Before, Owned } from "./subject.tsx";
-import { type Suspension, SuspensionForm, ToldNote } from "./suspension.tsx";
+import { ToldForm, ToldNote, type Written } from "./told.tsx";
 import { ConfirmForm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
 export interface AccountsPageProps {
@@ -261,7 +261,7 @@ function AccountEntry({
     note === "" ? { v: 1 } : { v: 1, note };
 
   /** For an account that is suspended already, only what is written about it changes. */
-  const suspend = (suspension: Suspension) => run("PUT", `${path}/suspension`, suspension);
+  const suspend = (written: Written) => run("PUT", `${path}/suspension`, written);
 
   const removeGuard = async (note: string) => {
     guard.clear();
@@ -298,7 +298,7 @@ function AccountEntry({
           ` · ${A.tierUpgrade(formatTime(account.tier_upgrade_ts))}`}
       </p>
       {(account.state === "suspended" || account.told !== undefined) && (
-        <ToldNote told={account.told ?? {}} />
+        <ToldNote about="account" told={account.told ?? {}} />
       )}
       {account.note !== undefined && <p class="note">{C.note(account.note)}</p>}
       {detailed ? (
@@ -331,19 +331,21 @@ function AccountEntry({
       <Failure text={guard.failure} />
       {guardRemoved && <p class="state">{A.guardRemoved}</p>}
       {action === "suspend" && (
-        <SuspensionForm
+        <ToldForm
+          about="account"
           label={A.suspend}
-          account={account}
+          written={account}
           onSubmit={suspend}
           onCancel={() => setAction(null)}
         >
           <Hints of={A.suspendHints} />
-        </SuspensionForm>
+        </ToldForm>
       )}
       {action === "note" && (
-        <SuspensionForm
+        <ToldForm
+          about="account"
           label={C.confirm}
-          account={account}
+          written={account}
           onSubmit={suspend}
           onCancel={() => setAction(null)}
         />

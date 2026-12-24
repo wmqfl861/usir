@@ -5,6 +5,7 @@ two steps: frozen first, dissolved when the days are over."""
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -29,6 +30,7 @@ from usir_synapse.governance.communities import (
     FROZEN,
     NAME,
     PAGE_SIZE,
+    SETTINGS,
     TASK,
     TASK_INTERVAL_MS,
 )
@@ -45,6 +47,10 @@ FOREIGN_ROOM = "!" + "g" * 43
 UNKNOWN = "!" + "u" * 43
 SERVICE_HERE = f"@usir:{HERE}"
 SERVICE_THERE = "@usir:hs2.usir.test"
+OWNER = f"@u{'o' * 16}:{HERE}"
+MEMBER = f"@u{'m' * 16}:{HERE}"
+#: What an operator tells the owner.
+TOLD = {"reason": "spam", "message": "全是广告。\n要申诉就写信来"}
 
 
 @dataclass
@@ -67,6 +73,7 @@ class Api(FakeModuleApi):
             FOREIGN_ROOM: {(CREATE, ""): Event(SERVICE_THERE)},
         }
         self.add_community(SPACE, "Night owls")
+        self.put(SPACE, SETTINGS, {"v": 1, "owner": OWNER})
         self.add_community(OTHER_SPACE)
 
     def add_community(self, space_id: str, name: str | None = None) -> None:
@@ -194,9 +201,27 @@ class Admin:
         except SynapseError as e:
             return e.code, e.error_dict(None)
 
-    def close(self, space_id: str, note: str | None = None) -> tuple[int, dict[str, Any]]:
-        body = {"v": 1} if note is None else {"v": 1, "note": note}
+    def close(
+        self, space_id: str, note: str | None = None, told: Any = None
+    ) -> tuple[int, dict[str, Any]]:
+        body: dict[str, Any] = {"v": 1}
+        body |= {} if note is None else {"note": note}
+        body |= {} if told is None else {"told": told}
         return self.request("POST", f"/communities/{quote(space_id, safe='')}/closure", body)
+
+    def write(self, space_id: str, **words: Any) -> tuple[int, dict[str, Any]]:
+        path = f"/communities/{quote(space_id, safe='')}/closure"
+        return self.request("PUT", path, {"v": 1, **words})
+
+    def asks(self, user_id: str, space_id: str = SPACE) -> tuple[int, dict[str, Any]]:
+        """What the server tells one of its accounts about the closing of a community."""
+        path = f"{constants.HTTP_CLIENT_V1}/communities/{quote(space_id, safe='')}/closure"
+        token = self.api.login(user_id[1:].split(":")[0])
+        request = FakeRequest("GET", path, access_token=token)
+        try:
+            return resolve(self.module.ctx.router.dispatch(Group.CLIENT, request))  # type: ignore[arg-type]
+        except SynapseError as e:
+            return e.code, e.error_dict(None)
 
     def reopen(self, space_id: str) -> tuple[int, dict[str, Any]]:
         return self.request("DELETE", f"/communities/{quote(space_id, safe='')}/closure")
@@ -291,7 +316,7 @@ def test_rooms_that_are_not_a_community_are_not_found(admin: Admin, room_id: str
 
 @pytest.mark.parametrize("space_id", ["no-bang", "!", "!" + "a" * 255, "!bad id"])
 def test_malformed_space_ids_are_refused(admin: Admin, space_id: str) -> None:
-    for st, res in (admin.close(space_id), admin.reopen(space_id)):
+    for st, res in (admin.close(space_id), admin.write(space_id), admin.reopen(space_id)):
         assert (st, res["errcode"]) == (400, "M_INVALID_PARAM")
     assert admin.rows() == []
 
@@ -300,6 +325,7 @@ def test_closing_needs_the_admin_session(admin: Admin) -> None:
     closure = f"/communities/{quote(SPACE, safe='')}/closure"
     for method, path, body in (
         ("POST", closure, {"v": 1}),
+        ("PUT", closure, {"v": 1}),
         ("DELETE", closure, None),
         ("GET", "/closing_communities", None),
     ):
@@ -323,6 +349,142 @@ def test_closing_it_again_only_changes_the_note(admin: Admin) -> None:
         ("community.close", SPACE, "illegal content"),
         ("community.note", SPACE, "asked by a court"),
     ]
+
+
+def test_what_is_written_about_it_changes_and_nothing_else(admin: Admin) -> None:
+    community = admin.close(SPACE, "for us", TOLD)[1]["community"]
+    frozen = admin.wp2.frozen(SPACE)
+    admin.api.advance(DAY_MS)
+    # Even when WP2 could do nothing now.
+    admin.wp2.error = RuntimeError("not now")
+    for words in ({"note": "asked by a court", "told": TOLD}, {"told": {"reason": "scam"}}, {}):
+        kept = {key: community[key] for key in ("space_id", "name", "closed_ts", "dissolves_ts")}
+        assert admin.write(SPACE, **words) == (200, {"v": 1, "community": {**kept, **words}})
+        assert admin.closing() == [{**kept, **words}]
+    assert admin.wp2.frozen(SPACE) == frozen
+    assert [action[1:] for action in admin.actions()] == [
+        ("community.close", SPACE, "for us"),
+        ("community.tell", SPACE, json.dumps(TOLD, ensure_ascii=False)),
+        ("community.note", SPACE, "asked by a court"),
+        ("community.note", SPACE, None),
+        ("community.tell", SPACE, '{"reason": "scam"}'),
+        ("community.tell", SPACE, "{}"),
+    ]
+
+
+def test_writing_about_it_never_closes_it(admin: Admin) -> None:
+    def nothing(space_id: str) -> bool:
+        status, body = admin.write(space_id, note="late", told=TOLD)
+        return (status, body["errcode"]) == (404, "M_NOT_FOUND")
+
+    assert nothing(SPACE) and nothing(CHANNEL) and nothing(UNKNOWN)
+    # Another operator was faster and gave it back.
+    admin.close(SPACE)
+    admin.reopen(SPACE)
+    assert nothing(SPACE) and admin.rows() == [] and admin.wp2.frozen(SPACE) is None
+    # Not even while that has not worked yet.
+    admin.close(SPACE)
+    admin.wp2.error = RuntimeError("not now")
+    admin.reopen(SPACE)
+    assert nothing(SPACE) and admin.rows() == [(SPACE, "reopening")]
+    # And once it is being dissolved, it is too late.
+    admin.close(SPACE)
+    admin.round_after(7 * DAY_MS)
+    assert nothing(SPACE) and admin.rows() == [(SPACE, "dissolving")]
+    assert {action[1] for action in admin.actions()} == {"community.close", "community.reopen"}
+
+
+# ---- What its owner is told ----
+
+
+def test_the_owner_learns_why_it_is_being_closed(admin: Admin) -> None:
+    times = {"closed_ts": admin.now, "dissolves_ts": admin.now + 7 * DAY_MS}
+    status, body = admin.close(SPACE, "seen in report r_1, reported by Bob", TOLD)
+    assert status == 200 and body["community"]["told"] == TOLD
+    assert admin.closing() == [body["community"]]
+    admin.api.advance(DAY_MS)
+    # And not the note.
+    assert admin.asks(OWNER) == (200, {"v": 1, "closure": {**times, **TOLD}})
+    actions = admin.actions()
+    assert [action[1:3] for action in actions] == [
+        ("community.close", SPACE),
+        ("community.tell", SPACE),
+    ]
+    assert json.loads(actions[1][3] or "") == TOLD
+
+
+def test_an_operator_may_say_nothing(admin: Admin) -> None:
+    times = {"closed_ts": admin.now, "dissolves_ts": admin.now + 7 * DAY_MS}
+    for told in (None, {}, {"reason": None, "message": None}):
+        assert "told" not in admin.close(SPACE, "for us", told)[1]["community"]
+        assert admin.asks(OWNER) == (200, {"v": 1, "closure": times})
+    assert admin.actions() == [("ak", "community.close", SPACE, "for us")]
+
+
+def test_what_the_owner_is_told_can_be_changed(admin: Admin) -> None:
+    admin.close(SPACE, "for us", TOLD)
+    times = {"closed_ts": admin.now, "dissolves_ts": admin.now + 7 * DAY_MS}
+    admin.api.advance(DAY_MS)
+    corrected = {**TOLD, "reason": "scam"}
+    for told in (corrected, corrected, None):
+        status, body = admin.close(SPACE, "for us", told)
+        assert status == 200 and body["community"].get("told") == told
+        assert admin.asks(OWNER) == (200, {"v": 1, "closure": {**times, **(told or {})}})
+    # What is as before is not an action.
+    actions = admin.actions()
+    assert [action[1] for action in actions] == ["community.close"] + ["community.tell"] * 3
+    assert [json.loads(action[3] or "") for action in actions[1:]] == [TOLD, corrected, {}]
+
+
+@pytest.mark.parametrize("told", ["spam", {"reason": "Not a reason"}, {"message": " \n"}])
+def test_malformed_words_close_nothing(admin: Admin, told: Any) -> None:
+    status, body = admin.close(SPACE, None, told)
+    assert (status, body["errcode"]) == (400, "M_INVALID_PARAM")
+    assert admin.rows() == [] and admin.wp2.frozen(SPACE) is None
+    admin.close(SPACE, None, TOLD)
+    assert admin.write(SPACE, told=told)[1]["errcode"] == "M_INVALID_PARAM"
+    assert admin.closing()[0]["told"] == TOLD
+
+
+def test_nobody_else_is_told(admin: Admin, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("DEBUG")
+    admin.close(SPACE, None, TOLD)
+    nothing = admin.asks(MEMBER)
+    assert (nothing[0], nothing[1]["errcode"]) == (404, "M_NOT_FOUND")
+    # The same for one that nobody closes, for one without settings, and for no community.
+    for user_id, space_id in ((OWNER, OTHER_SPACE), (OWNER, UNKNOWN), (OWNER, CHANNEL)):
+        assert admin.asks(user_id, space_id) == nothing
+    admin.close(OTHER_SPACE, None, TOLD)
+    assert admin.asks(OWNER, OTHER_SPACE) == nothing
+    assert admin.asks(OWNER, "!bad id")[0] == 400
+    assert "全是广告" not in caplog.text
+
+
+def test_nothing_of_a_closing_that_was_taken_back_comes_back(admin: Admin) -> None:
+    admin.close(SPACE, None, TOLD)
+    admin.wp2.error = RuntimeError("not now")
+    admin.reopen(SPACE)
+    # It is still frozen, but the operator has decided.
+    assert admin.asks(OWNER)[0] == 404
+    admin.wp2.error = None
+    admin.round_after()
+    assert admin.asks(OWNER)[0] == 404
+    assert "told" not in admin.close(SPACE)[1]["community"]
+    assert not TOLD.keys() & admin.asks(OWNER)[1]["closure"].keys()
+
+
+def test_the_owner_can_ask_until_it_is_dissolved(admin: Admin) -> None:
+    admin.close(SPACE, None, TOLD)
+    admin.wp2.error = RuntimeError("not now")
+    admin.round_after(7 * DAY_MS)
+    assert admin.rows() == [(SPACE, "dissolving")]
+    assert admin.asks(OWNER)[1]["closure"].items() >= TOLD.items()
+    admin.wp2.error = None
+    admin.round_after()
+    assert admin.wp2.dissolved(SPACE) and admin.asks(OWNER)[0] == 404
+
+
+# ---- Taking it back ----
 
 
 def test_the_community_is_given_back(admin: Admin) -> None:
