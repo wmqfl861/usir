@@ -890,6 +890,222 @@ abstract class MeasureLocalizations {
   /// In zh, this message translates to:
   /// **'这台服务器不能定时发消息，这一项测不了。请填我们给你的测试服务器。'**
   String get measureNothingLater;
+
+  /// A measurement: whether two phones connect without a server in between. Also the title of its page.
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机直连'**
+  String get measureDirect;
+
+  /// What the measurement of direct connections is for.
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机能不能直接连上、要多久。要两个人一起，约 2 分钟'**
+  String get measureDirectAbout;
+
+  /// Explains the measurement of direct connections, at the top of its page.
+  ///
+  /// In zh, this message translates to:
+  /// **'要两个人、两台手机，各用各的网络：一台等着，另一台去连 20 次，约 2 分钟。连上以后，两台手机彼此看得到对方的 IP 地址。结果里没有它，只有你们各自写的网络。'**
+  String get measureDirectHow;
+
+  /// Why a test account is made before the measurement of direct connections.
+  ///
+  /// In zh, this message translates to:
+  /// **'先在测试服务器上建一个只用一次的账号，两台手机都要建。'**
+  String get measureDirectPrepare;
+
+  /// Heading above the choice between mainland China and elsewhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机在哪里'**
+  String get measurePlace;
+
+  /// Choice: the phone is in mainland China.
+  ///
+  /// In zh, this message translates to:
+  /// **'中国大陆'**
+  String get measureInMainland;
+
+  /// Choice: the phone is not in mainland China.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他地方'**
+  String get measureElsewhere;
+
+  /// Heading above the choice of what a phone does in the measurement of direct connections.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机做什么'**
+  String get measureRole;
+
+  /// Choice: the phone waits for connections.
+  ///
+  /// In zh, this message translates to:
+  /// **'等着对方来连'**
+  String get measureRoleWait;
+
+  /// Choice: the phone makes the connections and measures them.
+  ///
+  /// In zh, this message translates to:
+  /// **'去连对方，记下结果'**
+  String get measureRoleConnect;
+
+  /// Name of the ID that the other tester has to type in; a tap copies it.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机的测试账号'**
+  String get measureTestAccount;
+
+  /// What the tester does with the ID of the test account.
+  ///
+  /// In zh, this message translates to:
+  /// **'发给对方，请对方填上。不要发给别人：知道它的人也能来连，看得到这台手机的 IP 地址。'**
+  String get measureTestAccountAbout;
+
+  /// Button: from now on the other phone can connect to this one.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始等'**
+  String get measureWait;
+
+  /// Name of the progress bar while the phone waits for connections.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在等对方来连，请不要离开这个 App'**
+  String get measureWaiting;
+
+  /// How often another phone has connected to this one while it waits.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, =0{还没有连上过} other{连上过 {count} 次}}'**
+  String measureWaitingCount(int count);
+
+  /// Name of the field for the ID that the other phone shows.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的测试账号'**
+  String get measureOtherAccount;
+
+  /// Where to find the ID of the other phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'写在对方手机的这一页上，以 @ 开头'**
+  String get measureOtherAccountHelper;
+
+  /// Error: what the tester typed in is not the ID of an account.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是测试账号。请让对方点一下账号，复制以后发给你。'**
+  String get measureOtherAccountWrong;
+
+  /// Error: `USIR_DIAGNOSTICS_NOBODY_THERE`.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的手机没有回答。请对方点“开始等”，留在这一页上；再核对一下账号。'**
+  String get measureNobodyThere;
+
+  /// What it means to leave the page while the phone waits for connections.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方就连不上这台手机了。'**
+  String get measureLeaveWaiting;
+
+  /// Button: logs out of the account that was made for the tests.
+  ///
+  /// In zh, this message translates to:
+  /// **'测完了，退出测试账号'**
+  String get measureEndAccount;
+
+  /// How many connections went straight from phone to phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'直接连上'**
+  String get measureSumDirect;
+
+  /// How many connections went through a relay.
+  ///
+  /// In zh, this message translates to:
+  /// **'经中继连上'**
+  String get measureSumRelayed;
+
+  /// How many connections failed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有连上'**
+  String get measureSumFailed;
+
+  /// How many connections came up fast enough.
+  ///
+  /// In zh, this message translates to:
+  /// **'{limit}内连上'**
+  String measureSumInTime(String limit);
+
+  /// How many of all connections.
+  ///
+  /// In zh, this message translates to:
+  /// **'{part} / {total} 次'**
+  String measureSumOf(int part, int total);
+
+  /// Step `p2p_answer` (core/usir-measure): from the offer until the answer, by way of the servers.
+  ///
+  /// In zh, this message translates to:
+  /// **'等到对方应答'**
+  String get measureStepP2pAnswer;
+
+  /// Step `p2p_candidates` (core/usir-measure): until the phone knows all addresses that it can be reached at.
+  ///
+  /// In zh, this message translates to:
+  /// **'找齐自己的网络地址'**
+  String get measureStepP2pCandidates;
+
+  /// Step `p2p_handshake` (core/usir-measure).
+  ///
+  /// In zh, this message translates to:
+  /// **'从应答到连通'**
+  String get measureStepP2pHandshake;
+
+  /// Step `p2p_direct` (core/usir-measure): all of it, for a connection from phone to phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'直接连上，全程'**
+  String get measureStepP2pDirect;
+
+  /// Step `p2p_relayed` (core/usir-measure): all of it, for a connection through a relay.
+  ///
+  /// In zh, this message translates to:
+  /// **'经中继连上，全程'**
+  String get measureStepP2pRelayed;
+
+  /// Step `p2p_direct_rtt` (core/usir-measure): a small message there and back.
+  ///
+  /// In zh, this message translates to:
+  /// **'直连时一来一回'**
+  String get measureStepP2pDirectRtt;
+
+  /// Step `p2p_relayed_rtt` (core/usir-measure): a small message there and back.
+  ///
+  /// In zh, this message translates to:
+  /// **'经中继时一来一回'**
+  String get measureStepP2pRelayedRtt;
+
+  /// Why a connection failed: `USIR_P2P_CONNECT_FAILED`.
+  ///
+  /// In zh, this message translates to:
+  /// **'两台手机之间没有通的路'**
+  String get measureErrorNoPath;
+
+  /// Why a connection failed: `USIR_P2P_PEER_LEFT`.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方中断了'**
+  String get measureErrorPeerLeft;
+
+  /// Why a connection failed: `USIR_P2P_UNREACHABLE`.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求送不到对方'**
+  String get measureErrorPeerUnreachable;
 }
 
 class _MeasureLocalizationsDelegate

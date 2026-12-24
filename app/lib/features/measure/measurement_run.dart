@@ -31,6 +31,7 @@ class MeasurementRun extends ChangeNotifier {
 
   MeasurementTask? _task;
   var _written = 0;
+  var _inMainland = false;
   bool _disposed = false;
 
   /// Whether it is running.
@@ -38,15 +39,18 @@ class MeasurementRun extends ChangeNotifier {
 
   /// Runs what [start] starts, and completes when it has ended and the
   /// results are in the file of [label], those from before an error too.
+  /// [inMainland] as for [MeasurementLog.add].
   Future<void> run(
     String label,
-    Future<MeasurementTask> Function() start,
-  ) async {
+    Future<MeasurementTask> Function() start, {
+    bool inMainland = false,
+  }) async {
     final model = await phone.model();
     final task = await start();
     results.clear();
     progress = null;
     _written = 0;
+    _inMainland = inMainland;
     _task = task;
     _changed();
     await phone.keepScreenOn(on: true);
@@ -82,7 +86,7 @@ class MeasurementRun extends ChangeNotifier {
   void _write(String label, PhoneModel model) {
     final more = results.sublist(_written);
     try {
-      log.add(label, more, phone: model);
+      log.add(label, more, phone: model, inMainland: _inMainland);
       _written = results.length;
     } on FileSystemException {
       // A few kilobytes fail for one reason only.

@@ -11,11 +11,13 @@ use std::{fs, io};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use usir_core::OsRng;
 use usir_core::account::{Account, KeptLogin, kept_login};
 use usir_core::login::Logins;
+use usir_core::online::Connection;
+use usir_core::{Online, OsRng};
 use usir_matrix::Requests;
 use usir_security::stored_key::StoredKey;
+use usir_types::clock::timeout;
 use usir_types::error::codes::M_FORBIDDEN;
 use usir_types::identity::MnemonicLanguage;
 use usir_types::server_api::{KeyLogin, LoginMethod};
@@ -47,6 +49,12 @@ const PLAN: &str = "plan.json";
 /// milliseconds since the epoch. No other app than the measuring one makes it.
 const ARRIVED: &str = "arrived";
 
+/// How long the first sync of a new account may take.
+const FIRST_SYNC: Duration = Duration::from_secs(60);
+
+/// So many messages for later does Synapse keep for one account.
+const MOST_MESSAGES: u32 = 100;
+
 /// Nobody writes the words down.
 const LANGUAGE: MnemonicLanguage = MnemonicLanguage::English;
 
@@ -69,6 +77,8 @@ pub struct Phone<'a> {
     pub account: &'a Account,
     /// How the app logs in.
     pub logins: &'a Logins,
+    /// What works for the account once it is logged in.
+    pub online: &'a Online,
     /// Where the token of the login is.
     pub secrets: &'a Arc<dyn SecretStore>,
     /// The time.
@@ -92,7 +102,7 @@ impl Phone<'_> {
                 return Err(in_use());
             }
             if state.login.is_some() {
-                return Ok(());
+                return self.set_up_identity().await;
             }
             // The server has ended the login, and with it the tests before.
             self.end().await?;
@@ -114,7 +124,24 @@ impl Phone<'_> {
             .map_err(|e| storage(&e))?;
         // Nobody needs this account after the tests.
         self.account.key_is_backed_up(key.user_id()).await?;
-        self.logins.register_key(invite_code).await
+        self.logins.register_key(invite_code).await?;
+        self.set_up_identity().await
+    }
+
+    /// Makes the account's encryption identity, unless there is one: nobody
+    /// sends anything to a phone that no identity vouches for. The app does
+    /// that on its own, but tries again only after a while, and the tester
+    /// waits to hear whether it worked.
+    async fn set_up_identity(&self) -> Result<()> {
+        let mut connection = self.online.connection();
+        // What the account has comes with the first sync.
+        let synced = connection.wait_for(|now| *now == Connection::Connected);
+        let synced = timeout(self.clock, FIRST_SYNC, synced).await?;
+        synced.map_err(|_| UsirError::closed("the app is closing"))?;
+        self.online
+            .with(|modules| async move { modules.identity.set_up().await })
+            .await
+            .map(drop)
     }
 
     /// Ends the tests: the account logs out, and nothing stays on the phone.
@@ -138,8 +165,8 @@ impl Phone<'_> {
     }
 
     /// Has the server send `messages` messages over `time`
-    /// ([`notices::plan`]). Fails with [`codes::NOTHING_LATER`] when it does
-    /// not do so.
+    /// ([`notices::plan`]), at most [`MOST_MESSAGES`]. Fails with
+    /// [`codes::NOTHING_LATER`] when it does not do so.
     pub async fn start_notices(
         &self,
         way: Way,
@@ -149,6 +176,9 @@ impl Phone<'_> {
     ) -> Result<()> {
         if !self.has_its_account() {
             return Err(UsirError::no_session());
+        }
+        if messages > MOST_MESSAGES {
+            return Err(UsirError::invalid_input("more messages than a server keeps"));
         }
         let mine = self.login().await?;
         let receiver = Server::of(&mine)?;

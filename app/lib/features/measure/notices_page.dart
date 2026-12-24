@@ -3,24 +3,21 @@
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/diagnostics.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/push.dart';
 import '../../design/design.dart';
-import '../../generated/usir_error_codes.g.dart';
 import '../../platform/push.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/user_action.dart';
-import '../account/login_texts.dart';
 import '../common/common.dart';
-import 'connection_page.dart';
 import 'l10n/measure_localizations.dart';
 import 'measure_kit.dart';
 import 'measurement_log.dart';
 import 'measuring.dart';
 import 'step_rows.dart';
+import 'test_account.dart';
 
 /// Measures whether the phone hears of messages while nobody looks at it, and
 /// how late (`core/usir-measure/src/notices.rs`). The tester closes the app
@@ -43,9 +40,6 @@ class NoticesPage extends StatefulWidget {
 }
 
 class _NoticesPageState extends State<NoticesPage> {
-  late final _server = TextEditingController(
-    text: widget.kit.settings.serverName ?? Uri.tryParse(measureServer)?.host,
-  );
   final _inviteCode = TextEditingController();
   late final _phoneSettings = TextEditingController(
     text: widget.kit.settings.phoneSettings,
@@ -73,7 +67,6 @@ class _NoticesPageState extends State<NoticesPage> {
 
   @override
   void dispose() {
-    _server.dispose();
     _inviteCode.dispose();
     _phoneSettings.dispose();
     _reading.dispose();
@@ -90,21 +83,10 @@ class _NoticesPageState extends State<NoticesPage> {
     _test = await _diagnostics.noticeTest();
   });
 
-  String? get _code => switch (_inviteCode.text.trim()) {
-    '' => null,
-    final code => code,
-  };
-
-  Future<void> _prepare() async {
-    FocusScope.of(context).unfocus();
-    final kit = widget.kit;
-    final server = _server.text.trim();
-    _file = null;
-    await _working.run(() async {
-      kit.settings = kit.settings.copyWith(serverName: server);
-      await _diagnostics.prepareTestAccount(server: server, inviteCode: _code);
-    });
+  Future<void> _made() async {
     await _read();
+    // The results of the test before are among those of the first page.
+    if (_test is! NoticeTest_None) _file = null;
   }
 
   Future<void> _start(NoticeTestWay way) async {
@@ -119,7 +101,7 @@ class _NoticesPageState extends State<NoticesPage> {
         way: way,
         messages: length.messages,
         minutes: length.time.inMinutes,
-        inviteCode: _code,
+        inviteCode: _inviteCode.trimmed,
       );
     });
     await _read();
@@ -182,7 +164,6 @@ class _NoticesPageState extends State<NoticesPage> {
         listenable: Listenable.merge([
           _reading,
           _working,
-          _server,
           _phoneSettings,
           widget.push.ways,
           widget.push.problem,
@@ -217,21 +198,7 @@ class _NoticesPageState extends State<NoticesPage> {
         StepRows(results: _results),
       ] else
         NoticeCard(text: texts.measureNoticesHow),
-      _field(
-        key: const Key('measure.serverName'),
-        controller: _server,
-        label: texts.measureServerName,
-        helper: texts.measureServerNameHelper,
-        keyboard: TextInputType.url,
-      ),
-      _inviteCodeField(),
-      ..._error(),
-      UsirButton(
-        key: const Key('measure.prepare'),
-        label: texts.measurePrepare,
-        busy: _working.running,
-        onPressed: _server.text.trim().isEmpty ? null : _prepare,
-      ),
+      TestAccountForm(kit: widget.kit, inviteCode: _inviteCode, onMade: _made),
     ];
   }
 
@@ -280,13 +247,14 @@ class _NoticesPageState extends State<NoticesPage> {
             ),
         ],
       ),
-      _field(
+      MeasureField(
         key: const Key('measure.phoneSettings'),
         controller: _phoneSettings,
         label: texts.measurePhoneSettings,
         helper: texts.measurePhoneSettingsHelper,
+        enabled: !_working.running,
       ),
-      _inviteCodeField(),
+      InviteCodeField(controller: _inviteCode, enabled: !_working.running),
       ..._error(),
       UsirButton(
         key: const Key('measure.start'),
@@ -385,34 +353,6 @@ class _NoticesPageState extends State<NoticesPage> {
     );
   }
 
-  Widget _field({
-    required Key key,
-    required TextEditingController controller,
-    required String label,
-    required String helper,
-    TextInputType? keyboard,
-  }) => LabeledField(
-    label: label,
-    field: (label) => TextField(
-      key: key,
-      controller: controller,
-      enabled: !_working.running,
-      autocorrect: false,
-      keyboardType: keyboard,
-      decoration: InputDecoration(label: label, helperText: helper),
-    ),
-  );
-
-  Widget _inviteCodeField() {
-    final texts = MeasureLocalizations.of(context);
-    return _field(
-      key: const Key('measure.inviteCode'),
-      controller: _inviteCode,
-      label: texts.measureInviteCode,
-      helper: texts.measureInviteCodeHelper,
-    );
-  }
-
   Widget _discardButton() => UsirButton(
     key: const Key('measure.discard'),
     label: MeasureLocalizations.of(context).measureNoticesDiscard,
@@ -426,19 +366,12 @@ class _NoticesPageState extends State<NoticesPage> {
       ActionError(action: _working, describe: _errorText),
   ];
 
-  String _errorText(BuildContext context, UsirError error) {
-    final texts = MeasureLocalizations.of(context);
-    return switch (error.code) {
-      'USIR_DIAGNOSTICS_BUSY' => texts.measureBusy,
-      'USIR_DIAGNOSTICS_ACCOUNT_IN_USE' => texts.measureAccountInUse,
-      'USIR_DIAGNOSTICS_NOTHING_LATER' => texts.measureNothingLater,
-      UsirErrorCodes.authInviteCodeRequired ||
-      UsirErrorCodes.authInviteCodeInvalid => logInErrorText(
-        context,
-        error,
-        LoginMethod.key,
-      ),
-      _ => serverErrorText(context, error, _server.text.trim()),
-    };
-  }
+  String _errorText(BuildContext context, UsirError error) =>
+      error.code == 'USIR_DIAGNOSTICS_NOTHING_LATER'
+      ? MeasureLocalizations.of(context).measureNothingLater
+      : testAccountErrorText(
+          context,
+          error,
+          widget.kit.settings.serverName ?? '',
+        );
 }

@@ -129,6 +129,27 @@ List<Measurement> connectionRound(int round) => [
   measured('stun_tcp_443', 46.0 + round, round: round),
 ];
 
+/// Round [round] of connecting to another phone: every fifth one went through
+/// a relay, which took too long once, and one failed.
+List<Measurement> directRound(int round) {
+  Measurement step(String step, double ms, {String? error}) =>
+      measured(step, ms, round: round, error: error);
+  final answer = step('p2p_answer', 210.0 + round);
+  if (round == 7) {
+    return [answer, step('p2p', 15000, error: 'USIR_P2P_CONNECT_FAILED')];
+  }
+  final relayed = round % 5 == 0;
+  final handshake = relayed ? 1700.0 + 60 * round : 700.0 + 3 * round;
+  final way = relayed ? 'p2p_relayed' : 'p2p_direct';
+  return [
+    answer,
+    step('p2p_candidates', 160.0 + round),
+    step('p2p_handshake', handshake),
+    step(way, 210.0 + round + handshake),
+    step('${way}_rtt', relayed ? 96 : 41),
+  ];
+}
+
 /// The results of the first half of an archive.
 List<Measurement> filledArchive() => [
   measured('archive_fill', 412000),

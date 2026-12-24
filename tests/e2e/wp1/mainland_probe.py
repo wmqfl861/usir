@@ -48,8 +48,11 @@ server's, nor the token.
 ``report`` reads the lines of any number of runs and prints, per network and step, the
 attempts, the share that worked, the median and the 90th percentile of the time, and
 the kinds of failure; ``--json`` writes the same for the report. It also takes the files
-of the measurement app, which has steps of its own for the messages on the phone, and
-says which phones they come from.
+of the measurement app, which has steps of its own for the messages on the phone, for
+notices and for direct connections, and says which phones they come from. Direct
+connections (verification 02) have a table of their own: how many went straight from
+phone to phone and how many came up within three seconds, also for all pairs of phones in
+mainland China together.
 
 Usage::
 
@@ -722,7 +725,20 @@ STEP_ORDER = (
     "notice_google",
     "notice_unified_push",
     "notice_own_connection",
+    "p2p_answer",
+    "p2p_candidates",
+    "p2p_handshake",
+    "p2p_direct",
+    "p2p_direct_rtt",
+    "p2p_relayed",
+    "p2p_relayed_rtt",
 )
+
+#: How a direct connection ended: straight, through a relay, or not at all.
+CONNECTIONS = ("p2p_direct", "p2p_relayed", "p2p")
+
+#: How fast it has to be there (R15-19).
+CONNECTED_WITHIN_MS = 3000
 
 #: Lines that say something about the network or the phone and are not attempts.
 NOTES = ("dns_families", "phone")
@@ -738,7 +754,8 @@ def step_rank(step: str) -> int:
 def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for entry in entries:
-        if entry["step"] in NOTES or entry.get("skipped"):
+        # A connection that failed is in the table of `connections`.
+        if entry["step"] in (*NOTES, "p2p") or entry.get("skipped"):
             continue
         key = (entry["label"], entry["step"], entry.get("family", ""))
         groups.setdefault(key, []).append(entry)
@@ -746,10 +763,6 @@ def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ordered = sorted(groups.items(), key=lambda g: (g[0][0], step_rank(g[0][1]), g[0][1:]))
     for (label, step, family), group in ordered:
         times = [e["ms"] for e in group if e["ok"] and e["ms"] is not None]
-        errors: dict[str, int] = {}
-        for e in group:
-            if not e["ok"]:
-                errors[e.get("error", "?")] = errors.get(e.get("error", "?"), 0) + 1
         rows.append(
             {
                 "label": label,
@@ -759,10 +772,48 @@ def summarize(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "share_ok": len(times) / len(group),
                 "median_ms": round(statistics.median(times), 1) if times else None,
                 "p90_ms": round(percentile(times, 0.9), 1) if times else None,
-                "errors": errors,
+                "errors": count_errors(group),
             }
         )
     return rows
+
+
+def count_errors(entries: Iterable[dict[str, Any]]) -> dict[str, int]:
+    errors: dict[str, int] = {}
+    for entry in entries:
+        if not entry["ok"]:
+            error = entry.get("error", "?")
+            errors[error] = errors.get(error, 0) + 1
+    return errors
+
+
+def connections(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """How often two phones connected: for each pair of networks, for all pairs in mainland
+    China together, and for all pairs."""
+    made = [entry for entry in entries if entry["step"] in CONNECTIONS]
+    if not made:
+        return []
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for entry in sorted(made, key=lambda e: e["label"]):
+        groups.setdefault(entry["label"], []).append(entry)
+    if mainland := [entry for entry in made if entry.get("mainland")]:
+        groups["两端都在中国大陆"] = mainland
+    groups["全部"] = made
+    return [
+        {
+            "label": label,
+            "attempts": len(group),
+            "direct": sum(e["step"] == "p2p_direct" for e in group),
+            "relayed": sum(e["step"] == "p2p_relayed" for e in group),
+            "in_time": sum(e["ok"] and e["ms"] <= CONNECTED_WITHIN_MS for e in group),
+            "errors": count_errors(group),
+        }
+        for label, group in groups.items()
+    ]
+
+
+def listed(errors: dict[str, int]) -> str:
+    return "，".join(f"{kind} {count}" for kind, count in sorted(errors.items()))
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -771,11 +822,22 @@ def cmd_report(args: argparse.Namespace) -> int:
     print("| 网络 | 步骤 | 次数 | 成功 | 成功率 | 中位数（毫秒） | 第 90 百分位（毫秒） | 失败 |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in rows:
-        errors = "，".join(f"{kind} {count}" for kind, count in sorted(row["errors"].items()))
         print(
             f"| {row['label']} | {row['step']} | {row['attempts']} | {row['ok']} "
             f"| {row['share_ok']:.0%} | {row['median_ms'] if row['median_ms'] is not None else ''} "
-            f"| {row['p90_ms'] if row['p90_ms'] is not None else ''} | {errors} |"
+            f"| {row['p90_ms'] if row['p90_ms'] is not None else ''} | {listed(row['errors'])} |"
+        )
+    pairs = connections(entries)
+    if pairs:
+        print("\n| 两端的网络 | 连接 | 直连 | 经中继 | 3 秒内连上 | 失败 |")
+        print("| --- | --- | --- | --- | --- | --- |")
+    for pair in pairs:
+        shares = (
+            f"{pair[k]}（{pair[k] / pair['attempts']:.0%}）"
+            for k in ("direct", "relayed", "in_time")
+        )
+        print(
+            f"| {pair['label']} | {pair['attempts']} | {' | '.join(shares)} | {listed(pair['errors'])} |"
         )
     # The first line of each file from the measurement app.
     phones = [entry for entry in entries if entry["step"] == "phone"]
@@ -784,7 +846,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     for phone in phones:
         print(f"| {phone['label']} | {phone['model']} | {phone['system']} | {phone['kernel']} |")
     if args.json:
-        args.json.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", "utf-8")
+        text = json.dumps(rows + pairs, ensure_ascii=False, indent=2)
+        args.json.write_text(text + "\n", "utf-8")
     return 0
 
 
