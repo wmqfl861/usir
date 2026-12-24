@@ -12,7 +12,7 @@ use common::*;
 use serde_json::{Value, json};
 use usir_directory::clock::Clock;
 use usir_directory::reports::{Taken, purge_resolved_once};
-use usir_directory::store::AdminAction;
+use usir_directory::store::{AdminAction, Operator};
 
 const HS1: &str = "hs1.usir.test";
 const HS2: &str = "hs2.usir.test";
@@ -37,6 +37,11 @@ fn routes(space_id: &str) -> Vec<(&'static str, String, Option<Value>)> {
         ),
         ("GET", "/admin/v1/reports".into(), None),
         (
+            "GET",
+            "/admin/v1/reports/dr_AAAAAAAAAAAAAAAAAAAAAA".into(),
+            None,
+        ),
+        (
             "PUT",
             "/admin/v1/reports/dr_AAAAAAAAAAAAAAAAAAAAAA".into(),
             Some(json!({"v": 1, "state": "resolved"})),
@@ -54,6 +59,7 @@ fn routes(space_id: &str) -> Vec<(&'static str, String, Option<Value>)> {
             "/admin/v1/categories".into(),
             Some(json!({"v": 1, "version": 1, "categories": []})),
         ),
+        ("GET", "/admin/v1/actions".into(), None),
     ]
 }
 
@@ -81,7 +87,11 @@ async fn setup() -> (FakeHomeserver, FakeHomeserver, TestDirectory, Space) {
 }
 
 async fn actions(dir: &TestDirectory) -> Vec<(String, String)> {
-    let mut log: Vec<AdminAction> = dir.store.admin_actions(100).await.expect("log");
+    let mut log: Vec<AdminAction> = dir
+        .store
+        .admin_actions(None, None, None, 100)
+        .await
+        .expect("log");
     log.reverse();
     log.into_iter()
         .map(|a| {
@@ -732,6 +742,251 @@ async fn a_removed_community_stays_removed_when_its_server_is_let_in_again() {
     dir.finish().await;
 }
 
+/// An operator who hears of a community has its name, its server or its ID.
+#[tokio::test]
+async fn a_community_is_found_by_its_name_its_server_and_its_id() {
+    let (hs1, hs2, dir, runners) = setup().await;
+    let photos = space(HS1, 2);
+    let c = card(
+        &photos,
+        "Street_Photos 100%",
+        "",
+        "photography",
+        &["摄影"],
+        5,
+    );
+    hs1.list(&photos, c);
+    let removed = space(HS2, 3);
+    let c = card(&removed, "夜跑俱乐部", "", "sports", &["跑步"], 9);
+    hs2.list(&removed, c);
+    for (server, s) in [(HS1, &photos), (HS2, &removed)] {
+        assert_eq!(dir.submit(server, &s.id).await.0, 202);
+    }
+    let path = format!("/admin/v1/listings/{HS2}/{}", removed.id);
+    let body = json!({"v": 1, "listed": false});
+    assert_eq!(dir.admin("PATCH", &path, Some(body)).await.0, 200);
+
+    let find = async |params: &[(&str, &str)]| {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(params)
+            .finish();
+        let (status, page) = dir
+            .admin("GET", &format!("/admin/v1/listings?{query}"), None)
+            .await;
+        assert_eq!(status, 200, "{params:?}");
+        let mut found: Vec<String> = page["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|e| e["space_id"].as_str().expect("space_id").to_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    let ids = |spaces: &[&Space]| {
+        let mut ids: Vec<String> = spaces.iter().map(|s| s.id.clone()).collect();
+        ids.sort();
+        ids
+    };
+    // Whatever became of it, though the public search has only what is listed.
+    assert_eq!(find(&[("find", "夜跑")]).await, ids(&[&runners, &removed]));
+    assert_eq!(dir.search(&[("q", "夜跑")]).await, ids(&[&runners]));
+    assert_eq!(
+        find(&[("find", "夜跑"), ("status", "removed")]).await,
+        ids(&[&removed])
+    );
+    assert_eq!(find(&[("find", HS2)]).await, ids(&[&runners, &removed]));
+    assert_eq!(find(&[("find", "HS1.USIR.TEST")]).await, ids(&[&photos]));
+    assert_eq!(find(&[("find", &photos.id)]).await, ids(&[&photos]));
+    // Part of a name in upper or lower case; of a server or an ID, only all of it.
+    assert_eq!(find(&[("find", "street_photos")]).await, ids(&[&photos]));
+    assert_eq!(find(&[("find", "usir.test")]).await, ids(&[]));
+    assert_eq!(find(&[("find", &photos.id[..20])]).await, ids(&[]));
+    // Nothing in it stands for something else.
+    assert_eq!(find(&[("find", "100%")]).await, ids(&[&photos]));
+    for wild in ["%", "s%t", "stree__photos", "\\", "' OR 1=1"] {
+        let expected = if wild == "%" {
+            ids(&[&photos])
+        } else {
+            ids(&[])
+        };
+        assert_eq!(find(&[("find", wild)]).await, expected, "{wild}");
+    }
+    // Empty like the empty status: all of them.
+    let all = ids(&[&runners, &photos, &removed]);
+    assert_eq!(find(&[("find", ""), ("status", "")]).await, all);
+
+    for bad in ["find=%00".to_owned(), format!("find={}", "x".repeat(256))] {
+        let (status, got) = dir
+            .admin("GET", &format!("/admin/v1/listings?{bad}"), None)
+            .await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (400, Some("M_INVALID_PARAM")),
+            "{bad}"
+        );
+    }
+    dir.finish().await;
+}
+
+/// The backend session of another operator.
+const OTHER_SESSION: &str = "T3RoZXItc2Vzc2lvbi1fLQ";
+
+/// What a session did, and what was done to a community and to a report before.
+#[tokio::test]
+async fn the_log_tells_what_a_session_did_and_what_was_done_to_something() {
+    let (hs1, _hs2, dir, listed) = setup().await;
+    let copy = handed_over(&report_id(1), HS1, &listed, BOB);
+    hs1.offer(&report_id(1), &token(1), Answer::Json(copy));
+    assert_eq!(dir.announce(HS1, &report_id(1), &token(1)).await.0, 202);
+    dir.pick_up().await;
+    let (_, page) = dir.admin("GET", "/admin/v1/reports", None).await;
+    let report = page["items"][0]["id"].as_str().expect("id").to_owned();
+    let community = format!("{HS2} {}", listed.id);
+    let listing = format!("/admin/v1/listings/{HS2}/{}", listed.id);
+    let resolve = format!("/admin/v1/reports/{report}");
+
+    let mut expected = Vec::new();
+    for (session, method, path, body, action, target) in [
+        (
+            ADMIN_SESSION,
+            "PATCH",
+            listing.as_str(),
+            json!({"v": 1, "listed": false, "note": "冒用"}),
+            "listing.remove",
+            community.as_str(),
+        ),
+        (
+            ADMIN_SESSION,
+            "PUT",
+            resolve.as_str(),
+            json!({"v": 1, "state": "resolved"}),
+            "report.resolve",
+            report.as_str(),
+        ),
+        (
+            OTHER_SESSION,
+            "PATCH",
+            listing.as_str(),
+            json!({"v": 1, "listed": true}),
+            "listing.restore",
+            community.as_str(),
+        ),
+        (
+            OTHER_SESSION,
+            "PUT",
+            "/admin/v1/rejected_servers",
+            json!({"v": 1, "items": ["*.spam.example"]}),
+            "rejected_server.add",
+            "*.spam.example",
+        ),
+    ] {
+        dir.clock.advance(1000);
+        let now = dir.clock.now_ms();
+        let auth = format!("Bearer {}", assertion(session, now));
+        let headers = [("authorization", auth.as_str())];
+        let (status, _, _) = dir.request(method, path, &headers, Some(body)).await;
+        assert_eq!(status, 200, "{path}");
+        expected.insert(
+            0,
+            json!({"ts": now, "session_id": session, "action": action, "target": target}),
+        );
+    }
+    let read = async |query: &str| {
+        let (status, mut page) = dir
+            .admin("GET", &format!("/admin/v1/actions{query}"), None)
+            .await;
+        assert_eq!(status, 200, "{query}");
+        assert!(page.get("next_cursor").is_none());
+        for item in page["items"].as_array_mut().expect("items") {
+            let id = item.as_object_mut().expect("object").remove("action_id");
+            assert!(id.is_some_and(|id| id.as_str().is_some_and(|id| !id.is_empty())));
+        }
+        page["items"].take()
+    };
+    // Newest first, with neither the note nor the name of an account.
+    assert_eq!(read("").await, json!(expected));
+    assert_eq!(
+        read(&format!("?session_id={ADMIN_SESSION}")).await,
+        json!(expected[2..])
+    );
+    assert_eq!(
+        read(&format!("?target={HS2}%20{}", listed.id)).await,
+        json!([expected[1], expected[3]])
+    );
+    assert_eq!(
+        read(&format!("?target={report}&session_id={ADMIN_SESSION}")).await,
+        json!([expected[2]])
+    );
+    // All of the target, and nothing else like it.
+    for none in [
+        format!("?target={HS2}"),
+        format!("?target={report}&session_id={OTHER_SESSION}"),
+        "?target=%25".to_owned(),
+        "?session_id=AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+    ] {
+        assert_eq!(read(&none).await, json!([]), "{none}");
+    }
+    for bad in [
+        "session_id=".to_owned(),
+        "session_id=%25".to_owned(),
+        "target=%00".to_owned(),
+        format!("target={}", "x".repeat(601)),
+        "cursor=1".to_owned(),
+    ] {
+        let (status, got) = dir
+            .admin("GET", &format!("/admin/v1/actions?{bad}"), None)
+            .await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (400, Some("M_INVALID_PARAM")),
+            "{bad}"
+        );
+    }
+    dir.finish().await;
+}
+
+/// Its pages neither repeat nor leave out an action, while others go on working.
+#[tokio::test]
+async fn pages_of_the_log_stay_where_they_are() {
+    let dir = TestDirectory::with_homeservers(&[], &admin_config()).await;
+    let set = async |count: usize| {
+        let words: Vec<String> = (0..count).map(|i| format!("w{i}")).collect();
+        let by = Operator {
+            session_id: ADMIN_SESSION,
+            now: dir.clock.now_ms(),
+        };
+        dir.store.set_keywords(&words, by).await.expect("keywords");
+    };
+    for count in 1..=101 {
+        set(count).await;
+    }
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    for size in [50, 50, 1] {
+        let (status, page) = dir
+            .admin("GET", &format!("/admin/v1/actions{cursor}"), None)
+            .await;
+        assert_eq!(status, 200);
+        let items = page["items"].as_array().expect("items");
+        assert_eq!(items.len(), size);
+        seen.extend(items.iter().map(|a| a["target"].clone()));
+        cursor = match page["next_cursor"].as_str() {
+            Some(next) => format!("?cursor={next}"),
+            None => String::new(),
+        };
+        assert_eq!(cursor.is_empty(), size == 1);
+        // All at the same time, by the clock.
+        set(500).await;
+    }
+    let expected: Vec<Value> = (1..=101)
+        .rev()
+        .map(|count: usize| json!(count.to_string()))
+        .collect();
+    assert_eq!(seen, expected);
+    dir.finish().await;
+}
+
 /// No change without its record: the directory's log is how the project finds out what
 /// a session did.
 #[tokio::test]
@@ -888,8 +1143,21 @@ async fn operators_work_through_the_report_queue() {
     assert!(!first["report"].to_string().contains("message_key"));
     let id = first["id"].as_str().expect("id").to_owned();
 
-    // Resolved with a note, reopened, resolved again.
+    // One by its ID, as in the list.
     let path = format!("/admin/v1/reports/{id}");
+    assert_eq!(dir.admin("GET", &path, None).await, (200, first.clone()));
+    for unknown in ["dr_AAAAAAAAAAAAAAAAAAAAAA", "r_whatever"] {
+        let (status, got) = dir
+            .admin("GET", &format!("/admin/v1/reports/{unknown}"), None)
+            .await;
+        assert_eq!(
+            (status, got["errcode"].as_str()),
+            (404, Some("M_NOT_FOUND")),
+            "{unknown}"
+        );
+    }
+
+    // Resolved with a note, reopened, resolved again.
     let (status, report) = dir
         .admin(
             "PUT",
@@ -990,6 +1258,7 @@ async fn operators_work_through_the_report_queue() {
         .collect();
     assert_eq!(left.len(), 2, "open ones stay");
     assert!(left.contains(&second.as_str()), "the reopened one stays");
+    assert_eq!(dir.admin("GET", &path, None).await.0, 404);
 
     assert_eq!(
         actions(&dir).await,
@@ -1062,7 +1331,9 @@ async fn paths_and_queries_that_cannot_be_read_get_a_matrix_error() {
             None,
         ),
         ("GET", "/admin/v1/review_queue?cursor=%FF".into(), None),
+        ("GET", "/admin/v1/reports/%FF".into(), None),
         ("PUT", "/admin/v1/reports/%FF".into(), Some(open)),
+        ("GET", "/admin/v1/actions?target=a&target=b".into(), None),
         (
             "PATCH",
             format!("/admin/v1/listings/%ED%A0%BC/{}", listed.id),

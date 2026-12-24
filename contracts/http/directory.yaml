@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.6.1
+  version: 0.7.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -46,7 +46,7 @@ info:
     configuration only, with the Authorization header and without cookies. Its pages
     hold at most 50 items, and the directory records every change made through it with
     the session_id of the assertion, what was done and to what, never the note: a change
-    and its record are stored together or not at all.
+    and its record are stored together or not at all (adminListActions).
 
     Request bodies are at most 16 KiB on /v1 and 1 MiB on /admin/v1 (413), and have to
     arrive within ten seconds (400). The directory cannot keep U+0000, so no text of a
@@ -240,6 +240,14 @@ paths:
           required: false
           description: Comma-separated statuses; all when absent.
           schema: {type: string}
+        - name: find
+          in: query
+          required: false
+          description: >
+            Only communities whose name contains this, in upper or lower case, and those
+            whose server name or space ID it is, whatever their status: the public search
+            has only the listed ones. All when absent or empty.
+          schema: {type: string, maxLength: 255, pattern: '^[^\x00]*$'}
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
         '200': {$ref: '#/components/responses/ListingPage'}
@@ -338,6 +346,25 @@ paths:
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/reports/{id}:
+    get:
+      operationId: adminGetReport
+      summary: One report of the queue
+      description: >
+        An ID the queue does not have is 404 M_NOT_FOUND, such as that of a report that
+        left it some time after it was resolved.
+      security: [{directoryAssertion: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 64}}
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryReport'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+        '404': {$ref: 'common.yaml#/components/responses/NotFound'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
     put:
       operationId: adminResolveReport
       summary: Resolve or reopen a report, with a note
@@ -440,6 +467,47 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
         '413': {$ref: 'common.yaml#/components/responses/TooLarge'}
+      x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
+  /admin/v1/actions:
+    get:
+      operationId: adminListActions
+      summary: What operators did in the directory, newest first
+      description: >
+        Kept for good. The directory knows the session of the backend and no name: the
+        official server's governance log has it, in the entry directory.session whose target
+        is this session_id (listActions in admin-governance.yaml). Reading the actions
+        leaves none.
+      security: [{directoryAssertion: []}]
+      parameters:
+        - name: session_id
+          in: query
+          required: false
+          description: Only what was done in this session.
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{22}$'}
+        - name: target
+          in: query
+          required: false
+          description: >
+            Only what was done to exactly this (target of DirectoryAction). What nothing was
+            done to gives an empty list.
+          schema: {type: string, maxLength: 600, pattern: '^[^\x00]*$'}
+        - $ref: 'common.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of actions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [v, items]
+                properties:
+                  v: {$ref: 'common.yaml#/components/schemas/V'}
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/DirectoryAction'}
+                  next_cursor: {$ref: 'common.yaml#/components/schemas/Cursor'}
+        '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
 components:
   securitySchemes:
@@ -598,6 +666,42 @@ components:
         received_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
         state: {enum: [open, resolved]}
         note: {type: string, maxLength: 1000}
+    DirectoryAction:
+      type: object
+      description: One change that an operator made.
+      required: [action_id, ts, session_id, action, target]
+      properties:
+        action_id: {type: string, maxLength: 64, description: Made up by the directory.}
+        ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+        session_id:
+          type: string
+          description: The backend session, as in DirectoryAssertion.
+          pattern: '^[A-Za-z0-9_-]{22}$'
+        action:
+          type: string
+          description: >
+            What was done: the kind of thing, a dot and the verb. The examples are all there
+            are so far; more may come, so show one you do not know by its name.
+          pattern: '^[a-z_]+\.[a-z_]+$'
+          examples:
+            - listing.remove
+            - listing.restore
+            - listing.approve
+            - listing.note
+            - report.resolve
+            - report.reopen
+            - report.note
+            - rejected_server.add
+            - rejected_server.remove
+            - keywords.set
+            - categories.set
+        target:
+          type: string
+          description: >
+            What it was done to: for listing the server name of the community, a space and
+            its space ID, for report the directory's ID of the report, for rejected_server
+            the entry of the list. For keywords it is how many there were after the change,
+            for categories the version of the list.
     DirectoryAssertion:
       type: object
       description: >

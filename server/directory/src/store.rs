@@ -796,18 +796,31 @@ impl Store {
         Ok(done.rows_affected())
     }
 
-    /// The latest operator actions, newest first.
-    pub async fn admin_actions(&self, limit: i64) -> Result<Vec<AdminAction>, sqlx::Error> {
+    /// What operators did, newest first: all of it, or what one session did, or what was
+    /// done to exactly one target. `before` is the ID of an action: only older ones.
+    pub async fn admin_actions(
+        &self,
+        session_id: Option<&str>,
+        target: Option<&str>,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<AdminAction>, sqlx::Error> {
         let rows = sqlx::query(
-            "SELECT ts, session_id, action, target FROM admin_actions \
-             ORDER BY ts DESC, id DESC LIMIT $1",
+            "SELECT id, ts, session_id, action, target FROM admin_actions \
+             WHERE ($1::text IS NULL OR session_id = $1) AND ($2::text IS NULL OR target = $2) \
+               AND ($3::bigint IS NULL OR id < $3) \
+             ORDER BY id DESC LIMIT $4",
         )
+        .bind(session_id)
+        .bind(target)
+        .bind(before)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
         rows.iter()
             .map(|row| {
                 Ok(AdminAction {
+                    id: row.try_get("id")?,
                     ts: row.try_get("ts")?,
                     session_id: row.try_get("session_id")?,
                     action: row.try_get("action")?,
@@ -1064,10 +1077,12 @@ impl Store {
         Ok(Some(entry))
     }
 
-    /// Entries for the operator, newest status change first.
+    /// Entries for the operator, newest status change first; with `find`, those whose name
+    /// contains it, and those whose server or space ID it is.
     pub async fn list_entries(
         &self,
         statuses: &[Status],
+        find: Option<&str>,
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Entry>, sqlx::Error> {
@@ -1076,9 +1091,12 @@ impl Store {
             "SELECT ",
             entry_columns!(),
             " FROM entries WHERE status = ANY($1) \
-             ORDER BY status_ts DESC, server_name, space_id LIMIT $2 OFFSET $3"
+               AND ($2::text IS NULL OR server_name = lower($2) OR space_id = $2 \
+                    OR strpos(lower(card->>'name'), lower($2)) > 0) \
+             ORDER BY status_ts DESC, server_name, space_id LIMIT $3 OFFSET $4"
         ))
         .bind(&statuses)
+        .bind(find)
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)
@@ -1220,6 +1238,8 @@ pub struct NewReport<'a> {
 /// One entry of the operators' log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdminAction {
+    /// Higher for a later one.
+    pub id: i64,
     pub ts: i64,
     pub session_id: String,
     pub action: String,

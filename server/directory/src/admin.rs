@@ -74,6 +74,10 @@ const MAX_NOTE_CHARS: usize = 1000;
 const MAX_LIST_ITEMS: usize = 10_000;
 /// Longest keyword, in characters (`StringList` items).
 const MAX_ITEM_CHARS: usize = 255;
+/// Longest text to find a community by, in characters: a space ID has at most 255.
+const MAX_FIND_CHARS: usize = 255;
+/// Longest target of an action, in characters: a server name and a space ID.
+const MAX_TARGET_CHARS: usize = 600;
 /// Most interest categories.
 const MAX_CATEGORIES: usize = 200;
 /// Longest display name of a category, in characters.
@@ -361,6 +365,14 @@ pub struct PageQuery {
     cursor: Option<String>,
     status: Option<String>,
     state: Option<String>,
+    find: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ActionsQuery {
+    cursor: Option<String>,
+    session_id: Option<String>,
+    target: Option<String>,
 }
 
 fn offset_of(query: &PageQuery) -> Result<i64, ApiError> {
@@ -433,10 +445,14 @@ pub async fn listings(
 ) -> Result<Json<Value>, ApiError> {
     let Query(query) = query?;
     let statuses = statuses(query.status.as_deref())?;
+    let find = query.find.as_deref().filter(|f| !f.is_empty());
+    if find.is_some_and(|f| f.chars().count() > MAX_FIND_CHARS || !text::is_storable(f)) {
+        return Err(ApiError::invalid_param("find is too long or holds U+0000"));
+    }
     let offset = offset_of(&query)?;
     let rows = state
         .store
-        .list_entries(&statuses, PAGE_SIZE + 1, offset)
+        .list_entries(&statuses, find, PAGE_SIZE + 1, offset)
         .await?;
     let (rows, next) = page(rows, offset);
     Ok(page_body(rows.iter().map(entry_json).collect(), next))
@@ -451,7 +467,7 @@ pub async fn review_queue(
     let offset = offset_of(&query)?;
     let rows = state
         .store
-        .list_entries(&[Status::Review], PAGE_SIZE + 1, offset)
+        .list_entries(&[Status::Review], None, PAGE_SIZE + 1, offset)
         .await?;
     let (rows, next) = page(rows, offset);
     Ok(page_body(rows.iter().map(entry_json).collect(), next))
@@ -677,6 +693,23 @@ pub async fn reports(
     }))
 }
 
+/// `GET /admin/v1/reports/{id}`
+pub async fn report(
+    State(state): State<AppState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<DirectoryReport>, ApiError> {
+    let Path(id) = path?;
+    if !crate::reports::is_directory_report_id(&id) {
+        return Err(ApiError::not_found());
+    }
+    let row = state
+        .store
+        .report(&id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(with_listing(&state, row).await?))
+}
+
 /// `PUT /admin/v1/reports/{id}`
 pub async fn resolve_report(
     State(state): State<AppState>,
@@ -701,6 +734,54 @@ pub async fn resolve_report(
         .await?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(with_listing(&state, row).await?))
+}
+
+/// `GET /admin/v1/actions`: what operators did, newest first. The cursor is the ID of the
+/// last action shown, so that new ones do not move the pages.
+pub async fn actions(
+    State(state): State<AppState>,
+    query: Result<Query<ActionsQuery>, QueryRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let Query(query) = query?;
+    let session_id = query.session_id.as_deref();
+    if session_id.is_some_and(|id| !is_session_id(id)) {
+        return Err(ApiError::invalid_param("session_id is not valid"));
+    }
+    let target = query.target.as_deref();
+    if target.is_some_and(|t| t.chars().count() > MAX_TARGET_CHARS || !text::is_storable(t)) {
+        return Err(ApiError::invalid_param(
+            "target is too long or holds U+0000",
+        ));
+    }
+    let before = match &query.cursor {
+        None => None,
+        Some(c) => {
+            Some(decode_cursor(c).ok_or_else(|| ApiError::invalid_param("cursor is not valid"))?)
+        }
+    };
+    let mut rows = state
+        .store
+        .admin_actions(session_id, target, before, PAGE_SIZE + 1)
+        .await?;
+    let more = rows.len() as i64 > PAGE_SIZE;
+    rows.truncate(usize::try_from(PAGE_SIZE).unwrap_or(0));
+    let next = rows
+        .last()
+        .filter(|_| more)
+        .map(|last| encode_cursor(last.id));
+    let items = rows
+        .iter()
+        .map(|a| {
+            json!({
+                "action_id": a.id.to_string(),
+                "ts": a.ts,
+                "session_id": a.session_id,
+                "action": a.action,
+                "target": a.target,
+            })
+        })
+        .collect();
+    Ok(page_body(items, next))
 }
 
 #[cfg(test)]
