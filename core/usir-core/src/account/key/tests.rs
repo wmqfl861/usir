@@ -278,6 +278,86 @@ async fn a_power_cut_leaves_no_key_without_its_login() {
     }
 }
 
+/// While `account.json` cannot be read, nothing can say in it that the key of
+/// a login goes when that is cut off. So the key stays, and the user finds it:
+/// they log in with it, or start over, which deletes it.
+#[tokio::test]
+async fn a_power_cut_beside_a_damaged_account_leaves_a_key_that_the_user_finds() {
+    for starts_over in [false, true] {
+        let mut steps = Vec::new();
+        loop {
+            let world = World::new();
+            let phone = Phone::new(&world);
+            let account = phone.open().await;
+            world.log_in(&account, ALICE).await.unwrap();
+            phone.close(account).await;
+            fs::write(phone.file(), "{").unwrap();
+            let account = phone.open().await;
+            let login = {
+                let (world, account) = (world.clone(), account.clone());
+                async move { enter(&world, &account, from_words(KEY)).await }
+            };
+            let Some((step, cut)) = phone.cut_off(steps.len(), login).await else {
+                break;
+            };
+            let account = cut.open().await;
+            steps.push(step.clone());
+            if stands(&account) == (Phase::SignedIn, None) {
+                // Only what was here before has still to go.
+                assert_eq!(cut.key().await, Some(key_identity(KEY)), "{step}");
+                eventually(|| cut.places() == (1, 1, 3)).await;
+                continue;
+            }
+            assert_eq!(stands(&account).0, Phase::ArchiveUnavailable, "{step}");
+            let user = (step != "put identity.key").then(|| key_identity(KEY));
+            assert_eq!(cut.key().await, user, "{step}");
+            let identity = account.login_identity().await.unwrap();
+            assert_eq!(identity, user.as_ref().map(|_| LoginIdentity::Key), "{step}");
+            let again = account.key_to_log_in_again().await.unwrap();
+            assert_eq!(again.as_ref().map(StoredKey::user_id), user.as_ref(), "{step}");
+            if starts_over {
+                account.log_out(false).await.unwrap();
+                assert_eq!((waits(&account).await, cut.key().await), (None, None), "{step}");
+                assert_eq!(cut.places(), (0, 0, 0), "{step}");
+            } else {
+                let key = again.unwrap_or_else(|| from_words(KEY));
+                enter(&world, &account, key).await.unwrap();
+                assert_eq!(cut.key().await, Some(key_identity(KEY)), "{step}");
+                eventually(|| cut.places() == (1, 1, 3)).await;
+            }
+        }
+        // Those of any login, and before and after the key. What was here goes
+        // in the background, and may do so after the login.
+        assert!(steps.len() >= 9, "{steps:?}");
+    }
+}
+
+/// The key of another account than the one whose archive is lost is not
+/// announced as going with it, and does not.
+#[tokio::test]
+async fn a_key_of_another_account_waits_after_starting_over() {
+    let world = World::new();
+    let phone = Phone::new(&world);
+    let account = phone.open().await;
+    // Its account stayed on the user's other phone.
+    phone.put_key(KEY).await;
+    let waiting = Some((key_identity(KEY), false));
+    assert_eq!(waits(&account).await, waiting);
+    world.log_in(&account, ALICE).await.unwrap();
+    phone.close(account).await;
+    phone.edge.secrets.delete(&phone.place("archive").1).await.unwrap();
+    let account = phone.open().await;
+    assert_eq!(
+        stands(&account),
+        (Phase::ArchiveUnavailable, Some(Reason::ArchiveKeyMissing))
+    );
+    assert_eq!(account.login_identity().await.unwrap(), None);
+    account.log_out(false).await.unwrap();
+    assert_eq!(waits(&account).await, waiting);
+    account.discard_key().await.unwrap();
+    assert_eq!(phone.key().await, None);
+}
+
 #[tokio::test]
 async fn the_key_of_the_account_is_not_dropped() {
     let world = World::new();
