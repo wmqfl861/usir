@@ -125,7 +125,6 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 主干的 CI 和每晚的端到端测试失败时分诊，偶发的失败建 issue 给负责的包。
 - 需求文档改了以后同步需求追踪表（`docs/trace/README.md` 的最后一节）；G1 和 G3 时用 `tools/ci/trace_table.py report --gate` 核对。
 - 服务器的每一版都签名，正式发布之前做完（[wp1-login](../threat-models/wp1-login.md) 的 R32，安全评审在 #666 提的）：现在拿到仓库的人能改掉以后安装和升级的每一台服务器。做法是 [ADR 0022](../adr/0022-signed-server-releases.md)。安装脚本和模块核对的那一半归 WP1；集成值守这边做完了（#746、#755）。都合并以后请项目方生成密钥，公钥进 `contracts/constants.yaml` 的那个 PR 同时加一版。
-- Android 7.0 的自检和 HTTPS 测试加进每晚，由 WP9 写（#635 只在旧内核上出现，主干的模拟器是 Android 15）。合并之前并排跑 10 份，除了真的问题都要通过，免得每晚误报。
 
 0B 已完成，`usir-ffi` 和工具链等已移交 WP3 和 WP7，见“给 WP3 到 WP9 的交接说明（0B 第二步）”。界面的目录怎样分给 WP7 和 WP8，写在 `OWNERS.yaml` 里。
 
@@ -173,12 +172,11 @@ C2 的改动同样不开 issue。和这三个包有关的是 WP3 的本地存档
 - WP7 和 WP8：手机没有空间了（`USIR_ARCHIVE_STORAGE_FULL`）时，这一次什么也没写下，要告诉用户；密钥没了（`USIR_ARCHIVE_KEY_MISSING`）、文件坏了（`USIR_ARCHIVE_UNREADABLE`）和存档是更新的 App 写的（`USIR_ARCHIVE_TOO_NEW`）也要说清楚，不能显示成没有消息。会话列表每一行的最新一条按屏取，不要一次取完全部会话。
 - WP9：`SecretStore` 要存得下 48 字节，手机第一次解锁之后就读得到，因为通知扩展也用它；存档的文件不参加系统的自动备份；测量 App 照 `core/usir-store/examples/archive_bench.rs` 的步骤做一页存档的测试，参考机型上的数值最晚在 G2 的真机走查里补上（[验证 08](../verification/08-local-archive.md)）。
 
-另有四条不是约定变更的 issue，同样留给各包：
+另有三条不是约定变更的 issue，同样留给各包：
 
 - #74 Android 上连 HTTPS 服务器之前要初始化证书校验（0B 提的）：WP9 的 #619 做好了，见 [ADR 0016](../adr/0016-android-certificate-checks.md)。
 - #133 测量 App 的结果写成和 `mainland_probe.py` 一样的 JSON 行（验证 03）：WP9 的 #692 做好了不要账号的几步，和电脑上量的能一起汇总；要账号的几步（注册、中继的凭据、收发消息）只在电脑上测。
 - #430 登记推送：推送网关（WP1 的 #420，[ADR 0012](../adr/0012-push-gateway.md)）之后，`contracts/events/push/pusher-data.schema.json` 要加 UnifiedPush 的 `endpoint`、`auth` 和 `events_only`，App 的配置要带网关的地址、VAPID 公钥和推送服务的名单，WP9。
-- #399 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（0B 提的，#397 缓存 Gradle 依赖时查出来的），WP9。安装包现在没有问题，不急。
 
 WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue 交给了各包，包括不是约定变更的 #6（RUSTSEC-2026-0502，WP3 和 0B）和 #76（频道加入被拒时的重试，WP6）。
 
