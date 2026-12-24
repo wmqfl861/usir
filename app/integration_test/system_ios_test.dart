@@ -58,7 +58,7 @@ void main() {
   // used the sound, also when that has given it back.
   //
   // The system ends an app that it suspends while that writes into its
-  // databases. The simulator suspends it too, but ends none.
+  // databases. The simulator suspends it too, but does not end it for that.
   phoneTest('the core library rests before the system suspends the app', (
     tester,
   ) async {
