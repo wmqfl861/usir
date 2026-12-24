@@ -36,10 +36,10 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::future::{Either, join_all, select};
-use futures::stream::BoxStream;
+use futures::stream::{self, BoxStream, StreamExt, TryStreamExt};
 use serde_json::{Value, json};
 use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
-use usir_community::events::{CHANNELS, ROLES, SETTINGS};
+use usir_community::events::{CHANNELS, Picture, ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
     Action, AnnouncementState, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts,
@@ -61,6 +61,7 @@ use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, Membership, RoomEvent, RoomProfile,
     Session, StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceReport,
 };
+use usir_types::media::{InCommunity, MediaDeclaration, MediaUse};
 use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{
     Clock, CommunityRef, CryptoGateway, DeviceId, ErrorKind, EventId, JoinMode, MasterKey, MatrixGateway, ReportReason,
@@ -1103,54 +1104,65 @@ fn a_phone_that_was_off_learns_that_the_community_was_dissolved() {
     });
 }
 
+/// The fields of a profile, which a membership has as well.
+const NAME: &str = "displayname";
+const PICTURE: &str = "avatar_url";
+
 impl Device {
     /// The account takes another name in its global profile. Its server
     /// writes it into every room the account is in.
     async fn takes_global_name(&self, name: &str) {
-        let token = self.matrix.session().expect("logged in").access_token;
-        let path = format!("/_matrix/client/v3/profile/{}/displayname", encode(self.id.as_str()));
-        let set = self
-            .server
-            .put_json(&path, &token, &json!({ "displayname": name }))
-            .await;
-        set.expect("set the global name");
+        self.takes_global(NAME, name).await;
     }
 
-    /// How `user` shows in `room` on this device's server, and which name
-    /// that replaced.
-    async fn name_of(&self, room: &RoomId, user: &UserId) -> [Option<String>; 2] {
+    /// The same with any `field` of the profile.
+    async fn takes_global(&self, field: &str, value: &str) {
+        let token = self.matrix.session().expect("logged in").access_token;
+        let path = format!("/_matrix/client/v3/profile/{}/{field}", encode(self.id.as_str()));
+        let set = self.server.put_json(&path, &token, &json!({ field: value })).await;
+        set.expect("set the global profile");
+    }
+
+    /// The `field` of `user` in `room` on this device's server, and what that
+    /// replaced.
+    async fn shown_in(&self, room: &RoomId, user: &UserId, field: &str) -> [Option<String>; 2] {
         let token = self.matrix.session().expect("logged in").access_token;
         let room = format!("/_matrix/client/v3/rooms/{}", encode(room.as_str()));
         let get = async |path: String| {
             let event = self.server.get_json(&format!("{room}/{path}"), &token).await;
             event.unwrap_or_default()
         };
-        let name = |event: &Value| {
+        let shown = |event: &Value| {
             let content = &event["content"];
-            let name = content["displayname"].as_str();
-            name.filter(|_| content["membership"] == "join").map(ToOwned::to_owned)
+            let shown = content[field].as_str();
+            shown.filter(|_| content["membership"] == "join").map(ToOwned::to_owned)
         };
         let now = get(format!("state/m.room.member/{}?format=event", encode(user.as_str()))).await;
         let before = match now["unsigned"]["replaces_state"].as_str() {
-            Some(before) => name(&get(format!("event/{}", encode(before))).await),
+            Some(before) => shown(&get(format!("event/{}", encode(before))).await),
             None => None,
         };
-        [name(&now), before]
+        [shown(&now), before]
     }
 
     /// Goes on syncing until each observer's server shows this account by the
     /// name given with it in all of its rooms, there in place of `before` if
     /// that is given.
     async fn until_named(&self, shown: &[(&Device, &[RoomId], &str)], before: Option<&str>) {
+        self.until_shown(NAME, shown, before).await;
+    }
+
+    /// The same with any `field` of the profile.
+    async fn until_shown(&self, field: &str, shown: &[(&Device, &[RoomId], &str)], before: Option<&str>) {
         let deadline = self.clock.now().saturating_add(STEP);
         loop {
             let mut other = Vec::new();
-            for (observer, rooms, name) in shown {
+            for (observer, rooms, wanted) in shown {
                 for room in *rooms {
-                    let names = observer.name_of(room, &self.id).await;
-                    let replaced = before.is_none_or(|before| names[1].as_deref() == Some(before));
-                    if names[0].as_deref() != Some(*name) || !replaced {
-                        other.push((*name, room, names));
+                    let values = observer.shown_in(room, &self.id, field).await;
+                    let replaced = before.is_none_or(|before| values[1].as_deref() == Some(before));
+                    if values[0].as_deref() != Some(*wanted) || !replaced {
+                        other.push((*wanted, room, values));
                     }
                 }
             }
@@ -1159,7 +1171,7 @@ impl Device {
             }
             assert!(
                 self.clock.now() < deadline,
-                "{} waited {STEP:?} for its names in the rooms: {other:#?}",
+                "{} waited {STEP:?} for its {field} in the rooms: {other:#?}",
                 self.id
             );
             self.step().await;
@@ -1249,6 +1261,144 @@ fn an_account_shows_with_another_name_in_each_community() {
             member.until_named(&[(&owner, &in_books, "爱丽丝二")], None).await;
         };
         futures::join!(keeps_them(&members[0]), keeps_them(&members[1]));
+    });
+}
+
+impl Device {
+    /// Puts a picture on the account's server, as the app does before
+    /// anything shows it.
+    async fn uploads(&self, used_for: MediaUse, bytes: &'static [u8]) -> Picture {
+        let uri = self.matrix.reserve_media().await.expect("an address for a file");
+        let (media_type, size) = ("image/png", bytes.len() as u64);
+        let declaration = MediaDeclaration {
+            uri: uri.clone(),
+            used_for,
+            size,
+            media_type: Some(media_type.to_owned()),
+        };
+        let claim = self.modules.declare_media(&declaration).await;
+        let claim_id = claim.expect("say what the file is for").id;
+        let stream = stream::iter([Ok(bytes.to_vec())]).boxed();
+        let sent = self.matrix.upload_media(&uri, media_type, size, stream).await;
+        sent.expect("upload the picture");
+        Picture { uri, claim_id }
+    }
+
+    /// The bytes of a file, by this device's server.
+    async fn loads(&self, picture: &Picture) -> usir_types::Result<Vec<u8>> {
+        let file = self.matrix.download_media(&picture.uri).await?;
+        let parts: Vec<Vec<u8>> = file.bytes.try_collect().await?;
+        Ok(parts.concat())
+    }
+
+    /// Goes on syncing until of the files for `what` the account's server
+    /// keeps `pictures` and no others, each because an event shows it.
+    async fn until_kept(&self, community: &CommunityRef, what: &InCommunity, pictures: &[&Picture]) {
+        let wanted: BTreeSet<_> = pictures.iter().map(|picture| (&picture.uri, true)).collect();
+        self.until_true("the pictures that its server keeps", async || {
+            let list = self.modules.community_media(community, None).await;
+            let files = list.expect("the files of the community").files;
+            let of_these = files.iter().filter(|file| file.used_for == *what);
+            let kept = of_these.map(|file| (&file.uri, file.event_id.is_some()));
+            kept.collect::<BTreeSet<_>>() == wanted
+        })
+        .await;
+    }
+}
+
+/// R04-18, R13-07: an account shows with another picture in a community than
+/// elsewhere, in the space and in every channel, for the members on both
+/// servers, also after it took another global one. Its server keeps the file
+/// for as long as it shows and no longer, whichever device takes it away. So
+/// does the community's with the picture of the community, also when that has
+/// another owner by then, who never heard of the claim.
+#[test]
+fn a_picture_is_kept_for_as_long_as_it_shows() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        let community = owner.creates("有头像的社群", JoinMode::Open).await;
+        let space = &community.space_id;
+        let view = owner.until(space, "the default channels", settled(&owner)).await;
+        let everywhere: Vec<RoomId> = std::iter::once(space.clone()).chain(rooms(&view)).collect();
+        let (near, far) = (world.device(&world.first).await, world.device(&world.second).await);
+        for member in [&near, &far] {
+            member.engine.join(community.clone()).await.expect("join the community");
+            member.until(space, "the channels", settled(member)).await;
+        }
+        let members = |_: &CommunityView| owner.engine.members(space).is_some_and(|m| m.len() == 3);
+        owner.until(space, "both members", members).await;
+        // Only the owner and the admins see which files a server keeps.
+        for member in [&near, &far] {
+            owner.changes(space, Change::MakeAdmin(member.id.clone())).await;
+            member.until(space, "the role", |v| v.role == Role::Admin).await;
+        }
+
+        let of_a_member = async {
+            let mine = InCommunity::MemberPicture;
+            let upload = async |bytes| {
+                let used_for = MediaUse::Community(community.clone(), mine.clone());
+                far.uploads(used_for, bytes).await
+            };
+            let shows = async |device: &Device, picture: &Picture, before: Option<&Picture>| {
+                let shown = [(&owner, &everywhere[..], picture.uri.as_str())];
+                let before = before.map(|before| before.uri.as_str());
+                device.until_shown(PICTURE, &shown, before).await;
+            };
+
+            let first = upload(b"first").await;
+            let set = far.engine.set_avatar(space, Some(&first)).await;
+            set.expect("show a picture here");
+            shows(&far, &first, None).await;
+            far.until_kept(&community, &mine, &[&first]).await;
+            assert_eq!(owner.loads(&first).await.expect("the picture"), b"first");
+
+            let global = far.uploads(MediaUse::Profile, b"global").await;
+            far.takes_global(PICTURE, global.uri.as_str()).await;
+            shows(&far, &first, Some(&global)).await;
+
+            let second = upload(b"second").await;
+            let set = far.engine.set_avatar(space, Some(&second)).await;
+            set.expect("show another picture here");
+            shows(&far, &second, None).await;
+            far.until_kept(&community, &mine, &[&second]).await;
+            let gone = far.loads(&first).await.expect_err("deleted");
+            assert_eq!(gone.kind, ErrorKind::NotFound, "{gone:?}");
+
+            // The account data tells its other device of the claim.
+            let phone = world.another_device(&far).await;
+            let known = |view: &CommunityView| view.own_avatar.as_deref() == Some(second.uri.as_str());
+            phone.until(space, "the picture", known).await;
+            let set = phone.engine.set_avatar(space, None).await;
+            set.expect("take the picture away");
+            shows(&phone, &global, None).await;
+            phone.until_kept(&community, &mine, &[]).await;
+        };
+        let of_the_community = async {
+            let ours = InCommunity::Picture;
+            let upload = async |device: &Device, bytes| {
+                let used_for = MediaUse::Community(community.clone(), ours.clone());
+                device.uploads(used_for, bytes).await
+            };
+            let first = upload(&owner, b"of the first owner").await;
+            owner.changes(space, Change::Avatar(Some(first.clone()))).await;
+            owner.until_kept(&community, &ours, &[&first]).await;
+
+            owner.changes(space, Change::TransferTo(near.id.clone())).await;
+            near.until(space, "the community", |v| v.role == Role::Owner).await;
+            let second = upload(&near, b"of the next owner").await;
+            near.changes(space, Change::Avatar(Some(second.clone()))).await;
+            near.until_kept(&community, &ours, &[&second]).await;
+            second
+        };
+        let ((), picture) = futures::join!(of_a_member, of_the_community);
+
+        let known = |view: &CommunityView| view.avatar.as_deref() == Some(picture.uri.as_str());
+        far.until(space, "the picture of the community", known).await;
+        assert_eq!(far.loads(&picture).await.expect("the picture"), b"of the next owner");
+        near.changes(space, Change::Avatar(None)).await;
+        near.until_kept(&community, &InCommunity::Picture, &[]).await;
+        far.until(space, "no picture", |v| v.avatar.is_none()).await;
     });
 }
 
