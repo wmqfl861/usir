@@ -170,6 +170,16 @@ chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["
 # in the lock file through the Matrix SDK (matrix-sdk-crypto).
 aes = { version = "0.9.4", default-features = false }
 ctr = { version = "0.10.1", default-features = false }
+# Pictures (usir-media): each format has its own small crate, nothing in them
+# calls C. jpeg-decoder can unpack a large photo at a fraction of its size, so
+# that one of 48 million pixels does not take 150 MB. Without its feature
+# "rayon", which would bring a pool of threads, and with the code that every
+# processor can run: that for x86 alone has unsafe in it, and no phone uses it.
+jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
+jpeg-encoder = "0.7.1"
+png = "0.18.1"
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
+image-webp = "0.2.5"
 # The passwords of backup files and key files (backup.md): Argon2id.
 # The same RustCrypto versions as the rest of the lock file; one lane, no threads.
 argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }

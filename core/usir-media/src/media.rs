@@ -23,7 +23,7 @@ use crate::codes::NOT_AS_SENT;
 use crate::content::{MAX_SHOWN_BYTES, RemoteFile, file_of, is_image, role_of, small_of};
 use crate::expected::{Asks, Expected, Files, Job, Lane, Outcome, Progress, State, Which};
 use crate::here::{self, MAX_SMALL_BYTES};
-use crate::picture::{Picture, SMALL_SIDE};
+use crate::picture::{Picture, SMALL};
 
 /// How large a file is at most whose message does not say it: what a server
 /// takes by default.
@@ -320,8 +320,9 @@ impl Media {
         unfold((progress, true), next).boxed()
     }
 
-    /// The bytes of the small version of a message's image, at most 800 pixels
-    /// a side. They come from the server when they are not here.
+    /// The bytes of the small version of a message's image
+    /// ([`SMALL`](crate::picture::SMALL)). They come from the server when they
+    /// are not here.
     ///
     /// # Errors
     ///
@@ -412,15 +413,15 @@ impl Wanted {
             true => (Lane::InSight, MAX_SHOWN_BYTES),
             false => (Lane::Other, MAX_FILE_BYTES),
         };
-        let is_short = |side: &str| {
-            content["info"][side]
-                .as_u64()
-                .is_none_or(|side| side <= SMALL_SIDE.into())
+        let side = |name: &str| {
+            let side = content["info"][name].as_u64()?;
+            Some(u32::try_from(side).unwrap_or(u32::MAX))
         };
+        let is_small = side("w").zip(side("h")).is_none_or(|size| SMALL.holds(size));
         let is_light = file.size.is_some_and(|size| size <= MAX_SMALL_BYTES);
         Some(Self {
             most: file.size.unwrap_or(most),
-            is_for_lists: is_shown && role == FileRole::Picture && is_light && is_short("w") && is_short("h"),
+            is_for_lists: is_shown && role == FileRole::Picture && is_light && is_small,
             file,
             role,
             lane,

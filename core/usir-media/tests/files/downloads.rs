@@ -287,7 +287,7 @@ fn encrypt(file: &[u8], uri: &str) -> (Vec<u8>, Value) {
 fn wide_jpeg() -> Vec<u8> {
     let mut file = SMALL_JPEG.to_vec();
     let frame = file.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
-    file[frame + 5..frame + 7].copy_from_slice(&801_u16.to_be_bytes());
+    file[frame + 5..frame + 7].copy_from_slice(&4097_u16.to_be_bytes());
     file
 }
 
@@ -981,14 +981,20 @@ fn a_small_image_is_its_own_small_version() {
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
     assert_eq!(phone.kept(&image), Some((FileRole::Picture, SMALL_JPEG.to_vec())));
     // It says as much of the sides as the sender knew.
-    let image = phone.hears(content(json!({ "size": size })));
+    for info in [json!({ "size": size }), json!({ "size": size, "w": 4096 })] {
+        let image = phone.hears(content(info));
+        assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
+    }
+    // One of a long page is large in one direction only.
+    let image = phone.hears(content(json!({ "size": size, "w": 288, "h": 4096 })));
     assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
-    assert_eq!(phone.asked().len(), 2);
+    assert_eq!(phone.asked().len(), 4);
 
     // Nobody loads a large one for a list.
     for info in [
-        json!({ "size": size, "w": 801, "h": 21 }),
-        json!({ "size": size, "w": 33, "h": 801 }),
+        json!({ "size": size, "w": 801, "h": 289 }),
+        json!({ "size": size, "w": 289, "h": 801 }),
+        json!({ "size": size, "w": u64::MAX, "h": 21 }),
         json!({ "size": (3 << 20) + 1 }),
         json!({}),
         json!({ "size": size, "mimetype": "image/heic" }),
@@ -1008,7 +1014,7 @@ fn a_small_image_is_its_own_small_version() {
             ErrorKind::Unsupported
         );
     }
-    assert_eq!(phone.asked().len(), 2);
+    assert_eq!(phone.asked().len(), 4);
     // Once it is here it serves, whatever its message says.
     let image = phone.hears(content(json!({ "w": 801 })));
     phone.fetch(&image);

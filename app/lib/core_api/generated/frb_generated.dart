@@ -29700,9 +29700,10 @@ class ConversationImpl extends RustOpaque implements Conversation {
   Stream<ConversationState> state() =>
       RustLib.instance.api.crateApiConversationConversationState(that: this);
 
-  /// A small version of an image for the list, at most 800 pixels a side
-  /// and upright, as the bytes of a JPEG, PNG or WebP file. Comes from the
-  /// server or the peer's phone when it is not here yet, whatever
+  /// A small version of an image for the list, upright, as the bytes of a
+  /// JPEG, PNG or WebP file: at most 800 pixels a side, and of a long one
+  /// such as a screenshot of a whole page at most 288 by 4,096. Comes from
+  /// the server or the peer's phone when it is not here yet, whatever
   /// [`AttachmentInfo::state`] says about the image itself. While nobody
   /// can be reached this waits; it fails when the image does not come even
   /// so.
