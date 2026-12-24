@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       resources:
-        description: 也跑 5000 人的模拟（约一个半小时，和端到端套件并行）
+        description: 也跑 5000 人的模拟（约四十分钟，和端到端套件并行）
         type: boolean
         default: true
 
@@ -29,7 +29,9 @@ jobs:
   devserver:
     name: devserver
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # About forty minutes, half of them the tests of the communities (WP2), and a
+    # third longer on a slow machine.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
       # Suites that import usir_synapse (and so Synapse) run in the modules'
@@ -101,8 +103,9 @@ jobs:
         run: python tests/e2e/wp1/dm_rules.py
       # WP2: the community service across both servers (tests/e2e/wp2/README.md):
       # federation, hs1 killed with SIGKILL halfway through a batch, retention
-      # with compressed time; about four minutes. The tests restart hs1 and hs2
-      # and change tunables, which they set back, so nothing runs beside them.
+      # with compressed time, a restore from a backup, a server without our
+      # modules (hs3); about twenty minutes. The tests restart hs1 and hs2 and
+      # change tunables, which they set back, so nothing runs beside them.
       # USIR_E2E_REQUIRE_ENV: a dev environment that is down fails the step
       # instead of skipping every test.
       - name: community service (WP2)
