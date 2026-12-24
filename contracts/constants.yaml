@@ -102,6 +102,23 @@ constants:
       Ed25519 public key that the project signs the list of Android versions on
       the website with (contracts/formats/android-release.md).
 
+  - name: google_web_client_id
+    value: dev-web.apps.googleusercontent.com
+    # The web client that the stand-in of the development servers knows.
+    placeholder: true
+    doc: >-
+      Client ID of the project's web client at Google. The app logs in with it
+      on Google's page in the browser, on every server, which has to take the
+      tokens made out to it (install.sh --google-client-ids).
+
+  - name: apple_services_id
+    value: org.usir.dev.web
+    # The web client that the stand-in of the development servers knows.
+    placeholder: true
+    doc: >-
+      Services ID of the project at Apple, for Apple's page in the browser as
+      google_web_client_id is for Google's (install.sh --apple-client-ids).
+
   - name: dev_domain
     value: usir.test
     doc: >-

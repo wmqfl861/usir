@@ -474,9 +474,17 @@ impl FakeServer {
     }
 
     /// What `service` gives the app when `person` signs in there for
-    /// `nonce`: an identity token. Everybody has an account.
+    /// `nonce`: an identity token. Everybody has an account, under their
+    /// email address if `person` is one.
     pub fn sign_in(&self, service: LoginService, person: &str, nonce: &str) -> String {
-        let token = format!("fake_id_token_{}", self.matrix.next_number());
+        let part = |json: Value| URL_SAFE_NO_PAD.encode(json.to_string());
+        let email = person.contains('@').then_some(person);
+        let token = [
+            part(json!({ "alg": "none" })),
+            part(json!({ "email": email, "nonce": nonce })),
+            format!("signature_{}", self.matrix.next_number()),
+        ]
+        .join(".");
         let claims = IdToken {
             service,
             person: person.to_owned(),

@@ -10,7 +10,7 @@ use usir_security::stored_key;
 use usir_types::clock::timeout;
 use usir_types::crypto::ReauthCredential;
 use usir_types::error_codes::USIR_AUTH_REAUTH_INVALID;
-use usir_types::{DeviceId, ErrorKind, Result, Timestamp, UsirError};
+use usir_types::{DeviceId, ErrorKind, Result, Timestamp, UserId, UsirError};
 
 use super::file::{AccountFile, KeyToForget, PendingDeletion};
 use super::{Inner, Known, Login, Phase, Reason, State};
@@ -318,10 +318,11 @@ impl Inner {
     }
 
     /// See [`super::Account::deleted_at_server`].
-    pub(super) async fn account_is_deleted(self: Arc<Self>) -> Result<()> {
+    pub(super) async fn account_is_deleted(self: Arc<Self>, user_id: UserId) -> Result<()> {
         let mut held = self.file.lock().await;
         let now = self.state.borrow().clone();
-        if let (Phase::SignedIn | Phase::ReadOnly, Some(mut file)) = (now.phase, held.clone()) {
+        let is_here = now.account.as_ref().is_some_and(|known| known.user_id == user_id);
+        if let (true, Phase::SignedIn | Phase::ReadOnly, Some(mut file)) = (is_here, now.phase, held.clone()) {
             file.ended = Some(Reason::AccountDeleted);
             if let Some(login) = &now.login {
                 file.forget(&login.device_id);

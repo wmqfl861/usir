@@ -11,14 +11,12 @@
 
 use usir_security::key_login;
 use usir_security::stored_key::{StoredKey, codes};
-use usir_types::error::codes as error_codes;
 use usir_types::error_codes::USIR_AUTH_KEY_SIGNATURE_INVALID;
 use usir_types::identity::codes as identity_codes;
 use usir_types::server_api::{ChallengeAnswer, KeyLogin, LoginMethod, LoginResult};
 use usir_types::{ErrorKind, Result, ServerApi, Timestamp, UsirError};
 
-use super::{Logins, cancelled};
-use crate::account::LoginIdentity;
+use super::{Logins, cancelled, is_deleted};
 
 #[cfg(test)]
 mod tests;
@@ -102,10 +100,8 @@ impl Logins {
         let granted = match granted {
             Ok(granted) => granted,
             Err(error) => {
-                let here = account.state().account;
-                let is_here = here.is_some_and(|known| known.user_id == *key.user_id());
-                if is_here && error.code == error_codes::M_USER_DEACTIVATED {
-                    account.deleted_at_server(&LoginIdentity::Key).await?;
+                if is_deleted(&error) {
+                    account.deleted_at_server(key.user_id()).await?;
                 }
                 return Err(error);
             }

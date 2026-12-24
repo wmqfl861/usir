@@ -84,7 +84,10 @@ pub mod codes {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerAddress {
     /// Its name, in lower case: what the IDs of its accounts end with, and
-    /// what goes into the signatures of a login.
+    /// what goes into the signatures of a login and into the nonce of one
+    /// with Google or Apple. The one that the app looked for, never what the
+    /// server says about itself: otherwise a server could have a login made
+    /// for another one.
     pub name: String,
     /// The address of its interfaces, for example `https://chat.example.org`,
     /// without a slash at the end. For a [`crate::MatrixGateway`] as well.

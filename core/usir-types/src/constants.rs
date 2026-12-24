@@ -48,6 +48,12 @@ pub const PUSH_SERVICES: &[&str] = &[
 /// Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder.
 pub const ANDROID_RELEASE_KEY: &str = "TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw";
 
+/// Client ID of the project's web client at Google. The app logs in with it on Google's page in the browser, on every server, which has to take the tokens made out to it (install.sh --google-client-ids). A placeholder.
+pub const GOOGLE_WEB_CLIENT_ID: &str = "dev-web.apps.googleusercontent.com";
+
+/// Services ID of the project at Apple, for Apple's page in the browser as google_web_client_id is for Google's (install.sh --apple-client-ids). A placeholder.
+pub const APPLE_SERVICES_ID: &str = "org.usir.dev.web";
+
 /// Parent domain of development homeservers, under the reserved .test TLD; usir_synapse_dev refuses to load on any other server name.
 pub const DEV_DOMAIN: &str = "usir.test";
 

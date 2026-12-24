@@ -20,6 +20,12 @@ What is dropped by mistake is compiled again, so nothing here can break a build.
     tools/ci/prune_cargo_target.py core/target
 
 The lock file is the one next to the target directory.
+
+It also says whether there is anything to cache: with compiled=true in $GITHUB_OUTPUT,
+this build has compiled a third-party crate that was not in the cache it started from.
+The lock file would be a bad guide. It changes several times a day, mostly by what our
+own crates take from each other, and some changes that it does not show, such as those
+of the features and the profiles, have crates compiled again.
 """
 
 from __future__ import annotations
@@ -29,6 +35,9 @@ import re
 import shutil
 import sys
 from pathlib import Path
+
+# In the target directory: the units that its cache holds, one a line.
+CACHED = ".cached-units"
 
 OWN = re.compile(r"(lib)?usir([_.-]|$)")
 # What cargo appends to the name of everything that belongs to one compiled unit.
@@ -42,6 +51,17 @@ def size(path: Path) -> int:
     if path.is_symlink() or not path.is_dir():
         return path.lstat().st_size
     return sum(size(Path(entry.path)) for entry in os.scandir(path))
+
+
+def units(target: Path) -> set[str]:
+    """Every compiled unit, with cargo's fingerprint of all that went into it."""
+    found = set()
+    for path in target.glob("**/.fingerprint/*/*"):
+        # <kind>-<name of the target> has the fingerprint, and the files around it what cargo
+        # makes it of.
+        if "." not in path.name and not path.name.startswith(("dep-", "output-")):
+            found.add(f"{path.relative_to(target)} {path.read_text(encoding='utf-8')}")
+    return found
 
 
 class Pruner:
@@ -132,6 +152,16 @@ def main(argv: list[str]) -> int:
     for why, bytes_ in sorted(pruner.dropped.items()):
         print(f"dropped, {why}: {bytes_ / 2**20:.0f} MB")
     print(f"kept: {size(target) / 2**20:.0f} MB")
+
+    cached = target / CACHED
+    before = set(cached.read_text(encoding="utf-8").splitlines()) if cached.exists() else set()
+    after = units(target)
+    cached.write_text("".join(f"{unit}\n" for unit in sorted(after)), encoding="utf-8")
+    compiled = sorted(after - before)
+    print(f"compiled in this build: {len(compiled)} of {len(after)} units", *compiled[:20], sep="\n  ")
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as file:
+            file.write(f"compiled={'true' if compiled else 'false'}\n")
     return 0
 
 

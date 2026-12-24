@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
 use usir_community::view::CommunityRef;
+use usir_core::login::ServiceAnswer;
 use usir_security::links::Site;
 use usir_security::links::entry::{Entry, LinkKind as Kind, Step};
 use usir_types::{RoomId, UsirError};
@@ -489,9 +490,11 @@ impl UsirApp {
             // Both need the account, which is not wired in yet.
             Step::VerifyInPerson { .. } => Err(UsirError::unsupported("verifying in person is not implemented yet")),
             Step::Migrate(_) => Err(UsirError::unsupported("moving to a new phone is not implemented yet")),
-            // No login waits for one until logging in is implemented.
-            Step::LoginCallback(_) => Ok(LinkTarget::NotHere {
-                kind: LinkKind::LoginCallback,
+            Step::LoginCallback(callback) => Ok(match self.core.logins.service_answered(callback)? {
+                Some(ServiceAnswer { email }) => LinkTarget::LoginCallback { email },
+                None => LinkTarget::NotHere {
+                    kind: LinkKind::LoginCallback,
+                },
             }),
             Step::Web { url, host } => Ok(LinkTarget::Web { url, host }),
             Step::NotHere(kind) => Ok(LinkTarget::NotHere {
@@ -587,9 +590,14 @@ impl UsirApp {
 
 #[cfg(test)]
 mod tests {
+    use usir_types::server_api::LoginService as Service;
     use usir_types::{ErrorKind, LifecycleState, NetworkState};
 
     use super::*;
+    use crate::api::auth::{LoginIdentity, LoginOutcome, LoginService, ServicePrompt};
+    use crate::session::tests::{Phone, SERVER, World, state};
+
+    const ALICE: &str = "alice@mail.test";
 
     fn config() -> AppConfig {
         AppConfig {
@@ -623,5 +631,55 @@ mod tests {
         app.set_network(NetworkKind::Cellular);
         let away = (LifecycleState::Background, NetworkState::Cellular);
         assert_eq!(app.core.host_state(), away);
+    }
+
+    /// Alice logs in to Google on the page of `prompt`, which sends her back
+    /// with a link.
+    fn link_from_google(world: &World, prompt: &ServicePrompt) -> String {
+        let page = prompt.url.as_deref().unwrap();
+        let state = page.split("&state=").nth(1).unwrap();
+        let token = world.server.sign_in(Service::Google, ALICE, &prompt.nonce);
+        format!("https://usir.example/oidc#state={state}&id_token={token}&authuser=0")
+    }
+
+    #[tokio::test]
+    async fn the_answer_of_a_login_service_comes_with_a_link() {
+        let world = World::new();
+        let phone: Phone = world.phone().await;
+        let app = UsirApp {
+            core: Arc::clone(&phone.core),
+        };
+        let email = Some(ALICE.to_owned());
+        let hers = LinkTarget::LoginCallback { email: email.clone() };
+        let nobodys = LinkTarget::NotHere {
+            kind: LinkKind::LoginCallback,
+        };
+
+        let auth = app.auth();
+        let prompt = auth.start_service_login(SERVER.to_owned(), LoginService::Google).await;
+        let link = link_from_google(&world, &prompt.unwrap());
+        // Nobody logs in with one that they scan or paste.
+        let pasted = app.open_link(link.clone(), LinkEntry::Paste).await.unwrap();
+        assert!(pasted == nobodys);
+        let opened = app.open_link(link.clone(), LinkEntry::Opened).await.unwrap();
+        assert!(opened == hers);
+        phone.hears(state(SessionPhase::SignedOut, None, None)).await;
+        let outcome = auth.log_in_with_service(None, None).await.unwrap();
+        assert_eq!(outcome, LoginOutcome::NewAccount);
+        let user = app.core.user_id();
+        phone.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
+        let identity = LoginIdentity::Google { email };
+        assert!(auth.login_identity().await.unwrap() == Some(identity.clone()));
+        let again = app.open_link(link, LinkEntry::Opened).await.unwrap();
+        assert!(again == nobodys);
+
+        // It verifies her as well before the account goes.
+        let reauth = auth.delete_account(false).await.unwrap().unwrap();
+        assert!(reauth.identity() == identity);
+        let link = link_from_google(&world, &reauth.start_service().await.unwrap());
+        let opened = app.open_link(link, LinkEntry::Opened).await.unwrap();
+        assert!(opened == hers);
+        reauth.verify_with_service(None).await.unwrap();
+        phone.hears(state(SessionPhase::SignedOut, None, None)).await;
     }
 }
