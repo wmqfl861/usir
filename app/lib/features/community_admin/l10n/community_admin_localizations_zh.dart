@@ -705,6 +705,65 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminListingLang => '主要用的语言';
 
   @override
+  String get adminAnswerWait => '等目录回答';
+
+  @override
+  String get adminAnswerWaitText => '一般几秒钟就有，这里会自己更新。';
+
+  @override
+  String get adminAnswerTaken => '目录收下了';
+
+  @override
+  String get adminAnswerTakenText => '有的社群要先由目录的运营者审核，审核以后才搜得到。';
+
+  @override
+  String get adminAnswerNone => '连不上目录';
+
+  @override
+  String get adminAnswerNoneText => '服务器会自己再试，不用重新上架。';
+
+  @override
+  String get adminAnswerUnreachable => '目录取不到社群的资料';
+
+  @override
+  String get adminAnswerUnreachableText => '服务器会自己再试，不用重新上架。一直这样的话，请告诉服务器的运营者。';
+
+  @override
+  String get adminAnswerRefused => '目录不收这个社群';
+
+  @override
+  String get adminAnswerRemoved => '目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。';
+
+  @override
+  String get adminAnswerServer => '目录不收这台服务器上的社群，在目录里搜不到它。要问原因，请找服务器的运营者。';
+
+  @override
+  String get adminAnswerInvite => '目录只收可以自己加入或者申请加入的社群。';
+
+  @override
+  String get adminAnswerOther => '改资料解决不了。要问原因，请找服务器的运营者。';
+
+  @override
+  String adminAnswerSince(String time) {
+    return '从 $time 起就是这样。';
+  }
+
+  @override
+  String get adminAnswerStill => '目录里可能还有它';
+
+  @override
+  String get adminAnswerStillText => '目录还不知道已经下架，知道以前别人还可能搜到。服务器会自己接着告诉它。';
+
+  @override
+  String get adminAnswerNoDirectory => '这台服务器没有连接社群目录';
+
+  @override
+  String get adminAnswerNoDirectoryText => '上架了别人也搜不到。想用目录，请告诉服务器的运营者。';
+
+  @override
+  String get adminAnswerUnknown => '还没有问到目录收了没有。连上网以后，这里会自己出现。';
+
+  @override
   String adminLanguage(String tag) {
     String _temp0 = intl.Intl.selectLogic(tag, {
       'zhHans': '中文（简体）',
@@ -730,7 +789,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminList => '上架';
 
   @override
-  String get adminListed => '已上架，过一会儿就搜得到';
+  String get adminListed => '已上架';
 
   @override
   String get adminUnlist => '下架';
@@ -739,7 +798,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminUnlistSure => '从社群目录里下架？';
 
   @override
-  String get adminUnlistText => '别人搜不到了。有链接或者二维码的人还能找到它。';
+  String get adminUnlistText => '目录更新以后，别人就搜不到它了。有链接或者二维码的人还能找到它。';
 
   @override
   String get adminUnlisted => '已下架';

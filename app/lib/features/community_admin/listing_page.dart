@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
@@ -11,10 +10,12 @@ import '../communities/community_texts.dart';
 import '../communities/l10n/communities_localizations.dart';
 import '../directory/categories.dart';
 import 'l10n/community_admin_localizations.dart';
+import 'listing_answer.dart';
 import 'setting_page.dart';
 
 /// Lets the owner of a community put it into the public directory, change
-/// what it says there, and take it out again.
+/// what it says there, and take it out again, and tells them what the
+/// directory makes of it.
 class ListingPage extends StatefulWidget {
   const ListingPage({super.key, required this.community});
 
@@ -82,6 +83,23 @@ class _ListingPageState extends State<ListingPage> {
     _tag.clear();
   }
 
+  /// The community says what the user wanted. What the directory makes of it
+  /// comes in a moment, at the top of the page.
+  void _onListed() {
+    _onTag();
+    FocusScope.of(context).unfocus();
+    final scroll = PrimaryScrollController.of(context);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      scroll.jumpTo(0);
+    } else {
+      scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
   String _languageName(BuildContext context, String tag) =>
       CommunityAdminLocalizations.of(context).adminLanguage(
         ListingPage.languages.contains(tag) ? tag.replaceAll('-', '') : tag,
@@ -113,11 +131,18 @@ class _ListingPageState extends State<ListingPage> {
           needs: CommunityAction.editListing,
           part: CommunityPart.listing,
           builder: (context, community, {required locked}) => [
-            NoticeCard(text: texts.adminListingText),
+            ListingAnswer(
+              communityId: community.communityId,
+              listing: community.settings?.listing,
+              child: NoticeCard(text: texts.adminListingText),
+            ),
             _categories(context, categories ?? const [], locked: locked),
             _tagsSection(context, locked: locked),
             Section(
-              footer: texts.adminListingSlow,
+              // What the directory says stands above once it is listed.
+              footer: community.settings?.listing?.listed ?? false
+                  ? null
+                  : texts.adminListingSlow,
               children: [
                 SectionRow(
                   key: const Key('listing.language'),
@@ -256,12 +281,18 @@ class _ListingPageState extends State<ListingPage> {
     final texts = CommunityAdminLocalizations.of(context);
     final wanted = _wanted(categories, language);
     final now = community.settings?.listing;
-    final listed = now != null && now.listed;
+    final listed = now?.listed ?? false;
     final isSo =
-        listed &&
-        now.category == wanted?.category &&
-        now.lang == wanted?.lang &&
-        listEquals(now.tags, wanted?.tags);
+        wanted != null &&
+        isSameListing(
+          now,
+          DirectoryListing(
+            listed: true,
+            category: wanted.category,
+            tags: wanted.tags,
+            lang: wanted.lang,
+          ),
+        );
     return [
       SettingAction(
         name: 'list',
@@ -270,6 +301,7 @@ class _ListingPageState extends State<ListingPage> {
             : texts.adminList,
         changes: [if (wanted != null && !isSo) wanted],
         done: listed ? texts.adminSaved : texts.adminListed,
+        onDone: _onListed,
       ),
       if (listed)
         SettingAction(

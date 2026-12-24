@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // How people meet in a community, one step of one of them at a time: make it,
-// hand on its link, join or apply with it, let somebody in. Run against the
+// hand on its link or put it into the public directory, join or apply from
+// there, let somebody in. Run against the
 // mock core (test/) and by two people on two real servers
 // (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/features/directory/card_row.dart';
+import 'package:usir_app/features/directory/categories.dart';
 
 import '../support/core_harness.dart';
 
@@ -49,6 +52,45 @@ Future<void> copyCommunityLink(WidgetTester tester) async {
   await _tap(tester, 'profile.code');
   await _tapFurtherDown(tester, 'community.copyLink', on: '社群的二维码');
   await _backToChannels(tester);
+}
+
+/// Puts the community that is open into the public directory, under
+/// [interest] and with [tag], and waits until the directory has it.
+Future<void> listCommunity(
+  WidgetTester tester, {
+  required String interest,
+  required String tag,
+}) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.manage');
+  await _tapFurtherDown(tester, 'manage.listing', on: '收到的举报');
+  await tapWhenFound(tester, find.widgetWithText(DirectoryChip, interest));
+  await _type(tester, 'listing.field', tag);
+  await scrollTo(tester, find.byKey(const Key('setting.list')));
+  await _tap(tester, 'setting.list');
+  // The app asks for the answer now and then, and the directory looks at the
+  // community first, which takes some seconds.
+  final taken = find.text('目录收下了');
+  for (var seconds = 0; taken.evaluate().isEmpty; seconds++) {
+    expect(seconds, lessThan(60), reason: 'the directory has not answered');
+    await tester.pump(const Duration(seconds: 1));
+  }
+  await _backToChannels(tester);
+}
+
+/// Finds the community [name], which anybody can join, in the public
+/// directory, from the tabs on, joins it and ends up in it.
+Future<void> joinFromDirectory(
+  WidgetTester tester, {
+  required String name,
+}) async {
+  await _tap(tester, 'tab.communities');
+  await _tap(tester, 'communities.search');
+  await _type(tester, 'directory.field', name);
+  await _tap(tester, 'directory.search');
+  await tapWhenFound(tester, find.widgetWithText(DirectoryCardRow, name));
+  await _tap(tester, 'preview.enter');
+  await _isInside(tester, name, JoinMode.open);
 }
 
 /// Joins the community of the link on the clipboard, from the tabs on, and
