@@ -87,7 +87,8 @@ usage() {
   --no-smtp               去掉以前设置的邮件服务器
   --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信只写有几条，每天最多一封，
                           “伤害未成年人”的不等到第二天。磁盘快满、几天没有备份、证书没有续上，
-                          或者短信验证码发不出去时也发。要有 --smtp-host；给空的值（""）就去掉
+                          或者短信验证码发不出去时也发。装完先寄一封试试，结尾写明怎样了。
+                          要有 --smtp-host；给空的值（""）就去掉
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
@@ -2242,6 +2243,25 @@ selfcheck() {
   "$HOME_DIR/bin/selfcheck"
 }
 
+MAIL_TRIED=""
+
+# One email to the operator, when an option about mail was given now. Nothing else shows a
+# typo in the address: whatever the server has to say goes to somebody else from then on. The
+# summary tells what came of it. A server from a backup may be one to practise with, while the
+# one it comes from still runs.
+try_operator_email() {
+  local option given=$SMTP_PASSWORD_FILE
+  [ -n "$OPERATOR_EMAIL" ] && [ -z "$RESTORE_FILE" ] || return 0
+  for option in --operator-email --smtp-host --smtp-port --smtp-security --smtp-user --mail-from; do
+    given+=${ARG[$option]+yes}
+  done
+  [ -n "$given" ] || return 0
+  say "给 $OPERATOR_EMAIL 寄一封信试试"
+  # It gives up by itself after 15 seconds without an answer, but not on one that never ends.
+  MAIL_TRIED=$(timeout 60 "$HOME_DIR/bin/usir-admin" test-email 2>&1) ||
+    MAIL_TRIED=${MAIL_TRIED:-"给 $OPERATOR_EMAIL 的信没有寄成：邮件服务器一分钟里没有答完。再试一次：usir-admin test-email"}
+}
+
 FIRST_INVITES="" FIRST_LINK=""
 
 # On the first install only: the invite codes, and a login link for the backend.
@@ -2336,6 +2356,7 @@ summary() {
     local when="缺安全更新、有新的举报"
     [ "$UPDATE_CHECK" = yes ] || when="有新的举报"
     echo "  给你的邮件：$when，磁盘、备份或者证书要你处理时，发到 $OPERATOR_EMAIL"
+    [ -z "$MAIL_TRIED" ] || sed 's/^usir-admin：//; s/^/    /' <<<"$MAIL_TRIED"
   elif [ -n "$SMTP_HOST" ]; then
     echo "  给你的邮件：不发。缺安全更新、有新的举报、磁盘快满时想收到，加上 --operator-email"
   else
@@ -2475,6 +2496,7 @@ main() {
     # shellcheck disable=SC1111 # Chinese quotation marks in the text
     die "自检没有全部通过，见上面的“没通过”。改好后用同样的命令再运行一次，或者只运行 $HOME_DIR/bin/selfcheck"
   fi
+  try_operator_email
   issue_first_access
   summary
 }

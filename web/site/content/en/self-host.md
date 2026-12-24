@@ -91,7 +91,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email; if Google and Apple below are not turned on either, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing, when there are new reports, and when the disk is filling up, a backup is overdue or a certificate was not renewed, see [Hearing of new versions](#updates), [Hearing of new reports](#report-emails) and [Disk, backups and certificates](#condition). At the end of the installation it gets one email to try it. It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--google-client-ids app` | People can sign up with a Google account; you need not register anything with Google. The server has to reach Google, which it usually cannot from mainland China |
@@ -282,7 +282,13 @@ Run the [self-check](#selfcheck). It tries again at once and says which it is:
 sudo usir-admin upgrade --smtp-password-file /root/smtp-password
 ```
 
-Then sign in with an email address yourself to see that it works.
+Then send an email to an address of your own to see that it works:
+
+```sh
+usir-admin test-email you@example.org
+```
+
+It goes the same way as the codes. When one person says that no codes arrive while others get theirs, try it like this, too: send one to an address of your own with the same email provider, and see whether it ends up among the spam.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
@@ -372,6 +378,12 @@ You may not open the console every day, so set up a mail server and leave an add
 
 ```sh
 sudo usir-admin upgrade --operator-email you@example.org
+```
+
+When you leave an address, or change anything about email, the installer sends one email there at the end to try it. If it has not arrived after a few minutes, look among the spam. If it is not there either, there is probably a typo in the address. Nothing else shows that: what the server has to tell you would go to somebody else. Run the command above with the right address, and it sends another. To try it again at any other time:
+
+```sh
+usir-admin test-email
 ```
 
 **Install security updates the same day.** Once a fix is public, so is the hole it closes, and others will try it on servers that have not been upgraded. What each version changes is at `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`, in Chinese.

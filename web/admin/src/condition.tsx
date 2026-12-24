@@ -50,7 +50,12 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
                   <strong>{C.mailFailing}</strong> {failing(mail, C.mailSteps)}
                 </p>
                 <p>{C.mailFailingWhy}</p>
-                <Steps run={C.mailRun} command={C.mailCommand} hint={C.mailHint} />
+                <Steps run={C.mailRun} command={C.mailCommand}>
+                  <p>{C.mailChange}</p>
+                  <pre>{C.mailChangeCommand}</pre>
+                  <p>{C.mailTry}</p>
+                  <pre>{C.mailTryCommand}</pre>
+                </Steps>
               </div>
             );
           case "sms_failing":

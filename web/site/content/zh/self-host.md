@@ -76,7 +76,7 @@ echo "{install_sha256}  install.sh" | sha256sum --check &&
 | `--invites N` | 第一次安装时发放几个邀请码，默认 5 |
 | `--smtp-host HOST` | 发邮箱验证码的邮件服务器，另有 `--smtp-port`、`--smtp-security`（`starttls` 或 `tls`）、`--smtp-user`、`--smtp-password-file` 和 `--mail-from`。不设就不开放邮箱注册，下面的 Google 和 Apple 也没有开的话，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
-| `--operator-email EMAIL` | 缺安全更新、有新的举报，或者磁盘快满、备份没有做成、证书没有续上时，服务器给这个地址发邮件，见[怎样知道有新版本](#updates)、[怎样知道有新的举报](#report-emails)和[磁盘、备份和证书](#condition)。要先设邮件服务器 |
+| `--operator-email EMAIL` | 缺安全更新、有新的举报，或者磁盘快满、备份没有做成、证书没有续上时，服务器给这个地址发邮件，见[怎样知道有新版本](#updates)、[怎样知道有新的举报](#report-emails)和[磁盘、备份和证书](#condition)。装完先往那里寄一封试试。要先设邮件服务器 |
 | `--update-check no` | 不查有没有新版本，默认 `yes` |
 | `--directory-url URL` | 社群目录的地址。给了才能在 App 里搜索社群、把社群上架，见[还没有的部分](#not-yet)。目录有没有收下上架的社群，在后台的“社群”页看 |
 | `--google-client-ids app` | 开放用 Google 账号注册，不用自己去 Google 登记。服务器要连得上 Google，中国大陆的多半连不上 |
@@ -267,7 +267,13 @@ usir-admin config set governance.condition_emails=false
 sudo usir-admin upgrade --smtp-password-file /root/smtp-password
 ```
 
-改好以后，自己用邮箱登录一次试试。
+改好以后，寄一封信试试，写上你自己的邮箱：
+
+```sh
+usir-admin test-email you@example.org
+```
+
+它和验证码走的是同一条路。别人都收得到，只有一个人说收不到验证码的，也这样试：寄给你自己在同一家的邮箱，看看是不是进了垃圾邮件。
 
 ### 屏蔽服务器和互通 {#blocking}
 
@@ -357,6 +363,12 @@ sudo usir-admin upgrade --from /root/usir-release
 
 ```sh
 sudo usir-admin upgrade --operator-email you@example.org
+```
+
+留了邮箱，或者改了邮件的设置，安装脚本装完就往那里寄一封信试试。几分钟里没有收到的，先看垃圾邮件；也没有，多半是地址写错了一个字母。这样的错别处看不出来：以后该提醒你的信，都寄给了别人。用上面这条命令换成对的，它会再寄一封。平时想再试一次：
+
+```sh
+usir-admin test-email
 ```
 
 **安全更新请当天就装。** 修复一公开，漏洞怎么回事也就公开了，别人会拿没有升级的服务器来试。每个版本改了什么，写在 `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`。

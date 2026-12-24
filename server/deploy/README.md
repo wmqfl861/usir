@@ -73,7 +73,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--invites N` | 第一次安装时发放的邀请码个数，默认 5 |
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-port`（不给就用平常的那个，`starttls` 是 587，`tls` 是 465）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，下面的 Google 和 Apple 也没有开的话，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
-| `--operator-email EMAIL` | 缺安全更新、有新的举报，磁盘快满、备份没有做成、证书没有续上，或者短信验证码发不出去时，服务器给这个地址发邮件，见“怎样知道有新版本”、“怎样知道有新的举报”、“磁盘、备份和证书”和“验证码发不出去”。要有 `--smtp-host`。给空的值（`""`）就去掉 |
+| `--operator-email EMAIL` | 缺安全更新、有新的举报，磁盘快满、备份没有做成、证书没有续上，或者短信验证码发不出去时，服务器给这个地址发邮件，见“怎样知道有新版本”、“怎样知道有新的举报”、“磁盘、备份和证书”和“验证码发不出去”。装完先往那里寄一封试试。要有 `--smtp-host`。给空的值（`""`）就去掉 |
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
 | `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架；目录有没有收下上架的社群、为什么没有收，在后台的“社群”页看。给空的值（`""`）就去掉 |
 | `--admin-from LIST` | 网页后台只让这些地址打开：IP 地址或者网段，用逗号分开，比如 `203.0.113.7,2001:db8:1::/48`，见“网页后台”。默认不限制。给空的值（`""`）就去掉 |
@@ -301,6 +301,13 @@ sudo usir-admin upgrade --operator-email you@example.org   # 缺安全更新、�
 sudo usir-admin upgrade --update-check no                  # 不查，以后自己留意
 ```
 
+留了邮箱，或者改了邮件的任何一个选项，安装脚本装完就往那里寄一封信试试，最后的说明里写着邮件服务器收没收下。几分钟里没有收到的，先看垃圾邮件；也没有，多半是地址写错了一个字母。这样的错别处看不出来：以后该提醒你的信，都寄给了别人。所以信里只写服务器名和以后哪几种事会写信，没有链接。寄不成不影响安装；从备份恢复时不寄。随时能再寄一封：
+
+```sh
+usir-admin test-email                      # 寄给留的那个邮箱
+usir-admin test-email someone@example.net  # 寄到别处，比如有人说收不到验证码，就寄给你自己在同一家的邮箱
+```
+
 服务器连不上 `raw.githubusercontent.com` 时，自检会说查不到，这时也要自己留意。做法和理由见 [ADR 0019](../../docs/adr/0019-newer-versions.md)。
 
 ### 怎样知道有新的举报
@@ -353,10 +360,11 @@ usir-admin config set governance.condition_emails=false  # 都不想收，概况
 | 连不上（`SSLCertVerificationError`） | 邮件服务器的证书过期了、是自签的，或者不是签给 `--smtp-host` 这个名字的：`--smtp-host` 写证书上的那个名字；邮件服务器是自己的，给它换一张公开信任的证书 |
 | 不让登录（`SMTP 535`） | 密码不对，或者授权码过期了：把新的写进一个文件，运行 `sudo usir-admin upgrade --smtp-password-file <文件>` |
 | 不让用这个发件人的名义发 | 在邮件服务商那里加上 `--mail-from` 里的地址 |
+| 不让用这个发件人的名义发（`SMTP 530`） | 邮件服务器要先登录才肯发信：给 `--smtp-user` 和 `--smtp-password-file` |
 | 短信发不出去 | 先看短信服务商那里的余额用完了没有，再看网关的地址和令牌对不对：`sudo usir-admin upgrade --sms-url <网址> --sms-token-file <文件>` |
 | 短信当天的条数用完了 | 到 0 点（UTC）才重新算起。平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱：`usir-admin config set auth.pow_difficulty_phone=7`，要一条短信就得先多算 4 倍的题。真的是来的人多：`usir-admin config set auth.sms_daily_budget=400` |
 
-短信的这两样，设了邮件服务器、又用 `--operator-email` 留了邮箱的，还会收到一封信，没有处理好的每周再说一次。邮件发不出去时，服务器也没法写信告诉你，只能在概况页和日志里看到，所以隔几天打开一次后台，改好以后自己用邮箱登录一次试试。
+短信的这两样，设了邮件服务器、又用 `--operator-email` 留了邮箱的，还会收到一封信，没有处理好的每周再说一次。邮件发不出去时，服务器也没法写信告诉你，只能在概况页和日志里看到，所以隔几天打开一次后台。改好以后，运行 `usir-admin test-email <你的邮箱>` 寄一封试试，它和验证码走的是同一条路。
 
 最近的几个收件人都被拒收，多半是有人填错了地址，只在“验证码”一栏提一句。概况页、信和日志里写的是哪一步没有成、对方答的状态码，不写地址、号码和对方回答的原文。这些只记在内存里，服务器重启以后从头记起。
 

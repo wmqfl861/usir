@@ -19,6 +19,7 @@ from usir_synapse.auth.mail import (
     SmtpMailer,
     code_mail,
     parse_email_config,
+    trial_mail,
 )
 from usir_synapse.common.deliveries import CONNECT, LOGIN, MESSAGE, SENDER
 from usir_synapse.common.testing import FakeClock, resolve
@@ -93,6 +94,16 @@ def test_the_email_has_the_code_in_both_languages() -> None:
     assert "10 分钟" in mail.text
     assert "10 minutes" in mail.text
     assert "$" not in mail.text
+
+
+def test_the_email_to_try_the_way_says_no_more_of_the_server_than_its_name() -> None:
+    """A typo in the address takes it to a stranger."""
+    mail = trial_mail(TO, server_name="hs1.usir.test")
+    assert mail.to == TO
+    assert mail.subject == "U社 服务器试寄的一封信 / Test email from a U社 server"
+    assert mail.text.count("hs1.usir.test") == 2
+    for more in ("http", "usir-admin", "/admin", "@", "$"):
+        assert more not in mail.text
 
 
 # -- SMTP -------------------------------------------------------------------------------------

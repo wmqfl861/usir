@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Sending email over SMTP: login codes, second-verification codes, and what the server
-writes to its operator: that a security update is out (updates.py), and what other
-sub-packages have to say (``hooks.write_to_operator``).
+writes to its operator: that a security update is out (updates.py), what other sub-packages
+have to say (``hooks.write_to_operator``), and one to try whether it arrives
+(``usir-admin test-email``).
 
 The module has its own small SMTP client instead of ``ModuleApi.send_mail``, because
 Synapse logs every recipient address (``Sending email to ...``), and addresses must
@@ -176,7 +177,7 @@ def _template(name: str, language: str) -> tuple[str, string.Template]:
 
 _TEMPLATES = {
     (name, language): _template(name, language)
-    for name in ("code_email", "reauth_email", "update_email")
+    for name in ("code_email", "reauth_email", "update_email", "trial_email")
     for language in LANGUAGES
 }
 #: What a second-verification code confirms, by purpose (reauth.py), in each language.
@@ -220,6 +221,26 @@ def update_mail(to: str, *, server_name: str) -> Mail:
     return _mail(to, "update_email", dict.fromkeys(LANGUAGES, values))
 
 
+def trial_mail(to: str, *, server_name: str) -> Mail:
+    """The email that shows whether emails arrive. A typo in the address takes it to a stranger,
+    so it says nothing of the server but its name."""
+    values = {"server_name": server_name}
+    return _mail(to, "trial_email", dict.fromkeys(LANGUAGES, values))
+
+
+def email_message(mail: Mail, *, sender: str, server_name: str, now_ms: int) -> EmailMessage:
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = mail.to
+    message["Subject"] = mail.subject
+    message["Date"] = email.utils.formatdate(now_ms / 1000, usegmt=True)
+    message["Message-ID"] = email.utils.make_msgid(domain=server_name)
+    # RFC 3834: an automatic message, so that out-of-office replies stay away.
+    message["Auto-Submitted"] = "auto-generated"
+    message.set_content(mail.text)
+    return message
+
+
 # -- SMTP ------------------------------------------------------------------------------
 
 
@@ -239,20 +260,14 @@ class SmtpMailer:
         self._run_in_thread = run_in_thread
         self._clock_ms = clock_ms
 
-    def message(self, mail: Mail) -> EmailMessage:
-        message = EmailMessage()
-        message["From"] = self._config.sender
-        message["To"] = mail.to
-        message["Subject"] = mail.subject
-        message["Date"] = email.utils.formatdate(self._clock_ms() / 1000, usegmt=True)
-        message["Message-ID"] = email.utils.make_msgid(domain=self._server_name)
-        # RFC 3834: an automatic message, so that out-of-office replies stay away.
-        message["Auto-Submitted"] = "auto-generated"
-        message.set_content(mail.text)
-        return message
-
     async def send(self, mail: Mail) -> None:
-        await self._try("email delivery failed", self._client.deliver, self.message(mail))
+        message = email_message(
+            mail,
+            sender=self._config.sender,
+            server_name=self._server_name,
+            now_ms=self._clock_ms(),
+        )
+        await self._try("email delivery failed", self._client.deliver, message)
 
     async def check(self) -> None:
         await self._try("the mail server does not let this server in", self._client.log_in)

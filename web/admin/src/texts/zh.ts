@@ -675,8 +675,10 @@ export const CODES_TEXT = {
     "用邮箱的人现在登录不了，也注册不了。有别的事要你处理时，服务器也没法写信告诉你。",
   mailRun: "用安装脚本装的，在服务器上运行自检，它马上再试一次，说出是哪一步不成：",
   mailCommand: "sudo /opt/usir/bin/selfcheck",
-  mailHint:
-    "换了密码或者授权码的，把新的写进一个文件，再运行 sudo usir-admin upgrade --smtp-password-file <文件>。改好以后，自己用邮箱登录一次试试。",
+  mailChange: "换了密码或者授权码的，把新的写进一个文件，再运行：",
+  mailChangeCommand: "sudo usir-admin upgrade --smtp-password-file <文件>",
+  mailTry: "改好以后，寄一封信到你自己的邮箱试试：",
+  mailTryCommand: "usir-admin test-email <邮箱>",
   smsFailing: "短信验证码发不出去。",
   smsFailingWhy: "用手机号的人现在登录不了，也注册不了。",
   smsRun:

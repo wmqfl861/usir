@@ -16,7 +16,15 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.deploy.scripts import DEPLOY, YAML_CONSTANTS, bash, configure, constants, summary
+from tests.deploy.scripts import (
+    DEPLOY,
+    SUMMARY,
+    YAML_CONSTANTS,
+    bash,
+    configure,
+    constants,
+    summary,
+)
 from usir_synapse.auth.mail import parse_operator_email
 from usir_synapse.auth.updates import UpdatesConfig, installed_release, parse_updates_config
 
@@ -139,6 +147,108 @@ def test_the_summary_says_what_the_operator_hears_of(
     """Whoever installs a server learns there that nobody writes to them, and what to do."""
     text = summary(SMTP_HOST=smtp, OPERATOR_EMAIL=address, UPDATE_CHECK=looks)
     assert f"  给你的邮件：{said}\n" in text
+
+
+#: usir-admin as far as install.sh needs it here: how often it ran, and $SAYS.
+ADMIN = """#!/bin/sh
+echo "$*" >>"$CALLS"
+printf '%s\\n' "$SAYS"
+exit "$STATUS"
+"""
+TAKEN = "给 operator@example.org 寄了一封，邮件服务器收下了。\n几分钟里没有收到的，先看垃圾邮件。"
+FAILED = "usir-admin：给 operator@example.org 的信没有寄成：连不上邮件服务器"
+
+
+def tried(
+    home: Path, *options: str, address: str = OPERATOR, says: str = TAKEN, status: int = 0
+) -> tuple[list[str], str]:
+    """The calls of usir-admin when install.sh ends after these options, and its last words."""
+    admin, calls = home / "bin" / "usir-admin", home / "calls"
+    admin.parent.mkdir(exist_ok=True)
+    admin.write_text(ADMIN)
+    admin.chmod(0o755)
+    calls.write_text("")
+    done = bash(
+        "install.sh",
+        ("parse_args", "try_operator_email", "summary"),
+        "declare -A ARG=()\nparse_args " + " ".join(f"'{option}'" for option in options) + "\n"
+        "try_operator_email\nsummary",
+        env={
+            **SUMMARY,
+            **{"CHECK_ONLY": "0", "RESTORE_FILE": "", "BACKUP_KEY": "", "SMTP_PASSWORD_FILE": ""},
+            "HOME_DIR": str(home),
+            "SMTP_HOST": SMTP,
+            "OPERATOR_EMAIL": address,
+            "CALLS": str(calls),
+            "SAYS": says,
+            "STATUS": str(status),
+        },
+    )
+    assert done.returncode == 0, done.stderr
+    return calls.read_text().splitlines(), done.stdout
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--operator-email", OPERATOR),
+        ("--smtp-host", SMTP),
+        ("--smtp-port", "2525"),
+        ("--smtp-security", "tls"),
+        ("--smtp-user", "codes"),
+        ("--smtp-user", ""),
+        ("--smtp-password-file", "/root/smtp-password"),
+        ("--mail-from", "codes@example.org"),
+    ],
+)
+def test_the_operator_gets_an_email_once_anything_about_mail_is_set(
+    tmp_path: Path, options: tuple[str, ...]
+) -> None:
+    calls, said = tried(tmp_path, *options)
+    assert calls == ["test-email"]
+    assert (
+        f"{MACHINE}，发到 {OPERATOR}\n"
+        "    给 operator@example.org 寄了一封，邮件服务器收下了。\n"
+        "    几分钟里没有收到的，先看垃圾邮件。\n"
+    ) in said
+
+
+def test_an_email_that_does_not_go_out_does_not_spoil_the_install(tmp_path: Path) -> None:
+    calls, said = tried(tmp_path, "--operator-email", OPERATOR, says=FAILED, status=1)
+    assert calls == ["test-email"]
+    assert "\n    给 operator@example.org 的信没有寄成：连不上邮件服务器\n" in said
+    # Nor does a mail server that keeps it waiting until `timeout` ends it.
+    _, said = tried(tmp_path, "--operator-email", OPERATOR, says="", status=124)
+    assert "没有寄成：邮件服务器一分钟里没有答完。再试一次：usir-admin test-email\n" in said
+
+
+@pytest.mark.parametrize(
+    ("options", "address"),
+    [
+        ((), OPERATOR),
+        (("--update-check", "no", "--sms-url", "https://sms.example.org/"), OPERATOR),
+        # Nobody to write to, or no longer.
+        (("--smtp-host", SMTP), ""),
+        (("--operator-email", ""), ""),
+    ],
+)
+def test_no_email_to_the_operator_otherwise(
+    tmp_path: Path, options: tuple[str, ...], address: str
+) -> None:
+    calls, said = tried(tmp_path, *options, address=address)
+    assert calls == []
+    assert "寄了一封" not in said
+
+
+def test_no_email_to_the_operator_from_a_backup(tmp_path: Path) -> None:
+    """The server that it is from may still run, and this one be there to practise."""
+    backup, key = tmp_path / "backup.tar.age", tmp_path / "key"
+    for file in (backup, key):
+        file.write_text("x")
+    restore = ("--restore", str(backup), "--backup-key", str(key))
+    calls, said = tried(tmp_path, *restore, "--smtp-password-file", "/root/smtp-password")
+    assert calls == []
+    assert "寄了一封" not in said
 
 
 @pytest.mark.parametrize(
