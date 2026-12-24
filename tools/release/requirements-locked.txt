@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# What the workflows that publish a release install: the packages of ../requirements.txt that
+# the release tools use, and what those need in turn, each as one file known by its hash.
+# These jobs can write to the repository or build what people install, so no package may
+# change there without a commit here.
+#
+# The files are those for Python 3.13 on GitHub's Ubuntu. When a version goes up: `pip download
+# --only-binary :all:` with this Python into an empty directory, and `pip hash` for each file.
+--require-hashes
+--only-binary :all:
+canonicaljson==2.0.0 --hash=sha256:c38a315de3b5a0532f1ec1f9153cd3d716abfc565a558d00a4835428a34fca5b
+cffi==2.1.1 --hash=sha256:a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pynacl==1.6.2 --hash=sha256:8a66d6fb6ae7661c58995f9c6435bda2b1e68b54b598a6a10247bfcdadac996c
+pyyaml==6.0.5 --hash=sha256:7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e
