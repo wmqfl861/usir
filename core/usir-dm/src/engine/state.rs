@@ -53,11 +53,6 @@ pub(crate) trait Entry: Serialize + for<'de> Deserialize<'de> {
     /// The rest of the key.
     fn suffix(&self) -> String;
 
-    /// The key.
-    fn record_key(&self) -> String {
-        format!("{}{}", Self::PREFIX, self.suffix())
-    }
-
     /// The value.
     fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("the record serializes")
@@ -298,8 +293,9 @@ impl Core {
 
     /// Reads everything back and takes up what was under way.
     pub async fn load(&mut self) -> Result<()> {
-        for record in self.deps.archive.conversations().await? {
-            if let Some(chat) = Chat::from_record(&record) {
+        let conversations = self.deps.archive.conversations().await?;
+        for record in &conversations {
+            if let Some(chat) = Chat::from_record(record) {
                 self.chats.insert(chat.id(), chat);
             }
         }
@@ -321,6 +317,7 @@ impl Core {
         for known in self.read::<Known>().await? {
             self.known.insert(known.user.clone(), known);
         }
+        self.fit_together();
         for chat in self.chats.values() {
             if let Some(since) = chat.updating {
                 let first = self.updating.entry(chat.peer.clone()).or_insert(since);
@@ -334,10 +331,8 @@ impl Core {
         // Another phone or a backup may have left it otherwise.
         self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
+        self.load_lines(&conversations).await?;
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
-            if matches!(self.chats[&id].state, ChatState::Active | ChatState::PeerLeft) {
-                self.load_line(&id).await?;
-            }
             self.take_up_later(&id);
             self.rules_due.insert(id.clone());
             self.refresh(&id).await;
@@ -420,7 +415,7 @@ impl Core {
     /// Removes what the delivery of a deleted chat kept.
     async fn forget_delivery(&self, id: &ConversationId) -> Result<Vec<Mutation>> {
         let mut keys = vec![Delivery::record_key(id)];
-        for prefix in [format!("out/{id}/"), format!("in/{id}/")] {
+        for prefix in [Delivery::outgoing_prefix(id), format!("in/{id}/")] {
             let records = self.deps.archive.records(RECORD_MODULE, &prefix).await?;
             keys.extend(records.into_iter().map(|(key, _)| key));
         }
@@ -553,7 +548,9 @@ impl Core {
         Some(match task {
             Task::SendRequest(id) => {
                 let chat = self.chats.get(id).filter(|chat| chat.state == ChatState::Requested)?;
-                if self.blocks.contains_key(&chat.peer) {
+                // The user may have withdrawn it on another phone: the first
+                // sync says so.
+                if self.blocks.contains_key(&chat.peer) || self.unknown_rooms.contains(&chat.room_id) {
                     return None;
                 }
                 let sent = chat.request.as_ref()?;

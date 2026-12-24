@@ -28,14 +28,14 @@ use serde_json::json;
 use usir_types::archive::{
     ArchiveRow, ConversationKind, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation, record_kind,
 };
-use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp};
+use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use super::incoming::{Invite, Waiting};
 use super::messages::Later;
 use super::peers::Known;
 use super::rooms::Leaving;
-use super::state::Entry;
 use super::Block;
+use super::state::{Core, Entry, Kept, keys_where};
 use crate::chat::{Chat, ChatState, Registration};
 use crate::delivery::{Delivery, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Saved};
 
@@ -155,12 +155,17 @@ impl Import<'_> {
         if key.starts_with(Known::PREFIX) {
             return self.known(key, &value).await;
         }
-        let fits = fits::<Block>(&key, &value)
-            || fits::<Invite>(&key, &value)
-            || fits::<Later>(&key, &value)
-            || fits::<Waiting>(&key, &value)
-            || fits::<Leaving>(&key, &value);
-        if fits && self.at(&key).await?.is_none() {
+        let leaving = entry::<Leaving>(&key, &value);
+        let fits = leaving.is_some()
+            || entry::<Block>(&key, &value).is_some()
+            || entry::<Invite>(&key, &value).is_some()
+            || entry::<Later>(&key, &value).is_some()
+            || entry::<Waiting>(&key, &value).is_some();
+        let has_chat = match leaving {
+            Some(Leaving { room_id, .. }) => self.archive.conversation(&Chat::id_of(&room_id)).await?.is_some(),
+            None => false,
+        };
+        if fits && !has_chat && self.at(&key).await?.is_none() {
             self.records.insert(key, value);
         }
         Ok(fits)
@@ -168,7 +173,7 @@ impl Import<'_> {
 
     /// Whom the user goes by without a chat.
     async fn known(&mut self, key: String, value: &[u8]) -> Result<bool> {
-        let Some(mut known) = Known::from_bytes(value).filter(|known| known.record_key() == key) else {
+        let Some(mut known) = entry::<Known>(&key, value) else {
             return Ok(false);
         };
         if let Some(ours) = self.at(&key).await? {
@@ -230,10 +235,9 @@ impl Import<'_> {
             return Ok(true);
         }
         self.set_status(&key, &theirs);
-        if !has_arrived {
+        if let Some(delivery) = self.delivery_of(chat).await?.as_mut().filter(|_| !has_arrived) {
             // Taken back, or written after the backup had the delivery.
-            let delivery = self.delivery_of(chat).await?;
-            delivery.get_or_insert_with(Saved::blank).compare_later();
+            delivery.compare_later();
         }
         Ok(true)
     }
@@ -285,7 +289,58 @@ impl Import<'_> {
     }
 }
 
-/// Whether `value` is an entry whose key is `key`.
-fn fits<T: Entry>(key: &str, value: &[u8]) -> bool {
-    key.starts_with(T::PREFIX) && T::from_bytes(value).is_some_and(|entry| entry.record_key() == key)
+impl Core {
+    /// Brings together what imports added in parts. The chats with a peer go
+    /// by the same identity, and hide the address from it or not. A room that
+    /// is a chat by now, or was left, is no invitation any more, and an
+    /// account that the user blocked on the other phone does not ask.
+    ///
+    /// Every start does this: nothing says whether there was an import.
+    pub fn fit_together(&mut self) {
+        let peers: BTreeSet<_> = self.chats.values().map(|chat| chat.peer.clone()).collect();
+        for peer in peers {
+            let registration = self.registered(&peer);
+            let ids = self.with_peer(&peer);
+            let hide_ip = ids.iter().filter_map(|id| self.chats[id].hide_ip).max();
+            for id in ids {
+                let Some(chat) = self.chats.get_mut(&id) else {
+                    continue;
+                };
+                let registration = registration.clone().filter(|counts| *counts != chat.registration);
+                if registration.is_none() && chat.hide_ip == hide_ip {
+                    continue;
+                }
+                if let Some(counts) = registration {
+                    chat.go_by(counts);
+                }
+                chat.hide_ip = hide_ip;
+                self.unsaved.insert(Kept::Chat(id));
+            }
+        }
+        let is_blocked = |user: &UserId| self.blocks.contains_key(user);
+        let invites = keys_where(&self.invites, |invite| {
+            self.knows(&invite.room_id) || is_blocked(&invite.inviter)
+        });
+        let requests = keys_where(&self.requests, |waiting| {
+            self.knows(&waiting.room_id) || is_blocked(&waiting.sender)
+        });
+        let set_aside = keys_where(&self.leaving, |leaving| {
+            leaving.unanswered.as_ref().is_some_and(is_blocked)
+        });
+        for room in invites {
+            self.forget_invite(&room);
+        }
+        for (room, sender) in requests {
+            self.forget_request(&room, &sender);
+        }
+        for room in set_aside {
+            self.forget_set_aside(&room);
+        }
+    }
+}
+
+/// The entry that `value` holds, if its key is `key`.
+fn entry<T: Entry>(key: &str, value: &[u8]) -> Option<T> {
+    let rest = key.strip_prefix(T::PREFIX)?;
+    T::from_bytes(value).filter(|entry| entry.suffix() == rest)
 }

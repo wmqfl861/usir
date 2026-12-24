@@ -11,12 +11,12 @@
 //! writer of, is noted and fetched again: the server keeps it for some days,
 //! and what the peer gets no receipt for it sends again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use usir_types::archive::{MessageRecord, Mutation, Window};
+use usir_types::archive::{ConversationRecord, MessageRecord, Mutation, Window};
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
 use usir_types::{
@@ -31,7 +31,10 @@ use super::tasks::Task;
 use super::{ACCEPT_NUDGES, COMMUNITY_REQUESTS, HIDE_IP, NEVER_SERVER};
 use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
 use crate::codes;
-use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, ServerUse, Step, ack_from_content};
+use crate::delivery::{
+    self, DELIVERY_PREFIX, Delivery, Found, IncomingMsg, MSG, OutgoingState, OutgoingStatus, Path, RECORD_MODULE,
+    ServerUse, Step, ack_from_content,
+};
 use crate::events::{POLICY, Policy, PolicyMessage, RECALL, RECEIPT, clock_after};
 use crate::frame::Body;
 
@@ -158,15 +161,31 @@ enum Looks {
 impl Core {
     // --- The deliveries ----------------------------------------------------
 
-    /// Reads back the delivery of a chat that has messages.
-    pub async fn load_line(&mut self, id: &ConversationId) -> Result<()> {
-        let key = Delivery::record_key(id);
-        let record = self.deps.archive.record(RECORD_MODULE, &key).await?;
-        let Some(chat) = self.chats.get(id) else {
-            return Ok(());
-        };
-        let (of, now) = (self.delivery_of(chat), self.now());
-        let loaded = record.and_then(|record| Delivery::load(of, self.deps.delivery, &record, now).ok());
+    /// Reads back the deliveries of the chats that have messages.
+    /// `conversations` are all that the archive has.
+    pub async fn load_lines(&mut self, conversations: &[ConversationRecord]) -> Result<()> {
+        let records = self.deps.archive.records(RECORD_MODULE, DELIVERY_PREFIX).await?;
+        let records = records.into_iter();
+        let mut records: BTreeMap<_, _> = records
+            .filter_map(|(key, record)| Some((Delivery::chat_of(&key)?, record)))
+            .collect();
+        let has_messages = |chat: &Chat| matches!(chat.state, ChatState::Active | ChatState::PeerLeft);
+        for id in keys_where(&self.chats, has_messages) {
+            self.load_line(&id, records.remove(&id));
+            self.compare_line(&id).await?;
+        }
+        // Without a chat this is what the import of a backup left that ended
+        // early, or that did not take the chat.
+        for record in conversations {
+            records.remove(&record.id);
+        }
+        self.unsaved.extend(records.into_keys().map(Kept::Chat));
+        Ok(())
+    }
+
+    fn load_line(&mut self, id: &ConversationId, record: Option<Vec<u8>>) {
+        let of = self.delivery_of(&self.chats[id]);
+        let loaded = record.and_then(|record| Delivery::load(of, self.deps.delivery, &record, self.now()).ok());
         match loaded {
             Some((line, step)) => {
                 self.lines.insert(id.clone(), line);
@@ -174,6 +193,33 @@ impl Core {
             }
             None => self.open_line(id),
         }
+    }
+
+    /// Compares what a backup brought of a chat with the messages in the
+    /// archive.
+    async fn compare_line(&mut self, id: &ConversationId) -> Result<()> {
+        let Some(line) = self.lines.get(id).filter(|line| line.has_backup()) else {
+            return Ok(());
+        };
+        let messages = line.unconfirmed().map(|message| message.id);
+        let recalls = line.unconfirmed_recalls().cloned();
+        let mut open: BTreeSet<_> = messages.chain(recalls).collect();
+        let prefix = Delivery::outgoing_prefix(id);
+        for (key, status) in self.deps.archive.records(RECORD_MODULE, &prefix).await? {
+            let is_confirmed = |status: OutgoingStatus| status.state == OutgoingState::Delivered;
+            if !serde_json::from_slice(&status).is_ok_and(is_confirmed) {
+                open.extend(Delivery::message_of(&key).map(|(_, message)| message));
+            }
+        }
+        let mut found = Vec::new();
+        for message in open {
+            found.push(Found {
+                message: self.message(id, &message).await?,
+                status: self.outgoing_status(id, &message).await?,
+                id: message,
+            });
+        }
+        self.deliver(id, |line, _| line.compare(found));
         Ok(())
     }
 
@@ -778,9 +824,17 @@ impl Core {
 
     /// Takes in a message that the peer sent.
     pub async fn receive(&mut self, id: &ConversationId, msg: IncomingMsg, path: Path) {
-        let known = self.has_message(id, &msg.id).await;
+        let known = self.message(id, &msg.id).await.ok().flatten();
+        if let Some(known) = &known
+            && known.is_from_old_backup()
+            && known.recalled_by().is_none()
+        {
+            // Nobody vouches for that one. This one takes its place.
+            let (conversation, message) = (id.clone(), msg.id.clone());
+            self.write(id, [Mutation::DeleteMessage { conversation, id: message }]);
+        }
         self.deliver(id, |line, now| line.on_msg(msg, path, now));
-        if known {
+        if known.is_some() {
             return;
         }
         let unread = self.unread(id).await.unwrap_or_default();

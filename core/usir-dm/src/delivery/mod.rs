@@ -466,10 +466,15 @@ impl Delivery {
         key.strip_prefix(DELIVERY_PREFIX).map(ConversationId::new)
     }
 
+    /// The prefix of the records [`Delivery::outgoing_key`] of a chat.
+    pub fn outgoing_prefix(conversation: &ConversationId) -> String {
+        format!("out/{conversation}/")
+    }
+
     /// The key of the record with the [`OutgoingStatus`] of one of this
     /// phone's messages.
     pub fn outgoing_key(conversation: &ConversationId, id: &MessageId) -> String {
-        format!("out/{conversation}/{id}")
+        format!("{}{id}", Self::outgoing_prefix(conversation))
     }
 
     /// The prefix of the records that name the paths a message of the peer

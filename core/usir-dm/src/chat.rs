@@ -450,11 +450,15 @@ impl Chat {
     }
 
     /// Takes in what a backup has of the same chat. What this phone has
-    /// stays, but a request that waits here gives way to what became of it
-    /// on the other phone.
+    /// stays, unless the chat came further on the other phone: here a request
+    /// may still wait whose answer that one got.
     pub fn take_in(&mut self, mut theirs: Self) {
-        let waits = |chat: &Self| matches!(chat.state, ChatState::Requested | ChatState::Incoming);
-        if waits(self) && !waits(&theirs) {
+        let stage = |chat: &Self| match chat.state {
+            ChatState::Requested | ChatState::Incoming => 0,
+            ChatState::Declined => 1,
+            ChatState::Active | ChatState::PeerLeft => 2,
+        };
+        if stage(self) < stage(&theirs) {
             std::mem::swap(self, &mut theirs);
         }
         let registration = self.registration.clone().or(theirs.registration);
@@ -465,6 +469,10 @@ impl Chat {
         self.display_name = self.display_name.take().or(theirs.display_name);
         self.never_server = self.never_server.or(theirs.never_server);
         self.hide_ip = self.hide_ip.or(theirs.hide_ip);
+        let told = |policy: &Option<Policy>| policy.as_ref().map(|policy| policy.clock);
+        if told(&self.peer_policy) < told(&theirs.peer_policy) {
+            self.peer_policy = theirs.peer_policy;
+        }
         self.last_activity = self.last_activity.max(theirs.last_activity);
     }
 

@@ -197,6 +197,7 @@ impl Core {
                     continue;
                 }
             }
+            self.resume(&Chat::id_of(&room));
             if self.leaving.contains_key(&room) {
                 self.tasks.schedule(Task::Leave(room), self.now());
             }

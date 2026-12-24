@@ -33,12 +33,6 @@ use super::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, State, Step
 pub(crate) struct Saved(State);
 
 impl Saved {
-    /// The state of a chat of which there is nothing.
-    pub fn blank() -> Self {
-        // No phone has this ID, so the one that loads it counts anew.
-        Self(State::new(DeviceId::new(""), 0))
-    }
-
     /// Reads the record; `None` for one that a later version of the app wrote.
     pub fn from_bytes(record: &[u8]) -> Option<Self> {
         serde_json::from_slice(record).ok().map(Self)
@@ -86,6 +80,7 @@ impl Saved {
     ) -> (Self, BTreeMap<MessageId, OutgoingStatus>) {
         let Self(mut state) = ours.unwrap_or_else(|| {
             let mut state = theirs.0.clone();
+            // No phone has this ID, so the one that loads it counts anew.
             state.device = DeviceId::new("");
             state.outgoing.clear();
             state.redactions.clear();
