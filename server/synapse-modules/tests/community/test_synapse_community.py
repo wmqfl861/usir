@@ -608,9 +608,66 @@ def test_refused_banned_and_dissolved_applications_are_told_to_the_applicant(
     assert "reason" not in message["content"]
 
 
+def test_the_answer_of_an_applicant_is_gone_once_the_application_is_over(
+    synapse: Synapse,
+) -> None:
+    owner = login(synapse, "questioner")
+    space_id, _ = create(owner, name="问答会", join_mode="approval")
+    room = f"/_matrix/client/v3/rooms/{q(space_id)}"
+    knock = f"/_matrix/client/v3/knock/{q(space_id)}"
+
+    def lets_in(user: User) -> None:
+        assert owner.call("POST", f"{room}/invite", {"user_id": user.user_id})[0] == 200
+        assert user.call("POST", f"/_matrix/client/v3/join/{q(space_id)}", {})[0] == 200
+
+    member = login(synapse, "bystander")
+    lets_in(member)
+
+    def everything(user: User) -> str:
+        """All that somebody in the space can see of it."""
+        paths = ("state", "members", "messages?dir=b&limit=100")
+        answers = [user.call("GET", f"{room}/{path}") for path in paths]
+        assert all(status == 200 for status, _ in answers), answers
+        return repr([body for _, body in answers])
+
+    def gone(answer: str) -> None:
+        for user in (owner, member):
+            wait_for("an answer to go", lambda user=user: answer not in everything(user) or None)
+
+    applicant = login(synapse, "outspoken")
+    ends = {"我是老张的同学": "kick", "我写错了": "knock", "我是老李的同学": "ban"}
+    for answer, end in ends.items():
+        assert applicant.call("POST", knock, {"reason": answer})[0] == 200
+        assert answer in everything(member)
+        time.sleep(1)  # the reconciler looks at the application
+        assert answer in everything(member)
+        if end == "knock":
+            assert applicant.call("POST", knock, {"reason": "老张让我来的"})[0] == 200
+        else:
+            assert owner.call("POST", f"{room}/{end}", {"user_id": applicant.user_id})[0] == 200
+        assert answer in everything(member)  # with what came after it, and in memory now
+        gone(answer)
+    # Whoever comes in later finds that somebody applied, and no more.
+    newcomer = login(synapse, "latecomer")
+    assert newcomer.call("POST", knock, {"reason": "我也来听听"})[0] == 200
+    lets_in(newcomer)
+    gone("我也来听听")
+    timeline = sync(newcomer, None)["rooms"]["join"][space_id]["timeline"]["events"]
+    assert not any("reason" in event["unsigned"].get("prev_content", {}) for event in timeline)
+    status, body = newcomer.call("GET", f"{room}/messages?dir=b&limit=100")
+    assert status == 200, body
+    knocks = [
+        event["content"]
+        for event in body["chunk"]
+        if event["type"] == "m.room.member" and event["content"]["membership"] == "knock"
+    ]
+    assert knocks == [{"membership": "knock"}] * 5
+
+
 def test_the_log_holds_no_message_text_and_no_module_errors(synapse: Synapse) -> None:
     text = synapse.log.read_text(encoding="utf-8", errors="replace")
     assert "大家好" not in text
+    assert "同学" not in text
     assert "还能说话吗" not in text
     errors = module_errors(synapse)
     assert not errors, errors

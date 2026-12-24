@@ -40,7 +40,8 @@ fn every_call_runs_in_a_task(
     task(async move { engine.ban(space, user, None).await });
     task(async move { engine.unban(space, user).await });
     task(async move { engine.pinned(space).await });
-    task(async move { engine.pin(space, message).await });
+    task(async move { engine.announcement(space, message).await });
+    task(async move { engine.pin(space, message, false).await });
     task(async move { engine.unpin(space, message).await });
     task(async move { engine.set_nickname(space, None).await });
     task(async move { engine.report_recipients(space, target).await });

@@ -189,7 +189,7 @@ pub use manage::{CONFIRM_WITHIN, Change, Effect};
 use origin::{Created, read_space};
 use outside::at_hand;
 use people::{Person, read_people, read_person, set_person};
-pub use pins::MAX_PINNED;
+pub use pins::{AnnouncementState, MAX_PINNED};
 use profile::{Look, OwnProfile};
 pub use records::{ARCHIVE_MODULE, KeptCommunities, KeptCommunity};
 use records::{DEVICE_RECORD_PREFIX, RECORD_PREFIX, RECORD_VERSION, from_record, read_records, to_record};

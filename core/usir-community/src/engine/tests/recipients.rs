@@ -33,6 +33,15 @@ impl Member {
     }
 }
 
+/// So much goes on in the space that the next sync leaves some of it out.
+/// After that a device asks for the whole list again before a message.
+async fn much_goes_on(c: &Community) {
+    for topic in 0..=usir_testkit::matrix::TIMELINE_LIMIT {
+        let topic = StateEvent::new("m.room.topic", json!({ "topic": topic.to_string() }));
+        c.service.send_state(&c.space, topic).await.unwrap();
+    }
+}
+
 /// A device asks for the whole list of the members before a message, and
 /// everybody on it can read along (R3 in the threat model).
 #[tokio::test]
@@ -40,6 +49,7 @@ async fn who_can_read_along_shows_among_the_members() {
     let c = Community::new("approval").await;
     let bob = c.insider("bob").await;
     let mallory = c.lets_in_unseen("mallory").await;
+    much_goes_on(&c).await;
     bob.settle().await;
     assert!(!bob.sees(&c, &mallory.id));
 
@@ -58,10 +68,7 @@ async fn who_can_read_along_shows_among_the_members() {
     // Now it leaves them out of the list as well, and they still get the
     // keys: a device forgets nobody that it has.
     c.server.leave_out_member(&c.space, &mallory.id).unwrap();
-    for topic in 0..=usir_testkit::matrix::TIMELINE_LIMIT {
-        let topic = StateEvent::new("m.room.topic", json!({ "topic": topic.to_string() }));
-        c.service.send_state(&c.space, topic).await.unwrap();
-    }
+    much_goes_on(&c).await;
     bob.settle().await;
     assert!(bob.is_read_by(&c, &mallory).await);
     assert_eq!(bob.settle().await, [Update::Changed(c.space.clone())]);
