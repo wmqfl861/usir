@@ -694,9 +694,9 @@ fn a_backup_of_somebody_else_is_only_read() {
         // Of the records only that of the community, for the names in it.
         let mut expected = rows(&*alice.identity.archive).await;
         expected.retain(|row| match row {
-            ArchiveRow::Setting { .. } => false,
+            ArchiveRow::Setting { .. } | ArchiveRow::Unread { .. } => false,
             ArchiveRow::Record { module, .. } => module == "community",
-            _ => true,
+            ArchiveRow::Conversation(_) | ArchiveRow::Message(_) => true,
         });
         assert!(matches!(
             &expected[..2],
@@ -715,6 +715,10 @@ fn a_backup_of_somebody_else_is_only_read() {
             Mutation::SetSetting {
                 key: "privacy.never_use_server".to_owned(),
                 value: Some(json!(true)),
+            },
+            Mutation::SetUnread {
+                conversation: ConversationId::new("c-chat"),
+                count: 3,
             },
         ];
         archive.commit(others).await.unwrap();

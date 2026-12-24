@@ -13,9 +13,9 @@ use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
 
 use async_trait::async_trait;
-use tokio::runtime::Handle;
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Front};
 use usir_security::backup::export::Export;
 use usir_security::backup::file::HEADER_BYTES;
@@ -166,12 +166,10 @@ struct Passing(PathBuf);
 impl Drop for Passing {
     fn drop(&mut self) {
         let directory = std::mem::take(&mut self.0);
-        let remove = move || drop(fs::remove_dir_all(directory));
-        // It can take a moment, and nobody waits for it.
-        match Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn_blocking(remove)),
-            Err(_) => remove(),
-        }
+        // It can take a moment, and whoever drops this may be drawing the app.
+        // What stays goes with the next start.
+        let remover = thread::Builder::new().name("remove-archive".to_owned());
+        let _ = remover.spawn(move || fs::remove_dir_all(directory));
     }
 }
 

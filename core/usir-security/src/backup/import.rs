@@ -25,7 +25,7 @@ use usir_types::{ConversationId, ErrorKind, Result, Timestamp, UsirError};
 
 use super::body::{BackupReader, Entry, Front, JsonObject, LineKind};
 use super::origin::Origin;
-use super::rows::{from_line, has_names};
+use super::rows::{from_line, is_to_be_read};
 use super::{BackupError, codes};
 use crate::declaration::DeclarationError;
 use crate::migration::Recognized;
@@ -214,9 +214,9 @@ impl Import {
     }
 
     /// Takes what can be read of the backup of `reader`, whosever it is, into
-    /// `archive`, an empty one apart from the account's: conversations, unread
-    /// counts and messages, and the records of the communities, which have
-    /// the names of the channels.
+    /// `archive`, an empty one apart from the account's: conversations and
+    /// messages, and the records of the communities, which have the names of
+    /// the channels.
     pub fn to_read(reader: BackupReader, archive: Arc<dyn Archive>, accept_damaged: bool) -> Self {
         Self::new(reader, archive, None, accept_damaged)
     }
@@ -331,17 +331,18 @@ impl Import {
             self.imported.left_out += 1;
             return Ok(());
         };
-        let own = self.account.as_ref().map(|account| account.origin) == Some(Origin::Own);
-        let only_to_read = self.account.is_none();
-        let row = match row {
-            ArchiveRow::Setting { .. } if !own => return Ok(()),
-            ArchiveRow::Record { .. } if !own && !(only_to_read && has_names(&row)) => return Ok(()),
-            ArchiveRow::Conversation(record) if !only_to_read && !own => {
+        let origin = self.account.as_ref().map(|account| account.origin);
+        let own = origin == Some(Origin::Own);
+        let row = match (origin, row) {
+            (None, row) if !is_to_be_read(&row) => return Ok(()),
+            (Some(Origin::Own) | None, row) => row,
+            (_, ArchiveRow::Setting { .. } | ArchiveRow::Record { .. }) => return Ok(()),
+            (_, ArchiveRow::Conversation(record)) => {
                 // Whom messages go to stands in there.
                 let data = Json::Object(Map::new());
                 ArchiveRow::Conversation(ConversationRecord { data, ..record })
             }
-            row => row,
+            (_, row) => row,
         };
         if !row.is_carried() {
             self.imported.left_out += 1;

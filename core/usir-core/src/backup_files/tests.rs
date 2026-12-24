@@ -235,9 +235,9 @@ async fn full_archive() -> Arc<dyn Archive> {
 async fn to_be_read(archive: &dyn Archive) -> Vec<ArchiveRow> {
     let mut rows = archive.export(None, usize::MAX).await.unwrap();
     rows.retain(|row| match row {
-        ArchiveRow::Setting { .. } => false,
+        ArchiveRow::Setting { .. } | ArchiveRow::Unread { .. } => false,
         ArchiveRow::Record { module, .. } => module == "community",
-        _ => true,
+        ArchiveRow::Conversation(_) | ArchiveRow::Message(_) => true,
     });
     rows
 }

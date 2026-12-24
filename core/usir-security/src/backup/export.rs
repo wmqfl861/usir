@@ -18,7 +18,7 @@ use usir_types::archive::{ArchiveRow, ConversationRecord, MessageRecord};
 use zeroize::Zeroizing;
 
 use super::body::BackupWriter;
-use super::rows::{has_names, to_line};
+use super::rows::{is_to_be_read, to_line};
 
 /// How many rows of the archive are read at a time.
 const ROWS: usize = 500;
@@ -131,12 +131,12 @@ impl Export {
     }
 
     fn row(&mut self, row: ArchiveRow) {
+        if self.only_to_read && !is_to_be_read(&row) {
+            return;
+        }
         let message = matches!(row, ArchiveRow::Message(_));
-        match row {
-            ArchiveRow::Setting { .. } if self.only_to_read => return,
-            ArchiveRow::Record { .. } if self.only_to_read && !has_names(&row) => return,
-            ArchiveRow::Conversation(_) => self.has_message = false,
-            _ => {}
+        if matches!(row, ArchiveRow::Conversation(_)) {
+            self.has_message = false;
         }
         let (kind, line) = to_line(row);
         let writer = self.writer.as_mut().expect("not at the end");

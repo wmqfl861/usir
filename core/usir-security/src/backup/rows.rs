@@ -56,11 +56,16 @@ pub fn to_line(row: ArchiveRow) -> (LineKind, JsonObject) {
     }
 }
 
-/// Whether `row` says what the channels, their communities and those who write
-/// there are called, which stands nowhere else: a record of a community. Of
-/// all records only these go into an archive that is only to be read.
-pub(super) fn has_names(row: &ArchiveRow) -> bool {
-    matches!(row, ArchiveRow::Record { module, key, .. } if module == "community" && key.starts_with("space/"))
+/// Whether `row` goes into an archive that is only to be read: conversations
+/// and messages, and of the records those of the communities. What the
+/// channels, their communities and those who write there are called stands
+/// nowhere else.
+pub(super) fn is_to_be_read(row: &ArchiveRow) -> bool {
+    match row {
+        ArchiveRow::Conversation(_) | ArchiveRow::Message(_) => true,
+        ArchiveRow::Record { module, key, .. } => module == "community" && key.starts_with("space/"),
+        ArchiveRow::Setting { .. } | ArchiveRow::Unread { .. } => false,
+    }
 }
 
 /// The row on a line. `None` when a field is missing or of another kind;
