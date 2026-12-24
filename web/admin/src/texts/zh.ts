@@ -638,6 +638,58 @@ export const CONDITION_TEXT = {
     "做好的备份在这台服务器的 /opt/usir/backups 里，还要复制到别的机器上。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
 } as const;
 
+/**
+ * The codes by email and SMS (condition.tsx). What to do when none go out by SMS is also in the
+ * letter to the operator (condition_email.zh.txt). That no email goes out is only here.
+ */
+export const CODES_TEXT = {
+  title: "验证码",
+  hint: "连着三次发不出去，会写在这一页的最上面。短信发不出去还会给安装时留的邮箱发一封邮件。服务器重启以后从头记起。",
+  mail: (how: string) => `邮件：${how}`,
+  sms: (how: string) => `短信：${how}`,
+  mailWorks: (time: string) =>
+    `服务器每小时试一次，最近一次是 ${time}，邮件服务器连得上，也登录得上。`,
+  mailUntried: "服务器启动以后还没有试过，一小时以内会试一次。",
+  smsWorks: (time: string) => `最近一条是 ${time} 发出去的。`,
+  smsUntried: "服务器启动以后还没有发过。",
+  smsDay: (used: number, budget: number) =>
+    `今天（UTC）已经用掉 ${used} 条，每天最多 ${budget} 条。`,
+  smsOff: "可调数值 auth.sms_daily_budget 是 0，所以一条也不发。",
+  failure: (since: string, count: number) =>
+    count === 1 ? `${since} 有一次没有成。` : `从 ${since} 起，连着 ${count} 次都没有成。`,
+  refused: (count: number) =>
+    `最近的 ${count} 个收件人都被拒收，多半是地址写错了。要是别的人也说收不到，请查一查发件的设置。`,
+  mailSteps: {
+    connect: (detail: string) => `连不上邮件服务器（${detail}）。`,
+    login: (detail: string) =>
+      `邮件服务器不让这台服务器登录（${detail}），多半是密码不对，或者授权码过期了。`,
+    sender: (detail: string) => `邮件服务器不让它用这个发件人的名义发（${detail}）。`,
+    message: (detail: string) => `邮件服务器没有收下（${detail}）。`,
+  },
+  smsSteps: {
+    connect: (detail: string) => `连不上短信网关（${detail}）。`,
+    message: (detail: string) => `短信网关没有收下，回答的是 ${detail}。`,
+  },
+  mailFailing: "验证码的邮件发不出去。",
+  mailFailingWhy:
+    "用邮箱的人现在登录不了，也注册不了。有别的事要你处理时，服务器也没法写信告诉你。",
+  mailRun: "用安装脚本装的，在服务器上运行自检，它马上再试一次，说出是哪一步不成：",
+  mailCommand: "sudo /opt/usir/bin/selfcheck",
+  mailHint:
+    "换了密码或者授权码的，把新的写进一个文件，再运行 sudo usir-admin upgrade --smtp-password-file <文件>。改好以后，自己用邮箱登录一次试试。",
+  smsFailing: "短信验证码发不出去。",
+  smsFailingWhy: "用手机号的人现在登录不了，也注册不了。",
+  smsRun:
+    "先看短信服务商那里的余额用完了没有，再看网关的地址和令牌对不对。要换的话，把令牌写进一个文件，在服务器上运行：",
+  smsCommand: "sudo usir-admin upgrade --sms-url <网址> --sms-token-file <文件>",
+  smsHint: "改好以后，自己用手机号登录一次试试。发得出去了，这个提示就没有了。",
+  smsSpent: "短信验证码的条数用完了。",
+  smsSpentWhy: (budget: number) =>
+    `每天最多发 ${budget} 条。用手机号的人登录不了，也注册不了，到 0:00（UTC）才重新算起。`,
+  smsSpentHow:
+    "平时没有这么多人登录的，多半是有人在刷短信，每一条都要你付钱：在“可调数值”页把 auth.pow_difficulty_phone 加 2，要一条短信就得先多算 4 倍的题，刷的人就慢下来。真的是来的人多，就把 auth.sms_daily_budget 改大。",
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "登录着后台的",

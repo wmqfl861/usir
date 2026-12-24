@@ -14,6 +14,7 @@ import 'attachments.dart';
 import 'conversation_host.dart';
 import 'file_names.dart';
 import 'l10n/conversation_localizations.dart';
+import 'message_texts.dart';
 import 'outside.dart';
 import 'thumbnail.dart';
 import 'waveform.dart';
@@ -44,6 +45,21 @@ class _MessageImageState extends State<MessageImage> {
   /// Counts the times that the user tried.
   int _attempt = 0;
 
+  Thumbnail get _thumbnail => Thumbnail(
+    conversation: widget.host.conversation,
+    conversationId: widget.host.conversationId,
+    messageId: widget.message.messageId,
+  );
+
+  @override
+  void dispose() {
+    // One that has not come yet is asked for anew when the user is back at
+    // it, and comes before those that they have scrolled past since.
+    final cache = PaintingBinding.instance.imageCache;
+    if (cache.statusForKey(_thumbnail).pending) cache.evict(_thumbnail);
+    super.dispose();
+  }
+
   /// The place for an image of [width] and [height] pixels, before it is
   /// there: all of it in proportion, but none so small that a finger covers
   /// it, or so long that it fills the screen.
@@ -63,6 +79,7 @@ class _MessageImageState extends State<MessageImage> {
     final MessageContent_Image(:file, :width, :height) = widget.content;
     final host = widget.host;
     final colors = UsirColors.of(context);
+    final texts = ConversationLocalizations.of(context);
     final gone = file.state is AttachmentState_Gone;
     return ConstrainedBox(
       constraints: BoxConstraints.loose(_place(width, height)),
@@ -77,26 +94,30 @@ class _MessageImageState extends State<MessageImage> {
               children: [
                 Image(
                   key: ValueKey(_attempt),
-                  image: Thumbnail(
-                    conversation: host.conversation,
-                    conversationId: host.conversationId,
-                    messageId: widget.message.messageId,
-                  ),
+                  image: _thumbnail,
                   fit: BoxFit.cover,
                   excludeFromSemantics: true,
                   gaplessPlayback: true,
                   frameBuilder: (context, child, frame, atOnce) => frame == null
                       ? Icon(Icons.image_outlined, color: colors.outline)
                       : _Tappable(
-                          label: ConversationLocalizations.of(context)
-                              .conversationImageLabel,
+                          label: texts.conversationImageLabel,
                           onTap: () => host.openImage(widget.message),
                           child: child,
                         ),
-                  errorBuilder: (context, error, stack) => _Failed(
-                    gone: gone,
-                    onRetry: () => setState(() => _attempt++),
-                  ),
+                  errorBuilder: (context, error, stack) => switch (error) {
+                    _ when gone => _NoImage(texts.conversationImageGone),
+                    _ when hasNoPreview(error) => _NoImage(
+                      texts.conversationImageNoPreview,
+                      key: const Key('message.imageOpen'),
+                      onTap: () => host.openImage(widget.message),
+                    ),
+                    _ => _NoImage(
+                      texts.conversationImageFailed,
+                      key: const Key('message.imageRetry'),
+                      onTap: () => setState(() => _attempt++),
+                    ),
+                  },
                 ),
                 if (file.state is AttachmentState_Transferring)
                   IgnorePointer(
@@ -156,38 +177,31 @@ class _Tappable extends StatelessWidget {
 }
 
 /// In place of an image that is not there.
-class _Failed extends StatelessWidget {
-  const _Failed({required this.gone, required this.onRetry});
+class _NoImage extends StatelessWidget {
+  const _NoImage(this.text, {super.key, this.onTap});
 
-  final bool gone;
-  final VoidCallback onRetry;
+  final String text;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final texts = ConversationLocalizations.of(context);
-    final colors = UsirColors.of(context);
     final content = Center(
       child: Padding(
         padding: const EdgeInsets.all(Gaps.s),
         child: Text(
-          gone ? texts.conversationImageGone : texts.conversationImageFailed,
+          text,
           textAlign: TextAlign.center,
           overflow: TextOverflow.fade,
           style: Theme.of(context).textTheme.bodySmall!
-              .copyWith(color: colors.muted),
+              .copyWith(color: UsirColors.of(context).muted),
         ),
       ),
     );
-    return gone
-        ? content
-        : Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: const Key('message.imageRetry'),
-              onTap: onRetry,
-              child: content,
-            ),
-          );
+    if (onTap == null) return content;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(onTap: onTap, child: content),
+    );
   }
 }
 
@@ -278,8 +292,8 @@ class MessageVoice extends StatelessWidget {
       ),
       AttachmentState_Gone() => (texts.conversationVoiceGone, false),
       AttachmentState_Paused() => (texts.conversationPaused, false),
-      AttachmentState_Failed() when !comes => (
-        texts.conversationDownloadFailed,
+      AttachmentState_Failed(:final error) when !comes => (
+        downloadFailedText(context, error),
         true,
       ),
       _ => (null, false),
@@ -446,9 +460,9 @@ class MessageFile extends StatelessWidget {
       ),
       AttachmentState_Local() => (sizeText, null),
       AttachmentState_Failed() when leaving => (sizeText, null),
-      AttachmentState_Failed() => (
+      AttachmentState_Failed(:final error) => (
         Text(
-          texts.conversationDownloadFailed,
+          downloadFailedText(context, error),
           style: small.copyWith(color: colors.danger),
         ),
         _download(texts),

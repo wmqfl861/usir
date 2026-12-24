@@ -645,6 +645,12 @@ abstract class ConversationLocalizations {
   /// **'没有取到图片，点这里再试'**
   String get conversationImageFailed;
 
+  /// In place of an image whose small version does not come. The image itself may.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有预览，点这里打开图片'**
+  String get conversationImageNoPreview;
+
   /// In place of an image whose file is damaged or of an unknown kind.
   ///
   /// In zh, this message translates to:
@@ -728,6 +734,24 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'没有下载成功'**
   String get conversationDownloadFailed;
+
+  /// Below a file or a voice message that did not come to this phone, because the storage of the phone is full.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有下载成功，手机的空间不够了'**
+  String get conversationDownloadNoSpace;
+
+  /// Below a file or a voice message that did not come to this phone, because the server gave another file than the message tells of.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有下载成功，服务器给的和发送者发的不一样'**
+  String get conversationDownloadNotAsSent;
+
+  /// On a page about an image or a file: why it did not come to this phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器给的文件和发送者发的不一样，没有收下。可以请对方再发一次。'**
+  String get conversationFileNotAsSent;
 
   /// Below the name of a file that nobody has any more.
   ///

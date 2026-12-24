@@ -43,6 +43,8 @@ usir-security.workspace = true
 # What the private chats show, which is all in the archive, and what the calls
 # of their engine take.
 usir-dm.workspace = true
+# The files of messages that are on the phone, and how the others get there.
+usir-media.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true

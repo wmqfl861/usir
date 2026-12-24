@@ -86,7 +86,7 @@ impl App {
     }
 
     /// The phone has a network again, or loses it.
-    async fn has_network(&self, has: bool) {
+    pub(super) async fn has_network(&self, has: bool) {
         let core = &self.phone.core;
         core.set_network(if has { NetworkKind::Wifi } else { NetworkKind::None });
         let mut connection = core.online.connection();
@@ -502,7 +502,15 @@ async fn a_conversation_is_on_the_screen_while_its_page_is_open() {
     core.set_foreground(false);
     assert_eq!(shown(), [false, false]);
     core.set_foreground(true);
-    drop(two.his);
+    // A call that goes on for a while keeps what the page has closed.
+    two.his.close();
+    assert_eq!(shown(), [false, true]);
+    chat.close();
+    assert_eq!(shown(), [false, false]);
+    let his = Channel::open(core.clone(), place.community.clone(), place.key.clone()).await;
+    let chat = Chat::open(core.clone(), id.clone()).await.unwrap();
+    assert_eq!(shown(), [true, true]);
+    drop(his);
     assert_eq!(shown(), [false, true]);
     drop(chat);
     assert_eq!(shown(), [false, false]);

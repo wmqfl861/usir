@@ -25,7 +25,10 @@ Routes (C3, contracts/http/client-auth.yaml), all under /_usir/client/v1:
 
 It also fills ``registration`` of ``server_info``, offers ``Logins`` to
 ``usir_synapse_dev`` (``registry.LOGIN_ISSUER``) and, with ``auth.operator_email``, writes
-to the operator for the other sub-packages (``hooks.write_to_operator``).
+to the operator for the other sub-packages (``hooks.write_to_operator``). What becomes of
+the emails and SMS goes into ``ctx.deliveries``, for ``governance`` to show to the operator;
+once an hour it tries whether the mail server still lets this server log in, for otherwise
+only those who wait for a code would find out that it does not.
 
 Endpoints before login are limited per client address in memory (common.ratelimit);
 registrations have their own, tunable, limit per address on top. Codes actually sent
@@ -88,6 +91,7 @@ from usir_synapse.auth.sms import (
 from usir_synapse.auth.takeover import DEFAULT_IDLE_MINUTES, IDLE_TUNABLE, Takeovers
 from usir_synapse.auth.updates import Updates, UpdatesConfig, parse_updates_config
 from usir_synapse.common import constants, registry
+from usir_synapse.common.deliveries import CONNECT, Outbox
 from usir_synapse.common.error_codes import (
     USIR_AUTH_CHALLENGE_REQUIRED,
     USIR_AUTH_DELIVERY_FAILED,
@@ -135,6 +139,10 @@ SEND_LIMIT_DESTINATION = Limit(per_second=10 / 86400, burst=10)
 SEND_LIMIT_NUMBER_HOURLY = Limit(per_second=5 / 3600, burst=5)
 #: A country's hourly limit reached is logged at most once an hour per country.
 COUNTRY_ALERT_MS = 60 * 60 * 1000
+#: How often to try the mail server when no email goes out. Not more often when it fails,
+#: either: some providers lock an account after a few logins with a wrong password.
+MAIL_CHECK_MS = 60 * 60 * 1000
+MAIL_CHECK_TASK = "auth_mail_check"
 _CODE_RE = re.compile(rf"[0-9]{{{CODE_DIGITS}}}")
 
 INVITE_REQUIRED = "auth.invite_code_required"
@@ -283,6 +291,8 @@ class AuthService:
         if config.sms is not None:
             self.sms = make_sender(config.sms, SynapseHttpSender(api))
         self.sms_budget = SmsBudget(api, ctx.clock_ms)
+        self.mails = Outbox(ctx.clock_ms)
+        self.texts = Outbox(ctx.clock_ms)
         for provider in config.providers:
             self._require_https(f"{provider.name}.jwks_uri", provider.jwks_uri)
         self.oidc = oidc.OidcVerifier(
@@ -325,7 +335,7 @@ class AuthService:
         if config.updates is not None:
             self._require_https("updates.url", config.updates.url)
         self.updates = Updates(
-            api, ctx.clock_ms, config.updates, lambda: self.mailer, config.operator_email
+            api, ctx.clock_ms, config.updates, self.send_mail, config.operator_email
         )
 
     # -- set-up --------------------------------------------------------------
@@ -364,6 +374,14 @@ class AuthService:
             ctx.hooks.write_to_operator.register(OWNER, self.write_to_operator)
         ctx.server_info.provide("registration", self.registration_info, owner=OWNER)
         ctx.tasks.every("auth_sweep", SWEEP_INTERVAL_MS, self.sweep)
+        if self.mailer is not None:
+            ctx.deliveries.mail = self.mails
+            ctx.tasks.every(MAIL_CHECK_TASK, MAIL_CHECK_MS, self.check_mail)
+        if self.sms is not None:
+            ctx.deliveries.sms = self.texts
+            ctx.deliveries.sms_day = lambda: self.sms_budget.today(
+                int(self._tunable(SMS_DAILY_BUDGET))
+            )
 
     def _require_https(self, option: str, url: str) -> None:
         if url.startswith("http://") and not _is_dev_server(self.ctx.api.server_name):
@@ -462,9 +480,21 @@ class AuthService:
     async def write_to_operator(self, subject: str, text: str) -> None:
         """``hooks.write_to_operator``, with ``auth.operator_email`` only."""
         address = self.config.operator_email
-        if address is None or self.mailer is None:  # parse_config: one needs the other
+        if address is None:  # not registered then
             raise DeliveryFailedError()
-        await self.mailer.send(Mail(address, subject, text))
+        await self.send_mail(Mail(address, subject, text))
+
+    async def check_mail(self) -> None:
+        """Every hour (``MAIL_CHECK_MS``), unless the mail server has just taken an email."""
+        worked_ts = self.mails.now.worked_ts
+        if worked_ts is not None and self.ctx.clock_ms() - worked_ts < MAIL_CHECK_MS // 2:
+            return
+        try:
+            await self._mailer().check()
+        except DeliveryFailedError as e:
+            self.mails.failed(e.step or CONNECT, e.detail)
+        else:
+            self.mails.logged_in()
 
     async def sweep(self) -> None:
         """Every part by itself: one that keeps failing must not stop the others."""
@@ -597,7 +627,19 @@ class AuthService:
         await self.send_mail(mail)
 
     async def send_mail(self, mail: Mail) -> None:
-        await self._mailer().send(mail)
+        await self._noting(self.mails, self._mailer().send(mail))
+
+    @staticmethod
+    async def _noting(outbox: Outbox, sending: Awaitable[None]) -> None:
+        try:
+            await sending
+        except DeliveryFailedError as e:
+            if e.step is None:
+                outbox.refused()
+            else:
+                outbox.failed(e.step, e.detail)
+            raise
+        outbox.taken()
 
     async def start_phone(self, call: Call) -> tuple[int, dict[str, Any]]:
         body = call.json()
@@ -633,7 +675,7 @@ class AuthService:
     async def send_sms(self, sms: Sms) -> None:
         if self.sms is None:  # available() checks this first
             raise RuntimeError("no SMS configured")
-        await self.sms.send(sms)
+        await self._noting(self.texts, self.sms.send(sms))
 
     async def verify_phone(self, call: Call) -> tuple[int, dict[str, Any]]:
         return 200, (await self._verify_code(call, "phone")).body()

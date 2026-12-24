@@ -7,8 +7,8 @@
 //! often as it takes. To be read by the user, it goes into an archive of its
 //! own ([`FileArchive`]).
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::fs::File;
+use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ use usir_security::backup::import::Check;
 use usir_security::password::{KdfParams, Password};
 use usir_types::{Rng, UsirError};
 
-use crate::disk;
+use crate::disk::{self, NewFile};
 
 mod pieces;
 #[cfg(test)]
@@ -224,50 +224,6 @@ impl Entries {
                 }
                 n => self.reader.push(&piece[..n]),
             }
-        }
-    }
-}
-
-/// A file that is being written, and goes with this unless it is to be kept.
-struct NewFile {
-    path: PathBuf,
-    file: File,
-    is_kept: bool,
-}
-
-impl NewFile {
-    /// At `path`, where no file is yet.
-    fn create(path: PathBuf) -> io::Result<Self> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        // Others use a computer too.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let file = options.open(&path)?;
-        Ok(Self {
-            path,
-            file,
-            is_kept: false,
-        })
-    }
-
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.file.write_all(bytes)
-    }
-
-    /// All of it is written.
-    fn keep(mut self) -> io::Result<()> {
-        // Some systems say only here that the disk is full.
-        self.file.sync_all()?;
-        self.is_kept = true;
-        Ok(())
-    }
-}
-
-impl Drop for NewFile {
-    fn drop(&mut self) {
-        if !self.is_kept {
-            let _ = fs::remove_file(&self.path);
         }
     }
 }

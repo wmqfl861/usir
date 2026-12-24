@@ -28,8 +28,9 @@ never keeps users' IP addresses. So far:
   servers hand over to this one, checked again against this server's copy.
 - ``letters``: at most once a day, or a few hours after the last one for harm to a minor,
   an email to the operator that new reports are waiting (``hooks.write_to_operator``).
-- ``condition``: whether this server's disk, backups and certificates need the operator, for
-  the back end's overview and for an email, where install.sh set the server up.
+- ``condition``: whether something needs the operator, for the back end's overview and for an
+  email: codes by email or SMS that do not get out (``ctx.deliveries``, which ``auth`` fills
+  in) and, where install.sh set the server up, its disk, backups and certificates.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what, also through the admin endpoints of ``auth``
   (``hooks.admin_action``).
@@ -487,6 +488,7 @@ class Governance:
             ctx.tunables,
             ctx.api,
             eyes(ctx.api, files, watch_host) if watch_host else None,
+            ctx.deliveries,
             ctx.clock_ms,
         )
 

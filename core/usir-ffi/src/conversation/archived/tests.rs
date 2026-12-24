@@ -17,11 +17,10 @@ use super::*;
 use crate::api::chats::PreviewKind;
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
-    ForwardTarget, GapState, MentionTarget, MessageContent, MessageView, TimelineNote, UnprovenReason, WindowEdge,
-    WindowEdges,
+    Conversation, ForwardTarget, GapState, MentionTarget, MessageContent, MessageView, TimelineNote, UnprovenReason,
+    WindowEdge, WindowEdges,
 };
 use crate::backup::tests::{PASSWORD, change, direct_chat, talk};
-use crate::conversation::forward;
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone, World};
 
@@ -189,9 +188,21 @@ async fn a_chat_shows_as_it_was() {
     };
     let window = page.open_window(at).await.unwrap();
     assert_eq!(window.place().message_id.as_deref(), Some("$1"));
+    let page = Conversation::new(alice.core.clone(), page);
+    let id_of = |n: i64| format!("${n}");
+    let file = reader.dir.path().join("plan").to_string_lossy().into_owned();
+    for answer in [
+        page.thumbnail(id_of(3)).await.map(drop),
+        page.media(id_of(3)).await.map(drop),
+        page.download(id_of(3)).await,
+        page.cancel_download(id_of(3)).await,
+        page.export_attachment(id_of(3), file).await,
+    ] {
+        assert_eq!(answer.unwrap_err().kind, ErrorKind::NotFound);
+    }
     let chat_id = id.to_string();
-    let sent_on = forward(&alice.core, &*page, "$2", ForwardTarget::Chat { chat_id }).await;
-    let taken_back = page.recall("$2".to_owned()).await;
+    let sent_on = page.forward(id_of(2), ForwardTarget::Chat { chat_id }).await;
+    let taken_back = page.recall(id_of(2)).await;
     for answer in [sent_on, taken_back] {
         assert_eq!(answer.unwrap_err().kind, ErrorKind::Unsupported);
     }

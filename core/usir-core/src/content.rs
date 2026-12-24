@@ -5,6 +5,7 @@
 //! it.
 
 use serde_json::Value;
+use usir_media::content::{is_image, is_voice};
 use usir_types::UserId;
 
 /// Whom a message mentions, for whatever notifies them.
@@ -19,16 +20,6 @@ const MAX_NAME: usize = 255;
 
 /// How long an ending is at most that says what kind of file it is.
 const MAX_ENDING: usize = 20;
-
-/// The kinds of images that the app shows.
-const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-
-/// How large an image to show is at most. The app has all of it in memory.
-const MAX_IMAGE_BYTES: u64 = 50 << 20;
-
-/// How many pixels it has at most. Some have to be unpacked whole before a
-/// part of one or a smaller one can be shown.
-const MAX_IMAGE_PIXELS: u64 = 110_000_000;
 
 /// What a message is, in one line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,21 +65,6 @@ pub fn names(content: &Value, user: &UserId) -> bool {
 /// does, whatever others write.
 pub fn names_everyone(content: &Value) -> bool {
     content[MENTIONS]["room"] == true
-}
-
-/// Whether the app can show an image, by what its sender says about it: the
-/// others are files like any other.
-pub fn is_image(content: &Value) -> bool {
-    let info = &content["info"];
-    let number = |name: &str| info[name].as_u64().unwrap_or_default();
-    info["mimetype"].as_str().is_none_or(|kind| IMAGE_TYPES.contains(&kind))
-        && number("size") <= MAX_IMAGE_BYTES
-        && number("w").saturating_mul(number("h")) <= MAX_IMAGE_PIXELS
-}
-
-/// Whether a sound is a voice message (MSC3245).
-pub fn is_voice(content: &Value) -> bool {
-    content.get("org.matrix.msc3245.voice").is_some()
 }
 
 /// The name of the file of a message, as its sender gave it, without a path

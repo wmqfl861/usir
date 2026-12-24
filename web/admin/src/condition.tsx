@@ -1,21 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What stops a server some day unless somebody looks after it: a full disk, backups that
-// fail, a certificate that was not renewed (admin-governance.yaml, getServerCondition).
-// What needs the operator now is the first thing on the first page, with what to do about
-// it; a section further down says how each of them is. Nothing of it can be put right from
-// here: that takes commands on the server itself. A server that install.sh did not set up
-// does not watch them, and nothing is shown.
+// fail, a certificate that was not renewed, codes that no longer go out by email or SMS
+// (admin-governance.yaml, getServerCondition). What needs the operator now is the first thing
+// on the first page, with what to do about it; two sections further down say how each of them
+// is. Little of it can be put right from here: that takes commands on the server itself. A
+// server that install.sh did not set up watches the codes only, and nothing is shown about
+// the rest.
 
 import type { ComponentChildren } from "preact";
-import type { ServerCondition } from "./governance.ts";
-import { formatSize, formatTime, OVERVIEW_TEXT as O, CONDITION_TEXT as T } from "./strings.ts";
+import type { Sending, ServerCondition } from "./governance.ts";
+import {
+  CODES_TEXT as C,
+  formatSize,
+  formatTime,
+  OVERVIEW_TEXT as O,
+  CONDITION_TEXT as T,
+} from "./strings.ts";
 import type { Read } from "./ui.tsx";
+
+/** So many recipients that were refused in a row are worth a line. */
+const MANY_REFUSED = 3;
 
 export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
   if (read === null || "failed" in read || read.value.needs.length === 0) {
     return null;
   }
-  const { needs, disk, backup, certificates = [] } = read.value;
+  const { needs, disk, backup, certificates = [], mail, sms } = read.value;
   const left = disk && T.disk(formatSize(disk.free_bytes), formatSize(disk.total_bytes));
   return (
     <section class="notice condition" aria-label={T.needs}>
@@ -31,6 +41,35 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
                 </p>
                 <p>{need === "disk_full" ? T.diskFullWhy : T.diskLowWhy}</p>
                 <Steps run={T.diskRun} command={T.diskCommand} hint={T.diskHint} />
+              </div>
+            );
+          case "mail_failing":
+            return (
+              <div key={need} data-need={need}>
+                <p>
+                  <strong>{C.mailFailing}</strong> {failing(mail, C.mailSteps)}
+                </p>
+                <p>{C.mailFailingWhy}</p>
+                <Steps run={C.mailRun} command={C.mailCommand} hint={C.mailHint} />
+              </div>
+            );
+          case "sms_failing":
+            return (
+              <div key={need} data-need={need}>
+                <p>
+                  <strong>{C.smsFailing}</strong> {failing(sms, C.smsSteps)}
+                </p>
+                <p>{C.smsFailingWhy}</p>
+                <Steps run={C.smsRun} command={C.smsCommand} hint={C.smsHint} />
+              </div>
+            );
+          case "sms_spent":
+            return (
+              <div key={need} data-need={need}>
+                <p>
+                  <strong>{C.smsSpent}</strong> {sms && C.smsSpentWhy(sms.daily_budget)}
+                </p>
+                <p>{C.smsSpentHow}</p>
               </div>
             );
           case "certificate_late":
@@ -72,6 +111,67 @@ export function ConditionNotice({ read }: { read: Read<ServerCondition> }) {
       })}
     </section>
   );
+}
+
+/** Whether codes go out by email and SMS. Where nothing of the condition can be read, the
+ * section about the disk says so. */
+export function CodesSection({ read }: { read: Read<ServerCondition> }) {
+  if (read === null || "failed" in read) {
+    return null;
+  }
+  const { mail, sms } = read.value;
+  if (mail === undefined && sms === undefined) {
+    return null;
+  }
+  return (
+    <section class="codes">
+      <h3>{C.title}</h3>
+      <ul>
+        {mail !== undefined && (
+          <li>{C.mail(going(mail, C.mailWorks, C.mailUntried, C.mailSteps))}</li>
+        )}
+        {sms !== undefined && (
+          <li>
+            {C.sms(
+              sms.daily_budget === 0
+                ? C.smsOff
+                : `${going(sms, C.smsWorks, C.smsUntried, C.smsSteps)} ${C.smsDay(sms.used_today, sms.daily_budget)}`,
+            )}
+          </li>
+        )}
+      </ul>
+      <p class="hint">{C.hint}</p>
+    </section>
+  );
+}
+
+/** What to say about each step that failed, given how. */
+type StepTexts = Readonly<Record<string, (detail: string) => string>>;
+
+function going(
+  sending: Sending,
+  works: (time: string) => string,
+  untried: string,
+  steps: StepTexts,
+): string {
+  const { worked_ts, failure, refused } = sending;
+  const now =
+    failure !== undefined
+      ? failing(sending, steps)
+      : worked_ts === undefined
+        ? untried
+        : works(formatTime(worked_ts));
+  return refused < MANY_REFUSED ? now : `${now} ${C.refused(refused)}`;
+}
+
+/** Since when none have gone out, and what became of the last one. */
+function failing(sending: Sending | undefined, steps: StepTexts): string {
+  if (sending?.failure === undefined) {
+    return "";
+  }
+  const { step, detail, since_ts, count } = sending.failure;
+  const said = steps[step]?.(detail) ?? `${step} (${detail})`;
+  return `${C.failure(formatTime(since_ts), count)} ${said}`;
 }
 
 /** How the disk, the backups and the certificates are, whether or not one needs somebody. */
