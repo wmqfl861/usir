@@ -12,6 +12,7 @@ import '../features/me/new_announcements.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/messages/messages_page.dart';
 import '../features/messages/messages_waiting.dart';
+import 'core_values.dart';
 import 'follow_link.dart';
 import 'phone_notices.dart';
 
@@ -58,11 +59,17 @@ class _HomeTabsState extends State<HomeTabs> {
             top: BorderSide(color: Theme.of(context).dividerColor, width: 0),
           ),
         ),
-        child: MessagesWaiting(
-          builder: (context, messages) => CommunitiesWaiting(
-            builder: (context, communities) =>
-                _bar(context, messages, communities),
-          ),
+        child: ReadOnlyValue(
+          // Then nothing new comes, and what is there cannot be marked as
+          // read any more: the numbers would never go.
+          builder: (context, readOnly) => readOnly
+              ? _bar(context, 0, 0)
+              : MessagesWaiting(
+                  builder: (context, messages) => CommunitiesWaiting(
+                    builder: (context, communities) =>
+                        _bar(context, messages, communities),
+                  ),
+                ),
         ),
       ),
     );

@@ -6,6 +6,7 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/shell/home_tabs.dart';
@@ -53,5 +54,31 @@ void main() {
     expect(number('communities', '99+'), findsOneWidget);
     expect(label('communities'), contains('120 条未读'));
     expect(label('messages'), isNot(contains('未读')));
+  });
+
+  testWidgets('say nothing for an account that can only be read', (
+    tester,
+  ) async {
+    final there = communities.TestCommunities(
+      views: [
+        communities.communityIn(const CommunityState.member(), unread: 3),
+      ],
+    );
+    await pumpPage(
+      tester,
+      communities.signedIn(
+        there,
+        phase: SessionPhase.readOnly,
+        chats: MockChatsApi(chats: [chatWith(unread: 2)]),
+      ),
+      const HomeTabs(),
+    );
+    for (final tab in ['messages', 'communities']) {
+      expect(
+        tester.getSemantics(key('tab.$tab')).label,
+        isNot(contains('未读')),
+        reason: tab,
+      );
+    }
   });
 }
