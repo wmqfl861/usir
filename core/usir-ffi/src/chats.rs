@@ -117,7 +117,8 @@ pub(crate) async fn unblock(modules: Modules, block_id: String) -> Result<(), Us
     }
 }
 
-async fn read(modules: &Modules, chat_id: String) -> Result<ChatView, UsirError> {
+/// A chat as it is now.
+pub(crate) async fn read(modules: &Modules, chat_id: String) -> Result<ChatView, UsirError> {
     let chat = view::read_chat(&*modules.archive, &ConversationId::new(chat_id)).await?;
     chat.ok_or_else(|| UsirError::not_found("no such private chat"))
 }

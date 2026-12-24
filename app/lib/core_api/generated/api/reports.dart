@@ -97,8 +97,10 @@ enum EvidenceResult {
   /// The server does not have it (any more): the same.
   notFound,
 
-  /// It went from phone to phone and no server has it. They read what the
-  /// user's phone says, and are told that nobody else can confirm it.
+  /// Nobody but this phone can say what it said: it went from phone to
+  /// phone, the server has deleted it since, or the phone does not have its
+  /// key any more. They read what the user's phone says, and are told that
+  /// nobody else can confirm it. Only in private chats.
   unverified,
 }
 
