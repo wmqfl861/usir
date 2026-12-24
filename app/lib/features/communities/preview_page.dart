@@ -16,6 +16,7 @@ import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../directory/card_tags.dart';
 import '../me/own_code_page.dart';
+import '../messages/nameless_note.dart';
 import '../reports/operator_report_page.dart';
 import '../reports/operator_subject.dart';
 import 'community_page.dart';
@@ -308,7 +309,11 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
               ],
             )
           else ...[
-            enter,
+            NamelessNote(
+              text: texts.communitiesOwnNameless(memberName(context, null)),
+              readOnly: readOnly,
+              child: enter,
+            ),
             Text(
               preview.joinMode == JoinMode.open
                   ? texts.communitiesJoinSeen

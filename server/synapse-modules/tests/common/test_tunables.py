@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from tests.restores import after_restore
 from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.testing import FakeModuleApi, resolve
 from usir_synapse.common.tunables import LOWER_WAIT_MS, Tunable, TunableError, Tunables
@@ -237,6 +238,22 @@ def test_another_lower_value_waits_from_when_it_was_set(api: FakeModuleApi) -> N
         assert tunables.coming("media.days") == (value, api.clock.now_ms + LOWER_WAIT_MS)
     api.clock.advance(1)
     assert tunables.get("media.days") == 90
+
+
+@pytest.mark.parametrize("counted", [False, True])
+def test_after_a_restore_a_lower_value_waits_anew(api: FakeModuleApi, counted: bool) -> None:
+    """It may have been taken back since the backup, unless it counted by then."""
+    resolve(kept(api).update({"media.days": 30}))
+    api.clock.advance(LOWER_WAIT_MS - 1 + counted)
+    api.db.query("CREATE TABLE events (stream_ordering BIGINT, received_ts BIGINT)")
+    for number, received_ts in enumerate([api.clock.now_ms - 5, api.clock.now_ms]):
+        api.db.query("INSERT INTO events VALUES (?, ?)", (number, received_ts))
+    api.clock.advance(LOWER_WAIT_MS)
+    after_restore(api.db, "usir_common_tunables", api.clock.now_ms)
+    restored = kept(api)
+    assert restored.get("media.days") == (30 if counted else 90)
+    coming = None if counted else (30, api.clock.now_ms + LOWER_WAIT_MS)
+    assert restored.coming("media.days") == coming
 
 
 def test_what_is_set_on_the_server_does_not_wait(api: FakeModuleApi) -> None:

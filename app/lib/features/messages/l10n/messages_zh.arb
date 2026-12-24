@@ -318,6 +318,18 @@
   "@messagesSendRequest": {
     "description": "Button that sends a request for a private chat."
   },
+  "messagesOwnNameless": "你还没有名字",
+  "@messagesOwnNameless": {
+    "description": "Title of the note above a button with which the user turns to other people, while their own account has no name."
+  },
+  "messagesOwnNamelessText": "对方只看得到你的账号 ID，认不出是谁。可以先起一个名字。",
+  "@messagesOwnNamelessText": {
+    "description": "Above the button that sends a request for a private chat, for a user whose account has no name."
+  },
+  "messagesOwnNameChoose": "起一个名字",
+  "@messagesOwnNameChoose": {
+    "description": "Button that opens the page on which the user gives their account a name."
+  },
   "messagesAlreadyChatting": "你们已经有一段私聊，没有再发请求。",
   "@messagesAlreadyChatting": {
     "description": "Shown for a moment when the user started a chat with somebody they already have one with."
