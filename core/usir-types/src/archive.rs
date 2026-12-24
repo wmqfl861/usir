@@ -29,6 +29,10 @@ use serde_json::{Value, json};
 
 use crate::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
+mod marks;
+
+pub use marks::{Doubt, Marks, Unreadable};
+
 /// Error codes of the SQLCipher archive. Client codes, never sent by a
 /// server.
 pub mod codes {
@@ -234,22 +238,31 @@ impl RecalledBy {
 
 impl MessageRecord {
     /// Takes the marks of this phone out of what a sender wrote: the one of
-    /// [`Self::recall`] and the one of [`Self::mark_from_old_backup`]. Every
-    /// module does this with a message that came in, before it goes into the
-    /// archive. Otherwise its sender could have it show as taken back by the
-    /// operator, or as one that nobody vouches for and that a later message
-    /// with the same ID replaces.
+    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`], and all of
+    /// [`Self::marks`]. Every module does this with a message that came in,
+    /// before it goes into the archive. Otherwise its sender could have it
+    /// show as taken back by the operator, or as one that nobody vouches for
+    /// and that a later message with the same ID replaces.
     pub fn remove_marks(&mut self) {
         if let Some(content) = self.content.as_object_mut() {
             content.remove(RECALLED);
             content.remove(UNPROVEN);
+            content.remove(marks::FIELD);
         }
     }
 
     /// Leaves nothing of what the message says but that `by` took it back.
-    /// It keeps its place in the timeline.
+    /// It keeps its place in the timeline, and of [`Self::marks`] when it was
+    /// sent, its stamp, and the doubt about who wrote it.
     pub fn recall(&mut self, by: RecalledBy) {
+        let kept = Marks {
+            unreadable: None,
+            gap: None,
+            ..self.marks()
+        };
         self.content = json!({ RECALLED: by.as_str() });
+        // There is room for them.
+        let _ = self.set_marks(&kept);
     }
 
     /// Who took the message back; `None` when it stands. The content is what
@@ -258,7 +271,8 @@ impl MessageRecord {
     /// message of their own takes nothing back.
     pub fn recalled_by(&self) -> Option<RecalledBy> {
         let content = self.content.as_object()?;
-        let others = content.len() - usize::from(self.is_from_old_backup());
+        let has_marks = content.contains_key(marks::FIELD);
+        let others = content.len() - usize::from(self.is_from_old_backup()) - usize::from(has_marks);
         let by = content.get(RECALLED).filter(|_| others == 1)?.as_str()?;
         RecalledBy::ALL.into_iter().find(|known| known.as_str() == by)
     }
@@ -573,6 +587,21 @@ pub trait Archive: Send + Sync {
     /// One message.
     async fn message(&self, conversation: &ConversationId, id: &MessageId) -> Result<Option<MessageRecord>>;
 
+    /// The message that is the event `event`, whatever its ID is: one that
+    /// this account sent keeps the ID that it got before the server gave it
+    /// the one of the event ([`MessageId::of_event`]).
+    async fn message_of_event(&self, conversation: &ConversationId, event: &EventId) -> Result<Option<MessageRecord>> {
+        let _ = (conversation, event);
+        Err(UsirError::unsupported("message_of_event"))
+    }
+
+    /// The messages with this [`Marks::stamp`]: more than one only when they
+    /// say different things. In the order of the timeline.
+    async fn messages_stamped(&self, conversation: &ConversationId, stamp: &str) -> Result<Vec<MessageRecord>> {
+        let _ = (conversation, stamp);
+        Err(UsirError::unsupported("messages_stamped"))
+    }
+
     /// A window of the timeline of `conversation`, oldest first. Fails with
     /// `NotFound` when the conversation or the anchor does not exist.
     async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>>;
@@ -612,9 +641,11 @@ pub trait Archive: Send + Sync {
 
     /// Adds those of `rows` that the archive does not have, as one
     /// transaction. What it has stays as it is, so that taking the same
-    /// backup twice is like taking it once. An unread count only goes to a
-    /// conversation without messages, as one from a backup is before its
-    /// messages come. Subscribers get the changes as after a commit.
+    /// backup twice is like taking it once. It has a message, too, that is
+    /// there as the same event with another ID ([`Self::message_of_event`]).
+    /// An unread count only goes to a conversation without messages, as one
+    /// from a backup is before its messages come. Subscribers get the changes
+    /// as after a commit.
     ///
     /// The caller has found out who wrote the backup, and leaves out what is
     /// for the modules to take in (C7 `backup.md`, "导入").
@@ -709,6 +740,7 @@ mod tests {
             };
             record.remove_marks();
             assert_eq!((record.recalled_by(), record.is_from_old_backup()), (None, false));
+            assert_eq!(record.marks(), Marks::default());
             record.content
         };
         assert_eq!(came(json!({ "org.usir.recalled": "operator" })), json!({}));
@@ -716,6 +748,7 @@ mod tests {
         let mut marked = said.clone();
         marked["org.usir.recalled"] = json!("admin");
         marked["org.usir.unproven"] = json!("old_backup");
+        marked["org.usir.local"] = json!({ "gap": "g", "of_a_later_version": true });
         assert_eq!(came(marked), said, "nothing else changes");
         assert_eq!(came(json!("org.usir.recalled")), json!("org.usir.recalled"));
     }

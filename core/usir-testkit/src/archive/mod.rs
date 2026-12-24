@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
 use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
-use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Result, Timestamp, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Timestamp, UsirError};
 
 use crate::broadcast::Subscribers;
 
@@ -150,7 +150,14 @@ impl Data {
                 let empty = there.is_some_and(|c| c.messages.is_empty() && c.unread == 0);
                 empty.then_some(Mutation::SetUnread { conversation, count })
             }
-            ArchiveRow::Message(message) => Some(Mutation::InsertMessage(message)),
+            ArchiveRow::Message(message) => {
+                let there = self.conversations.get(&message.conversation);
+                let event = message.event_id.as_ref();
+                let is_there = there
+                    .zip(event)
+                    .is_some_and(|(there, event)| there.of_event(event).is_some());
+                (!is_there).then_some(Mutation::InsertMessage(message))
+            }
         }
     }
 
@@ -270,6 +277,12 @@ impl Data {
 }
 
 impl Conversation {
+    fn of_event(&self, event: &EventId) -> Option<&MessageRecord> {
+        let is_it = |message: &&MessageRecord| message.event_id.as_ref() == Some(event);
+        let by_id = self.messages.get(&MessageId::of_event(event)).filter(is_it);
+        by_id.or_else(|| self.messages.values().find(is_it))
+    }
+
     fn insert(&mut self, message: MessageRecord) {
         self.order.insert((message.timestamp, message.id.clone()), ());
         self.messages.insert(message.id.clone(), message);
@@ -375,6 +388,24 @@ impl Archive for MemoryArchive {
             .conversations
             .get(conversation)
             .and_then(|c| c.messages.get(id).cloned()))
+    }
+
+    async fn message_of_event(&self, conversation: &ConversationId, event: &EventId) -> Result<Option<MessageRecord>> {
+        let inner = self.lock();
+        let conversation = inner.data.conversations.get(conversation);
+        Ok(conversation
+            .and_then(|conversation| conversation.of_event(event))
+            .cloned())
+    }
+
+    async fn messages_stamped(&self, conversation: &ConversationId, stamp: &str) -> Result<Vec<MessageRecord>> {
+        let inner = self.lock();
+        let Some(conversation) = inner.data.conversations.get(conversation) else {
+            return Ok(Vec::new());
+        };
+        let messages = conversation.order.keys().map(|(_, id)| &conversation.messages[id]);
+        let stamped = messages.filter(|message| message.marks().stamp.as_deref() == Some(stamp));
+        Ok(stamped.cloned().collect())
     }
 
     async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>> {

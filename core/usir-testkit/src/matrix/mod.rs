@@ -153,7 +153,7 @@ use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
-    RoomCreation, RoomId, SecretBytes, Timestamp, UserId, UsirError,
+    RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -654,6 +654,7 @@ impl Room {
                         EventEncryption::Decrypted {
                             sender_device,
                             sender_master_key,
+                            room_key: RoomKeyId::new(session.id()),
                         },
                     )
                 } else {
@@ -1677,6 +1678,7 @@ impl Server {
         let EventEncryption::Decrypted {
             sender_device: Some(device),
             sender_master_key,
+            ..
         } = &mut event.encryption
         else {
             return;
@@ -2493,6 +2495,31 @@ impl FakeMatrix {
             content,
         };
         server.store_event(room, &claimed.user_id, event, Some(megolm), &devices)
+    }
+
+    /// Test control: shows the message `event` of `room` once more, as
+    /// another event, as a dishonest server can with what it has seen.
+    /// Returns the ID of that.
+    pub fn replay_message(&self, room: &RoomId, event: &EventId) -> Result<EventId> {
+        let mut server = self.lock();
+        let devices = server.devices_in(room)?;
+        let there = server.room(room)?;
+        let position = there.positions.get(event).ok_or_else(|| not_found("event not found"))?;
+        let StoredEvent {
+            sender,
+            event_type,
+            content,
+            megolm,
+            ..
+        } = &there.timeline[*position];
+        let (sender, event_type) = (sender.clone(), event_type.clone());
+        let (content, megolm) = (content.clone(), megolm.clone());
+        let again = Outgoing {
+            event_type: &event_type,
+            state_key: None,
+            content,
+        };
+        server.store_event(room, &sender, again, megolm, &devices)
     }
 }
 
@@ -3974,6 +4001,10 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .forge_message(room, &target(claimed), "m.room.message", content)
             .expect("an encrypted room")
+    }
+
+    async fn replay_message(&self, _sender: &conformance::TestAccount, room: &RoomId, event: &EventId) -> EventId {
+        self.server.replay_message(room, event).expect("the message exists")
     }
 
     async fn delete_room(&self, _member: &conformance::TestAccount, room: &RoomId) {

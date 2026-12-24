@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 use usir_types::matrix::{EventEncryption, ReplacedState, RoomEvent, SyncItem, ToDeviceEvent, is_plain_to_device_type};
-use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, Timestamp, UserId};
+use usir_types::{DeviceId, DeviceKey, EventId, MasterKey, RoomId, RoomKeyId, Timestamp, UserId};
 
 use crate::history::Gap;
 
@@ -252,6 +252,9 @@ pub(crate) fn room_event(room_id: &OwnedRoomId, event: &TimelineEvent, senders: 
                     .as_ref()
                     .map(|d| DeviceId::new(d.as_str())),
                 sender_master_key: sender_master_key(room_id, &decrypted.encryption_info, senders),
+                // Always there: only what older versions of the SDK stored
+                // lacks it.
+                room_key: RoomKeyId::new(decrypted.encryption_info.session_id().unwrap_or_default()),
             },
         ),
         TimelineEventKind::UnableToDecrypt { event, .. } => (
@@ -774,8 +777,10 @@ mod tests {
                 EventEncryption::Decrypted {
                     sender_device,
                     sender_master_key,
+                    room_key,
                 } => {
                     assert_eq!(sender_device, Some(DeviceId::new("ALICEDEVICE")));
+                    assert_eq!(room_key, RoomKeyId::new(session));
                     sender_master_key
                 }
                 other => panic!("{other:?}"),

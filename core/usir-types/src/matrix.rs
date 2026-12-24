@@ -65,7 +65,7 @@ use serde_json::Value;
 use crate::ids::string_id;
 use crate::{
     CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
-    Timestamp, UserId, UsirError,
+    RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -519,10 +519,17 @@ pub enum EventEncryption {
         /// answer. Once a later sync got the answer,
         /// [`MatrixGateway::event`] gives the same message with it.
         sender_master_key: Option<MasterKey>,
+        /// The key that it was encrypted with. A server can show the same
+        /// encrypted message once more as another event, and this device
+        /// decrypts that as well: whoever keeps the messages tells such a
+        /// copy by this key together with what its sender's phone put into
+        /// the message to tell it from its others.
+        room_key: RoomKeyId,
     },
     /// Encrypted, and this device has no key for it, for example because the
     /// sender withheld the key from this device. The event type is then
-    /// `m.room.encrypted` and the content is the encrypted content.
+    /// `m.room.encrypted` and the content is the encrypted content, whose
+    /// `session_id` is the [`RoomKeyId`] of the key that is missing.
     UnableToDecrypt,
 }
 

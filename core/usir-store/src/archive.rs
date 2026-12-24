@@ -33,7 +33,10 @@ use crate::worker::Workers;
 /// Every module with tables in the archive.
 const MODULES: &[Module] = &[Module {
     name: "archive",
-    scripts: &[include_str!("schema/archive_1.sql")],
+    scripts: &[
+        include_str!("schema/archive_1.sql"),
+        include_str!("schema/archive_2.sql"),
+    ],
 }];
 
 /// The archive's file in its directory. SQLite keeps `-wal` and `-shm`
@@ -219,6 +222,29 @@ impl Archive for SqlArchive {
         self.read(move |tx| match key_of(tx, &conversation)? {
             Some(key) => message(tx, key, &conversation, &id),
             None => Ok(None),
+        })
+        .await
+    }
+
+    async fn message_of_event(&self, conversation: &ConversationId, event: &EventId) -> Result<Option<MessageRecord>> {
+        let (conversation, event) = (conversation.clone(), event.clone());
+        self.read(move |tx| match key_of(tx, &conversation)? {
+            Some(key) => message_of_event(tx, key, &conversation, &event),
+            None => Ok(None),
+        })
+        .await
+    }
+
+    async fn messages_stamped(&self, conversation: &ConversationId, stamp: &str) -> Result<Vec<MessageRecord>> {
+        let (conversation, stamp) = (conversation.clone(), stamp.to_owned());
+        self.read(move |tx| {
+            let Some(key) = key_of(tx, &conversation)? else {
+                return Ok(Vec::new());
+            };
+            tx.prepare_cached(&stamped_query())?
+                .query_map(params![key, stamp], |row| message_row(row, &conversation))?
+                .filter_map(readable)
+                .collect()
         })
         .await
     }
@@ -492,6 +518,37 @@ fn message(
     at_most_one(
         tx.prepare_cached(&sql)?
             .query_row(params![key, id.as_str()], |row| message_row(row, conversation)),
+    )
+}
+
+/// Selects the message of the conversation `?1` that is the event `?2` but
+/// has another ID.
+fn event_query() -> String {
+    format!(
+        "SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 AND event_id = ?2 AND event_id <> id"
+    )
+}
+
+fn message_of_event(
+    tx: &Connection,
+    key: i64,
+    conversation: &ConversationId,
+    event: &EventId,
+) -> rusqlite::Result<Option<MessageRecord>> {
+    let found = message(tx, key, conversation, &MessageId::of_event(event))?;
+    if let Some(found) = found.filter(|found| found.event_id.as_ref() == Some(event)) {
+        return Ok(Some(found));
+    }
+    let mut select = tx.prepare_cached(&event_query())?;
+    at_most_one(select.query_row(params![key, event.as_str()], |row| message_row(row, conversation)))
+}
+
+/// Selects the messages of the conversation `?1` with the stamp `?2`.
+fn stamped_query() -> String {
+    let stamp = "json_extract(content, '$.\"org.usir.local\".stamp')";
+    format!(
+        "SELECT {MESSAGE_COLUMNS} FROM archive_message
+         WHERE conversation = ?1 AND {stamp} = ?2 AND {stamp} IS NOT NULL ORDER BY timestamp, id"
     )
 }
 
@@ -771,7 +828,11 @@ fn add(tx: &Connection, row: ArchiveRow, changes: &mut Vec<ArchiveChange>) -> ru
             let Some(key) = key_of(tx, &record.conversation)? else {
                 return Ok(false);
             };
-            insert_message(tx, key, &record)?.then(|| added(record))
+            let is_there = match &record.event_id {
+                Some(event) => message_of_event(tx, key, &record.conversation, event)?.is_some(),
+                None => false,
+            };
+            (!is_there && insert_message(tx, key, &record)?).then(|| added(record))
         }
     };
     changes.extend(change);
@@ -954,6 +1015,8 @@ mod tests {
                 window_query(true, false),
                 "SELECT timestamp FROM archive_message WHERE conversation = ?1 AND id = ?2".to_owned(),
                 "DELETE FROM archive_message WHERE conversation = ?1 AND id = ?2".to_owned(),
+                event_query(),
+                stamped_query(),
                 "SELECT key FROM archive_conversation WHERE id = ?1".to_owned(),
                 "SELECT key, value FROM archive_record WHERE module = ?1 AND key >= ?2 ORDER BY key".to_owned(),
                 SETTINGS_AFTER.to_owned(),

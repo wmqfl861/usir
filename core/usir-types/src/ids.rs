@@ -107,8 +107,16 @@ string_id!(
     /// server), so that the archive can merge them into one timeline: the
     /// sender generates it, as a lowercase hyphenated UUID version 7
     /// ([`MessageId::generate`]). That of a channel is its event ID
-    /// ([`MessageId::of_event`]).
+    /// ([`MessageId::of_event`]), except on the phone that sends it: there it
+    /// has one of its own before the server has it, and keeps that.
     MessageId
+);
+
+string_id!(
+    /// The key of a Megolm session, with which one device encrypts what it
+    /// sends to a room for a while. Only that device can write a message that
+    /// others decrypt with it, whoever handed it to them.
+    RoomKeyId
 );
 
 impl UserId {
@@ -136,10 +144,11 @@ impl ConversationId {
 }
 
 impl MessageId {
-    /// The message that is the event `event` of a channel. Such a message has
-    /// this ID on every phone and in every backup, as soon as the server has
-    /// it. A sender cannot choose it, so nobody can pass off a message as
-    /// another one.
+    /// The message that is the event `event` of a channel. A message of
+    /// somebody else has this ID on every phone and in every backup. A sender
+    /// cannot choose it, so nobody can pass off a message as another one. To
+    /// find one of the account's own as well there is
+    /// [`Archive::message_of_event`](crate::Archive::message_of_event).
     pub fn of_event(event: &EventId) -> Self {
         Self(event.0.clone())
     }

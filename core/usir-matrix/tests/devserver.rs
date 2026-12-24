@@ -539,6 +539,13 @@ impl MatrixHarness for SynapseHarness {
         device.send_message(room, &content).await
     }
 
+    async fn replay_message(&self, sender: &TestAccount, room: &RoomId, event: &EventId) -> EventId {
+        let stored = self.stored_event(sender, room, event).await;
+        assert_eq!(stored["type"], "m.room.encrypted");
+        let token = sender.matrix.session().expect("session").access_token;
+        send_encrypted(&self.server, &token, room, &stored["content"]).await
+    }
+
     fn sync_timeout(&self) -> Duration {
         Duration::from_millis(500)
     }
@@ -702,16 +709,21 @@ impl<'a> MadeUpDevice<'a> {
             .encrypt_room_event_raw(&room_id, "m.room.message", &content)
             .await
             .expect("encrypt");
-        let path = format!(
-            "/_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
-            encode(room.as_str()),
-            TransactionId::new()
-        );
         let body = serde_json::to_value(&encrypted.content).expect("content");
-        let sent = self.server.put_json(&path, &self.token, &body).await;
-        let sent = sent.expect("send an encrypted message");
-        EventId::new(sent["event_id"].as_str().expect("the event ID"))
+        send_encrypted(&self.server, &self.token, room, &body).await
     }
+}
+
+/// Has the server take the encrypted message `content` for `room`.
+async fn send_encrypted(server: &DevServer, token: &str, room: &RoomId, content: &Value) -> EventId {
+    let path = format!(
+        "/_matrix/client/v3/rooms/{}/send/m.room.encrypted/{}",
+        encode(room.as_str()),
+        TransactionId::new()
+    );
+    let sent = server.put_json(&path, token, content).await;
+    let sent = sent.expect("send an encrypted message");
+    EventId::new(sent["event_id"].as_str().expect("the event ID"))
 }
 
 fn account_data_path(account: &TestAccount, event_type: &str) -> String {
