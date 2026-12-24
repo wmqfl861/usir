@@ -89,7 +89,7 @@
 
 项目方、集成值守和安全评审。从这一步起，每加一版服务器，都要项目方签一次才装得到，所以等到临近上线才做。
 
-1. 项目方给 `main` 开分支保护（[wp0.md](status/wp0.md) 的“正在等什么”），做两把签名的密钥（[发布签名](../tools/release/README.md)的“第一次：做好密钥”）。同时打开私下报告漏洞的入口，不然发现了漏洞的人没有办法私下告诉你：仓库的 Settings，左边 Security and quality 一栏里的 Advanced Security，在 Private vulnerability reporting 右边点 Enable（[GitHub 的说明](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)）；再在仓库页的 Watch → Custom 里勾上 Security alerts，有人报告时你才收得到通知。
+1. 项目方给 `main` 开分支保护（[wp0.md](status/wp0.md) 的“正在等什么”），做两把签名的密钥（[发布签名](../tools/release/README.md)的“第一次：做好密钥”）。同时打开私下报告漏洞的入口，不然发现了漏洞的人没有办法私下告诉你：仓库的 Settings，左边 Security and quality 一栏里的 Advanced Security，在 Private vulnerability reporting 右边点 Enable（[GitHub 的说明](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)）；再在仓库页的 Watch → Custom 里勾上 Security alerts，自己的通知设置里 Subscriptions 的 Watching 选上 Email，有人报告时你才收得到邮件。
 2. 集成值守确认该进这一版的都合并了，各个镜像都是最新的，再照同一份说明的“第一次”和“服务器的一版怎样发布”走完。核对时 `server_release.py check` 会列出还没有定的常量，应当只有第 6 步要填的几项，例如 `push_vapid_public_key`，第 4 步装好网关才有。
 
 做完的样子：签好的清单合并进了 `server/deploy/signed-release.json`。
@@ -199,7 +199,7 @@ WP9 准备材料，项目方提交。两个商店的规定、最可能被退回�
 ## 上线以后
 
 - **安全更新当天装。** 有安全更新时，服务器给 `--operator-email` 的邮箱发信，网页后台也有提示。收到就运行 `sudo usir-admin upgrade`。这一版要先由项目方签名，集成值守会事先约好时间。
-- **有人私下报告安全漏洞的，当天交给安全评审。** 报告在仓库的“Security”页，或者在官网写的邮箱里，标题是“安全漏洞”。先回一句收到了；修好、发出新版本以前，不要在 issue 和 PR 里提。给报告的人写的是怎样做，见 [SECURITY.md](../SECURITY.md)。
+- **有人私下报告安全漏洞的，当天交给安全评审。** 报告在仓库的“Security and quality”页，或者在官网写的邮箱里，标题是“安全漏洞”。先回一句收到了；修好、发出新版本以前，不要在 issue 和 PR 里提。给报告的人写的是怎样做，见 [SECURITY.md](../SECURITY.md)。
 - **磁盘快满了、几天没有做成备份、证书没有续上，服务器会说。** 后台的“概况”页写在最上面，也给 `--operator-email` 的邮箱写信，没有处理好的每周再说一次（[部署说明](../server/deploy/README.md#磁盘备份和证书)）。磁盘的信当天就处理：官方服务器谁都能注册，满得比自建的快，满了数据库就停。
 - **验证码发不出去，也写在“概况”页的最上面。** 连着三次发不出去就写（[部署说明](../server/deploy/README.md#验证码发不出去)）。短信的也给 `--operator-email` 的邮箱写信；邮件发不出去时没法写信，所以“概况”页要每天看。
 - **服务器停了，它自己不会说。** 另找一个从外面定时访问的监测服务，看两个地址：`https://example.org/_matrix/client/versions` 和 `https://www.example.org/`，打不开就通知你。

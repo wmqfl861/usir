@@ -6,7 +6,7 @@
 
 ## 怎样告诉我们
 
-在这个仓库的“Security”页点“Report a vulnerability”（[GitHub 的说明](https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)），只有项目的维护者看得到。没有 GitHub 账号，或者看不到这个按钮的，写信到官网“帮助和联系”页上的邮箱，标题写上“安全漏洞”。用中文或者英文都行。
+在这个仓库的“Security and quality”页点“Report a vulnerability”（[GitHub 的说明](https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)），只有项目的维护者看得到。没有 GitHub 账号，或者看不到这个按钮的，写信到官网“帮助和联系”页上的邮箱，标题写上“安全漏洞”。用中文或者英文都行。
 
 两样都没有的时候，开一个 issue，只写有一个安全问题要私下说，别的都不写，我们来联系你。
 
@@ -40,7 +40,7 @@ If you find a security hole in U社, please tell us first, and keep it to yourse
 
 ## How to tell us
 
-Open the Security tab of this repository and choose “Report a vulnerability” ([how that works](https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)). Only the maintainers can see it. If you have no GitHub account, or do not see that button, write to the address on the page “Help and contact” of our website, with “Security” in the subject. Chinese and English are both fine.
+Open the “Security and quality” page of this repository and choose “Report a vulnerability” ([how that works](https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)). Only the maintainers can see it. If you have no GitHub account, or do not see that button, write to the address on the page “Help and contact” of our website, with “Security” in the subject. Chinese and English are both fine.
 
 If you have neither, open an issue that says only that you want to report a security problem in private, and nothing about what it is. We will get in touch with you.
 
