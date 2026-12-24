@@ -229,6 +229,8 @@ The app tells people who want to know what became of their report to ask you, wi
 
 The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement on the console's page Announcements that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page Accounts.
 
+Look first at the reports that give “Harm to minors” as the reason. Once you have confirmed one, quarantine the file on the page Files before you turn to the account and the community. Do not download such pictures and do not show them to anybody: in many places that alone is against the law. Many countries require operators to report them to the police or to a designated body, so find out what applies to you before you decide whether to keep the file as evidence or to delete it.
+
 What you must act on, how quickly, and whether you must report it to somebody depends on the law where your server is.
 
 ### Hearing of new reports {#report-emails}
