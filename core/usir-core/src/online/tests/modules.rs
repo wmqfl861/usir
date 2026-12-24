@@ -83,7 +83,7 @@ impl App {
         Chats { shown }
     }
 
-    async fn send(&self, chat: &ConversationId, body: &str) {
+    pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
         let content = json!({ "msgtype": "m.text", "body": body });
         let Value::Object(content) = content else {
             unreachable!()
@@ -95,7 +95,7 @@ impl App {
     }
 
     /// What the messages of a conversation say.
-    async fn says(&self, conversation: &ConversationId) -> Vec<String> {
+    pub(super) async fn says(&self, conversation: &ConversationId) -> Vec<String> {
         said(&*self.modules().await.archive, conversation).await
     }
 }
@@ -202,7 +202,7 @@ fn request_to_user(peer: UserId) -> StartChat {
 }
 
 /// `one` asks `other` for a chat, who agrees.
-async fn start_chat(one: &App, other: &App) -> ConversationId {
+pub(super) async fn start_chat(one: &App, other: &App) -> ConversationId {
     let chat = one.ask(other).await;
     other.chats().await.is(&chat, ChatState::Incoming).await;
     let accepted = other.online.with(|modules| {
@@ -217,7 +217,7 @@ async fn start_chat(one: &App, other: &App) -> ConversationId {
 }
 
 /// The messages of `app` in `chat` that the other side has not confirmed.
-async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
+pub(super) async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
     let chats = app.modules().await.chats;
     chats.progress(chat).next().await.unwrap()
 }

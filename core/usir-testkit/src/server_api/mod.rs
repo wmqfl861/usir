@@ -15,15 +15,15 @@
 //! at things; the conformance suite ([`conformance`]) compares the two. Left
 //! out: how often an address or an account may ask for something, except for
 //! one code a minute and twenty reports a day; that a login passphrase must
-//! not be a common one; the wait after several wrong ones; that new key
-//! identities may own and join fewer communities; and that the operator can
-//! suspend an account.
+//! not be a common one; the wait after several wrong ones; and that new key
+//! identities may own and join fewer communities.
 //!
 //! Test controls are the methods of [`FakeServer`]: what the server says
 //! about itself ([`FakeServer::set_info`]), the codes and identity tokens
 //! that come from elsewhere ([`FakeServer::last_code`],
 //! [`FakeServer::sign_in`]), invite codes, accounts that replaced their key
-//! ([`FakeServer::add_key_account`]), and a network that loses a request or
+//! ([`FakeServer::add_key_account`]) or that the operator suspended
+//! ([`FakeServer::set_suspension`]), and a network that loses a request or
 //! an answer ([`FakeServer::set_reachable`],
 //! [`FakeServer::lose_next_answer`]). What there is of communities outside of
 //! the [`FakeMatrix`] comes from [`FakeServer::add_community_elsewhere`],
@@ -48,7 +48,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_LIMIT_EXCEEDED, M_USER_DEACTIVATED};
+use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_LIMIT_EXCEEDED, M_USER_DEACTIVATED, M_USER_SUSPENDED};
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
 use usir_types::server_api::{
@@ -56,8 +56,8 @@ use usir_types::server_api::{
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
     LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
-    ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Takeover,
-    codes,
+    ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Suspension,
+    Takeover, codes,
 };
 use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
 
@@ -193,6 +193,8 @@ struct State {
     reauths: HashMap<[u8; 32], OpenReauth>,
     credentials: HashMap<String, Credential>,
     accounts: BTreeMap<UserId, Account>,
+    /// What the operator says about the accounts that they suspended.
+    suspensions: BTreeMap<UserId, Suspension>,
     /// The accounts that wait for their other devices to be logged out, each
     /// with the device that stays; `None` when they do not have to.
     to_log_out: Option<Vec<(UserId, DeviceId)>>,
@@ -290,6 +292,10 @@ fn deactivated() -> UsirError {
     answer(403, M_USER_DEACTIVATED, json!({}))
 }
 
+fn suspended() -> UsirError {
+    answer(403, M_USER_SUSPENDED, json!({}))
+}
+
 /// `N` bytes made up from `n`, which no other number gives.
 fn made_up<const N: usize>(n: u64) -> [u8; N] {
     let mut bytes = std::array::from_fn(|i| (i as u8).wrapping_mul(29) ^ 0xa5);
@@ -375,6 +381,7 @@ impl FakeServer {
                 reauths: HashMap::new(),
                 credentials: HashMap::new(),
                 accounts: BTreeMap::new(),
+                suspensions: BTreeMap::new(),
                 to_log_out: None,
                 slow_to_delete: false,
                 relay: Some(Duration::from_secs(3600)),
@@ -524,6 +531,19 @@ impl FakeServer {
         }
     }
 
+    /// Test control: the operator suspends the account of `user` and says
+    /// this about it; `None` lifts the suspension. What the account cannot do
+    /// then is at [`FakeMatrix::set_suspended`], and the interfaces here
+    /// refuse as much.
+    pub fn set_suspension(&self, user: &UserId, suspension: Option<Suspension>) {
+        self.matrix.set_suspended(user, suspension.is_some());
+        let suspensions = &mut self.lock().suspensions;
+        match suspension {
+            Some(suspension) => suspensions.insert(user.clone(), suspension),
+            None => suspensions.remove(user),
+        };
+    }
+
     /// Test control: the account has used up what it may send through the
     /// relay today, or not any more. Every account of the server at once.
     pub fn set_relay_used_up(&self, used_up: bool) {
@@ -563,6 +583,14 @@ struct Registration<'a> {
 }
 
 impl State {
+    /// Fails for what a suspended account cannot do.
+    fn require_good_standing(&self, user: &UserId) -> Result<()> {
+        match self.suspensions.contains_key(user) {
+            true => Err(suspended()),
+            false => Ok(()),
+        }
+    }
+
     /// Fails when nobody can log in with `method`.
     fn require_method(&self, method: LoginMethod) -> Result<()> {
         match self.info.login_methods.contains(&method) {
@@ -1364,10 +1392,11 @@ impl ServerApi for FakeServerApi {
     }
 
     async fn relay_credentials(&self) -> Result<RelayCredentials> {
-        self.as_account(|state, now, _, _| {
+        self.as_account(|state, now, user, _| {
             let Some(max_file_bytes) = state.info.relay_max_file_bytes.filter(|_| state.info.relay_available) else {
                 return Err(refused(USIR_RELAY_UNAVAILABLE, json!({})));
             };
+            state.require_good_standing(user)?;
             let Some(valid_for) = state.relay else {
                 let day = 24 * 3600 * 1000;
                 let until_tomorrow = day - now.as_millis().rem_euclid(day);
@@ -1425,5 +1454,9 @@ impl ServerApi for FakeServerApi {
 
     async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
         self.submit(report)
+    }
+
+    async fn suspension(&self) -> Result<Option<Suspension>> {
+        self.as_account(|state, _, user, _| Ok(state.suspensions.get(user).cloned()))
     }
 }

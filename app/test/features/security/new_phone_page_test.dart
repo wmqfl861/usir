@@ -303,6 +303,18 @@ void main() {
     expect(find.text('没有名字的设备'), findsOneWidget);
   });
 
+  testWidgets('says the same of a suspended account', (tester) async {
+    final core = _core();
+    core.phone.suspend(MockPhone.suspension());
+    await _start(tester, core);
+    expect(find.text('Galaxy S26'), findsOneWidget);
+    expect(_remove, findsOneWidget);
+    expect(find.byType(ReadOnlyPage), findsNothing);
+    core.phone.showNewPhone(null);
+    await settle(tester);
+    expect(_over, findsOneWidget);
+  });
+
   testWidgets('says what to do once the other phone has the account', (
     tester,
   ) async {

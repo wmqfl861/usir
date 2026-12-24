@@ -44,13 +44,13 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String get accountTerms =>
-      'By continuing you agree to the rules of use and confirm that you have read the privacy notice.';
+      'By continuing you agree to the rules of use and confirm that you have read the privacy policy.';
 
   @override
   String get accountRules => 'Rules of use';
 
   @override
-  String get accountPrivacy => 'Privacy notice';
+  String get accountPrivacy => 'Privacy policy';
 
   @override
   String get accountTakeoverEnded =>
@@ -624,22 +624,52 @@ class AccountLocalizationsEn extends AccountLocalizations {
       'The operator of your server has suspended this account. It still gets messages, but it cannot send any or join communities. Logging in again does not help.';
 
   @override
+  String get accountSuspendedSince => 'Suspended since';
+
+  @override
+  String get accountSuspendedReason => 'Reason';
+
+  @override
+  String get accountSuspendedNoReason =>
+      'The operator gave none. You can ask them.';
+
+  @override
+  String get accountSuspendedWords => 'What the operator wrote to you';
+
+  @override
   String get accountAppeal => 'You can appeal';
 
   @override
-  String get accountAppealOfficial =>
-      'You have 30 days from the time it was suspended, and the account is not closed before that. Appeals go by email. The address and the possible reasons are on our website.';
+  String accountAppealOfficial(String until) {
+    return 'You have until $until. The account is not closed before that. Appeals go by email. The address and the possible reasons are on our website.';
+  }
 
   @override
-  String get accountAppealOwn =>
-      'We do not run this server, so ask its operator. There are usually 30 days to appeal from the time the account was suspended.';
+  String accountAppealOwn(String until) {
+    return 'We do not run this server, so ask its operator. You have until $until.';
+  }
 
   @override
   String get accountAppealKeep =>
       'Do not delete the account yourself meanwhile: an appeal cannot bring a deleted account back.';
 
   @override
+  String get accountAppealOver => 'The time to appeal is over';
+
+  @override
+  String accountAppealOverText(String until) {
+    return 'You had until $until. The operator can close the account now, and a closed account cannot be brought back. Your messages are on this phone, where you can still read and export them after that.';
+  }
+
+  @override
   String get accountAppealHow => 'Reasons and how to appeal';
+
+  @override
+  String get accountSuspendedNotNow =>
+      'This changes your public profile on the server, by which your contacts know the new key. While the account is suspended, the server does not allow that. Come back once the suspension is over.';
+
+  @override
+  String get accountSuspendedWhy => 'Why the account is suspended';
 
   @override
   String get accountTakeoverEndedHeading => 'The last login was not finished';

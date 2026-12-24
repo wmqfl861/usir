@@ -110,7 +110,7 @@ impl Work {
 
             let started = self.clock.now();
             let news_within = if *up_to_date { NEWS_WITHIN } else { Duration::ZERO };
-            let synced = self.sync(login, news_within).await;
+            let synced = self.sync(login, news_within, at_work).await;
             match &synced {
                 Ok(_) => self.account.is_served(device, started).await,
                 Err(e) => self.account.refused(device, e).await,
@@ -205,9 +205,10 @@ impl Work {
         let _ = timeout(&*self.clock, within, at_work.settled()).await;
     }
 
-    /// One sync. When the phone changes meanwhile it need not go on for that:
-    /// what the server has not answered yet is asked for again.
-    async fn sync(&mut self, login: &Login, news_within: Duration) -> Result<Vec<SyncItem>> {
+    /// One sync. When the phone changes meanwhile it need not go on for that,
+    /// and neither when `at_work` is over: what the server has not answered
+    /// yet is asked for again.
+    async fn sync(&mut self, login: &Login, news_within: Duration, at_work: &AtWork) -> Result<Vec<SyncItem>> {
         let (matrix, device) = (&login.device.matrix, &login.device_id);
         let mut syncing = matrix.sync_once(news_within);
         loop {
@@ -221,6 +222,10 @@ impl Work {
                         return syncing.await;
                     }
                     self.show(stand.connection());
+                }
+                () = at_work.other_standing() => {
+                    matrix.interrupt_sync();
+                    return syncing.await;
                 }
             }
         }

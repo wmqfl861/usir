@@ -461,6 +461,30 @@ async fn a_refusal_for_another_reason_stands() {
     assert_eq!(joins(&knobs), 0);
 }
 
+/// Whoever is suspended by their server's operator joins nothing. The
+/// community has not said a word about that: everything shows as before, and
+/// the app tries again.
+#[tokio::test]
+async fn a_suspended_member_comes_back_later() {
+    let c = Community::new("approval").await;
+    let (alice, knobs) = c.guest("alice").await;
+    let (before, chat) = (without_warning(alice.view(&c)), c.room("general"));
+    c.is_lost_to(&alice);
+    c.server.set_suspended(&alice.id, true);
+    alice.comes_back(&c, ROOM_LIST_INTERVAL).await;
+    alice.engine.tick().await.unwrap();
+    assert!(alice.engine.come_back(chat).await.unwrap_err().is_suspended());
+    assert_eq!(joins(&knobs), 2, "nothing works without the space");
+    assert_eq!(without_warning(alice.view(&c)), before);
+
+    c.server.set_suspended(&alice.id, false);
+    let next = alice.engine.next_deadline().expect("it tries again");
+    c.clock.set(next);
+    alice.goes_on(&c).await;
+    assert_eq!(without_warning(alice.view(&c)), before);
+    alice.says(chat).await.unwrap();
+}
+
 /// The community has removed the member while their server did not know it,
 /// and does not take them back. No sync will ever say so.
 #[tokio::test]

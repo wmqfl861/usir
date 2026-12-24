@@ -1073,3 +1073,57 @@ fn nobody_finds_a_deleted_room_elsewhere() {
         }
     });
 }
+
+/// What the server refuses an account that its operator suspended
+/// (`FakeMatrix::set_suspended`), and what it still does for it.
+#[test]
+fn a_suspended_account_reads_and_leaves() {
+    let (harness, alice, bob, room) = room_with_two();
+    let hello = || json!({ "body": "hello" });
+    let send = |from: &TestAccount| block_on(from.matrix.send_message(&room, "m.room.message", hello()));
+    let (own, theirs) = (send(&alice).unwrap(), send(&bob).unwrap());
+    harness.server().set_suspended(&alice.user_id, true);
+
+    let created = block_on(alice.matrix.create_room(CreateRoom::default())).map(drop);
+    let state = StateEvent::new("m.room.name", json!({ "name": "a" }));
+    let elsewhere = block_on(bob.matrix.create_room(CreateRoom {
+        invite: vec![alice.user_id.clone()],
+        ..Default::default()
+    }))
+    .unwrap();
+    let stranger = UserId::new("@stranger:fake.usir.test");
+    let refused = [
+        created,
+        send(&alice).map(drop),
+        block_on(alice.matrix.send_state(&room, state)).map(drop),
+        block_on(alice.matrix.redact(&room, &theirs)),
+        block_on(alice.matrix.join(&elsewhere)),
+        block_on(alice.matrix.join_via(&elsewhere, &[])),
+        block_on(alice.matrix.knock(&elsewhere, &[], None)),
+        block_on(alice.matrix.invite(&room, &stranger)),
+        block_on(alice.matrix.kick(&room, &bob.user_id, None)),
+        block_on(alice.matrix.ban(&room, &bob.user_id, None)),
+        block_on(alice.matrix.unban(&room, &bob.user_id, None)),
+        block_on(alice.matrix.set_global_name(Some("a"))),
+        block_on(alice.matrix.set_profile_field("org.usir.test", Some(json!("a")))),
+        block_on(alice.matrix.nudge(&room)),
+    ];
+    for (index, refused) in refused.into_iter().enumerate() {
+        let refused = refused.expect_err("a refusal");
+        assert!(
+            refused.is_suspended() && refused.kind == ErrorKind::Forbidden,
+            "{index}: {refused}"
+        );
+    }
+
+    // It reads, takes back what it said, writes to devices, and leaves.
+    let said = send(&bob).unwrap();
+    assert!(timeline(&alice).iter().any(|event| event.event_id == said));
+    block_on(alice.matrix.redact(&room, &own)).unwrap();
+    block_on(alice.matrix.leave(&elsewhere)).unwrap();
+    // Nobody else is refused anything for it.
+    send(&bob).unwrap();
+
+    harness.server().set_suspended(&alice.user_id, false);
+    send(&alice).unwrap();
+}

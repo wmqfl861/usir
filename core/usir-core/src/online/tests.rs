@@ -10,6 +10,7 @@ mod profile;
 mod reset;
 mod security;
 mod settings;
+mod standing;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

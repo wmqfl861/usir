@@ -6,12 +6,13 @@
 
 use async_trait::async_trait;
 use usir_security::provider::{PendingReset, ResetStarted};
-use usir_types::Result;
 use usir_types::crypto::ReauthCredential;
 use usir_types::server_api::ReauthScope;
+use usir_types::{Result, UsirError};
 
 use super::Online;
 use super::present::Calls;
+use crate::account::is_key_identity;
 use crate::login::Logins;
 use crate::reauth::{Operation, Reauth};
 
@@ -22,12 +23,18 @@ impl Online {
     /// `None` when that is done: the key of a key identity has signed for it,
     /// or it only finished what was left of an earlier one.
     ///
-    /// Fails as that does, as [`Logins::confirm`] and as [`Self::with`].
+    /// Fails as that does, as [`Logins::confirm`] and as [`Self::with`], and
+    /// with `M_USER_SUSPENDED` for a key identity while the account is
+    /// suspended. Its contacts take the new identity for its own only by what
+    /// it declares in its profile, and that the server refuses then.
     ///
     /// [`DeviceIdentity::start_reset`]: usir_security::provider::DeviceIdentity::start_reset
     pub async fn reset_identity(&self, logins: &Logins, secret: Option<&str>) -> Result<Option<Reauth>> {
         let calls = self.calls();
         let started = calls.clone().with(|modules| async move {
+            if modules.suspended && is_key_identity(&modules.user_id) {
+                return Err(UsirError::suspended());
+            }
             let started = modules.identity.start_reset(secret).await;
             // Nothing has changed until the user is verified.
             if !matches!(started, Ok(ResetStarted::NeedsReauth(_))) {

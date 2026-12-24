@@ -766,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountKind dco_decode_account_kind(dynamic raw);
 
   @protected
+  AccountSuspension dco_decode_account_suspension(dynamic raw);
+
+  @protected
   Announcement dco_decode_announcement(dynamic raw);
 
   @protected
@@ -824,6 +827,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
     dynamic raw,
   );
+
+  @protected
+  AccountSuspension dco_decode_box_autoadd_account_suspension(dynamic raw);
 
   @protected
   AppConfig dco_decode_box_autoadd_app_config(dynamic raw);
@@ -1006,6 +1012,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson dco_decode_box_autoadd_report_person(dynamic raw);
+
+  @protected
+  ReportReason dco_decode_box_autoadd_report_reason(dynamic raw);
 
   @protected
   ReportTarget dco_decode_box_autoadd_report_target(dynamic raw);
@@ -1598,6 +1607,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountSuspension? dco_decode_opt_box_autoadd_account_suspension(dynamic raw);
+
+  @protected
   AppLanguage? dco_decode_opt_box_autoadd_app_language(dynamic raw);
 
   @protected
@@ -1692,6 +1704,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson? dco_decode_opt_box_autoadd_report_person(dynamic raw);
+
+  @protected
+  ReportReason? dco_decode_opt_box_autoadd_report_reason(dynamic raw);
 
   @protected
   SendState? dco_decode_opt_box_autoadd_send_state(dynamic raw);
@@ -2556,6 +2571,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountKind sse_decode_account_kind(SseDeserializer deserializer);
 
   @protected
+  AccountSuspension sse_decode_account_suspension(SseDeserializer deserializer);
+
+  @protected
   Announcement sse_decode_announcement(SseDeserializer deserializer);
 
   @protected
@@ -2618,6 +2636,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   Reauth
   sse_decode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AccountSuspension sse_decode_box_autoadd_account_suspension(
     SseDeserializer deserializer,
   );
 
@@ -2854,6 +2877,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson sse_decode_box_autoadd_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportReason sse_decode_box_autoadd_report_reason(
     SseDeserializer deserializer,
   );
 
@@ -3548,6 +3576,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AccountSuspension? sse_decode_opt_box_autoadd_account_suspension(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AppLanguage? sse_decode_opt_box_autoadd_app_language(
     SseDeserializer deserializer,
   );
@@ -3688,6 +3721,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReportPerson? sse_decode_opt_box_autoadd_report_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReportReason? sse_decode_opt_box_autoadd_report_reason(
     SseDeserializer deserializer,
   );
 
@@ -4683,6 +4721,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_account_kind(AccountKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account_suspension(
+    AccountSuspension self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_announcement(Announcement self, SseSerializer serializer);
 
   @protected
@@ -4762,6 +4806,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_box_autoadd_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerReauth(
     Reauth self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_account_suspension(
+    AccountSuspension self,
     SseSerializer serializer,
   );
 
@@ -5104,6 +5154,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_report_person(
     ReportPerson self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_report_reason(
+    ReportReason self,
     SseSerializer serializer,
   );
 
@@ -6004,6 +6060,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_account_suspension(
+    AccountSuspension? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_app_language(
     AppLanguage? self,
     SseSerializer serializer,
@@ -6183,6 +6245,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_report_person(
     ReportPerson? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_report_reason(
+    ReportReason? self,
     SseSerializer serializer,
   );
 

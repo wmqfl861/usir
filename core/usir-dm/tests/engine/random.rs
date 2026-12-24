@@ -8,7 +8,8 @@
 //! change it, disks are full, messages come before their keys or are gone
 //! before they come, some phones do not reach each other but through relays
 //! or not at all, or have no relay, users put the app away or move to new
-//! phones, and apps end in the middle of whatever they do.
+//! phones, the server's operator suspends accounts, and apps end in the
+//! middle of whatever they do.
 //!
 //! Along the way:
 //!
@@ -26,6 +27,8 @@
 //!   that is not open has none;
 //! - a nudge goes only to the peer of an active chat whom the user did not
 //!   block and whose identity it has no doubt about;
+//! - a phone that knows that its account is suspended sends nothing that the
+//!   user says, and has no channels;
 //! - a phone shows only what one of the two wrote, keeps everything its user
 //!   wrote, says that a message was delivered only when the peer's phone
 //!   keeps it, and says of all others how far they are, right after every
@@ -75,7 +78,7 @@ use usir_dm::engine::{
     ACCEPT_NUDGES, COMMUNITY_REQUESTS, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat,
     WaitsFor,
 };
-use usir_dm::events::{Note, POLICY, RECALL, RECEIPT};
+use usir_dm::events::{Note, POLICY, RECALL, RECEIPT, REQUEST};
 use usir_dm::view::ChatView;
 use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
@@ -147,6 +150,9 @@ enum Op {
     Route(usize, usize, FakeRoute),
     /// Whether the server of a phone has a relay from now on.
     Relay(usize, bool),
+    /// The operator of the server suspends an account, or lifts that, and the
+    /// app hears of it or does not.
+    Suspend(usize, bool, bool),
     /// How long a direct path takes from now on.
     Slow(Duration),
     SetFull(usize, bool),
@@ -318,6 +324,12 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
                 .prop_map(|(i, has)| Op::Relay(i, has))
                 .boxed(),
         ),
+        (
+            2,
+            (phone(), any::<bool>(), prop::bool::weighted(0.8))
+                .prop_map(|(i, on, hears)| Op::Suspend(i, on, hears))
+                .boxed(),
+        ),
         (1, pair().prop_map(|(i, j)| Op::Block(i, j)).boxed()),
         (1, pair().prop_map(|(i, j)| Op::Unblock(i, j)).boxed()),
         (8, phone().prop_map(Op::Sync).boxed()),
@@ -450,6 +462,8 @@ struct Run {
     were_blocked: [BTreeSet<ConversationId>; 3],
     full: [bool; 3],
     was_full: [bool; 3],
+    /// Whether the server has the account of each phone suspended.
+    suspended: [bool; 3],
     gates: Vec<Gate>,
     calls: Vec<Begun<Result<()>>>,
     /// Who sent the request of a chat.
@@ -542,6 +556,7 @@ impl Run {
             were_blocked: Default::default(),
             full: [false; 3],
             was_full: [false; 3],
+            suspended: [false; 3],
             gates: Vec::new(),
             calls: Vec::new(),
             asked: BTreeMap::new(),
@@ -711,6 +726,7 @@ impl Run {
                 }
             }
             Op::Relay(i, has) => self.world.set_relay(&self.phones[i], has),
+            Op::Suspend(i, on, hears) => self.suspend(i, on, hears),
             Op::SetNeverServer(i, index, choice) => {
                 if let Some(chat) = self.pick(i, index) {
                     self.call(i, async move |engine| engine.set_never_server(&chat.id, choice).await);
@@ -817,6 +833,7 @@ impl Run {
             return;
         }
         assert_eq!(nudges, [room]);
+        assert!(!phone.suspended, "{} nudges while suspended", phone.user);
         assert!(
             self.accepted.contains(&chat.id),
             "{} nudges for {}",
@@ -846,7 +863,10 @@ impl Run {
                 self.sent.insert(text, Sent { by, chat, id });
             }
             // It must not show up anywhere.
-            Err(error) => assert!(chat.blocked || self.full[i], "{error}"),
+            Err(error) => {
+                let may_fail = chat.blocked || self.full[i] || self.phones[i].suspended;
+                assert!(may_fail, "{error}");
+            }
         }
     }
 
@@ -886,8 +906,19 @@ impl Run {
             Err(_) if self.full[i] => drop(allowed.entry(id).and_modify(|kept| *kept = false)),
             Err(error) => {
                 let may = !chat.blocked && chat.settings.peer_never_server != Some(true);
-                assert!(allow && !may, "{error}");
+                assert!(allow && (!may || self.phones[i].suspended), "{error}");
             }
+        }
+    }
+
+    /// The account of phone `i` is suspended or it is not, and the app hears
+    /// of it or does not.
+    fn suspend(&mut self, i: usize, on: bool, hears: bool) {
+        self.suspended[i] = on;
+        self.world.server.set_suspended(&self.phones[i].user, on);
+        if hears && self.phones[i].suspended != on {
+            self.phones[i].suspended = on;
+            self.restart(i);
         }
     }
 
@@ -1299,6 +1330,7 @@ impl Run {
                 Some(Lets::Nothing) | None => false,
             };
             assert!(may, "{} posts {message} in {room}", phone.user);
+            assert!(!phone.suspended, "{} posts {message} while suspended", phone.user);
             let taken_back = self.unsaid[i].contains(&message);
             assert!(!taken_back, "{} posts {message}, which was taken back", phone.user);
         }
@@ -1374,6 +1406,12 @@ impl Run {
         let blocked = blocked.map(|chat| chat.id).collect();
         let were_blocked = std::mem::replace(&mut self.were_blocked[i], blocked);
         for (kind, content) in phone.network.take_to_devices() {
+            let speaks = kind == REQUEST || kind.starts_with("org.usir.p2p.");
+            assert!(
+                !(speaks && phone.suspended),
+                "{} sends {kind} while suspended",
+                phone.user
+            );
             if kind == RECALL {
                 let id = MessageId::new(content["message_id"].as_str().unwrap());
                 let sent = &self.sent[&self.texts[&id]];
@@ -1404,6 +1442,7 @@ impl Run {
         for (i, phone) in self.phones.iter().enumerate() {
             let open = !self.world.channels(phone).is_empty();
             assert!(!open || self.shown[i], "the app of {} is not open", phone.user);
+            assert!(!open || !phone.suspended, "{} is suspended", phone.user);
             let chats = phone.chats().into_iter();
             // Who hides the address does so in every chat with that person.
             for chat in chats.filter(|chat| chat.state == ChatState::Active && chat.settings.hide_ip_on) {
@@ -1662,6 +1701,7 @@ impl Run {
     fn heal(&mut self) {
         self.release();
         for i in 0..PEOPLE.len() {
+            self.suspend(i, false, true);
             self.full[i] = false;
             let phone = &self.phones[i];
             phone.disk.set_full(false);
@@ -1798,6 +1838,7 @@ impl Run {
             if let Err(error) = answer {
                 let odd = [codes::PEER_UNAVAILABLE, codes::NOTE_UNCONFIRMED].contains(&error.code.as_str())
                     || (error.code != codes::NO_RELAY
+                        && !error.is_suspended()
                         && matches!(error.kind, ErrorKind::Forbidden | ErrorKind::InvalidInput));
                 assert!(!odd, "{error}");
             }

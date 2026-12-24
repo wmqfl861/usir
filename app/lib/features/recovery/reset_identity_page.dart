@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/not_while_suspended_page.dart';
 import '../common/common.dart';
 import '../keys/key_texts.dart';
 import '../keys/l10n/keys_localizations.dart';
@@ -24,7 +26,9 @@ import 'set_recovery_page.dart';
 /// is left to do afterwards. Closes with true once it is done.
 ///
 /// The key of a key identity opens the new ones as well. Once somebody else is
-/// known to have it, this leads to what helps instead: replacing the key.
+/// known to have it, this leads to what helps instead: replacing the key. Its
+/// profile says which ones count, so none of it works while the account is
+/// suspended.
 class ResetIdentityPage extends StatefulWidget {
   const ResetIdentityPage({super.key});
 
@@ -74,19 +78,36 @@ class _ResetIdentityPageState extends State<ResetIdentityPage> {
 
   @override
   Widget build(BuildContext context) => CoreValue(
-    stream: (core) => core.security().securityState(),
-    builder: (context, state) => switch (state) {
-      null => const Scaffold(body: PageLoading()),
-      final state when _isDone => _done(context, state),
-      final state => ListenableBuilder(
-        listenable: _reset,
-        builder: (context, _) =>
-            state.alerts.contains(SecurityAlert.keyLeaked) && !_reset.running
-            ? const AlertPage(alert: SecurityAlert.keyLeaked)
-            : _before(context, state),
-      ),
-    },
+    stream: (core) => core.sessionState(),
+    builder: (context, session) => CoreValue(
+      stream: (core) => core.security().securityState(),
+      builder: (context, state) => session == null || state == null
+          ? const Scaffold(body: PageLoading())
+          : ListenableBuilder(
+              listenable: _reset,
+              builder: (context, _) =>
+                  _page(context, state, isSuspended: session.isSuspended),
+            ),
+    ),
   );
+
+  Widget _page(
+    BuildContext context,
+    SecurityState state, {
+    required bool isSuspended,
+  }) {
+    if (_isDone) return _done(context, state);
+    if (_reset.running) return _before(context, state);
+    if (state.alerts.contains(SecurityAlert.keyLeaked)) {
+      return const AlertPage(alert: SecurityAlert.keyLeaked);
+    }
+    if (isSuspended && state.keyIdentity) {
+      return NotWhileSuspendedPage(
+        heading: RecoveryLocalizations.of(context).recoveryReset,
+      );
+    }
+    return _before(context, state);
+  }
 
   Widget _before(BuildContext context, SecurityState state) {
     final texts = RecoveryLocalizations.of(context);

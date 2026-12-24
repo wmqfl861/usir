@@ -7,8 +7,9 @@
 //! its name, and [`ServerApi`] talks to that one. Here are the calls of
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
 //! verification, and the relay; those about communities, how much their
-//! files take, the directory and other servers ([`communities`]); and the
-//! reports to the operators ([`reports`]). Declaring files follows with the
+//! files take, the directory and other servers ([`communities`]); the
+//! reports to the operators ([`reports`]); and whether the operator has
+//! suspended the account ([`standing`]). Declaring files follows with the
 //! module that needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
@@ -44,6 +45,7 @@
 
 pub mod communities;
 pub mod reports;
+pub mod standing;
 
 use std::fmt;
 use std::sync::Arc;
@@ -64,6 +66,7 @@ pub use communities::{
 pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
 };
+pub use standing::Suspension;
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -500,6 +503,14 @@ pub trait ServerApi: Send + Sync {
     async fn submit_report(&self, report: &NewReport) -> Result<ReportReceipt> {
         let _ = report;
         Err(UsirError::unsupported("submit_report"))
+    }
+
+    /// Whether the operator of this server has suspended the account, and
+    /// what they say about it: `None` while the account is in good standing,
+    /// and also from a server that is too old to tell. Never says who
+    /// reported it. A suspended account may ask as well. Needs a login.
+    async fn suspension(&self) -> Result<Option<Suspension>> {
+        Err(UsirError::unsupported("suspension"))
     }
 }
 

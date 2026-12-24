@@ -115,12 +115,12 @@ impl Backend for Chat {
     fn state(&self) -> BoxStream<'static, ConversationState> {
         let (id, clock) = (self.id.clone(), self.core.clock.clone());
         let states = self.core.online.follow(move |present| {
-            let is_at_work = matches!(present, Present::AtWork(_));
+            let may_write = matches!(&present, Present::AtWork(modules) if !modules.suspended);
             let archive = present.archive().cloned();
             let chats = archive.map(|archive| view::chat(archive, clock.clone(), id.clone()));
-            let states = iter(chats).flatten().map(move |chat| state(Some(&chat), is_at_work));
+            let states = iter(chats).flatten().map(move |chat| state(Some(&chat), may_write));
             // When they end, the chat is gone.
-            states.chain(once(ready(state(None, is_at_work))))
+            states.chain(once(ready(state(None, may_write))))
         });
         changes_only(states)
     }
@@ -200,11 +200,12 @@ fn content_to_send(content: NewContent) -> Result<Map<String, Value>, UsirError>
     ]))
 }
 
-/// How a chat is; `None` for one that is gone.
-fn state(chat: Option<&ChatView>, is_at_work: bool) -> ConversationState {
+/// How a chat is; `None` for one that is gone. `may_write` unless the account
+/// can only be read.
+fn state(chat: Option<&ChatView>, may_write: bool) -> ConversationState {
     let no_send = match chat {
         None => Some(NoSendReason::ChatNotActive),
-        Some(_) if !is_at_work => Some(NoSendReason::AccountReadOnly),
+        Some(_) if !may_write => Some(NoSendReason::AccountReadOnly),
         Some(chat) => no_send(chat),
     };
     let others = chat.map(|chat| &chat.others[..]).unwrap_or_default();
@@ -317,6 +318,8 @@ pub(super) struct Messages {
     archive: Arc<SqlArchive>,
     clock: Arc<dyn Clock>,
     engine: Option<Engine>,
+    /// The operator of the server has suspended the account.
+    suspended: bool,
     known: Arc<Mutex<Known>>,
 }
 
@@ -340,15 +343,16 @@ struct OfChat {
 
 impl Messages {
     pub(super) async fn of(present: Present, id: ConversationId, clock: Arc<dyn Clock>) -> Option<Self> {
-        let (me, archive, engine) = match present {
+        let (me, archive, engine, suspended) = match present {
             Present::Nothing => return None,
-            Present::Kept(Kept { user_id, archive }) => (user_id, archive, None),
+            Present::Kept(Kept { user_id, archive }) => (user_id, archive, None, false),
             Present::AtWork(Modules {
                 user_id,
                 archive,
                 chats,
+                suspended,
                 ..
-            }) => (user_id, archive, Some(chats)),
+            }) => (user_id, archive, Some(chats), suspended),
         };
         let messages = Self {
             id,
@@ -356,6 +360,7 @@ impl Messages {
             archive,
             clock,
             engine,
+            suspended,
             known: Arc::default(),
         };
         // What cannot be read now comes with the news.
@@ -459,6 +464,14 @@ impl Timeline for Messages {
             (paths, None)
         };
         let content = content(record);
+        let mut actions = match is_logged_in {
+            true => actions(&content, sending.as_ref(), self.lock().of_chat.may_send),
+            false => Vec::new(),
+        };
+        if self.suspended {
+            // The others would say something to somebody.
+            actions.retain(|action| *action == MessageAction::Recall);
+        }
         let quotes = answered(&record.content);
         let quote = match &quotes {
             Some(quoted) => Some(self.quote(quoted).await?),
@@ -469,10 +482,7 @@ impl Timeline for Messages {
             sender: Some(self.sender(is_own)),
             outgoing: is_own,
             sent_at_ms: record.timestamp.as_millis(),
-            actions: match is_logged_in {
-                true => actions(&content, sending.as_ref(), self.lock().of_chat.may_send),
-                false => Vec::new(),
-            },
+            actions,
             content,
             quote,
             mentions_me: false,

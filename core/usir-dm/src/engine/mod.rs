@@ -115,6 +115,13 @@
 //!   it hears of later too. The peer's phone goes by what this phone says,
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
+//! - While the operator of the account's server has suspended the account
+//!   ([`Deps::suspended`]), nothing that the user says goes to a peer: no
+//!   message, no request and no answer to one, no nudge. The server refuses
+//!   those that reach it, so there are no channels either, which would go
+//!   past it. What waits stays, and goes from the engine that starts after
+//!   the suspension. What the peers write comes in meanwhile, and they get
+//!   receipts, settings and the word on what the user takes back.
 //!
 //! Still to come: restoring the registration from peer records, files, and
 //! the block list on the server (C2 has no call for it yet).
@@ -222,6 +229,14 @@ pub struct Deps {
     /// How long messages wait for a channel, and how often this phone tries
     /// to set one up.
     pub link: LinkConfig,
+    /// The operator of the account's server has suspended the account. An
+    /// engine goes by this for as long as it runs: when a suspension begins
+    /// or ends, another one takes its place.
+    pub suspended: bool,
+    /// Hears that the server refused what the engine sent by itself because
+    /// the account is suspended, while [`Self::suspended`] says otherwise.
+    /// Such a refusal of a call is in its answer.
+    pub on_suspended: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// What [`Engine::start_chat`] sends.
@@ -398,11 +413,12 @@ impl Engine {
     /// account itself, something that is no account, or a note that is too
     /// long, and with [`codes::PEER_BLOCKED`], [`codes::NOTE_UNCONFIRMED`],
     /// [`codes::PEER_UNAVAILABLE`], [`codes::IDENTITY_UNCONFIRMED`],
-    /// [`codes::IDENTITY_UPDATING`] or [`codes::IDENTITY_REFUSED`]. The
-    /// server's refusals, such as `USIR_DM_REQUEST_LIMIT_EXCEEDED`, are
-    /// passed on; the user decides whether to try again. When the archive
-    /// cannot keep the new chat, its failure is passed on too: the peer gets
-    /// no request then, and the room is given up.
+    /// [`codes::IDENTITY_UPDATING`] or [`codes::IDENTITY_REFUSED`], and with
+    /// `M_USER_SUSPENDED` while the account is suspended. The server's
+    /// refusals, such as `USIR_DM_REQUEST_LIMIT_EXCEEDED`, are passed on; the
+    /// user decides whether to try again. When the archive cannot keep the
+    /// new chat, its failure is passed on too: the peer gets no request then,
+    /// and the room is given up.
     pub async fn start_chat(&self, start: StartChat) -> Result<ConversationId> {
         self.call(|reply| Command::Start(start, reply)).await
     }
@@ -458,9 +474,10 @@ impl Engine {
     ///
     /// Fails, with nothing sent or kept, with `USIR_CLIENT_NOT_FOUND`, with
     /// [`codes::WRONG_STATE`] for a chat that is not active, with
-    /// [`codes::PEER_BLOCKED`], and with `USIR_CLIENT_INVALID_INPUT` for
-    /// content that is no message, that is too long, or of which the server
-    /// could read something.
+    /// [`codes::PEER_BLOCKED`], with `M_USER_SUSPENDED` while the account is
+    /// suspended, and with `USIR_CLIENT_INVALID_INPUT` for content that is no
+    /// message, that is too long, or of which the server could read
+    /// something.
     pub async fn send(
         &self,
         chat: &ConversationId,

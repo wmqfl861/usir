@@ -121,6 +121,12 @@ pub mod codes {
     pub const M_PROFILE_TOO_LARGE: &str = "M_PROFILE_TOO_LARGE";
     /// See [`M_FORBIDDEN`]. Somebody logs in to an account that was deleted.
     pub const M_USER_DEACTIVATED: &str = "M_USER_DEACTIVATED";
+    /// See [`M_FORBIDDEN`]. The operator of the server has suspended the
+    /// account ([`Suspension`](crate::server_api::Suspension)).
+    pub const M_USER_SUSPENDED: &str = "M_USER_SUSPENDED";
+    /// See [`M_FORBIDDEN`]. The server does not have what it was asked for:
+    /// it is older than this app.
+    pub const M_UNRECOGNIZED: &str = "M_UNRECOGNIZED";
 }
 
 /// What some codes of the server come with, for the text that the app shows.
@@ -298,10 +304,24 @@ impl UsirError {
         Self::new(ErrorKind::Unauthorized, codes::NO_SESSION, "not logged in")
     }
 
+    /// The operator of the server has suspended the account
+    /// (`M_USER_SUSPENDED`): what the server would refuse for that, and what
+    /// it would not get to see.
+    pub fn suspended() -> Self {
+        let message = "the operator of the server has suspended the account";
+        Self::new(ErrorKind::Forbidden, codes::M_USER_SUSPENDED, message)
+    }
+
     /// The server answered that this device's login is over
     /// (`M_UNKNOWN_TOKEN`).
     pub fn is_login_over(&self) -> bool {
         self.code == codes::M_UNKNOWN_TOKEN
+    }
+
+    /// The server refused something because its operator has suspended the
+    /// account (`M_USER_SUSPENDED`).
+    pub fn is_suspended(&self) -> bool {
+        self.code == codes::M_USER_SUSPENDED
     }
 
     /// Whether retrying the same request later can succeed.

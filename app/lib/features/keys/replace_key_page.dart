@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../generated/usir_error_codes.g.dart';
 import '../../shell/app_lock.dart';
@@ -11,6 +12,7 @@ import '../../shell/core_scope.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/not_while_suspended_page.dart';
 import '../common/common.dart';
 import 'key_backup_page.dart';
 import 'key_setup.dart';
@@ -23,7 +25,8 @@ import 'replace_key_parts.dart';
 /// do, has the user make a backup of the new key, and puts it in place.
 ///
 /// The core library keeps how far this has come, also when the app is
-/// closed ([SecurityState.keyReplacement]), and the page begins there.
+/// closed ([SecurityState.keyReplacement]), and the page begins there. While
+/// the account is suspended nothing of it works.
 class ReplaceKeyPage extends StatefulWidget {
   const ReplaceKeyPage({super.key});
 
@@ -143,20 +146,35 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
 
   @override
   Widget build(BuildContext context) => CoreValue(
-    stream: (core) => core.security().securityState(),
-    builder: (context, state) => ListenableBuilder(
-      listenable: Listenable.merge([_make, _open, _drop, _replace]),
-      builder: (context, _) => state == null
-          ? const Scaffold(body: PageLoading())
-          : _page(context, state),
+    stream: (core) => core.sessionState(),
+    builder: (context, session) => CoreValue(
+      stream: (core) => core.security().securityState(),
+      builder: (context, state) => ListenableBuilder(
+        listenable: Listenable.merge([_make, _open, _drop, _replace]),
+        builder: (context, _) => session == null || state == null
+            ? const Scaffold(body: PageLoading())
+            : _page(context, state, isSuspended: session.isSuspended),
+      ),
     ),
   );
 
-  Widget _page(BuildContext context, SecurityState state) {
+  Widget _page(
+    BuildContext context,
+    SecurityState state, {
+    required bool isSuspended,
+  }) {
     if (_isDone) return const KeyReplacedPage();
     if (_replace.running) return ReplacingKeyPage(task: _replace);
     if (_replace.error?.code == UsirErrorCodes.authKeyRotationConflict) {
       return const AccountTakenPage();
+    }
+    if (isSuspended) {
+      final texts = KeysLocalizations.of(context);
+      return NotWhileSuspendedPage(
+        heading: state.keyReplacement == KeyReplacement.underWay
+            ? texts.keysReplaceHalf
+            : texts.keysReplace,
+      );
     }
     return switch (state.keyReplacement) {
       KeyReplacement.underWay => _halfWay(context),

@@ -23,10 +23,11 @@ use super::*;
 use crate::view::Ended;
 
 /// Whether the server refused something for good. What it answers about a
-/// room that it does not know is not the same for every request.
+/// room that it does not know is not the same for every request. That its
+/// operator has suspended the account says nothing about the room.
 pub(super) fn is_refusal(error: &UsirError) -> bool {
     let kinds = [ErrorKind::Forbidden, ErrorKind::NotFound, ErrorKind::InvalidInput];
-    kinds.contains(&error.kind)
+    kinds.contains(&error.kind) && !error.is_suspended()
 }
 
 /// How the account's server has a room that the account is in for this

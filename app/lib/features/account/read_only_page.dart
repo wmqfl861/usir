@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
+import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../generated/usir_constants.g.dart';
 import '../../generated/usir_error_codes.g.dart';
@@ -18,6 +19,7 @@ import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
 import '../keys/key_log_in_page.dart';
 import '../keys/key_texts.dart';
+import '../reports/report_texts.dart';
 import '../security/l10n/security_localizations.dart';
 import '../security/remove_account_page.dart';
 import 'code_page.dart';
@@ -74,9 +76,13 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
   }
 
   void _take(SessionState session) {
-    // Once the account is back, the app closes this page.
-    if (session.phase != SessionPhase.readOnly) return;
-    setState(() => _session = session);
+    if (session.phase == SessionPhase.readOnly) {
+      setState(() => _session = session);
+    } else if (_session?.isSuspended ?? false) {
+      // Nothing but this page is over: the phone was logged in all the time.
+      closePageOf<void>(context);
+    }
+    // Once the user has logged in again, the app closes this page.
   }
 
   Future<void> _loadLogin() => _load.run(() async {
@@ -199,7 +205,16 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
         intro: text,
         actions: _actions(context, session.reason, server),
         children: [
-          ?_note(texts, session.reason, server),
+          if (session.suspension case final suspension?)
+            ..._suspension(context, suspension, server),
+          if (session.reason == SessionReason.deviceGone && _login != null)
+            NoticeCard(
+              tone: Tone.warning,
+              title: texts.accountDeviceGoneNotYou,
+              text: texts.accountDeviceGoneNotYouText(
+                _login is LoginIdentity_Key ? 'key' : 'other',
+              ),
+            ),
           if (canLogInAgain(session.reason)) ..._method(context, server),
         ],
       ),
@@ -233,30 +248,58 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
     _ => (texts.accountDeviceGoneHeading, texts.accountDeviceGoneText),
   };
 
-  /// What the user has to know besides.
-  Widget? _note(
-    AccountLocalizations texts,
-    SessionReason? reason,
+  /// Since when and why the account is suspended, and what the user can do
+  /// about it.
+  static List<Widget> _suspension(
+    BuildContext context,
+    AccountSuspension suspension,
     String server,
-  ) => switch (reason) {
-    SessionReason.accountSuspended => NoticeCard(
-      title: texts.accountAppeal,
-      text: [
-        _isOfficial(server)
-            ? texts.accountAppealOfficial
-            : texts.accountAppealOwn,
-        texts.accountAppealKeep,
-      ].join('\n\n'),
-    ),
-    SessionReason.deviceGone when _login != null => NoticeCard(
-      tone: Tone.warning,
-      title: texts.accountDeviceGoneNotYou,
-      text: texts.accountDeviceGoneNotYouText(
-        _login is LoginIdentity_Key ? 'key' : 'other',
+  ) {
+    final texts = AccountLocalizations.of(context);
+    final AccountSuspension(:reason, :message) = suspension;
+    final why =
+        reason?.label(context) ??
+        (message == null ? texts.accountSuspendedNoReason : null);
+    final until = fullTime(context, suspension.appealUntil);
+    return [
+      Section(
+        children: [
+          SectionRow(
+            title: texts.accountSuspendedSince,
+            subtitle: fullTime(context, suspension.since),
+          ),
+          if (why != null)
+            SectionRow(title: texts.accountSuspendedReason, subtitle: why),
+        ],
       ),
-    ),
-    _ => null,
-  };
+      // By itself, below a title that says whose words these are: the app
+      // vouches for none of them.
+      if (message != null)
+        NoticeCard(
+          key: const Key('readOnly.words'),
+          title: texts.accountSuspendedWords,
+          text: message,
+        ),
+      if (suspension.canAppeal)
+        NoticeCard(
+          key: const Key('readOnly.appealing'),
+          title: texts.accountAppeal,
+          text: [
+            _isOfficial(server)
+                ? texts.accountAppealOfficial(until)
+                : texts.accountAppealOwn(until),
+            texts.accountAppealKeep,
+          ].join('\n\n'),
+        )
+      else
+        NoticeCard(
+          key: const Key('readOnly.appealing'),
+          tone: Tone.warning,
+          title: texts.accountAppealOver,
+          text: texts.accountAppealOverText(until),
+        ),
+    ];
+  }
 
   static bool _isOfficial(String server) =>
       server == UsirConstants.officialServerName;

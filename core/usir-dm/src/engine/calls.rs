@@ -149,6 +149,7 @@ impl Core {
         if self.blocks.contains_key(peer) {
             return Err(peer_blocked());
         }
+        self.unless_suspended()?;
         if note.is_some() && !start.note_via_server_confirmed {
             let never_server = self.deps.archive.setting(NEVER_SERVER).await?;
             if never_server.is_some_and(|value| value == true) {
@@ -229,7 +230,10 @@ impl Core {
         let mut result = self.chat(&id).and_then(|chat| match chat.state {
             ChatState::Active => Ok(false),
             _ if self.blocks.contains_key(&chat.peer) => Err(peer_blocked()),
-            _ => chat.require(ChatState::Incoming).map(|()| true),
+            _ => {
+                chat.require(ChatState::Incoming)?;
+                self.unless_suspended().map(|()| true)
+            }
         });
         if hide_ip && result == Ok(true) {
             result = self.set_hide_ip(&id, Some(true)).map(|()| true);

@@ -848,7 +848,10 @@ impl SecurityApi {
     /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
     /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
     /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
-    /// or was replaced before.
+    /// or was replaced before. For a key identity whose account is suspended
+    /// (`SessionReason::AccountSuspended`) it fails with `M_USER_SUSPENDED`:
+    /// the server would not let it tell its contacts that the new identity is
+    /// its own.
     ///
     /// Once the server has taken the new identity, this phone does the rest
     /// on its own, also after the network broke in between. When the app is
@@ -1037,8 +1040,10 @@ impl SecurityApi {
     /// Fails with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a new key waits
     /// ([`Self::new_key`]), with `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` while
     /// one is being put in place, with `USIR_SECURITY_NO_KEY_IDENTITY` for a
-    /// regular account, and with `USIR_AUTH_KEY_CHAIN_FULL` when the key was
-    /// replaced 64 times, after which only a new account helps.
+    /// regular account, with `M_USER_SUSPENDED` while the account is
+    /// suspended, as [`Self::reset_identity`] does, and with
+    /// `USIR_AUTH_KEY_CHAIN_FULL` when the key was replaced 64 times, after
+    /// which only a new account helps.
     pub async fn prepare_key_replacement(&self, language: MnemonicLanguage) -> Result<NewKey, UsirError> {
         let _ = language;
         Err(self.not_yet())

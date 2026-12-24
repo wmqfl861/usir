@@ -550,7 +550,8 @@ impl Core {
                 let chat = self.chats.get(id).filter(|chat| chat.state == ChatState::Requested)?;
                 // The user may have withdrawn it on another phone: the first
                 // sync says so.
-                if self.blocks.contains_key(&chat.peer) || self.unknown_rooms.contains(&chat.room_id) {
+                let is_unknown = self.unknown_rooms.contains(&chat.room_id);
+                if self.deps.suspended || self.blocks.contains_key(&chat.peer) || is_unknown {
                     return None;
                 }
                 let sent = chat.request.as_ref()?;
@@ -570,7 +571,8 @@ impl Core {
                 remote.check_requester(waiting.clone(), self.me.clone()).boxed()
             }
             Task::Accept(id) => {
-                let chat = self.chats.get(id).filter(|chat| chat.accepted)?;
+                let may = !self.deps.suspended;
+                let chat = self.chats.get(id).filter(|chat| may && chat.accepted)?;
                 let registered = chat.registration.master_key.clone();
                 let overdue = self.is_overdue(&chat.peer);
                 remote
@@ -601,7 +603,10 @@ impl Core {
                 // room for one that the account is not in.
                 let known = !self.unknown_rooms.contains(room);
                 let leaving = self.leaving.get(room).filter(|_| known)?;
-                if leaving.unanswered.is_some() {
+                // The server lets nobody take an invitation back whose account
+                // is suspended. Without this one the peer would be left with it.
+                let waits = self.deps.suspended && leaving.invited.is_some();
+                if waits || leaving.unanswered.is_some() {
                     return None;
                 }
                 let first = leaving.taken_back.as_ref();
@@ -802,6 +807,9 @@ impl Core {
     }
 
     async fn on_failure(&mut self, run: &Run, error: &UsirError) {
+        if error.is_suspended() && !self.deps.suspended {
+            (self.deps.on_suspended)();
+        }
         let now = self.now();
         let failed = self.tasks.failed(run, error, now);
         // Without a network nobody noticed that it was tried.
@@ -836,8 +844,10 @@ impl Core {
             }
             // None of the peer's devices took it; maybe tomorrow.
             (Task::SendRequest(id), Failed::GivenUp) => self.looked(id),
-            // It does not keep this account in the room.
-            (Task::Leave(room), Failed::GivenUp) => self.go_on_leaving(room),
+            // It does not keep this account in the room. An invitation that
+            // the server does not let a suspended account take back stays to
+            // be taken back.
+            (Task::Leave(room), Failed::GivenUp) if !error.is_suspended() => self.go_on_leaving(room),
             (Task::SendRecall(id), Failed::GivenUp) if self.is_blocked(id) => {
                 self.deliver(id, |line, _| line.give_up_recalls());
             }
@@ -926,7 +936,7 @@ fn record<T: Entry>(suffix: impl Display, value: Option<&T>) -> Mutation {
 fn stays_owed(task: &Task) -> bool {
     let others = matches!(
         task,
-        Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_) | Task::KeepNudgeRule
+        Task::Leave(_) | Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_) | Task::KeepNudgeRule
     );
     others || task.sends_in().is_some()
 }

@@ -96,17 +96,13 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     }
   });
 
-  it("are those of the rules and the privacy policy, which people agree to there", () => {
-    const { title } = readText(language, "rules");
-    expect(inApp("account", "accountRules")).toBe(title);
+  it.each([
+    ["rules", "accountRules"],
+    ["privacy", "accountPrivacy"],
+  ] as const)("are those of the page %s, which people agree to there", (page, key) => {
+    const { title } = readText(language, page);
+    expect(inApp("account", key)).toBe(title);
     const terms = inApp("account", "accountTerms");
     expect(terms).toContain(language === "zh" ? title : title.toLowerCase());
-    // In English the page has the name that the stores look for, and says the app's.
-    const privacy = readText(language, "privacy");
-    const name = inApp("account", "accountPrivacy");
-    expect(language === "zh" ? privacy.title : privacy.body.text).toContain(
-      language === "zh" ? name : `In the app it is called the ${name.toLowerCase()}.`,
-    );
-    expect(terms).toContain(language === "zh" ? name : name.toLowerCase());
   });
 });

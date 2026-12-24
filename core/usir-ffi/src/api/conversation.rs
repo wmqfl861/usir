@@ -63,6 +63,9 @@
 //!   something in a conversation of a backup file;
 //! - `USIR_CLIENT_NO_SESSION`: for the same while the account can only be
 //!   read (`SessionPhase::ReadOnly`);
+//! - `M_USER_SUSPENDED`: the operator of the server suspended the account
+//!   (`SessionReason::AccountSuspended`), whose login goes on: only for what
+//!   would say something to others;
 //! - `M_FORBIDDEN`: the account may not do this in the channel (any more);
 //! - `USIR_CHAT_WRONG_STATE`, `USIR_CHAT_PEER_BLOCKED`: the private chat is
 //!   not one to send in ([`NoSendReason::ChatNotActive`],
@@ -157,7 +160,9 @@ pub enum NoSendReason {
     /// `ChannelView::access`).
     NotInChannel,
     /// The account can only be read on this phone
-    /// (`SessionPhase::ReadOnly`).
+    /// (`SessionPhase::ReadOnly`). While the operator of the server has
+    /// suspended it (`SessionReason::AccountSuspended`), the user can still
+    /// take back what they said.
     AccountReadOnly,
     /// The conversation is from a backup file.
     Archive,

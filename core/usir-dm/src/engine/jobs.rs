@@ -529,9 +529,11 @@ pub(super) fn may_have_arrived(error: &UsirError) -> bool {
 
 /// A refusal means there is nothing left to do: this account, or the one it
 /// invited, is not in the room any more, or the server has let go of the
-/// message.
+/// message. Not while the account is suspended: what the server refuses for
+/// that is still to be done.
 fn settled(result: Result<()>) -> Result<()> {
     match result {
+        Err(error) if error.is_suspended() => Err(error),
         Err(error) if matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => Ok(()),
         other => other,
     }

@@ -15,6 +15,7 @@ use usir_types::{Archive, ErrorKind, Result, UserId, UsirError};
 
 use super::file::{AccountFile, DeviceEntry, Entry, KeyToForget, PendingTakeover};
 use super::places::{Kind, Place};
+use super::standing::last_known;
 use super::{Inner, Known, LOGIN_IDENTITY, Login, LoginIdentity, Phase, Reason, State};
 use crate::login::other_account;
 
@@ -224,6 +225,9 @@ impl Inner {
                 server,
                 user_id: granted.user_id.clone(),
             }),
+            // From an earlier login: the server says soon whether that is
+            // still so.
+            suspension: last_known(&archive).await,
             archive: Some(archive),
             login: Some(login),
             new_phone: None,

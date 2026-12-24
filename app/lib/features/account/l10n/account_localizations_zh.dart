@@ -577,21 +577,50 @@ class AccountLocalizationsZh extends AccountLocalizations {
       '服务器的运营者暂停了这个账号。它还能收到消息，但是不能发消息，也不能加入社群。重新登录没有用。';
 
   @override
+  String get accountSuspendedSince => '暂停的时间';
+
+  @override
+  String get accountSuspendedReason => '理由';
+
+  @override
+  String get accountSuspendedNoReason => '运营者没有写明，可以去问。';
+
+  @override
+  String get accountSuspendedWords => '运营者写给你的话';
+
+  @override
   String get accountAppeal => '可以申诉';
 
   @override
-  String get accountAppealOfficial =>
-      '从暂停的时候算起有 30 天，这段时间里账号不会被停用。申诉用邮件，地址和可能的理由都在官网上。';
+  String accountAppealOfficial(String until) {
+    return '$until 以前都可以申诉，账号在这之前不会被停用。申诉用邮件，地址和可能的理由都在官网上。';
+  }
 
   @override
-  String get accountAppealOwn =>
-      '这台服务器不是我们运营的，请直接找它的运营者。申诉的时间一般有 30 天，从暂停的时候算起。';
+  String accountAppealOwn(String until) {
+    return '这台服务器不是我们运营的，请直接找它的运营者。$until 以前都可以申诉。';
+  }
 
   @override
   String get accountAppealKeep => '这段时间里不要自己注销账号：注销以后，申诉成功也恢复不了。';
 
   @override
+  String get accountAppealOver => '申诉的时间过了';
+
+  @override
+  String accountAppealOverText(String until) {
+    return '期限是 $until。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，那以后照样能看、能导出。';
+  }
+
+  @override
   String get accountAppealHow => '看理由和申诉的办法';
+
+  @override
+  String get accountSuspendedNotNow =>
+      '这一步要改你在服务器上的公开资料，联系人才认得新的密钥。账号暂停的时候，服务器不让改。等暂停解除以后再来。';
+
+  @override
+  String get accountSuspendedWhy => '看账号为什么被暂停';
 
   @override
   String get accountTakeoverEndedHeading => '上次登录没有做完';

@@ -8,6 +8,7 @@ import '../generated/api/conversation.dart';
 import '../generated/api/error.dart';
 import '../generated/api/security.dart';
 import '../generated/api/task.dart';
+import '../session.dart';
 import 'mock_conversation.dart';
 import 'mock_security.dart';
 import 'mock_support.dart';
@@ -572,7 +573,8 @@ class MockBackupApi with MockOpaque implements BackupApi {
 
   /// A backup of the account as it is now.
   MockBackup _backup(String password) {
-    final userId = phone.session.value.userId;
+    final session = phone.session.value;
+    final userId = session.userId;
     if (userId == null) throw MockErrors.noSession;
     final SecurityState(:keyReplacement, :encryption, :alerts) =
         phone.security.value;
@@ -585,7 +587,7 @@ class MockBackupApi with MockOpaque implements BackupApi {
       key: alerts.contains(SecurityAlert.keyUnreadable) ? null : phone.key,
       // These go with the login.
       encryptionIdentity:
-          phone.isLoggedIn && encryption == EncryptionState.ready
+          session.isLoggedIn && encryption == EncryptionState.ready
           ? phone.encryptionIdentity
           : null,
     );

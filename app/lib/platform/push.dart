@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/error.dart';
 import '../core_api/generated/api/push.dart';
+import '../core_api/session.dart';
 import '../generated/usir_constants.g.dart';
 
 /// A way for an Android phone to hear of new messages while the app is closed.
@@ -99,7 +100,7 @@ class PhonePush {
   PhonePush(this._core) {
     _heard = _events.receiveBroadcastStream().listen(_on);
     _session = _core.sessionState().listen((session) {
-      _inUse = _getsMessages(session);
+      _inUse = session.isLoggedIn;
       _update();
     });
     _connection = _core.connection().listen((connection) {
@@ -193,14 +194,6 @@ class PhonePush {
     _problem.dispose();
     _ways.dispose();
   }
-
-  static bool _getsMessages(SessionState session) => switch (session) {
-    SessionState(
-      phase: SessionPhase.signedIn || SessionPhase.takeoverPending,
-    ) ||
-    SessionState(reason: SessionReason.accountSuspended) => true,
-    _ => false,
-  };
 
   static bool _isOnline(Connection connection) => switch (connection) {
     // Nobody asks the server then, so there is no knowing.

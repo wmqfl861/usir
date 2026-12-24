@@ -52,7 +52,7 @@
   },
   "accountPrivacy": "隐私说明",
   "@accountPrivacy": {
-    "description": "Link to the privacy notice on the website."
+    "description": "Link to the privacy policy on the website."
   },
   "accountTakeoverEnded": "上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。",
   "@accountTakeoverEnded": {
@@ -796,25 +796,72 @@
   "@accountSuspendedText": {
     "description": "The same in full"
   },
+  "accountSuspendedSince": "暂停的时间",
+  "@accountSuspendedSince": {
+    "description": "Row: when the operator suspended the account"
+  },
+  "accountSuspendedReason": "理由",
+  "@accountSuspendedReason": {
+    "description": "Row: which rule the account broke, as the operator says. Below it stands one of the reasons that people report something for (reportsSpam and the others)"
+  },
+  "accountSuspendedNoReason": "运营者没有写明，可以去问。",
+  "@accountSuspendedNoReason": {
+    "description": "Below accountSuspendedReason when the operator gave no reason and wrote nothing"
+  },
+  "accountSuspendedWords": "运营者写给你的话",
+  "@accountSuspendedWords": {
+    "description": "Title of a note with nothing but what the operator of the server wrote about the suspension: these words are not the app's own"
+  },
   "accountAppeal": "可以申诉",
   "@accountAppeal": {
     "description": "Title of the note about appealing against a suspension"
   },
-  "accountAppealOfficial": "从暂停的时候算起有 30 天，这段时间里账号不会被停用。申诉用邮件，地址和可能的理由都在官网上。",
+  "accountAppealOfficial": "{until} 以前都可以申诉，账号在这之前不会被停用。申诉用邮件，地址和可能的理由都在官网上。",
   "@accountAppealOfficial": {
-    "description": "How to appeal on the official server"
+    "description": "How to appeal on the official server, and until when: a date and a time",
+    "placeholders": {
+      "until": {
+        "type": "String"
+      }
+    }
   },
-  "accountAppealOwn": "这台服务器不是我们运营的，请直接找它的运营者。申诉的时间一般有 30 天，从暂停的时候算起。",
+  "accountAppealOwn": "这台服务器不是我们运营的，请直接找它的运营者。{until} 以前都可以申诉。",
   "@accountAppealOwn": {
-    "description": "How to appeal on a self-hosted server"
+    "description": "How to appeal on a self-hosted server, and until when: a date and a time",
+    "placeholders": {
+      "until": {
+        "type": "String"
+      }
+    }
   },
   "accountAppealKeep": "这段时间里不要自己注销账号：注销以后，申诉成功也恢复不了。",
   "@accountAppealKeep": {
-    "description": "What not to do meanwhile"
+    "description": "What not to do while the user can still appeal. Also on the page where they delete the account"
+  },
+  "accountAppealOver": "申诉的时间过了",
+  "@accountAppealOver": {
+    "description": "Title of the note in place of accountAppeal once that time is over"
+  },
+  "accountAppealOverText": "期限是 {until}。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，那以后照样能看、能导出。",
+  "@accountAppealOverText": {
+    "description": "Below accountAppealOver: until when it was, a date and a time, and what can come now",
+    "placeholders": {
+      "until": {
+        "type": "String"
+      }
+    }
   },
   "accountAppealHow": "看理由和申诉的办法",
   "@accountAppealHow": {
     "description": "Button: opens the page about suspensions and appeals on the website"
+  },
+  "accountSuspendedNotNow": "这一步要改你在服务器上的公开资料，联系人才认得新的密钥。账号暂停的时候，服务器不让改。等暂停解除以后再来。",
+  "@accountSuspendedNotNow": {
+    "description": "In place of replacing the key, or setting up encryption again, of an account that is suspended: why that does not work now. The heading is the name of the step"
+  },
+  "accountSuspendedWhy": "看账号为什么被暂停",
+  "@accountSuspendedWhy": {
+    "description": "Button below accountSuspendedNotNow: opens the page about the suspension"
   },
   "accountTakeoverEndedHeading": "上次登录没有做完",
   "@accountTakeoverEndedHeading": {
