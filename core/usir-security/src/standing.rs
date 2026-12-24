@@ -29,13 +29,22 @@ pub enum Concern {
     /// device held last. It stays until this device holds the account's
     /// again.
     IdentityReplaced,
+    /// This device has made a new encryption identity for the account by
+    /// itself: the key was replaced before, and the server did not give back
+    /// what goes with the present one. It stays until the user has read about
+    /// it.
+    IdentityRebuilt,
     /// Somebody used a key that this key identity has replaced, and the
     /// server showed that. It stays until the user has read about it.
     OldKeyUsed,
+    /// Since the key was replaced, the server does not give back some of the
+    /// earlier messages any more. It stays until the user has read about it.
+    EarlierMessagesLost,
     /// This device has lost the key of its key identity: nobody can read it
     /// any more. While the phone is locked, nobody can tell.
     KeyUnreadable,
-    /// A later version of the app stored this device's key identity.
+    /// A later version of the app stored this device's key identity, or what
+    /// leads to the key backups from before the key was replaced.
     UpdateNeeded,
 }
 

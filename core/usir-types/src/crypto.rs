@@ -61,7 +61,7 @@
 //! Still to add by WP3 for WP4: events when an identity changes.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -114,9 +114,28 @@ pub struct OwnCrossSigning {
 /// identity's seed (C7 `usir:recovery:v1`, 43 characters) or one the user
 /// chose. Used exactly as given, without normalization.
 ///
-/// Secret: wiped from memory when dropped, never shown by `Debug`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct RecoveryPassphrase(Zeroizing<String>);
+/// Making a key from it is slow on purpose: a second or so on a phone. So it
+/// remembers what came of that ([`Self::tried`]), together with its clones,
+/// and whoever opens secret storage several times in a row does so with the
+/// same one.
+///
+/// Secret: wiped from memory when the last clone is dropped, with what it
+/// remembers, and never shown by `Debug`.
+#[derive(Clone)]
+pub struct RecoveryPassphrase {
+    text: Zeroizing<String>,
+    /// By the description of the key.
+    tried: Arc<Mutex<Vec<(String, Tried)>>>,
+}
+
+/// What came of a [`RecoveryPassphrase`] for one secret storage key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tried {
+    /// It opens the key, which is this one.
+    Opens(RecoveryKey),
+    /// It is the passphrase of another key.
+    Wrong,
+}
 
 impl RecoveryPassphrase {
     /// The fewest characters (Unicode scalar values) of a passphrase.
@@ -134,14 +153,43 @@ impl RecoveryPassphrase {
                 format!("a recovery passphrase has at least {} characters", Self::MIN_CHARS),
             ));
         }
-        Ok(Self(passphrase))
+        Ok(Self {
+            text: passphrase,
+            tried: Arc::default(),
+        })
     }
 
     /// The passphrase itself. Keep the borrow short and never log it.
     pub fn expose(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// What came of it earlier for the key with this description, for a
+    /// [`CryptoGateway`] to ask before it makes a key from it. `description`
+    /// has all that the passphrase is made into a key with, and the check
+    /// value of the key: with anything else in it, it counts as another key.
+    pub fn tried(&self, description: &str) -> Option<Tried> {
+        let tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = tried.iter().find(|(known, _)| known == description);
+        known.map(|(_, tried)| tried.clone())
+    }
+
+    /// Remembers what came of it for the key with this description.
+    pub fn remember(&self, description: String, came: Tried) {
+        let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        tried.retain(|(known, _)| *known != description);
+        tried.push((description, came));
     }
 }
+
+/// By the passphrase itself, whatever it remembers.
+impl PartialEq for RecoveryPassphrase {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for RecoveryPassphrase {}
 
 impl fmt::Debug for RecoveryPassphrase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -821,7 +869,7 @@ pub trait CryptoGateway: Send + Sync {
     /// matrix-sdk would switch to such a key once the server shows its
     /// version as the current one.
     ///
-    /// While a key rotation pauses this device (step 5.3) nothing waits to
+    /// While a key rotation pauses this device (step 5.2) nothing waits to
     /// be uploaded to the earlier version, and the new one is the only one
     /// this device uploads to until [`Self::resume_after_key_rotation`]. It
     /// then fails with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`], and
@@ -1149,14 +1197,14 @@ pub trait CryptoGateway: Send + Sync {
 
     /// Drops this device's outbound Megolm session of every room, so that its
     /// next message in a room starts a new session, which only the room's
-    /// current key rule hands out. In step 5.2 of a key rotation, because
+    /// current key rule hands out. In step 5.3 of a key rotation, because
     /// the sessions until then also went to devices that the old
     /// self-signing key signed, and into the old key backup.
     async fn discard_outbound_room_keys(&self) -> Result<()> {
         Err(UsirError::unsupported("discard_outbound_room_keys"))
     }
 
-    /// The end of a key rotation (5.6 and 5.7 of C7 `identity.md`), once all
+    /// The end of a key rotation (step 5.6 of C7 `identity.md`), once all
     /// that is new is in place:
     ///
     /// 1. restores the room keys of the key backups that the transition
@@ -1244,6 +1292,27 @@ mod tests {
         // Characters, not bytes: twelve Chinese characters are enough, eleven are not.
         assert!(RecoveryPassphrase::new("一二三四五六七八九十百千".to_owned()).is_ok());
         assert!(RecoveryPassphrase::new("一二三四五六七八九十百".to_owned()).is_err());
+    }
+
+    #[test]
+    fn passphrases_remember_what_they_were_tried_on() {
+        let new = || RecoveryPassphrase::new("correct horse battery".to_owned()).unwrap();
+        let passphrase = new();
+        let clone = passphrase.clone();
+        assert_eq!(passphrase.tried("one"), None);
+        let opens = Tried::Opens(RecoveryKey::new("EsTc 1234 abcd".to_owned()));
+        passphrase.remember("one".to_owned(), opens.clone());
+        clone.remember("another".to_owned(), Tried::Wrong);
+        for passphrase in [&passphrase, &clone] {
+            assert_eq!(passphrase.tried("one"), Some(opens.clone()));
+            assert_eq!(passphrase.tried("another"), Some(Tried::Wrong));
+            assert_eq!(passphrase.tried("a third"), None);
+        }
+        // Another one with the same text is the same passphrase, and has not
+        // been tried yet.
+        assert_eq!(passphrase, new());
+        assert_eq!(new().tried("one"), None);
+        assert!(!format!("{passphrase:?} {opens:?}").contains("1234"));
     }
 
     #[test]

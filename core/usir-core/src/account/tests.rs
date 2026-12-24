@@ -1197,7 +1197,8 @@ async fn a_power_cut_while_logging_out_leaves_nothing_behind() {
             }
             steps.push(step);
         }
-        // Before and after the two parts of the key, and each of two secrets.
-        assert_eq!(steps.len(), if keep { 6 } else { 8 }, "{steps:?}");
+        // Before and after the public part of the key, both places of its seed,
+        // and each of two secrets.
+        assert_eq!(steps.len(), if keep { 8 } else { 10 }, "{steps:?}");
     }
 }
