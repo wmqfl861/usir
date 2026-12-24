@@ -263,8 +263,7 @@ impl Engine {
     /// unless the member is the owner or an admin.
     pub fn banned(&self, space: &RoomId) -> Option<Vec<BannedAccount>> {
         let inner = self.lock();
-        let f = inner.followed.get(space)?;
-        Some(view::banned(&f.space, &self.me))
+        Some(inner.followed.get(space)?.banned(&self.me))
     }
 
     pub(super) fn may(&self, space: &RoomId, permission: &Permission<'_>) -> Result<()> {

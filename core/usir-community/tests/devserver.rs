@@ -589,7 +589,12 @@ impl Device {
     /// timer when due.
     async fn step(&self) {
         let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
-        for item in &items {
+        self.takes(&items).await;
+    }
+
+    /// What one sync brought, and the engine's timer when due.
+    async fn takes(&self, items: &[SyncItem]) {
+        for item in items {
             if let SyncItem::Timeline(event) = item {
                 self.brought.lock().unwrap().insert(event.event_id.clone());
             }
@@ -2309,4 +2314,79 @@ fn a_report_reaches_an_admin_who_changed_phones() {
         owner.step().await;
         assert_eq!(owner.engine.received_reports(space), [got]);
     });
+}
+
+/// What a community at the limit of its size costs a phone, printed for
+/// `docs/status/wp6.md`: the first sync of a new phone, opening the app
+/// again, and each message. `python3 tests/e2e/wp2/scale.py ops --members
+/// 5000 --keep` makes such a community; then `USIR_DEV_LARGE_COMMUNITY="<its
+/// owner's localpart> <its space>" cargo test --release -p usir-community
+/// --features usir-matrix/devserver --test devserver -- --ignored
+/// --nocapture what_a_large_community_costs`.
+#[test]
+#[ignore = "prints figures of a community that has to be made first"]
+fn what_a_large_community_costs_a_phone() {
+    usir_testkit::block_on(async {
+        let large = std::env::var("USIR_DEV_LARGE_COMMUNITY").expect("a large community");
+        let (owner, space) = large.split_once(' ').expect("its owner and its space");
+        let space = RoomId::new(space);
+        let world = World::new();
+        let login = world.first.login_as(owner).await.expect("log in on a new phone");
+        let phone = world.new_device(&world.first, login).await;
+
+        let first = measured("the first sync", phone.matrix.sync_once(SYNC_TIMEOUT)).await;
+        measured("the engine takes it", phone.takes(&first.expect("sync"))).await;
+        let view = phone.until(&space, "the channels", in_every_channel).await;
+        let members = measured("the list of the members", async { phone.engine.members(&space) }).await;
+        let members = members.expect("followed").len();
+        println!(
+            "{members} members in {} channels, {}",
+            view.channels.len(),
+            peak_memory()
+        );
+
+        let phone = measured("opening the app again", phone.restart()).await;
+        let start = phone.engine.start();
+        measured("the engine reads the archive", start).await.expect("start");
+        let recall = async { while phone.engine.recall().await.is_some() {} };
+        measured("the engine reads the members", recall).await;
+        assert_eq!(phone.engine.members(&space).map(|all| all.len()), Some(members));
+        phone.until(&space, "the key rules", settled(&phone)).await;
+
+        let general = view.channels.iter().find(|c| c.kind == ChannelKind::Chat);
+        let general = general.and_then(|c| c.room.clone()).expect("a channel to talk in");
+        for _ in 0..3 {
+            phone.say(&general, "大家好").await;
+            let sync = measured("a sync with one message", phone.matrix.sync_once(SYNC_TIMEOUT)).await;
+            measured("the engine takes it", phone.takes(&sync.expect("sync"))).await;
+        }
+    });
+}
+
+/// Prints how long `step` took, and how much of that this process worked: it
+/// waits for the server for the rest.
+#[allow(clippy::disallowed_methods, reason = "it measures real time")]
+async fn measured<T>(what: &str, step: impl Future<Output = T>) -> T {
+    let (began, before) = (std::time::Instant::now(), worked());
+    let outcome = step.await;
+    let (took, work) = (began.elapsed(), worked().saturating_sub(before));
+    println!("{what:<30} {took:>10.1?}, of which {work:>10.1?} of work");
+    outcome
+}
+
+/// The processor time that all threads of this process have had.
+fn worked() -> Duration {
+    let threads = std::fs::read_dir("/proc/self/task").expect("the threads of this process");
+    let of_each = threads.flatten().map(|thread| {
+        let times = std::fs::read_to_string(thread.path().join("schedstat")).unwrap_or_default();
+        times.split(' ').next().and_then(|ns| ns.parse().ok()).unwrap_or(0)
+    });
+    Duration::from_nanos(of_each.sum())
+}
+
+/// The most memory that this process had so far.
+fn peak_memory() -> String {
+    let status = std::fs::read_to_string("/proc/self/status").expect("the state of this process");
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    format!("{} of memory at most", peak.expect("the memory").trim())
 }
