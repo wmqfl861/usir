@@ -58,6 +58,11 @@ abstract interface class MessageChoosing implements Listenable {
   void toggle(MessageView message);
 }
 
+/// How far the user is with asking the peer of a private chat to open the
+/// app: whether the reminder is on its way to the server, and when the last
+/// one went there from this page. Nobody learns more about it.
+typedef Nudged = ({bool running, DateTime? at});
+
 /// What the messages of a conversation ask of the page around them.
 abstract interface class ConversationHost implements FileHost {
   /// How the user picks messages; `null` where they do everything else with
@@ -104,6 +109,13 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Sends a message that waits for the user, or failed.
   void sendNow(MessageView message);
+
+  /// Asks the peer of a private chat to open the app, for the messages that
+  /// wait for that; `null` where the user cannot.
+  VoidCallback? get onNudge;
+
+  /// What has come of that.
+  ValueListenable<Nudged> get nudged;
 
   /// Fetches the messages that are missing at a gap.
   void fillGap(String gapId);

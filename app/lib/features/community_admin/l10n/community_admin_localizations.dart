@@ -333,6 +333,12 @@ abstract class CommunityAdminLocalizations {
   /// **'对方被这个社群拉黑了，要先解除拉黑。'**
   String get adminErrorBanned;
 
+  /// Why somebody cannot be invited: the operator of the user's server has blocked their server, or the two are not connected.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不和这个账号的服务器来往，邀请不了。'**
+  String get adminErrorServerBlocked;
+
   /// Why invitations stopped: the server limits how much is handed over in a day.
   ///
   /// In zh, this message translates to:

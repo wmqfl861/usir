@@ -39,6 +39,7 @@
   "adminIdentityRefusedText": "The proof that the servers show is not right, and somebody may be posing as them. Meet them and scan the QR code on their phone. Until then, nothing of the community is handed to them.",
   "adminConfirmText": "Once you confirm, what is in the community goes to the identity as it is now. If you have not asked them in person or by phone, do not confirm yet.",
   "adminErrorBanned": "They are banned from this community. Lift the ban first.",
+  "adminErrorServerBlocked": "Your server does not deal with the server of this account, so they cannot be invited.",
   "adminErrorBudget": "The server takes no more earlier messages from this phone today.",
   "adminErrorLeft": "They are not in this community any more.",
   "adminErrorNobody": "There is no such account.",

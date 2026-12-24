@@ -168,6 +168,14 @@ void main() {
         ),
         '今天发出的私聊请求已经到了上限，请 24 小时后再试。',
       ),
+      (
+        const UsirError(
+          kind: ErrorKind.forbidden,
+          code: 'USIR_GOVERNANCE_SERVER_BLOCKED',
+          message: 'the servers do not deal with each other',
+        ),
+        '你的服务器不和对方的服务器来往，所以不能和对方私聊。',
+      ),
       (MockChatErrors.peerBlocked, '你拉黑了对方，先取消拉黑才能私聊。'),
     ]) {
       chats.peerErrors[ada] = error;

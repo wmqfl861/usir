@@ -2,7 +2,7 @@
   "@@locale": "en",
   "directoryTitle": "Public communities",
   "directoryEntry": "Find communities or paste a link",
-  "directoryField": "Keywords, or a community's link",
+  "directoryField": "Keywords, or a community’s link",
   "directoryClear": "Clear",
   "directorySearchFor": "Search for “{text}”",
   "directoryTooLong": "Too long: at most 100 characters.",

@@ -203,6 +203,44 @@ void main() {
     ]);
   });
 
+  test('the last message that the peer can fetch is marked', () {
+    const forPeer = [
+      SendState.waiting(reason: WaitReason.myChoice),
+      SendState.waiting(reason: WaitReason.peerChoice),
+      SendState.waiting(reason: WaitReason.bothChoices),
+      SendState.waiting(reason: WaitReason.peerChoiceUnknown),
+      SendState.asksForServer(),
+      SendState.notReceived(),
+    ];
+    const others = [
+      SendState.waiting(reason: WaitReason.network),
+      SendState.waiting(reason: WaitReason.peerIdentity),
+      SendState.waiting(reason: WaitReason.fromBackup),
+      SendState.sending(),
+      SendState.sent(),
+      SendState.delivered(),
+    ];
+    for (final sending in forPeer) {
+      final rows = _rows([
+        _own('1', forPeer.first),
+        _own('2', sending),
+        for (final (index, other) in others.indexed) _own('$index o', other),
+      ]);
+      expect(
+        [
+          for (final row in rows)
+            if (row.lastToWait) row.id,
+        ],
+        [messageRowId('2')],
+        reason: '$sending',
+      );
+    }
+    final rows = _rows([
+      for (final (index, other) in others.indexed) _own('$index', other),
+    ]);
+    expect(rows.where((row) => row.lastToWait), isEmpty);
+  });
+
   test('what was handed over ends with the last of it', () {
     final before = DateTime(2026, 7, 1, 9);
     final items = [

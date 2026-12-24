@@ -793,8 +793,12 @@ def test_nothing_is_written_when_a_late_event_takes_nothing_back() -> None:
     assert community.api.membership_calls == [] and community.api.state_calls == []
 
 
-def test_what_the_merge_does_not_bring_back_is_done_again() -> None:
+@pytest.mark.parametrize("came_with_the_state", [False, True])
+def test_what_the_merge_does_not_bring_back_is_done_again(came_with_the_state: bool) -> None:
     community = HandedOn()
+    old = community.back[ev.SETTINGS, ""]
+    if came_with_the_state and old is not None:  # as another server gave it, and not in order
+        old.internal_metadata.stream_ordering = -1
     late = community.late(beyond_repair=community.back)
     community.server.settle()
     space = community.space

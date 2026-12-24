@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/conversation.dart';
 import '../../core_api/generated/api/error.dart';
 import '../../design/design.dart';
+import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
@@ -50,6 +52,7 @@ class ConversationView extends StatelessWidget {
     this.offersEveryone = false,
     this.onForward,
     this.onReport,
+    this.nudge,
     this.describe = errorText,
     this.notices,
     this.above,
@@ -94,6 +97,10 @@ class ConversationView extends StatelessWidget {
 
   /// Lets the user report a message; `null` where there is no way to do that.
   final void Function(BuildContext context, MessageView message)? onReport;
+
+  /// Has the phone of the peer of a private chat ask them to open the app;
+  /// `null` where there is no way to do that.
+  final Future<void> Function(UsirApp core)? nudge;
 
   /// What to tell the user about an error.
   final DescribeError describe;
@@ -192,6 +199,15 @@ class _OpenedState extends State<_Opened>
 
   @override
   final ValueNotifier<String?> goesOut = ValueNotifier(null);
+
+  /// The same for the reminder to the peer, which goes to the server.
+  final _nudging = UserAction();
+
+  @override
+  final ValueNotifier<Nudged> nudged = ValueNotifier((
+    running: false,
+    at: null,
+  ));
 
   final _atEnd = ValueNotifier(true);
 
@@ -301,6 +317,8 @@ class _OpenedState extends State<_Opened>
     _action.dispose();
     _takingOut.dispose();
     goesOut.dispose();
+    _nudging.dispose();
+    nudged.dispose();
     _atEnd.dispose();
     super.dispose();
   }
@@ -496,6 +514,33 @@ class _OpenedState extends State<_Opened>
       _do(() => conversation.sendNow(messageId: message.messageId));
 
   @override
+  VoidCallback? get onNudge {
+    final state = _state;
+    final nudge = widget.view.nudge;
+    // What keeps the user from writing, such as a warning about who the peer
+    // is, keeps them from this, too.
+    final may = nudge != null && state != null && state.noSend == null;
+    return may ? () => _nudge(nudge) : null;
+  }
+
+  Future<void> _nudge(Future<void> Function(UsirApp core) nudge) async {
+    final core = CoreScope.of(context);
+    final texts = ConversationLocalizations.of(context);
+    final agreed = await confirm(
+      context,
+      title: texts.conversationNudgeAsk,
+      text: texts.conversationNudgeText,
+      confirmLabel: texts.conversationNudgeSend,
+    );
+    if (!agreed || !mounted) return;
+    nudged.value = (running: true, at: nudged.value.at);
+    final went = await _nudging.run(() => nudge(core));
+    if (!mounted) return;
+    nudged.value = (running: false, at: went ? clock.now() : nudged.value.at);
+    if (went) toast(context, texts.conversationNudgeSent);
+  }
+
+  @override
   void download(MessageView message) =>
       _do(() => conversation.download(messageId: message.messageId));
 
@@ -576,7 +621,7 @@ class _OpenedState extends State<_Opened>
                       primary: false,
                       child: Column(
                         children: [
-                          for (final action in [_action, _takingOut])
+                          for (final action in [_action, _takingOut, _nudging])
                             ActionProblem(action: action, describe: describe),
                         ],
                       ),
