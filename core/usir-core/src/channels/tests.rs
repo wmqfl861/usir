@@ -11,6 +11,7 @@ mod keys;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use futures::FutureExt;
 use serde_json::json;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
@@ -444,6 +445,16 @@ async fn nothing_is_unread_in_a_channel_that_the_account_is_not_in() {
     assert_eq!(carol.stands().await.1, 1);
     carol.sync().await;
     assert_eq!(carol.stands().await, stand(&["…", "hello"], 0, None));
+}
+
+/// Whoever shows a channel waits for that.
+#[tokio::test]
+async fn it_says_at_once_that_nothing_is_on_its_way() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    let mut outgoing = bob.channels.outgoing(&community.room);
+    assert_eq!(outgoing.next().now_or_never(), Some(Some(Vec::new())));
+    assert_eq!(outgoing.next().now_or_never(), None);
 }
 
 #[tokio::test]
