@@ -27,7 +27,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, devices } from "playwright";
-import { APP_ID } from "../../../../web/shared/constants.ts";
+import { APP_ID, OFFICIAL_SERVER_NAME } from "../../../../web/shared/constants.ts";
 import { SOURCE, TEXT_PAGES } from "../../../../web/site/tools/pages.ts";
 import { createSiteServer } from "../../../../web/site/tools/serve.ts";
 
@@ -51,7 +51,7 @@ const SECRETS = [USER, KEY, CURRENT, SPACE.slice(1), STATE, TOKEN];
 const REAUTH_ID = "EHaRVVhQM477fnq4d5PZIkidD_0fzoQ0v-mDa0Y-YqA";
 const ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJkZWxldGUifQ.ZGVsZXRlLXNpZ25hdHVyZQ";
 /** The official server of the default build (web/site/tools/config.ts). */
-const API = "https://usir.example";
+const API = `https://${OFFICIAL_SERVER_NAME}`;
 
 const results = [];
 function check(name, ok) {

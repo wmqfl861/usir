@@ -145,3 +145,4 @@ Android 的打包要 Android SDK 和 NDK 27.3.13750724，iOS 要 macOS 和 Xcode
 - 威胁模型：[docs/threat-models/](docs/threat-models/)
 - 需求追踪表：[docs/trace/](docs/trace/)
 - 各工作包的进度页：[docs/status/](docs/status/)
+- 正式上线的步骤：[docs/launch.md](docs/launch.md)

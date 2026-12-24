@@ -28499,8 +28499,11 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
     updatedAtMs: updatedAtMs,
   );
 
-  /// This account's own profile: how it is now first, then every change;
-  /// `None` without an account.
+  /// This account's own profile: what this phone knows of it first, then
+  /// every change; `None` without an account. The server has it, and the
+  /// core library asks for it each time that the app opens: until the
+  /// server has answered once, a phone does not know the name of an account
+  /// that has just logged in.
   Stream<OwnProfile?> ownProfile() =>
       RustLib.instance.api.crateApiSettingsSettingsApiOwnProfile(that: this);
 
@@ -28546,7 +28549,10 @@ class SettingsApiImpl extends RustOpaque implements SettingsApi {
   /// Sets the account's name, at most 64 characters without the white
   /// space around it; `None` takes it away. Communities in which the user
   /// has a nickname keep that one. The app says to a key identity that
-  /// everyone sees the name who knows its ID. Fails with
+  /// everyone sees the name who knows its ID. [`Self::own_profile`] has it
+  /// at once, and the server gets it as soon as it can be reached, also
+  /// when the app was closed in between. Should the server refuse it, the
+  /// name that others see comes back. Fails with
   /// `USIR_CLIENT_INVALID_INPUT` when it is empty or too long.
   Future<void> setName({String? name}) => RustLib.instance.api
       .crateApiSettingsSettingsApiSetName(that: this, name: name);

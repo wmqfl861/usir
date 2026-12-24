@@ -676,7 +676,15 @@ def step_first(state: dict[str, Any]) -> None:
     )
 
     website(SITE[0], hs1.name)
-    passed("官网的页面都打得开，App 登记的地址不跳转；别的地址说找不到，别的网站嵌不进它")
+    # Whoever types a server's name into a browser gets to its website, if it has one.
+    led = hs1.ask("GET", "/")
+    there = (led.status, led.headers.get("Location")) == (302, f"https://{SITE[0].name}/")
+    check(there, f"在浏览器里打开 {hs1.name} 到不了官网：{led.status}")
+    check(hs2.ask("GET", "/").status == 404, f"{hs2.name} 没有官网，打开它却有页面")
+    passed(
+        "官网的页面都打得开，App 登记的地址不跳转；别的地址说找不到，别的网站嵌不进它；"
+        "在浏览器里打开服务器自己的域名，转到官网"
+    )
 
     for way in range(len(WAYS)):
         relays(alice, bob, (way, (way + 1) % len(WAYS)))

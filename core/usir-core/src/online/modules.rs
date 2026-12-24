@@ -26,6 +26,7 @@ use usir_types::signaling::SignalingConfig;
 use usir_types::{Clock, DeviceId, Result, Timestamp, UserId, UsirError};
 
 use super::communities::{self, Communities};
+use super::profile::ProfileKeeper;
 use super::set_up::{Contact, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
@@ -62,6 +63,8 @@ pub struct Modules {
     /// What the server says about itself, as far as this phone has ever
     /// heard. Asked for again every few minutes.
     pub server_info: watch::Receiver<Option<ServerInfo>>,
+    /// How the account shows to others.
+    pub(super) profile: Arc<ProfileKeeper>,
     /// Who the account is, and who the others are.
     pub identity: Arc<DeviceIdentity>,
     /// How far this phone is with the encryption of the account, which it
@@ -217,6 +220,9 @@ impl AtWork {
             work.account.clone(),
             clock.clone(),
         ));
+        let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
+        let profile = Arc::new(profile.await);
+        others.spawn(profile.clone().keep_up(contact.subscribe(), work.account.clone()));
         let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
         let mut at_work = Self {
             read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
@@ -236,6 +242,7 @@ impl AtWork {
                 login,
                 archive,
                 server_info,
+                profile,
                 identity,
                 set_up,
                 chats,

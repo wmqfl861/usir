@@ -18,15 +18,15 @@ import 'three_tabs.dart';
 /// [core], which has no account yet; [code] gets the code from the message.
 /// Keeps a recovery key, then goes through the three tabs.
 ///
-/// The real core library cannot do all of it yet: see [visitTabs] for
-/// [isWhole], without which the recovery key is left for later.
+/// Without [keepsRecoveryKey] that is left for later: the real core library
+/// cannot make one yet.
 Future<void> emailSignUp(
   WidgetTester tester,
   UsirApp core, {
   String? server,
   required String address,
   required Future<String> Function() code,
-  bool isWhole = true,
+  bool keepsRecoveryKey = true,
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
   Future<void> type(String key, String text) =>
@@ -44,7 +44,7 @@ Future<void> emailSignUp(
   await pumpUntilFound(tester, find.text('账号建好了'));
   await tap('newAccount.next');
 
-  if (isWhole) {
+  if (keepsRecoveryKey) {
     await _keepRecoveryKey(tester);
   } else {
     await tap('recovery.later');
@@ -54,7 +54,7 @@ Future<void> emailSignUp(
   // The pages above the tabs close.
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
   await tester.pumpAndSettle();
-  await visitTabs(tester, isWhole: isWhole);
+  await visitTabs(tester);
 }
 
 Future<void> _keepRecoveryKey(WidgetTester tester) async {

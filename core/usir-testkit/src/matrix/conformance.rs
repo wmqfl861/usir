@@ -169,10 +169,6 @@ pub trait MatrixHarness: Send + Sync {
     /// `account`, as a dishonest one could.
     async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value);
 
-    /// `account` takes the name `name` in its global profile
-    /// (`PUT /profile/{user}/displayname`).
-    async fn set_global_name(&self, account: &TestAccount, name: &str);
-
     /// Another app of `account` switches the push rule of `kind` with the
     /// name `id` off (`PUT /pushrules/global/{kind}/{id}/enabled`); the
     /// account must have it.
@@ -375,6 +371,7 @@ macro_rules! matrix_conformance_tests {
             accounts_learn_of_their_own_bans,
             new_devices_learn_of_removals_and_bans,
             room_state_lists_every_state_event,
+            everybody_reads_the_name_of_an_account,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
             accounts_outside_a_room_set_nothing_there,
@@ -2426,13 +2423,48 @@ fn named(name: &str) -> RoomProfile {
     }
 }
 
+/// Takes `name` in the global profile of `account`.
+async fn take_name(account: &TestAccount, name: &str) {
+    let taken = account.matrix.set_global_name(Some(name)).await;
+    taken.expect("take another name");
+}
+
+/// An account takes a name, which everybody reads in its profile, and puts it
+/// down again. One that is too long is refused and changes nothing.
+pub async fn everybody_reads_the_name_of_an_account(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let name = async || {
+        let name = bob.matrix.profile_field(&alice.user_id, "displayname").await;
+        name.expect("read the name")
+    };
+
+    let longest = "字".repeat(256);
+    for taken in ["爱丽丝", &longest] {
+        take_name(&alice, taken).await;
+        assert_eq!(name().await, Some(json!(taken)));
+    }
+    let refused = alice.matrix.set_global_name(Some(&format!("{longest}字"))).await;
+    assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
+    assert_eq!(name().await, Some(json!(longest)));
+
+    for none in [None, Some("")] {
+        take_name(&alice, "爱丽丝").await;
+        let put_down = alice.matrix.set_global_name(none).await;
+        put_down.expect("put the name down");
+        assert_eq!(name().await, None, "{none:?}");
+    }
+    let again = alice.matrix.set_global_name(None).await;
+    again.expect("without a name already");
+}
+
 /// An account shows in each room as it likes, also in one that it came into
 /// by a restricted join rule. What it does not set there is what its global
 /// profile says, and the same again makes no new event.
 pub async fn accounts_show_as_they_like_in_each_room(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
-    harness.set_global_name(&bob, "小鲍").await;
+    take_name(&bob, "小鲍").await;
     let space = plain_room(&alice, Vec::new()).await;
     let rule = json!({
         "join_rule": "restricted",
@@ -2486,7 +2518,7 @@ pub async fn accounts_show_as_they_like_in_each_room(harness: &dyn MatrixHarness
 /// them again.
 pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
-    harness.set_global_name(&alice, "爱丽丝").await;
+    take_name(&alice, "爱丽丝").await;
     let one = plain_room(&alice, Vec::new()).await;
     let other = plain_room(&alice, Vec::new()).await;
     sync_until(harness, &alice, "the rooms", |item| {
@@ -2503,7 +2535,7 @@ pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn Matrix
     })
     .await;
 
-    harness.set_global_name(&alice, "爱丽丝二").await;
+    take_name(&alice, "爱丽丝二").await;
     let mut covered = BTreeSet::new();
     for _ in 0..harness.max_syncs() {
         let items = alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");

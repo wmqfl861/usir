@@ -92,10 +92,10 @@ tap() {
 
 # become_root: from now on the shell there is root's, which the system images google_apis
 # allow, not google_apis_playstore.
-become_root() {
-  "$adb" -s "$serial" root >/dev/null
-  until_true 30 is_root || fail 'the shell is not root'
-}
+become_root() { until_true 30 ask_for_root || fail 'the shell is not root'; }
+# What `adb root` answers does not count: adbd starts again as root, at times before
+# it has said so ("unable to connect for root: closed").
+ask_for_root() { is_root || { "$adb" -s "$serial" root >/dev/null 2>&1 && is_root; }; }
 is_root() { [ "$(shell 'id -u' 2>/dev/null)" = 0 ]; }
 
 # trust <certificate file>: adds an authority to those that the emulator's system trusts,

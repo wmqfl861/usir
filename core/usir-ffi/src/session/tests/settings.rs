@@ -6,7 +6,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 
 use super::*;
-use crate::api::settings::{AppLanguage, NotificationContent, Settings, SettingsApi};
+use crate::api::settings::{AppLanguage, NotificationContent, OwnProfile, Settings, SettingsApi};
 
 /// Waits until `shown` brings `expected`.
 async fn shows<T: PartialEq + std::fmt::Debug>(shown: &mut BoxStream<'static, T>, expected: T) {
@@ -70,6 +70,30 @@ async fn the_app_sets_and_shows_the_settings() {
     now.language = Some(AppLanguage::English);
     api.set_language(Some(AppLanguage::English)).await.unwrap();
     shows(&mut shown, now).await;
+}
+
+#[tokio::test]
+async fn the_app_sets_and_shows_the_name() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let api = SettingsApi::new(phone.core.clone());
+    let own = phone.core.online.own_profile();
+    let mut shown = own.map(|own| own.map(OwnProfile::from)).boxed();
+    shows(&mut shown, None).await;
+    phone.log_in(&world, "alice@mail.test").await;
+    let user_id = phone.core.account.state().account.unwrap().user_id;
+    let named = |name: Option<&str>| {
+        Some(OwnProfile {
+            user_id: user_id.as_str().to_owned(),
+            name: name.map(ToOwned::to_owned),
+            avatar: None,
+        })
+    };
+    shows(&mut shown, named(None)).await;
+    api.set_name(Some("爱丽丝".to_owned())).await.unwrap();
+    shows(&mut shown, named(Some("爱丽丝"))).await;
+    api.set_name(None).await.unwrap();
+    shows(&mut shown, named(None)).await;
 }
 
 #[tokio::test]
