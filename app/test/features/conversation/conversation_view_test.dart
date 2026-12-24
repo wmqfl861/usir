@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/features/conversation/message_row.dart';
@@ -645,6 +648,44 @@ void main() {
       expect(conversation.windows.single.length, 101);
     });
 
+    testWidgets('screen readers tell a quote from the answer', (tester) async {
+      final semantics = tester.ensureSemantics();
+      Quote quote({required bool outgoing}) => Quote(
+        messageId: '1',
+        quoted: QuotedMessage(
+          outgoing: outgoing,
+          kind: PreviewKind.text,
+          text: '周六去吗',
+        ),
+      );
+      final conversation = _conversation([
+        item(incoming('1', '周六去吗')),
+        item(incoming('2', '去', quote: quote(outgoing: false))),
+        item(incoming('3', '我也去', quote: quote(outgoing: true))),
+        item(incoming('4', '好', quote: const Quote(messageId: '1'))),
+      ]);
+      await pumpPage(tester, conversationPage(conversation));
+      // In one go: who it is, the quote, the answer, and when.
+      Finder read(String text) =>
+          find.bySemanticsLabel(RegExp('^Ada\n${RegExp.escape(text)}\n'));
+      expect(read('引用我的话：周六去吗\n我也去'), findsOneWidget);
+      expect(read('看不到原来的消息\n好'), findsOneWidget);
+
+      final node = tester.getSemantics(read('引用对方的话：周六去吗\n去'));
+      tester.binding.performSemanticsAction(
+        SemanticsActionEvent(
+          type: SemanticsAction.tap,
+          nodeId: node.id,
+          viewId: tester.view.viewId,
+        ),
+      );
+      await tester.pump();
+      expect(_standOut(tester), ['1']);
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 2));
+      semantics.dispose();
+    });
+
     testWidgets('quotes one that is far away', (tester) async {
       final conversation = _conversation([
         ...chatter(400),
@@ -888,6 +929,115 @@ void main() {
       );
       await settle(tester);
       expect(find.text('已送达'), findsOneWidget);
+    });
+  });
+
+  group('asking the peer to open the app', () {
+    const waiting = SendState.waiting(reason: WaitReason.peerChoice);
+    final button = key('message.nudge');
+
+    /// Two messages wait for the peer, who is asked with [nudge].
+    Future<MockConversation> show(
+      WidgetTester tester, {
+      Future<void> Function()? nudge,
+      ConversationState state = MockConversation.openState,
+    }) async {
+      final conversation = _conversation([
+        item(outgoing('1', '到了吗', sending: waiting)),
+        item(outgoing('2', '我在门口', sending: const SendState.asksForServer())),
+      ], state: state);
+      await pumpPage(tester, conversationPage(conversation, nudge: nudge));
+      return conversation;
+    }
+
+    testWidgets('sends a reminder once the user knows what it is', (
+      tester,
+    ) async {
+      var sent = 0;
+      await show(tester, nudge: () async => sent++);
+      // One for all that waits, and it is below the last of it.
+      expect(button, findsOneWidget);
+      expect(
+        tester.getTopLeft(button).dy,
+        greaterThan(tester.getBottomLeft(bubble('2')).dy),
+      );
+
+      await _tap(tester, button);
+      expect(find.text('叫对方打开 App？'), findsOneWidget);
+      expect(find.textContaining('不带消息内容'), findsOneWidget);
+      expect(find.textContaining('经过服务器和手机系统的推送'), findsOneWidget);
+      await _tap(tester, find.text('取消'));
+      expect(sent, 0);
+      expect(find.text('叫对方上线'), findsOneWidget);
+
+      await withClock(Clock.fixed(pictureTime), () => _tap(tester, button));
+      await _tap(tester, key('dialog.confirm'));
+      expect(sent, 1);
+      // No word about whether the other phone has it.
+      expect(find.text('提醒发出去了'), findsOneWidget);
+      expect(find.text('14:30 叫过对方'), findsOneWidget);
+      expect(find.text('再叫一次'), findsOneWidget);
+    });
+
+    testWidgets('holds nothing up while it is on its way', (tester) async {
+      final answer = Completer<void>();
+      final conversation = await show(tester, nudge: () => answer.future);
+      await _tap(tester, button);
+      await tester.tap(key('dialog.confirm'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.widget<UsirButton>(button).busy, isTrue);
+
+      await tester.tap(key('message.allow'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(conversation.message('2')!.sending, const SendState.sending());
+
+      answer.complete();
+      await settle(tester);
+      expect(tester.widget<UsirButton>(button).busy, isFalse);
+      expect(find.text('再叫一次'), findsOneWidget);
+    });
+
+    testWidgets('says why it did not go', (tester) async {
+      await show(tester, nudge: () async => throw offline);
+      await _tap(tester, button);
+      await _tap(tester, key('dialog.confirm'));
+      expect(find.text('连不上服务器。请检查网络，再试一次。'), findsOneWidget);
+      expect(find.text('提醒发出去了'), findsNothing);
+      expect(find.text('叫对方上线'), findsOneWidget);
+    });
+
+    testWidgets('ends with the page', (tester) async {
+      final answer = Completer<void>();
+      await show(tester, nudge: () => answer.future);
+      await _tap(tester, button);
+      await tester.tap(key('dialog.confirm'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+      answer.complete();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('is there only where it can help', (tester) async {
+      await show(tester);
+      expect(button, findsNothing);
+
+      final conversation = await show(tester, nudge: () async {});
+      for (final id in ['1', '2']) {
+        conversation.setSending(id, const SendState.delivered());
+      }
+      await settle(tester);
+      expect(button, findsNothing);
+
+      // With an alert about who the peer is nobody is asked.
+      await show(
+        tester,
+        nudge: () async {},
+        state: closed(
+          const NoSendReason.chatAlert(alert: ChatAlert.identityChanged),
+        ),
+      );
+      expect(button, findsNothing);
     });
   });
 

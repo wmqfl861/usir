@@ -1,20 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the sync loop goes by besides the server's answers: the account, the
-//! phone, and whether the app is closing.
+//! phone, whether everything is to rest, and whether the app is closing.
+
+use std::sync::Arc;
 
 use tokio::sync::watch;
-use usir_types::{DeviceId, LifecycleState, NetworkState};
+use usir_store::SqlArchive;
+use usir_types::{DeviceId, LifecycleState, NetworkState, UserId};
 
 use super::Connection;
+use super::rest::Resting;
 use crate::account::{Account, Login, State};
 use crate::host::Host;
+
+/// A login of the account on this phone.
+#[derive(Clone)]
+pub(super) struct Session {
+    pub(super) user_id: UserId,
+    pub(super) login: Login,
+    pub(super) archive: Arc<SqlArchive>,
+}
+
+impl Session {
+    fn of(state: &State) -> Option<Self> {
+        Some(Self {
+            user_id: state.account.as_ref()?.user_id.clone(),
+            login: state.login.clone()?,
+            archive: state.archive.clone()?,
+        })
+    }
+}
 
 /// Whether there is anything to ask the server for a login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stand {
     /// The login is over, or the app closes.
     Over,
+    /// Everything is to rest.
+    Resting,
     /// The phone has no network.
     NoNetwork,
     /// Nobody is looking at the app.
@@ -29,7 +53,7 @@ impl Stand {
         match self {
             Self::Over => Connection::Idle,
             Self::NoNetwork => Connection::NoNetwork,
-            Self::Background | Self::Ready => Connection::Connecting,
+            Self::Resting | Self::Background | Self::Ready => Connection::Connecting,
         }
     }
 }
@@ -38,6 +62,8 @@ pub(super) struct Signals {
     account: watch::Receiver<State>,
     lifecycle: watch::Receiver<LifecycleState>,
     network: watch::Receiver<NetworkState>,
+    /// Whether everything is to rest.
+    rests: watch::Receiver<bool>,
     /// Whether the app is open.
     open: watch::Receiver<bool>,
     /// [`Self::change`] has seen one.
@@ -45,22 +71,31 @@ pub(super) struct Signals {
 }
 
 impl Signals {
-    pub(super) fn new(account: &Account, host: &Host, open: &watch::Sender<bool>) -> Self {
+    pub(super) fn new(account: &Account, host: &Host, open: &watch::Sender<bool>, resting: &Resting) -> Self {
         Self {
             account: account.states(),
             lifecycle: host.lifecycle(),
             network: host.network(),
+            rests: resting.is_wanted(),
             open: open.subscribe(),
             changed: false,
         }
     }
 
     /// The login of the account, once it has one; `None` when the app closes.
-    pub(super) async fn login(&mut self) -> Option<Login> {
+    pub(super) async fn login(&mut self) -> Option<Session> {
         tokio::select! {
             biased;
             _ = self.open.wait_for(|open| !open) => None,
-            state = self.account.wait_for(|state| state.login.is_some()) => state.ok()?.login.clone(),
+            state = self.account.wait_for(|state| Session::of(state).is_some()) => Session::of(&*state.ok()?),
+        }
+    }
+
+    /// Waits until the login of `device` is over or the app closes.
+    pub(super) async fn over(&mut self, device: &DeviceId) {
+        tokio::select! {
+            _ = self.open.wait_for(|open| !open) => {}
+            _ = self.account.wait_for(|state| !state.is_logged_in_as(device)) => {}
         }
     }
 
@@ -68,13 +103,19 @@ impl Signals {
     pub(super) fn stand(&self, device: &DeviceId) -> Stand {
         if !*self.open.borrow() || !self.account.borrow().is_logged_in_as(device) {
             Stand::Over
-        } else if !self.network.borrow().is_online() {
+        } else if *self.rests.borrow() {
+            Stand::Resting
+        } else if !self.has_network() {
             Stand::NoNetwork
         } else if *self.lifecycle.borrow() == LifecycleState::Background {
             Stand::Background
         } else {
             Stand::Ready
         }
+    }
+
+    pub(super) fn has_network(&self) -> bool {
+        self.network.borrow().is_online()
     }
 
     /// Waits until that can be something else. Going away and coming back is
@@ -85,6 +126,7 @@ impl Signals {
             _ = self.account.wait_for(|state| !state.is_logged_in_as(device)) => {}
             Ok(()) = self.lifecycle.changed() => {}
             Ok(()) = self.network.changed() => {}
+            Ok(()) = self.rests.changed() => {}
         }
         self.changed = true;
     }

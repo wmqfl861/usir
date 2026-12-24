@@ -22,7 +22,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesEmptyHint =>
-      'Start one with somebody\'s link or account ID, or from the member list of a community.';
+      'Start one with somebody’s link or account ID, or from the member list of a community.';
 
   @override
   String get messagesStart => 'New private chat';
@@ -114,7 +114,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesPeerUnconfirmedText =>
-      'This chat was restored from the server, and the phone has only the server\'s word for who the other person is. It is best to meet them and scan the QR code on their phone; you can also confirm it yourself. Until then, nothing is sent.';
+      'This chat was restored from the server, and the phone has only the server’s word for who the other person is. It is best to meet them and scan the QR code on their phone; you can also confirm it yourself. Until then, nothing is sent.';
 
   @override
   String get messagesNotices => 'Notices';
@@ -198,7 +198,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesHideIpForPeerText =>
-      'You can change this later in the chat\'s details.';
+      'You can change this later in the chat’s details.';
 
   @override
   String get messagesNoRelay =>
@@ -280,6 +280,14 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesErrorBlocked => 'You blocked them. Unblock them first.';
 
   @override
+  String get messagesErrorServerBlocked =>
+      'Your server does not deal with their server, so you cannot chat with them.';
+
+  @override
+  String get messagesErrorThirdAccount =>
+      'There are more accounts in this chat than the two of you, so your server does not let you in. You can ask them to send another request.';
+
+  @override
   String get messagesErrorUnavailable =>
       'There is no such account, or it has not set up encryption yet. Check the account ID, or ask them to open the app once.';
 
@@ -299,6 +307,11 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   @override
   String messagesErrorRequestLimit(String wait) {
     return 'You have sent as many chat requests as your server allows today. Try again in $wait.';
+  }
+
+  @override
+  String messagesErrorNudgeLimit(String wait) {
+    return 'You cannot ask them again for now. Try again in $wait. Your messages go by themselves once they open the app.';
   }
 
   @override
@@ -526,7 +539,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
 
   @override
   String get messagesContactUnconfirmedText =>
-      'The chats on this phone were restored from the server, and it does not remember the identity they had before. It has only the servers\' word for who they are.';
+      'The chats on this phone were restored from the server, and it does not remember the identity they had before. It has only the servers’ word for who they are.';
 
   @override
   String get messagesContactUnconfirmedAsk =>

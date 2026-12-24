@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The scenario "sign up with an email address and use the app", run against
-// the mock core (test/) and on the phones (integration_test/).
+// the mock core (test/) and on the phones, on the mock core and on the real
+// one with a real server (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,32 +14,51 @@ import '../support/core_harness.dart';
 import 'first_start.dart';
 import 'three_tabs.dart';
 
-/// Signs up with [address] on the official server of [core], which has no
-/// account yet; [code] gets the code from the message. Keeps a recovery key,
-/// then goes through the three tabs.
+/// Signs up with [address] on [server], or on the official one, with
+/// [core], which has no account yet; [code] gets the code from the message.
+/// Keeps a recovery key, then goes through the three tabs.
+///
+/// The real core library cannot do all of it yet: see [visitTabs] for
+/// [isWhole], without which the recovery key is left for later.
 Future<void> emailSignUp(
   WidgetTester tester,
   UsirApp core, {
+  String? server,
   required String address,
   required Future<String> Function() code,
+  bool isWhole = true,
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
+  Future<void> type(String key, String text) =>
+      typeWhenFound(tester, find.byKey(Key(key)), text);
 
   await firstStart(tester, core);
+  if (server != null) await chooseServer(tester, server);
   await tap('welcome.email');
-  await pumpUntilFound(tester, find.byKey(const Key('address.field')));
-
-  // The page is there before it has come to its place.
-  await tester.pumpAndSettle();
-  await tester.enterText(find.byKey(const Key('address.field')), address);
-  await tester.pump();
-  await tester.tap(find.byKey(const Key('address.send')));
+  await type('address.field', address);
+  await tap('address.send');
   await pumpUntilFound(tester, find.byKey(const Key('code.field')));
 
   // With its last digit the code goes off on its own.
-  await tester.enterText(find.byKey(const Key('code.field')), await code());
+  await type('code.field', await code());
   await pumpUntilFound(tester, find.text('账号建好了'));
   await tap('newAccount.next');
+
+  if (isWhole) {
+    await _keepRecoveryKey(tester);
+  } else {
+    await tap('recovery.later');
+    await tap('dialog.confirm');
+  }
+
+  // The pages above the tabs close.
+  await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
+  await tester.pumpAndSettle();
+  await visitTabs(tester, isWhole: isWhole);
+}
+
+Future<void> _keepRecoveryKey(WidgetTester tester) async {
+  Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
   await tap('recovery.makeKey');
   final shown = find.byKey(const Key('recovery.key'));
@@ -60,9 +80,4 @@ Future<void> emailSignUp(
     ),
   );
   await tap('recovery.set');
-
-  // The pages above the tabs close.
-  await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
-  await tester.pumpAndSettle();
-  await visitTabs(tester, core);
 }

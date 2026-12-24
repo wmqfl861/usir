@@ -3,9 +3,11 @@
 //! State shared by [`crate::api::app::UsirApp`] and the interface objects it
 //! hands out. Not part of the bindings.
 
+use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use futures::{Stream, StreamExt};
 use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
@@ -15,7 +17,7 @@ use usir_notify::push::{Gateway, Registration};
 use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
 
 use crate::api::app::{AppConfig, Connection, HostServices, NetworkKind, Notice, SessionState};
-use crate::frb_generated::StreamSink;
+use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
 use crate::session;
 
@@ -33,8 +35,10 @@ pub(crate) struct Core {
     _registering: Working,
     /// Whether the app is in front, and the network.
     phone: Host,
-    /// Syncs for whoever is logged in.
-    online: Online,
+    /// Syncs for whoever is logged in, and has what works for the account:
+    /// `online.with` for a call, `online.follow` for a stream, which
+    /// [`Self::forward`] hands to the app.
+    pub(crate) online: Online,
     pub(crate) clock: Arc<dyn Clock>,
     /// Where everything runs. The functions of C1 that are not asynchronous
     /// are called from other threads.
@@ -127,6 +131,15 @@ impl Core {
         answer
     }
 
+    /// Gives `sink` what `shown` brings, for as long as the app listens.
+    pub(crate) fn forward<T>(&self, shown: impl Stream<Item = T> + Send + 'static, sink: StreamSink<T>)
+    where
+        T: SseEncode + Send + 'static,
+    {
+        let listener = move |now| sink.add(now).is_ok();
+        self.runtime.spawn(forward(shown, listener));
+    }
+
     /// Sends the current session state, then every change. A sink whose
     /// listener is gone is dropped.
     pub(crate) fn subscribe_session(&self, sink: StreamSink<SessionState>) {
@@ -166,6 +179,13 @@ impl Core {
     }
 }
 
+/// Gives `listener` what `shown` brings, until nobody listens any more, which
+/// `listener` answers.
+async fn forward<T>(shown: impl Stream<Item = T>, listener: impl Fn(T) -> bool) {
+    // `all` stops at the first one that nobody listens to.
+    shown.map(listener).all(ready).await;
+}
+
 fn lifecycle(foreground: bool) -> LifecycleState {
     match foreground {
         true => LifecycleState::Foreground,
@@ -194,4 +214,27 @@ fn secret_store(data_dir: &Path) -> Arc<dyn SecretStore> {
     return usir_platform::secret_store();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Arc::new(usir_core::FileSecretStore::new(data_dir.join("secrets")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use futures::FutureExt;
+    use futures::stream::{iter, pending};
+
+    use super::*;
+
+    #[test]
+    fn what_nobody_listens_to_ends() {
+        let heard = Arc::new(AtomicU32::new(0));
+        let sink = heard.clone();
+        let listener = move |now| {
+            sink.store(now, Ordering::Relaxed);
+            now < 3
+        };
+        let for_ever = iter(1..5).chain(pending());
+        assert_eq!(forward(for_ever, listener).now_or_never(), Some(()));
+        assert_eq!(heard.load(Ordering::Relaxed), 3);
+    }
 }

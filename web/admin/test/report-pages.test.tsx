@@ -228,12 +228,123 @@ describe("the list of reports", () => {
   });
 });
 
+describe("looking a report up by its number", () => {
+  /** Types a number into the form above the list and asks for it. */
+  function lookUp(id: string): void {
+    type(root.querySelector("form.add input"), id);
+    click(button(R.find));
+  }
+
+  it("shows it with its details, and then the list again as it was", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    const other = summary({ report_id: OTHER_ID, reason: "scam", state: "resolved" });
+    server.answer("GET", `${API}/reports?state=resolved`, 200, page([other]));
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
+    show(server);
+    await shows(C.empty);
+    choose(0, "resolved");
+    await shows(reasonLabel("scam"));
+
+    lookUp(` ${ID}\n`);
+    await shows(R.id(ID));
+    expect(root.textContent).toContain(R.reporter("@alice:hs1.usir.test"));
+    expect(articles()).toHaveLength(1);
+    expect(root.textContent).not.toContain(reasonLabel("scam"));
+    expect(server.callsTo("GET", REPORT)).toHaveLength(1);
+
+    click(button(R.backToList));
+    await shows(reasonLabel("scam"));
+    expect(root.textContent).not.toContain(R.id(ID));
+    await called(server, "GET", `${API}/reports?state=resolved`, 2);
+  });
+
+  it("asks the server for nothing that is no number", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    show(server);
+    await shows(R.details);
+    for (const wrong of [
+      "",
+      "42",
+      ID.slice(0, -1),
+      `${ID}a`,
+      ID.toUpperCase(),
+      `r_${"字".repeat(22)}`,
+    ]) {
+      lookUp(wrong);
+      await shows(R.badId);
+    }
+    expect(server.calls.filter((call) => call.url.includes("r_"))).toHaveLength(0);
+    // The list stays there.
+    expect(articles()).toHaveLength(1);
+  });
+
+  it("says when this server has no such report", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("GET", `${API}/reports/${OTHER_ID}`, 404, {
+      errcode: "USIR_GOVERNANCE_REPORT_NOT_FOUND",
+    });
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
+    show(server);
+    await shows(R.details);
+    lookUp(OTHER_ID);
+    await shows(R.unknownId);
+    expect(articles()).toHaveLength(1);
+
+    // The next one takes the notice away, and one that fails the report.
+    lookUp(ID);
+    await shows(R.id(ID));
+    expect(root.textContent).not.toContain(R.unknownId);
+    lookUp(OTHER_ID);
+    await shows(R.unknownId);
+    expect(root.textContent).not.toContain(R.id(ID));
+    expect(buttons()).not.toContain(R.backToList);
+  });
+
+  it("lets the operator deal with it there, and reads the list anew", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
+    const resolution = { outcome: "no_action" as const, ts: 1_765_000_500_000 };
+    server.answer("PUT", `${REPORT}/resolution`, 200, {
+      v: 1,
+      report: report({ state: "resolved", resolution }),
+    });
+    show(server);
+    await shows(R.details);
+    lookUp(ID);
+    await shows(R.id(ID));
+    click(button(C.resolve));
+    click(button(C.confirm));
+    await shows(R.resolvedAt(formatTime(resolution.ts)));
+    expect(articles()[0]).toContain(` · ${C.resolved} · `);
+
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    click(button(R.backToList));
+    await shows(C.empty);
+  });
+
+  it("leaves the page when the session has ended", async () => {
+    const server = new FakeServer();
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    server.answer("GET", REPORT, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    const ended = vi.fn();
+    show(server, ended);
+    await shows(C.empty);
+    lookUp(ID);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+});
+
 describe("a report's details", () => {
   it("show the check results without content, and where the report went", async () => {
     const server = new FakeServer();
     server.answer("GET", `${API}/reports?state=open`, 200, page([summary()]));
     show(server);
     await details(server);
+    expect(root.textContent).toContain(R.id(ID));
     expect(root.textContent).toContain(R.reporter("@alice:hs1.usir.test"));
     expect(root.textContent).toContain(C.comment("他在群里反复骚扰新成员"));
     expect(root.textContent).toContain(

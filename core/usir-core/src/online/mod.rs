@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! [`Online`]: keeps the account on this phone in touch with its server while
-//! the app is open. It syncs for whoever is logged in, gets the connection
-//! back when that breaks, rests while the app is in the background or the
-//! phone has no network, and says how it stands ([`Connection`]). On the way
-//! it notices when another phone is taking the account over.
+//! [`Online`]: what goes on for the account on this phone while the app is
+//! open. It syncs for whoever is logged in, gets the connection back when
+//! that breaks, pauses while the app is in the background or the phone has
+//! no network, and says how it stands ([`Connection`]). On the way it notices
+//! when another phone is taking the account over.
+//!
+//! For each login it makes the modules that work for it ([`Modules`]): who
+//! the account is, the direct chats, the communities. They get what the syncs
+//! bring.
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod communities;
+mod modules;
 mod new_phone;
+mod notices;
+mod own_server;
+mod present;
+mod rest;
 mod signals;
 mod syncing;
 #[cfg(test)]
@@ -18,9 +28,17 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 use tokio::sync::watch;
+use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
-use self::signals::Signals;
+pub use self::communities::{Communities, InUse};
+use self::modules::AtWork;
+pub use self::modules::Modules;
+pub use self::notices::Place;
+pub use self::present::{Kept, Present};
+use self::rest::Resting;
+use self::signals::{Session, Signals, Stand};
+use self::syncing::Course;
 use crate::account::Account;
 use crate::host::Host;
 
@@ -44,6 +62,10 @@ pub enum Connection {
 /// sync whose answer has come is still taken in, or it would be lost.
 pub struct Online {
     connection: watch::Receiver<Connection>,
+    account: Account,
+    modules: watch::Receiver<Option<Modules>>,
+    resting: Arc<Resting>,
+    clock: Arc<dyn Clock>,
     open: watch::Sender<bool>,
 }
 
@@ -56,21 +78,39 @@ impl Online {
             None => Connection::Idle,
         };
         let (shown, connection) = watch::channel(now);
+        let (at_work, modules) = watch::channel(None);
+        let (resting, at_rest) = Resting::new();
         let open = watch::Sender::new(true);
         let work = Work {
             account: account.clone(),
-            signals: Signals::new(account, host, &open),
-            clock,
+            host: host.clone(),
+            signals: Signals::new(account, host, &open, &resting),
+            clock: clock.clone(),
             rng,
             shown,
+            modules: at_work,
+            at_rest,
         };
         Handle::current().spawn(work.run());
-        Self { connection, open }
+        Self {
+            connection,
+            account: account.clone(),
+            modules,
+            resting: Arc::new(resting),
+            clock,
+            open,
+        }
     }
 
     /// Follows how it stands: now, and every change.
     pub fn connection(&self) -> watch::Receiver<Connection> {
         self.connection.clone()
+    }
+
+    /// For moving everything to another phone, and for taking in a backup:
+    /// stops the syncs and the modules, and starts them again.
+    pub fn rest(&self) -> Arc<dyn Rest> {
+        self.resting.clone()
     }
 }
 
@@ -83,19 +123,54 @@ impl Drop for Online {
 /// What does it.
 struct Work {
     account: Account,
+    host: Host,
     signals: Signals,
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
     shown: watch::Sender<Connection>,
+    modules: watch::Sender<Option<Modules>>,
+    /// Whether nothing of this is going on.
+    at_rest: watch::Sender<bool>,
 }
 
 impl Work {
     /// Goes from one login to the next until the app closes. Each is over
     /// before the next begins.
     async fn run(mut self) {
-        while let Some(login) = self.signals.login().await {
-            self.sync_for(&login).await;
+        while let Some(session) = self.signals.login().await {
+            self.work_for(&session).await;
             self.show(Connection::Idle);
+        }
+    }
+
+    /// Works for one login until that is over or the app closes. In between
+    /// everything may rest, or be made anew.
+    async fn work_for(&mut self, session: &Session) {
+        let device = &session.login.device_id;
+        let mut course = Course::new(self.clock.now());
+        loop {
+            // Whoever wants everything to rest says so first and then looks
+            // at this; here it is the other way round.
+            self.at_rest.send_replace(false);
+            let stand = self.signals.stand(device);
+            if matches!(stand, Stand::Over | Stand::Resting) {
+                self.at_rest.send_replace(true);
+                if stand == Stand::Over {
+                    return;
+                }
+                self.signals.change(device).await;
+                continue;
+            }
+            match AtWork::begin(session, self).await {
+                Ok(mut at_work) => {
+                    self.modules.send_replace(Some(at_work.modules().clone()));
+                    self.sync_for(&session.login, &mut course, &mut at_work).await;
+                    self.modules.send_replace(None);
+                    at_work.end().await;
+                }
+                // The device is logged out, and the account is about to say so.
+                Err(_) => self.signals.over(device).await,
+            }
         }
     }
 

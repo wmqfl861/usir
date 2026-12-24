@@ -24,7 +24,7 @@
 | R13-18 | 功能：官方服务器的文件额度；阶段：首版；说明：单个文件不超过 100 MB，每个社群的文件空间 2 GB，数值由项目方调整 | 首版 | wp2 | 见 R06-32、R06-33 |
 | R13-19 | 功能：自建服务器；阶段：首版；说明：群主或个人部署，注册账号时可以选择，提供一键部署和网页管理界面。部署者发邀请码让成员注册 | 首版 | wp1, wp10 | 见 R03-06、R05-15、R05-17 |
 | R13-20 | 功能：消息提醒；阶段：首版；说明：走苹果和谷歌的推送通道。国内安卓手机通常没有谷歌服务，改走 UnifiedPush 或由 App 自己保持连接，首版只能尽力而为 | 首版 | wp9 | 见 R03-08、R15-13、R16-06 |
-| R13-21 | 功能：举报和拉黑；阶段：首版；说明：举报社群、消息和用户，拉黑用户 | 首版 | wp10, wp6, wp5, wp8 | 举报见 R10-04、R10-05；拉黑：核心库见 R07-32，界面（对着模拟的核心库）：`app/test/features/messages/blocked_page_test.dart`、`app/test/features/messages/request_page_test.dart`、`app/test/features/messages/chat_info_page_test.dart`；计划：举报成员和消息（送到群主和管理员）、举报社群和私聊，核心库一侧由 WP6 测，界面由 WP8 测 |
+| R13-21 | 功能：举报和拉黑；阶段：首版；说明：举报社群、消息和用户，拉黑用户 | 首版 | wp10, wp6, wp5, wp8 | 举报见 R10-04、R10-05；拉黑：核心库见 R07-32，界面（对着模拟的核心库）：`app/test/features/messages/blocked_page_test.dart`、`app/test/features/messages/request_page_test.dart`、`app/test/features/messages/chat_info_page_test.dart`；计划：从手机的存档里取出被举报的消息由 WP6 测 |
 | R13-22 | 功能：注销账号；阶段：首版；说明：在 App 内发起，另有网页入口，这是应用商店的硬性要求 | 首版 | wp1, wp7, wp10 | 见 R04-16 |
 | R13-23 | 功能：设备验证和登录保护；阶段：首版；说明：新设备要经过验证，对方身份变化时提示。手机号和邮箱账号可以开启登录保护口令 | 首版 | wp4, wp1, wp7 | 见 R09-15、R09-16、R09-17、R09-19；登录保护口令见 R04-17；恢复密钥和恢复密码的设置和更换 `app/test/features/recovery/recovery_page_test.dart` |
 | R13-24 | 功能：治理与防滥用；阶段：首版；说明：用量上限、注册限速和人机验证、治理后台、举报处理 | 首版 | wp10, wp1 | 见 R10-02、R10-04、R10-05、R10-06；注册限速和人机验证见 R10-03 |

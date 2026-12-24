@@ -4884,6 +4884,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "usir-async-trait"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "usir-cli"
 version = "0.0.0"
 dependencies = [
@@ -4894,7 +4904,6 @@ dependencies = [
 name = "usir-community"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "base64 0.23.1",
  "futures",
  "getrandom 0.4.4",
@@ -4903,6 +4912,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-core",
  "usir-matrix",
  "usir-security",
@@ -4915,7 +4925,6 @@ name = "usir-core"
 version = "0.0.0"
 dependencies = [
  "argon2",
- "async-trait",
  "futures",
  "getrandom 0.4.4",
  "httpdate",
@@ -4925,7 +4934,11 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "usir-async-trait",
+ "usir-community",
+ "usir-dm",
  "usir-matrix",
+ "usir-p2p",
  "usir-security",
  "usir-store",
  "usir-testkit",
@@ -4937,7 +4950,6 @@ dependencies = [
 name = "usir-dm"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "base64 0.23.1",
  "futures",
  "proptest",
@@ -4946,6 +4958,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-core",
  "usir-matrix",
  "usir-p2p",
@@ -4958,12 +4971,12 @@ dependencies = [
 name = "usir-ffi"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "flutter_rust_bridge",
  "futures",
  "rusqlite",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-community",
  "usir-core",
  "usir-matrix",
@@ -4996,6 +5009,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-testkit",
  "usir-types",
  "zeroize",
@@ -5005,7 +5019,6 @@ dependencies = [
 name = "usir-measure"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "bytes",
  "futures",
  "http-body-util",
@@ -5020,6 +5033,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+ "usir-async-trait",
  "usir-testkit",
  "usir-types",
 ]
@@ -5028,7 +5042,6 @@ dependencies = [
 name = "usir-notify"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "aws-lc-rs",
  "base64 0.23.1",
  "futures",
@@ -5037,6 +5050,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-core",
  "usir-matrix",
  "usir-platform",
@@ -5060,6 +5074,7 @@ dependencies = [
  "sha2 0.11.3",
  "snow",
  "tokio",
+ "usir-async-trait",
  "usir-matrix",
  "usir-testkit",
  "usir-types",
@@ -5071,7 +5086,6 @@ dependencies = [
 name = "usir-platform"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "core-foundation",
  "getrandom 0.4.4",
  "jni",
@@ -5079,6 +5093,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "tokio",
+ "usir-async-trait",
  "usir-types",
 ]
 
@@ -5087,7 +5102,6 @@ name = "usir-security"
 version = "0.0.0"
 dependencies = [
  "argon2",
- "async-trait",
  "base64 0.23.1",
  "chacha20poly1305",
  "ed25519-dalek",
@@ -5101,6 +5115,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "url",
+ "usir-async-trait",
  "usir-matrix",
  "usir-p2p",
  "usir-store",
@@ -5113,13 +5128,13 @@ dependencies = [
 name = "usir-store"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "futures",
  "proptest",
  "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-testkit",
  "usir-types",
  "zeroize",
@@ -5130,7 +5145,6 @@ name = "usir-testkit"
 version = "0.0.0"
 dependencies = [
  "argon2",
- "async-trait",
  "base64 0.23.1",
  "ed25519-dalek",
  "futures",
@@ -5141,6 +5155,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "usir-async-trait",
  "usir-types",
 ]
 
@@ -5148,12 +5163,12 @@ dependencies = [
 name = "usir-types"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "base64 0.23.1",
  "futures",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "usir-async-trait",
  "uuid",
  "zeroize",
 ]

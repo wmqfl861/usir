@@ -249,6 +249,13 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesErrorBlocked => '你拉黑了对方，先取消拉黑才能私聊。';
 
   @override
+  String get messagesErrorServerBlocked => '你的服务器不和对方的服务器来往，所以不能和对方私聊。';
+
+  @override
+  String get messagesErrorThirdAccount =>
+      '这段私聊里不只你们两个账号，你的服务器不让你加入。可以请对方重新发一次请求。';
+
+  @override
   String get messagesErrorUnavailable =>
       '找不到这个账号，或者对方还没有设好加密。请核对账号 ID，或者请对方打开一次 App。';
 
@@ -267,6 +274,11 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   @override
   String messagesErrorRequestLimit(String wait) {
     return '今天发出的私聊请求已经到了上限，请 $wait后再试。';
+  }
+
+  @override
+  String messagesErrorNudgeLimit(String wait) {
+    return '暂时不能再叫对方了，请 $wait后再试。对方一打开 App，消息就自动发出。';
   }
 
   @override

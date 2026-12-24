@@ -130,7 +130,8 @@ def test_local_members_follow_the_space_into_every_channel() -> None:
     assert all(c is not None and c["v"] == 1 for c in causes)
 
 
-def test_bans_follow_the_space_and_so_does_the_unban() -> None:
+@pytest.mark.parametrize("at_once", [False, True])
+def test_bans_follow_the_space_and_so_does_the_unban(at_once: bool) -> None:
     server = start_server()
     space_id = server.create_community("owner")
     rooms = channels(server, space_id)
@@ -140,8 +141,9 @@ def test_bans_follow_the_space_and_so_does_the_unban() -> None:
     server.settle()
     assert all(server.api.room(r).membership(bob) == "ban" for r in rooms.values())
     resolve(server.api.update_room_membership(OWNER, bob, space_id, "unban"))
-    server.settle()
-    assert all(server.api.room(r).membership(bob) == "leave" for r in rooms.values())
+    if not at_once:
+        server.settle()
+        assert all(server.api.room(r).membership(bob) == "leave" for r in rooms.values())
     member_join(server, space_id, "bob")
     server.settle()
     assert all(server.api.room(r).membership(bob) == "join" for r in rooms.values())

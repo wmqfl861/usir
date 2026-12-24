@@ -262,6 +262,20 @@
   "@conversationQuoteMissing": {
     "description": "In an answer, in place of the message that it quotes."
   },
+  "conversationQuoteRead": "引用{name}的话：{text}",
+  "@conversationQuoteRead": {
+    "description": "What screen readers say for the message that another one answers, above that one. The name can be conversationMe or conversationPeer.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ada"
+      },
+      "text": {
+        "type": "String",
+        "example": "周六早上八点，老地方见。"
+      }
+    }
+  },
   "conversationDirect": "直连",
   "@conversationDirect": {
     "description": "How a message travelled: straight from phone to phone."
@@ -345,6 +359,40 @@
   "conversationKeepWaiting": "继续等",
   "@conversationKeepWaiting": {
     "description": "Button that keeps one message on the phone until the other phone can be reached."
+  },
+  "conversationNudge": "叫对方上线",
+  "@conversationNudge": {
+    "description": "Button below the last message of a private chat that waits for the other phone: sends a reminder that asks the other person to open the app. The setting for it is meNudges."
+  },
+  "conversationNudgeAgain": "再叫一次",
+  "@conversationNudgeAgain": {
+    "description": "The same button once the user has done that, below conversationNudgedAt."
+  },
+  "conversationNudgeAsk": "叫对方打开 App？",
+  "@conversationNudgeAsk": {
+    "description": "Title of the question that conversationNudge opens."
+  },
+  "conversationNudgeText": "这会给对方的手机发一条提醒，写明是你在叫，不带消息内容。提醒要经过服务器和手机系统的推送。对方可能关掉了这种提醒，响没响，App 也不知道。",
+  "@conversationNudgeText": {
+    "description": "In that question."
+  },
+  "conversationNudgeSend": "发提醒",
+  "@conversationNudgeSend": {
+    "description": "The button of that question."
+  },
+  "conversationNudgeSent": "提醒发出去了",
+  "@conversationNudgeSent": {
+    "description": "Shows for a moment. It is with the server; whether the other phone gets it, nobody learns."
+  },
+  "conversationNudgedAt": "{time} 叫过对方",
+  "@conversationNudgedAt": {
+    "description": "Below the message that waits, once the user has used conversationNudge.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "14:32"
+      }
+    }
   },
   "conversationSendNow": "发送",
   "@conversationSendNow": {

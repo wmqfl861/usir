@@ -121,7 +121,24 @@ prost = { version = "0.14.6", default-features = false, features = ["derive", "s
 snow = { version = "=0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519"] }
 
 # Async and utilities.
-async-trait = "0.1.92"
+#
+# `async fn` in traits, by a macro of our own (usir-async-trait) that every
+# member finds under the usual name: with the crate async-trait the compiler
+# takes six times as long for usir-matrix (docs/adr/0030). The traits of other
+# crates still need that one, `async_trait_crate`.
+async-trait = { package = "usir-async-trait", path = "usir-async-trait" }
+async-trait-crate = { package = "async-trait", version = "0.1.92" }
+# For usir-async-trait, with the features that the crate async-trait takes.
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = { version = "3.0.10", default-features = false, features = [
+    "clone-impls",
+    "full",
+    "parsing",
+    "printing",
+    "proc-macro",
+    "visit-mut",
+] }
 futures = "0.3.34"
 futures-core = "0.3.34"
 bytes = { version = "1.12.2", default-features = false, features = ["std"] }

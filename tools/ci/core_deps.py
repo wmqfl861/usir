@@ -6,8 +6,9 @@
 
 1. Only usir-matrix depends on matrix-sdk*, ruma* or vodozemac, so an SDK
    upgrade touches nothing else (C2).
-2. The module crates depend on no other crate of the workspace but usir-types;
-   the real implementations are assembled only in usir-core (C2).
+2. The module crates depend on no other crate of the workspace but usir-types
+   and the macro usir-async-trait; the real implementations are assembled only
+   in usir-core (C2).
 3. There is exactly one libsqlite3-sys, so the archive and the SDK's stores
    share one SQLCipher build (Cargo allows only one crate per `links` key).
 4. webrtc is exactly the pinned version.
@@ -31,8 +32,8 @@ DEFAULT_MANIFEST = REPO_ROOT / "core" / "Cargo.toml"
 MATRIX_CRATE = "usir-matrix"
 MATRIX_PREFIXES = ("matrix-sdk", "ruma")
 MATRIX_NAMES = {"vodozemac"}
-# Modules: they may use only usir-types from the workspace (dev-dependencies
-# such as usir-testkit are fine).
+# Modules: they may use only these crates of the workspace (dev-dependencies such
+# as usir-testkit are fine).
 MODULE_CRATES = {
     "usir-matrix",
     "usir-store",
@@ -43,7 +44,7 @@ MODULE_CRATES = {
     "usir-platform",
     "usir-measure",
 }
-MODULE_ALLOWED = {"usir-types"}
+MODULE_ALLOWED = {"usir-types", "usir-async-trait"}
 WEBRTC_VERSION = "0.21.4"
 
 

@@ -57,7 +57,7 @@
 | T2 | 自己开一个房间编好话，当成某个社群或某个人的私聊来举报 | F | 证据只能来自被举报的那个社群或私聊。属于社群的，是建空间的账号建的、空间列着的房间，自己写上标记的不算；举报人自己发的消息不能引用 | `governance/test_reports.py::test_a_room_somebody_made_cannot_be_passed_off_as_a_communitys`、`test_a_chat_cannot_be_passed_off_as_a_channel`、`test_the_reporters_own_events_cannot_be_cited` |
 | T3 | 运营者借一次举报看到别的消息 | 收举报的服务器 | 每条消息只交它自己的 32 字节密钥，推不出前后的；别的格式一律不收。App 交出以前先在本机解开，确认就是用户选的那一条，服务器换不走 | `governance/test_reports.py::test_a_key_opens_neither_the_messages_before_nor_after_its_own`、`test_megolm_evidence_in_another_shape_is_refused`；核心库的一致性测试 `reported_messages_open_with_their_own_keys` |
 | T4 | 做坏事的人躲掉举报：发完就撤回、离开、踢人、解散，或者把消息写成 App 看得到、服务器读不了的样子 | R | 房间没有现状时，按举报人最后在场的那一刻算；邀请、拒绝过的、第三个人进来过的都照样能举报。消息的读法和 App 用的库逐条一样。文件在收下举报时就留一份，之后撤回没有用 | `governance/test_reports.py::test_a_chat_can_be_reported_once_the_reporter_is_out`、`test_a_community_can_be_reported_by_whoever_it_put_out`、`test_a_dissolved_community_of_this_server`；`governance/test_megolm.py::test_a_message_opens_however_its_fields_are_written`、`test_plaintexts_read_as_the_app_reads_them`；`governance/test_kept.py::test_the_files_of_a_reported_message_outlive_the_message` |
-| T5 | 被举报的人查出是谁举报的 | R、S | 转交的那份里没有举报人的账号，举报人写的说明原样交出。可以选择不转交（只有上架的社群照样送到项目方），提交以前问得到会交给谁。App 要在举报的页面上写明这些，那一页还没有写，见“后续工作”。处理完 90 天，举报人和说明也从自己的服务器上删掉；举报私聊的，房间和消息的编号、发送的时间也删，两边的服务器都一样，因为从它们找得到那个房间，成员除了被举报的就是举报人 | `governance/test_handover.py::test_the_copy_never_names_the_reporter`、`test_not_forwarded_neither_server_gets_it_the_directory_still_does`、`test_the_receiving_server_forgets_the_room_of_a_private_chat_too`；`governance/test_reports.py::test_the_preview_lists_the_recipients_the_report_gets`；`governance/test_reports_admin.py::test_the_content_and_the_reporter_go_after_the_retention_period`、`test_a_report_without_content_forgets_the_reporter_too`、`test_nothing_of_a_private_chats_report_leads_to_who_reported` |
+| T5 | 被举报的人查出是谁举报的 | R、S | 转交的那份里没有举报人的账号，举报人写的说明原样交出。可以选择不转交（只有上架的社群照样送到项目方），提交以前问得到会交给谁。App 在提交之前逐个写明：自己服务器的运营者知道是谁举报的；别的服务器看得到举报来自哪台服务器，那里没有几个人的话猜得出是谁；私聊里对方的服务器看得出是谁；也提醒说明里不要写名字、号码和邮箱。处理完 90 天，举报人和说明也从自己的服务器上删掉；举报私聊的，房间和消息的编号、发送的时间也删，两边的服务器都一样，因为从它们找得到那个房间，成员除了被举报的就是举报人 | `governance/test_handover.py::test_the_copy_never_names_the_reporter`、`test_not_forwarded_neither_server_gets_it_the_directory_still_does`、`test_the_receiving_server_forgets_the_room_of_a_private_chat_too`；`governance/test_reports.py::test_the_preview_lists_the_recipients_the_report_gets`；`governance/test_reports_admin.py::test_the_content_and_the_reporter_go_after_the_retention_period`、`test_a_report_without_content_forgets_the_reporter_too`、`test_nothing_of_a_private_chats_report_leads_to_who_reported`；`app/test/features/reports/operator_report_test.dart` |
 | T6 | 冒充一台服务器送来假的举报 | W、S | 通知里只有编号和口令，收的一方回头去那台服务器取，取不到就丢弃。取来的逐个字段检查；自己有副本的重新核对，以自己的为准；和本服务器无关的不留 | `governance/test_handover.py::test_a_forged_announcement_is_dropped`、`test_the_receiving_server_trusts_its_own_copy`、`test_copies_are_checked_field_by_field`、`test_reports_that_do_not_concern_this_server_are_dropped` |
 | T7 | 截下或猜中取详情的口令 | W、E | 32 字节的随机数，每个收件方一个，用一次就失效，1 小时到期；放在正文里，所以不进任何日志；数据库里只有散列。错的、用过的、到期的回答都一样 | `governance/test_handover.py::test_a_token_works_once`、`test_wrong_tokens_old_tokens_and_unknown_reports_answer_alike`、`test_no_token_is_ever_in_a_path` |
 | T8 | 交上来的消息密钥留了下来 | E、收举报的服务器 | 核对完就丢；要转交的只放在内存里，最多 1 小时，也只给持有这个房间的服务器。目录的那份从不带密钥 | `governance/test_handover.py::test_keys_never_reach_the_database`、`test_keys_go_when_the_hour_is_over`、`test_the_directory_is_told_and_its_copy_has_no_keys` |
@@ -95,7 +95,7 @@
 
 ## 接受的剩余风险
 
-- R1 私聊只有两个人，所以对方的服务器收到举报就知道是谁举报的。人很少的服务器也一样：收件方看得到举报来自哪台服务器。举报人可以选择不转交，App 要在提交前说明。
+- R1 私聊只有两个人，所以对方的服务器收到举报就知道是谁举报的。人很少的服务器也一样：收件方看得到举报来自哪台服务器。举报人可以选择不转交，App 在提交之前写明这两种情形。
 - R2 “通过核对”证明消息出自那个会话、内容没有改过，不证明是本人按下的发送键：设备可能被别人拿着；他自己的服务器也能用他的名义造一个会话，再由同伙来举报（[0003](../adr/0003-report-evidence-decryption.md) 的“它证明不了的”）。所以先暂停、听申诉，再停用。
 - R3 收举报的一方没有这个房间的副本时，核对结果是举报人的服务器说的，恶意的服务器能替自己的用户编。所以后台从不把它显示成核对过的：举报的列表分开数，详情里写“某某服务器说核对属实，本服务器没有核对过”；目录什么也核对不了，一律写成是那台服务器说的，不管它在举报里写了谁。
 - R4 举报以前就撤回的消息、已经过了保留期的消息，服务器上没有内容，举报收得下，但是核对不了。
@@ -112,5 +112,5 @@
 
 ## 后续工作
 
-- App 里举报的页面（wp8）还没有写：要列出会交给谁，写明私聊的对方服务器看得出是谁举报的，可以不转交；提醒说明里不写个人信息。
+- App 里举报的页面（wp8）写好了，还对着模拟的核心库：从手机的存档里取出被举报的消息和各自的密钥（wp6）接上以后，在 App 里举报一次，到后台里看。
 - 数值（申诉期、保存期、每天的次数、每项用量）上线前由项目方确认。

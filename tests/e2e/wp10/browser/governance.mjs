@@ -22,7 +22,8 @@
 // gone. The page decrypts
 // the reported picture and shows it, also once it is quarantined; the deleted one too, as
 // hs1 kept it with the report, until the operator deletes it as well; the web page it only
-// saves, under a name that nothing opens. A domain made up for this run is blocked and
+// saves, under a name that nothing opens. The resolved report is found again by the number
+// that its reporter was given. A domain made up for this run is blocked and
 // unblocked, and a space made up for it blocked ahead of time and unblocked, so no real
 // server is affected. The community is listed before it is closed: the page shows that the
 // directory took it, and no longer shows it once the directory knows that it is closed. The
@@ -310,7 +311,7 @@ const withdrawn = await postDeclared(
   async (uri) => ({ ...image, file: await uploadEncrypted(forgetful, PNG, uri) }),
 );
 events.push(withdrawn.event_id);
-need(
+const receipt = need(
   "report",
   await call("POST", "/_usir/client/v1/reports", {
     body: {
@@ -555,6 +556,18 @@ try {
   await report.getByRole("button", { name: "确定", exact: true }).click();
   await report.locator(".resolution", { hasText: notes.resolution }).waitFor({ timeout: WAIT_MS });
   check("the report is resolved in the page, with a note", await quiet(page));
+  // Its reporter asks what became of it, with the number that the app showed once.
+  await page.locator("main form.add input").fill(` ${receipt.report_id} `);
+  await page.getByRole("button", { name: "查找", exact: true }).click();
+  await page.getByRole("button", { name: "回到列表", exact: true }).waitFor({ timeout: WAIT_MS });
+  const byNumber = await page.locator("main article.entry").allInnerTexts();
+  const says = [receipt.report_id, owner.userId, notes.resolution];
+  check(
+    "it is found by the number that its reporter was given, also once it is resolved",
+    byNumber.length === 1 &&
+      says.every((text) => byNumber[0].includes(text)) &&
+      (await quiet(page)),
+  );
 
   // -- the community: listed, closed, given back; one of nowhere blocked ahead of time --
   const listing = { v: 1, listed: true, category: "other", tags: ["检查"], lang: "zh-Hans" };

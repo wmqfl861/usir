@@ -15,6 +15,8 @@ usir-types.workspace = true
 matrix-sdk.workspace = true
 matrix-sdk-base.workspace = true
 async-trait.workspace = true
+# For the stores, whose traits are matrix-sdk's.
+async-trait-crate.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }

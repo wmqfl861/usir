@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import heapq
 import json
 import re
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
@@ -30,22 +32,39 @@ from urllib.parse import unquote
 import pytest
 from canonicaljson import encode_canonical_json
 from synapse.api.constants import MAX_DEPTH, MAX_PDU_SIZE, Direction
-from synapse.api.errors import EventSizeError, NotFoundError
+from synapse.api.errors import (
+    EventSizeError,
+    FederationError,
+    HttpResponseException,
+    NotFoundError,
+    RequestSendFailed,
+)
 from synapse.http.client import BodyExceededMaxSize, read_body_with_max_size
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import RoomStreamToken
 from synapse.util.clock import Clock
-from twisted.internet import task
+from synapse.util.retryutils import NotRetryingDestination
+from twisted.internet import defer, task
 from twisted.web.iweb import UNKNOWN_LENGTH
 
 from tests import contracts
 from usir_synapse import UsirModule
 from usir_synapse.common.router import Group, Router
 from usir_synapse.common.service import HttpResponse
-from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
+from usir_synapse.common.testing import (
+    FakeAdminApi,
+    FakeModuleApi,
+    FakeRequest,
+    SqliteDatabase,
+    resolve,
+)
 from usir_synapse.community import Community
 
 INFINITE = 10**9
+#: What is due this soon happens when a server settles.
+SOON_MS = 120_000
+#: What the deployment does to a restored database before Synapse starts on it.
+AFTER_RESTORE = Path(__file__).parents[3] / "deploy" / "postgres" / "after-restore.sql"
 MEMBER = "m.room.member"
 #: What the servers add to an event: hashes, signatures and the events it builds on.
 ENVELOPE = 2_000
@@ -109,6 +128,7 @@ class FakeEvent:
     allowed_by: list[str] = field(default_factory=list)
     #: ``replaces_state``: the state event it replaced, as Synapse records it.
     unsigned: dict[str, Any] = field(default_factory=dict)
+    rejected_reason: str | None = None
     internal_metadata: FakeMetadata = field(default_factory=FakeMetadata)
     #: When this server got it (``FakeRoom.arrivals``); below zero for what it fetched
     #: later from the past of the room, the last such event first.
@@ -117,11 +137,17 @@ class FakeEvent:
     def get_state_key(self) -> str | None:
         return self.state_key
 
+    def prev_event_ids(self) -> list[str]:
+        return list(self.follows)
+
+    def auth_event_ids(self) -> list[str]:
+        return list(self.allowed_by)
+
+    def get_pdu_json(self) -> dict[str, Any]:
+        return client_event(self)
+
     def is_state(self) -> bool:
         return self.state_key is not None
-
-    def prev_event_ids(self) -> list[str]:
-        return self.follows
 
     @property
     def membership(self) -> str | None:
@@ -320,11 +346,13 @@ class FakeMemberHandler:
         action: str,
         *,
         content: dict[str, Any] | None = None,
+        remote_room_hosts: list[str] | None = None,
         ratelimit: bool = True,
     ) -> tuple[str, int]:
         self.ratelimits.append(ratelimit)
+        user_id = requester.user.to_string()
         event = await self._server.update_room_membership(
-            requester.user.to_string(), target.to_string(), room_id, action, content
+            user_id, target.to_string(), room_id, action, content, remote_room_hosts
         )
         return event.event_id, 0
 
@@ -447,6 +475,11 @@ class FakeStateController:
     async def get_current_hosts_in_room(self, room_id: str) -> set[str]:
         return {user.split(":", 1)[1] for user in self._server.rooms[room_id].members()}
 
+    async def get_current_hosts_in_room_ordered(self, room_id: str) -> tuple[str, ...]:
+        room = self._server.rooms[room_id]
+        joins = sorted((room.state[MEMBER, user] for user in room.members()), key=lambda e: e.depth)
+        return tuple(dict.fromkeys(join.state_key.split(":", 1)[1] for join in joins))
+
 
 class FakeStore:
     """What the module reads through Synapse's main store."""
@@ -494,9 +527,14 @@ class FakeStore:
         check_room_id: str | None = None,
         redact_behaviour: Any = None,
         allow_none: bool = False,
+        allow_rejected: bool = False,
     ) -> FakeEvent | None:
         event = self._server.stored_events.get(event_id)
-        if event is None or check_room_id not in (None, event.room_id):
+        if (
+            event is None
+            or check_room_id not in (None, event.room_id)
+            or (event.rejected_reason is not None and not allow_rejected)
+        ):
             if not allow_none:
                 raise NotFoundError(f"no event {event_id}")
             return None
@@ -529,6 +567,16 @@ class FakeStore:
 
     async def get_auth_chain_difference(self, room_id: str, state_sets: list[set[str]]) -> set[str]:
         return self._server.allowed_by_one(state_sets)
+
+    # What ``community.catch_up`` goes by.
+
+    async def have_events_in_timeline(self, event_ids: Iterable[str]) -> set[str]:
+        stored = self._server.stored_events
+        return {i for i in event_ids if i in stored and not stored[i].internal_metadata.outlier}
+
+    async def get_min_depth(self, room_id: str) -> int | None:
+        timeline = self._server.rooms[room_id].timeline
+        return min((e.depth for e in timeline if not e.internal_metadata.outlier), default=None)
 
     # The order of arrival is told by the time here (``FakeRoom.arrivals``), except for
     # ``community.merges``, which goes by the places of the events.
@@ -592,6 +640,169 @@ class FakeStore:
             else to_key
         )
         return page, place, len(found) > limit
+
+
+class FakeOtherServers:
+    """The other servers as this one reaches them through Synapse's federation clients, for
+    what ``community.catch_up`` asks: the answers come out of their own rooms."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+        self.up: dict[str, RoomServer] = {}
+        #: Every question, in order: (server, what it was, room).
+        self.asked: list[tuple[str, str, str]] = []
+        #: Questions that nobody answers, neither yes nor no, before ``answer_now``.
+        self.silent: set[str] = set()
+        self._waiting: list[defer.Deferred[None]] = []
+        #: Servers that did not answer, which Synapse does not ask again for a while.
+        self.left_alone: set[str] = set()
+        #: What they say are the latest events of every room, if not the truth.
+        self.latest: Any = None
+        self.client = SimpleNamespace(get_json=self.get_json)
+
+    async def _room(self, name: str, question: str, room_id: str) -> FakeRoom:
+        self.asked.append((name, question, room_id))
+        if question in self.silent:
+            self._waiting.append(defer.Deferred())
+            await self._waiting[-1]
+        if name not in self.up:
+            self.left_alone.add(name)
+            raise RequestSendFailed(ConnectionError("nobody there"), can_retry=False)
+        self.left_alone.discard(name)
+        room = self.up[name].rooms.get(room_id)
+        ours = self._server.is_mine
+        if room is None or not any(ours(user) for user in room.members()):
+            raise HttpResponseException(403, "Forbidden", b"{}")
+        return room
+
+    def answer_now(self) -> None:
+        self.silent.clear()
+        waiting, self._waiting = self._waiting, []
+        for question in waiting:
+            question.callback(None)
+
+    async def _got(self, event: FakeEvent) -> FakeEvent:
+        """Every event from another server is checked before anything else happens to it."""
+        event = replace(event, unsigned={}, internal_metadata=FakeMetadata())
+        for check in self._server.module_callbacks.get("check_event_for_spam", []):
+            await check(event)
+        return event
+
+    async def get_json(
+        self,
+        destination: str,
+        path: str,
+        *,
+        args: dict[str, str],
+        ignore_backoff: bool = False,
+        **options: Any,
+    ) -> dict[str, Any]:
+        question, room_id, user_id = (unquote(part) for part in path.split("/")[-3:])
+        assert (question, args) == ("make_join", {"ver": "12"})
+        if destination in self.left_alone and not ignore_backoff:
+            raise NotRetryingDestination(0, 600_000, destination)
+        room = await self._room(destination, question, room_id)
+        if room.membership(user_id) != "join":  # of those that are asked for
+            raise HttpResponseException(403, "Forbidden", b"{}")
+        latest = [event.event_id for event in room.ends()]
+        return {"room_version": "12", "event": {"prev_events": self.latest or latest}}
+
+    async def backfill(
+        self, destination: str, room_id: str, limit: int, extremities: Iterable[str]
+    ) -> list[FakeEvent]:
+        """These events and what came before them, the deepest first."""
+        timeline = (await self._room(destination, "backfill", room_id)).timeline
+        events = {event.event_id: event for event in timeline}
+        left = [(-events[i].depth, i) for i in extremities if i in events]
+        heapq.heapify(left)
+        found: dict[str, FakeEvent] = {}
+        while left and len(found) < min(limit, 100):
+            event = events[heapq.heappop(left)[1]]
+            if event.event_id not in found:
+                found[event.event_id] = await self._got(event)
+                for before in event.follows:
+                    heapq.heappush(left, (-events[before].depth, before))
+        return list(found.values())
+
+
+class FakeFederationEvents:
+    """Synapse's ``FederationEventHandler.on_receive_pdu``: what it does about an event that
+    another server sent. Before that it checked the event (``RoomServer.sent``)."""
+
+    def __init__(self, server: RoomServer) -> None:
+        self._server = server
+        self._fetched = 0
+        #: The events before which something is missing that it did not get: there Synapse
+        #: merges the state that this server has of the room with that of the other.
+        self.gaps: list[str] = []
+        #: The events that it refuses.
+        self.refused: set[str] = set()
+        #: If set, it takes no event before this.
+        self.held_up: defer.Deferred[None] | None = None
+
+    async def on_receive_pdu(self, origin: str, event: FakeEvent) -> None:
+        store = self._server._hs.datastores.main
+        if self.held_up is not None:
+            await self.held_up
+        if await store.have_events_in_timeline([event.event_id]):
+            return
+        if event.event_id in self.refused:
+            raise FederationError("ERROR", 403, "refused", affected=event.event_id)
+        room = self._server.rooms[event.room_id]
+        first = await store.get_min_depth(event.room_id) or 0
+        for before in await self._missing(origin, event, first):
+            self._server._store(room, before)
+        if set(event.follows) - await store.have_events_in_timeline(event.follows):
+            if event.depth <= first:  # from before this server was in the room
+                raise FederationError("ERROR", 403, "missing", affected=event.event_id)
+            self._take_the_state(origin, event)
+        try:
+            if event.state_key is not None and event.type != MEMBER:
+                self._server._authorize_state(
+                    room, event.sender, event.type, event.state_key, event.content
+                )
+        except SynapseError:  # soft-failed: nobody hears of it, and nothing follows it
+            event.internal_metadata.soft_failed = True
+            self._server.stored_events[event.event_id] = event
+            return
+        self._server._store(room, event)
+
+    def _take_the_state(self, origin: str, event: FakeEvent) -> None:
+        """The state before an event, as the server says that sent it. What is new here holds
+        from then on, if it is later than what this server has. It is not in the timeline, and
+        its place is below zero, like that of all that allowed it."""
+        self.gaps.append(event.event_id)
+        there, api = self._server._hs.others.up.get(origin), self._server
+        if there is None:
+            raise FederationError("ERROR", 403, "no state", affected=event.event_id)
+        state = there._before(there.rooms[event.room_id], event)
+        wanted = [*event.allowed_by, *state.values()]
+        while wanted:
+            if (event_id := wanted.pop()) not in api.stored_events:
+                self._fetched -= 1
+                metadata = FakeMetadata(stream_ordering=self._fetched, outlier=True)
+                theirs = replace(there.stored_events[event_id], internal_metadata=metadata)
+                api.stored_events[event_id] = theirs
+                wanted += theirs.allowed_by
+        room = api.rooms[event.room_id]
+        for key, event_id in state.items():
+            ours, theirs = room.state.get(key), api.stored_events[event_id]
+            if ours is None or ours.depth < theirs.depth:
+                room.change(api._stored + 1, key, theirs)
+
+    async def _missing(self, origin: str, event: FakeEvent, first: int) -> list[FakeEvent]:
+        """What came before an event and is not here, unless it is more than ten events."""
+        there = self._server._hs.others.up.get(origin)
+        here = self._server._hs.datastores.main.have_events_in_timeline
+        found: dict[str, FakeEvent] = {}
+        wanted = set(event.follows) if event.depth > first else set()
+        while wanted := wanted - await here(wanted) - found.keys():
+            before = there.stored_events.get(event_id := wanted.pop()) if there else None
+            if before is None or len(found) == 10:
+                return []
+            found[event_id] = await self._server._hs.others._got(before)
+            wanted |= set(before.follows) if before.depth > first else set()
+        return sorted(found.values(), key=lambda event: event.depth)
 
 
 class FakeEventContext:
@@ -677,7 +888,8 @@ class FakeHomeServer:
     def __init__(self, server: RoomServer) -> None:
         self._server = server
         self.hostname = server.server_name
-        self.clock = Clock(task.Clock(), server.server_name)  # type: ignore[arg-type]
+        self.reactor = task.Clock()
+        self.clock = Clock(self.reactor, server.server_name)  # type: ignore[arg-type]
         self.member_handler = FakeMemberHandler(server)
         self.event_creation = FakeEventCreationHandler(server)
         self.device_messages = FakeDeviceMessageHandler()
@@ -697,14 +909,24 @@ class FakeHomeServer:
         self.federation_server = SimpleNamespace(
             on_state_ids_request=None, on_room_state_request=None, on_event_auth=None
         )
-        # Nor does an invitation go through Synapse's requests here, see
+        #: Nobody is there unless a test says so (``FakeOtherServers.up``).
+        self.others = FakeOtherServers(server)
+        self.federation_events = FakeFederationEvents(server)
+        #: Every lock that was taken: its name, the room, and whether nobody else may have it.
+        self.locks: list[tuple[str, str, bool]] = []
+        # An invitation does not go through Synapse's requests here, see
         # ``RoomServer.signature``.
-        self.transport = SimpleNamespace(send_invite_v2=None)
+        self.transport = SimpleNamespace(send_invite_v2=None, client=self.others.client)
         # Events are announced as they come here (``community.held_back``).
         self.notifier = SimpleNamespace(add_replication_callback=lambda announce: None)
 
     def is_mine(self, user: Any) -> bool:
         return self._server.is_mine(user.to_string())
+
+    def run_as_background_process(
+        self, desc: str, func: Callable[..., Awaitable[Any]], *args: Any
+    ) -> Any:
+        return self._server.run_as_background_process(desc, func, *args)
 
     def get_clock(self) -> Clock:
         return self.clock
@@ -717,6 +939,7 @@ class FakeHomeServer:
 
     def get_worker_locks_handler(self) -> SimpleNamespace:
         def lock(name: str, room_id: str, *, write: bool) -> Any:
+            self.locks.append((name, room_id, write))
             return contextlib.nullcontext()
 
         return SimpleNamespace(acquire_read_write_lock=lock)
@@ -748,8 +971,11 @@ class FakeHomeServer:
     def get_federation_server(self) -> SimpleNamespace:
         return self.federation_server
 
-    def get_federation_client(self) -> SimpleNamespace:
-        return SimpleNamespace()
+    def get_federation_client(self) -> FakeOtherServers:
+        return self.others
+
+    def get_federation_event_handler(self) -> FakeFederationEvents:
+        return self.federation_events
 
     def get_federation_transport_client(self) -> SimpleNamespace:
         return self.transport
@@ -804,7 +1030,8 @@ class RoomServer(FakeModuleApi):
     ) -> FakeEvent:
         self._events += 1
         event = FakeEvent(
-            event_id=f"$e{self._events}",
+            # Two fakes that write in the same room are kept apart like the IDs of the rooms.
+            event_id=f"$e{self._events}-{self.server_name.split('.')[0]}",
             room_id=room.room_id,
             type=event_type,
             sender=sender,
@@ -861,9 +1088,8 @@ class RoomServer(FakeModuleApi):
         Matrix does not allow for its size is refused."""
         if len(encode_canonical_json(client_event(event))) > MAX_PDU_SIZE - ENVELOPE:
             raise EventSizeError("event too large", unpersistable=True)
-        before = dict(room.state)
         if local:
-            context = FakeEventContext(before)
+            context = FakeEventContext(dict(room.state))
             allowed, replacement = resolve(self._hs.event_rules.check_event_allowed(event, context))
             if not allowed:
                 raise SynapseError(
@@ -875,8 +1101,13 @@ class RoomServer(FakeModuleApi):
                 resolve(spam_check(event))
         if authorize is not None:
             authorize()
-        if event.state_key is not None and (event.type, event.state_key) in before:
-            event.unsigned["replaces_state"] = before[(event.type, event.state_key)].event_id
+        self._store(room, event)
+        return event
+
+    def _store(self, room: FakeRoom, event: FakeEvent) -> None:
+        before = room.state.get((event.type, event.state_key or ""))
+        if event.state_key is not None and before is not None:
+            event.unsigned["replaces_state"] = before.event_id
         self._stored += 1
         event.internal_metadata.stream_ordering = self._stored
         event.received_ts = event.origin_server_ts
@@ -889,7 +1120,16 @@ class RoomServer(FakeModuleApi):
             if event.type == MEMBER and not any(self.is_mine(u) for u in room.members()):
                 room.state.clear()
         resolve(self._hs.event_rules.on_new_event(event.event_id))
-        return event
+
+    def sent(self, event: FakeEvent) -> None:
+        """Another server sends an event that it has."""
+        resolve(self.receive(event))
+
+    async def receive(self, event: FakeEvent) -> None:
+        server = event.sender.split(":", 1)[1]
+        self._hs.others.left_alone.discard(server)
+        came = await self._hs.others._got(event)
+        await self._hs.federation_events.on_receive_pdu(server, came)
 
     # -- events that do not follow the latest ----------------------------------
 
@@ -1090,6 +1330,11 @@ class RoomServer(FakeModuleApi):
                 del self.membership_failures[i]
                 raise error
         if room_id not in self.rooms:
+            others = [self._hs.others.up.get(name) for name in remote_room_hosts or ()]
+            for other in others:
+                if new_membership == "join" and other is not None and room_id in other.rooms:
+                    self.copy_rooms(other, [room_id])
+                    return self.join_copy(target, room_id)
             raise SynapseError(404, "unknown room", Codes.NOT_FOUND)
         if new_membership == "invite" and not self.is_mine(target) and self.signature is not None:
             await self.signature(target, room_id)
@@ -1141,10 +1386,10 @@ class RoomServer(FakeModuleApi):
         *,
         local: bool,
     ) -> FakeEvent:
-        current = room.membership(target)
         membership = {"kick": "leave", "unban": "leave"}.get(action, action)
 
         def authorize() -> None:
+            current = room.membership(target)
             if action == "join":
                 if sender != target:
                     raise SynapseError(403, "join for someone else", Codes.FORBIDDEN)
@@ -1271,6 +1516,7 @@ class RoomServer(FakeModuleApi):
             room = copy.deepcopy(source.rooms[room_id])
             self.rooms[room_id] = room
             self.stored_events |= {event.event_id: event for event in room.timeline}
+        self._stored = max(self._stored, source._stored)  # what comes here is after that
 
     def join_copy(self, user_id: str, room_id: str) -> FakeEvent:
         """One of this server's users joins a copied room (the Matrix rules are the
@@ -1429,7 +1675,7 @@ class Server:
         assert status == 200, answer
         return str(answer["space_id"])
 
-    def settle(self, rounds: int = 50, horizon_ms: int = 120_000) -> None:
+    def settle(self, rounds: int = 50, horizon_ms: int = SOON_MS) -> None:
         """Let the reconciler's pending passes run (debounce, retries), in time order.
 
         Only calls due within ``horizon_ms`` run: a mute ending in an hour does not."""
@@ -1443,25 +1689,56 @@ class Server:
 
     def restart(self) -> Server:
         """A new process on the same database: memory and pending calls are gone."""
+        return self._go_on_with(self.api.db, self.api.rooms, self.api.stored_events)
+
+    def back_up(self) -> Callable[..., Server]:
+        """Returns what goes back to how it is now, on a new process, as the deployment does it
+        with its ``after-restore.sql``. ``left_alone``: the servers that did not answer at that
+        time (``FakeOtherServers``); ``horizon_ms`` as for ``settle``."""
+        script = AFTER_RESTORE.read_text(encoding="utf-8")
+        [of_ours] = re.findall(r"^UPDATE usir_[^;]+;$", script, re.MULTILINE)
+        db = SqliteDatabase()
+        self.api.db.conn.backup(db.conn)
+        rooms, stored = copy.deepcopy((self.api.rooms, self.api.stored_events))
+
+        def bring_back(*, left_alone: Iterable[str] = (), horizon_ms: int = SOON_MS) -> Server:
+            restored = SqliteDatabase()
+            db.conn.backup(restored.conn)
+            place = "CREATE TEMP TABLE events_stream_seq AS SELECT ? AS last_value"
+            restored.conn.execute(place, (self.api._stored,))
+            restored.conn.execute(of_ours)
+            then = copy.deepcopy((rooms, stored))
+            return self._go_on_with(restored, *then, left_alone, horizon_ms)
+
+        return bring_back
+
+    def _go_on_with(
+        self,
+        db: SqliteDatabase,
+        rooms: dict[str, FakeRoom],
+        stored: dict[str, FakeEvent],
+        left_alone: Iterable[str] = (),
+        horizon_ms: int = SOON_MS,
+    ) -> Server:
         api = RoomServer(self.api.server_name)
-        api.db = self.api.db
-        api.rooms = self.api.rooms
+        api.db, api.rooms, api.stored_events = db, rooms, stored
         api.users = self.api.users
         api.access_tokens = self.api.access_tokens
         api.clock = self.api.clock
         api._events = self.api._events
         api._stored = self.api._stored
         api.events = self.api.events
-        api.stored_events = self.api.stored_events
         api.profiles = self.api.profiles
         api._room_serial = self.api._room_serial
         api.media = self.api.media
         api.noted_creators = self.api.noted_creators
         api.signature = self.api.signature
+        api._hs.others.up = self.api._hs.others.up
+        api._hs.others.left_alone |= {*left_alone}
         for call in self.api.delayed_calls:
             if call.active():
                 call.cancel()
-        return _start(api, self.tunables, self.subpackages)
+        return _start(api, self.tunables, self.subpackages, horizon_ms)
 
 
 def start_server(
@@ -1492,7 +1769,12 @@ def _hold_to_the_contracts(router: Router) -> None:
     router.dispatch = checked  # type: ignore[method-assign]
 
 
-def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ...]) -> Server:
+def _start(
+    api: RoomServer,
+    tunables: dict[str, Any],
+    subpackages: tuple[str, ...],
+    horizon_ms: int = SOON_MS,
+) -> Server:
     admin = RoomAdminApi(api)
     config = {"subpackages": list(subpackages), "tunables": tunables}
     module = UsirModule(
@@ -1503,5 +1785,5 @@ def _start(api: RoomServer, tunables: dict[str, Any], subpackages: tuple[str, ..
     assert resolve(module.started)
     _hold_to_the_contracts(module.ctx.router)
     server = Server(api, module, admin, subpackages, dict(tunables))
-    server.settle()  # the start-up full pass
+    server.settle(horizon_ms=horizon_ms)  # the start-up full pass
     return server

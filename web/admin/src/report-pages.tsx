@@ -5,6 +5,8 @@
 // records, and it stays in this component's state until the entry is closed; so do the
 // pictures and files in it, each on a request of its own (evidence.tsx). What reporters,
 // senders and operators wrote is only ever rendered as text.
+// Whoever reported something gets its number from the app, the only trace that they have
+// of it, and asks the operator with it: so a report can be looked up by its number.
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
@@ -20,6 +22,7 @@ import {
   type ReportPage,
   type ReportState,
   type ReportSummary,
+  validReportId,
 } from "./reports.ts";
 import {
   adminNotice,
@@ -31,6 +34,7 @@ import {
   OUTCOME_LABELS,
   REPORT_TEXT as R,
   reasonLabel,
+  reportLookupNotice,
 } from "./strings.ts";
 import { Failure, NoteForm, useFailure } from "./ui.tsx";
 
@@ -40,9 +44,114 @@ export interface ReportsPageProps {
   onSessionEnded: () => void;
 }
 
+interface Filters {
+  state: ReportState;
+  origin: ReportOrigin | "";
+}
+
 export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
-  const [state, setState] = useState<ReportState>("open");
-  const [origin, setOrigin] = useState<ReportOrigin | "">("");
+  const [filters, setFilters] = useState<Filters>({ state: "open", origin: "" });
+  const [found, setFound] = useState<Report | null>(null);
+  return (
+    <>
+      <ReportLookup api={api} onSessionEnded={onSessionEnded} onFound={setFound} />
+      {found === null ? (
+        <ReportList
+          api={api}
+          onSessionEnded={onSessionEnded}
+          filters={filters}
+          onFilters={setFilters}
+        />
+      ) : (
+        <section class="found">
+          <ReportEntry
+            key={found.report_id}
+            summary={found}
+            opened={found}
+            api={api}
+            onSessionEnded={onSessionEnded}
+            onChanged={setFound}
+          />
+          <p class="actions">
+            <button type="button" onClick={() => setFound(null)}>
+              {R.backToList}
+            </button>
+          </p>
+        </section>
+      )}
+    </>
+  );
+}
+
+function ReportLookup({
+  api,
+  onSessionEnded,
+  onFound,
+}: {
+  api: AdminApi;
+  onSessionEnded: () => void;
+  /** The report with the number, or null while there is none. */
+  onFound: (report: Report | null) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { failure, fail, clear } = useFailure(onSessionEnded, reportLookupNotice);
+
+  const find = async () => {
+    const id = draft.trim();
+    clear();
+    onFound(null);
+    if (!validReportId(id)) {
+      setProblem(R.badId);
+      return;
+    }
+    setProblem(null);
+    setBusy(true);
+    try {
+      onFound((await api.call<ReportAnswer>("GET", `/reports/${segment(id)}`)).report);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section>
+      <h3>{R.lookup}</h3>
+      <form
+        class="add"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void find();
+        }}
+      >
+        <label>
+          {R.idLabel}{" "}
+          <input
+            value={draft}
+            placeholder={R.idPlaceholder}
+            autocomplete="off"
+            spellcheck={false}
+            onInput={(event) => setDraft((event.currentTarget as HTMLInputElement).value)}
+          />
+        </label>{" "}
+        <button type="submit" disabled={busy}>
+          {R.find}
+        </button>
+      </form>
+      <Failure text={problem ?? failure} />
+    </section>
+  );
+}
+
+function ReportList({
+  api,
+  onSessionEnded,
+  filters: { state, origin },
+  onFilters,
+}: ReportsPageProps & { filters: Filters; onFilters: (filters: Filters) => void }) {
   const [items, setItems] = useState<ReportSummary[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -107,7 +216,9 @@ export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
           {C.state}{" "}
           <select
             value={state}
-            onChange={(event) => setState(event.currentTarget.value as ReportState)}
+            onChange={(event) =>
+              onFilters({ state: event.currentTarget.value as ReportState, origin })
+            }
           >
             <option value="open">{C.open}</option>
             <option value="resolved">{C.resolved}</option>
@@ -117,7 +228,9 @@ export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
           {R.origin}{" "}
           <select
             value={origin}
-            onChange={(event) => setOrigin(event.currentTarget.value as ReportOrigin | "")}
+            onChange={(event) =>
+              onFilters({ state, origin: event.currentTarget.value as ReportOrigin | "" })
+            }
           >
             <option value="">{C.all}</option>
             <option value="local">{ORIGIN_LABELS.local}</option>
@@ -156,17 +269,20 @@ export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
 
 function ReportEntry({
   summary,
+  opened = null,
   api,
   onSessionEnded,
   onChanged,
 }: {
   summary: ReportSummary;
+  /** Its details, to begin with these open. */
+  opened?: Report | null;
   api: AdminApi;
   onSessionEnded: () => void;
   onChanged: (report: Report) => void;
 }) {
-  const [report, setReport] = useState<Report | null>(null);
-  const [open, setOpen] = useState(false);
+  const [report, setReport] = useState<Report | null>(opened);
+  const [open, setOpen] = useState(opened !== null);
   const { failure, fail, clear } = useFailure(onSessionEnded, adminNotice);
   const path = `/reports/${segment(summary.report_id)}`;
 
@@ -319,6 +435,7 @@ function ReportDetails({
   const hasContent = shown?.some((item) => item.content !== undefined) ?? false;
   return (
     <div class="details">
+      <p class="ids">{R.id(report.report_id)}</p>
       {report.origin === "local" && (
         <p>{report.reporter === undefined ? R.reporterGone : R.reporter(report.reporter)}</p>
       )}

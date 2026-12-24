@@ -325,6 +325,21 @@ void main() {
     expect(keyStarting('invite.'), findsNothing);
   });
 
+  testWidgets('says that the two servers do not deal with each other', (
+    tester,
+  ) async {
+    final phone = _Phone();
+    phone.community.approvalError = MockCommunityErrors.blocked(
+      CommunityBlock.serverHere,
+    );
+    await pumpPage(tester, phone.core, _page);
+    await _scan(tester, _noors);
+    await tapOn(tester, _send);
+    // It is the server of the account, and not the one of the community.
+    expect(find.text('你的服务器不和这个账号的服务器来往，邀请不了。'), findsOneWidget);
+    expect(keyStarting('invite.'), findsNothing);
+  });
+
   testWidgets('says that the community is full', (tester) async {
     final phone = _Phone();
     phone.community.approvalError = full;

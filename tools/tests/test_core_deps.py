@@ -51,12 +51,13 @@ def test_sdk_deps_of_third_party_crates_are_fine() -> None:
     assert check_metadata(metadata(good_packages(), MEMBERS)) == []
 
 
-def test_modules_use_only_usir_types() -> None:
+def test_modules_use_only_usir_types_and_the_macro() -> None:
     packages = good_packages() + [
-        package("usir-p2p", deps=[("usir-types", None)]),
+        package("usir-p2p", deps=[("usir-types", None), ("usir-async-trait", None)]),
         package("usir-dm", deps=[("usir-p2p", None), ("usir-testkit", "dev")]),
     ]
-    errors = check_metadata(metadata(packages, MEMBERS + ["usir-p2p", "usir-dm"]))
+    packages.append(package("usir-async-trait"))
+    errors = check_metadata(metadata(packages, MEMBERS + ["usir-p2p", "usir-dm", "usir-async-trait"]))
     assert len(errors) == 1 and "usir-dm depends on usir-p2p" in errors[0]
 
 

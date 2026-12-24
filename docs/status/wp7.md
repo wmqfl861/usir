@@ -97,7 +97,9 @@
 
 - 界面上没有写死的文字，中英文齐全，由 CI 检查：`app/test/checks/source_rules_test.dart` 的 `has no texts in the code`，`tools/ci/app_checks.py` 的 l10n 一项。
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
-- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页，两边都跑；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面，先只对着 Mock 核心，等 WP3 和 WP4 实现之后两边都跑。
+- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；退出，把手机上的删掉。
+  - 对着真实的核心库时，连的是开发环境里真实的服务器（`app/integration_test/server_test.dart`），验证码从它的收件箱里取。电脑上用 `tests/e2e/wp7/app.sh`，编好核心库以后约 1 分钟；安卓模拟器上用 `tests/e2e/wp7/android_app.sh`，用安装包里的核心库。
+  - 真实的核心库还没有的两处先不走，做好以后去掉 `isWhole: false`：注册时当场设恢复密钥（先选“以后再说”），“我的”页上自己的名字和头像。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
 - 常规账号建立加密身份时出现没有备份和恢复密钥就无法恢复的提示；恢复密码和密钥文件的密码少于 12 个字符时不能继续：`app/test/features/recovery/recovery_page_test.dart`、`app/test/features/keys/key_file_test.dart`；备份文件的密码也一样：`app/test/features/backup/export_backup_page_test.dart`。
 - 用大陆手机号注册时出现实名提示：`app/test/features/account/address_page_test.dart`。

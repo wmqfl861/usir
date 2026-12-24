@@ -121,7 +121,7 @@ impl fmt::Debug for ReadOnlyCryptoStore {
     }
 }
 
-#[async_trait]
+#[async_trait_crate::async_trait]
 impl CryptoStore for ReadOnlyCryptoStore {
     type Error = CryptoStoreError;
 
