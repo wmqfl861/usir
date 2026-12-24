@@ -81,7 +81,7 @@ use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
-use crate::lists::{Lists, Told, Who};
+use crate::lists::{Lists, Told, Who, is_brought};
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
@@ -1720,7 +1720,7 @@ impl MatrixGateway for MatrixClient {
             .map_err(|e| sdk("read state", e))?;
         // The syncs always tell of the account's own membership.
         if event_type == StateEventType::RoomMember
-            && room.state() == RoomState::Joined
+            && is_brought(&room)
             && state_key != self.own_user()?.as_str()
             && !self.lists.vouches(&room, raw.is_some()).await?
         {

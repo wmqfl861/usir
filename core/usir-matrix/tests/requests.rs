@@ -1002,6 +1002,8 @@ impl Members {
                 to_one.answers(request)
             } else if request.contains("/sync") {
                 to_sync.answers(request)
+            } else if request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#.to_owned())
             } else if request.contains("/keys/upload") {
                 (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#.to_owned())
             } else {
@@ -1122,16 +1124,23 @@ fn members_that_only_the_whole_list_names_are_known() {
         assert_eq!(complete().await, (2, 1), "nothing can be missing");
         assert!(!test.syncs(no_news("s3")).await);
 
-        let limited = json!({ "timeline": { "events": [], "limited": true, "prev_batch": "p2" } });
-        assert!(!test.syncs(sync_with("s4", limited)).await);
-        assert_eq!((test.there().await, test.everybody().await.len()), (both, 2));
+        let limited = |token: &str, there: u32| {
+            let mut news = changes(there, &[]);
+            news["timeline"]["limited"] = json!(true);
+            sync_with(token, news)
+        };
+        assert!(!test.syncs(limited("s4", 2)).await);
+        assert_eq!((test.there().await, test.everybody().await.len()), (both.clone(), 2));
         assert_eq!(test.list.times(), 1, "the syncs tell of every change");
+        assert!(!test.syncs(limited("s5", 1)).await);
+        assert_eq!((test.there().await, test.list.times()), (both, 2), "one too many");
+        assert!(test.syncs(limited("s6", 1)).await);
         test.has(&[alice]);
-        assert_eq!(complete().await, (2, 2), "for a message that does not do");
-        assert!(test.syncs(no_news("s5")).await);
+        assert_eq!(complete().await, (2, 3), "for a message that does not do");
+        assert!(test.syncs(no_news("s7")).await);
         let left = changes(1, &[member(MALLORY, "$left", "leave")]);
-        assert!(!test.syncs(sync_with("s6", left)).await);
-        assert_eq!((test.there().await, test.list.times()), (only_alice, 2));
+        assert!(!test.syncs(sync_with("s8", left)).await);
+        assert_eq!((test.there().await, test.list.times()), (only_alice, 3));
     });
 }
 
@@ -1225,8 +1234,29 @@ fn a_list_from_before_the_account_came_back_does_not_count() {
     });
 }
 
+/// Before a sync has brought a room that the account came to, nothing would
+/// go with the list of its members. Whoever wants it gets it after that one.
+#[test]
+fn the_list_of_a_new_room_comes_after_the_sync_that_brings_it() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        test.has(&[ALICE, BOB].map(|user| member(user, "$list", "join")));
+        test.client.join(&Members::room()).await.expect("join");
+        assert_eq!(test.everybody().await, BTreeMap::new());
+        assert!(!test.syncs(no_news("s0")).await);
+        assert_eq!(test.list.times(), 0);
+
+        assert!(!test.syncs(came_to_the_room(2)).await);
+        test.asked().await;
+        assert_eq!(test.everybody().await, ids(&[(ALICE, "$list"), (BOB, "$list")]));
+        assert!(test.syncs(no_news("s2")).await);
+        assert_eq!(test.list.times(), 1);
+    });
+}
+
 /// Who left the room while the account was not in it, no sync says. What the
-/// client has from before does not count then, however many it knows.
+/// client has from before does not count once a sync has brought the room
+/// again, however many it knows.
 #[test]
 fn who_left_while_the_account_was_away_is_not_there() {
     usir_testkit::block_on(async {
@@ -1237,6 +1267,10 @@ fn who_left_while_the_account_was_away_is_not_there() {
         let left = json!({ "timeline": { "events": [member(ALICE, "$out", "leave")] } });
         let left = json!({ "next_batch": "s2", "rooms": { "leave": { Members::room().as_str(): left } } });
         assert!(!test.syncs(left.to_string()).await);
+        test.client.join(&Members::room()).await.expect("join");
+        assert_eq!(test.there().await, Ok([BOB, MALLORY].map(ToOwned::to_owned).to_vec()));
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("join"))));
+        assert_eq!((test.list.times(), test.one.times()), (0, 0));
         let back = member(ALICE, "$back", "join");
         let mut news = changes(2, std::slice::from_ref(&back));
         news["timeline"]["limited"] = json!(true);

@@ -12,7 +12,9 @@
 //! ([`Lists::complete`]), and when somebody reads it ([`Lists::read`]).
 //! Readers do not wait for long. They go on with what is here, and a later
 //! sync tells them that the list has come
-//! ([`usir_types::matrix::SyncItem::Members`]).
+//! ([`usir_types::matrix::SyncItem::Members`]). In the same way they get the
+//! list of a room that the account has just come to, after the sync that
+//! brings the room.
 //!
 //! The server may have written the list before a sync that this device has
 //! taken in when the list comes. The SDK would store it over what the sync
@@ -156,7 +158,7 @@ impl Lists {
         // As many as the server says there are. It has not said it yet of a
         // room that the account has only just joined.
         let there = room.active_members_count();
-        Ok(there > 0 && here.len() as u64 >= there)
+        Ok(there > 0 && here.len() as u64 == there)
     }
 
     /// Whether what this device has of another account in `room`, which its
@@ -188,6 +190,12 @@ impl Lists {
     /// `who`. Asks the server when somebody is missing, and does not wait for
     /// long. After an error the list can still come, without another call.
     pub(crate) async fn read(&self, room: &Room, who: Who) -> Result<()> {
+        if !is_brought(room) {
+            if who == Who::Everybody {
+                self.miss(room);
+            }
+            return Ok(());
+        }
         if self.has(room, who).await? {
             return Ok(());
         }
@@ -202,7 +210,7 @@ impl Lists {
     }
 
     /// Somebody has gone on without the whole list of `room`: after the next
-    /// sync the server is asked for it.
+    /// sync, or after the one that brings the room, the server is asked for it.
     pub(crate) fn miss(&self, room: &Room) {
         self.with(room, |list| {
             // Another one is on its way, or due after a pause.
@@ -214,13 +222,18 @@ impl Lists {
     /// Asks for the lists that somebody has gone on without, now that a sync
     /// has shown that the server is there.
     pub(crate) fn catch_up(&self, client: &Client) {
-        let is_needed = |room: &Room| room.state() == RoomState::Joined && !room.are_members_synced();
         let mut needed = Vec::new();
         for (room, list) in self.rooms().iter_mut() {
+            let room = client.get_room(room);
+            let Some(room) = room.filter(|room| room.state() == RoomState::Joined) else {
+                list.is_missed = false;
+                continue;
+            };
             let last = list.last.as_ref();
             let is_due = last.is_some_and(|last| last.has_failed() && self.is_over(last));
-            if std::mem::take(&mut list.is_missed) || is_due {
-                needed.extend(client.get_room(room).filter(is_needed));
+            if (list.is_missed || is_due) && is_brought(&room) {
+                list.is_missed = false;
+                needed.extend((!room.are_members_synced()).then_some(room));
             }
         }
         for room in needed {
@@ -240,7 +253,7 @@ impl Lists {
 
     /// While this is there, the SDK can ask for the list of `room` itself.
     pub(crate) fn asking(&self, room: &Room) -> Asking {
-        self.told.asking(room.room_id())
+        self.told.asking(room.room_id(), !room.is_state_fully_synced())
     }
 
     /// As for all of the client: without a clock no time passes.
@@ -279,10 +292,16 @@ impl Lists {
     }
 }
 
+/// Whether a sync has brought `room` since the account came there. Until then
+/// this device has nothing of it, or what it had of an earlier stay.
+pub(crate) fn is_brought(room: &Room) -> bool {
+    room.state() == RoomState::Joined && room.is_state_fully_synced()
+}
+
 /// Has the SDK ask for all members of `room` and take them in.
 async fn ask(room: Room, told: Arc<Told>) -> Result<()> {
     loop {
-        let asking = told.asking(room.room_id());
+        let asking = told.asking(room.room_id(), !room.is_state_fully_synced());
         let answer = room.sync_members().await;
         if !asking.is_void() {
             return answer.map_err(|e| sdk("read members", e));
@@ -320,6 +339,8 @@ struct Asked {
     /// Each has its own.
     number: u64,
     room: OwnedRoomId,
+    /// No sync had brought the room yet since the account came there.
+    is_early: bool,
     /// The accounts that syncs have told of since.
     told: BTreeSet<String>,
     /// The account of this device was among them, and may have left the room
@@ -332,12 +353,13 @@ impl Told {
         self.requests.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn asking(self: &Arc<Self>, room: &RoomId) -> Asking {
+    fn asking(self: &Arc<Self>, room: &RoomId, is_early: bool) -> Asking {
         let mut requests = self.requests();
         let number = requests.last().map_or(0, |last| last.number + 1);
         requests.push(Asked {
             number,
             room: room.to_owned(),
+            is_early,
             told: BTreeSet::new(),
             is_void: false,
         });
@@ -365,10 +387,23 @@ impl Told {
         for (room, _) in lists_in(&changes) {
             if changes.room_infos.get(room).is_some_and(RoomInfo::are_members_synced) {
                 // Without this the list comes once more.
-                let _ = Note::Whole.write(store, room).await;
+                let _ = self.note_of_list(room).write(store, room).await;
             }
         }
         Ok(())
+    }
+
+    /// The note for the whole list of `room` that has just come.
+    fn note_of_list(&self, room: &RoomId) -> Note {
+        let requests = self.requests();
+        let asked = requests.iter().find(|asked| asked.room == *room);
+        // Of a room that is new to the device a sync does not tell who has
+        // been removed since the list.
+        if asked.is_some_and(|asked| asked.is_early) {
+            Note::Old
+        } else {
+            Note::Whole
+        }
     }
 
     /// Takes in what the sync `changes` tells.
@@ -439,8 +474,8 @@ enum Note {
     /// The whole list has come since the account came to the room, and the
     /// syncs have told of every change of it.
     Whole,
-    /// The account was in the room before. Whoever left while it was away can
-    /// still be in the list.
+    /// It is from before the first sync since the account came to the room, or
+    /// from an earlier stay there. Whoever has left since can still be in it.
     Old,
 }
 
@@ -661,7 +696,7 @@ mod tests {
 
             // From before somebody asked: the list is newer.
             assert_eq!(device.saves(&says(room(), "$1", &[BOB]), room()).await.unwrap(), [BOB]);
-            let asking = device.told.asking(room());
+            let asking = device.told.asking(room(), false);
             assert_eq!(device.saves(&list, room()).await.unwrap(), [BOB, CAROL]);
 
             // Another room says nothing about this one, and a sync is stored
@@ -676,7 +711,7 @@ mod tests {
                 assert_eq!(device.saves(&news, room()).await.unwrap(), [BOB, DAVE]);
             }
             // The answer is the one to the first who asked.
-            let later = device.told.asking(room());
+            let later = device.told.asking(room(), false);
             assert_eq!(device.saves(&list, room()).await.unwrap(), [CAROL]);
             let list_of_other = whole_list(other, &[BOB, CAROL]);
             assert_eq!(device.saves(&list_of_other, other).await.unwrap(), [BOB, CAROL]);
@@ -698,7 +733,7 @@ mod tests {
             let joined = device.saves(&news(room(), vec![is_in(ME, "$1")]), room()).await;
             assert!(joined.is_some());
             assert_eq!(device.note(room()).await, None);
-            let asking = device.told.asking(room());
+            let asking = device.told.asking(room(), false);
             assert!(device.saves(&list, room()).await.is_some());
             assert_eq!(device.note(room()).await, Some(Note::Whole));
 
@@ -719,7 +754,7 @@ mod tests {
             assert_eq!(device.saves(&list, room()).await, None);
             assert!(asking.is_void());
             // For whoever asks from now on it could still be that answer.
-            let again = device.told.asking(room());
+            let again = device.told.asking(room(), false);
             assert_eq!(device.saves(&list, room()).await, None);
             drop(asking);
             assert!(!again.is_void());
@@ -757,6 +792,31 @@ mod tests {
             &is_in(ME, "$2")
         ));
         assert!(!super::stayed(None, &raw(&first)));
+    }
+
+    /// The first sync that brings the room tells of those who write what it
+    /// brings, not of whoever was removed just before.
+    #[test]
+    fn a_list_from_before_the_first_sync_is_not_whole_for_long() {
+        block_on(async {
+            let device = Device::new();
+            let list = whole_list(room(), &[ME, BOB]);
+            let early = device.told.asking(room(), true);
+            assert!(device.saves(&list, room()).await.is_some());
+            drop(early);
+            assert_eq!(device.note(room()).await, Some(Note::Old));
+            assert!(
+                device
+                    .saves(&news(room(), vec![is_in(ME, "$list")]), room())
+                    .await
+                    .is_some()
+            );
+            assert_eq!(device.note(room()).await, Some(Note::Old));
+
+            let _asking = device.told.asking(room(), false);
+            assert!(device.saves(&list, room()).await.is_some());
+            assert_eq!(device.note(room()).await, Some(Note::Whole));
+        });
     }
 
     /// Only the answer to whoever asked for all members is the whole list.
