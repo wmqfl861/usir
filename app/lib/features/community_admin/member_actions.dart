@@ -25,6 +25,7 @@ class MemberActions extends StatefulWidget {
     required this.community,
     required this.member,
     required this.readOnly,
+    required this.onDone,
     required this.onOut,
   });
 
@@ -37,9 +38,13 @@ class MemberActions extends StatefulWidget {
   /// Whether nothing can be changed now.
   final bool readOnly;
 
-  /// Called once the user has taken [member] out of the community, with what
-  /// to say about it. The list of members can know that before, and then this
-  /// widget is gone by now.
+  /// Called once the user has changed something about [member], with what to
+  /// say about it. The list of members can know that before, and then this
+  /// widget may be gone by now: what stands above it on the page has changed.
+  final void Function(String said) onDone;
+
+  /// Called in place of [onDone] once the user has taken [member] out of the
+  /// community.
   final void Function(String said) onOut;
 
   @override
@@ -85,11 +90,12 @@ class _MemberActionsState extends State<MemberActions> {
     required String done,
   }) async {
     final core = CoreScope.of(context);
+    final onDone = widget.onDone;
     _row = row;
     final changed = await _change.run(
       () => changeCommunity(core, _communityId, change),
     );
-    if (changed && mounted) toast(context, done);
+    if (changed) onDone(done);
   }
 
   Future<void> _onMute() async {

@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/conversation/conversation_view.dart';
 import 'package:usir_app/features/conversation/input_bar.dart';
@@ -312,6 +313,103 @@ void main() {
     expect(_closed, findsNothing);
     expect(_input, findsOneWidget);
     expect(find.text('已取消拉黑'), findsOneWidget);
+  });
+
+  testWidgets('what the user did is told when the list knows it before', (
+    tester,
+  ) async {
+    final chats = LateChats(chats: [chatWith(blocked: true)]);
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('chat.unblock'));
+    expect(key('chat.unblock'), findsNothing);
+    expect(find.text('已取消拉黑'), findsNothing);
+    chats.answer.complete();
+    await settle(tester);
+    expect(find.text('已取消拉黑'), findsOneWidget);
+    expect(find.byType(PrivateChatPage), findsOneWidget);
+  });
+
+  testWidgets('closes when the chat is gone before the answer', (tester) async {
+    for (final (chat, button, said) in [
+      (
+        chatWith(state: ChatState.requested, request: requestOf()),
+        'chat.withdraw',
+        '已撤回请求',
+      ),
+      (
+        chatWith(state: ChatState.incoming, request: requestOf()),
+        'request.decline',
+        '已拒绝',
+      ),
+      (
+        chatWith(state: ChatState.incoming, request: requestOf()),
+        'request.block',
+        '已拉黑',
+      ),
+    ]) {
+      final chats = LateChats(chats: [chat]);
+      await pumpPage(tester, signedIn(chats), _page);
+      await tapOn(tester, key(button));
+      if (agree.evaluate().isNotEmpty) await tapOn(tester, agree);
+      expect(chats.chats, isEmpty, reason: button);
+      // Until then the page stays as it was.
+      expect(key(button), findsOneWidget, reason: button);
+      expect(find.text(said), findsNothing, reason: button);
+
+      chats.answer.complete();
+      await settle(tester);
+      expect(belowPage, findsOneWidget, reason: button);
+      expect(find.byType(PrivateChatPage), findsNothing, reason: button);
+      expect(find.text(said), findsOneWidget, reason: button);
+    }
+  });
+
+  testWidgets('a request that the user accepts becomes the chat', (
+    tester,
+  ) async {
+    final chats = LateChats(
+      chats: [chatWith(state: ChatState.incoming, request: requestOf())],
+    );
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('request.accept'));
+    expect(find.byType(RequestPage), findsNothing);
+    expect(_input, findsOneWidget);
+    chats.answer.complete();
+    await settle(tester);
+    expect(_input, findsOneWidget);
+    await goBack(tester);
+    expect(belowPage, findsOneWidget);
+  });
+
+  testWidgets('a request that its sender takes back is said to be gone', (
+    tester,
+  ) async {
+    final core = _core(
+      chatWith(state: ChatState.incoming, request: requestOf()),
+    );
+    await pumpPage(tester, core, _page);
+    await core.chatsApi.deleteChat(chatId: 'chat');
+    await settle(tester);
+    expect(find.text('这个请求已经不在了'), findsOneWidget);
+  });
+
+  testWidgets('a chat that cannot be deleted stays with the error', (
+    tester,
+  ) async {
+    final chats = LateChats(
+      chats: [chatWith(state: ChatState.requested, request: requestOf())],
+    )..error = MockErrors.storageFull;
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('chat.withdraw'));
+    await tapOn(tester, agree);
+    chats.answer.complete();
+    await settle(tester);
+    expect(find.byType(PrivateChatPage), findsOneWidget);
+    expect(find.textContaining('空间'), findsOneWidget);
+    // The page follows the list again.
+    chats.answerRequest('chat', accepted: true);
+    await settle(tester);
+    expect(_input, findsOneWidget);
   });
 
   testWidgets('an alert that stops the chat is in place of the field', (

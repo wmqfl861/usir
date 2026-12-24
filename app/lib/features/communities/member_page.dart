@@ -66,6 +66,10 @@ class _MemberPageState extends State<MemberPage> {
     super.dispose();
   }
 
+  void _onDone(String said) {
+    if (mounted) toast(context, said);
+  }
+
   void _onOut(String said) {
     if (!mounted) return;
     toast(context, said);
@@ -159,6 +163,7 @@ class _MemberPageState extends State<MemberPage> {
               community: community,
               member: member,
               readOnly: readOnly,
+              onDone: _onDone,
               onOut: _onOut,
             ),
           Section(

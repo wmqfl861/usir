@@ -200,11 +200,17 @@ class TestCommunity extends MockCommunity {
   /// What a new picture waits for, if anything, as on a slow network.
   Completer<void>? upload;
 
+  /// What the answer to a change waits for, if anything. The change shows
+  /// before that, as it may with the real core library.
+  Completer<void>? answer;
+
   @override
   Future<ChangeEffect> change({required CommunityChange change}) async {
     changes.add(change);
     if (change is CommunityChange_Picture) await upload?.future;
-    return super.change(change: change);
+    final effect = await super.change(change: change);
+    await answer?.future;
+    return effect;
   }
 
   @override

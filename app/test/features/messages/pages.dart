@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
@@ -125,6 +126,51 @@ Future<ChatSettings> settingsOf(
   await tester.pump();
   unawaited(subscription.cancel());
   return found!;
+}
+
+/// Private chats that answer only after the list has changed, as the real core
+/// library may do.
+class LateChats extends MockChatsApi {
+  LateChats({super.chats});
+
+  /// What the answers wait for.
+  final answer = Completer<void>();
+
+  /// The answer to everything, if anything. Then nothing changes.
+  UsirError? error;
+
+  Future<void> _late(Future<void> Function() act) async {
+    final error = this.error;
+    if (error == null) await act();
+    await answer.future;
+    if (error != null) throw error;
+  }
+
+  @override
+  Future<void> acceptRequest({required String chatId, required bool hideIp}) =>
+      _late(() => super.acceptRequest(chatId: chatId, hideIp: hideIp));
+
+  @override
+  Future<void> declineRequest({required String chatId}) =>
+      _late(() => super.declineRequest(chatId: chatId));
+
+  @override
+  Future<void> deleteChat({required String chatId}) =>
+      _late(() => super.deleteChat(chatId: chatId));
+
+  /// A request that waits for the user's answer goes with it.
+  @override
+  Future<void> blockPeer({required String chatId}) => _late(() async {
+    await super.blockPeer(chatId: chatId);
+    final chat = chats.firstWhere((chat) => chat.chatId == chatId);
+    if (chat.state == ChatState.incoming) {
+      await super.declineRequest(chatId: chatId);
+    }
+  });
+
+  @override
+  Future<void> unblockPeer({required String chatId}) =>
+      _late(() => super.unblockPeer(chatId: chatId));
 }
 
 /// Private chats that never answer, as while the core library starts.
