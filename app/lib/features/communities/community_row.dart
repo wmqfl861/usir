@@ -70,10 +70,13 @@ class CommunityRow extends StatelessWidget {
     );
   }
 
-  /// What waits for the user, or what the user waits for.
+  /// What is the matter with it, what waits for the user, and what the user
+  /// waits for.
   List<(String, Tone)> _waiting(BuildContext context) {
     final texts = CommunitiesLocalizations.of(context);
     return [
+      if (community.dissolvesAtMs != null)
+        (texts.communitiesClosing, Tone.warning),
       if (community.applications > 0)
         (texts.communitiesToReview(community.applications), Tone.info),
       if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))

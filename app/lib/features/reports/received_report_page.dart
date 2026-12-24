@@ -40,6 +40,7 @@ class ReceivedReportPage extends StatelessWidget {
       Widget frame(Widget body) => AdminPage.custom(
         community: community,
         title: texts.reportsReport,
+        whileClosing: true,
         body: body,
       );
       if (community.role == CommunityRole.member) {
@@ -107,6 +108,7 @@ class _ReceivedState extends State<_Received> {
     return AdminPage(
       community: community,
       title: texts.reportsReport,
+      whileClosing: true,
       children: [
         if (report.unconfirmed)
           NoticeCard(

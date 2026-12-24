@@ -1022,19 +1022,13 @@
   "@conversationMutedAll": {
     "description": "In place of the field for writing."
   },
+  "conversationCommunityClosing": "社群正在关闭，不能再发言",
+  "@conversationCommunityClosing": {
+    "description": "In place of the field for writing, while the operator of the server is closing the community. Above the messages stands when it is dissolved."
+  },
   "conversationMuted": "你被禁言了，{time} 之后可以发言",
   "@conversationMuted": {
     "description": "In place of the field for writing.",
-    "placeholders": {
-      "time": {
-        "type": "String",
-        "example": "2026年7月2日 14:30"
-      }
-    }
-  },
-  "conversationCommunityClosing": "社群正在关闭，{time} 解散，不能再发言",
-  "@conversationCommunityClosing": {
-    "description": "In place of the field for writing, while the operator of the server closes the community. The time is when it is dissolved.",
     "placeholders": {
       "time": {
         "type": "String",

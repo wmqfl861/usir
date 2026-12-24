@@ -6,6 +6,7 @@ import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../communities/community_parts.dart';
 import '../communities/community_value.dart';
 import '../communities/l10n/communities_localizations.dart';
 import '../communities/members_page.dart';
@@ -75,7 +76,13 @@ class ManagePage extends StatelessWidget {
     return AdminPage(
       community: community,
       title: texts.adminManage,
+      whileClosing: true,
       children: [
+        if (community.dissolvesAtMs case final dissolvesAtMs?)
+          ClosingNotice.inside(
+            key: const Key('manage.closing'),
+            dissolvesAtMs: dissolvesAtMs,
+          ),
         ...rejectionNotices(community),
         Section(
           children: [
@@ -121,36 +128,42 @@ class ManagePage extends StatelessWidget {
               ),
           ],
         ),
-        Section(
-          children: [
-            SectionRow(
-              key: const Key('manage.members'),
-              title: CommunitiesLocalizations.of(context).communitiesMembers,
-              subtitle: texts.adminMembersRowText(community.role.name),
-              onTap: () => openPage<void>(
-                context,
-                MembersPage(communityId: communityId),
-              ),
-            ),
-            if (actions.contains(CommunityAction.muteAll))
+        // Nobody has a say over them while it is being closed.
+        if (community.dissolvesAtMs == null)
+          Section(
+            children: [
               SectionRow(
-                key: const Key('manage.mute'),
-                title: texts.adminMute,
-                subtitle: texts.adminMuteRowText,
-                value: isMutedAll(community) ? texts.adminMuteAllOn : null,
-                onTap: () =>
-                    openPage<void>(context, MutePage(communityId: communityId)),
+                key: const Key('manage.members'),
+                title: CommunitiesLocalizations.of(context).communitiesMembers,
+                subtitle: texts.adminMembersRowText(community.role.name),
+                onTap: () => openPage<void>(
+                  context,
+                  MembersPage(communityId: communityId),
+                ),
               ),
-            if (actions.contains(CommunityAction.manageBans))
-              SectionRow(
-                key: const Key('manage.bans'),
-                title: texts.adminBans,
-                subtitle: texts.adminBansRowText,
-                onTap: () =>
-                    openPage<void>(context, BansPage(communityId: communityId)),
-              ),
-          ],
-        ),
+              if (actions.contains(CommunityAction.muteAll))
+                SectionRow(
+                  key: const Key('manage.mute'),
+                  title: texts.adminMute,
+                  subtitle: texts.adminMuteRowText,
+                  value: isMutedAll(community) ? texts.adminMuteAllOn : null,
+                  onTap: () => openPage<void>(
+                    context,
+                    MutePage(communityId: communityId),
+                  ),
+                ),
+              if (actions.contains(CommunityAction.manageBans))
+                SectionRow(
+                  key: const Key('manage.bans'),
+                  title: texts.adminBans,
+                  subtitle: texts.adminBansRowText,
+                  onTap: () => openPage<void>(
+                    context,
+                    BansPage(communityId: communityId),
+                  ),
+                ),
+            ],
+          ),
         if (SettingsSection.hasAny(community))
           SettingsSection(community: community, readOnly: readOnly),
         if (actions.contains(CommunityAction.manageFiles))

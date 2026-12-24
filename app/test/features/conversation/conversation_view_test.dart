@@ -1079,7 +1079,7 @@ void main() {
         NoSendReason.communityClosing(
           dissolvesAtMs: DateTime(2026, 7, 2, 14, 30).millisecondsSinceEpoch,
         ),
-        '社群正在关闭，2026年7月2日 14:30 解散，不能再发言',
+        '社群正在关闭，不能再发言',
       ),
       ('not in it', const NoSendReason.notInChannel(), '你不在这个频道里，不能发言'),
       ('read-only', const NoSendReason.accountReadOnly(), '这台手机现在只能查看，不能发送。'),

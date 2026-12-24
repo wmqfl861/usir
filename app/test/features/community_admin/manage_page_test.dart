@@ -48,6 +48,14 @@ TestCommunities _communities({
   ],
 );
 
+/// [_communities], while the operator closes [hiking], for the user as its
+/// owner.
+TestCommunities _closing() {
+  final communities = _communities(role: CommunityRole.owner);
+  communities.inside.close(dissolvesAtMs: dissolution);
+  return communities;
+}
+
 /// The number next to a row.
 int? _count(WidgetTester tester, String row) {
   final badge = find.descendant(
@@ -313,6 +321,91 @@ void main() {
       said,
       hasLength(CommunityPart.values.length + RejectReason.values.length),
     );
+  });
+
+  pageGolden(
+    'manage_closing',
+    page: () => _page,
+    core: () => signedIn(_closing()),
+  );
+  pageGolden(
+    'manage_closing_page',
+    page: () => const MutePage(communityId: hiking),
+    core: () => signedIn(_closing()),
+  );
+
+  testWidgets('has only the end of a community that is being closed', (
+    tester,
+  ) async {
+    final communities = _communities(role: CommunityRole.owner);
+    await pumpPage(tester, signedIn(communities), _page);
+    expect(key('manage.closing'), findsNothing);
+    expect(key('manage.mute'), findsOneWidget);
+
+    communities.inside.close(dissolvesAtMs: dissolution);
+    await settle(tester);
+    expect(
+      find.descendant(
+        of: key('manage.closing'),
+        matching: find.textContaining('2026年7月8日 14:30 解散，在那之前可能撤销'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      [
+        for (final row in tester.widgetList<SectionRow>(
+          find.byType(SectionRow),
+        ))
+          row.key,
+      ],
+      const [Key('manage.reports'), Key('manage.dissolve')],
+    );
+    await tapOn(tester, key('manage.reports'));
+    expect(find.byType(ReceivedReportsPage), findsOneWidget);
+    expect(key('admin.closing'), findsNothing);
+    await goBack(tester);
+
+    // Those who run it can no longer write to its members, but end it now.
+    await tapOn(tester, key('manage.dissolve'));
+    await tapOn(tester, key('dissolve.know'));
+    await tapOn(tester, key('setting.dissolve'));
+    expect(communities.state, isA<CommunityState_Dissolved>());
+  });
+
+  testWidgets('says on every page why nothing is managed any more', (
+    tester,
+  ) async {
+    final community = _communities(role: CommunityRole.owner).inside.current;
+    for (final page in [
+      const ApplicationsPage(communityId: hiking),
+      const InvitePage(communityId: hiking),
+      const WaitingPage(communityId: hiking),
+      const MutePage(communityId: hiking),
+      const BansPage(communityId: hiking),
+      const FileUsagePage(communityId: hiking),
+      const EditChannelsPage(communityId: hiking),
+      EditProfilePage(community: community),
+      const JoinModePage(communityId: hiking),
+      JoinQuestionPage(community: community),
+      const RetentionPage(communityId: hiking),
+      ListingPage(community: community),
+      const TransferPage(communityId: hiking),
+    ]) {
+      final communities = _communities(role: CommunityRole.owner);
+      await pumpPage(tester, signedIn(communities), page);
+      expect(key('admin.closing'), findsNothing, reason: '$page');
+      communities.inside.close(dissolvesAtMs: dissolution);
+      await settle(tester);
+      expect(
+        find.descendant(
+          of: key('admin.closing'),
+          matching: find.textContaining('2026年7月8日 14:30 解散'),
+        ),
+        findsOneWidget,
+        reason: '$page',
+      );
+      expect(find.byType(UsirButton), findsNothing, reason: '$page');
+    }
   });
 
   testWidgets('is over for somebody who is no longer an admin', (tester) async {

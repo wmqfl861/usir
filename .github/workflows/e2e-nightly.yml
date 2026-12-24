@@ -471,7 +471,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-
       - uses: actions/cache/restore@v6
         with:

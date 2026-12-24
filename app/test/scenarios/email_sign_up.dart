@@ -7,19 +7,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
-import 'package:usir_app/design/design.dart';
-import 'package:usir_app/features/backup/made_up_secret.dart';
 
 import '../support/core_harness.dart';
 import 'first_start.dart';
-import 'three_tabs.dart';
+import 'new_account.dart';
 
 /// Signs up with [address] on [server], or on the official one, with
 /// [core], which has no account yet; [code] gets the code from the message.
-/// Keeps a recovery key, then goes through the three tabs.
-///
-/// Without [keepsRecoveryKey] that is left for later: the real core library
-/// cannot make one yet.
+/// Then starts using the account ([startUsing]).
 Future<void> emailSignUp(
   WidgetTester tester,
   UsirApp core, {
@@ -41,43 +36,5 @@ Future<void> emailSignUp(
 
   // With its last digit the code goes off on its own.
   await type('code.field', await code());
-  await pumpUntilFound(tester, find.text('账号建好了'));
-  await tap('newAccount.next');
-
-  if (keepsRecoveryKey) {
-    await _keepRecoveryKey(tester);
-  } else {
-    await tap('recovery.later');
-    await tap('dialog.confirm');
-  }
-
-  // The pages above the tabs close.
-  await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
-  await tester.pumpAndSettle();
-  await visitTabs(tester);
-}
-
-Future<void> _keepRecoveryKey(WidgetTester tester) async {
-  Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
-
-  await tap('recovery.makeKey');
-  final shown = find.byKey(const Key('recovery.key'));
-  await pumpUntilFound(tester, shown);
-  await tester.pumpAndSettle();
-  final recoveryKey = tester.widget<MadeUpSecret>(shown).secret;
-  await tester.enterText(
-    find.byKey(const Key('recovery.end')),
-    TypeBackField.endOf(recoveryKey),
-  );
-  // The core library makes the account's encryption identity first.
-  await pumpUntilFound(
-    tester,
-    find.byWidgetPredicate(
-      (widget) =>
-          widget is UsirButton &&
-          widget.key == const Key('recovery.set') &&
-          widget.onPressed != null,
-    ),
-  );
-  await tap('recovery.set');
+  await startUsing(tester, keepsRecoveryKey: keepsRecoveryKey);
 }

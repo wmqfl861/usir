@@ -15,11 +15,13 @@ import '../scenarios/change_settings.dart';
 import '../scenarios/delete_account.dart';
 import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
+import '../scenarios/google_sign_up.dart';
 import '../scenarios/key_sign_up.dart';
 import '../scenarios/log_out.dart';
 import '../scenarios/login_passphrase.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
+import '../support/mock_browser.dart';
 
 /// The phones on whose emulators the same scenarios run: here each brings only
 /// its own ways, such as how pages come and how lists scroll.
@@ -74,6 +76,16 @@ void main() {
     await keySignUp(tester, MockUsirApp());
     await deleteKeyIdentity(tester);
   });
+
+  testWidgets(
+    'signs up with a Google account and deletes it',
+    variant: _phones,
+    (tester) async {
+      final core = MockUsirApp();
+      await googleSignUp(tester, core, browser: mockBrowser(core));
+      await deleteGoogleAccount(tester);
+    },
+  );
 
   testWidgets('the Me tab follows the account', (tester) async {
     final phone = MockPhone.regular(userId: '@alice:usir.test');

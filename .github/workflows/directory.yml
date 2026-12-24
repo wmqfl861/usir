@@ -69,7 +69,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             server/directory/target
-          key: directory-${{ hashFiles('server/directory/rust-toolchain.toml') }}-${{ hashFiles('server/directory/Cargo.lock') }}
+          key: directory-${{ hashFiles('server/directory/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: directory-${{ hashFiles('server/directory/rust-toolchain.toml') }}-
       - name: rustfmt
         run: cargo fmt --check
@@ -79,12 +79,13 @@ jobs:
         run: cargo test --locked --no-run
       - name: test
         run: cargo test --locked
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         working-directory: .
         run: tools/ci/prune_cargo_target.py server/directory/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index

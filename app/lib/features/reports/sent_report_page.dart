@@ -95,6 +95,7 @@ class SentReportPage extends StatelessWidget {
       Widget frame(Widget body) => AdminPage.custom(
         community: community,
         title: texts.reportsMine,
+        whileClosing: true,
         body: body,
       );
       return SentReportsValue(
@@ -196,6 +197,7 @@ class _SentState extends State<_Sent> {
     return AdminPage(
       community: community,
       title: texts.reportsMine,
+      whileClosing: true,
       children: [
         NoticeCard(
           key: const Key('report.status'),
