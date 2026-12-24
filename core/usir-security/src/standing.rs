@@ -32,7 +32,8 @@ pub enum Concern {
     /// Somebody used a key that this key identity has replaced, and the
     /// server showed that. It stays until the user has read about it.
     OldKeyUsed,
-    /// The secure storage does not give this device's key identity.
+    /// This device has lost the key of its key identity: nobody can read it
+    /// any more. While the phone is locked, nobody can tell.
     KeyUnreadable,
     /// A later version of the app stored this device's key identity.
     UpdateNeeded,

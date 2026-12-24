@@ -628,7 +628,8 @@ async fn the_key_of_a_key_identity_leaves_the_phone_with_the_login() {
         account.log_out(keep).await.unwrap();
         assert_eq!((stands(&account), phone.key().await), (after, None));
 
-        // The secure storage does not do it at first.
+        // The secure storage does not do it at first. Whose key it is goes
+        // last, as long as that is here the rest is not forgotten.
         let (phone, account) = keys_phone(&World::new()).await;
         phone.fail_at("delete identity.key");
         account.log_out(keep).await.unwrap_err();
@@ -653,7 +654,7 @@ async fn the_key_of_a_key_identity_leaves_the_phone_with_the_login() {
 #[tokio::test]
 async fn logging_out_once_more_deletes_what_was_left() {
     for keep in [false, true] {
-        for stuck in ["delete identity.key", "delete matrix."] {
+        for stuck in ["delete identity.seed", "delete identity.key", "delete matrix."] {
             let (phone, account) = keys_phone(&World::new()).await;
             phone.fail_at(stuck);
             for _ in 0..2 {
@@ -818,7 +819,7 @@ async fn an_account_that_cannot_be_opened_stays_until_the_user_decides() {
             let expected = if known { Phase::SignedIn } else { Phase::TakeoverPending };
             assert_eq!(stands(&account), (expected, None), "{what}");
             assert!(!has_note(&account).await, "{what}");
-            eventually(|| phone.places() == (1, 1, 3)).await;
+            eventually(|| phone.places() == (1, 1, 4)).await;
         }
 
         // Or they start over.
@@ -1093,6 +1094,7 @@ async fn a_power_cut_while_logging_out_leaves_nothing_behind() {
             }
             steps.push(step);
         }
-        assert_eq!(steps.len(), if keep { 4 } else { 6 }, "{steps:?}");
+        // Before and after the two parts of the key, and each of two secrets.
+        assert_eq!(steps.len(), if keep { 6 } else { 8 }, "{steps:?}");
     }
 }

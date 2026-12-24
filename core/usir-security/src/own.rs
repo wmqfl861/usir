@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! This device's key identity in the platform's secure storage: the seed of
-//! its current key, its account and its rotation chain, in one secret, so
-//! that they never get out of step.
+//! This device's key identity in the platform's secure storage. It is in two
+//! secrets, which are needed at different times:
 //!
-//! The secret is a version byte, the 16 bytes of the seed, and then the
-//! account ID and the chain as canonical JSON, and for a key that was made
-//! here and has not logged in yet the field `new` ([`New`]). The seed is not
-//! part of the JSON: reading it would leave copies in memory that nothing
-//! wipes.
+//! - [`SEED_NAME`]: the seed of the current key. Whoever has it has the
+//!   account, and only what the user does in the app needs it. So it can be
+//!   read only while the phone is unlocked
+//!   ([`SecretAccess::WhileUnlocked`]). A version byte and the 16 bytes;
+//!   reading it out of JSON would leave copies in memory that nothing wipes.
+//! - [`SECRET_NAME`]: what the servers know as well ([`Public`]). Messages
+//!   come in while the phone is locked too, and what they mean depends on
+//!   whose phone this is. A version byte, and then canonical JSON: the
+//!   account ID, the current key and the rotation chain, and for a key that
+//!   was made here and has not logged in yet the field `new` ([`New`]).
+//!
+//! The public part says that there is a key identity here, and whose. It is
+//! stored after the seed and deleted after it. So a seed alone is nobody's:
+//! the app was stopped before anybody could use it.
 
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
 use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, OwnKeyIdentity, codes};
-use usir_types::{ErrorKind, Result, SecretBytes, UserId, UsirError};
+use usir_types::secret_store::codes as store_codes;
+use usir_types::{ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, UserId, UsirError};
 
 use crate::account_id::{self, AccountIdError};
 use crate::canonical_json::{self, Object, Value};
@@ -22,11 +31,16 @@ use crate::seed::{IdentitySeed, SEED_BYTES};
 use crate::signed::has_fields;
 use crate::{b64, contacts};
 
-/// The name of the secret in the platform's secure storage.
+/// The name of the public part in the platform's secure storage.
 pub(crate) const SECRET_NAME: &str = "identity.key";
+/// The name of the seed there.
+pub(crate) const SEED_NAME: &str = "identity.seed";
 
-const VERSION: u8 = 1;
-const FIELDS: [&str; 2] = ["chain", "user_id"];
+/// In version 1 the seed was in front of the JSON. No phone of a user has it:
+/// that was before the first release.
+const VERSION: u8 = 2;
+const SEED_VERSION: u8 = 1;
+const FIELDS: [&str; 3] = ["chain", "key", "user_id"];
 const NEW: &str = "new";
 const NEW_FIELDS: [&str; 2] = ["backed_up", "language"];
 
@@ -135,49 +149,74 @@ impl OwnKey {
         RecoveryPassphrase::new(std::mem::take(&mut *passphrase)).map(RecoverySecret::Passphrase)
     }
 
-    /// The secret to store.
-    pub(crate) fn to_secret(&self) -> SecretBytes {
-        let mut public = Object::from([
+    /// The key identity on this device; `None` when there is none.
+    ///
+    /// Fails with `KEY_IDENTITY_UNREADABLE` when nobody can read it any more,
+    /// with `KEY_IDENTITY_NEWER` when a later version of the app stored it,
+    /// and with [`LOCKED`](store_codes::LOCKED) while the phone is locked.
+    /// Whatever else the secure storage fails with may pass as well.
+    pub(crate) async fn read(secrets: &dyn SecretStore) -> Result<Option<Self>> {
+        let Some(Public { own, new }) = Public::read(secrets).await? else {
+            return Ok(None);
+        };
+        let seed = read_seed(secrets).await?;
+        let seed = seed.filter(|seed| seed.identity_key().public_key() == own.chain.current_key());
+        let seed = seed.ok_or_else(unreadable)?;
+        Ok(Some(Self { own, seed, new }))
+    }
+
+    /// Stores it in place of what there is.
+    pub(crate) async fn store(&self, secrets: &dyn SecretStore) -> Result<()> {
+        match Public::read(secrets).await? {
+            Some(_) => store_seed(secrets, &self.seed).await?,
+            // Whatever seed there may be is nobody's.
+            None => put_seed(secrets, &self.seed).await?,
+        }
+        let public = Public {
+            own: self.own.clone(),
+            new: self.new,
+        };
+        secrets.put(SECRET_NAME, public.to_secret()).await
+    }
+}
+
+/// What there is to know about this device's key identity without its seed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Public {
+    pub(crate) own: Own,
+    pub(crate) new: Option<New>,
+}
+
+impl Public {
+    /// Reads it, also while the phone is locked; `None` when there is no key
+    /// identity here. Says nothing about whether the seed can be read, and
+    /// fails as [`OwnKey::read`] does.
+    pub(crate) async fn read(secrets: &dyn SecretStore) -> Result<Option<Self>> {
+        let secret = get(secrets, SECRET_NAME).await?;
+        secret.map(|secret| Self::from_secret(&secret)).transpose()
+    }
+
+    fn to_secret(&self) -> SecretBytes {
+        let mut object = Object::from([
             ("user_id".to_owned(), Value::from(self.own.user_id.as_str())),
+            ("key".to_owned(), Value::from(self.own.current_key().as_str())),
             ("chain".to_owned(), Value::Array(self.own.chain.statements().to_vec())),
         ]);
-        public.extend(self.new.map(|new| (NEW.to_owned(), new.to_json())));
-        let public = Value::Object(public)
+        object.extend(self.new.map(|new| (NEW.to_owned(), new.to_json())));
+        let text = Value::Object(object)
             .to_canonical()
             .expect("a chain that passed its checks is canonical JSON");
-        // At its full size at once, so that growing leaves no copy behind.
-        let mut bytes = Vec::with_capacity(1 + SEED_BYTES + public.len());
-        bytes.push(VERSION);
-        bytes.extend_from_slice(self.seed.expose());
-        bytes.extend_from_slice(public.as_bytes());
-        SecretBytes::new(bytes)
+        SecretBytes::new([&[VERSION], text.as_bytes()].concat())
     }
 
     /// Reads the secret back, checking that its parts belong together.
-    pub(crate) fn from_secret(secret: &SecretBytes) -> Result<Self> {
-        let bytes = secret.expose();
-        if bytes.first().is_some_and(|version| *version > VERSION) {
-            return Err(UsirError::new(
-                ErrorKind::Unsupported,
-                codes::KEY_IDENTITY_NEWER,
-                "a later version of the app stored the key identity",
-            ));
-        }
-        Self::parse(bytes).ok_or_else(|| {
-            UsirError::new(
-                ErrorKind::Internal,
-                codes::KEY_IDENTITY_UNREADABLE,
-                "the stored key identity cannot be read",
-            )
-        })
+    fn from_secret(secret: &SecretBytes) -> Result<Self> {
+        let text = of_version(secret, VERSION)?;
+        Self::parse(text).ok_or_else(unreadable)
     }
 
-    fn parse(bytes: &[u8]) -> Option<Self> {
-        let rest = bytes.strip_prefix(&[VERSION])?;
-        let (seed, public) = rest.split_first_chunk::<SEED_BYTES>()?;
-        let seed = IdentitySeed::from_bytes(*seed);
-        let current_key = seed.identity_key().public_key();
-        let public = canonical_json::parse(std::str::from_utf8(public).ok()?).ok()?;
+    fn parse(text: &[u8]) -> Option<Self> {
+        let public = canonical_json::parse(std::str::from_utf8(text).ok()?).ok()?;
         let object = public
             .as_object()
             .filter(|object| has_fields(object, &FIELDS, &[NEW]))?;
@@ -186,6 +225,7 @@ impl OwnKey {
             None => None,
         };
         let user_id = UserId::new(object.get("user_id")?.as_str()?);
+        let current_key = b64::decode_array(object.get("key")?.as_str()?)?;
         let chain = object.get("chain")?;
         let chain = if chain.as_array()?.is_empty() {
             let of_this_key = contacts::root_id(&user_id)? == account_id::root_id(&current_key);
@@ -193,19 +233,99 @@ impl OwnKey {
         } else {
             own_chain::verify_own_chain(chain, user_id.as_str(), &current_key).ok()?
         };
-        Some(Self {
-            own: Own { user_id, chain },
-            seed,
-            new,
-        })
+        let own = Own { user_id, chain };
+        Some(Self { own, new })
     }
+}
+
+/// The seed on this device; `None` when there is none. Fails as
+/// [`OwnKey::read`] does.
+async fn read_seed(secrets: &dyn SecretStore) -> Result<Option<IdentitySeed>> {
+    let secret = get(secrets, SEED_NAME).await?;
+    secret.map(|secret| seed_from_secret(&secret)).transpose()
+}
+
+/// Makes `seed` the one of the key identity on this device. When it is that
+/// already, it is not written again: it can be the only copy that there is.
+pub(crate) async fn store_seed(secrets: &dyn SecretStore, seed: &IdentitySeed) -> Result<()> {
+    match read_seed(secrets).await {
+        Ok(Some(stored)) if stored == *seed => Ok(()),
+        Err(error) if error.code != codes::KEY_IDENTITY_UNREADABLE => Err(error),
+        _ => put_seed(secrets, seed).await,
+    }
+}
+
+async fn put_seed(secrets: &dyn SecretStore, seed: &IdentitySeed) -> Result<()> {
+    // At its full size at once, so that growing leaves no copy behind.
+    let mut bytes = Vec::with_capacity(1 + SEED_BYTES);
+    bytes.push(SEED_VERSION);
+    bytes.extend_from_slice(seed.expose());
+    let secret = SecretBytes::new(bytes);
+    secrets
+        .put_with_access(SEED_NAME, secret, SecretAccess::WhileUnlocked)
+        .await
+}
+
+/// Deletes the key identity, whatever can be read of it.
+pub(crate) async fn delete(secrets: &dyn SecretStore) -> Result<()> {
+    secrets.delete(SEED_NAME).await?;
+    secrets.delete(SECRET_NAME).await
+}
+
+pub(crate) fn seed_from_secret(secret: &SecretBytes) -> Result<IdentitySeed> {
+    let seed = of_version(secret, SEED_VERSION)?;
+    let seed = seed.try_into().map_err(|_| unreadable())?;
+    Ok(IdentitySeed::from_bytes(seed))
+}
+
+/// The secret called `name`. When nobody will ever read it again, that is
+/// said as of one that is damaged.
+async fn get(secrets: &dyn SecretStore, name: &str) -> Result<Option<SecretBytes>> {
+    secrets.get(name).await.map_err(|error| match &*error.code {
+        store_codes::LOST => unreadable(),
+        _ => error,
+    })
+}
+
+/// What `secret` has after the byte that says `version`.
+fn of_version(secret: &SecretBytes, version: u8) -> Result<&[u8]> {
+    match secret.expose().split_first() {
+        Some((written, rest)) if *written == version => Ok(rest),
+        Some((written, _)) if *written > version => Err(UsirError::new(
+            ErrorKind::Unsupported,
+            codes::KEY_IDENTITY_NEWER,
+            "a later version of the app stored the key identity",
+        )),
+        _ => Err(unreadable()),
+    }
+}
+
+/// Whether `error` says that this version of the app will never read what is
+/// stored as the key identity. Everything else that reading it fails with may
+/// pass.
+pub(crate) fn is_unusable(error: &UsirError) -> bool {
+    [codes::KEY_IDENTITY_UNREADABLE, codes::KEY_IDENTITY_NEWER].contains(&&*error.code)
+}
+
+fn unreadable() -> UsirError {
+    UsirError::new(
+        ErrorKind::Internal,
+        codes::KEY_IDENTITY_UNREADABLE,
+        "the stored key identity cannot be read",
+    )
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use usir_testkit::block_on;
+    use usir_testkit::platform::MemorySecretStore;
+    use usir_types::Timestamp;
+
     use super::*;
     use crate::declaration;
-    use usir_types::Timestamp;
 
     fn seed(byte: u8) -> IdentitySeed {
         IdentitySeed::from_bytes([byte; SEED_BYTES])
@@ -230,54 +350,238 @@ pub(crate) mod tests {
         key
     }
 
+    /// A phone on which `key` was stored.
+    pub(crate) async fn phone_with(key: &OwnKey) -> MemorySecretStore {
+        let secrets = MemorySecretStore::new();
+        key.store(&secrets).await.unwrap();
+        secrets
+    }
+
+    fn unrotated(byte: u8) -> OwnKey {
+        OwnKey::unrotated(seed(byte), "hs1.usir.test:8448").unwrap()
+    }
+
+    /// What reading the key identity, and its public part alone, fail with.
+    async fn errors(secrets: &MemorySecretStore) -> [Option<UsirError>; 2] {
+        [OwnKey::read(secrets).await.err(), Public::read(secrets).await.err()]
+    }
+
+    async fn change(secrets: &MemorySecretStore, name: &str, change: impl FnOnce(&mut Vec<u8>)) {
+        let mut bytes = secrets.get(name).await.unwrap().unwrap().expose().to_vec();
+        change(&mut bytes);
+        let access = secrets.access(name).unwrap();
+        let changed = secrets.put_with_access(name, SecretBytes::new(bytes), access);
+        changed.await.unwrap();
+    }
+
     #[test]
     fn a_stored_key_identity_reads_back() {
-        for key in [OwnKey::unrotated(seed(1), "hs1.usir.test:8448").unwrap(), rotated()] {
-            let read = OwnKey::from_secret(&key.to_secret()).unwrap();
-            assert_eq!(read.own, key.own);
-            assert_eq!(read.seed.expose(), key.seed.expose());
-        }
-        assert_eq!(rotated().own.identity().rotations, 1);
+        block_on(async {
+            for key in [unrotated(1), rotated()] {
+                let secrets = phone_with(&key).await;
+                let read = OwnKey::read(&secrets).await.unwrap().unwrap();
+                assert_eq!(read.own, key.own);
+                assert_eq!(read.seed.expose(), key.seed.expose());
+                let public = Public::read(&secrets).await.unwrap().unwrap();
+                assert_eq!((public.own, public.new), (key.own, key.new));
+            }
+            assert_eq!(rotated().own.identity().rotations, 1);
+        });
+    }
+
+    /// Whose key it is can be told on a locked phone as well, and nothing of
+    /// the seed is where that can be read.
+    #[test]
+    fn a_locked_phone_keeps_only_the_seed_to_itself() {
+        block_on(async {
+            let key = rotated();
+            let secrets = phone_with(&key).await;
+            assert_eq!(secrets.names(), [SECRET_NAME, SEED_NAME]);
+            assert_eq!(secrets.access(SECRET_NAME), Some(SecretAccess::AfterFirstUnlock));
+            assert_eq!(secrets.access(SEED_NAME), Some(SecretAccess::WhileUnlocked));
+            let public = secrets.get(SECRET_NAME).await.unwrap().unwrap();
+            let text = String::from_utf8_lossy(public.expose()).into_owned();
+            assert!(!text.contains(&b64::encode(key.seed.expose())), "{text}");
+            assert!(
+                !public
+                    .expose()
+                    .windows(SEED_BYTES)
+                    .any(|part| part == key.seed.expose())
+            );
+
+            secrets.set_locked(true);
+            let [whole, public] = errors(&secrets).await;
+            assert_eq!(whole.unwrap().code, store_codes::LOCKED);
+            assert!(public.is_none());
+            // Storing it changes nothing then.
+            let error = unrotated(1).store(&secrets).await.unwrap_err();
+            assert_eq!(error.code, store_codes::LOCKED);
+            secrets.set_locked(false);
+            assert_eq!(OwnKey::read(&secrets).await.unwrap().unwrap().own, key.own);
+        });
     }
 
     #[test]
     fn a_stored_key_identity_whose_parts_do_not_belong_together_is_refused() {
-        let good = rotated().to_secret();
-        let with = |change: &dyn Fn(&mut Vec<u8>)| {
-            let mut bytes = good.expose().to_vec();
-            change(&mut bytes);
-            OwnKey::from_secret(&SecretBytes::new(bytes)).map(|_| ())
-        };
-        assert!(with(&|_| {}).is_ok());
-        // Another seed or account, a chain cut off, no JSON, and what no
-        // version wrote.
-        let other = OwnKey::unrotated(seed(3), "hs1.usir.test").unwrap().to_secret();
-        type Change<'a> = &'a dyn Fn(&mut Vec<u8>);
-        let changes: [Change<'_>; 6] = [
-            &|bytes| bytes[1] ^= 1,
-            &|bytes| bytes.splice(17.., other.expose()[17..].iter().copied()).for_each(drop),
-            &|bytes| bytes.truncate(1 + SEED_BYTES),
-            &|bytes| bytes.truncate(9),
-            &|bytes| bytes.clear(),
-            &|bytes| bytes[0] = 0,
-        ];
-        for change in changes {
-            let error = with(change).unwrap_err();
-            assert_eq!(
-                (error.kind, error.code.as_str()),
-                (ErrorKind::Internal, codes::KEY_IDENTITY_UNREADABLE)
-            );
-            // It says nothing about the content.
-            assert_eq!(error.message, "the stored key identity cannot be read");
+        let unreadable = (ErrorKind::Internal, codes::KEY_IDENTITY_UNREADABLE);
+        let newer = (ErrorKind::Unsupported, codes::KEY_IDENTITY_NEWER);
+        block_on(async {
+            let other = phone_with(&unrotated(3)).await;
+            let other = other.get(SECRET_NAME).await.unwrap().unwrap();
+            type Change<'a> = &'a dyn Fn(&mut Vec<u8>);
+            // Another account, a chain cut off, no JSON, what no version
+            // wrote, one from before there were two secrets, and a later
+            // version of the app.
+            let changes: [(Change<'_>, _); 7] = [
+                (&|bytes| *bytes = other.expose().to_vec(), unreadable),
+                (&|bytes| bytes.truncate(40), unreadable),
+                (&|bytes| bytes.truncate(1), unreadable),
+                (&|bytes| bytes.clear(), unreadable),
+                (&|bytes| bytes[0] = 0, unreadable),
+                (&|bytes| bytes[0] = 1, unreadable),
+                (&|bytes| bytes[0] = 3, newer),
+            ];
+            for (n, (changed, expected)) in changes.into_iter().enumerate() {
+                let secrets = phone_with(&rotated()).await;
+                change(&secrets, SECRET_NAME, changed).await;
+                let [whole, public] = errors(&secrets).await;
+                let whole = whole.unwrap();
+                assert_eq!((whole.kind, whole.code.as_str()), expected, "change {n}");
+                // The public part of another key identity is fine by itself.
+                assert_eq!(
+                    public.map(|error| error.code),
+                    (n > 0).then_some(whole.code),
+                    "change {n}"
+                );
+            }
+
+            // The account of another key, although nothing was replaced.
+            let secrets = phone_with(&unrotated(3)).await;
+            let [own, other] = [3, 4].map(|byte| unrotated(byte).own.user_id);
+            change(&secrets, SECRET_NAME, |bytes| {
+                let text = String::from_utf8(std::mem::take(bytes)).unwrap();
+                *bytes = text.replace(own.as_str(), other.as_str()).into_bytes();
+            })
+            .await;
+            let codes = errors(&secrets).await.map(|error| error.unwrap().code);
+            assert_eq!(codes, [codes::KEY_IDENTITY_UNREADABLE; 2]);
+
+            // Another seed, or none that this version reads.
+            let changes: [(Change<'_>, _); 6] = [
+                (&|bytes| bytes[1] ^= 1, unreadable),
+                (&|bytes| bytes.truncate(16), unreadable),
+                (&|bytes| bytes.push(2), unreadable),
+                (&|bytes| bytes.clear(), unreadable),
+                (&|bytes| bytes[0] = 0, unreadable),
+                (&|bytes| bytes[0] = 2, newer),
+            ];
+            for (n, (changed, expected)) in changes.into_iter().enumerate() {
+                let secrets = phone_with(&rotated()).await;
+                change(&secrets, SEED_NAME, changed).await;
+                let [whole, public] = errors(&secrets).await;
+                let whole = whole.unwrap();
+                assert_eq!((whole.kind, whole.code.as_str()), expected, "seed {n}");
+                assert!(public.is_none(), "seed {n}");
+                // It says nothing about the content.
+                if expected == unreadable {
+                    assert_eq!(whole.message, "the stored key identity cannot be read");
+                }
+            }
+        });
+    }
+
+    /// Nobody can read one of the two any more, because the phone's hardware
+    /// has lost its key, or it is gone.
+    #[test]
+    fn what_is_lost_for_good_is_unreadable() {
+        block_on(async {
+            for (name, whose) in [(SECRET_NAME, false), (SEED_NAME, true)] {
+                let secrets = phone_with(&rotated()).await;
+                secrets.lose(name);
+                let [whole, public] = errors(&secrets).await;
+                assert_eq!(whole.unwrap().code, codes::KEY_IDENTITY_UNREADABLE, "{name}");
+                assert_eq!(public.is_none(), whose, "{name}");
+            }
+            let secrets = phone_with(&rotated()).await;
+            secrets.delete(SEED_NAME).await.unwrap();
+            let [whole, public] = errors(&secrets).await;
+            assert_eq!(whole.unwrap().code, codes::KEY_IDENTITY_UNREADABLE);
+            assert!(public.is_none());
+        });
+    }
+
+    /// The app can be stopped between the two. What is there then is the key
+    /// identity from before, or none.
+    #[test]
+    fn a_seed_alone_is_nobodys() {
+        block_on(async {
+            for left in [&[SEED_VERSION; 17][..], &[9; 40], &[]] {
+                let secrets = MemorySecretStore::new();
+                let access = SecretAccess::WhileUnlocked;
+                let left = SecretBytes::new(left.to_vec());
+                secrets.put_with_access(SEED_NAME, left, access).await.unwrap();
+                assert!(OwnKey::read(&secrets).await.unwrap().is_none());
+                unrotated(1).store(&secrets).await.unwrap();
+                let read = OwnKey::read(&secrets).await.unwrap().unwrap();
+                assert_eq!(read.own, unrotated(1).own);
+            }
+        });
+    }
+
+    /// A seed that is there is not written again, and one of a later version
+    /// is not written over. One that nobody can read any more is replaced.
+    #[test]
+    fn the_seed_is_written_only_when_it_has_to_be() {
+        struct Writes(MemorySecretStore, AtomicUsize);
+
+        #[async_trait]
+        impl SecretStore for Writes {
+            async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
+                self.0.get(name).await
+            }
+
+            async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
+                self.1.fetch_add(usize::from(name == SEED_NAME), Ordering::Relaxed);
+                self.0.put_with_access(name, secret, access).await
+            }
+
+            async fn delete(&self, name: &str) -> Result<()> {
+                self.0.delete(name).await
+            }
         }
-        // A later version of the app wrote it.
-        for version in [2, 255] {
-            let error = with(&|bytes| bytes[0] = version).unwrap_err();
-            assert_eq!(
-                (error.kind, error.code.as_str()),
-                (ErrorKind::Unsupported, codes::KEY_IDENTITY_NEWER)
-            );
-        }
+
+        block_on(async {
+            let key = rotated();
+            let secrets = Writes(MemorySecretStore::new(), AtomicUsize::new(0));
+            let written = || secrets.1.load(Ordering::Relaxed);
+            key.store(&secrets).await.unwrap();
+            assert_eq!(written(), 1);
+            key.store(&secrets).await.unwrap();
+            store_seed(&secrets, &key.seed).await.unwrap();
+            assert_eq!(written(), 1);
+            secrets.0.lose(SEED_NAME);
+            store_seed(&secrets, &key.seed).await.unwrap();
+            assert_eq!(written(), 2);
+            assert!(OwnKey::read(&secrets).await.unwrap().is_some());
+            change(&secrets.0, SEED_NAME, |bytes| bytes[0] = 2).await;
+            let error = key.store(&secrets).await.unwrap_err();
+            assert_eq!((error.code.as_str(), written()), (codes::KEY_IDENTITY_NEWER, 2));
+        });
+    }
+
+    #[test]
+    fn nothing_of_a_deleted_key_identity_stays() {
+        block_on(async {
+            for name in [None, Some(SECRET_NAME), Some(SEED_NAME)] {
+                let secrets = phone_with(&rotated()).await;
+                if let Some(name) = name {
+                    secrets.lose(name);
+                }
+                delete(&secrets).await.unwrap();
+                assert_eq!(secrets.names(), [""; 0]);
+                delete(&secrets).await.unwrap();
+            }
+        });
     }
 
     #[test]

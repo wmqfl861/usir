@@ -12,7 +12,8 @@
 //! Behaves like the real provider (`identity.md`):
 //!
 //! - the key identity of a device, and signatures for the server in its
-//!   account ID;
+//!   account ID; the seed apart from the rest, as nobody can read it while
+//!   the phone is locked;
 //! - a declaration published only by a device logged in to the key
 //!   identity's account that holds the private keys of the account's master
 //!   key, dated to the start of the day (UTC) and later than every
@@ -78,7 +79,10 @@
 //! from its mnemonic and the servers
 //! ([`FakeIdentity::restore_rotated_key_identity`]). Devices change
 //! ([`FakeIdentity::devices_changed`]), and this device cannot open the
-//! account's secret storage ([`FakeIdentity::set_storage_opens`]).
+//! account's secret storage ([`FakeIdentity::set_storage_opens`]). The phone
+//! is locked ([`FakeIdentity::set_locked`]), or has lost its seed
+//! ([`FakeIdentity::lose_seed`]) or all of its key identity
+//! ([`FakeIdentity::make_key_identity_unreadable`]).
 //!
 //! And what a dishonest or unreachable server could do: replace, remove or
 //! show again a declaration ([`FakeIdentityNetwork::set_declaration`]), not
@@ -114,6 +118,7 @@ use usir_types::identity::{
     ScannedIdentity, ShownIdentity, Unsealed, codes,
 };
 use usir_types::matrix::codes as matrix_codes;
+use usir_types::secret_store::codes as store_codes;
 use usir_types::{
     Clock, CryptoGateway, ErrorKind, MasterKey, MatrixGateway, Result, Rng, RoomId, SecretBytes, UserId, UsirError,
 };
@@ -490,6 +495,10 @@ struct Device {
     /// Something is stored as the key identity that cannot be read: `own`
     /// is `None` then.
     unreadable: Option<Unreadable>,
+    /// Nobody can read the seed of `own` any more.
+    seed_lost: bool,
+    /// The phone is locked: nobody can read a seed, or store one.
+    locked: bool,
     /// The account's master keys whose private keys somebody with a retired
     /// key holds too.
     shared: HashSet<MasterKey>,
@@ -1076,12 +1085,39 @@ impl Device {
     }
 
     /// The key identity this device holds, unless what it stores cannot be
-    /// read.
+    /// read. Not for its seed: that is [`Self::own_with_seed`].
     fn stored_own(&self) -> Result<Option<&Own>> {
         match self.unreadable {
             None => Ok(self.own.as_ref()),
             Some(why) => Err(why.error()),
         }
+    }
+
+    /// The same with its seed, which nobody reads while the phone is locked.
+    fn own_with_seed(&self) -> Result<Option<&Own>> {
+        let own = self.stored_own()?;
+        if own.is_some() {
+            self.check_unlocked()?;
+            if self.seed_lost {
+                return Err(Unreadable::Broken.error());
+            }
+        }
+        Ok(own)
+    }
+
+    fn check_unlocked(&self) -> Result<()> {
+        if self.locked {
+            let kind = ErrorKind::Unavailable;
+            return Err(UsirError::new(kind, store_codes::LOCKED, "the phone is locked"));
+        }
+        Ok(())
+    }
+
+    /// Stores `own` in place of what there is, or removes that.
+    fn store(&mut self, own: Option<Own>) {
+        self.own = own;
+        self.unreadable = None;
+        self.seed_lost = false;
     }
 
     /// The user accepts `master_key` for an account that is no key identity:
@@ -1142,6 +1178,8 @@ impl FakeIdentity {
             state: Mutex::new(Device {
                 own: None,
                 unreadable: None,
+                seed_lost: false,
+                locked: false,
                 shared: HashSet::new(),
                 roots: HashMap::new(),
                 last_checks: HashMap::new(),
@@ -1210,6 +1248,8 @@ impl FakeIdentity {
         self.rng.fill_bytes(&mut seed);
         let key = public_key(&seed);
         let mut device = self.lock();
+        // The old key signs the rotation.
+        device.own_with_seed()?;
         let own = device.own.as_mut().ok_or_else(no_key_identity)?;
         own.chain.push(key.clone());
         own.seed = seed;
@@ -1292,8 +1332,12 @@ impl FakeIdentity {
         let user_id = self.session_user()?;
         let seed = parse_mnemonic(mnemonic)?;
         let key = public_key(&seed);
-        if self.lock().own.is_some() {
-            return Err(key_identity_exists());
+        {
+            let device = self.lock();
+            if device.stored_own()?.is_some() {
+                return Err(key_identity_exists());
+            }
+            device.check_unlocked()?;
         }
         let storage_key = FakeStorageKey(key.clone());
         let stored = [FakeSecretName::IdentityChain, FakeSecretName::KeyRotation]
@@ -1323,7 +1367,7 @@ impl FakeIdentity {
         Ok(chain.map(|chain| {
             let own = Own::new(user_id, chain, seed);
             let identity = own.identity();
-            self.lock().own = Some(own);
+            self.lock().store(Some(own));
             identity
         }))
     }
@@ -1337,9 +1381,7 @@ impl FakeIdentity {
             last_signed: own.last_signed.clone(),
             ..Own::new(own.user_id.clone(), own.chain.clone(), own.seed)
         });
-        let mut device = self.lock();
-        device.own = own;
-        device.unreadable = None;
+        self.lock().store(own);
     }
 
     /// Test control: what this device stores as its key identity cannot be
@@ -1349,6 +1391,19 @@ impl FakeIdentity {
         let mut device = self.lock();
         device.own = None;
         device.unreadable = Some(if newer { Unreadable::Newer } else { Unreadable::Broken });
+    }
+
+    /// Test control: nobody can read the seed of this device's key identity
+    /// any more, as when the phone's hardware has lost the key to it.
+    pub fn lose_seed(&self) {
+        self.lock().seed_lost = true;
+    }
+
+    /// Test control: the phone is locked from now on, or unlocked. Everything
+    /// that needs the seed, and storing one, fails with
+    /// [`LOCKED`](store_codes::LOCKED) while it is locked.
+    pub fn set_locked(&self, locked: bool) {
+        self.lock().locked = locked;
     }
 
     /// The keys of this device's rotation chain, root key first; empty
@@ -1429,8 +1484,8 @@ impl FakeIdentity {
 
     /// The record key to use (`sealed-record.md`), once this device holds
     /// the private keys of the account's identity: for a key identity the
-    /// one in the account's secret storage when this device's seed opens it,
-    /// which it then keeps; else the one it kept.
+    /// one in the account's secret storage when this device's seed can be
+    /// read and opens it, which it then keeps; else the one it kept.
     async fn record_key(&self) -> Result<RecordKey> {
         let account = self.record_key_account().await?;
         let user = account.user.clone();
@@ -1446,6 +1501,7 @@ impl FakeIdentity {
             });
         };
         let kept = self.kept_record_key(&owner);
+        let mut failed = None;
         if account.current_key.is_some() {
             match self.stored_record_key(&account, None).await {
                 Ok(StoredRecordKey::Key { key, master_key }) if master_key == owner.master_key => {
@@ -1459,7 +1515,7 @@ impl FakeIdentity {
                 Ok(StoredRecordKey::Newer) => drop(self.record_key_of_a_newer_app()),
                 Err(error) if error.code == matrix_codes::RECOVERY_DISABLED => return Err(no_record_key()),
                 Err(error) if error.code == matrix_codes::RECOVERY_SECRET_WRONG => {}
-                Err(error) => return Err(error),
+                Err(error) => failed = Some(error),
             }
         }
         match kept {
@@ -1467,6 +1523,7 @@ impl FakeIdentity {
                 let current = false;
                 Ok(RecordKey { user, key, current })
             }
+            None if let Some(error) = failed => Err(error),
             None if account.current_key.is_none() && self.crypto.recovery_state().await? == RecoveryState::Disabled => {
                 Err(no_record_key())
             }
@@ -1487,6 +1544,9 @@ impl FakeIdentity {
             let secret = self.crypto.secret(recovery, RECORD_KEY_SECRET).await?;
             return Ok(secret.map_or(StoredRecordKey::None, |secret| read_record_key(&secret)));
         };
+        if recovery.is_none() {
+            self.lock().own_with_seed()?;
+        }
         if !self.lock().storage_opens {
             return Err(storage_closed());
         }
@@ -1739,6 +1799,7 @@ impl FakeIdentity {
     /// which this device holds, and keeps it.
     async fn sign_declaration(&self, own: &OwnSession, master_key: MasterKey) -> Result<FakeDeclaration> {
         let OwnSession { user_id, chain, .. } = own;
+        self.lock().own_with_seed()?;
         if !self.may_declare(user_id, chain, &master_key) {
             return Err(not_reset(
                 "the master key's private key is not under the current seed's key",
@@ -1895,7 +1956,8 @@ impl IdentityProvider for FakeIdentity {
         self.rng.fill_bytes(&mut seed);
         let own = Own::new(user_id_of(&seed, server_name), vec![public_key(&seed)], seed);
         let identity = own.identity();
-        device.own = Some(own);
+        device.check_unlocked()?;
+        device.store(Some(own));
         Ok(NewKeyIdentity {
             identity,
             mnemonic: mnemonic_of(&seed, language),
@@ -1905,15 +1967,20 @@ impl IdentityProvider for FakeIdentity {
     async fn restore_key_identity(&self, mnemonic: &str, server_name: &str) -> Result<OwnKeyIdentity> {
         check_server_name(server_name)?;
         let seed = parse_mnemonic(mnemonic)?;
-        let user_id = user_id_of(&seed, server_name);
         let mut device = self.lock();
         match device.stored_own()? {
-            Some(own) if own.user_id == user_id && own.seed == seed => Ok(own.identity()),
+            Some(own) if own.server_name() == server_name && own.seed == seed => {
+                let identity = own.identity();
+                device.check_unlocked()?;
+                device.seed_lost = false;
+                Ok(identity)
+            }
             Some(_) => Err(key_identity_exists()),
             None => {
-                let own = Own::new(user_id, vec![public_key(&seed)], seed);
+                device.check_unlocked()?;
+                let own = Own::new(user_id_of(&seed, server_name), vec![public_key(&seed)], seed);
                 let identity = own.identity();
-                device.own = Some(own);
+                device.store(Some(own));
                 Ok(identity)
             }
         }
@@ -1925,7 +1992,7 @@ impl IdentityProvider for FakeIdentity {
 
     async fn recovery_secret(&self) -> Result<RecoverySecret> {
         let device = self.lock();
-        let own = device.stored_own()?.ok_or_else(no_key_identity)?;
+        let own = device.own_with_seed()?.ok_or_else(no_key_identity)?;
         let passphrase = b64url(&expand(&[b"usir:recovery:v1", &own.seed], KEY_BYTES));
         RecoveryPassphrase::new(passphrase).map(RecoverySecret::Passphrase)
     }
@@ -1943,19 +2010,22 @@ impl IdentityProvider for FakeIdentity {
                 "logged in to the key identity's account",
             ));
         }
-        device.own = None;
+        device.store(None);
         Ok(())
     }
 
     async fn discard_unreadable_key_identity(&self) -> Result<()> {
         let mut device = self.lock();
-        match device.unreadable {
-            Some(Unreadable::Broken) => device.unreadable = None,
-            Some(why) => return Err(why.error()),
-            None if device.own.is_some() => return Err(key_identity_exists()),
-            None => {}
+        let is_here = device.own_with_seed().map(|own| own.is_some());
+        match is_here {
+            Ok(true) => Err(key_identity_exists()),
+            Ok(false) => Ok(()),
+            Err(error) if error.code == codes::KEY_IDENTITY_UNREADABLE => {
+                device.store(None);
+                Ok(())
+            }
+            Err(error) => Err(error),
         }
-        Ok(())
     }
 
     async fn sign_key_login(&self, challenge: &[u8; 32]) -> Result<Value> {
@@ -2030,8 +2100,11 @@ impl IdentityProvider for FakeIdentity {
         if declared.is_some_and(|(declared, bound)| declared == *chain && bound == master_key) {
             return Ok(OwnDeclaration::Published);
         }
-        if own.fitting(&master_key).is_none() && !self.may_declare(user_id, chain, &master_key) {
-            return Ok(OwnDeclaration::NotReset);
+        if chain.len() > 1 && own.fitting(&master_key).is_none() {
+            self.lock().own_with_seed()?;
+            if !self.may_declare(user_id, chain, &master_key) {
+                return Ok(OwnDeclaration::NotReset);
+            }
         }
         Ok(OwnDeclaration::Outdated)
     }
@@ -2304,6 +2377,9 @@ impl IdentityProvider for FakeIdentity {
 
     async fn set_up_record_key(&self, recovery: Option<&RecoverySecret>) -> Result<()> {
         let account = self.record_key_account().await?;
+        if account.current_key.is_some() {
+            self.lock().own_with_seed()?;
+        }
         if self.take_stored_record_key(&account, recovery).await? {
             return Ok(());
         }
@@ -2417,7 +2493,7 @@ impl FakeIdentity {
     /// The server name and current key that signatures use.
     fn signing_key(&self) -> Result<(String, IdentityPublicKey)> {
         let device = self.lock();
-        let own = device.stored_own()?.ok_or_else(no_key_identity)?;
+        let own = device.own_with_seed()?.ok_or_else(no_key_identity)?;
         Ok((own.server_name().to_owned(), own.identity().current_key))
     }
 }

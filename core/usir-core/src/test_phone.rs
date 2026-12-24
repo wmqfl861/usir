@@ -14,8 +14,10 @@ use futures::future::join;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::Notify;
+use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
-use usir_security::{account_id, b64, stored_key};
+use usir_security::stored_key::{self, StoredKey};
+use usir_security::{account_id, b64};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeDevices, FakeMatrix};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
@@ -103,13 +105,21 @@ pub(crate) fn by_mail(email: &str) -> LoginIdentity {
 /// The seed of a key identity.
 pub(crate) const KEY: [u8; 16] = [7; 16];
 
-/// Where its key is in the secure storage.
+/// Where its key is in the secure storage, all but the seed.
 pub(crate) const KEY_NAME: &str = "identity.key";
+/// Where the seed is, which only an unlocked phone reads.
+pub(crate) const SEED_NAME: &str = "identity.seed";
 
 /// The account of the key identity with that seed.
 pub(crate) fn key_identity(seed: [u8; 16]) -> UserId {
     let key = IdentitySeed::from_bytes(seed).identity_key().public_key();
     UserId::new(account_id::user_id(&account_id::key_localpart(&key), NAME).unwrap())
+}
+
+/// The key with the seed `seed`, as its owner has it from their 12 words.
+pub(crate) fn from_words(seed: [u8; 16]) -> StoredKey {
+    let words = mnemonic::to_text(&IdentitySeed::from_bytes(seed), Language::English);
+    StoredKey::from_mnemonic(&words, NAME).unwrap()
 }
 
 /// What a test makes of a step that the phone takes: before and after each
@@ -274,12 +284,12 @@ impl Phone {
         serde_json::from_slice(&fs::read(self.file()).unwrap()).unwrap()
     }
 
-    /// Puts the key of the key identity `seed` into the secure storage.
+    /// Puts the key of the key identity `seed` into the secure storage, in
+    /// place of the one that is there.
     pub(crate) async fn put_key(&self, seed: [u8; 16]) {
-        let public = json!({ "chain": [], "user_id": key_identity(seed) });
-        let key = [&[1], &seed[..], public.to_string().as_bytes()].concat();
-        let kept = self.edge.secrets.put(KEY_NAME, SecretBytes::new(key)).await;
-        kept.unwrap();
+        let secrets = &self.edge.secrets;
+        stored_key::delete(secrets, None).await.unwrap();
+        from_words(seed).store(secrets).await.unwrap();
         assert_eq!(self.key().await, Some(key_identity(seed)));
     }
 
@@ -302,7 +312,8 @@ impl Phone {
         copy_dir(self.dir.path(), copy.dir.path());
         for name in self.edge.secrets.names() {
             let secret = self.edge.secrets.get(&name).await.unwrap().unwrap();
-            copy.edge.secrets.put(&name, secret).await.unwrap();
+            let access = self.edge.secrets.access(&name).unwrap();
+            copy.edge.secrets.put_with_access(&name, secret, access).await.unwrap();
         }
         copy
     }
