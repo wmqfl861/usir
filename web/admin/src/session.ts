@@ -17,17 +17,21 @@ export interface Session {
   expiresTs: number;
 }
 
+/** Whether there is a login link in the address, of whatever kind. */
+export function hasLink(location: Location): boolean {
+  return location.hash.startsWith(LINK_PREFIX);
+}
+
 /**
  * The token of a login link in the address, removed from the address bar and the
  * history at once, whether it looks right or not. null when the address has none.
  */
 export function takeLinkToken(location: Location, history: History): string | null {
-  const hash = location.hash;
-  if (!hash.startsWith(LINK_PREFIX)) {
+  if (!hasLink(location)) {
     return null;
   }
+  const token = location.hash.slice(LINK_PREFIX.length);
   history.replaceState(null, "", location.pathname + location.search);
-  const token = hash.slice(LINK_PREFIX.length);
   return TOKEN_RE.test(token) ? token : "";
 }
 
@@ -46,6 +50,24 @@ export async function currentSession(api: AdminApi): Promise<Session | null> {
     }
     throw error;
   }
+}
+
+/** Everybody who is logged in, the newest first (admin-auth.yaml, listAdminSessions). */
+export interface OpenSessions {
+  items: {
+    actor: string;
+    created_ts: number;
+    expires_ts: number;
+    /** Whether it is the one this page uses. */
+    current: boolean;
+  }[];
+}
+
+export const SESSIONS_PATH = "/sessions";
+
+/** Ends every login to the backend, this one too, and voids the links made so far. */
+export async function endAllSessions(api: AdminApi): Promise<void> {
+  await api.call("DELETE", SESSIONS_PATH);
 }
 
 export async function logOut(api: AdminApi): Promise<void> {
