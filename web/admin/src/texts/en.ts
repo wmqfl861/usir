@@ -684,7 +684,7 @@ export const LOGINS_TEXT = {
   line: (actor: string, from: string, until: string) =>
     `${actor}: signed in ${from}, until ${until}`,
   own: " (the one you are using)",
-  hint: "The name is the one written when the sign-in link was issued. So when somebody else opened your link first, your name shows here, too. If only one of them belongs to none of you, end every sign-in.",
+  hint: "The name is the one written when the sign-in link was issued. So when somebody else opened your link first, your name shows here, too. Those that are over are in the governance log. If only one of them belongs to none of you, end every sign-in.",
   end: "End every sign-in",
   warning:
     "Everybody is signed out of the console at once, you too, because yours may be just the one that somebody else has. The sign-in links issued before are void. Users stay signed in. To come back, issue a new link on the server: usir-admin link --name <your name>.",
@@ -752,12 +752,13 @@ export const LANG_LABELS: Readonly<Record<string, string>> = {
 };
 
 export const LOG_TEXT = {
-  hint: "Every change made in the console and with usir-admin, and every look at the evidence of a report, the newest first. Only the operators of this server see this log. It is kept for good, and nobody can change it or delete from it here.",
+  hint: "Every change made in the console and with usir-admin, every look at the evidence of a report, and each time somebody signed in or out, the newest first. The commands of usir-admin sign in as well, by default as cli. Only the operators of this server see this log. It is kept for good, and nobody can change it or delete from it here.",
   kind: "Kind",
   when: (time: string, actor: string) => `${time} · ${actor}`,
   newValue: (value: string) => `New value: ${value}`,
   invite: (group: string) => `Invite code that starts with ${group}`,
   directorySession: (id: string) => `Session ${id} in the directory's own log`,
+  login: (id: string) => `Sign-in ${id}`,
   tunable: (label: string, key: string) => `${label} (${key})`,
   sessions: (others: string) =>
     others === "0"
@@ -805,10 +806,12 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "announcement.publish": "Published an announcement",
   "announcement.update": "Changed an announcement",
   "announcement.delete": "Took an announcement down",
-  "directory.session": "Signed in, with access to the directory",
+  "directory.session": "Got access to the directory",
   "invite.create": "Issued an invite code",
   "invite.revoke": "Revoked an invite code",
   "config.set": "Changed a setting",
+  "session.start": "Signed in to the console",
+  "session.end": "Signed out of the console",
   "session.end_all": "Ended every sign-in to the console",
 };
 

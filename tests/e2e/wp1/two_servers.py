@@ -32,7 +32,10 @@ links that install.sh printed at the end (``/out/<machine>.txt``). Its steps:
     nobody finds a community;
 ``here``   the website has the first server's name, and the server is as reachable, and as
     closed, as before; the name that the website had answers nothing;
-``siteless``  the first server has no website any more.
+``siteless``  the first server has no website any more;
+``elsewhere``  the first server's back end is for one address only, from which the operator
+    goes on with ``listed``, and this is another one: neither the back end is there nor what
+    it asks the directory, however the path is written, and everything else is.
 
 Usage: ``two_servers.py STEP --ca ROOT_CERTIFICATE HS1 HS2 DIRECTORY WEBSITE <state
 >next-state``; the state holds access tokens. What passed goes to standard error, without
@@ -819,6 +822,30 @@ def step_siteless(state: dict[str, Any]) -> None:
     passed("去掉官网以后，服务器的域名上只有服务器")
 
 
+def step_elsewhere(state: dict[str, Any]) -> None:
+    alice, bob = Phone(**state["alice"]), Phone(**state["bob"])
+    server = SERVERS[alice.server]
+    for where, prefix, rest in (
+        (server, "admin", ""),
+        (server, "admin", "assets/index.js"),
+        (server, "_usir", "admin/v1/session"),
+        (DIRECTORY[0], "admin", "v1/listings"),
+    ):
+        for spelling in SPELLINGS:
+            path = spelling.format(prefix, rest, prefix.removeprefix("_"))
+            # Of a login too, which it would have had to look at to refuse it.
+            answer = where.ask("GET", path, Cookie=state["cookie"])
+            check(
+                answer.status == 404 and answer.json.get("errcode") == "M_UNRECOGNIZED",
+                f"别的地址也访问得到 {where.name} 的 {path}：{answer.status}",
+            )
+    for phone in (alice, bob):
+        finds(phone, set(state["spaces"]), "后台只让一个地址打开以后")
+    exchange(alice, bob, state["channel"], "社群", "elsewhere")
+    state.update(alice=asdict(alice), bob=asdict(bob))
+    passed("后台和目录的管理接口只有写明的地址看得到，从别的地址怎样写路径都不在；别的照常")
+
+
 def main() -> None:
     steps = {
         "first": step_first,
@@ -830,6 +857,7 @@ def main() -> None:
         "unlisted": step_unlisted,
         "here": step_here,
         "siteless": step_siteless,
+        "elsewhere": step_elsewhere,
     }
     parser = argparse.ArgumentParser(description="the outside of two_servers.sh")
     parser.add_argument("step", choices=steps)

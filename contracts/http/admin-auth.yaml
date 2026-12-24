@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - session, invite codes, configuration, login passphrases and updates
-  version: 0.6.0
+  version: 0.6.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -39,13 +39,18 @@ info:
     and invite.revoke with the first group of the code as the target, config.set with
     each changed key as the target and its new value as the note,
     account.remove_login_guard with the account as the target and the operator's note,
-    and session.end_all with the number of sessions as the target (`ended`).
+    and session.end_all with the number of sessions as the target (`ended`). It records
+    each login (session.start) and logout (session.end) as well, with an ID of the
+    session as the target: it tells two logins with one name apart, and is of no use to
+    get in. A login that cannot be recorded is refused; a session that runs out by itself
+    has no entry for that, nor has a link that let nobody in.
 
 
     The same command line can stand in for the UI: `logout-operators`,
     `invite create|list|revoke`, `config get|set`, `login-guard remove` and
     `call <METHOD> <path> [body]` for any /_usir/admin/v1 endpoint log in with a link of
-    their own, make their calls on the local listener and log out.
+    their own, make their calls on the local listener and log out; so the governance log
+    has their logins too, with the name `cli` unless `--name` says otherwise.
 
 
     Requests from other sites are refused (see the adminSession scheme in common.yaml):

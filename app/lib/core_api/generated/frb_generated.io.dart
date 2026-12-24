@@ -1350,6 +1350,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LoginMethod> dco_decode_list_login_method(dynamic raw);
 
   @protected
+  List<Measurement> dco_decode_list_measurement(dynamic raw);
+
+  @protected
   List<MemberAction> dco_decode_list_member_action(dynamic raw);
 
   @protected
@@ -1545,6 +1548,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticePlace dco_decode_notice_place(dynamic raw);
+
+  @protected
+  NoticeTest dco_decode_notice_test(dynamic raw);
+
+  @protected
+  NoticeTestWay dco_decode_notice_test_way(dynamic raw);
 
   @protected
   NotificationContent dco_decode_notification_content(dynamic raw);
@@ -3244,6 +3253,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LoginMethod> sse_decode_list_login_method(SseDeserializer deserializer);
 
   @protected
+  List<Measurement> sse_decode_list_measurement(SseDeserializer deserializer);
+
+  @protected
   List<MemberAction> sse_decode_list_member_action(
     SseDeserializer deserializer,
   );
@@ -3473,6 +3485,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NoticePlace sse_decode_notice_place(SseDeserializer deserializer);
+
+  @protected
+  NoticeTest sse_decode_notice_test(SseDeserializer deserializer);
+
+  @protected
+  NoticeTestWay sse_decode_notice_test_way(SseDeserializer deserializer);
 
   @protected
   NotificationContent sse_decode_notification_content(
@@ -5600,6 +5618,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_measurement(
+    List<Measurement> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_member_action(
     List<MemberAction> self,
     SseSerializer serializer,
@@ -5892,6 +5916,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_notice_place(NoticePlace self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_test(NoticeTest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_notice_test_way(NoticeTestWay self, SseSerializer serializer);
 
   @protected
   void sse_encode_notification_content(

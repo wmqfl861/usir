@@ -8,10 +8,13 @@ AGPL dependency fails, and so does one whose license is not known.
                                          (run `flutter pub get` first)
     app_licenses.py pods [PODFILE_LOCK]  the pods of app/ios/Podfile.lock
                                          against app/licenses/cocoapods.yaml
-    app_licenses.py gradle DEPS_TXT      the output of
+    app_licenses.py gradle [--store] DEPS_TXT
+                                         the output of
                                          `./gradlew :app:dependencies --configuration
                                          releaseRuntimeClasspath` against
-                                         app/licenses/gradle.yaml
+                                         app/licenses/gradle.yaml. With --store it is
+                                         the app of the stores, which may have the
+                                         closed parts that the file lists as well
 
 The Dart packages carry their license text, so their license is read from
 it. CocoaPods and Gradle dependencies are listed by hand with their license
@@ -158,19 +161,59 @@ def pods(lock_file: Path = PODFILE_LOCK, list_file: Path = PODS_LIST) -> tuple[l
     return check_listed(sorted(names), listed, "pod", list_file)
 
 
-GRADLE_COORDINATE_RE = re.compile(r"[+\\|` -]*--- ([\w.\-]+):([\w.\-]+):[\w.\-+]+")
+# A line of the tree that Gradle prints, without the lines that it draws and its remarks.
+GRADLE_LINE_RE = re.compile(r"[+\\| ]*--- (.+?)(?: \([*cn]\))?")
+GRADLE_LIBRARY_RE = re.compile(r"[\w.\-]+:[\w.\-]+")
 
 
-def gradle(deps_file: Path, list_file: Path = GRADLE_LIST) -> tuple[list[tuple[str, str]], list[str]]:
+def gradle_library(line: str) -> str | None:
+    """The library that a line of the tree brings, None for one of the app's own projects. It need
+    not be the one that was asked for, and the version has many forms:
+
+        com.example:a:1.0 -> 1.1
+        com.example:b -> 1.0
+        com.example:c:{strictly 1.0} -> 1.0
+        com.example:d:1.0 -> org.example:e:2.0
+    """
+    asked, _, came = line.partition(" -> ")
+    library = came if ":" in came else asked
+    if library.startswith("project "):
+        return None
+    name = ":".join(library.split(":")[:2])
+    if not GRADLE_LIBRARY_RE.fullmatch(name):
+        raise ValueError(f"cannot tell which library this is: {line}")
+    return name
+
+
+def gradle(
+    deps_file: Path, list_file: Path = GRADLE_LIST, *, store: bool = False
+) -> tuple[list[tuple[str, str]], list[str]]:
     names = set()
+    unknown = []
     for line in deps_file.read_text(encoding="utf-8").splitlines():
-        match = GRADLE_COORDINATE_RE.match(line)
-        if match:
-            names.add(f"{match.group(1)}:{match.group(2)}")
+        match = GRADLE_LINE_RE.fullmatch(line)
+        if not match:
+            continue
+        if match.group(1).endswith(" FAILED"):
+            unknown.append(f"Gradle did not get {match.group(1).removesuffix(' FAILED')}, nor what it brings along")
+            continue
+        try:
+            names.add(gradle_library(match.group(1)))
+        except ValueError as error:
+            unknown.append(str(error))
+    names.discard(None)
     if not names:
-        return [], [f"no dependencies in {deps_file}; is it the output of `gradlew :app:dependencies`?"]
-    listed = (yaml.safe_load(list_file.read_text(encoding="utf-8")) or {}).get("dependencies", {})
-    return check_listed(sorted(names), listed, "dependency", list_file)
+        return [], unknown or [f"no dependencies in {deps_file}; is it the output of `gradlew :app:dependencies`?"]
+    lists = yaml.safe_load(list_file.read_text(encoding="utf-8")) or {}
+    # Named one by one: a glob would let in what nobody has looked at.
+    closed = lists.get("closed") or {}
+    found, errors = check_listed(sorted(names - closed.keys()), lists.get("dependencies", {}), "dependency", list_file)
+    for name in sorted(names & closed.keys()):
+        if store:
+            found.append((name, closed[name]))
+        else:
+            errors.append(f"dependency {name} is closed source: only the app of the stores may have it")
+    return found, unknown + errors
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     pods_parser = sub.add_parser("pods")
     pods_parser.add_argument("lock", nargs="?", type=Path, default=PODFILE_LOCK)
     gradle_parser = sub.add_parser("gradle")
+    gradle_parser.add_argument("--store", action="store_true")
     gradle_parser.add_argument("deps", type=Path)
     args = parser.parse_args(argv)
 
@@ -191,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         found, errors = pods(args.lock)
     else:
-        found, errors = gradle(args.deps)
+        found, errors = gradle(args.deps, store=args.store)
 
     counts: dict[str, int] = {}
     for _, license_id in found:

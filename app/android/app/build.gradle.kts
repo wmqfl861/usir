@@ -47,6 +47,19 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Only the processors that this build is for. Flutter lets in the libraries for every one
+        // that it knows, so those that other packages bring, or an earlier build has left, would
+        // come along, and the app would install on phones where it cannot start. With
+        // --split-per-abi each package has its own processor anyway.
+        val platforms = (findProperty("target-platform") as String?)?.split(",")
+        if (platforms != null && findProperty("split-per-abi") != "true") {
+            ndk {
+                abiFilters.clear()
+                if ("android-arm64" in platforms) abiFilters += "arm64-v8a"
+                if ("android-x64" in platforms) abiFilters += "x86_64"
+            }
+        }
     }
 
     sourceSets.getByName("main").java.srcDir(if (fromWebsite) "src/website/kotlin" else "src/store/kotlin")

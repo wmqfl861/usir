@@ -1225,6 +1225,20 @@ def test_admin_api_invite_codes_and_config(server: Server) -> None:
     status, _, body = server.request("GET", "/_usir/admin/v1/config", headers=cookie)
     assert (status, body["errcode"]) == (401, "USIR_ADMIN_SESSION_INVALID")
 
+    # The governance log has that login and its logout, with one number, and the login of who
+    # reads it now; not the second try with either link.
+    status, _, log = server.request(
+        "GET", "/_usir/admin/v1/actions?kind=session", headers=admin_cookie(server, "bea")
+    )
+    assert status == 200, log
+    now, end, start = log["items"][:3]
+    assert [(item["actor"], item["action"]) for item in (now, end, start)] == [
+        ("bea", "session.start"),
+        ("ak", "session.end"),
+        ("ak", "session.start"),
+    ]
+    assert start["target"] == end["target"] != now["target"]
+
 
 def admin_cli(server: Server, *argv: str) -> subprocess.CompletedProcess[str]:
     """``usir-admin -c homeserver.yaml ...``, as the deployer runs it on the server."""

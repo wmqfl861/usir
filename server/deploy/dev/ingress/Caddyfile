@@ -11,6 +11,8 @@
 #   what the module answers to this proxy only.
 # - Nor is anything that neither the apps nor other servers nor the back end ask for,
 #   Synapse's own web pages above all.
+# - The back end is there only for the addresses that the operator named, if any
+#   (install.sh --admin-from).
 # - Federation requests of a server on the block list are refused. The module
 #   keeps the list and is asked before each request is passed on
 #   (docs/adr/0004-server-blocking.md, item 6).
@@ -51,6 +53,19 @@
 	header_up -X-Real-IP
 }
 
+# Who may open the back end: everybody, or only the addresses in USIR_ADMIN_FROM, and
+# always this machine itself. For all others there is none.
+(admin_from) {
+	@admin_not_from_here {
+		path /admin /admin/* /_usir/admin /_usir/admin/*
+		not remote_ip 127.0.0.1 ::1 {$USIR_ADMIN_FROM:0.0.0.0/0 ::/0}
+	}
+	handle @admin_not_from_here {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+}
+
 # Health check of the container, on the loopback interface only.
 http://127.0.0.1:2080 {
 	bind 127.0.0.1
@@ -83,6 +98,8 @@ https://{$USIR_SERVER_NAME}, https://127.0.0.1 {
 		header Content-Type application/json
 		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
 	}
+
+	import admin_from
 
 	# The module gets the headers of a federation request first, not its body, and
 	# answers 200, or 403 for one that names a server on the block list. Anything

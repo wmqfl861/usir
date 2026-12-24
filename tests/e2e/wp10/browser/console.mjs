@@ -13,10 +13,11 @@
 // refused (the malformed one without a request), that logging out ends the session, that
 // the page cannot be framed, that a page under a sibling name cannot use the session, that
 // the first page names who else is logged in and its button ends every login, with the links
-// made before, as `usir-admin logout-operators` does, that a browser that asks for English
-// gets English, that the content security policy is never violated and that it keeps a
-// script from turning text into markup, and how the files are served. Whoever else is in
-// the backend of hs1 meanwhile is logged out.
+// made before, as `usir-admin logout-operators` does, that the governance log has each of
+// these logins and logouts, that a browser that asks for English gets English, that the
+// content security policy is never violated and that it keeps a script from turning text into
+// markup, and how the files are served. Whoever else is in the backend of hs1 meanwhile is
+// logged out.
 // USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
@@ -302,18 +303,42 @@ try {
   await openLink(theirs, unopened);
   await theirs.getByText("This sign-in link does not work").waitFor({ timeout: WAIT_MS });
   check("a link made before that no longer opens the console", true);
-  // Then one comes in with a new link, and the log says what was done. The address differs
-  // only after the "#", so the browser does not load the page again.
+  // Then one comes in with a new link. The address differs only after the "#", so the browser
+  // does not load the page again.
   await openLink(theirs, newLink(server));
   await theirs.getByText("Signed in as e2e until").waitFor({ timeout: WAIT_MS });
   check("a new one does, in the same tab", !theirs.url().includes("#"));
   await theirs.getByRole("link", { name: "Governance log" }).click();
   await theirs.getByLabel("Kind").selectOption({ label: "Sign-ins to the console" });
-  const newest = theirs.locator("article.entry").first();
-  await newest.getByText("Ended every sign-in to the console").waitFor({ timeout: WAIT_MS });
+  // Everything since this script began, the newest first.
+  const made = [
+    "Signed in to the console",
+    "Ended every sign-in to the console",
+    "Signed in to the console",
+    "Signed in to the console",
+    "Signed out of the console",
+    "Signed in to the console",
+  ];
+  const newest = async () =>
+    (await theirs.locator("article.entry h3").allTextContents()).slice(0, made.length).join();
+  for (let i = 0; i < 100 && (await newest()) !== made.join(); i++) {
+    await theirs.waitForTimeout(100);
+  }
+  const log = (await theirs.locator("article.entry").allTextContents()).slice(0, made.length);
   check(
-    "the governance log has it",
-    /\d+ other sign-ins?/.test((await newest.textContent()) ?? ""),
+    "the governance log has who ended them all",
+    (await newest()) === made.join() &&
+      log.every((entry) => entry.includes(" · e2e")) &&
+      /\d+ other sign-ins?/.test(log[1]),
+  );
+  // Each login has a number of its own, and its logout the same.
+  const numbers = log.map((entry) => /Sign-in ([0-9a-f]{16})/.exec(entry)?.[1]);
+  check(
+    "and each login and logout, which one ended by its number",
+    numbers[4] !== undefined &&
+      numbers[4] === numbers[5] &&
+      new Set([0, 2, 3, 5].map((at) => numbers[at])).size === 4 &&
+      ![0, 2, 3, 5].some((at) => numbers[at] === undefined),
   );
   // The same from the server's command line, for when the console cannot be reached.
   const said = server.admin("logout-operators", "--name", "e2e");

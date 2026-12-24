@@ -10,7 +10,7 @@
 | `gen_ffi.sh` | 用 flutter_rust_bridge 2.13.0 从 `core/usir-ffi/src/api/` 生成 C1 的绑定：`core/usir-ffi/src/frb_generated.rs` 和 `app/lib/core_api/generated/`，补上许可标识并格式化 |
 | `gen_l10n.sh` | 按功能目录生成 App 的文案类：`app/lib/features/<功能>/l10n/` 里的中文和英文 ARB 文件，各生成一个 `<功能>Localizations` |
 | `ci/app_checks.py` | App 的三项检查：`ffi-calls` 确认生成的 Dart 只在 Mock 拦得住的地方调用核心库，`l10n` 确认每个功能的中英文文案条目和占位符一致，`host-core` 确认要用核心库的测试都在 `app/test/host_core/`，CI 只在那里找它们 |
-| `ci/app_licenses.py` | App 第三方依赖的许可证：`dart` 读 pub 缓存里的许可证全文，`pods` 和 `gradle` 对照 `app/licenses/` 的名单；GPL、LGPL、AGPL 和认不出的都失败 |
+| `ci/app_licenses.py` | App 第三方依赖的许可证：`dart` 读 pub 缓存里的许可证全文，`pods` 和 `gradle` 对照 `app/licenses/` 的名单；GPL、LGPL、AGPL 和认不出的都失败。名单里 `closed` 一格的库是闭源的，只有商店版可以有（`gradle --store`），官网版里有了就失败 |
 | `fonts/golden_font.py` | App 截图测试用的字体：从固定版本和校验值的 Ubuntu 软件包 fonts-noto-cjk 取出 Noto Sans CJK SC，做出子集（`app/test/fonts/`），检查提交的字体与之一致、文案里的字都在字体里 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
 | `ci/changes.py` | 按 `ci/pipelines.yaml` 决定一次改动要跑哪几条流水线；`--paths` 读路径清单，`--list` 逐行输出，给 `check.sh` 用 |
@@ -24,6 +24,7 @@
 | `ci/prune_cargo_target.py` | CI 存 Rust 的编译结果之前，清掉以后用不上的：我们自己的代码，锁文件里已经没有的旧版本；再说出这次有没有编了缓存里没有的库，有才存 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
 | `ci/maven-mirror.init.gradle` | CI 里的 Gradle 先向谷歌的镜像要 Maven Central 上的库；工作流把它放进 `~/.gradle/init.d/` |
+| `ci/gradle-downloads.sh` | CI 存 Gradle 下载的库之前，说出这次有没有下载缓存里没有的，有才存；再去掉不该存的锁和压缩包 |
 | `release/` | 发布的签名：项目方用的网页 `sign.html`（存在自己的电脑上打开，不联网），服务器代码包的 `server_package.py`，从加一版到签好的 `server_release.py`，测试安装和升级用的 `trial_release.py` 和 `check_upgrade.sh`。谁做什么见 [release/README.md](release/README.md) |
 | `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
 | `dev/stale.py` | `env.sh up` 用它找出启动以后文件又变过的服务，重启它们 |
