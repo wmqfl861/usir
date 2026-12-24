@@ -56,31 +56,20 @@ jobs:
       - name: start the dev environment
         run: tools/dev/env.sh up
       - name: start the emulator
+        id: emulator
         timeout-minutes: 20
         run: tools/ci/android-emulator.sh start
-      - name: which way leads to the servers
-        env:
-          SERIAL: emulator-5554
-        run: |
-          adb="$ANDROID_HOME/platform-tools/adb"
-          "$adb" -s "$SERIAL" push "$(tools/dev/env.sh ca)" /data/local/tmp/ca.pem
-          for one in "10.231.0.10 hs1.usir.test" "10.231.0.20 hs2.usir.test"; do
-            timeout 60 "$adb" -s "$SERIAL" shell "curl -s -m 20 --cacert /data/local/tmp/ca.pem --resolve ${one#* }:443:${one% *} -o /dev/null -w '${one#* } directly: %{http_code}\n' https://${one#* }/.well-known/matrix/client || echo '${one#* }: not directly'" </dev/null
-          done
-          timeout 60 "$adb" -s "$SERIAL" shell 'ip route; ip addr | grep inet; getprop ro.build.version.release' </dev/null || true
-      - name: two people with the app on the emulator (WP8)
+      - name: the app on the emulator with a real server (WP7)
         timeout-minutes: 30
-        run: |
-          begin=$SECONDS
-          tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/app.log"
-          echo "took $((SECONDS - begin)) seconds"
-      - name: what the app logged
+        run: tests/e2e/wp7/android_app.sh emulator-5554 "$RUNNER_TEMP/app.log"
+      # Also when the one before failed, which does not hide this result.
+      - name: two people with the app on the emulator (WP8)
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 30
+        run: tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/two-people.log"
+      - name: test logs
         if: always()
-        run: |
-          grep -n "took\|Built build\|Installing\|VM Service URL\|Running Gradle\|All tests passed\|Some tests failed" "$RUNNER_TEMP/app.log" | cut -c1-300 | tail -n 40 || true
-      - name: test log
-        if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/app.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/app.log" "$RUNNER_TEMP/two-people.log"
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
