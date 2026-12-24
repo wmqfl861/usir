@@ -206,6 +206,7 @@ def test_gradle_asks_the_mirror_of_maven_central_first() -> None:
                 found.append((path.name, name))
     assert found == [
         ("e2e-nightly.yml", "app"),
+        ("e2e-nightly.yml", "android-7"),
         ("licenses.yml", "app"),
         ("mobile-build.yml", "android"),
         ("store-pictures.yml", "android"),
