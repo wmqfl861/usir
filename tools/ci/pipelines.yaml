@@ -20,6 +20,7 @@ pipelines:
     - tools/gen_constants.py
     - tools/ci/contracts.py
     - tools/ci/check_contracts_tools.sh
+    - tools/ci/prune_cargo_target.py
     - tools/ci/node/
     - tools/testvectors/
     - tools/requirements.txt
@@ -63,6 +64,11 @@ pipelines:
     - contracts/testvectors/
     # WP10's servers protocol doc, which a governance test (#821) checks against the code.
     - docs/protocol/wp10-*
+    # The steps of the launch, which a deployment test (WP10) checks against the scripts'
+    # options, the settings' defaults and the constants that nobody has decided yet.
+    - docs/launch.md
+    - contracts/constants.yaml
+    - tools/gen_constants.py
     # The install job runs WP1's backup, restore and upgrade of its server, and
     # switches the push gateway on and off there.
     - tests/e2e/wp1/backup_restore.sh
@@ -74,6 +80,7 @@ pipelines:
     - tools/release/server_package.txt
     - tools/release/trial_release.py
     - tools/release/check_upgrade.sh
+    - tools/requirements.txt
     - tools/ci/own-network.sh
     - .github/workflows/server.yml
   directory:
@@ -83,6 +90,7 @@ pipelines:
     - core/usir-types/src/error_codes.rs
     # Read by its canonical JSON tests.
     - contracts/testvectors/signing/
+    - tools/ci/prune_cargo_target.py
     - .github/workflows/directory.yml
   core:
     - core/
@@ -94,7 +102,7 @@ pipelines:
     # Scripts the core pipeline runs.
     - tools/ci/core_deps.py
     - tools/ci/android-env.sh
-    - tools/ci/prune-cargo-target.sh
+    - tools/ci/prune_cargo_target.py
     - tools/ci/runner-info.sh
   integration:
     # The core library's tests against the development server. They expect what
@@ -106,6 +114,14 @@ pipelines:
     - server/deploy/dev/
     - tools/dev/
     - tools/ci/runner-info.sh
+    # The app's scenarios on that server (WP7). Its pages are not here: every change of
+    # them runs the same scenarios on the mock core (app/test/shell/usir_shell_test.dart).
+    - app/integration_test/server_test.dart
+    - app/test/scenarios/
+    - app/test/support/core_harness.dart
+    - app/test/support/dev_server.dart
+    - tests/e2e/wp7/
+    - tools/ci/install-flutter.sh
     - .github/workflows/integration.yml
   app:
     - app/
@@ -119,7 +135,7 @@ pipelines:
     - tools/ci/app_checks.py
     - tools/ci/app_licenses.py
     - tools/ci/install-flutter.sh
-    - tools/ci/prune-cargo-target.sh
+    - tools/ci/prune_cargo_target.py
     - tools/ci/runner-info.sh
     # The font of the screenshot tests and the fontTools it is built with.
     - tools/fonts/
@@ -130,14 +146,18 @@ pipelines:
     - contracts/testvectors/links/
     - tests/e2e/wp10/browser/
     # web/site/test/content.test.ts checks the self-hosting guide against the
-    # options in install.sh's parse_args, usir-admin's commands and options, the
-    # source of the sub-package that declares each setting the guide names (auth.*
-    # and relay.* for now; another sub-package's setting in the guide needs its
-    # directory here) and the download line of the deployment's README (WP10).
+    # options in the parse_args of install.sh and backup.sh, usir-admin's commands
+    # and options, the source of the sub-package that declares each setting the
+    # guide names (auth.*, governance.* and relay.* for now; another sub-package's
+    # setting in the guide needs its directory here), the download line of the
+    # deployment's README and what a signed release is called (WP10).
     - server/deploy/install.sh
+    - server/deploy/backup.sh
     - server/deploy/README.md
     - server/synapse-modules/usir_synapse/auth/
+    - server/synapse-modules/usir_synapse/governance/
     - server/synapse-modules/usir_synapse/relay/
+    - contracts/formats/server-release.md
     # web/site/test/rules.test.ts compares the ingress proxy of the official server with
     # the website's own rules, address by address (WP10).
     - server/deploy/ingress/website.caddy
@@ -145,6 +165,14 @@ pipelines:
     # client-auth.yaml, reauth.test.ts the second verification's nonce vectors.
     - contracts/http/client-auth.yaml
     - contracts/testvectors/oidc-nonce/
+    # The website's tests of the signed releases that it offers (WP10).
+    - contracts/testvectors/signing/
+    - contracts/testvectors/server-release/
+    - contracts/formats/android-release.schema.json
+    # The back end's tests of the evidence in reports and of its log (WP10).
+    - contracts/testvectors/report/
+    - contracts/http/admin-governance.yaml
+    - contracts/http/public-governance.yaml
     - .github/workflows/web.yml
   tools:
     - tools/

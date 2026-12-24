@@ -75,6 +75,7 @@ def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> Non
     read, written = set(), set()
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
+            restored = {}
             for before, step in itertools.pairwise([{}, *job.get("steps", [])]):
                 cached = str(step.get("with", {}).get("path", "")).split()
                 target = next((name for name in cached if name.endswith("/target")), None)
@@ -85,16 +86,16 @@ def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> Non
                     assert re.search(r"-\$\{\{ hashFiles\('[^']+/rust-toolchain.toml'\) \}\}-$", family)
                     lock = f"{Path(target).parent}/Cargo.lock"
                     assert step["with"]["key"] == f"{family}${{{{ hashFiles('{lock}') }}}}"
-                    read.add((path.name, target))
+                    restored[f"${{{{ steps.{step.get('id')}.outputs.cache-primary-key }}}}"] = family
+                    read.add(family)
                 else:
                     assert step["uses"].startswith("actions/cache/save@")
                     assert before["run"] == f"tools/ci/prune_cargo_target.py {target}"
                     assert before["if"] == step["if"]
                     assert "github.ref == 'refs/heads/main'" in step["if"]
-                    written.add((path.name, target))
-    # integration.yml reads what core.yml's test job keeps.
-    assert read - written == {("integration.yml", "core/target")}
-    assert written <= read
+                    written.add(restored[step["with"]["key"]])
+    # A job that only reads, such as those of integration.yml, reads what another one keeps.
+    assert read == written
 
 
 def test_the_directory_is_kept_by_all_that_its_image_is_built_from() -> None:
@@ -116,8 +117,11 @@ def test_the_directory_is_kept_by_all_that_its_image_is_built_from() -> None:
             if kept is None:
                 continue
             found.append((path.name, name))
-            steps = {s.get("id") or s.get("uses") or s["run"]: s for s in job["steps"]}
-            restore, save = steps["directory"]["with"], steps["actions/cache/save@v6"]
+            # The first step that starts the environment, with those before and after it.
+            starts = ["tools/dev/env.sh up" in step.get("run", "") for step in job["steps"]].index(True)
+            restore = next(s["with"] for s in job["steps"][:starts] if s.get("id") == "directory")
+            save = job["steps"][starts + 1]
+            assert save["uses"].startswith("actions/cache/save@")
             assert set(restore) == {"path", "key"}, "an older image must not do instead"
             hashed = re.fullmatch(r"dev-directory-\$\{\{ hashFiles\((.+)\) \}\}", restore["key"])
             assert hashed, restore["key"]
@@ -126,8 +130,6 @@ def test_the_directory_is_kept_by_all_that_its_image_is_built_from() -> None:
             assert restore["path"] == save["with"]["path"] == kept
             # Only main fills the cache: what a pull request keeps, no other one can read.
             assert "github.ref == 'refs/heads/main'" in save["if"]
-            used = ("directory", "tools/dev/env.sh up", "actions/cache/save@v6")
-            assert tuple(step for step in steps if step in used) == used
     assert found == [("integration.yml", "core"), ("server.yml", "devserver")]
 
 

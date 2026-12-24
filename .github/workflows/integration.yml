@@ -8,7 +8,9 @@
 #   core  the devserver tests of core/: the Matrix conformance suite with the
 #         ciphertext checks of G0 item 4, the relays, the direct chats against
 #         the operator of a server, communities across two servers, and the
-#         login with every method
+#         login with every method. Then the whole app on that server, without
+#         a screen: the scenarios of its tests with the real core library
+#         (tests/e2e/wp7/app.sh)
 #
 # It builds the same third-party crates with the same features as the test job
 # of core.yml, so it only reads that job's cache.
@@ -51,9 +53,6 @@ jobs:
             core/target
           key: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
           restore-keys: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-
-      - name: build
-        working-directory: core
-        run: cargo test --workspace --locked --features usir-matrix/devserver --test devserver --no-run
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
@@ -65,8 +64,16 @@ jobs:
         with:
           path: /tmp/usir-dev-directory.tar
           key: dev-directory-${{ hashFiles('server/directory/Dockerfile*', 'server/directory/rust-toolchain.toml', 'server/directory/Cargo.toml', 'server/directory/Cargo.lock', 'server/directory/migrations/**', 'server/directory/src/**', 'core/usir-types/src/error_codes.rs', 'core/usir-types/src/constants.rs') }}
-      - name: start the dev environment
-        run: tools/dev/env.sh up
+      - name: build the tests and the library, and start the dev environment meanwhile
+        id: ready
+        # The core library for the app in the same build as the tests: on its own it has other
+        # features, and the Matrix SDK would be compiled once more.
+        run: |
+          tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
+          (cd core && cargo build --workspace --locked --features usir-matrix/devserver --lib --test devserver) || built=$?
+          wait $! || started=$?
+          cat "$RUNNER_TEMP/up.log"
+          exit $(( ${built:-0} | ${started:-0} ))
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.directory.outputs.cache-hit != 'true'
         with:
@@ -77,6 +84,20 @@ jobs:
         # Each crate's tests, also after another crate's have failed: they
         # belong to different work packages.
         run: cargo test --workspace --locked --no-fail-fast --features usir-matrix/devserver --test devserver
+      # WP7: signs up by email and with a new key, goes through the three tabs and logs out.
+      - uses: actions/cache/restore@v6
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
+      - name: Flutter
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: tools/ci/install-flutter.sh
+      - name: the app against the development server (WP7)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          (cd app && flutter pub get)
+          tests/e2e/wp7/app.sh
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
