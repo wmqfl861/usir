@@ -13,6 +13,7 @@
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod announced;
 mod backups;
 mod channels;
 mod communities;
@@ -41,8 +42,10 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, watch};
 use usir_security::migration::Rest;
+use usir_store::SqlArchive;
 use usir_types::{Clock, Rng};
 
+pub use self::announced::{Announced, Announcement};
 pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
 pub use self::devices::AccountDevice;
@@ -86,6 +89,7 @@ pub struct Online {
     host: Host,
     modules: watch::Receiver<Option<Modules>>,
     found: watch::Receiver<Found>,
+    forgotten: watch::Receiver<u64>,
     resting: Arc<Resting>,
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
@@ -105,6 +109,7 @@ impl Online {
         let (shown, connection) = watch::channel(now);
         let (at_work, modules) = watch::channel(None);
         let (says, found) = watch::channel(None);
+        let (forgets, forgotten) = watch::channel(0);
         let (resting, at_rest) = Resting::new();
         let open = watch::Sender::new(true);
         let work = Work {
@@ -116,6 +121,7 @@ impl Online {
             shown,
             modules: at_work,
             found: says,
+            forgotten: forgets,
             at_rest,
         };
         Handle::current().spawn(work.run());
@@ -125,6 +131,7 @@ impl Online {
             host: host.clone(),
             modules,
             found,
+            forgotten,
             resting: Arc::new(resting),
             marking: Mutex::default(),
             clock,
@@ -162,6 +169,8 @@ struct Work {
     modules: watch::Sender<Option<Modules>>,
     /// How safe the account is.
     found: watch::Sender<Found>,
+    /// How many times what notifications told of was forgotten.
+    forgotten: watch::Sender<u64>,
     /// Why nothing of this is going on, when that is so.
     at_rest: watch::Sender<Option<Stand>>,
 }
@@ -172,6 +181,10 @@ impl Work {
     async fn run(mut self) {
         while let Some(session) = self.signals.login().await {
             self.work_for(&session).await;
+            // What it does not have by now it does not get any more.
+            if !self.account.state().is_logged_in_as(&session.login.device_id) {
+                self.forget_announced(&session.archive).await;
+            }
             self.show(Connection::Idle);
         }
     }
@@ -216,6 +229,16 @@ impl Work {
                 // The device is logged out, and the account is about to say so.
                 Err(_) => self.signals.over(device).await,
             }
+        }
+    }
+
+    /// Forgets what notifications told of, because `archive` has all that it
+    /// is going to get of it.
+    async fn forget_announced(&self, archive: &SqlArchive) {
+        // The next time makes up for a failure.
+        let forgotten = Announced::beside(archive.dir()).clear().await;
+        if forgotten.unwrap_or_default() {
+            self.forgotten.send_modify(|times| *times += 1);
         }
     }
 

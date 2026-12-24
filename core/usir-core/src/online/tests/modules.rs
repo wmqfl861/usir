@@ -83,7 +83,7 @@ impl App {
         Chats { shown }
     }
 
-    async fn send(&self, chat: &ConversationId, body: &str) {
+    pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
         let content = json!({ "msgtype": "m.text", "body": body });
         let Value::Object(content) = content else {
             unreachable!()
@@ -202,7 +202,7 @@ fn request_to_user(peer: UserId) -> StartChat {
 }
 
 /// `one` asks `other` for a chat, who agrees.
-async fn start_chat(one: &App, other: &App) -> ConversationId {
+pub(super) async fn start_chat(one: &App, other: &App) -> ConversationId {
     let chat = one.ask(other).await;
     other.chats().await.is(&chat, ChatState::Incoming).await;
     let accepted = other.online.with(|modules| {

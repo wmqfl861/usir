@@ -4,6 +4,7 @@
 //! phone on which nobody is logged in shows it ([`KeptCommunities`]).
 
 use super::*;
+use crate::roles::Role;
 
 /// The archive module of the engine's records. Each community has one keyed
 /// `space/` and the room ID of its space, with what the account knows of the
@@ -311,6 +312,11 @@ impl KeptCommunity {
     /// ([`SpaceState::unencrypted`]).
     pub fn is_unencrypted(&self) -> bool {
         self.0.space.unencrypted()
+    }
+
+    /// The role of `user` in it, whom the community has as a member.
+    pub fn role_of(&self, user: &UserId) -> Role {
+        self.0.space.role_of(user)
     }
 
     /// The name of `user` in it, as [`KeptCommunities::sender`] gives it.

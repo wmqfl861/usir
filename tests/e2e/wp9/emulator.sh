@@ -177,9 +177,9 @@ push() {
   shell "am broadcast -n $package/.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null
 }
 
-# Whether the system shows the app's notification that there are new messages, or the one of its
-# own connection.
-has_notice() { shows_notification 1; }
+# Whether the system shows a notification of the app that there are new messages, or the one of
+# its own connection.
+has_notice() { shows_notification '[13]'; }
 has_no_notice() { ! has_notice; }
 has_connection_notice() { shows_notification 2; }
 has_no_connection_notice() { ! has_connection_notice; }

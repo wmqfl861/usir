@@ -7,12 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use usir_core::content::{MENTIONS, names, names_everyone};
 use usir_types::{UserId, UsirError};
 
 use super::content::char_ends;
 use crate::api::conversation::{Mention, MentionTarget};
 
-const WHO: &str = "m.mentions";
 const WHERE: &str = "org.usir.mentions";
 
 /// How many places a text has at most.
@@ -65,18 +65,6 @@ impl Entry {
         let (start, end) = (self.start, self.end);
         Mention { start, end, target }
     }
-}
-
-/// Whether a message mentions `user` by name.
-pub(super) fn names(content: &Value, user: &UserId) -> bool {
-    let users = content[WHO]["user_ids"].as_array();
-    users.is_some_and(|users| users.iter().any(|named| named.as_str() == Some(user.as_str())))
-}
-
-/// Whether a message mentions everyone. Only one of the owner or an admin
-/// does, whatever others write.
-pub(super) fn names_everyone(content: &Value) -> bool {
-    content[WHO]["room"] == true
 }
 
 /// Where `text` mentions whom, in its order. What does not fit the text, or
@@ -134,7 +122,7 @@ pub(super) fn write(
     if is_everyone {
         who.insert("room".to_owned(), true.into());
     }
-    content.insert(WHO.to_owned(), who.into());
+    content.insert(MENTIONS.to_owned(), who.into());
     if !entries.is_empty() {
         entries.truncate(MAX_PLACES);
         content.insert(WHERE.to_owned(), json!({ "v": 1, "places": entries }));
@@ -187,7 +175,7 @@ mod tests {
             (ada, "@小波 你好，请问 @小波 在吗", json!({ "user_ids": [who] })),
             (everyone, "@所有人 开会", json!({ "room": true })),
         ] {
-            let content = json!({ WHO: told, WHERE: places });
+            let content = json!({ MENTIONS: told, WHERE: places });
             let entries = read(&content, text);
             assert_eq!(entries.len(), places["places"].as_array().unwrap().len());
             let shown = entries.into_iter().map(|entry| entry.show(UserId::to_string));
@@ -277,7 +265,7 @@ mod tests {
             .map(|n| mention(n, n + 1, member(&format!("#{}", n / 100))))
             .collect();
         let mut content = sent(all).unwrap();
-        let told = content[WHO]["user_ids"].as_array().unwrap();
+        let told = content[MENTIONS]["user_ids"].as_array().unwrap();
         assert_eq!(told.len(), 2, "all of them are told");
         let places = content[WHERE]["places"].as_array_mut().unwrap();
         assert_eq!(places.len(), MAX_PLACES);

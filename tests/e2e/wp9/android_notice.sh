@@ -15,10 +15,11 @@
 #      (homeserver.py). Messages come while the phone is awake and while it
 #      sleeps, after it was without a network, after the system has ended the
 #      app, and after the phone was started anew.
-#   3. Each conversation has one notification with its name. Who wrote what is
-#      there only if the user wants that. A lock screen that hides what is
-#      private says no more than that there is a message. The words are in the
-#      language of the app.
+#   3. Each conversation has one notification with its name, and another one
+#      when somebody mentions the user. They say for how many messages they
+#      stand. Who wrote what is there only if the user wants that. A lock
+#      screen that hides what is private says no more than that there is a
+#      message. The words are in the language of the app.
 #   4. When the homeserver ends the login, so does the app the connection. All
 #      notifications go when the app opens.
 #
@@ -55,29 +56,32 @@ is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
 has_ended() { shell "am kill --user 0 $package" && ! is_running; }
 # notices <private|public>: what the notifications of messages say, one line for each: the
-# conversation, its community and what came, with | in between. The public version is for a lock
-# screen that hides what is private.
+# conversation, its community, what came and for how many messages it stands, with | in between.
+# The public version is for a lock screen that hides what is private.
 notices() {
   shell 'dumpsys notification --noredact' | python3 -c '
 import re, sys
 
-# For each conversation the texts of its notification, then those of the public version.
-notices, versions = {}, []
+# For each notification what it says, then what its public version says.
+notices, versions, number = {}, [], ""
 for line in sys.stdin:
     if "NotificationRecord(" in line:
-        room = re.search(r"pkg=org\.usir\.app .*\bid=1 tag=(\S+)", line)
-        versions = []
-        if room:
-            notices[room[1]] = versions
+        notice = re.search(r"pkg=org\.usir\.app .*\bid=([13] tag=\S+)", line)
+        versions = notices.setdefault(notice[1], []) if notice else []
+    elif found := re.fullmatch(r"\s*number=(\d+)\s*", line):
+        number = found[1]
     elif line.strip().startswith("extras="):
-        versions.append({})
+        versions.append({"number": number})
+        number = ""
     elif versions and (text := re.fullmatch(r"\s*android\.(\w+)=\w+ \((.*)\)\s*", line)):
         versions[-1][text[1]] = text[2]
 for versions in notices.values():
     for version in versions[1:] if sys.argv[1] == "public" else versions[:1]:
-        print("|".join(version.get(name, "") for name in ["title", "subText", "text"]))
+        print("|".join(version.get(name, "") for name in ["title", "subText", "text", "number"]))
 ' "$1" | LC_ALL=C sort
 }
+# number <number>: how `notices` has it. Android 8 does not tell.
+number() { [ "$api" -lt 30 ] || echo "$1"; }
 # say <private|public> <line>...: whether they say just this.
 say() { [ "$(notices "$1")" = "$(printf '%s\n' "${@:2}" | LC_ALL=C sort)" ]; }
 leave() {
@@ -127,7 +131,7 @@ asks_again() { [ "$(asked)" -gt "$asked" ]; }
 has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 connection_fails() {
   {
-    shell 'dumpsys notification --noredact' | grep -A 70 "NotificationRecord(.*pkg=$package .*id=1 "
+    shell 'dumpsys notification --noredact' | grep -A 70 "NotificationRecord(.*pkg=$package .*id=[13] "
     cat "$homeserver_log"
     shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60
     its_network
@@ -171,7 +175,11 @@ turn_on() {
 reconnects 'turning it on' turn_on
 until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
 message 'while the phone is awake'
-until_true 20 say private 'Garden|Birds|New message' || connection_fails 'no notification of the message'
+until_true 20 say private "Garden|Birds|New message|$(number 1)" ||
+  connection_fails 'no notification of the message'
+push '!channel:a.usir.test' mention-1
+until_true 20 say private "Garden|Birds|New message|$(number 1)" "Garden|Birds|Somebody mentioned you|$(number 1)" ||
+  connection_fails 'no notification of its own for the mention'
 
 falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
 shell 'dumpsys battery unplug; input keyevent SLEEP' >/dev/null
@@ -207,16 +215,19 @@ message 'after that'
 echo '== what a notification says'
 log_in true
 push '!channel:a.usir.test' event-2
-until_true 20 say private 'Garden|Birds|Carol: hello' || connection_fails 'not who wrote what'
+push '!channel:a.usir.test' mention-2
+garden=("Garden|Birds|Carol: hello|$(number $((messages + 1)))" "Garden|Birds|Carol mentioned you: hello|$(number 2)")
+until_true 20 say private "${garden[@]}" || connection_fails 'not who wrote what'
 push '!chat:a.usir.test' event-3
-until_true 20 say private 'Bob||Asks you to come online' 'Garden|Birds|Carol: hello' ||
-  connection_fails 'not one notification for each conversation'
+until_true 20 say private "Bob||Asks you to come online|$(number 0)" "${garden[@]}" ||
+  connection_fails 'not a notification for each conversation'
 shell "run-as $package sh -c 'echo {\\\"language\\\":\\\"zh-Hans\\\"} >no_backup/core/phone.json'"
 push '!chat:a.usir.test' event-4
-until_true 20 say private 'Bob||叫你上线' 'Garden|Birds|Carol: hello' ||
+until_true 20 say private "Bob||叫你上线|$(number 0)" "${garden[@]}" ||
   connection_fails 'not in the language of the app'
 # Android 8 does not tell.
-[ "$api" -lt 30 ] || say public 'New message||' '有新消息||' || connection_fails 'the lock screen says too much'
+[ "$api" -lt 30 ] || say public 'New message|||0' 'New message|||0' '有新消息|||0' ||
+  connection_fails 'the lock screen says too much'
 notices private
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null

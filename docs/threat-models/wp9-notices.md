@@ -2,7 +2,7 @@
 
 - 负责方：wp9
 - 范围：推送或者 App 自己的连接说“哪个房间来了哪条消息”以后，手机在 App 没有打开时怎样读到它，通知里写什么。推送怎样到手机，见 [wp1-push](wp1-push.md)；存档和 App 的数据怎样放在手机上，见 [ADR 0018](../adr/0018-on-device-storage.md)。
-- 依据：需求 R08-10、R07-23；[ADR 0020](../adr/0020-reading-messages-for-notifications.md)、[ADR 0023](../adr/0023-notification-extension.md)、[ADR 0036](../adr/0036-what-a-notification-says.md)
+- 依据：需求 R08-10、R08-11、R07-23；[ADR 0020](../adr/0020-reading-messages-for-notifications.md)、[ADR 0023](../adr/0023-notification-extension.md)、[ADR 0036](../adr/0036-what-a-notification-says.md)、[ADR 0037](../adr/0037-the-number-on-the-icon.md)
 - 日期：2026-12-24
 
 ## 要保护的资产
@@ -55,11 +55,15 @@
 | T10 | 通知的代码弄坏 App 的数据，或者拿走服务器给 App 留着的消息 | — | 存档只读地打开，加密库要写的都不写进去，同步的位置不动 | `usir-matrix` 的 `tests/devserver/reader.rs`；`usir-store` 里 `open_to_read` 的测试 |
 | T11 | 用很长的回答或者很多推送占满内存，让系统结束扩展 | S、P | 一条消息最多读 512 KB，设备间消息最多 2 MB；一条读完再读下一条；时间到了（iOS 25 秒，安卓 8 秒）就照已经知道的写 | `usir-matrix/tests/reader.rs`；`stops_when_the_time_is_up_and_closes_the_reader` |
 | T12 | 别的 App 冒充点了通知，打开一段会话 | L | 只是打开会话的页面，什么也不发；App 锁着时要先解锁；没有这个会话就只打开 App | `app/test/shell/phone_notices_test.dart`、`app_lock_test.dart` |
+| T13 | 从手机上留的文件看出谁在和谁来往 | 拿到手机文件的人 | 通知说过的消息各是一个空文件，名字是房间和事件编号的散列，混进了这次登录的密钥：没有密钥，核对不了是哪个房间，只看得出有几条。App 同步以后就删，退出登录时也删，系统的备份里没有 | `usir-core` 的 `online/announced.rs` |
+| T14 | 让图标上的数字一直涨，或者占满手机 | S、P | 一条消息只算一次，服务器没有的、不提醒的都不算；最多记 1000 条，App 打开、同步以后全部重算 | 同上；`a_message_counts_once_whether_or_not_the_app_has_it` |
+| T15 | 别的 App 冒充手机的桌面，知道用户用 U社、有几条未读 | L | 华为、荣耀和 vivo 的桌面要 App 告诉它数字：只告诉手机自带的程序，不发谁都收得到的广播 | 代码评审（`Badge.kt`），真机走查 |
+| T16 | 随便写一个“@ 所有人”，把每个人都叫来 | C | 和 App 里同一条规则：只有群主和管理员写的才算 | `a_message_can_mention_the_user`；`usir-core` 的 `content.rs` |
 
 ## 接受的剩余风险
 
 - R1 用户自己的服务器知道哪条消息什么时候来、手机什么时候取，这它本来就知道。它能扣下推送，也能让 App 还没有同步到的一条消息响两次。
 - R2 iOS 把推送交给扩展，要推送里带 `mutable-content`。知道推送标识的人发一条不带的，系统就照他写的显示，App 挡不住；推送网关也没有办法只放行固定的文字（wp1-push R1）。他写得出一条假的通知，点了只会打开 App，或者手机上已有的一段会话。
 - R3 默认就显示会话的名称，所以旁边的人看得到用户在和谁聊天。这是需求定的；要连这个也藏起来，用手机系统的设置。
-- R4 不加密的频道里，服务器说谁写的就是谁写的，和 App 里看到的一样。
+- R4 不加密的频道里，服务器说谁写的就是谁写的，和 App 里看到的一样，所以它也编得出“有人 @ 你”。
 - R5 iOS 不许扩展不显示通知，除非苹果批准。批准之前，不用知道的事件也会响一次，只写“有新消息”。

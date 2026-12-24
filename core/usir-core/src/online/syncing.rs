@@ -86,6 +86,11 @@ impl Work {
             }
             let changed = self.signals.take_change();
             if changed {
+                if *up_to_date {
+                    // Also what a notification told of just now, while the app
+                    // got it by itself.
+                    self.forget_announced(&at_work.modules().archive).await;
+                }
                 (*up_to_date, *failures) = (false, 0);
             }
             match self.signals.stand(device) {
@@ -128,6 +133,7 @@ impl Work {
                         }
                         *up_to_date = true;
                         self.show(Connection::Connected);
+                        self.forget_announced(&at_work.modules().archive).await;
                         self.look_for_new_phone(login, lookout).await;
                         at_work.connected();
                     }
