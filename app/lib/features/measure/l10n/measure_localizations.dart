@@ -153,6 +153,18 @@ abstract class MeasureLocalizations {
   /// **'翻一万条消息时画面流不流畅。约 4 分钟，结果在测完的那一页上复制'**
   String get measureScrollingAbout;
 
+  /// A measurement: whether notices of new messages come while the app is closed. Also the title of its page.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息提醒'**
+  String get measureNotices;
+
+  /// What the measurement of the notices is for.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 没打开的时候，新消息的提醒来不来、晚多久。要一天，照常用手机就行'**
+  String get measureNoticesAbout;
+
   /// Heading above the files with results, and above the results of one measurement.
   ///
   /// In zh, this message translates to:
@@ -644,6 +656,240 @@ abstract class MeasureLocalizations {
   /// In zh, this message translates to:
   /// **'地址不对。要以 https:// 开头，后面是服务器的名称。'**
   String get measureServerInvalid;
+
+  /// How the notices are measured.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 会在测试服务器上建两个只用一次的账号，请服务器在一天里不定时地发些消息来。你关掉 App，照常用手机，第二天再回来看来了几条、晚了多久。'**
+  String get measureNoticesHow;
+
+  /// Label of the field for the name of the server that sends the messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器名称'**
+  String get measureServerName;
+
+  /// What to type into the field for the name of the server.
+  ///
+  /// In zh, this message translates to:
+  /// **'测试服务器的名称，例如 chat.example.org'**
+  String get measureServerNameHelper;
+
+  /// Label of the field for the invite code of the server that sends the messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'邀请码'**
+  String get measureInviteCode;
+
+  /// What to type into the field for the invite code.
+  ///
+  /// In zh, this message translates to:
+  /// **'我们没有给你的话，就空着'**
+  String get measureInviteCodeHelper;
+
+  /// Button that makes the account for the measurement of the notices.
+  ///
+  /// In zh, this message translates to:
+  /// **'准备'**
+  String get measurePrepare;
+
+  /// Heading above the ways for the phone to hear of new messages.
+  ///
+  /// In zh, this message translates to:
+  /// **'怎样知道有新消息'**
+  String get measureNoticesWay;
+
+  /// A way for the phone to hear of new messages: Apple's push service. Also the name of its results.
+  ///
+  /// In zh, this message translates to:
+  /// **'苹果推送'**
+  String get measureWayApple;
+
+  /// A way for the phone to hear of new messages: Google's push service. Also the name of its results.
+  ///
+  /// In zh, this message translates to:
+  /// **'谷歌推送'**
+  String get measureWayGoogle;
+
+  /// What Google's push service needs.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上要有谷歌服务'**
+  String get measureWayGoogleAbout;
+
+  /// A way for the phone to hear of new messages: the service UnifiedPush. Also the name of its results.
+  ///
+  /// In zh, this message translates to:
+  /// **'UnifiedPush'**
+  String get measureWayUnifiedPush;
+
+  /// What UnifiedPush needs.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上要装有支持它的 App，例如 ntfy'**
+  String get measureWayUnifiedPushAbout;
+
+  /// A way for the phone to hear of new messages: the app keeps a connection to the server. Also the name of its results.
+  ///
+  /// In zh, this message translates to:
+  /// **'App 自己保持连接'**
+  String get measureWayOwnConnection;
+
+  /// What it means that the app keeps a connection.
+  ///
+  /// In zh, this message translates to:
+  /// **'不用装别的，多费一点电'**
+  String get measureWayOwnConnectionAbout;
+
+  /// Name of the progress bar while the push service gives the phone an address.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在登记，几秒钟就好'**
+  String get measureNoticesRegistering;
+
+  /// Shown when the user has not allowed the app to show notices.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有允许这个 App 发通知，所以收不到提醒。请在手机的设置里允许，再回到这里。'**
+  String get measureNoticesNotAllowed;
+
+  /// Shown when the phone has no push service, or it does not answer. The name in quotes is that of measureWayOwnConnection.
+  ///
+  /// In zh, this message translates to:
+  /// **'这种方式在这台手机上用不了。请选另一种，“App 自己保持连接”每台手机都行。'**
+  String get measureNoticesNoService;
+
+  /// Shown when the gateway does not send to the push service of the user's UnifiedPush distributor. The name in quotes is that of measureWayOwnConnection.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的 UnifiedPush 用的推送服务，不在我们支持的名单里。请给它换一个服务，或者选“App 自己保持连接”。'**
+  String get measureNoticesNotSupported;
+
+  /// Shown when the phone does not let the app work while it sleeps. The word in quotes is that of measureNoticesAllow.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机睡着以后，可能不让这个 App 联网，提醒会晚到。点“允许”可以放开它；想知道不放开是什么样，就不点，直接测。'**
+  String get measureNoticesHeldBack;
+
+  /// Button that has the phone ask whether the app may work while the phone sleeps.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许'**
+  String get measureNoticesAllow;
+
+  /// Heading above the choices for how long the notices are measured.
+  ///
+  /// In zh, this message translates to:
+  /// **'测多久'**
+  String get measureNoticesTime;
+
+  /// A choice for how long the notices are measured.
+  ///
+  /// In zh, this message translates to:
+  /// **'一天'**
+  String get measureNoticesDay;
+
+  /// A choice for how long the notices are measured.
+  ///
+  /// In zh, this message translates to:
+  /// **'一小时，先试试'**
+  String get measureNoticesHour;
+
+  /// How many messages come while the notices are measured.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条消息'**
+  String measureNoticesMessages(int count);
+
+  /// Label of the field in which testers describe how the phone is set up.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机的设置'**
+  String get measurePhoneSettings;
+
+  /// What to type into the field for the settings of the phone.
+  ///
+  /// In zh, this message translates to:
+  /// **'和省电、自启动有关的，例如 自启动关-省电默认。改了设置就改一下'**
+  String get measurePhoneSettingsHelper;
+
+  /// Shown while the messages come.
+  ///
+  /// In zh, this message translates to:
+  /// **'第一条消息一分钟后就来，先等它一下。然后关掉 App，照常用手机。到 {time} 就测完了，那以后再回到这一页。'**
+  String measureNoticesOn(String time);
+
+  /// Shown when all messages have come, or can come no more.
+  ///
+  /// In zh, this message translates to:
+  /// **'测完了，请保存结果。'**
+  String get measureNoticesOver;
+
+  /// Button that asks the server which messages there were, and shows how they came.
+  ///
+  /// In zh, this message translates to:
+  /// **'看现在的结果'**
+  String get measureNoticesLook;
+
+  /// Button that ends the measurement of the notices and keeps its results.
+  ///
+  /// In zh, this message translates to:
+  /// **'结束并保存'**
+  String get measureNoticesEnd;
+
+  /// Question before the measurement of the notices ends while messages still come.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在就结束？'**
+  String get measureNoticesEndAsk;
+
+  /// What it means to end the measurement of the notices early.
+  ///
+  /// In zh, this message translates to:
+  /// **'后面的消息就不算了。到现在的结果会存好。'**
+  String get measureNoticesEndText;
+
+  /// Button that ends the measurement of the notices without results.
+  ///
+  /// In zh, this message translates to:
+  /// **'不测了'**
+  String get measureNoticesDiscard;
+
+  /// Question before the measurement of the notices ends without results.
+  ///
+  /// In zh, this message translates to:
+  /// **'不要这次的结果？'**
+  String get measureNoticesDiscardAsk;
+
+  /// What it means to end the measurement of the notices without results.
+  ///
+  /// In zh, this message translates to:
+  /// **'到现在的结果会删掉，不能恢复。'**
+  String get measureNoticesDiscardText;
+
+  /// A length of time in minutes, in the results.
+  ///
+  /// In zh, this message translates to:
+  /// **'{min} 分钟'**
+  String measureMinutes(String min);
+
+  /// Why a step failed: `missing` (core/usir-measure). The phone has not heard of the message.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有收到'**
+  String get measureErrorMissing;
+
+  /// Error: `USIR_DIAGNOSTICS_ACCOUNT_IN_USE`.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个 App 里已经有一个账号，不是测试用的，所以没有动它。请换一台手机测这一项。'**
+  String get measureAccountInUse;
+
+  /// Error: `USIR_DIAGNOSTICS_NOTHING_LATER`.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器不能定时发消息，这一项测不了。请填我们给你的测试服务器。'**
+  String get measureNothingLater;
 }
 
 class _MeasureLocalizationsDelegate

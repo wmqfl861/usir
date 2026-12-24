@@ -60,6 +60,13 @@ shell "am start -W -n $package/.MainActivity" >/dev/null
 leave
 until_true 20 has_ended || fail 'the app does not end'
 
+# The file of the measuring app, which finds out how late messages come
+# (docs/verification/12): while it is there, every arrival adds a line.
+arrived=no_backup/core/test_account/arrived
+shell "run-as $package sh -c 'mkdir -p ${arrived%/*} && : >$arrived'"
+# is_noted <event without its $>
+is_noted() { grep -qE "^[$]$1 [0-9]{13}$" <<<"$(shell "run-as $package cat $arrived")"; }
+
 echo '== a push'
 shell 'logcat -c' || true
 push '!room:a.usir.test' event
@@ -67,6 +74,7 @@ until_true 20 has_outcome || fail 'nothing has read the push'
 echo "the outcome: $(outcome)"
 [ "$(outcome)" = "$expected" ] || fail "expected: $expected"
 until_true 20 has_notice || fail 'no notification'
+is_noted event || fail 'its time is not written down'
 
 tap_notice
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
@@ -161,3 +169,7 @@ message 'after that'
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
 echo 'the connection ended with the login'
+
+for number in $(seq "$messages"); do
+  is_noted "message-$number" || fail "the time of message $number is not written down"
+done

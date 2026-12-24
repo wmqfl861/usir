@@ -336,6 +336,7 @@ def addresses(name: str) -> list[str]:
         "include tls",
         "protocols h1 h2",
         "@internal path /_synapse/admin /_synapse/admin/* /_usir/internal /_usir/internal/*",
+        "not remote_ip 127.0.0.1 ::1 {$USIR_ADMIN_FROM:0.0.0.0/0 ::/0}",
         "@federation path /_matrix/federation/*",
         "@client_address path /_usir/client/v1/auth/* /_usir/public/*",
         "header @sandboxed >Content-Security-Policy"
@@ -432,6 +433,28 @@ def test_no_page_but_the_back_end_runs_a_script() -> None:
     assert free == [CONSOLE, f"{CONSOLE}/*"]
 
 
+def test_the_back_end_is_there_for_the_addresses_named_only() -> None:
+    start = CADDY_LINES.index("(admin_from) {")
+    paths, _, end = CADDY_LINES[start + 2 : start + 5]
+    assert CADDY_LINES[start + 1] == "@admin_not_from_here {" and end == "}"
+    # All of it: what is passed on of the back end's pages and of its interface.
+    matcher, *covered = paths.split()
+    assert matcher == "path"
+    assert {path for path in addresses("served") if "admin" in path} < set(covered)
+    for path in (CONSOLE, f"{CONSOLE}/assets/index.js", f"{Group.ADMIN.value}/x"):
+        assert any(fnmatch(path, pattern) for pattern in covered), path
+    # The others get what they get for an address that does not exist.
+    assert CADDY_LINES[start + 5] == "handle @admin_not_from_here {"
+    refused = CADDY_LINES.index("handle @internal {")
+    assert CADDY_LINES[start + 6 : start + 8] == CADDY_LINES[refused + 1 : refused + 3]
+    # It comes before anything is passed on.
+    (rule,) = [at for at, line in enumerate(CADDY_LINES) if line == "import admin_from"]
+    assert CADDY_LINES.index("{$USIR_DOMAIN} {") < rule < CADDY_LINES.index("handle @federation {")
+    # An empty setting is given to the proxy as the default: everybody.
+    ingress = load("compose.yaml")["services"]["ingress"]
+    assert ingress["environment"]["USIR_ADMIN_FROM"] == "${USIR_ADMIN_FROM:-0.0.0.0/0 ::/0}"
+
+
 def test_both_ingress_proxies_have_the_same_rules() -> None:
     dev = (DEPLOY / "dev" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
     dev = dev.replace("{$USIR_UPSTREAM}", "127.0.0.1:8008")
@@ -445,6 +468,8 @@ def test_both_ingress_proxies_have_the_same_rules() -> None:
         ("\t# Synapse has web pages of its own. ", "\thandle @served {"),
     ):
         assert rules(dev, *part) == rules(CADDYFILE, *part)
+    admin_from = CADDYFILE[CADDYFILE.index("(admin_from) {\n") :]
+    assert admin_from[: admin_from.index("\n}\n")] in dev
     # Here without a website.
     nothing = CADDYFILE[CADDYFILE.index("(rest_no) {\n") :].split("\n")[1:5]
     assert dev.endswith("\n".join(["", *nothing, "}", ""]))

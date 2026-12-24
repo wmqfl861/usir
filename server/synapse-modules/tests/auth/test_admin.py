@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from tests import contracts
 from tests.auth.harness import ADMIN_LINK_KEY, Server, make_server
 from usir_synapse.auth.admin import (
     LINK_LIMIT,
@@ -18,8 +19,10 @@ from usir_synapse.auth.admin import (
     make_link_token,
     read_link_token,
 )
+from usir_synapse.common import constants
+from usir_synapse.common.router import Group
 from usir_synapse.common.signing import b64url, b64url_decode
-from usir_synapse.common.testing import resolve
+from usir_synapse.common.testing import FakeRequest, resolve
 from usir_synapse.common.tunables import LOWER_WAIT_MS, Tunables
 
 KEY = AdminLinkKey.parse(ADMIN_LINK_KEY)
@@ -365,10 +368,60 @@ def test_admin_calls_need_the_session(server: Server) -> None:
 # -- the governance log --------------------------------------------------------------------
 
 
-def governance_log(server: Server) -> list[tuple[Any, ...]]:
-    return server.api.db.query(
+def governance_log(server: Server, *, logins: bool = False) -> list[tuple[Any, ...]]:
+    """What the operators changed, or with ``logins`` who logged in and out."""
+    rows = server.api.db.query(
         "SELECT actor, action, target, note FROM usir_governance_actions ORDER BY action_id"
     )
+    return [row for row in rows if (row[1] in ("session.start", "session.end")) == logins]
+
+
+def test_who_logs_in_and_out_is_in_the_governance_log(server: Server) -> None:
+    """Whoever got hold of a link and only looks around is seen as well."""
+    cookies = [server.admin_login("ak"), server.admin_login("bea"), server.admin_login("ak")]
+    server.admin_request("GET", "/config", cookie=cookies[1])
+    server.admin_request("DELETE", "/session", cookie=cookies[2])
+    entries = governance_log(server, logins=True)
+    assert [(actor, action) for actor, action, _, _ in entries] == [
+        ("ak", "session.start"),
+        ("bea", "session.start"),
+        ("ak", "session.start"),
+        ("ak", "session.end"),
+    ]
+    # Which of the two logins of that name ended, and nothing that helps to take one over.
+    ids = [target for _, _, target, _ in entries]
+    assert ids[3] == ids[2]
+    assert len(set(ids)) == 3
+    assert not any(target in cookie for target in ids for cookie in cookies)
+    assert {note for *_, note in entries} == {None}
+
+
+def test_links_that_let_nobody_in_are_not_in_the_governance_log(server: Server) -> None:
+    """Anybody can send those, and the log is kept for good."""
+    used = link(server)
+    assert exchange(server, used)[0] == 200
+    for token in (used, "nonsense", make_link_token(OTHER, SERVER, "ak", NOW)):
+        assert exchange(server, token)[0] == 401
+    assert len(governance_log(server, logins=True)) == 1
+
+
+def test_nobody_gets_in_when_the_login_cannot_be_recorded(server: Server) -> None:
+    async def broken(*_: Any) -> None:
+        raise RuntimeError("the database is gone")
+
+    record = server.module.ctx.hooks.admin_action._handlers
+    working, record[:] = record[:], [("test", broken)]
+    token = link(server)
+    request = FakeRequest(
+        "POST", constants.HTTP_ADMIN_V1 + "/session", json_body={"v": 1, "link_token": token}
+    )
+    with pytest.raises(RuntimeError):
+        contracts.dispatch(server.module.ctx.router, Group.ADMIN, request)
+    assert request.set_cookies == {}
+    assert server.api.db.query("SELECT COUNT(*) FROM usir_auth_admin_sessions") == [(0,)]
+    record[:] = working
+    assert exchange(server, token)[0] == 401  # the link is used up all the same
+    assert exchange(server, link(server))[0] == 200
 
 
 def test_changes_go_into_the_governance_log(server: Server) -> None:

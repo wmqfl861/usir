@@ -83,7 +83,8 @@
     - 举报社群本身或者私聊里的骚扰，交给服务器的运营者（`UsirApp::reports` 的 `recipients` 和 `submit`）：总有自己服务器的运营者，`forward` 开着时还有社群或对方账号所在服务器的运营者，上架了的社群另外还有目录的项目方。用户挑最多 20 条消息作证据，端到端加密的只交这几条各自的密钥（ADR 0003）；回执写明服务器对每一条核对出什么。
     - Mock 在 `mock_reports.dart`：测试可以让手机断网、让某位收件人确认、让一周过去、发来一份举报，也可以让服务器拒绝，或者说某一条消息和手机上的不一样。测试是 `mock_reports_test.dart`（21 个）。
     - 交给群主和管理员的一类接上了引擎（`core/usir-ffi/src/communities/reports.rs`）：举报里的人换成名字和句柄，账号只给群主和管理员看；`report` 回来的时候，发出过的列表里已经有它。登录结束以后，两张列表给手机上存着的，举报里的人的昵称和头像跟着举报一起存下，人走了也在；角色只有群主、管理员和自己的。测试是 `communities/tests/engine/reports.rs`：举报从一台手机走到另一台，确认再走回来。
-    - 交给运营者的一类接上了真实的服务器（`core/usir-ffi/src/reports.rs`）：C2 的 `ServerApi` 多了 `report_operators` 和 `submit_report`，能举报社群，带原因和说明。带上消息的、举报私聊的，要先从手机的存档里取出消息和密钥，现在答 `Unsupported`。有一条消息服务器上的和手机上显示的不一样时整份不交，错误的 `message_id` 说是哪一条。
+    - 交给运营者的一类接上了真实的服务器（`core/usir-ffi/src/reports.rs`）：C2 的 `ServerApi` 多了 `report_operators` 和 `submit_report`，能举报社群和私聊，带原因和说明。私聊里的消息怎样带上，见下一条；带上社群频道里的消息要等 WP3 的频道会话，现在答 `Unsupported`。
+    - 举报私聊时带上消息（`core/usir-ffi/src/reports.rs` 的 `Chat`）：用户挑的每一条都从手机的存档里取。经过服务器的交这一条自己的密钥（WP3 的 `message_keys`），交之前手机先解开服务器现在给的那一份，和存档里的比：发送的人、编号和内容都一样才交（WP5 的 `delivery::is_copy`）。只有手机上有的，交出它的文字，回执里是“没有办法核对”：走直连来的、请求里的附言、服务器过了保留期已经删掉的，还有手机没有密钥的。对方撤回过的只报是哪一条，手机上也没有内容了。自己发的不能举报。有一条交不了时整份不交，错误的 `message_id` 说是哪一条：服务器上的不是手机上显示的那条，或者走直连来又撤回了，哪里都没有内容。测试是 `reports.rs` 的 `the_messages_of_a_private_chat_go_with_a_report`、`a_message_that_cannot_go_along_stops_the_report` 和 `the_note_goes_with_a_report_until_the_request_is_accepted`，两部手机之间真的有一个私聊。
     - 两个调用的测试有五条，模拟的服务器和两台真实的开发服务器跑同一套（`usir-testkit` 的 `server_api/conformance/reports.rs`）：社群里的消息查得到、已经删掉的和谁也没发过的各是什么结果；关掉“转交”，对方的运营者就不在收件人里，上架了的社群目录照样收到；编出来的对象报不了；加密的私聊里，一条消息的密钥只解得开那一条。
   - 头像（第三阶段）：社群的头像用 `change`（`CommunityChange::Picture`），自己在一个社群里的头像用 `set_avatar`，视图的 `own_avatar` 给出现在的。两样都从一个图片文件来，核心库缩小、去掉拍摄地点之类的信息再上传；不加密，算在社群的文件空间里。Mock 照做；真实的核心库里 `Picture` 和 `set_avatar` 都答 `Unsupported`。
   - Mock 在 `app/lib/core_api/mock/` 的 `mock_communities.dart`、`mock_community.dart`、`mock_directory.dart`，用内存里的数据实现每个函数：普通成员看到的成员列表不带账号 ID，之后的改动也不带；批准按引擎的顺序邀请（先群公告和群文件），测试可以让一批邀请停在某个频道，剩下的进等待名单、由这台手机接着发；也可以让任务一个邀请一个邀请地发，看进度和取消（`MockInviteTask`）；别的设备批准的成员只在调用 `completeInvites` 时补交，批准和拒绝别人时都不会顺带补交。测试可以扮演服务器：发来和收回邀请，撤销一次加入，成员加入、改动和退出，申请到达和撤回，对账器的等待名单多出一人；目录可以答 `M_LIMIT_EXCEEDED`，也可以让本服务器从一页里拿掉卡片（一页变短甚至为空，`next_cursor` 照样有）。测试是 `app/test/mock_core/` 的 `mock_communities_test.dart`（26 个）、`mock_community_test.dart`（29 个）、`mock_community_manage_test.dart`（管理操作，16 个）、`mock_community_invite_test.dart`（邀请和核对，16 个）和 `mock_directory_test.dart`（7 个）；故意改坏三个 Mock 的 53 处，加上审核找到的和后来补的 25 处，再加上管理操作的 87 处、邀请和核对的 43 处，都能被测出来。
@@ -109,7 +110,7 @@
 - C1 里还没有接的（见“社群接到 App 上”）：先接置顶公告的列表，再接免打扰。
 - 申请结束的通知送不到时（尽力送达，见下面），App 显示申请的时间，允许撤回或再申请（WP8 的界面）。
 - 群文件的引擎：列表来自群文件频道的消息，要先把缺的全部补来（WP3 的 `fill_gap`），用量来自 `ServerApi` 的 `media_usage` 和 `community_media`。
-- 举报交给运营者的一类，还差带上消息和举报私聊：密钥用 WP3 的 `message_keys`，交之前和存档里、界面上显示的那条比对；私聊的房间和设备间消息由 WP5 的引擎和存档给出。
+- 举报交给运营者的一类，还差带上社群频道里的消息：等 WP3 的频道会话，和私聊一样先从存档里取出来、比对过再交密钥；不加密的社群只报是哪一条，编辑过的消息引用两条。
 - 社群头像和成员在社群里的头像的上传，和 WP3 的附件一起做；成员的头像怎样向服务器认领，还要和 WP2 定。频道的未读数和免打扰接 WP3 的频道会话。
 - 上架资料的分类用目录给出的分类键（WP2 的 #187）。
 

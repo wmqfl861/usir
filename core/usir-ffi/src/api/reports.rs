@@ -35,7 +35,9 @@
 //! The app says before the report goes that the operators can then read
 //! these messages, with the pictures, voice messages and files in them, and
 //! no others: where they are end-to-end encrypted, the phone hands over a
-//! key for each of them that opens nothing else.
+//! key for each of them that opens nothing else. Of a message in a private
+//! chat that no server has it hands over the text, and of a picture or a file
+//! in it the name.
 //!
 //! # Errors
 //!
@@ -46,10 +48,12 @@
 //!   takes no report of this, for example of a community that does not
 //!   exist;
 //! - `USIR_REPORT_MESSAGE_DIFFERS` (`Conflict`): the server has something
-//!   else in the place of one of the messages than this phone shows, or the
-//!   phone does not have its key. Nothing was sent; the app has the user take
-//!   the message out. `ErrorParams::message_id` says which one it is, the
-//!   first of them if there are several;
+//!   else in the place of one of the messages than this phone shows; or
+//!   nothing of it can go along, because the phone does not have the key of a
+//!   message in a channel, or because one in a private chat was taken back
+//!   that no server ever had. Nothing was sent; the app has the user take the
+//!   message out. `ErrorParams::message_id` says which one it is, the first
+//!   of them if there are several;
 //! - `M_LIMIT_EXCEEDED` (`RateLimited`): the account sent as many reports
 //!   today as its server takes;
 //! - `M_USER_SUSPENDED` (`Forbidden`): the operator suspended the account.
@@ -59,7 +63,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_types::{ServerApi, UsirError};
+use usir_types::UsirError;
 
 use crate::api::community::CommunityRole;
 use crate::core::Core;
@@ -373,8 +377,10 @@ pub enum EvidenceResult {
     Failed,
     /// The server does not have it (any more): the same.
     NotFound,
-    /// It went from phone to phone and no server has it. They read what the
-    /// user's phone says, and are told that nobody else can confirm it.
+    /// Nobody but this phone can say what it said: it went from phone to
+    /// phone, the server has deleted it since, or the phone does not have its
+    /// key any more. They read what the user's phone says, and are told that
+    /// nobody else can confirm it. Only in private chats.
     Unverified,
 }
 
@@ -399,9 +405,7 @@ impl ReportsApi {
         target: OperatorReportTarget,
         forward: bool,
     ) -> Result<Vec<OperatorRecipient>, UsirError> {
-        let target = reports::target(&target)?;
-        let request = |server: Arc<dyn ServerApi>| async move { server.report_operators(&target, forward).await };
-        Ok(reports::recipients(self.core.ask_server(request).await?))
+        reports::recipients(&self.core, target, forward).await
     }
 
     /// Hands a report in to the account's server, which passes it on.
@@ -413,8 +417,6 @@ impl ReportsApi {
     /// comment that is too long, for more than 20 messages, and for a
     /// message or a note of the user's own.
     pub async fn submit(&self, report: OperatorReport) -> Result<OperatorReceipt, UsirError> {
-        let report = reports::new_report(report)?;
-        let request = |server: Arc<dyn ServerApi>| async move { server.submit_report(&report).await };
-        Ok(reports::receipt(self.core.ask_server(request).await?))
+        reports::submit(&self.core, report).await
     }
 }

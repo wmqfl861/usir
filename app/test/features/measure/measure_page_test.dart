@@ -11,6 +11,7 @@ import 'package:usir_app/features/conversation/scroll_test/scroll_test_page.dart
 import 'package:usir_app/features/measure/archive_page.dart';
 import 'package:usir_app/features/measure/connection_page.dart';
 import 'package:usir_app/features/measure/measure_page.dart';
+import 'package:usir_app/features/measure/notices_page.dart';
 import 'package:usir_app/features/measure/result_page.dart';
 import 'package:usir_app/shell/core_scope.dart';
 
@@ -30,7 +31,7 @@ void main() {
   pageGolden(
     'measure',
     page: () {
-      final kit = newKit();
+      final kit = newKit()..push = FakePush();
       written(kit, '移动-5G-广州', connectionRound(1));
       written(kit, 'Example One-1000000', filledArchive());
       return MeasurePage(kit: kit);
@@ -48,7 +49,7 @@ void main() {
   );
 
   testWidgets('leads to every measurement', (tester) async {
-    final kit = newKit();
+    final kit = newKit()..push = FakePush();
     final core = MockUsirApp();
     await pumpPage(tester, core, MeasurePage(kit: kit));
     expect(kit.startedIn, const Duration(milliseconds: 640));
@@ -58,6 +59,9 @@ void main() {
     await goBack(tester);
     await tapOn(tester, key('measure.archive'));
     expect(find.byType(ArchivePage), findsOneWidget);
+    await goBack(tester);
+    await tapOn(tester, key('measure.notices'));
+    expect(find.byType(NoticesPage), findsOneWidget);
     await goBack(tester);
     await tapOn(tester, key('measure.scrolling'));
     final scrolling = tester.element(find.byType(ScrollTestPage));

@@ -123,9 +123,9 @@ If you ask someone for help, you can show them what the script printed: there ar
 
 ### The web console {#console}
 
-The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser, on a computer or a phone, and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
+The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser, on a computer or a phone, and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name, and so does each sign-in and sign-out; when several people run the server, issue each a link under a name of their own.
 
-If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The console's page Overview also lists who is signed in to it, and since when. If one of those sign-ins belongs to none of you, or a computer that is signed in to the console was lost, choose “End every sign-in” below the list, or run this on the server:
+If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The console's page Overview also lists who is signed in to it, and since when; those that signed out or ran out are on the page Governance log, under the kind “Sign-ins to the console”. If one of these sign-ins belongs to none of you, or a computer that is signed in to the console was lost, choose “End every sign-in” below the list, or run this on the server:
 
 ```sh
 usir-admin logout-operators
@@ -134,6 +134,14 @@ usir-admin logout-operators
 It ends every sign-in to the console at once and voids every sign-in link issued before, while users stay signed in. Then issue a new link, sign in, and look on the page Governance log for changes that none of you made.
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read on the page Governance log who did what and when. The console is in English or in Chinese, whichever your browser asks for; a button at the top of the page changes it.
+
+The console can be opened from anywhere, and the sign-in link is what guards it. If everybody who runs the server has a fixed public address, you can add one more layer and let only those addresses open it:
+
+```sh
+sudo usir-admin upgrade --admin-from 203.0.113.7,2001:db8:1::/48
+```
+
+Name addresses as they are seen from outside, or whole ranges: sign in to the server from that computer by SSH, and the first thing that `echo $SSH_CLIENT` prints is its address. If your server name has an IPv6 address as well, browsers use that, so name the IPv6 range too. To any other address the console looks like a page that does not exist; the app and other servers are not affected. Most home connections and mobile networks change their addresses, so this is not for them. If you cannot open the console yourself any more, run the command on the server again with the new address, or with an empty value (`""`) to remove the limit.
 
 Most settings take effect at once, and you can change them back at any time. Keeping messages and files for less time is the exception: it deletes what is older for good, so it takes effect only after 7 days. Until then the page Overview shows it, and you can take it back if it was a mistake or if it was not you.
 

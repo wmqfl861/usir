@@ -4,20 +4,26 @@
 //! real phones. No result holds an address, an account or the content of a
 //! message.
 //!
-//! Every measurement is a [`MeasurementTask`], and only one runs at a time:
-//! starting another fails with `USIR_DIAGNOSTICS_BUSY` (`Conflict`). The app
-//! writes the results down as the JSON lines of
+//! The way to a server and the archive are measured by a
+//! [`MeasurementTask`]. Which notices come takes a day or two, and the app is
+//! closed meanwhile: see [`DiagnosticsApi::start_notice_test`]. Only one thing
+//! runs at a time: another fails with `USIR_DIAGNOSTICS_BUSY` (`Conflict`).
+//! What needs a server has an account of its own
+//! ([`DiagnosticsApi::prepare_test_account`]).
+//! The app writes the results down as the JSON lines of
 //! `tests/e2e/wp1/mainland_probe.py`, which sums them up.
 //!
-//! WP9 defines the first two, the way to a server and the archive. The times
-//! of direct connections come from WP5, the arrival of pushes from WP9.
+//! WP9 defines these three. The times of direct connections come from WP5.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use flutter_rust_bridge::frb;
+use usir_measure::Family;
 use usir_measure::connection::Server;
+use usir_measure::notices::Way;
+use usir_measure::phone::{Phone, Progress};
 use usir_types::UsirError;
 
 use crate::api::task::{TaskHandle, TaskProgress};
@@ -25,7 +31,7 @@ use crate::core::Core;
 use crate::frb_generated::StreamSink;
 use crate::measure::{MadeUp, Results};
 
-/// The error codes of this module.
+/// The error codes of this module, with those of [`usir_measure::phone`].
 pub(crate) mod codes {
     /// Another measurement is running.
     pub(crate) const BUSY: &str = "USIR_DIAGNOSTICS_BUSY";
@@ -38,7 +44,8 @@ pub(crate) mod codes {
 pub struct Measurement {
     /// The round it belongs to, from 1.
     pub round: u32,
-    /// The step, a fixed name such as `tls` or `archive_open`.
+    /// The step, a fixed name such as `tls`, `archive_open` or
+    /// `notice_google`.
     pub step: String,
     /// How long it took, in milliseconds; when it failed, how long that took.
     pub ms: f64,
@@ -64,6 +71,41 @@ pub enum ArchiveMeasurement {
     /// The archive is there, from before the app started:
     /// [`DiagnosticsApi::measure_archive`] goes on.
     Ready,
+}
+
+/// How a phone hears of messages while a test of the notices goes on. The
+/// app chooses it, as always (`app/lib/platform/push.dart`), and says here
+/// what the results are about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeTestWay {
+    /// Apple's push service.
+    Apple,
+    /// Google's.
+    Google,
+    /// The user's UnifiedPush distributor.
+    UnifiedPush,
+    /// The app stays connected to the server.
+    OwnConnection,
+}
+
+/// How far a test of the notices is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeTest {
+    /// There is none.
+    None,
+    /// The account for the tests is logged in, so that the phone can register
+    /// for the way that the tester wants.
+    Prepared,
+    /// The messages come, or all have come, and nobody has ended it yet.
+    Started {
+        /// How the phone hears of the messages.
+        way: NoticeTestWay,
+        /// How many there will be.
+        messages: u32,
+        /// When it is over, milliseconds since the Unix epoch: the last one
+        /// has come by then, or counts as lost.
+        until_ms: i64,
+    },
 }
 
 /// A running measurement, a task of `crate::api::task` that also gives its
@@ -166,7 +208,126 @@ impl DiagnosticsApi {
         self.core.measurements.discard(&self.made_up()).await
     }
 
+    /// Makes an account on the server called `server`, for the tests only, and
+    /// logs in to it; does nothing when it is logged in. `invite_code` for a
+    /// server that asks for one. Takes seconds.
+    ///
+    /// Fails with `USIR_DIAGNOSTICS_ACCOUNT_IN_USE` (`Conflict`) when
+    /// somebody uses this app: a test never touches their account. Otherwise
+    /// fails as `AuthApi::register_key_identity`.
+    pub async fn prepare_test_account(&self, server: String, invite_code: Option<String>) -> Result<(), UsirError> {
+        let phone = self.phone();
+        let prepare = phone.prepare(&server, invite_code.as_deref());
+        self.core.measurements.alone(prepare).await
+    }
+
+    /// Ends the tests: the account of [`Self::prepare_test_account`] logs out,
+    /// and nothing of it stays on the phone, nor of a test of the notices. The
+    /// app takes the results first.
+    pub async fn end_test_account(&self) -> Result<(), UsirError> {
+        self.core.measurements.alone(self.phone().end()).await
+    }
+
+    /// How far the test of the notices is: whether they come while nobody
+    /// looks at the phone, and how late.
+    pub async fn notice_test(&self) -> Result<NoticeTest, UsirError> {
+        Ok(match self.phone().notices() {
+            Progress::None => NoticeTest::None,
+            Progress::Prepared => NoticeTest::Prepared,
+            Progress::Started(plan) => NoticeTest::Started {
+                way: plan.way.into(),
+                messages: plan.messages,
+                until_ms: plan.until.as_millis(),
+            },
+        })
+    }
+
+    /// Has the server send this phone `messages` messages, at most 100, the
+    /// first one in a minute and the others by chance over the next `minutes`:
+    /// another account, made for this, leaves them there. The tester closes the
+    /// app and uses the phone as always (`PushApi`). The phone writes down when
+    /// it hears of each. Takes the place of a test that was not ended.
+    ///
+    /// Fails with `USIR_CLIENT_NO_SESSION` before
+    /// [`Self::prepare_test_account`], and with
+    /// `USIR_DIAGNOSTICS_NOTHING_LATER` (`Unsupported`) when the server does
+    /// not send messages at a later time: the operator has to allow that
+    /// (`max_event_delay_duration` of Synapse).
+    pub async fn start_notice_test(
+        &self,
+        way: NoticeTestWay,
+        messages: u32,
+        minutes: u32,
+        invite_code: Option<String>,
+    ) -> Result<(), UsirError> {
+        let (phone, time) = (self.phone(), Duration::from_secs(u64::from(minutes) * 60));
+        let start = phone.start_notices(way.into(), messages, time, invite_code.as_deref());
+        self.core.measurements.alone(start).await
+    }
+
+    /// How the messages have come until now, the oldest first: how long after
+    /// the server had sent it the phone heard of each. One that it has not
+    /// heard of after 15 minutes has the error `missing`; those that may still
+    /// come are left out. Asks the server. Fails with
+    /// `USIR_CLIENT_NOT_FOUND` before [`Self::start_notice_test`].
+    pub async fn measure_notices(&self) -> Result<Vec<Measurement>, UsirError> {
+        let results = self.core.measurements.alone(self.phone().measure_notices()).await?;
+        let results = results.into_iter().enumerate();
+        Ok(results
+            .map(|(index, result)| Measurement::of(index as u32 + 1, result))
+            .collect())
+    }
+
+    fn phone(&self) -> Phone<'_> {
+        let core = &*self.core;
+        Phone {
+            data_dir: Path::new(&core.host.data_dir),
+            account: &core.account,
+            logins: &core.logins,
+            secrets: &core.secrets,
+            clock: &*core.clock,
+        }
+    }
+
     fn made_up(&self) -> MadeUp {
         MadeUp::new(Path::new(&self.core.host.data_dir), self.core.secrets.clone())
+    }
+}
+
+impl Measurement {
+    pub(crate) fn of(round: u32, result: usir_measure::Measurement) -> Self {
+        Self {
+            round,
+            step: result.step.to_owned(),
+            ms: result.ms,
+            ended_at_ms: result.at.as_millis(),
+            family: result.family.map(|family| match family {
+                Family::Ipv4 => "ipv4".to_owned(),
+                Family::Ipv6 => "ipv6".to_owned(),
+            }),
+            error: result.error,
+        }
+    }
+}
+
+impl From<NoticeTestWay> for Way {
+    fn from(way: NoticeTestWay) -> Self {
+        match way {
+            NoticeTestWay::Apple => Self::Apple,
+            NoticeTestWay::Google => Self::Google,
+            NoticeTestWay::UnifiedPush => Self::UnifiedPush,
+            NoticeTestWay::OwnConnection => Self::OwnConnection,
+        }
+    }
+}
+
+impl From<Way> for NoticeTestWay {
+    fn from(way: Way) -> Self {
+        match way {
+            Way::Apple => Self::Apple,
+            Way::Google => Self::Google,
+            Way::UnifiedPush => Self::UnifiedPush,
+            Way::OwnConnection => Self::OwnConnection,
+        }
     }
 }
