@@ -16,7 +16,7 @@ use usir_types::archive::{
 use usir_types::transport::{LocalChannel, LocalConnector, LocalInvite, LocalListening, codes as transport_codes};
 use zeroize::Zeroizing;
 
-use super::files::{FILES, SPARE, bytes, contents, fill_with_files, memory, owner, put};
+use super::files::{COUNTED, FILES, SPARE, bytes, contents, fill_with_files, memory, owner, put};
 use super::moving::{
     ALL, Chats, Old, backup_of, conversation, fill, is_of_contacts, lock, message, next_phone, old_phone, private_keys,
     record, restored, room_keys, rows, send,
@@ -1466,7 +1466,7 @@ fn the_files_come_after_the_messages() {
         fill_with_files(&*nearby.old.archive).await;
         let mut new = nearby.receive();
         let mut old = nearby.send(new.code().await);
-        let all = Imported { files: FILES, ..ALL };
+        let all = Imported { files: COUNTED, ..ALL };
         assert_eq!((old.end().await, new.end().await), (Ok(all), Ok(all)));
         is_all_there(&nearby).await;
         assert!(contents(&*nearby.new.archive).await == contents(&*nearby.old.archive).await);
@@ -1496,7 +1496,7 @@ fn what_the_new_phone_has_does_not_come_again() {
     block_on(async {
         let nearby = of_key_identity(&harness, &setup, 1420).await;
         fill_with_files(&*nearby.old.archive).await;
-        let all = Imported { files: FILES, ..ALL };
+        let all = Imported { files: COUNTED, ..ALL };
         // The phone has no space for the last long one.
         let archive = harness.archive(&nearby.new);
         memory(&archive).set_space(Some(SPARE + 2 * PIECE_BYTES as u64 + 710));
@@ -1572,7 +1572,8 @@ fn the_old_phone_leaves_out_what_it_is_told() {
                 other => panic!("not the backup: {other:?}"),
             }
         };
-        assert_eq!((left_out, skipped), (0, 7));
+        // One of them is the small one of a picture.
+        assert_eq!((left_out, skipped), (0, 6));
         stranger.say(Frame::Done(ALL)).await;
         assert_eq!(old.end().await, Ok(ALL));
         let there: HashSet<_> = names(there).into_iter().collect();

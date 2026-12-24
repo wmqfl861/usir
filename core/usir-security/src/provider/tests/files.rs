@@ -77,6 +77,10 @@ pub(super) fn bytes(len: usize) -> Vec<u8> {
 /// How many files [`fill_with_files`] makes.
 pub(super) const FILES: u64 = 46;
 
+/// How many of them the user hears of: not of the small one that comes with
+/// its picture.
+pub(super) const COUNTED: u64 = FILES - 1;
+
 /// Files of every kind and size for the messages of
 /// [`fill`](super::moving::fill).
 pub(super) async fn fill_with_files(archive: &dyn Archive) {
@@ -131,7 +135,7 @@ pub(super) fn memory(archive: &SlowArchive) -> &MemoryArchive {
 async fn with_files<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> (Old<'a>, Imported) {
     let (alice, _) = old_phone(setup, seed).await;
     fill_with_files(&*alice.identity.archive).await;
-    (alice, Imported { files: FILES, ..ALL })
+    (alice, Imported { files: COUNTED, ..ALL })
 }
 
 async fn backup(phone: &Old<'_>) -> (Vec<u8>, Exported) {
@@ -147,7 +151,7 @@ fn files_come_to_their_messages() {
     block_on(async {
         let (alice, all) = with_files(&setup, 1200).await;
         let (body, exported) = backup(&alice).await;
-        assert_eq!((exported.files, exported.messages), (FILES, 700));
+        assert_eq!((exported.files, exported.messages), (COUNTED, 700));
         assert_eq!((exported.skipped, exported.left_out, exported.cut_short), (0, 0, 0));
         let old = contents(&*alice.identity.archive).await;
         assert_eq!(old.len() as u64, FILES);
@@ -562,7 +566,7 @@ fn a_damaged_backup_brings_the_files_before_the_damage() {
         );
         assert!(import.push(broken).await.unwrap());
         let expected = Imported {
-            files: 3,
+            files: 2,
             damaged: true,
             ..all
         };
@@ -597,7 +601,8 @@ fn what_is_there_already_is_not_written() {
         }
         assert!(len < PIECE_BYTES, "none of the long ones");
         let exported = export.exported();
-        assert_eq!((exported.files, exported.skipped, exported.left_out), (FILES - 5, 5, 0));
+        // One of the first five is the small one.
+        assert_eq!((exported.files, exported.skipped, exported.left_out), (FILES - 5, 4, 0));
         assert_eq!(exported.messages, 700);
     });
 }
