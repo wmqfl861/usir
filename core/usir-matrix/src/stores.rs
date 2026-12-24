@@ -27,7 +27,10 @@
 //!   room key out for upload as if its sender had given it to this device;
 //! - [`KeyRuleCryptoStore`] leaves out of `save_inbound_group_sessions`, by
 //!   which room keys come from a key backup, a key bundle or a file, those
-//!   under the ID of another session ([`crate::room_keys::is_its_id`]).
+//!   under the ID of another session ([`crate::room_keys::is_its_id`]);
+//! - [`KeyRuleCryptoStore`] keeps the requests for the account's private keys
+//!   out of `get_unsent_secret_requests`, what the SDK is about to send, until
+//!   the other device can answer them ([`crate::verification`]).
 //!
 //! The SDK upgrade checklists in `docs/adr/0008-key-recipient-rules.md`,
 //! `docs/adr/0009-history-key-bundles.md` and `docs/adr/0015-key-rotation.md`
@@ -77,6 +80,7 @@ use crate::history::{self, History};
 use crate::key_rules::KeyRules;
 use crate::pause::RotationPause;
 use crate::room_keys;
+use crate::verification::SecretRequests;
 
 /// The SDK's state store with `get_user_ids` narrowed by the key rules.
 pub(crate) struct KeyRuleStateStore {
@@ -474,6 +478,7 @@ pub(crate) struct KeyRuleCryptoStore {
     history: Arc<History>,
     pause: Arc<RotationPause>,
     handed_out: Arc<HandedOut>,
+    secret_requests: Arc<SecretRequests>,
 }
 
 impl KeyRuleCryptoStore {
@@ -484,6 +489,7 @@ impl KeyRuleCryptoStore {
         history: Arc<History>,
         pause: Arc<RotationPause>,
         handed_out: Arc<HandedOut>,
+        secret_requests: Arc<SecretRequests>,
     ) -> Self {
         Self {
             inner,
@@ -492,6 +498,7 @@ impl KeyRuleCryptoStore {
             history,
             pause,
             handed_out,
+            secret_requests,
         }
     }
 
@@ -796,8 +803,14 @@ impl CryptoStore for KeyRuleCryptoStore {
         self.inner.get_secret_request_by_info(secret_info).await
     }
 
+    /// The requests for room keys that are still to be sent, and those for
+    /// private keys of the account while they may go out.
     async fn get_unsent_secret_requests(&self) -> Result<Vec<GossipRequest>, Self::Error> {
-        self.inner.get_unsent_secret_requests().await
+        let mut requests = self.inner.get_unsent_secret_requests().await?;
+        if !self.secret_requests.may_go() {
+            requests.retain(|request| matches!(request.info, SecretInfo::KeyRequest(_)));
+        }
+        Ok(requests)
     }
 
     async fn delete_outgoing_secret_requests(&self, request_id: &TransactionId) -> Result<(), Self::Error> {
@@ -929,7 +942,15 @@ mod tests {
     /// A crypto store on `inner` with no key rules.
     fn store_on(inner: &Arc<DynCryptoStore>, history: Arc<History>, pause: Arc<RotationPause>) -> KeyRuleCryptoStore {
         let state = matrix_sdk_base::store::MemoryStore::new().into_state_store();
-        KeyRuleCryptoStore::new(Arc::clone(inner), state, Arc::default(), history, pause, Arc::default())
+        KeyRuleCryptoStore::new(
+            Arc::clone(inner),
+            state,
+            Arc::default(),
+            history,
+            pause,
+            Arc::default(),
+            Arc::default(),
+        )
     }
 
     /// matrix-sdk keeps the session ID that came with a room key from a key

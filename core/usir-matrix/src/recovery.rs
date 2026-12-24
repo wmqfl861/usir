@@ -163,7 +163,7 @@ pub(crate) fn keys_missing() -> UsirError {
     )
 }
 
-fn mismatch() -> UsirError {
+pub(crate) fn mismatch() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::CROSS_SIGNING_MISMATCH,
@@ -725,7 +725,7 @@ impl Recovery<'_> {
 
     /// The account's public cross-signing keys, as this device last fetched
     /// them.
-    async fn own_public_keys(&self) -> Result<Option<OwnUserIdentityData>> {
+    pub(crate) async fn own_public_keys(&self) -> Result<Option<OwnUserIdentityData>> {
         let identity = self
             .store
             .get_user_identity(&self.user)
@@ -847,7 +847,7 @@ impl Recovery<'_> {
     /// The account's identity, as this device last fetched it, unless this
     /// device knows that the account has replaced it: a server that shows it
     /// again would undo the reset.
-    async fn current_identity(&self) -> Result<Option<OwnUserIdentityData>> {
+    pub(crate) async fn current_identity(&self) -> Result<Option<OwnUserIdentityData>> {
         let public = self.own_public_keys().await?;
         let master_key = self.master_key().await?;
         let held = self.held_master_keys().await?;
@@ -1300,6 +1300,22 @@ impl Recovery<'_> {
         let held = held.decryption_key.map(|key| Zeroizing::new(key.to_base64()));
         let backup_keys: Vec<Zeroizing<String>> = given.into_iter().chain(held).collect();
         self.take_current(&cross_signing, &backup_keys).await
+    }
+
+    /// Takes the key of the current key backup, if another device of the
+    /// account has sent it to this one, which holds the private keys.
+    /// matrix-sdk does so when it arrives; when it cannot ask the server for
+    /// the key backup at that moment, it leaves the key where it is until the
+    /// app starts again.
+    pub(crate) async fn take_sent_backup_key(&self) -> Result<()> {
+        let sent = self.store.get_secrets_from_inbox(&SecretName::RecoveryKey).await;
+        let sent = sent.map_err(|e| store_error("read the backup keys of other devices", e))?;
+        if sent.is_empty() {
+            return Ok(());
+        }
+        self.check_not_paused()?;
+        let cross_signing = self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?;
+        self.take_current(&cross_signing.private, &sent).await.map(drop)
     }
 
     /// Fails unless `keys` (master, self-signing, user-signing), which come

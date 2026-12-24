@@ -53,6 +53,10 @@
 //! Of a deleted message ([`MatrixGateway::redact`]) only the event stays,
 //! without what it said, in the clear or encrypted.
 //!
+//! A new device of an account can be verified with one that holds the
+//! account's keys ([`usir_types::verification`]), with fewer messages than
+//! Matrix has for it and with the times of the real client.
+//!
 //! Besides the interfaces, [`FakeMatrix`] has controls only tests use, for
 //! what a dishonest or broken server could do: put an account into a room on
 //! its own, tell another story about the creation of a room, keep the room
@@ -117,6 +121,7 @@ mod logins;
 mod reports;
 mod secrets;
 mod signals;
+mod verification;
 
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
@@ -152,6 +157,7 @@ use usir_types::matrix::{
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
+use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
     RoomCreation, RoomId, SecretBytes, Timestamp, UserId, UsirError,
@@ -367,6 +373,9 @@ struct Device {
     hidden: bool,
     /// What the next sync returns.
     inbox: Vec<SyncItem>,
+    /// What other devices of the account have sent it about a verification,
+    /// for its next sync.
+    verifications: Vec<verification::Message>,
     /// What it returns ahead of that: what a sync gave out before, but was
     /// not stored when the device was opened again.
     again: Vec<SyncItem>,
@@ -1628,6 +1637,7 @@ impl Server {
         } = &device.stand;
         !synced
             || !device.inbox.is_empty()
+            || !device.verifications.is_empty()
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
             || *other_devices != self.other_devices(me)
@@ -2126,6 +2136,7 @@ impl FakeMatrix {
                 outsiders: Outsiders::default(),
                 pending_reset: None,
                 room_list: RoomListCheck::default(),
+                verifications: verification::Verifications::default(),
             })),
         }
     }
@@ -2528,6 +2539,7 @@ struct ClientState {
     /// The new cross-signing keys that the server has not taken yet.
     pending_reset: Option<PendingReset>,
     room_list: RoomListCheck,
+    verifications: verification::Verifications,
 }
 
 /// New cross-signing keys of a reset, as the real client keeps them in
@@ -2691,6 +2703,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         let mut state = self.lock();
         let state = &mut *state;
+        state.verifications.sync(&mut server, &me);
         // Like the real client, the device starts a new session after someone
         // left the room, or the space of its community.
         for left in rooms_left(&items) {
@@ -3522,8 +3535,9 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn import_private_keys(&self, keys: &PrivateKeys) -> Result<RecoveryOutcome> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.import_private_keys(&me, &device, keys)
+        let me = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &me);
+        server.import_private_keys(&me.0, &me.1, keys)
     }
 
     async fn export_room_keys(&self) -> Result<BoxStream<'static, Value>> {
@@ -3582,14 +3596,31 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.recover(&me, &device, secret)
+        let me = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &me);
+        server.recover(&me.0, &me.1, secret)
     }
 
     async fn change_recovery_secret(&self, current: &RecoverySecret, new: &RecoverySecret) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
         server.change_recovery_secret(&me, &device, current, new)
+    }
+
+    async fn request_verification(&self) -> Result<Arc<dyn DeviceVerification>> {
+        self.request_verification_now()
+    }
+
+    fn verification_requests(&self) -> BoxStream<'static, Vec<VerificationRequest>> {
+        self.listed_verification_requests()
+    }
+
+    async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        self.accept_verification_now(id)
+    }
+
+    async fn decline_verification(&self, id: &str) -> Result<()> {
+        self.decline_verification_now(id)
     }
 
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
@@ -3641,8 +3672,10 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn pause_for_key_rotation(&self) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        server.pause_for_key_rotation(&me, &device)
+        let me = self.me(&server)?;
+        server.pause_for_key_rotation(&me.0, &me.1)?;
+        self.lock().verifications.give_up(&mut server, &me);
+        Ok(())
     }
 
     async fn resume_after_key_rotation(&self) -> Result<()> {
@@ -3689,7 +3722,9 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let device = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &device);
+        let (me, device) = device;
         let pending = self.lock().pending_reset.clone().ok_or_else(reset_not_started)?;
         // A server takes the first keys of an account, and the very keys it
         // has already, without a second verification, as Synapse does.
@@ -3710,7 +3745,9 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
         let mut server = self.server.lock();
-        let (me, device) = self.me(&server)?;
+        let device = self.me(&server)?;
+        self.lock().verifications.give_up(&mut server, &device);
+        let (me, device) = device;
         let Some(PendingReset {
             master_key,
             uia_session: Some(uia_session),
