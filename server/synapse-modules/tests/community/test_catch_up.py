@@ -6,7 +6,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from synapse.api.errors import HttpResponseException, RequestSendFailed
 from synapse.handlers.worker_lock import NEW_EVENT_DURING_PURGE_LOCK_NAME
+from synapse.http.client import BodyExceededMaxSize
+from synapse.util.retryutils import NotRetryingDestination
 from test_reconciler import OWNER
 from test_recovery import (
     HS1,
@@ -39,7 +42,7 @@ def gets(
     return resolve(getting.room(room_id, RITA, servers, most, insist=insist))
 
 
-def rejoins(server: Server, room_id: str, *servers: str) -> bool:
+def rejoins(server: Server, room_id: str, *servers: str) -> bool | None:
     getting = CatchUp(server.api._hs, server.api.get_current_time_msec)
     return resolve(getting.rejoin(room_id, RITA, servers))
 
@@ -185,6 +188,7 @@ def test_if_something_in_between_is_not_there_any_more_only_the_latest_comes() -
     here, there, space_id, _ = two_servers()
     happened = happens(here, space_id, 150)
     here.api.room(space_id).timeline.remove(happened[20])
+    there.api._hs.others.latest = [happened[-1].event_id]
     assert gets(there, space_id) == Gained(answered=[HS1], events=1)
     assert gaps(there) == [happened[-1].event_id]
 
@@ -257,7 +261,7 @@ def test_a_server_that_is_down_did_not_answer() -> None:
     here, there, space_id, _ = two_servers()
     a_third(here, there, space_id)
     del there.api._hs.others.up[HS1]
-    assert gets(there, space_id, (HS1, HS3)) == Gained(answered=[HS3])
+    assert gets(there, space_id, (HS1, HS3)) == Gained(answered=[HS3], silent=[HS1])
 
 
 def test_one_that_stops_to_answer_does_not_keep_the_others_from_giving_what_they_have() -> None:
@@ -273,15 +277,45 @@ def test_one_that_stops_to_answer_does_not_keep_the_others_from_giving_what_they
     there.api._hs.reactor.advance(ANSWER_S - 1)
     assert not waiting.called
     there.api._hs.reactor.advance(1)
-    assert waiting.result == Gained(answered=[HS3], events=2)
+    assert waiting.result == Gained(answered=[HS3], silent=[HS1], events=2)
 
 
 def test_a_server_that_synapse_leaves_alone_is_only_asked_if_that_is_insisted_on() -> None:
     here, there, space_id, _ = two_servers()
     happens(here, space_id, 1)
     there.api._hs.others.left_alone.add(HS1)
-    assert gets(there, space_id) == Gained()
+    assert gets(there, space_id) == Gained(silent=[HS1])
     assert gets(there, space_id, insist=(HS1,)) == Gained(answered=[HS1], events=1)
+
+
+def sent_back(code: int) -> HttpResponseException:
+    return HttpResponseException(code, "", b"{}")
+
+
+@pytest.mark.parametrize("question", ["make_join", "backfill"])
+@pytest.mark.parametrize(
+    ("failure", "may_later"),
+    [
+        (sent_back(401), True),
+        (sent_back(403), False),
+        (sent_back(404), False),
+        (RequestSendFailed(sent_back(500), can_retry=True), False),  # and would again
+        (RequestSendFailed(ValueError("no JSON"), can_retry=False), False),
+        (RequestSendFailed(BodyExceededMaxSize("too long"), can_retry=False), False),
+        (RequestSendFailed(sent_back(429), can_retry=True), True),
+        (RequestSendFailed(sent_back(502), can_retry=True), True),
+        (RequestSendFailed(ConnectionError("gone"), can_retry=False), True),
+        (NotRetryingDestination(0, 600_000, HS1), True),
+    ],
+    ids=["401", "403", "404", "500", "no-json", "too-long", "429", "502", "down", "left-alone"],
+)
+def test_who_has_nothing_to_say_is_told_from_who_may_answer_later(
+    question: str, failure: Exception, may_later: bool
+) -> None:
+    here, there, space_id, _ = two_servers()
+    happens(here, space_id, 1)
+    there.api._hs.others.failing[HS1, question, space_id] = failure
+    assert gets(there, space_id) == Gained(silent=[HS1] if may_later else [])
 
 
 # -- a room that is lost ------------------------------------------------------
@@ -295,7 +329,7 @@ def test_a_lost_room_comes_back_through_the_first_server_with_which_that_works()
     for failing in (2, 1):
         calls.clear()
         there.api.membership_failures += [(lambda *_: True, ConnectionError())] * failing
-        assert rejoins(there, space_id, HS1, HS3) is (failing == 1)
+        assert rejoins(there, space_id, HS1, HS3) is (True if failing == 1 else None)
         assert calls == [(RITA, RITA, space_id, "join")] * 2
     assert there.api.room(space_id).membership(RITA) == "join"
 
@@ -306,4 +340,13 @@ def test_only_a_server_that_has_a_lost_room_is_joined_through() -> None:
     del there.api.rooms[space_id]
     there.api.membership_calls.clear()
     assert rejoins(there, space_id, HS3) is False
+    # One that does not answer may have it, and one that has trouble with it does.
+    for code in (429, 500):
+        failure = RequestSendFailed(sent_back(code), can_retry=True)
+        there.api._hs.others.failing[HS1, "make_join", space_id] = failure
+        assert rejoins(there, space_id, HS1, HS3) is None
     assert there.api.membership_calls == []
+    # It is asked although it did not answer before.
+    there.api._hs.others.failing.clear()
+    there.api._hs.others.left_alone.add(HS1)
+    assert rejoins(there, space_id, HS1, HS3) is True
