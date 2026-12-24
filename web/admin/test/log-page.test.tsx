@@ -86,11 +86,12 @@ describe("the governance log page", () => {
       ["report.resolve", report, "reports"],
       ["community.block", `!${"s".repeat(43)}`, "communities"],
       ["media.quarantine", "mxc://hs1.usir.test/Abc", "media"],
+      // What came from that login, in the directory's own log.
+      ["directory.session", "c2Vzc2lvbi1vZi10aGUtYm", "directory/log"],
       // The list has them all: servers by their names, and settings.
       ["server.block", "spam.example"],
       ["config.set", "retention.dm_days"],
       ["session.end_all", "2"],
-      ["directory.session", "c2Vzc2lvbg"],
     ];
     show(
       new FakeServer(),
@@ -156,7 +157,7 @@ describe("the governance log page", () => {
       ["私聊消息在这台服务器上保存多少天（retention.dm_days）", L.newValue("14")],
       ["auth.something_new", L.newValue("true")],
       [L.invite("7K3M")],
-      [L.directorySession("c2Vzc2lvbg")],
+      [L.directorySession("c2Vzc2lvbg"), S.look],
       ["另外 2 个登录"],
       ["没有别人登录着"],
     ]);
