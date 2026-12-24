@@ -92,13 +92,15 @@ name=
 is_ready() { name="$(shown)" && [ -n "$name" ]; }
 
 prepare
+last="the start"
 while true; do
-  until_true 120 is_ready || fail "no picture after ${name:-the start}"
+  until_true 120 is_ready || fail "no picture after $last"
   [ "$name" != end ] || break
   # The keyboard and the marks of a touch go away.
   sleep 2
   mkdir -p "$pictures/$(dirname "$name")"
   take "$pictures/$name.png"
   "$here/pictures.py" check "$pictures/$name.png"
+  last="$name"
   go_on
 done

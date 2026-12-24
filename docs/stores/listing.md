@@ -137,7 +137,7 @@ Private
 • When both people have the app open, a private chat goes directly between the two phones, and messages sent this way are only on the two phones. You can also choose never to use a server for private chats: messages then go only when both of you are online and are not kept on any server (apart from the note sent with a chat request), at the cost of often waiting for the other person.
 • You can also sign up with a key identity: no personal information, just a key the app makes on your phone. If both the phone and its backup are lost, the identity cannot be recovered.
 • The app does not read the contacts on your phone, and has no third-party analytics.
-• Servers still see accounts, the member lists of communities, and when messages are sent and received. What passes through whom, and what is kept where, is in the privacy notice on our website.
+• Servers still see accounts, the member lists of communities, and when messages are sent and received. What passes through whom, and what is kept where, is in the privacy policy on our website.
 
 Nothing to worry about later
 • All of the source code is public, and so are descriptions of the protocols we designed. Anyone can read them, and anyone can run a server to keep using U社.
@@ -217,7 +217,7 @@ Private
 • When both people have the app open, a private chat goes directly between the two phones, and messages sent this way are only on the two phones. You can also choose never to use a server for private chats: messages then go only when both of you are online and are not kept on any server (apart from the note sent with a chat request), at the cost of often waiting for the other person.
 • You can also sign up with a key identity: no personal information, just a key the app makes on your phone. If both the phone and its backup are lost, the identity cannot be recovered.
 • The app does not read the contacts on your phone, and has no third-party analytics.
-• Servers still see accounts, the member lists of communities, and when messages are sent and received. What passes through whom, and what is kept where, is in the privacy notice on our website.
+• Servers still see accounts, the member lists of communities, and when messages are sent and received. What passes through whom, and what is kept where, is in the privacy policy on our website.
 
 Notifications of new messages
 • They normally come by Google push. Google only learns when there is a notification, not who wrote or what they said.
