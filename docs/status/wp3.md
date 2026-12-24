@@ -5,7 +5,7 @@
 
 ## 做到哪一步
 
-频道的消息收得下来了（PR #PRNUM）：照自己服务器的次序存进手机，缺的地方留着记号，要看的时候才去要。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md)。
+频道的消息收得下来了（PR #1049）：照自己服务器的次序存进手机，缺的地方留着记号，要看的时候才去要。做法和理由见 [ADR 0033](../adr/0033-messages-of-channels.md)。
 
 - `usir_core::Channels`（`core/usir-core/src/channels/`）是唯一往存档里写频道消息的地方，跟着同步走（`core/usir-core/src/online/channels.rs`）。会话页（WP8）、通知（WP9）和举报（WP6）都从存档里读。
 - 往前翻、补缺口、跳到一条消息：`fetch_older`、`fill_gap`、`fetch`。到了频道的开头、自己加入的那一刻或者服务器的保留期就停，不再问服务器。

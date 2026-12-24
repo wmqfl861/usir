@@ -84,15 +84,17 @@ class Pruner:
 
     def target(self, target: Path) -> None:
         """Each directory of a profile: debug, release, <target triple>/debug and so on."""
-        for fingerprints in sorted(target.glob("**/.fingerprint")):
-            self.profile(fingerprints.parent)
+        profiles = [fingerprints.parent for fingerprints in sorted(target.glob("**/.fingerprint"))]
+        old_build_scripts = self.old_build_scripts(profiles)
+        for profile in profiles:
+            self.profile(profile, old_build_scripts)
 
-    def profile(self, profile: Path) -> None:
+    def profile(self, profile: Path, old_build_scripts: set[str]) -> None:
         for path in sorted(profile.glob("[!.]*")):
             if path.name in ("incremental", "examples") or path.is_file():
                 self.drop(path, "our own")
 
-        units = {unit: "outdated" for unit in self.old_build_scripts(profile / "build")}
+        units = {unit: "outdated" for unit in old_build_scripts}
         for path in (profile / "deps").glob("*"):
             if not (unit := UNIT.search(path.name)):
                 continue
@@ -109,14 +111,16 @@ class Pruner:
                 elif unit and unit.group(1) in units:
                     self.drop(path, units[unit.group(1)])
 
-    def old_build_scripts(self, build: Path) -> set[str]:
+    def old_build_scripts(self, profiles: list[Path]) -> set[str]:
         """build/ has a directory for each compiled build script, and one for each run of
-        it, <package>-<unit> both. A run does not say of which version it is. It is an old
-        one's when it is older than each script of the package that is still in use."""
+        it, <package>-<unit> both. In a build for a phone these are in two profiles: the
+        script is a program for this machine, and what it made is for the phone. A run does
+        not say of which version it is. It is an old one's when it is older than each script
+        of the package that is still in use."""
         scripts: dict[str, list[float]] = {}
         runs: list[tuple[str, str, float]] = []
         old: set[str] = set()
-        for path in sorted(build.glob("*")):
+        for path in sorted(path for profile in profiles for path in profile.glob("build/*")):
             package, _, unit = path.name.rpartition("-")
             dep_infos = list(path.glob("build_script_*.d"))
             if not dep_infos:

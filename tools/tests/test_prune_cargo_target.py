@@ -148,6 +148,22 @@ def test_what_an_old_build_script_made_goes(target: Target) -> None:
     assert target.units("debug", ".fingerprint") == kept
 
 
+def test_what_a_build_script_made_for_a_phone_stays(target: Target) -> None:
+    """The scripts are programs for this machine and in another directory. Without what they
+    made, cargo compiles all crates that need it once more."""
+    phone = "aarch64-linux-android/debug"
+    target.file("debug/deps/empty.d")
+    target.file(f"{phone}/deps/empty.d")
+    target.script("debug", "openssl-sys", 1, "0.9.111", made=1000)
+    target.run(phone, "openssl-sys", 2, made=1010)
+    target.script("debug", "openssl-sys", 3, "0.9.112", made=2000)
+    target.run(phone, "openssl-sys", 4, made=2010)
+    _prune(target)
+    assert target.units("debug", "build") == [f"openssl-sys-{_unit(3)}"]
+    assert target.units(phone, "build") == [f"openssl-sys-{_unit(4)}"]
+    assert target.units(phone, ".fingerprint") == [f"openssl-sys-{_unit(4)}"]
+
+
 def test_downloads_of_other_versions_go(target: Target, tmp_path: Path) -> None:
     target.root.mkdir()
     cache = tmp_path / "cargo" / "registry" / "cache" / INDEX
