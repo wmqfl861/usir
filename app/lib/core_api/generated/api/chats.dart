@@ -99,7 +99,8 @@ abstract class ChatsApi implements RustOpaqueInterface {
   /// [`Settings::accept_nudges`]: crate::api::settings::Settings::accept_nudges
   Future<void> nudge({required String chatId});
 
-  /// The conversation of a private chat.
+  /// The conversation of a private chat, in whatever state it is. Fails
+  /// with `USIR_CLIENT_NOT_FOUND` for one that is not in the list.
   Future<Conversation> openConversation({required String chatId});
 
   /// Sets the chat's own "hide IP" ([`ChatSettings::hide_ip`]), or with

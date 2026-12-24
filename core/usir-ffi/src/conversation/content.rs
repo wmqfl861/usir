@@ -146,7 +146,6 @@ fn waveform(values: &Value) -> Vec<u8> {
 
 /// A text as it is sent: without the white space around it, and with the
 /// mentions where they are in it then.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once messages are sent"))]
 pub(crate) fn text_to_send(text: &str, mentions: Vec<Mention>) -> Result<(String, Vec<Mention>), UsirError> {
     let refuse = |why| Err(UsirError::invalid_input(why));
     let trimmed = text.trim();

@@ -27438,7 +27438,8 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   Future<void> nudge({required String chatId}) => RustLib.instance.api
       .crateApiChatsChatsApiNudge(that: this, chatId: chatId);
 
-  /// The conversation of a private chat.
+  /// The conversation of a private chat, in whatever state it is. Fails
+  /// with `USIR_CLIENT_NOT_FOUND` for one that is not in the list.
   Future<Conversation> openConversation({required String chatId}) => RustLib
       .instance
       .api
