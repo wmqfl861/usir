@@ -93,6 +93,29 @@ void main() {
     expect(chats.chats.single.request!.note, isNull);
   });
 
+  testWidgets('lets an account without a name choose one before it asks', (
+    tester,
+  ) async {
+    final chats = MockChatsApi();
+    await pumpPage(tester, signedIn(chats, ownName: null), _page);
+    await typeInto(tester, key('compose.note'), 'Hi Ada');
+    expect(find.textContaining('只看得到你的账号 ID'), findsOneWidget);
+    await tapOn(tester, key('nameless.choose'));
+    await typeInto(tester, key('name.field'), '小雨');
+    await tapOn(tester, key('name.save'));
+    expect(key('nameless'), findsNothing);
+    await tapOn(tester, key('compose.send'));
+    expect(chats.chats.single.request!.note, 'Hi Ada');
+
+    final readOnly = signedIn(
+      MockChatsApi(),
+      phase: SessionPhase.readOnly,
+      ownName: null,
+    );
+    await pumpPage(tester, readOnly, _page);
+    expect(canTap(tester, key('nameless.choose')), isFalse);
+  });
+
   testWidgets('from the page that asks whom, the chat opens above the tabs', (
     tester,
   ) async {

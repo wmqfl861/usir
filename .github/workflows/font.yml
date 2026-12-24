@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the font of the app's screenshot tests: builds it again from the
+# pinned Ubuntu package and compares it with the committed one
+# (tools/fonts/golden_font.py). The artifact test-font holds the files built.
+# Called from ci.yml when the font or what makes it changes.
+
+name: font
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test-font:
+    name: test font
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - name: download the package
+        run: python3 tools/fonts/golden_font.py fetch "$RUNNER_TEMP/font-package"
+      - name: build
+        run: python3 tools/fonts/golden_font.py build "$RUNNER_TEMP/font-package" "$RUNNER_TEMP/test-font"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: test-font
+          path: ${{ runner.temp }}/test-font/
+          if-no-files-found: error
+          retention-days: 14
+      - name: the committed font is the one built
+        run: python3 tools/fonts/golden_font.py check "$RUNNER_TEMP/test-font"

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use usir_types::identity::IdentityCheck;
-use usir_types::matrix::ToDeviceEvent;
+use usir_types::matrix::{Member, ToDeviceEvent};
 use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId};
 
 use super::state::{Core, Kept, keys_where};
@@ -291,10 +291,10 @@ impl Core {
     }
 
     /// Declines `waiting`, which the user does not want to see, unless the
-    /// two accounts are not in the community that it names.
-    fn turn_down(&mut self, waiting: &Waiting, shares_community: bool) {
+    /// two accounts are not both in the community that it names (`shared`).
+    fn turn_down(&mut self, waiting: &Waiting, shared: bool) {
         let (now, (room, sender)) = (self.now(), waiting.key());
-        if !shares_community {
+        if !shared {
             self.not_checked(&room, &sender, None);
             return;
         }
@@ -332,9 +332,9 @@ impl Core {
 
     /// The identity of the sender vouches for the device that sent `checked`:
     /// the request shows, unless something changed meanwhile or the user does
-    /// not want it. With `shares_community` both accounts are in the
-    /// community that it names.
-    pub async fn requested(&mut self, checked: Waiting, shares_community: bool, check: &IdentityCheck) {
+    /// not want it. `member` is the sender in the community that it names,
+    /// when both accounts are in it.
+    pub async fn requested(&mut self, checked: Waiting, member: Option<Member>, check: &IdentityCheck) {
         let (room, sender) = checked.key();
         let invited = self.is_invited_by(&room, &sender);
         // A request that took the place of the checked one, maybe from
@@ -349,7 +349,7 @@ impl Core {
             return;
         }
         if self.is_unwanted(&checked) {
-            self.turn_down(&checked, shares_community);
+            self.turn_down(&checked, member.is_some());
             return;
         }
         // The identity the user already knows this account by, if any: when
@@ -370,9 +370,10 @@ impl Core {
         self.forget_invite(&room);
         self.forget_request(&room, &sender);
         let mut request = checked.request;
-        request.source = request.source.filter(|_| shares_community);
+        request.source = request.source.filter(|_| member.is_some());
         let (state, policy) = (ChatState::Incoming, self.new_policy());
         let mut chat = Chat::new(room, sender, state, registration, request, policy);
+        chat.name = member.and_then(|member| member.display_name);
         chat.peer_policy = checked.policy;
         chat.requested.insert(checked.device);
         let overdue = self.is_overdue(&check.user_id);

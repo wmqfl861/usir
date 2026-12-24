@@ -29,9 +29,8 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 use usir_core::HttpServers;
 use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
-use usir_dm::engine::{
-    ACCEPT_NUDGES, ChatAlert, ChatChange, ChatState, ChatView, Deps, Engine, LinkConfig, Progress, StartChat,
-};
+use usir_dm::engine::{ACCEPT_NUDGES, ChatAlert, ChatState, Deps, Engine, LinkConfig, Progress, StartChat};
+use usir_dm::view::{self, ChatView};
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
@@ -47,6 +46,9 @@ use usir_types::signaling::SignalingConfig;
 use usir_types::{Archive, LifecycleState, PushRules, Servers};
 
 use super::*;
+
+/// The note of every request: once accepted, the first message.
+const NOTE: &str = "It is Alice";
 
 /// What a conversation shows of a message that was taken back.
 const RECALLED: &str = "(taken back)";
@@ -93,7 +95,7 @@ async fn talk_past_both_servers(path: Path) {
     assert_eq!(bob.delivered(&chat, &answer).await, BTreeSet::from([path]));
 
     for app in [&alice, &bob] {
-        assert_eq!(app.texts(&chat).await, ["1", "2", "3", "4"]);
+        assert_eq!(app.texts(&chat).await, [NOTE, "1", "2", "3", "4"]);
     }
     assert_eq!(alice.events(&chat).await, before);
     bob.has_events(&chat, &before).await;
@@ -121,7 +123,7 @@ fn what_the_user_allows_is_all_that_the_servers_get() {
         allowed.expect("the exception");
         assert_eq!(alice.delivered(&chat, &sent[1]).await, BTreeSet::from([Path::Server]));
         alice.until_progress(&chat, &[asks.clone(), asks]).await;
-        assert_eq!(bob.texts(&chat).await, ["2"]);
+        assert_eq!(bob.texts(&chat).await, [NOTE, "2"]);
 
         for app in [&alice, &bob] {
             app.lifecycle.set(LifecycleState::Foreground);
@@ -130,7 +132,7 @@ fn what_the_user_allows_is_all_that_the_servers_get() {
             assert_eq!(alice.delivered(&chat, id).await, BTreeSet::from([Path::Direct]));
         }
         alice.until_progress(&chat, &[]).await;
-        assert_eq!(bob.texts(&chat).await, ["1", "2", "3"]);
+        assert_eq!(bob.texts(&chat).await, [NOTE, "1", "2", "3"]);
         let after = alice.events(&chat).await;
         let new = after.difference(&before);
         assert_eq!(new.count(), 1, "the one that Alice allowed");
@@ -153,7 +155,7 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
         let after = alice.events(&chat).await;
         alice.takes_back(&chat, &first).await;
         for app in [&alice, &bob] {
-            app.shows(&chat, &[RECALLED]).await;
+            app.shows(&chat, &[NOTE, RECALLED]).await;
             for event in after.difference(&before) {
                 app.deleted(&chat, event).await;
             }
@@ -183,8 +185,8 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
             alice.deleted(&chat, event).await;
             bob.deleted(&chat, event).await;
         }
-        alice.shows(&chat, &[RECALLED; 3]).await;
-        assert_eq!(bob.texts(&chat).await, [RECALLED, "2"]);
+        alice.shows(&chat, &[NOTE, RECALLED, RECALLED, RECALLED]).await;
+        assert_eq!(bob.texts(&chat).await, [NOTE, RECALLED, "2"]);
         let after = alice.events(&chat).await;
         let new = after.difference(&before);
         assert_eq!(new.count(), 2, "the third message and its deletion");
@@ -192,12 +194,12 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
         // He is back.
         drop(away);
         bob.lifecycle.set(LifecycleState::Foreground);
-        bob.shows(&chat, &[RECALLED; 3]).await;
+        bob.shows(&chat, &[NOTE, RECALLED, RECALLED, RECALLED]).await;
         alice.every_recall_arrived(&chat).await;
         let answer = bob.send(&chat, "4").await;
         bob.delivered(&chat, &answer).await;
         for app in [&alice, &bob] {
-            assert_eq!(app.texts(&chat).await, [RECALLED, RECALLED, RECALLED, "4"]);
+            assert_eq!(app.texts(&chat).await, [NOTE, RECALLED, RECALLED, RECALLED, "4"]);
         }
         assert_eq!(alice.events(&chat).await, after);
         bob.has_events(&chat, &after).await;
@@ -273,7 +275,10 @@ fn both_conversations_tell_of_a_third_account() {
             peer.delivered(&chat, &id).await;
         }
         for app in [&alice, &bob] {
-            assert_eq!(app.texts(&chat).await, ["still the two of us"; 2]);
+            assert_eq!(
+                app.texts(&chat).await,
+                [NOTE, "still the two of us", "still the two of us"]
+            );
         }
     });
 }
@@ -387,15 +392,11 @@ impl App {
 
     /// Waits until this phone shows `chat` as `done` wants it.
     async fn until(&self, chat: &ConversationId, what: &str, done: impl Fn(&ChatView) -> bool) {
-        let mut changes = self.engine.chats();
+        let mut lists = view::chats(self.archive.clone(), Arc::new(DevClock));
         let shows = async {
             loop {
-                let views = match changes.next().await.expect("the engine runs") {
-                    ChatChange::Reset(views) => views,
-                    ChatChange::Put(view) => vec![view],
-                    ChatChange::Removed(_) => Vec::new(),
-                };
-                if views.iter().any(|view| view.id == *chat && done(view)) {
+                let list = lists.next().await.expect("the archive is there");
+                if list.iter().any(|row| row.chat.id == *chat && done(&row.chat)) {
                     return;
                 }
             }
@@ -587,13 +588,13 @@ async fn start_chat(alice: &App, bob: &App, hides: bool) -> ConversationId {
         peer: bob.phone.id.clone(),
         name: None,
         source: None,
-        note: Some("It is Alice".to_owned()),
+        note: Some(NOTE.to_owned()),
         note_via_server_confirmed: false,
     };
     let chat = alice.engine.start_chat(request).await.expect("ask");
     let asked = |view: &ChatView| {
-        let note = view.request.as_ref().and_then(|request| request.note.as_deref());
-        view.state == ChatState::Incoming && note == Some("It is Alice")
+        let note = view.request.as_ref().and_then(|request| request.note.as_ref());
+        view.state == ChatState::Incoming && note.is_some_and(|note| note.text == NOTE)
     };
     bob.until(&chat, "the request", asked).await;
     bob.engine.accept(&chat, hides).await.expect("accept");

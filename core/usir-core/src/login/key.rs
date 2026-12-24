@@ -15,7 +15,7 @@ use usir_types::error::codes as error_codes;
 use usir_types::error_codes::USIR_AUTH_KEY_SIGNATURE_INVALID;
 use usir_types::identity::codes as identity_codes;
 use usir_types::server_api::{ChallengeAnswer, KeyLogin, LoginMethod, LoginResult};
-use usir_types::{ErrorKind, Result, ServerApi, UsirError};
+use usir_types::{ErrorKind, Result, ServerApi, Timestamp, UsirError};
 
 use super::{Logins, cancelled};
 use crate::account::LoginIdentity;
@@ -143,23 +143,27 @@ impl Logins {
                 Aim::SignUp(None) | Aim::LogIn => None,
             },
         };
-        server.verify_key(&login).await.map_err(|error| {
-            let is_clock = server
-                .server_time()
-                .is_some_and(|there| !key_login::is_in_time(now, there));
-            match error.code.as_str() {
-                USIR_AUTH_KEY_SIGNATURE_INVALID if is_clock => UsirError::new(
-                    ErrorKind::Conflict,
-                    codes::CLOCK_WRONG,
-                    "the clock of this phone is too far from the server's",
-                ),
-                _ => error,
-            }
-        })
+        let answer = server.verify_key(&login).await;
+        answer.map_err(|error| why_refused(error, server, now))
     }
 }
 
-fn no_key() -> UsirError {
+/// Why `server` did not take a signature that a key made when the clock of
+/// this phone was at `now`: `error`, or [`CLOCK_WRONG`](codes::CLOCK_WRONG)
+/// when that is the reason.
+pub(crate) fn why_refused(error: UsirError, server: &dyn ServerApi, now: Timestamp) -> UsirError {
+    let is_off = |there| !key_login::is_in_time(now, there);
+    match error.code.as_str() {
+        USIR_AUTH_KEY_SIGNATURE_INVALID if server.server_time().is_some_and(is_off) => UsirError::new(
+            ErrorKind::Conflict,
+            codes::CLOCK_WRONG,
+            "the clock of this phone is too far from the server's",
+        ),
+        _ => error,
+    }
+}
+
+pub(crate) fn no_key() -> UsirError {
     UsirError::new(
         ErrorKind::NotFound,
         identity_codes::NO_KEY_IDENTITY,

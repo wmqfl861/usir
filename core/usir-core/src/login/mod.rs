@@ -14,8 +14,10 @@
 //! `key` has the logins with a key identity, which need no code.
 
 mod address;
+mod guard;
 mod human_check;
 mod key;
+mod sent_codes;
 #[cfg(test)]
 mod tests;
 
@@ -25,13 +27,16 @@ use std::time::Duration;
 
 use usir_types::error::codes as error_codes;
 use usir_types::error_codes::{
-    USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_CODE_EXPIRED, USIR_AUTH_CODE_INVALID, USIR_AUTH_DELIVERY_FAILED,
-    USIR_AUTH_DELIVERY_LIMIT_EXCEEDED, USIR_AUTH_LOGIN_GUARD_INVALID, USIR_AUTH_LOGIN_GUARD_REQUIRED,
+    USIR_AUTH_CHALLENGE_INVALID, USIR_AUTH_DELIVERY_FAILED, USIR_AUTH_DELIVERY_LIMIT_EXCEEDED,
 };
-use usir_types::server_api::{ChallengeAnswer, CodeAddress, CodeSession, LoginMethod, LoginResult, ServerInfo};
+use usir_types::server_api::{self, ChallengeAnswer, CodeAddress, LoginMethod, LoginResult, ServerInfo};
 use usir_types::{Clock, ErrorKind, Result, ServerApi, Servers, Timestamp, UsirError};
 
+pub(crate) use self::address::read_code;
 pub use self::human_check::HumanCheck;
+pub(crate) use self::key::{no_key, why_refused};
+use self::sent_codes::NewCode;
+pub(crate) use self::sent_codes::{SentCodes, expired};
 use crate::account::{Account, LoginIdentity};
 
 /// Client codes of a login, never sent by a server. Those of finding the
@@ -106,19 +111,10 @@ struct CodeLogin {
 
 #[derive(Default)]
 struct Progress {
-    /// The codes that were sent and are not over, the latest at the end.
-    sent: Vec<SentCode>,
+    sent: SentCodes,
     /// What the server answered to the right code. With that the same code
     /// gets the user in once more when something fails after it.
     granted: Option<Granted>,
-}
-
-struct SentCode {
-    session: CodeSession,
-    until: Timestamp,
-    /// The user has given this one, and the server asks for the login
-    /// passphrase as well.
-    is_right: bool,
 }
 
 struct Granted {
@@ -143,6 +139,14 @@ impl Logins {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.inner.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn account(&self) -> &Account {
+        &self.inner.account
+    }
+
+    pub(crate) fn clock(&self) -> &dyn Clock {
+        &*self.inner.clock
     }
 
     /// Finds the server called `name`, as the user typed it, and gives what
@@ -230,14 +234,9 @@ impl Logins {
         let to = address::read_address(to)?;
         let server = self.server(server).await?;
         let invite_code = invite_code.map(str::trim).filter(|code| !code.is_empty());
-        let asked = self.inner.clock.now();
         let (api, address) = (&*server, &to);
         let request = |answer| async move { api.send_code(address, &answer, invite_code).await };
-        let sent = self.with_human_check(api, to.method(), request).await;
-        let sent = sent.map_err(|error| match error.code.as_str() {
-            error_codes::M_INVALID_PARAM => address::invalid(),
-            _ => error,
-        })?;
+        let new = self.new_code(api, to.method(), request).await?;
         let login = {
             let mut state = self.state();
             let same = state
@@ -253,15 +252,28 @@ impl Logins {
             });
             Arc::clone(state.under_way.insert(login))
         };
-        login.progress.lock().await.sent.push(SentCode {
-            session: sent.session,
-            until: asked.saturating_add(sent.valid_for),
-            is_right: false,
-        });
-        Ok(CodeSent {
-            valid_for: sent.valid_for,
-            resend_after: sent.resend_after,
-        })
+        let sent = login.progress.lock().await.sent.add(new);
+        Ok(sent)
+    }
+
+    /// Has `server` send a code for `method`: `request` asks it to, with the
+    /// answer to a puzzle.
+    pub(crate) async fn new_code<F>(
+        &self,
+        server: &dyn ServerApi,
+        method: LoginMethod,
+        request: impl Fn(ChallengeAnswer) -> F,
+    ) -> Result<NewCode>
+    where
+        F: Future<Output = Result<server_api::CodeSent>>,
+    {
+        let asked = self.inner.clock.now();
+        let sent = self.with_human_check(server, method, request).await;
+        let sent = sent.map_err(|error| match error.code.as_str() {
+            error_codes::M_INVALID_PARAM => address::invalid(),
+            _ => error,
+        })?;
+        Ok(NewCode { sent, asked })
     }
 
     /// Logs in with a code that [`Self::send_code`] sent, or signs up.
@@ -287,15 +299,20 @@ impl Logins {
         let is_retry = known.is_some();
         let granted = match known {
             Some(granted) => granted.login,
-            None => match login.try_code(&mut progress, &code, login_guard, now).await {
-                Ok(granted) => granted,
-                Err(error) => {
-                    if error.code == error_codes::M_USER_DEACTIVATED {
-                        self.inner.account.deleted_at_server(&identity).await?;
+            None => {
+                progress.granted = None;
+                let (server, code) = (&*login.server, code.as_str());
+                let ask = |session| async move { server.verify_code(&session, code, login_guard).await };
+                match progress.sent.try_each(now, ask).await {
+                    Ok(granted) => granted,
+                    Err(error) => {
+                        if error.code == error_codes::M_USER_DEACTIVATED {
+                            self.inner.account.deleted_at_server(&identity).await?;
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
                 }
-            },
+            }
         };
         let is_under_way = |state: &State| state.under_way.as_ref().is_some_and(|other| Arc::ptr_eq(other, &login));
         if !is_under_way(&self.state()) {
@@ -315,11 +332,7 @@ impl Logins {
             }
             // The first time, its answer was lost: the server had taken the
             // login token.
-            Err(error) if is_retry && error.kind == ErrorKind::Forbidden => Err(UsirError::new(
-                ErrorKind::InvalidInput,
-                USIR_AUTH_CODE_EXPIRED,
-                "the code has been used",
-            )),
+            Err(error) if is_retry && error.kind == ErrorKind::Forbidden => Err(expired("the code has been used")),
             Err(error) => {
                 progress.granted = Some(Granted {
                     code,
@@ -332,66 +345,10 @@ impl Logins {
     }
 }
 
-impl CodeLogin {
-    /// Asks the server about `code`, which can be any of those that were
-    /// sent: they may arrive late, and in another order.
-    async fn try_code(
-        &self,
-        progress: &mut Progress,
-        code: &str,
-        login_guard: Option<&str>,
-        now: Timestamp,
-    ) -> Result<LoginResult> {
-        progress.granted = None;
-        progress.sent.retain(|sent| now < sent.until);
-        let mut refused = UsirError::new(
-            ErrorKind::InvalidInput,
-            USIR_AUTH_CODE_EXPIRED,
-            "no code counts any more",
-        );
-        // The one that is known to be right first, then from the latest on.
-        let mut order: Vec<_> = progress.sent.iter().map(|sent| sent.session.clone()).rev().collect();
-        if let Some(right) = progress.sent.iter().find(|sent| sent.is_right) {
-            order.retain(|session| *session != right.session);
-            order.insert(0, right.session.clone());
-        }
-        for session in order {
-            let error = match self.server.verify_code(&session, code, login_guard).await {
-                Ok(login) => {
-                    progress.sent.retain(|sent| sent.session != session);
-                    return Ok(login);
-                }
-                Err(error) => error,
-            };
-            match error.code.as_str() {
-                USIR_AUTH_CODE_EXPIRED => progress.sent.retain(|sent| sent.session != session),
-                USIR_AUTH_CODE_INVALID => {
-                    // The user has as many tries as the code with the most.
-                    if refused.code == USIR_AUTH_CODE_EXPIRED || tries_left(&error) > tries_left(&refused) {
-                        refused = error;
-                    }
-                }
-                USIR_AUTH_LOGIN_GUARD_REQUIRED | USIR_AUTH_LOGIN_GUARD_INVALID => {
-                    for sent in &mut progress.sent {
-                        sent.is_right = sent.session == session;
-                    }
-                    return Err(error);
-                }
-                _ => return Err(error),
-            }
-        }
-        Err(refused)
-    }
-}
-
 fn cancelled() -> UsirError {
     UsirError::new(
         ErrorKind::Cancelled,
         error_codes::CANCELLED,
         "another login has taken the place of this one",
     )
-}
-
-fn tries_left(error: &UsirError) -> Option<i64> {
-    error.params.as_ref().and_then(|params| params.attempts_left)
 }

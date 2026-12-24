@@ -265,10 +265,15 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesAnswerSeen => '回答不加密，审核的人看得到，经手的服务器也看得到。';
 
   @override
-  String get communitiesJoinSeen => '加入以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。';
+  String get communitiesJoinSeen => '加入以后，社群里的人会看到你的名字和头像，也查得到你的账号 ID。';
 
   @override
-  String get communitiesApplySeen => '审核的人会看到你的昵称和账号 ID。';
+  String get communitiesApplySeen => '审核的人会看到你的名字和账号 ID。';
+
+  @override
+  String communitiesOwnNameless(String name) {
+    return '社群里的人看到的是“$name”。可以先起一个名字，也可以进了社群以后，设一个只用在那里的昵称。';
+  }
 
   @override
   String get communitiesJoin => '加入';
@@ -336,7 +341,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesOpenApplication => '查看申请';
 
   @override
-  String get communitiesInvitedText => '接受以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。';
+  String get communitiesInvitedText => '接受以后，社群里的人会看到你的名字和头像，也查得到你的账号 ID。';
 
   @override
   String get communitiesUnchecked => '没有核实过';
@@ -780,7 +785,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String communitiesNicknameText(String name) {
-    return '只用在“$name”里。不填时，大家看到的是你的全局昵称。';
+    return '只用在“$name”里。不填时，大家看到的是你账号的名字。';
   }
 
   @override
@@ -791,7 +796,7 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesNicknameNoteText =>
-      '群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你的全局昵称和头像。要彻底分开，得另外注册一个账号。';
+      '群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你账号的名字和头像。要彻底分开，得另外注册一个账号。';
 
   @override
   String get communitiesSave => '保存';
@@ -822,12 +827,12 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String communitiesOwnPictureText(String name) {
-    return '只用在“$name”里，别处还是你的全局头像。头像不加密，服务器也看得到。';
+    return '只用在“$name”里，别处还是你账号的头像。头像不加密，服务器也看得到。';
   }
 
   @override
   String communitiesOwnPictureNoneText(String name) {
-    return '大家看到的是你的全局头像。可以另选一张，只用在“$name”里。头像不加密，服务器也看得到。';
+    return '大家看到的是你账号的头像。可以另选一张，只用在“$name”里。头像不加密，服务器也看得到。';
   }
 
   @override

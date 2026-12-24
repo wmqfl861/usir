@@ -6,10 +6,11 @@
 //! when is tested where it is; here is that they are put together right.
 
 use futures::StreamExt;
-use futures::stream::{BoxStream, pending};
+use futures::stream::pending;
 use usir_community::Role;
-use usir_core::online::{Connection, Place, Present};
-use usir_dm::engine::{ChatChange, ChatState, ChatView, StartChat};
+use usir_core::online::{Connection, Place};
+use usir_dm::engine::{ChatState, StartChat};
+use usir_dm::view::{self, ChatView};
 use usir_testkit::block_on;
 use usir_types::archive::Window;
 use usir_types::clock::timeout;
@@ -67,20 +68,13 @@ impl App {
 
     /// Waits until the list of chats has `chat` as `so`, as a page would.
     async fn shows_chat(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) {
-        let mut changes = self.online.follow(|present| -> BoxStream<'static, ChatChange> {
-            match present {
-                Present::AtWork(modules) => modules.chats.chats().boxed(),
-                Present::Kept(_) | Present::Nothing => pending().boxed(),
-            }
+        let mut lists = self.online.follow(|present| match present.archive() {
+            Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
+            None => pending().boxed(),
         });
         let shows = async {
-            while let Some(change) = changes.next().await {
-                let views = match change {
-                    ChatChange::Reset(all) => all,
-                    ChatChange::Put(view) => vec![view],
-                    ChatChange::Removed(_) => Vec::new(),
-                };
-                if views.iter().any(|view| view.id == *chat && so(view)) {
+            while let Some(list) = lists.next().await {
+                if list.iter().any(|row| row.chat.id == *chat && so(&row.chat)) {
                     return;
                 }
             }
@@ -166,7 +160,7 @@ fn two_apps_chat_and_share_a_community() {
             peer: bob.user(),
             name: None,
             source: None,
-            note: None,
+            note: Some("It is me".to_owned()),
             note_via_server_confirmed: false,
         };
         let asked = alice
@@ -179,8 +173,8 @@ fn two_apps_chat_and_share_a_community() {
             app.shows_chat(&chat, |view| view.state == ChatState::Active).await;
         }
         alice.send(&chat, "one").await;
-        bob.says(&chat, &["one"]).await;
-        assert_eq!(bob.online.unread().next().await, Some(1));
+        bob.says(&chat, &["It is me", "one"]).await;
+        assert_eq!(bob.online.unread().next().await, Some(1), "the note is read");
 
         let new = NewCommunity {
             name: "Book club".to_owned(),
@@ -204,10 +198,10 @@ fn two_apps_chat_and_share_a_community() {
         drop(bob);
         alice.send(&chat, "two").await;
         let bob = App::open(&bobs).await;
-        bob.says(&chat, &["one", "two"]).await;
+        bob.says(&chat, &["It is me", "one", "two"]).await;
         bob.shows(Connection::Connected).await;
         bob.send(&chat, "three").await;
-        alice.says(&chat, &["one", "two", "three"]).await;
+        alice.says(&chat, &["It is me", "one", "two", "three"]).await;
         bob.has_community(&community, Role::Member).await;
     });
 }

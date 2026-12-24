@@ -552,14 +552,20 @@ abstract class CommunitiesLocalizations {
   /// Below the button that joins a community.
   ///
   /// In zh, this message translates to:
-  /// **'加入以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。'**
+  /// **'加入以后，社群里的人会看到你的名字和头像，也查得到你的账号 ID。'**
   String get communitiesJoinSeen;
 
   /// Below the button that applies to a community.
   ///
   /// In zh, this message translates to:
-  /// **'审核的人会看到你的昵称和账号 ID。'**
+  /// **'审核的人会看到你的名字和账号 ID。'**
   String get communitiesApplySeen;
+
+  /// For a user whose account has no name, above the button that joins, accepts or makes a community. The name is what the app shows for a member without a name.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群里的人看到的是“{name}”。可以先起一个名字，也可以进了社群以后，设一个只用在那里的昵称。'**
+  String communitiesOwnNameless(String name);
 
   /// Button that joins an open community.
   ///
@@ -666,7 +672,7 @@ abstract class CommunitiesLocalizations {
   /// On the page of an invitation.
   ///
   /// In zh, this message translates to:
-  /// **'接受以后，社群里的人会看到你的昵称和头像，也查得到你的账号 ID。'**
+  /// **'接受以后，社群里的人会看到你的名字和头像，也查得到你的账号 ID。'**
   String get communitiesInvitedText;
 
   /// Title of the warning on the page of an invitation.
@@ -1452,7 +1458,7 @@ abstract class CommunitiesLocalizations {
   /// Explains communitiesNicknameHeading.
   ///
   /// In zh, this message translates to:
-  /// **'只用在“{name}”里。不填时，大家看到的是你的全局昵称。'**
+  /// **'只用在“{name}”里。不填时，大家看到的是你账号的名字。'**
   String communitiesNicknameText(String name);
 
   /// Label of the field for the nickname.
@@ -1470,7 +1476,7 @@ abstract class CommunitiesLocalizations {
   /// Explains communitiesNicknameNote.
   ///
   /// In zh, this message translates to:
-  /// **'群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你的全局昵称和头像。要彻底分开，得另外注册一个账号。'**
+  /// **'群主和管理员看得到你的账号 ID，别的成员用技术手段也查得到，还能用它查到你账号的名字和头像。要彻底分开，得另外注册一个账号。'**
   String get communitiesNicknameNoteText;
 
   /// Button that saves the nickname.
@@ -1530,13 +1536,13 @@ abstract class CommunitiesLocalizations {
   /// Below the picture on the page communitiesOwnPicture, where the user has one in this community alone.
   ///
   /// In zh, this message translates to:
-  /// **'只用在“{name}”里，别处还是你的全局头像。头像不加密，服务器也看得到。'**
+  /// **'只用在“{name}”里，别处还是你账号的头像。头像不加密，服务器也看得到。'**
   String communitiesOwnPictureText(String name);
 
   /// The same where the user has none in this community alone.
   ///
   /// In zh, this message translates to:
-  /// **'大家看到的是你的全局头像。可以另选一张，只用在“{name}”里。头像不加密，服务器也看得到。'**
+  /// **'大家看到的是你账号的头像。可以另选一张，只用在“{name}”里。头像不加密，服务器也看得到。'**
   String communitiesOwnPictureNoneText(String name);
 
   /// Title of the notice on the page communitiesOwnPicture. Its text is communitiesNicknameNoteText.

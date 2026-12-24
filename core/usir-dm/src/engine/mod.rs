@@ -161,6 +161,7 @@ use state::Core;
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState};
 pub use link::LinkConfig;
 pub use progress::{MessageProgress, Progress, WaitsFor};
+pub(crate) use state::BLOCK_PREFIX;
 
 /// The setting "never through the server" of the direct chats that have no
 /// choice of their own, a boolean. It is `false` until the user sets it, and
@@ -229,63 +230,6 @@ pub struct StartChat {
     /// The user confirmed that the note goes through the server although
     /// "never through the server" is on.
     pub note_via_server_confirmed: bool,
-}
-
-/// A direct chat as the list shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChatView {
-    /// The conversation in the archive.
-    pub id: ConversationId,
-    /// The peer.
-    pub peer: UserId,
-    /// The name the app gave when it sent the request.
-    pub name: Option<String>,
-    /// The peer's display name in the room.
-    pub display_name: Option<String>,
-    /// Where the chat stands.
-    pub state: ChatState,
-    /// The request, while it waits or after it was declined.
-    pub request: Option<ChatRequest>,
-    /// The user blocked the peer.
-    pub blocked: bool,
-    /// What the user should know, in the order of [`ChatAlert`].
-    pub alerts: Vec<ChatAlert>,
-    /// How its messages go.
-    pub settings: ChatSettings,
-    /// The time of the last activity.
-    pub last_activity: Timestamp,
-}
-
-/// The delivery settings of a chat. Either side alone can keep its messages
-/// off the server.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChatSettings {
-    /// The chat's own choice for "never through the server"; `None` follows
-    /// the default.
-    pub never_server: Option<bool>,
-    /// Whether it is on, by that choice or by the default.
-    pub never_server_on: bool,
-    /// The choice for "hide IP" from this peer, the same in every chat with
-    /// it; `None` follows the default.
-    pub hide_ip: Option<bool>,
-    /// Whether it is on, by that choice or by the default. It can be on
-    /// without a relay, when the default is or when the relay went away. The
-    /// chat has no channel then.
-    pub hide_ip_on: bool,
-    /// Whether the peer has "never through the server" on; `None` until its
-    /// phone told, and nothing goes through the server before.
-    pub peer_never_server: Option<bool>,
-}
-
-/// A change of the direct chats ([`Engine::chats`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ChatChange {
-    /// Every chat; always first.
-    Reset(Vec<ChatView>),
-    /// The chat is new or changed.
-    Put(ChatView),
-    /// The chat is gone.
-    Removed(ConversationId),
 }
 
 /// An account the user blocked.
@@ -360,8 +304,6 @@ enum Command {
     },
     Unblock(UserId, Reply<()>),
     Registered(UserId, Reply<Registered>),
-    WatchChats(mpsc::UnboundedSender<ChatChange>),
-    WatchBlocks(mpsc::UnboundedSender<Vec<Block>>),
     Follow(ConversationId, mpsc::UnboundedSender<Vec<MessageProgress>>),
 }
 
@@ -626,7 +568,7 @@ impl Engine {
 
     /// Blocks an account; does nothing when it is blocked. `name` and
     /// `shown` are for [`Block`]. Fails with `USIR_CLIENT_INVALID_INPUT` for
-    /// this account itself.
+    /// this account itself, and for what is not an account ID.
     pub async fn block(&self, user: UserId, name: Option<String>, shown: bool) -> Result<()> {
         self.call(|reply| Command::Block {
             user,
@@ -648,22 +590,6 @@ impl Engine {
     /// counts, such as that the user just confirmed the account.
     pub async fn registered(&self, user: UserId) -> Result<Registered> {
         self.call(|reply| Command::Registered(user, reply)).await
-    }
-
-    /// The direct chats: all of them first, then every change. In no
-    /// particular order.
-    pub fn chats(&self) -> BoxStream<'static, ChatChange> {
-        let (sender, receiver) = mpsc::unbounded();
-        // Without a runner the stream ends at once.
-        let _ = self.commands.unbounded_send(Command::WatchChats(sender));
-        receiver.boxed()
-    }
-
-    /// The blocked accounts, and again after every change.
-    pub fn blocks(&self) -> BoxStream<'static, Vec<Block>> {
-        let (sender, receiver) = mpsc::unbounded();
-        let _ = self.commands.unbounded_send(Command::WatchBlocks(sender));
-        receiver.boxed()
     }
 }
 

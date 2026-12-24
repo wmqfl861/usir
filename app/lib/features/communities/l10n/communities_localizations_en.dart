@@ -312,6 +312,11 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'Those who review it see your name and your account ID.';
 
   @override
+  String communitiesOwnNameless(String name) {
+    return 'People in the community see “$name”. You can choose a name first, or, once you are in, a nickname only for that community.';
+  }
+
+  @override
   String get communitiesJoin => 'Join';
 
   @override

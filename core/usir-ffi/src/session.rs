@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
 use usir_core::online;
-use usir_types::{Clock, identity, server_api};
+use usir_types::{Clock, Timestamp, identity, server_api};
 
 use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
@@ -182,6 +182,18 @@ impl From<LoginOutcome> for auth::LoginOutcome {
     }
 }
 
+impl From<server_api::LoginGuard> for auth::LoginGuard {
+    fn from(guard: server_api::LoginGuard) -> Self {
+        Self {
+            available: guard.available,
+            enabled: guard.enabled,
+            set_at_ms: guard.set.map(Timestamp::as_millis),
+            wrong_attempts: guard.wrong_attempts,
+            last_wrong_at_ms: guard.last_wrong.map(Timestamp::as_millis),
+        }
+    }
+}
+
 impl From<server_api::ServerInfo> for auth::ServerInfo {
     fn from(info: server_api::ServerInfo) -> Self {
         let methods = |methods: Vec<server_api::LoginMethod>| methods.into_iter().map(Into::into).collect();
@@ -249,7 +261,7 @@ pub(crate) mod tests {
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{Clock, ErrorKind, JoinMode, Timestamp};
+    use usir_types::{Clock, ErrorKind, JoinMode};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
@@ -257,7 +269,9 @@ pub(crate) mod tests {
     use crate::api::push::{NoticePlace, PushApi, PushTarget};
     use crate::core::Core;
 
+    mod chats;
     mod keys;
+    mod reauth;
     mod settings;
 
     const SERVER: &str = "fake.usir.test";

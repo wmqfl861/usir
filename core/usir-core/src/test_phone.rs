@@ -13,12 +13,13 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use usir_security::seed::IdentitySeed;
-use usir_security::{account_id, stored_key};
+use usir_security::{account_id, b64, stored_key};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeDevices, FakeMatrix};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_testkit::server_api::{FakeServer, FakeServers, solve};
 use usir_types::archive::Mutation;
+use usir_types::identity::IdentityPublicKey;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, ServerAddress};
 use usir_types::{
@@ -27,6 +28,8 @@ use usir_types::{
 
 use crate::SystemClock;
 use crate::account::{Account, Login, LoginIdentity, Parts, Phase, Reason};
+use crate::login::Logins;
+use crate::reauth::Reauth;
 
 pub(crate) const NAME: &str = "fake.usir.test";
 pub(crate) const ALICE: &str = "alice@mail.test";
@@ -225,6 +228,11 @@ impl Phone {
         self.try_open().await.unwrap()
     }
 
+    /// Where the app on it logs in to `account`.
+    pub(crate) fn logins(&self, account: &Account) -> Logins {
+        Logins::new(account, self.edge.clone(), Arc::new(self.edge.world.clock.clone()))
+    }
+
     /// The app is closed, at a moment when it does nothing.
     pub(crate) async fn close(&self, account: Account) {
         let ended = account.when_ended();
@@ -338,6 +346,40 @@ fn copy_dir(from: &Path, to: &Path) {
             fs::copy(&path, &copy).unwrap();
         }
     }
+}
+
+/// A phone that Alice is logged in on, with a code to [`ALICE`], and where the
+/// app on it logs in.
+pub(crate) async fn alices_phone(world: &World) -> (Phone, Account, Logins) {
+    let phone = Phone::new(world);
+    let account = phone.open().await;
+    world.log_in(&account, ALICE).await.unwrap();
+    let logins = phone.logins(&account);
+    (phone, account, logins)
+}
+
+/// The same for the key identity of [`KEY`]: the server has its account, and
+/// the phone its key.
+pub(crate) async fn keys_phone(world: &World) -> (Phone, Account, Logins) {
+    let key = IdentitySeed::from_bytes(KEY).identity_key().public_key();
+    let key = IdentityPublicKey::new(b64::encode(&key));
+    assert_eq!(world.server.add_key_account(&[key]), key_identity(KEY));
+    let phone = Phone::new(world);
+    phone.put_key(KEY).await;
+    let account = phone.open().await;
+    let (server, granted) = (world.address(), world.grant_key());
+    account.enter(&server, &granted, &LoginIdentity::Key).await.unwrap();
+    let logins = phone.logins(&account);
+    (phone, account, logins)
+}
+
+/// Has a code sent to Alice for `reauth`, one minute after the last one, and
+/// reads it.
+pub(crate) async fn code_for(world: &World, reauth: &Reauth) -> String {
+    world.clock.advance(Duration::from_secs(60));
+    reauth.send_code().await.unwrap();
+    let mail = CodeAddress::Email(ALICE.to_owned());
+    world.server.last_code(&mail).unwrap()
 }
 
 /// Waits for something that happens in the background.

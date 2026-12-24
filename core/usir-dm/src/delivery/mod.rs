@@ -67,8 +67,10 @@ use usir_types::archive::{MessageRecord, Mutation, RecalledBy};
 use usir_types::{ConversationId, DeviceId, EventId, MessageId, Result, Rng, RoomId, Timestamp, UserId, UsirError};
 
 pub use seqs::{MAX_GAPS, SeqSet, ack_covers, ack_is_valid};
+pub(crate) use wire::is_uuid_v7;
 pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content};
 
+use crate::events::Note;
 use crate::frame::{Ack, Body, Summary};
 use outgoing::{Message, Numbers, Outgoing, Slot, What, note_copy};
 use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, with_fields};
@@ -94,7 +96,7 @@ pub const MAX_CONTENT_LEN: usize = 40 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeliveryConfig {
     /// How far ahead of the local time a received clock may be before the
-    /// message is ordered by its receive time instead: 5 minutes.
+    /// message is ordered by when it came instead: 5 minutes.
     pub max_clock_lead: Duration,
     /// How long the server keeps a message the peer has not fetched, from
     /// `server_info` (`retention.dm_days`): 3 days.
@@ -176,6 +178,12 @@ impl Path {
             Self::Relayed => "relayed",
             Self::Server => "server",
         }
+    }
+
+    /// The path with this name.
+    pub fn named(name: &str) -> Option<Self> {
+        let paths = [Self::Direct, Self::Relayed, Self::Server];
+        paths.into_iter().find(|path| path.as_str() == name)
     }
 }
 
@@ -301,6 +309,10 @@ struct State {
     numbers: Numbers,
     /// The hybrid logical clock: the last clock sent or merged.
     clock: u64,
+    /// The earliest place in the timeline that a message can have: right
+    /// behind the note that started the chat.
+    #[serde(default)]
+    earliest: u64,
     /// Sending stopped until the user confirms the peer's new identity.
     hold: bool,
     /// The highest cumulative receipt of the peer for the current epoch.
@@ -360,6 +372,7 @@ impl Delivery {
             epoch: millis(now),
             numbers: Numbers::default(),
             clock: 0,
+            earliest: 0,
             hold: false,
             peer_acked: 0,
             peer_device: None,
@@ -436,6 +449,17 @@ impl Delivery {
     /// The record that says a message of the peer arrived on `path`.
     pub fn incoming_key(conversation: &ConversationId, id: &MessageId, path: Path) -> String {
         format!("{}{}", Self::incoming_prefix(conversation, id), path.as_str())
+    }
+
+    /// The message that the record `key` is about, when it is one of
+    /// [`Self::outgoing_key`] or [`Self::incoming_key`].
+    pub fn message_of(key: &str) -> Option<(ConversationId, MessageId)> {
+        let message = match key.strip_prefix("in/") {
+            Some(incoming) => incoming.rsplit_once('/')?.0,
+            None => key.strip_prefix("out/")?,
+        };
+        let (conversation, id) = message.rsplit_once('/')?;
+        Some((ConversationId::new(conversation), MessageId::new(id)))
     }
 
     /// The direct chat.
@@ -664,6 +688,42 @@ impl Delivery {
             sent_max_seq: self.state.numbers.last(),
             received: self.state.peer_epoch.map(|epoch| self.state.received.to_ack(epoch)),
         }
+    }
+
+    /// The note of the request that started the chat is its first message, on
+    /// both phones with the same ID and clock. `own` when this account sent
+    /// the request. The peer has it, as the chat started, so nothing goes
+    /// out. `at` is when this phone sent or got the request.
+    pub fn begin(&mut self, note: &Note, own: bool, at: Timestamp) -> Step {
+        let mut step = Step::default();
+        let clock = millis(note.clock);
+        let mut content = Map::new();
+        content.insert("msgtype".to_owned(), "m.text".into());
+        content.insert("body".to_owned(), note.text.clone().into());
+        let place = self.place(clock, at);
+        self.state.earliest = millis(place) + 1;
+        let sender = if own { &self.chat.me } else { &self.chat.peer };
+        let message = MessageRecord {
+            conversation: self.chat.conversation.clone(),
+            id: note.id.clone(),
+            sender: sender.clone(),
+            timestamp: place,
+            event_id: None,
+            content: with_fields(content, dm_fields(&note.id, clock, None)),
+        };
+        step.mutations.push(Mutation::InsertMessage(message));
+        step.mutations.push(if own {
+            let status = OutgoingStatus {
+                state: OutgoingState::Delivered,
+                paths: BTreeSet::from([Path::Server]),
+                events: Vec::new(),
+            };
+            self.set_status(&note.id, Some(&status))
+        } else {
+            self.came_on(&note.id, Path::Server)
+        });
+        self.finish(&mut step);
+        step
     }
 
     /// Sends a message: `content` is a Matrix message content (`msgtype` one
@@ -897,6 +957,18 @@ impl Delivery {
         step
     }
 
+    /// The peer's phone told its settings, which shows that it is online. It
+    /// does so when its user stops blocking this account, and it took no
+    /// notice of what came through the server until then. The messages it
+    /// finds in the room, but the recalls that it has not confirmed go again.
+    pub fn peer_told_settings(&mut self) -> Step {
+        let unanswered = |entry: &&mut Outgoing| entry.message().is_none() && entry.slot == Slot::OnServer;
+        for entry in self.state.outgoing.iter_mut().filter(unanswered) {
+            entry.slot = Slot::NotReceived;
+        }
+        self.peer_online()
+    }
+
     /// The post `attempt`, of a message or a recall, begins now: from now on
     /// the server may have it, whatever this phone hears. Commit the step
     /// before anything leaves the phone.
@@ -1039,23 +1111,19 @@ impl Delivery {
     /// numbers belong to that device.
     pub fn on_msg(&mut self, msg: IncomingMsg, path: Path, now: Timestamp) -> Step {
         let mut step = Step::default();
-        let (current, position) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now);
+        let (current, place) = self.count(msg.device.as_ref(), msg.epoch, [msg.seq], msg.clock, now);
         let fields = dm_fields(&msg.id, msg.clock, msg.reply_to.as_ref());
         let mut message = MessageRecord {
             conversation: self.chat.conversation.clone(),
             id: msg.id.clone(),
             sender: self.chat.peer.clone(),
-            timestamp: position,
+            timestamp: place,
             event_id: msg.event_id,
             content: with_fields(msg.content, fields),
         };
         message.remove_marks();
         step.mutations.push(Mutation::InsertMessage(message));
-        step.mutations.push(Mutation::SetRecord {
-            module: RECORD_MODULE.to_owned(),
-            key: Self::incoming_key(&self.chat.conversation, &msg.id, path),
-            value: Some(Vec::new()),
-        });
+        step.mutations.push(self.came_on(&msg.id, path));
         if current {
             self.answer(path, &mut step);
         }
@@ -1080,13 +1148,13 @@ impl Delivery {
             return step;
         }
         let seqs = std::iter::once(recall.seq).chain(recall.message_seq);
-        let (current, position) = self.count(Some(&recall.device), recall.epoch, seqs, recall.clock, now);
+        let (current, place) = self.count(Some(&recall.device), recall.epoch, seqs, recall.clock, now);
         if known.is_none_or(|message| message.recalled_by().is_none()) {
             let mut message = known.cloned().unwrap_or_else(|| MessageRecord {
                 conversation: self.chat.conversation.clone(),
                 id: recall.id.clone(),
                 sender: self.chat.peer.clone(),
-                timestamp: position,
+                timestamp: place,
                 event_id: None,
                 content: Value::Null,
             });
@@ -1101,8 +1169,8 @@ impl Delivery {
     }
 
     /// Counts what `device` of the peer numbered `seqs`, if it is the current
-    /// one, and merges its clock. Returns whether it is, and where `clock` is
-    /// in the timeline.
+    /// one, and merges `clock`. Returns whether it is, and the place of
+    /// `clock` in the timeline.
     fn count(
         &mut self,
         device: Option<&DeviceId>,
@@ -1111,11 +1179,7 @@ impl Delivery {
         clock: u64,
         now: Timestamp,
     ) -> (bool, Timestamp) {
-        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
-        let ahead = clock > millis(now).saturating_add(lead);
-        if !ahead {
-            self.state.clock = self.state.clock.max(clock);
-        }
+        let place = self.place(clock, now);
         let current = match (device, &self.state.peer_device) {
             (Some(device), Some(peer_device)) => device == peer_device,
             _ => true,
@@ -1131,7 +1195,24 @@ impl Delivery {
                 self.state.received.insert(seq);
             }
         }
-        (current, if ahead { now } else { timestamp(clock) })
+        (current, place)
+    }
+
+    /// Merges a clock that this phone hears at `now`, and gives its place in
+    /// the timeline. One that is too far ahead counts as the time at which it
+    /// is heard, behind everything before it. Nothing comes before the note
+    /// that started the chat.
+    fn place(&mut self, clock: u64, now: Timestamp) -> Timestamp {
+        let lead = u64::try_from(self.config.max_clock_lead.as_millis()).unwrap_or(u64::MAX);
+        let is_ahead = clock > millis(now).saturating_add(lead);
+        let heard = if is_ahead {
+            millis(now).max(self.state.clock + 1)
+        } else {
+            clock
+        };
+        let place = heard.max(self.state.earliest);
+        self.state.clock = self.state.clock.max(place);
+        timestamp(place)
     }
 
     /// Confirms what came on `path` from the peer's current device.
@@ -1340,6 +1421,15 @@ impl Delivery {
             key: Self::record_key(&self.chat.conversation),
             value: Some(serde_json::to_vec(&self.state).expect("the state serializes")),
         });
+    }
+
+    /// Writes the record [`Delivery::incoming_key`] of a message.
+    fn came_on(&self, id: &MessageId, path: Path) -> Mutation {
+        Mutation::SetRecord {
+            module: RECORD_MODULE.to_owned(),
+            key: Self::incoming_key(&self.chat.conversation, id, path),
+            value: Some(Vec::new()),
+        }
     }
 
     /// Writes the record [`Delivery::outgoing_key`] of a message, or removes

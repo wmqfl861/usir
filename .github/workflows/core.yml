@@ -5,8 +5,9 @@
 #   lint     rustfmt and clippy, including the methods core/clippy.toml forbids
 #   test     cargo test, including both conformance suites against the fakes
 #   deps     cargo-deny (core/deny.toml) and the rules of tools/ci/core_deps.py
-#   android  usir-ffi and its dependencies for both Android ABIs of the app,
-#            and clippy for the code that only Android compiles
+#   android  usir-ffi and its dependencies for the Android ABIs of the app (in a
+#            pull request only for that of phones), and clippy for the code that
+#            only Android compiles
 #
 # The tests against the development server are in integration.yml.
 #
@@ -91,8 +92,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build
         working-directory: core
         run: cargo test --workspace --locked --no-run
@@ -151,8 +152,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # aarch64 for phones, x86_64 for the emulator of the G0 self-check.
-        target: [aarch64-linux-android, x86_64-linux-android]
+        # aarch64 for phones, x86_64 for the emulator. A pull request builds the first
+        # only: what builds for one and not for the other is rare, and main finds it.
+        target: ${{ fromJSON(github.event_name == 'pull_request' && '["aarch64-linux-android"]' || '["aarch64-linux-android", "x86_64-linux-android"]') }}
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh

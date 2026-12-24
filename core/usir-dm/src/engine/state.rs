@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The engine's state: how it is kept in the archive and shown to the app,
-//! and how the steps it owes the network start and end.
+//! The engine's state: how it is kept in the archive, and how the steps it
+//! owes the network start and end.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::channel::{mpsc, oneshot};
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::Mutation;
@@ -28,7 +28,7 @@ use super::peers::Known;
 use super::progress::Follower;
 use super::rooms::Leaving;
 use super::tasks::{Failed, Run, Task, Tasks};
-use super::{Block, ChatChange, ChatSettings, ChatView, Deps, Job, Reply};
+use super::{Block, Deps, Job, Reply};
 use crate::chat::{Chat, ChatState, Watch};
 use crate::codes;
 use crate::delivery::{Delivery, RECORD_MODULE, ServerUse};
@@ -47,7 +47,7 @@ const ONCE_MORE: Duration = Duration::from_secs(60 * 60);
 const INVITE_PREFIX: &str = "invite/";
 const REQUEST_PREFIX: &str = "request/";
 const LEAVING_PREFIX: &str = "leaving/";
-const BLOCK_PREFIX: &str = "block/";
+pub(crate) const BLOCK_PREFIX: &str = "block/";
 const DECLINED_PREFIX: &str = "declined/";
 const KNOWN_PREFIX: &str = "known/";
 const LATER_PREFIX: &str = "later/";
@@ -98,8 +98,8 @@ impl<T> Steps<T> {
 }
 
 /// The engine's state. Handlers change it and note what to save;
-/// [`Core::settle`] then writes that in one transaction, shows it, and
-/// answers the calls.
+/// [`Core::settle`] then writes that in one transaction and answers the
+/// calls.
 pub(super) struct Core {
     pub deps: Deps,
     pub me: UserId,
@@ -154,10 +154,6 @@ pub(super) struct Core {
     pub answers: Vec<Answer>,
     /// Steps of calls, which no task stands for.
     pub jobs: Steps<Done>,
-    pub chat_watchers: Vec<mpsc::UnboundedSender<ChatChange>>,
-    pub block_watchers: Vec<mpsc::UnboundedSender<Vec<Block>>>,
-    /// The chats as the watchers know them.
-    pub shown: BTreeMap<ConversationId, ChatView>,
     /// Who follows the messages of which chat.
     pub followers: Vec<Follower>,
     pub connections: BTreeMap<ConversationId, Connection>,
@@ -212,9 +208,6 @@ impl Core {
             unsaved: BTreeSet::new(),
             answers: Vec::new(),
             jobs: Steps::new(),
-            chat_watchers: Vec::new(),
-            block_watchers: Vec::new(),
-            shown: BTreeMap::new(),
             followers: Vec::new(),
             record_keys: 0,
         }
@@ -293,11 +286,6 @@ impl Core {
             self.look_for(&room).await;
             self.tasks.schedule(Task::Leave(room), now);
         }
-        self.shown = self
-            .chats
-            .iter()
-            .map(|(id, chat)| (id.clone(), self.view(chat)))
-            .collect();
         Ok(())
     }
 
@@ -373,16 +361,16 @@ impl Core {
             .collect())
     }
 
-    /// Saves and shows what changed, sets the key rules that follow from it,
-    /// then answers the calls: with the failure when it could not be saved.
+    /// Saves what changed, sets the key rules that follow from it, then
+    /// answers the calls: with the failure when it could not be saved.
     pub async fn settle(&mut self) {
         self.drop_old_requests();
-        let saved = self.save_and_show().await;
+        let saved = self.bring_up_to_date().await;
         match &saved {
             Ok(()) => {
                 self.set_rules().await;
                 // What that changed can wait when it cannot be saved now.
-                drop(self.save_and_show().await);
+                drop(self.bring_up_to_date().await);
                 for synced in self.synced.drain(..) {
                     // Nobody has to wait for it.
                     let _ = synced.send(());
@@ -400,14 +388,15 @@ impl Core {
         }
     }
 
-    async fn save_and_show(&mut self) -> Result<()> {
+    /// Reads the settings when they are due, and saves what changed with what
+    /// follows from it.
+    async fn bring_up_to_date(&mut self) -> Result<()> {
         let ready = if self.settings_due {
             self.read_settings().await
         } else {
             Ok(())
         };
         self.align();
-        let mut changed = self.unsaved.clone();
         let saved = match ready {
             Ok(()) => self.save().await,
             Err(error) => Err(error),
@@ -419,77 +408,8 @@ impl Core {
             for id in started {
                 self.leave(&id);
             }
-            changed.extend(self.unsaved.iter().cloned());
         }
-        self.show(&changed);
         saved
-    }
-
-    // --- What the app sees -------------------------------------------------
-
-    fn view(&self, chat: &Chat) -> ChatView {
-        ChatView {
-            id: chat.id(),
-            peer: chat.peer.clone(),
-            name: chat.name.clone(),
-            display_name: chat.display_name.clone(),
-            state: chat.state,
-            request: chat.request.clone(),
-            blocked: self.blocks.contains_key(&chat.peer),
-            alerts: chat.alerts(),
-            settings: ChatSettings {
-                never_server: chat.never_server,
-                never_server_on: chat.policy.never_server,
-                hide_ip: chat.hide_ip,
-                hide_ip_on: chat.policy.hide_ip,
-                peer_never_server: chat.peer_policy.as_ref().map(|policy| policy.never_server),
-            },
-            last_activity: chat.last_activity,
-        }
-    }
-
-    /// Tells the watchers about `changed`.
-    pub fn show(&mut self, changed: &BTreeSet<Kept>) {
-        let mut ids = BTreeSet::new();
-        let mut blocks = false;
-        for kept in changed {
-            match kept {
-                Kept::Chat(id) => drop(ids.insert(id.clone())),
-                Kept::Block(user) => {
-                    blocks = true;
-                    ids.extend(self.with_peer(user));
-                }
-                Kept::Invite(_)
-                | Kept::Request(..)
-                | Kept::Declined(_)
-                | Kept::Leaving(_)
-                | Kept::Known(_)
-                | Kept::Later(..) => {}
-            }
-        }
-        for id in ids {
-            let view = self.chats.get(&id).map(|chat| self.view(chat));
-            if view.as_ref() == self.shown.get(&id) {
-                continue;
-            }
-            let change = match view {
-                Some(view) => {
-                    self.shown.insert(id, view.clone());
-                    ChatChange::Put(view)
-                }
-                None => {
-                    self.shown.remove(&id);
-                    ChatChange::Removed(id)
-                }
-            };
-            self.chat_watchers
-                .retain(|watcher| watcher.unbounded_send(change.clone()).is_ok());
-        }
-        if blocks {
-            let list: Vec<_> = self.blocks.values().cloned().collect();
-            self.block_watchers
-                .retain(|watcher| watcher.unbounded_send(list.clone()).is_ok());
-        }
     }
 
     // --- Steps on the network ----------------------------------------------
@@ -741,15 +661,9 @@ impl Core {
                 }
                 self.looked(id);
             }
-            (
-                Task::CheckRequest(..),
-                Finding::Requester {
-                    request,
-                    shares_community,
-                },
-            ) => {
+            (Task::CheckRequest(..), Finding::Requester { request, member }) => {
                 if let Some(check) = check {
-                    self.requested(*request, shares_community, &check).await;
+                    self.requested(*request, member, &check).await;
                 }
             }
             (Task::Accept(id), Finding::Joined(_)) => self.joined(id),

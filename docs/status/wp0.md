@@ -67,6 +67,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 约定检查的测试只算一次样例（#568）：`tools/tests/test_contracts.py` 有三十多个用例各自改坏一处约定再跑整个检查，每次都把全部测试向量重新算一遍。WP4 的备份文件（#552）的样例要跑 Argon2id，`tools/tests/` 整套在本机因此从约 50 秒变成 2 分多钟。现在样例在这个文件里只算一次，核对仓库本身的那一条照旧从头算。
 - 依赖里没有第三方的统计和崩溃上报（#568，需求 R15-14）：`tools/tests/test_no_tracking.py` 查仓库里的每个锁文件，还查 App 的原生库名单（`app/licenses/`）里没有宽到会放它们进来的写法，例如 `com.google.firebase:*`。改了 App、核心库、目录和网页的依赖就会跑。
 - 每天查一次安全公告（#380）：停工期间 matrix-sdk 0.20.0 新出了六条公告（RUSTSEC-2026-0699 到 0704，修正版本 0.20.1），主干没有改动，所以没有流水线会报，2026-12-22 复工时才因为动到 `core/` 的 PR 都过不了 `core / deps` 发现。新的 `advisories.yml` 每天在主干上对 `core/` 和 `server/directory/` 跑 `cargo deny check advisories`，查出来就建 issue，打上 `wp0` 和负责方（WP3 或 WP10）的标签，同一条还没关就不再建。`tools/tests/test_ci_workflow.py` 检查仓库里每个 `deny.toml` 都查到。
+- 手机里的 SQLite 换成修好的（#860，issue #6）：RUSTSEC-2026-0502 是 SQLCipher 4.19.0 的漏洞，打开别人伪造的数据库和 `-wal` 文件时可能读到没有初始化的内存。版本由 matrix-sdk 定，2026-12-17 出的 0.21.0 才跟上，所以 matrix-sdk 从 0.20.1 升到 0.21.0，rusqlite 从 0.41 升到 0.43（SQLCipher 4.20.0，SQLite 3.54.1），`core/deny.toml` 里的例外去掉。除了记着 SDK 版本的那一行，我们的代码不用改。源码逐处比过：加密那部分的改动都在我们没有打开的功能里，ADR 0008、0009、0010、0013、0015 里“升级 SDK 时逐项核对”的都没变。旧版本写的存档（包括写到一半被杀掉的）和 SDK 的四个数据库，新版本都打得开。SDK 新建的数据库从此会把删掉的内容空出来的地方还给系统，以前建的不会；现在还没有正式的用户，所以不用转换。
 - 每晚“两台全新的机器”的测试从签好的发布装（WP1 的 #823 之后，#849）：`main` 上有了公钥，说明里的那条命令就先取签好的清单再装，而 `tests/e2e/wp1/two_servers.sh` 扮演的 GitHub 原来只给得出没有签名的 `main`，公钥合并的那天起就装不上了。现在它用 `trial_release.py` 临时生成密钥、签两版，三台机器都从第一版装，核对签名的那一步是真的；官网上写的安装脚本的 SHA-256 对得上；中间有一次用 `--ref main` 装没有签名的，签好的清单随之去掉；最后发布修了漏洞的第二版（`trial_release.py --security`），自检提示，`usir-admin upgrade` 从 GitHub 升级上去。在 GitHub 的运行器上每对系统约 10 分钟，其中升级半分钟。WP1 的测试里另有 8 条是照“还没有公钥”写的（`test_selfcheck.py`、`test_updates.py`，和连着真的 Synapse 跑的 `test_synapse.py`），公钥一放进去就会失败，也改成了有没有公钥都成立。
 - 每天查服务器组件的安全更新（#641，WP1 提的）：Synapse 1.167.1 在 2026-12-17 修了五个严重的漏洞，WP1 过了六天才偶然看到，因为 `advisories.yml` 只看 Rust 依赖。现在它每天另跑 `tools/ci/upstreams.py`，拿镜像里钉的版本去看各自的作者公布了什么：仓库里的安全公告盖不盖住我们的版本，之后的版本在说明里有没有提到安全修正，PostgreSQL 有没有更新的小版本。公共的漏洞库靠不住：修正发布六天以后，OSV 和 GitHub 的公告库里都没有这五条，也没有 7 月 1.157.2 修的十一条，5 月的才有。两个来源都要看，因为 coturn 的公告比版本晚好几天甚至没有，Valkey 有几条公告的版本范围写得不对。用 2026-12-23 能看到的公告回放过：1.167.0 的六条和 1.167.1 都报得出来，别的组件钉的都已经是最新的修正。镜像的标签因此要写到具体的版本，PostgreSQL 从 `18-alpine` 改成 `18.7-alpine`，摘要不变；新加的镜像要登记问谁，没有登记 CI 不通过。自建服务器从 #666 起每天查有没有新的一版（[ADR 0019](../adr/0019-newer-versions.md)），所以升级钉着的组件时，要在同一个 PR 里照 `server/deploy/RELEASES.md` 加一版，issue 的正文也这样写（#691）。
 - 每天也查依赖包的安全公告（#822，WP10 提的）：网页和官网的 npm 包、App 的 Dart 包、镜像里的 Python 包，出了公告原来没有人会知道。`advisories.yml` 现在另跑 `tools/ci/advisories.py`，拿仓库里每个锁文件和 Synapse、Sygnal 两个镜像里装的 Python 包去问 GitHub 的公告库，被人塞进恶意代码的版本也查。三个来源比过：npm 和 Dart 的官方源用的就是 GitHub 的公告；PyPI 自己的清单两个月后还缺 Pillow 的一条（GHSA-rfgq-q3w2-pmv2）。GitHub 找 Python 包时分大小写，Pillow 10.2.0 的公告有 20 条记在 `pillow` 名下、33 条记在 `Pillow` 名下，所以各种写法都要问。每个锁文件或镜像各开一条 issue，看过不影响的写明理由关掉，不另外写例外名单。Gradle 和 CocoaPods 下载的库没有锁文件，镜像里的系统包也不在内。
@@ -77,6 +78,7 @@ WP0 分三段：骨架（本线程）、0A 接口约定和服务器底座（本�
 - 核心库编得快几倍（#927，[ADR 0030](../adr/0030-async-trait-macro.md)）：`usir-matrix` 要编将近两分钟，几个连开发环境的测试又各要二十秒到三分钟，每个 PR 的几条任务都要重来一遍。时间花在证明每个异步方法的 future 能换线程上：`async-trait` 给每个引用参数一条自己的生命周期，再加上条件，编译器记住的结果就用不上了。现在用自己写的宏 `core/usir-async-trait`，不需要那些条件；它在工作区里还叫 `async_trait`，各包的代码不用改。同一台电脑上，我们自己的代码连同所有测试从 5 分 36 秒降到 1 分 12 秒。
 - 整个 App 对着真实的核心库和真实的服务器跑（#939，WP7 的 #923 之后）：选自建服务器、邮箱注册、三个底部页面、退出并删掉手机上的，再用密钥身份注册，场景和对着 Mock 核心的是同一份。动到核心库或服务器的 PR 在 integration 里跑，不用模拟器（`tests/e2e/wp7/app.sh`）；核心库和那里的测试一次编出来，免得 Matrix SDK 因为特性不同再编一遍。每晚在安卓模拟器上跑，用安装包里的核心库（`android_app.sh`，e2e-nightly 的任务 `app`）。
 - 改了脚本和约定，用到它们的检查跟着跑（#939）：#900 给清缓存的脚本改了名字，`tools/ci/pipelines.yaml` 里却还是旧的，改这个脚本时用它的流水线一条都不跑；网页的测试读的几份约定和服务器文件也不在名单里（WP10 列的），改坏了要到下一个动网页的 PR 才发现。都补上了，`tools/tests/test_changes.py` 现在核对每条流水线运行的脚本都在它自己的名单里。同一个 PR：App 的三个任务各自下载、解压 1.5 GB 的 Flutter，每个要四十多秒，现在从缓存取；integration 编测试程序时同时起开发环境；夜间测试在换掉容器之前先打印日志，2026-12-23 那次失败（#920）时 hs1 当时的日志已经跟着旧容器没有了。
+- 检查少占机器（#948）：GitHub 同时只给这个账号 20 台机器，十条线程一起开 PR 时常有四十到六十个任务在排队，等的时间比跑的长。连开发服务器的测试从 7 到 8 分钟降到 3 到 4 分钟：`cargo test` 把别人写的库按 `opt-level = 1` 编，开发服务器不按客户端地址限流（本机来的请求都算同一个地址，登录的测试一直在互相等），两个包的测试同时跑（`tools/ci/cargo_test.py`）。只改核心库的 PR 不再跑 App 自己的测试：它们对着 Mock 核心，核心库怎么改都影响不到，每次却占 11 分钟；两边合在一起的检查另成一条流水线 bindings，许可证和截图字体的检查也各成一条，只在相关的文件变了才跑。PR 里只给手机的架构交叉编译，模拟器的那种合并到主干再编。服务器模块的 4351 条测试分给每个处理器（pytest-xdist），从 6 分半降到两三分钟。
 
 0B 第一步（核心库底座）已合并的部分：
 
@@ -186,7 +188,7 @@ WP3 到 WP6 已在 2026-12-16 开启，原来列在这里指向它们的 issue �
 - 宿主服务：`HostServices` 是打开时的一份数据，有数据和缓存目录、是否在前台和网络的种类；之后的变化由界面调用 `UsirApp` 的 `set_foreground` 和 `set_network` 推给核心库。外壳已经接上前后台的切换；网络在 WP9 的平台层接上之前一直是 `unknown`。核心库现在只把它们记下来，WP3 把它们转成 C2 的 `AppLifecycle` 和 `Connectivity`。
 - 测试要对着两种核心：`app/test/scenarios/` 里的场景对着 Mock 核心和本机版的核心库各跑一遍，后者打 `host-core` 标签、用 `loadHostCore()`；`integration_test/smoke_test.dart` 在两个平台的模拟器上再跑一遍接 Mock 核心的。做法见 `CONTRIBUTING.md` 的“App 的界面测试”。
 - 三端编译和打包：见架构决定记录 0006，包括 cargokit 的改动清单（代码里标了 `U社:`，升级时照着重做）、NDK 27.3.13750724、Android 只出 `android-arm64` 和 `android-x64`（构建命令都要带 `--target-platform`），以及升级 Flutter 和 flutter_rust_bridge 时要一起改的文件。mobile-build 在主干上合并后运行，失败时建 issue；PR 改了打包相关的文件时，合并前在自己的分支上手动触发一次。
-- 当时的待办里，Android 连 HTTPS 服务器之前的初始化（#74）由 WP9 的 #619 做好了：核心库由 Kotlin 加载，证书由系统校验，见 [ADR 0016](../adr/0016-android-certificate-checks.md)。RUSTSEC-2026-0502 的跟进（#6）在“没有解决的问题”里。
+- 当时的待办里，Android 连 HTTPS 服务器之前的初始化（#74）由 WP9 的 #619 做好了：核心库由 Kotlin 加载，证书由系统校验，见 [ADR 0016](../adr/0016-android-certificate-checks.md)。RUSTSEC-2026-0502（#6）在 2026-12-23 随 matrix-sdk 0.21.0 修好了，见上面。
 
 ## 已经达到的验收标准
 
@@ -220,8 +222,7 @@ G0 的六条要等 0A 和 0B 都完成。骨架这一段的交付物都有测试
 ## 没有解决的问题
 
 - Docker Hub 对匿名拉取限流，开发容器和别人共用出口地址，拉新镜像时可能要等。`env.sh up` 会重试，镜像拉过一次就不用再拉。
-- 每天的安全检查还缺三处：镜像里的系统包（例如 coturn 用的 OpenSSL），网页的 npm 包，App 的 Dart 包。镜像的作者会用同一个标签重做镜像来更新系统包，我们按摘要固定，所以发布之前要把摘要换成当时最新的。
-- SDK 锁定的 SQLCipher 4.19.0（SQLite 3.53.4）有一条安全公告 RUSTSEC-2026-0502：打开别人伪造的数据库和 `-wal` 文件时可能读到未初始化的内存。修复要 `libsqlite3-sys` 0.40，matrix-sdk 0.20.1 还没跟上，`core/deny.toml` 里暂时列为例外，复查日期 2027-01-31，跟进见 issue #6。在那之前只打开 App 自己在私有目录里建的数据库，备份的导入不直接打开备份里的数据库文件。
+- 每天的安全检查还缺镜像里的系统包（例如 coturn 用的 OpenSSL），和没有锁文件的库（App 由 Gradle、CocoaPods 下载的）。镜像的作者会用同一个标签重做镜像来更新系统包，我们按摘要固定，所以发布之前要把摘要换成当时最新的。
 - macOS 运行器偶尔因为 GitHub 的容量不足排不上（“not acquired by Runner”）。mobile-build 会自己再排一次，还排不上时建 issue；等不及就在主干上手动触发，平台选 ios。
 - flutter 工具在 iOS 模拟器上偶尔一直等不到 App 的 VM Service 地址（flutter/flutter#181771），`tools/ci/device-test.sh` 等 3 分钟后重来，最多三次；三次都卡住时任务失败，重新触发即可。上游修好以后去掉重试。
 

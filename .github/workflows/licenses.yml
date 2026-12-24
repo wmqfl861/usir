@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the licenses of the app's dependencies (tools/ci/app_licenses.py):
+# the Dart packages, the CocoaPods and what Gradle puts into the Android
+# packages. Called from ci.yml when one of the files changes that say which they
+# are (tools/ci/pipelines.yaml).
+
+name: licenses
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: the app's dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/requirements.txt
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
+      - name: Flutter
+        run: tools/ci/install-flutter.sh
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: Dart packages
+        run: python3 tools/ci/app_licenses.py dart
+      - name: CocoaPods
+        run: python3 tools/ci/app_licenses.py pods
+      - uses: actions/cache/restore@v6
+        # Saved by mobile-build on main; what is not in it is downloaded.
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - name: Gradle runtime dependencies
+        working-directory: app
+        run: |
+          flutter build apk --config-only --release --target-platform android-arm64,android-x64
+          (cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
+            -Ptarget-platform=android-arm64,android-x64) > "$RUNNER_TEMP/gradle-deps.txt"
+          python3 ../tools/ci/app_licenses.py gradle "$RUNNER_TEMP/gradle-deps.txt"
