@@ -32,7 +32,7 @@ Other people can run U社 servers too. The operator of the server that your acco
 | Your account ID, your name and your picture. You can leave out the name and the picture | So that others find you and know you | The name and the picture until you remove them or delete your account. The account ID stays, so that nobody can sign up with it again |
 | The phones that are signed in: an ID, whether it is an Android phone or an iPhone, when it was last used, and its push token | To sign in and to notify you, and so that you know it in “Logged-in devices” | Until it is signed out. The time of last use for one more day at most |
 | The communities you are in, and with whom you have private chats | To deliver messages | See [How long messages are kept](#retention) |
-| Whom you blocked, what you muted, and in which communities you go by another name and picture | To do as you set it, also on your next phone | Until you change it or delete your account |
+| What you muted, and in which communities you go by another name and picture | To do as you set it, also on your next phone | Until you change it or delete your account |
 | The messages, pictures, voice messages and files that you send. If they are end-to-end encrypted, the server has only ciphertext | To deliver them | See [How long messages are kept](#retention) |
 | Your answer when you apply to join a community | For the owner and the admins, who decide | Until the application is over, see [The answer in an application](#answers) |
 | The reports that you send | To deal with what breaks the rules | 90 days after they are dealt with, see [Who gets a report](#reports) |
@@ -97,7 +97,6 @@ There are no read receipts and no “typing” notices in the first version, so 
 
 The app's settings are only on your phone. Just these are kept unencrypted on the server of your account, the first three because it has to act on them, the last so that it comes with you to a new phone:
 
-- which accounts you blocked;
 - which chats and communities you muted, and whether you turned off the reminders of “Ask them to come online”;
 - which phone gets your notifications;
 - in which communities you go by another name and picture.
@@ -203,7 +202,9 @@ Before you send a report, the app says who gets it and what they can see.
 
 - The keys to your messages are in an encrypted backup on the server that only your recovery key or recovery password opens. A key identity uses its own backup. If a recovery password is too short, the operator of the server that has the backup could find it by trying, so it needs at least 12 characters.
 - The server can only give back messages that have not expired; on the official server, private chats go back 3 days. Messages that went directly or through relays are not on the server. To take everything with you, move it from the old phone in person or export a backup file.
-- A new phone that is restored from the server alone, with neither the old phone nor a backup file, does not remember who your contacts were. For each earlier private chat, the app asks you to confirm the other person first and sends nothing until you do. People whom you had verified in person show as not verified, and if somebody has swapped their identity, there is no other warning. So please verify the contacts that matter in person again.
+- A new phone that is restored from the server alone, with neither the old phone nor a backup file, knows the other person of each earlier private chat, and their identity, from an encrypted record on the server that only your keys open. If the server holds the record back or damages it, the app asks you to confirm who the other person is and sends nothing until you do. Only the server can say who it is then, so it is best to verify them in person again. The server could also bring up an old record, but that would fool you only once an earlier identity key of the other person is in somebody else’s hands.
+- The members of communities are not in these records. If somebody has swapped the identity of a member whom you had verified in person, that member only shows as not verified; there is no other warning.
+- Whom you blocked, “Never through the server” and “Hide IP” are not on the server. After restoring from the server alone, you have to set them again.
 
 ## How long messages are kept {#retention}
 
@@ -271,7 +272,7 @@ Deleted from your server at once:
 
 - the phones that are signed in, with their push tokens;
 - your name and picture. The picture files, also those that you used in single communities, go within a day;
-- settings such as whom you blocked and what you muted;
+- settings such as what you muted;
 - the backup of the keys to your messages;
 - the hash of the email address, phone number, or Google or Apple account that you signed up with, and the hash of your login passphrase.
 
