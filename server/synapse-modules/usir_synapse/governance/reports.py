@@ -214,6 +214,22 @@ class DmTarget:
 Target = CommunityTarget | DmTarget
 
 
+#: A column of the stored reports, and what its JSON has where it names somebody.
+Mention = tuple[str, str]
+
+
+def mentions(subject: str) -> tuple[Mention, ...]:
+    """Where a report names a community, by the ID of its space, or an account that it is
+    about: one that was reported in a private chat, or that sent what was reported. Never
+    one that reported something, as nobody can cite their own messages."""
+    name = _dumps(subject)
+    if valid_room_id(subject):
+        return (("target", f'"space_id":{name}'),)
+    if len(subject) <= 255 and USER_ID_RE.fullmatch(subject):
+        return (("target", f'"user_id":{name}'), ("evidence", f'"sender":{name}'))
+    raise invalid("about")
+
+
 def parse_target(raw: Any) -> Target:
     """``ReportTarget`` of client-governance.yaml."""
     if not isinstance(raw, dict):
@@ -542,11 +558,13 @@ class ReportStore:
         self,
         state: str | None,
         origin: str | None,
+        about: Sequence[Mention],
         after: tuple[int, str] | None,
         limit: int,
     ) -> list[Report]:
+        """Newest first. ``about``: only reports with one of these, unless there is none."""
         return await self._db.run_db_interaction(
-            "usir_governance_report_page", _page_txn, state, origin, after, limit
+            "usir_governance_report_page", _page_txn, state, origin, about, after, limit
         )
 
     async def viewed(self, report_id: str, ts: int) -> None:
@@ -669,6 +687,7 @@ def _page_txn(
     txn: Any,
     state: str | None,
     origin: str | None,
+    about: Sequence[Mention],
     after: tuple[int, str] | None,
     limit: int,
 ) -> list[Report]:
@@ -681,6 +700,12 @@ def _page_txn(
     if origin is not None:
         where.append("origin = ?")
         args.append(origin)
+    if about:
+        # LIKE would read _ and % in an account ID as wildcards, and in SQLite capitals as
+        # small letters.
+        named = (f"replace({column}, ?, '') <> {column}" for column, _ in about)
+        where.append(f"({' OR '.join(named)})")
+        args.extend(text for _, text in about)
     if after is not None:
         where.append("(received_ts < ? OR (received_ts = ? AND report_id < ?))")
         args.extend([after[0], after[0], after[1]])
@@ -1049,9 +1074,11 @@ class ReportsApi:
             raise invalid("state")
         if origin is not None and origin not in ORIGINS:
             raise invalid("origin")
+        subject = call.query("about")
+        about = mentions(subject) if subject is not None else ()
         cursor = call.query("cursor")
         after = decode_cursor(cursor) if cursor is not None else None
-        rows = await self._reports.store.page(state, origin, after, PAGE_SIZE + 1)
+        rows = await self._reports.store.page(state, origin, about, after, PAGE_SIZE + 1)
         body: dict[str, Any] = {"v": 1, "items": [r.summary() for r in rows[:PAGE_SIZE]]}
         if len(rows) > PAGE_SIZE:
             body["next_cursor"] = encode_cursor(rows[PAGE_SIZE - 1])
