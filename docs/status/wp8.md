@@ -105,12 +105,12 @@
 ## 下一步
 
 - 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。还没有接上的是会话里的消息、附件、免打扰、邀请成员要用的链接、换头像、置顶公告、群文件的列表和举报，接上一处走一处。
-- 同一套场景搬到 CI 的安卓模拟器上，一直走到频道和私聊里互相发消息。
+- 两个人的场景一直走到频道和私聊里互相发消息：先是文字，再是图片。
 - 正在关闭的社群，见下面的“正在等什么”。
 
 ## 已经达到的验收标准
 
-- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群、要审核的社群、群内昵称、私聊的请求、撤回和接受：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。频道和私聊里的消息还没有走。
+- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群、要审核的社群、群内昵称、私聊的请求、撤回和接受：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`），每晚还在安卓模拟器上跑，用的是安装包里的核心库（`tests/e2e/wp8/android_app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。频道和私聊里的消息还没有走。
 - 消息页和会话页的正常、空、加载、出错和只读状态都有截图比对和交互测试：`app/test/features/messages/`、`app/test/features/conversation/`。
 - 一万条消息的会话里，同时存在的消息组件不超过窗口的大小，内存不随滚动的距离增长：`app/test/features/conversation/scroll_test_page_test.dart` 滚完一万条，窗口里最多 300 条，同时存在的消息组件不到 40 个，页面上的组件总数和图片缓存都不再增加。中端真机上超时的帧不超过 1% 还没有量。
 - 频道里可以 @ 成员，群主和管理员可以提醒全体成员：`app/test/features/conversation/mention_test.dart`、`app/test/features/conversation/mentioning_test.dart`、`app/test/features/communities/mention_page_test.dart`。
