@@ -3,7 +3,7 @@
 - 负责方：wp1
 - 范围：注册和登录（邮箱验证码、手机验证码、密钥身份、Google 和 Apple 账号）、登录的放行、单设备接管、二次验证和注销、密钥身份更换密钥时服务器做的事、恢复时只登录、按地址限速、后台的登录链接、登录保护口令、服务器的备份和从备份恢复（一键部署的 `bin/backup` 和 `install.sh --restore`）。密钥身份本身（私钥的保管、身份声明和更换链）、设备验证、恢复、备份文件和迁移见 WP4 的威胁模型，私聊协议见 WP5 的。
 - 依据：C3（`contracts/http/client-auth.yaml`、`contracts/http/admin-auth.yaml`），`server/synapse-modules/README.md`，验证报告 [01 登录架构](../verification/01-login-architecture.md)
-- 日期：2026-12-23
+- 日期：2026-12-24
 
 ## 要保护的资产
 
@@ -132,6 +132,7 @@
 | T64 | 让运营者不知道有安全更新，或者看到假的：拦下、改掉服务器每天的那一次查询。从查询里看出是哪台服务器、装的是什么 | B，拿到仓库的人 | 只认 `https`，证书由系统的 CA 核对。只读编号和日期，格式不对、太大、30 秒没有答完的都不认，文件里的文字不显示给任何人，升级的命令和链接写死在软件里。查不到时留着上一次的结果，后台的接口给出最后一次查到是什么时候，自检说查不到。不自动升级，拿到仓库的人只能骗运营者自己来装（R32）。请求不带服务器名、版本和别的信息 | `tests/auth/test_updates.py`（`test_anything_else_is_no_release`、`test_the_request_says_nothing_about_the_server`、`test_without_an_answer_it_waits_and_keeps_the_last_one`、`test_plain_http_is_for_development_servers_only`、`test_the_back_end_needs_a_session`、`test_the_operator_gets_one_email_for_each_security_update`）；`tests/deploy/test_updates.py`；`tests/deploy/test_selfcheck.py::test_whether_there_is_a_newer_version` |
 | T65 | 在路径里写 `..`，绕过入口代理的规则：被屏蔽的服务器照样把请求送进来，从外面访问 Synapse 的管理接口 | A、H | 代理先把路径里的 `%2F` 和 `..` 解开，再和规则比，转给 Synapse 的却是原样的路径；Synapse 不解开，把 `..%2F` 当成一个名字里的字。发送方能自己定的一段（比如事务号）里写上它，代理看到的就是另一个路径。所以路径里有 `..` 的请求一律答 404，不往里转，App 和别的服务器平时都不会这样写。管理接口另外还要管理员的令牌 | `tests/deploy/test_deploy_files.py::test_no_path_gets_past_the_rules_with_dots`；自检；冒烟的入口一项；装好的服务器上从外面试（`tests/e2e/wp1/two_servers.sh`） |
 | T66 | 借恢复以后的重新加入（T48），把这里的用户放进他没有进过的房间，比如绕过私聊请求，让他的手机和陌生人直连、露出地址；或者打听这里的谁在一个房间里；或者让服务器没完没了地去问 | H，有旧密钥时的 E | 从来没有恢复过的服务器什么也不问。加入要算数，得有这台服务器现在的密钥签的名，换掉的旧密钥不算；签名管着房间、内容和时间；时间在备份和恢复之间；账号还在，比这次加入早；这里不知道他后来的变动。先经建房的服务器加入，它的名字由房间 ID 定死。问空间最新的事件要用这里一个用户的名义，只向自己也在那个频道里的服务器说，一次最多五个。只问刚写来的那一台，被屏蔽的不问，问完以前它的下一批事件等着，别的服务器不用等；一次最多看五个房间，一个回答最多 8 MiB，比私聊的长的加起来一分钟最多 32 MiB，读完只留用得上的；问不到的，那个房间隔一分钟再问它，每次加倍，最多隔一天 | `tests/common/test_lost_rooms.py::test_nobody_is_put_into_a_room_that_they_did_not_lose`（十九种情况）、`test_a_server_that_was_never_restored_asks_nobody`、`test_a_blocked_server_is_not_asked`、`test_a_name_that_somebody_made_up_is_not_looked_up`、`test_who_is_in_a_channel_is_told_to_nobody_who_is_not`、`test_so_many_are_named_at_most`、`test_two_servers_that_write_in_a_room_at_once`、`test_an_answer_has_a_limit`、`test_long_answers_have_a_limit_together`、`test_so_many_rooms_are_seen_to_at_a_time`、`test_asked_in_vain_a_server_is_left_alone_for_longer_and_longer` |
+| T67 | 让服务器替自己取很多文件，占满磁盘：一个账号或者几个账号一起，不停地打开别的服务器上的大文件。数据库在同一块磁盘上，满了谁都用不了。或者有几个很慢的文件占住位置，后面的图片要等很久 | G、H | 能取多少、同时取几个都按账号算（一口气 2 GB，之后一天约 7 GB，同时六个），一个人用不掉别人的；取来的三天没人看就删；每取 4 MB 看一次磁盘，剩不到 2 GB 时不再取，正在取的也放弃，已经写下的那一截删掉。一个文件占住位置最多一分钟，没取完的让到一边接着取，这样的每个账号最多六个，一共最多半小时 | `tests/common/test_remote_files.py` 的 `test_each_account_has_an_allowance_of_its_own`、`test_no_file_is_fetched_when_the_disk_has_no_room`、`test_a_file_stops_when_the_room_is_gone`、`test_slow_files_do_not_hold_up_the_others`、`test_a_silent_server_does_not_hold_up_the_others`；`tests/integration/test_remote_files.py`；`tests/deploy/test_deploy_files.py::test_copies_of_other_servers_files_expire_and_this_servers_files_do_not` |
 
 ## 接受的剩余风险
 
