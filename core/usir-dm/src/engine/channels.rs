@@ -408,7 +408,7 @@ impl Core {
         let Some(connection) = connection.filter(|connection| connection.link.number() == Some(number)) else {
             // It is over; what the connector brings now is one too many.
             let stage = match what {
-                What::Begun(Ok(attempt)) => async move { attempt.cancel(ByeReason::CANCELLED).await }.boxed(),
+                What::Begun(Ok(attempt)) => give_up(attempt).boxed(),
                 What::Up(Ok(transport)) => async move { transport.close().await }.boxed(),
                 _ => return,
             };
@@ -783,6 +783,15 @@ impl Core {
             chat.watcher = watcher;
             self.unsaved.insert(Kept::Chat(id.clone()));
         }
+    }
+}
+
+/// Ends an attempt that nobody waits for any more. Its channel can be up
+/// already when the connector took its time to say that the attempt began.
+async fn give_up(attempt: Arc<dyn ConnectAttempt>) {
+    attempt.cancel(ByeReason::CANCELLED).await;
+    if let Ok(transport) = attempt.connected().await {
+        transport.close().await;
     }
 }
 

@@ -65,6 +65,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationPeerLeft => 'They left the chat';
 
   @override
+  String get conversationServerBlocked =>
+      'Your server no longer deals with their server, so this chat is over';
+
+  @override
   String get conversationPeerConfirmed =>
       'You confirmed their new identity. From here on messages go to it';
 

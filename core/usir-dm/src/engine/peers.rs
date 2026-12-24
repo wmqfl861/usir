@@ -12,6 +12,7 @@ use super::Registered;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Chat, ChatState, Registration, Standing, accepted_declaration, is_updating};
+use crate::delivery::Delivery;
 
 /// How long a check of an identity holds while nothing hints at a change:
 /// each one tells the server that this phone looks at the account.
@@ -251,7 +252,9 @@ impl Core {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;
             };
-            if chat.registration.master_key != registration.master_key {
+            let is_new = chat.registration.master_key != registration.master_key;
+            let is_active = chat.state == ChatState::Active;
+            if is_new {
                 // The devices of the other identity do not count.
                 chat.requested.clear();
             }
@@ -261,6 +264,9 @@ impl Core {
             chat.looked = None;
             chat.record_due = chat.state != ChatState::Incoming;
             self.unsaved.insert(Kept::Chat(id.clone()));
+            if is_new && is_active {
+                self.deliver(&id, Delivery::note_confirmed);
+            }
             self.set_rule(&id).await;
             self.resume(&id);
         }

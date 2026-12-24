@@ -1,6 +1,6 @@
 # WP7 App 框架、账号与设置界面
 
-- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置、自己的名字和登录保护口令接上了，接着做注销账号，再做 Google 和 Apple 登录，然后是设备和账号的加密；头像、占用的空间等 WP3。同时做第四阶段的走查
+- 阶段：第一阶段（到 G1）的界面做完了，第三阶段的界面也先对着 Mock 核心做完了。第二阶段接真实的核心库：注册、登录、退出、换手机、“我的”页的设置、自己的名字、登录保护口令和注销账号接上了，接着做 Google 和 Apple 登录，然后是设备和账号的加密；头像、占用的空间等 WP3。同时做第四阶段的走查
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -17,7 +17,8 @@
   - 真实的设置由 WP7 写，WP3 评审：账号的几项和看过哪些服务器公告在存档里（`core/usir-core/src/online/settings.rs`），退出但留着记录时照样看得到；语言和 App 锁是这台手机的，在数据目录的 `phone.json` 里（`core/usir-core/src/phone_file.rs`），没有账号也能改，退出以后还在。
   - 自己的名字也由 WP7 写（`core/usir-core/src/online/profile.rs`）：名字在服务器上，这台手机记着，没有网络、退出以后照样看得到。App 每次打开问一次，问到为止；账号同一时间只在一台手机上，别处不会改它。改了名字，自己这里马上显示，服务器连得上时再告诉它，中间关掉 App 也不会忘；服务器不收，就换回别人看到的那个。
   - 新登录的设备在服务器上只叫 `Android` 或 `iOS`，不写机型和用户给手机起的名字。
-  - 二次验证和登录保护口令也由 WP7 写，WP3 评审。二次验证（`core/usir-core/src/reauth.rs`）只管“用户再证明一次账号是自己的”，通过以后做什么由用它的那件事给出：现在是更改和关掉登录保护口令（`core/usir-core/src/login/guard.rs`），注销账号、移除设备和重新设置加密以后也用它。凭证只在内存里，不落盘、不进日志、不给界面；事情因为网络没有做成，十分钟里拿同一张再试，不用再收一次验证码。发出去的几条验证码哪一条都能用，和登录共用一份代码（`login/sent_codes.rs`）。密钥身份没有验证码，由手机上的密钥签名。
+  - 二次验证和登录保护口令也由 WP7 写，WP3 评审。二次验证（`core/usir-core/src/reauth.rs`）只管“用户再证明一次账号是自己的”，通过以后做什么由用它的那件事给出：现在是更改和关掉登录保护口令（`core/usir-core/src/login/guard.rs`），还有注销账号，移除设备和重新设置加密以后也用它。凭证只在内存里，不落盘、不进日志、不给界面；事情因为网络没有做成，十分钟里拿同一张再试，不用再收一次验证码。发出去的几条验证码哪一条都能用，和登录共用一份代码（`login/sent_codes.rs`）。密钥身份没有验证码，由手机上的密钥签名。
+  - 注销账号也由 WP7 写（`core/usir-core/src/login/deletion.rs`、`account/leave.rs`）：先在服务器上注销，手机上的后动，服务器没有答应之前手机上什么都不变。回答丢了就再问；服务器说凭证用过了，而这台手机已经被退出，就是前一次已经办成。服务器是先让全部设备退出再回答的，同步可能先听到，它要等注销做完，所以界面上只会说账号注销了，不会先说这台手机被退出。一直没有听到回答的，手机记着用户要注销、聊天记录留还是不留（ADR 0026 第 10 条），以后听到自己被退出就照着收尾，关过 App 也一样；用户回到了第一页的，第一页会说账号已经注销。App 从 `SecurityState` 认得出密钥身份：它没有二次验证，注销之前先确认是机主本人，再问一次；注销以后这把密钥一定离开手机。
   - Mock 里登录、设置、账号安全和备份共用一台 `MockPhone`；它连得到的服务器是 `MockServer`，验证码都是 `246810`，Google 和 Apple 的令牌就是那个账号的邮箱。
 - 首次启动的第一段，对着 Mock 核心：`app/lib/features/account/`。
   - 欢迎页：选官方服务器或者填自建服务器的名称，自建的先显示谁在运营、怎样注册、消息保留多久；服务器公告不登录就能看。退出以后回到这里，还停在刚才那个账号的服务器上。
@@ -101,7 +102,7 @@
 
 - 界面上没有写死的文字，中英文齐全，由 CI 检查：`app/test/checks/source_rules_test.dart` 的 `has no texts in the code`，`tools/ci/app_checks.py` 的 l10n 一项。
 - 界面代码不直接访问网络，由 CI 检查依赖和调用：同一个文件的 `does not use the network` 和 `is built from packages that do not use the network`。
-- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；给自己起名字，改通知里显示什么和 App 的语言，回来看还是改过的样子；设登录保护口令，再收一次验证码换一个；退出，把手机上的删掉。
+- 同一组场景对着 Mock 核心和真实的核心库跑，写在 `app/test/scenarios/`：第一次启动停在欢迎页；邮箱注册、密钥身份注册（包含备份和校验）后进入三个底部页面；给自己起名字，改通知里显示什么和 App 的语言，回来看还是改过的样子；设登录保护口令，再收一次验证码换一个；退出，把手机上的删掉；把密钥身份的账号注销。
   - 对着真实的核心库时，连的是开发环境里真实的服务器（`app/integration_test/server_test.dart`），验证码从它的收件箱里取。电脑上用 `tests/e2e/wp7/app.sh`，编好核心库以后不到 2 分钟，其中 1 分钟在等第二次验证码（服务器一分钟只给一个地址发一次）；安卓模拟器上用 `tests/e2e/wp7/android_app.sh`，用安装包里的核心库。
   - 真实的核心库还没有的一处先不走，做好以后去掉 `keepsRecoveryKey: false`：注册时当场设恢复密钥，先选“以后再说”。
 - 选择密钥身份时三点风险提示齐全，用户没有确认就不能继续；没有完成备份校验就不能开始使用：`app/test/features/keys/key_sign_up_test.dart`。
@@ -116,7 +117,7 @@
 - 旧手机不参与时，新手机上的流程也走得完：用备份文件、恢复密钥或者恢复密码把聊天记录带过来，几种都没有的重新设置加密；带过来以后才让旧手机退出，不带就开始用的先写明后果：`app/test/features/moving/bring_over_page_test.dart`、`app/test/features/moving/restore_page_test.dart`，对着 Mock 核心。
 - 两台手机面对面迁移：旧手机先写明会传过去什么、有人叫你扫的不要扫，确认是机主本人以后才连接；六位数字不对时不传，三次不对就停下；断了、停下了可以再来一次：`app/test/features/moving/send_page_test.dart`、`app/test/features/moving/migration_page_test.dart`，对着 Mock 核心。
 - 新手机经旧手机确认，或者输入恢复密钥、恢复密码以后，才拿到账号的加密密钥；两台手机的图案不一样时停下来，什么都不交；旧手机先问是不是自己、再确认是机主本人，才开始比对：`app/test/features/moving/verify_phones_page_test.dart`、`app/test/features/moving/verification_request_page_test.dart`，对着 Mock 核心。
-- 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：`app/test/features/security/delete_account_page_test.dart`。
+- 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：`app/test/features/security/delete_account_page_test.dart`；对着真实的核心库和真实的服务器：`app/test/scenarios/delete_account.dart`。
 - 备份文件：手机上还没有加密密钥时，先说明导出的文件以后只能看，`app/test/features/backup/export_backup_page_test.dart`；自己的备份导入到账号里，密码是别人给的、别的账号的只能打开来看，坏了的导入好的部分，`app/test/features/backup/backup_file_page_test.dart`，对着 Mock 核心。
 - 没有登录，或者登录着另一个账号时，可以把备份文件当作只读存档打开，看里面的聊天，再导出一份：`app/test/features/backup/archive_page_test.dart`，对着 Mock 核心。
 - 账号只能看以后，照样导得出聊天记录，以及联系人和社群的清单：`app/test/features/backup/backup_page_test.dart`、`app/test/features/account/read_only_page_test.dart`，对着 Mock 核心。

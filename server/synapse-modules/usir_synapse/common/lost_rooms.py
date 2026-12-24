@@ -234,7 +234,8 @@ class LostRooms:
         try:
             result = await ask()
         except Exception as e:  # it did not answer, or not as it should
-            logger.warning("could not see to a room that may be lost: %s", type(e).__name__)
+            if not _refused(e):
+                logger.warning("could not see to a room that may be lost: %s", type(e).__name__)
         finally:
             self._under_way.remove(room_id)
         if result is None:
@@ -299,7 +300,7 @@ class LostRooms:
             try:
                 latest = await self._ask(server, join, _latest_events, ver=ROOM_VERSION.identifier)
             except HttpResponseException as e:
-                if e.code != 403:
+                if not _refused(e):
                     raise
             else:
                 return list(latest)
@@ -419,6 +420,12 @@ class LostRooms:
             ignore_backoff=True,  # it is up: it has just sent something
             parser=_Answer(pick, self._long),
         )
+
+
+def _refused(error: Exception) -> bool:
+    """As that server has it, nobody of this one is in there any more, or they may not come in:
+    they left, or were removed, since the backup. Nothing is wrong with that."""
+    return isinstance(error, HttpResponseException) and error.code == 403
 
 
 def _is_room_id(value: Any) -> bool:

@@ -584,6 +584,11 @@ pub async fn a_key_confirms_the_end_of_an_account<H: ServerHarness>(h: &H) {
     assert_eq!(code(gone), USIR_AUTH_REAUTH_INVALID);
     let gone = server.verify_key(&key_login(h, &*key).await).await;
     assert_eq!(code(gone), "M_USER_DEACTIVATED");
+    // It has forgotten the key: here it does not say what became of the
+    // account.
+    let proof = key_proof(h, &*key, &ReauthScope::Deactivate).await;
+    let gone = server.verify_reauth(&proof).await;
+    assert_eq!(code(gone), USIR_AUTH_KEY_SIGNATURE_INVALID);
 }
 
 pub async fn a_key_confirms_new_encryption_keys<H: ServerHarness>(h: &H) {

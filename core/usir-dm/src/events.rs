@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use usir_types::error_codes::USIR_GOVERNANCE_SERVER_BLOCKED;
 use usir_types::identity::ChainEnd;
 use usir_types::matrix::{CreateRoom, StateEvent};
 use usir_types::{CommunityRef, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
@@ -33,6 +34,10 @@ pub const RECALL: &str = "org.usir.dm.recall";
 pub const PEER_RECORD: &str = "org.usir.dm.peer";
 /// The purpose that seals a peer record (`sealed-record.md`).
 pub const PEER_RECORD_CTX: &str = "usir:dm-peer:v1";
+
+/// The field of a member event with which a server says why it acted on the
+/// membership (`field.org.usir.cause`).
+const CAUSE: &str = "org.usir.cause";
 
 /// The longest note of a request, in characters.
 pub const MAX_NOTE_CHARS: usize = 500;
@@ -165,6 +170,16 @@ impl Policy {
             clock,
         })
     }
+}
+
+/// Whether the member event with this `content` says that a server ended the
+/// chat because its operator has blocked the server of the other account. That
+/// is the server of whoever sent the event: it does so in the name of its own
+/// account.
+pub(crate) fn is_server_blocked(content: &Value) -> bool {
+    let cause = &content[CAUSE];
+    let says_so = cause["error"]["errcode"] == USIR_GOVERNANCE_SERVER_BLOCKED;
+    content["membership"] == "leave" && cause["v"].as_u64() >= Some(VERSION) && says_so
 }
 
 /// Integers in JSON stay below 2^53.
@@ -304,6 +319,28 @@ mod tests {
                 assert_eq!(again(example).as_ref(), Ok(example), "{event_type}");
             }
         }
+    }
+
+    #[test]
+    fn a_server_says_why_it_ended_a_chat() {
+        let schema = include_str!("../../../contracts/events/community/field.org.usir.cause.schema.json");
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let leave = |cause: &Value| json!({ "membership": "leave", CAUSE: cause });
+        let examples = schema["examples"].as_array().unwrap().iter();
+        let (blocked, others): (Vec<_>, Vec<_>) = examples.partition(|cause| is_server_blocked(&leave(cause)));
+        let [blocked] = blocked[..] else {
+            panic!("one of the examples is the block of a server: {blocked:?}")
+        };
+        assert_eq!(blocked["error"]["errcode"], USIR_GOVERNANCE_SERVER_BLOCKED);
+        assert!(!others.is_empty());
+
+        let mut later = blocked.clone();
+        later["v"] = json!(VERSION + 1);
+        assert!(is_server_blocked(&leave(&later)));
+        later["v"] = json!("1");
+        assert!(!is_server_blocked(&leave(&later)));
+        assert!(!is_server_blocked(&json!({ "membership": "join", CAUSE: blocked })));
+        assert!(!is_server_blocked(&json!({ "membership": "leave" })));
     }
 
     #[test]

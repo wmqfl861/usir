@@ -11196,6 +11196,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChatEnd dco_decode_box_autoadd_chat_end(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_chat_end(raw);
+  }
+
+  @protected
   ChatPreview dco_decode_box_autoadd_chat_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_chat_preview(raw);
@@ -11681,6 +11687,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChatEnd dco_decode_chat_end(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ChatEnd.values[raw as int];
+  }
+
+  @protected
   ChatListDiff dco_decode_chat_list_diff(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -11756,19 +11768,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatSummary dco_decode_chat_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ChatSummary(
       chatId: dco_decode_String(arr[0]),
       peerName: dco_decode_opt_String(arr[1]),
       peerUserId: dco_decode_opt_String(arr[2]),
       state: dco_decode_chat_state(arr[3]),
-      request: dco_decode_opt_box_autoadd_chat_request(arr[4]),
-      lastMessage: dco_decode_opt_box_autoadd_chat_preview(arr[5]),
-      unreadCount: dco_decode_u_32(arr[6]),
-      muted: dco_decode_bool(arr[7]),
-      blocked: dco_decode_bool(arr[8]),
-      alerts: dco_decode_list_chat_alert(arr[9]),
+      ended: dco_decode_opt_box_autoadd_chat_end(arr[4]),
+      request: dco_decode_opt_box_autoadd_chat_request(arr[5]),
+      lastMessage: dco_decode_opt_box_autoadd_chat_preview(arr[6]),
+      unreadCount: dco_decode_u_32(arr[7]),
+      muted: dco_decode_bool(arr[8]),
+      blocked: dco_decode_bool(arr[9]),
+      alerts: dco_decode_list_chat_alert(arr[10]),
     );
   }
 
@@ -13592,6 +13605,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChatEnd? dco_decode_opt_box_autoadd_chat_end(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_chat_end(raw);
+  }
+
+  @protected
   ChatPreview? dco_decode_opt_box_autoadd_chat_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_chat_preview(raw);
@@ -14326,16 +14345,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         return TimelineNote_PeerLeft();
       case 2:
-        return TimelineNote_PeerConfirmed();
+        return TimelineNote_ServerBlocked();
       case 3:
+        return TimelineNote_PeerConfirmed();
+      case 4:
         return TimelineNote_Member(
           name: dco_decode_opt_String(raw[1]),
           change: dco_decode_member_change(raw[2]),
           byOperator: dco_decode_bool(raw[3]),
         );
-      case 4:
-        return TimelineNote_ChannelRenamed(name: dco_decode_String(raw[1]));
       case 5:
+        return TimelineNote_ChannelRenamed(name: dco_decode_String(raw[1]));
+      case 6:
         return TimelineNote_Encrypted();
       default:
         throw Exception("unreachable");
@@ -16079,6 +16100,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChatEnd sse_decode_box_autoadd_chat_end(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_chat_end(deserializer));
+  }
+
+  @protected
   ChatPreview sse_decode_box_autoadd_chat_preview(
     SseDeserializer deserializer,
   ) {
@@ -16646,6 +16673,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChatEnd sse_decode_chat_end(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ChatEnd.values[inner];
+  }
+
+  @protected
   ChatListDiff sse_decode_chat_list_diff(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -16731,6 +16765,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_peerName = sse_decode_opt_String(deserializer);
     var var_peerUserId = sse_decode_opt_String(deserializer);
     var var_state = sse_decode_chat_state(deserializer);
+    var var_ended = sse_decode_opt_box_autoadd_chat_end(deserializer);
     var var_request = sse_decode_opt_box_autoadd_chat_request(deserializer);
     var var_lastMessage = sse_decode_opt_box_autoadd_chat_preview(deserializer);
     var var_unreadCount = sse_decode_u_32(deserializer);
@@ -16742,6 +16777,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       peerName: var_peerName,
       peerUserId: var_peerUserId,
       state: var_state,
+      ended: var_ended,
       request: var_request,
       lastMessage: var_lastMessage,
       unreadCount: var_unreadCount,
@@ -19126,6 +19162,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ChatEnd? sse_decode_opt_box_autoadd_chat_end(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_chat_end(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   ChatPreview? sse_decode_opt_box_autoadd_chat_preview(
     SseDeserializer deserializer,
   ) {
@@ -20114,8 +20161,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 1:
         return TimelineNote_PeerLeft();
       case 2:
-        return TimelineNote_PeerConfirmed();
+        return TimelineNote_ServerBlocked();
       case 3:
+        return TimelineNote_PeerConfirmed();
+      case 4:
         var var_name = sse_decode_opt_String(deserializer);
         var var_change = sse_decode_member_change(deserializer);
         var var_byOperator = sse_decode_bool(deserializer);
@@ -20124,10 +20173,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           change: var_change,
           byOperator: var_byOperator,
         );
-      case 4:
+      case 5:
         var var_name = sse_decode_String(deserializer);
         return TimelineNote_ChannelRenamed(name: var_name);
-      case 5:
+      case 6:
         return TimelineNote_Encrypted();
       default:
         throw UnimplementedError('');
@@ -22203,6 +22252,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_chat_end(ChatEnd self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_chat_end(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_chat_preview(
     ChatPreview self,
     SseSerializer serializer,
@@ -22843,6 +22898,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_chat_end(ChatEnd self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_chat_list_diff(ChatListDiff self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -22904,6 +22965,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.peerName, serializer);
     sse_encode_opt_String(self.peerUserId, serializer);
     sse_encode_chat_state(self.state, serializer);
+    sse_encode_opt_box_autoadd_chat_end(self.ended, serializer);
     sse_encode_opt_box_autoadd_chat_request(self.request, serializer);
     sse_encode_opt_box_autoadd_chat_preview(self.lastMessage, serializer);
     sse_encode_u_32(self.unreadCount, serializer);
@@ -24941,6 +25003,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_chat_end(
+    ChatEnd? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_chat_end(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_chat_preview(
     ChatPreview? self,
     SseSerializer serializer,
@@ -25801,22 +25876,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(0, serializer);
       case TimelineNote_PeerLeft():
         sse_encode_i_32(1, serializer);
-      case TimelineNote_PeerConfirmed():
+      case TimelineNote_ServerBlocked():
         sse_encode_i_32(2, serializer);
+      case TimelineNote_PeerConfirmed():
+        sse_encode_i_32(3, serializer);
       case TimelineNote_Member(
         name: final name,
         change: final change,
         byOperator: final byOperator,
       ):
-        sse_encode_i_32(3, serializer);
+        sse_encode_i_32(4, serializer);
         sse_encode_opt_String(name, serializer);
         sse_encode_member_change(change, serializer);
         sse_encode_bool(byOperator, serializer);
       case TimelineNote_ChannelRenamed(name: final name):
-        sse_encode_i_32(4, serializer);
+        sse_encode_i_32(5, serializer);
         sse_encode_String(name, serializer);
       case TimelineNote_Encrypted():
-        sse_encode_i_32(5, serializer);
+        sse_encode_i_32(6, serializer);
     }
   }
 
@@ -26125,6 +26202,13 @@ class AuthApiImpl extends RustOpaque implements AuthApi {
   /// which the core library does the rest. That, or this function for a
   /// key identity, fails with `USIR_AUTH_OWNS_COMMUNITIES` (`Conflict`)
   /// while the account owns a community.
+  ///
+  /// When the server does not answer, it may have deleted the account all
+  /// the same. The user can try again, on the same page or from the start:
+  /// this then gives `None` for any account that is gone already. The phone
+  /// finds out by itself as well, once it reaches the server, and the
+  /// session ends as `keep_messages` said
+  /// (`SessionReason::AccountDeleted`).
   Future<Reauth?> deleteAccount({required bool keepMessages}) => RustLib
       .instance
       .api

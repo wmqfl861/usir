@@ -27,7 +27,11 @@ class ChatRow extends StatelessWidget {
     final style = Theme.of(context).textTheme.bodyMedium!;
     final sentAt = chat.lastMessage?.sentAtMs ?? chat.request?.sentAtMs;
     final tags = [
-      if (chat.state == ChatState.peerLeft) texts.messagesPeerLeft,
+      if (chat.state == ChatState.peerLeft)
+        switch (chat.ended) {
+          null => texts.messagesPeerLeft,
+          ChatEnd.serverBlocked => texts.messagesEnded,
+        },
       if (chat.blocked) texts.messagesBlocked,
     ];
     return ListRow(
@@ -68,7 +72,12 @@ class ChatRow extends StatelessWidget {
       case ChatState.requested:
         return TextSpan(text: texts.messagesRequested);
       case ChatState.declined:
-        return TextSpan(text: texts.messagesDeclined);
+        return TextSpan(
+          text: switch (chat.ended) {
+            null => texts.messagesDeclined,
+            ChatEnd.serverBlocked => texts.messagesServerBlocked,
+          },
+        );
       case ChatState.incoming || ChatState.active || ChatState.peerLeft:
         break;
     }

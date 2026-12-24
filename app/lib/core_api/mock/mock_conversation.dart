@@ -180,9 +180,21 @@ class MockConversation with MockOpaque implements Conversation {
     _insert(_placeFor(sentAtMs), _item(message));
   });
 
-  /// Someone else takes a message back, or deletes it.
-  void recallByOther(String messageId, {RecalledBy by = RecalledBy.sender}) =>
-      _edit(() => _blank(_indexOf(messageId), by));
+  /// Someone else takes a message back, or deletes it. When the user has not
+  /// read it, there is nothing left to read.
+  void recallByOther(String messageId, {RecalledBy by = RecalledBy.sender}) {
+    final index = _indexOf(messageId);
+    final message = _messageAt(index)!;
+    final first = _firstUnread();
+    final isUnread =
+        first != null && index >= first && _isUnreadAtFirst(message);
+    _edit(() => _blank(index, by));
+    if (!isUnread) return;
+    _count(
+      unread: current.unread - 1,
+      mentions: current.unreadMentions - (message.mentionsMe ? 1 : 0),
+    );
+  }
 
   /// An attachment on its way to or from this phone gets as far as
   /// [progress].
@@ -238,7 +250,7 @@ class MockConversation with MockOpaque implements Conversation {
     final later = [
       for (final item in _items.skip(index + 1))
         if (item case TimelineItem_Message(:final message))
-          if (!message.outgoing) message,
+          if (_isUnreadAtFirst(message)) message,
     ];
     if (later.length >= current.unread) return;
     _count(
@@ -513,11 +525,16 @@ class MockConversation with MockOpaque implements Conversation {
     TimelineItem_Gap() => 0,
   };
 
+  /// Whether a message counts as unread until the user has seen it.
+  static bool _isUnreadAtFirst(MessageView message) =>
+      !message.outgoing && message.content is! MessageContent_Recalled;
+
   int? _firstUnread() {
     var left = current.unread;
     int? first;
     for (var index = _items.length - 1; index >= 0 && left > 0; index--) {
-      if (_messageAt(index) case MessageView(outgoing: false)) {
+      if (_messageAt(index) case final message?
+          when _isUnreadAtFirst(message)) {
         first = index;
         left--;
       }

@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../scenarios/change_settings.dart';
+import '../scenarios/delete_account.dart';
 import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
 import '../scenarios/key_sign_up.dart';
@@ -67,13 +68,12 @@ void main() {
     await pumpUntilFound(tester, find.text('账号在 usir.test'));
   });
 
-  testWidgets(
-    'signs up with a key identity and goes through the three tabs',
-    variant: _phones,
-    (tester) async {
-      await keySignUp(tester, MockUsirApp());
-    },
-  );
+  testWidgets('signs up with a key identity and deletes it', variant: _phones, (
+    tester,
+  ) async {
+    await keySignUp(tester, MockUsirApp());
+    await deleteKeyIdentity(tester);
+  });
 
   testWidgets('the Me tab follows the account', (tester) async {
     final phone = MockPhone.regular(userId: '@alice:usir.test');

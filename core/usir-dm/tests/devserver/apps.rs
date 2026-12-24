@@ -37,7 +37,7 @@ use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
-use usir_types::archive::{MessageRecord, Mutation, Window};
+use usir_types::archive::{MessageRecord, Mutation, TimelineNote, Window};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{DeviceTarget, NUDGE};
@@ -134,9 +134,8 @@ fn what_the_user_allows_is_all_that_the_servers_get() {
         }
         alice.until_progress(&chat, &[]).await;
         assert_eq!(bob.texts(&chat).await, [NOTE, "1", "2", "3"]);
-        let after = alice.events(&chat).await;
-        let new = after.difference(&before);
-        assert_eq!(new.count(), 1, "the one that Alice allowed");
+        // The one that Alice allowed.
+        let after = alice.events_since(&chat, &before, 1).await;
         bob.has_events(&chat, &after).await;
     });
 }
@@ -153,7 +152,7 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
         let before = alice.events(&chat).await;
         let first = alice.send(&chat, "1").await;
         assert_eq!(alice.delivered(&chat, &first).await, BTreeSet::from([Path::Server]));
-        let after = alice.events(&chat).await;
+        let after = alice.events_since(&chat, &before, 1).await;
         alice.takes_back(&chat, &first).await;
         for app in [&alice, &bob] {
             app.shows(&chat, &[NOTE, RECALLED]).await;
@@ -178,7 +177,7 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
         let before = alice.events(&chat).await;
         let third = alice.send(&chat, "3").await;
         alice.until_progress(&chat, &[Progress::Sent]).await;
-        let with_third = alice.events(&chat).await;
+        let with_third = alice.events_since(&chat, &before, 1).await;
         for id in [&second, &third] {
             alice.takes_back(&chat, id).await;
         }
@@ -188,9 +187,8 @@ fn what_is_taken_back_is_gone_from_both_servers_and_the_other_phone() {
         }
         alice.shows(&chat, &[NOTE, RECALLED, RECALLED, RECALLED]).await;
         assert_eq!(bob.texts(&chat).await, [NOTE, RECALLED, "2"]);
-        let after = alice.events(&chat).await;
-        let new = after.difference(&before);
-        assert_eq!(new.count(), 2, "the third message and its deletion");
+        // The third message and its deletion.
+        let after = alice.events_since(&chat, &before, 2).await;
 
         // He is back.
         drop(away);
@@ -244,8 +242,7 @@ fn a_nudge_wakes_only_who_wants_it() {
         for (app, peer) in [(&alice, &bob), (&bob, &alice)] {
             let before = app.events(&chat).await;
             app.engine.nudge(&chat).await.expect("the server takes the nudge");
-            let after = app.events(&chat).await;
-            assert_eq!(after.difference(&before).count(), 1);
+            let after = app.events_since(&chat, &before, 1).await;
             peer.has_events(&chat, &after).await;
         }
         let sound = json!({ "set_tweak": "sound", "value": "default" });
@@ -542,7 +539,8 @@ impl App {
             Some(_) => RECALLED.to_owned(),
             None => message.content["body"].as_str().expect("a text message").to_owned(),
         };
-        messages.iter().map(body).collect()
+        let messages = messages.iter().filter(|message| !message.is_note());
+        messages.map(body).collect()
     }
 
     /// Waits until the conversation is as `expected` says.
@@ -590,6 +588,26 @@ impl App {
         events.iter().map(id).collect()
     }
 
+    /// Waits until the room has `new` events more than `before` on this
+    /// side's server, and gives them all. A busy server has taken an event
+    /// before it lists it.
+    async fn events_since(&self, chat: &ConversationId, before: &BTreeSet<String>, new: usize) -> BTreeSet<String> {
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let events = self.events(chat).await;
+            let count = events.difference(before).count();
+            if count == new {
+                return events;
+            }
+            assert!(
+                count < new && DevClock.now() < deadline,
+                "the server of {} has {count} new events, not {new}",
+                self.phone.id
+            );
+            DevClock.sleep(Duration::from_millis(200)).await;
+        }
+    }
+
     /// Waits until this side's server has the events of the other one, and
     /// checks that it has no others.
     async fn has_events(&self, chat: &ConversationId, expected: &BTreeSet<String>) {
@@ -635,6 +653,11 @@ async fn start_chat(alice: &App, bob: &App, hides: bool) -> ConversationId {
     for app in [alice, bob] {
         let ready = |view: &ChatView| view.state == ChatState::Active && view.settings.peer_never_server == Some(false);
         app.until(&chat, "the other side's settings", ready).await;
+        let latest = Window::Latest { limit: 100 };
+        let shown = app.archive.messages(&chat, latest).await.expect("the archive");
+        let lines: Vec<_> = shown.iter().map(MessageRecord::note).collect();
+        assert_eq!(lines, [None, Some(TimelineNote::ChatStarted)], "the note comes first");
+        assert_eq!(shown[1].sender, bob.phone.id);
     }
     chat
 }

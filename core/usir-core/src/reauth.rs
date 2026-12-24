@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use tokio::sync::Mutex;
 use usir_security::stored_key::StoredKey;
 use usir_types::crypto::ReauthCredential;
+use usir_types::error::codes::M_USER_DEACTIVATED;
 use usir_types::error_codes::USIR_AUTH_REAUTH_INVALID;
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::server_api::{CodeAddress, ReauthProof, ReauthScope, ReauthSigner};
@@ -83,7 +84,9 @@ impl Logins {
     /// Fails with `USIR_CLIENT_NO_SESSION` when nobody is logged in; with a
     /// key with `USIR_AUTH_KEY_SUPERSEDED`, with
     /// [`CLOCK_WRONG`](usir_security::stored_key::codes::CLOCK_WRONG), as
-    /// [`StoredKey::read`] does, and as `operation` does.
+    /// [`StoredKey::read`] does, and as `operation` does. When the server
+    /// says that the account was deleted (`M_USER_DEACTIVATED`), here or in
+    /// the second verification, the account on this phone says so as well.
     pub async fn confirm(&self, operation: impl Operation + 'static) -> Result<Option<Reauth>> {
         let State { login, account, .. } = self.account().state();
         let identity = self.account().login_identity().await?;
@@ -119,8 +122,18 @@ impl Logins {
             signature: key.sign_reauth(&started.reauth_id, purpose, now)?,
         };
         let given = server.verify_reauth(&proof).await;
-        let given = given.map_err(|error| why_refused(error, server, now))?;
+        let given = given.map_err(|error| why_refused(error, server, now));
+        let given = self.heard(&LoginIdentity::Key, given).await?;
         operation.run(&given.credential).await
+    }
+
+    /// When the server says that the account of `identity` was deleted, it is
+    /// here as well.
+    async fn heard<T>(&self, identity: &LoginIdentity, answer: Result<T>) -> Result<T> {
+        if answer.as_ref().is_err_and(|refusal| refusal.code == M_USER_DEACTIVATED) {
+            self.account().deleted_at_server(identity).await?;
+        }
+        answer
     }
 }
 
@@ -176,7 +189,8 @@ impl Reauth {
                 };
                 server.verify_reauth(&proof).await
             };
-            let given = sent.try_each(now, ask).await?;
+            let given = sent.try_each(now, ask).await;
+            let given = self.logins.heard(&self.identity, given).await?;
             progress.verified = Some(Verified {
                 credential: given.credential,
                 until: now.saturating_add(given.valid_for),
