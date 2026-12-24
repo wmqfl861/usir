@@ -517,6 +517,9 @@ struct Room {
     /// Which part of the timeline each request for what is missing went over,
     /// and whose it was ([`FakeMatrix::pages_of`]).
     pages: Vec<(UserId, Range<usize>)>,
+    /// From which position on the server of an account has the messages, where
+    /// that is not from the beginning ([`FakeMatrix::forget_messages`]).
+    known_from: BTreeMap<UserId, usize>,
 }
 
 /// One event of a room's timeline, as the server keeps it.
@@ -593,6 +596,7 @@ impl Room {
             outbound: BTreeMap::new(),
             bundles: Vec::new(),
             pages: Vec::new(),
+            known_from: BTreeMap::new(),
         }
     }
 
@@ -716,6 +720,13 @@ impl Room {
             "invited" => membership == Some(Membership::Invite),
             _ => false,
         }
+    }
+
+    /// Whether the server of `user` has the event at `position`: always when
+    /// it is a state event.
+    fn is_known_to(&self, user: &UserId, position: usize) -> bool {
+        let from = self.known_from.get(user).copied().unwrap_or_default();
+        position >= from || self.timeline[position].state_key.is_some()
     }
 
     /// The event at `position` as `device` gets it: decrypted when it has
@@ -2239,7 +2250,9 @@ impl Server {
         let known = self.rooms.get(room).filter(|_| self.not_lost(room, user).is_ok());
         let found = known.and_then(|room| Some((room, *room.positions.get(event)?)));
         match found {
-            Some((room, position)) if room.visible_to(user, position) => Ok(position),
+            Some((room, position)) if room.visible_to(user, position) && room.is_known_to(user, position) => {
+                Ok(position)
+            }
             _ => Err(not_found("event not found")),
         }
     }
@@ -2546,6 +2559,17 @@ impl FakeMatrix {
     /// too much to do. With `None` it answers again.
     pub fn fail_gaps(&self, error: Option<UsirError>) {
         self.lock().gaps_fail = error;
+    }
+
+    /// Test control: the server of `user` has no message of `room` from before
+    /// now, like one of which `user` is the first account there: it got the
+    /// state when they joined, and gets the messages from the other servers
+    /// only as far as somebody asks for them ([`MatrixGateway::fill_gap`]).
+    pub fn forget_messages(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        let mut server = self.lock();
+        let room = server.room_mut(room)?;
+        room.known_from.insert(user.clone(), room.timeline.len());
+        Ok(())
     }
 
     /// Test control: what `user` has asked for so far of what was missing of
@@ -3487,7 +3511,11 @@ impl MatrixGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         let position = server.visible_event(room, &me, event)?;
         if server.room(room)?.is_deleted(position) {
-            return Err(not_found("the message was deleted"));
+            return Err(UsirError::new(
+                ErrorKind::NotFound,
+                matrix_codes::MESSAGE_DELETED,
+                "the message was deleted",
+            ));
         }
         let holder = (me.clone(), device);
         let mut found = server.room(room)?.event_for(room, position, &holder);
@@ -3574,7 +3602,12 @@ impl MatrixGateway for FakeMatrixClient {
         // As Synapse, which counts events that it then leaves out because
         // the account may not see them, and those that were deleted.
         let first = gap.end.saturating_sub(limit.clamp(1, 1000)).max(gap.first);
-        server.room_mut(room)?.pages.push((me.0.clone(), first..gap.end));
+        let asked = server.room_mut(room)?;
+        asked.pages.push((me.0.clone(), first..gap.end));
+        // Its server gets from the others what it does not have.
+        if let Some(from) = asked.known_from.get_mut(&me.0) {
+            *from = first.min(*from);
+        }
         let asked = server.room(room)?;
         let seen: Vec<usize> = (first..gap.end)
             .filter(|position| asked.visible_to(&me.0, *position) && !asked.is_deleted(*position))
