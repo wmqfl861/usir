@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::FutureExt;
 use futures::future::BoxFuture;
-use futures::{FutureExt, StreamExt};
 use tokio::sync::{Notify, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use usir_community::{DirectContacts, Registered as Known};
 use usir_dm::delivery::DeliveryConfig;
 use usir_dm::engine::{Deps, Engine, LinkConfig, Registered, Runner};
+use usir_dm::view;
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::{DeviceIdentity, SetUp};
@@ -23,7 +24,7 @@ use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
 use usir_types::signaling::SignalingConfig;
-use usir_types::{Clock, DeviceId, Result, Timestamp, UserId, UsirError};
+use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
 
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
@@ -175,7 +176,10 @@ impl AtWork {
             matrix,
             server: login.server.clone(),
             identity: identity.clone(),
-            contacts: Arc::new(Contacts(chats.clone())),
+            contacts: Arc::new(Contacts {
+                chats: chats.clone(),
+                archive: archive.clone(),
+            }),
             archive: archive.clone(),
             clock: clock.clone(),
             rng: rng.clone(),
@@ -409,12 +413,15 @@ async fn wait_for_chats(mut saved: Inbox<Saved>) {
 }
 
 /// What the communities ask the direct chats.
-struct Contacts(Engine);
+struct Contacts {
+    chats: Engine,
+    archive: Arc<SqlArchive>,
+}
 
 #[async_trait]
 impl DirectContacts for Contacts {
     async fn registered(&self, user: &UserId) -> Result<Known> {
-        Ok(match self.0.registered(user.clone()).await? {
+        Ok(match self.chats.registered(user.clone()).await? {
             Registered::Nothing => Known::Nothing,
             Registered::Asked(key) | Registered::Key(key) => Known::Key(key),
             Registered::Lost => Known::Lost,
@@ -422,8 +429,7 @@ impl DirectContacts for Contacts {
     }
 
     async fn blocked(&self, user: &UserId) -> Result<bool> {
-        let blocks = self.0.blocks().next().await;
-        let blocks = blocks.ok_or_else(|| UsirError::closed("the direct chats have ended"))?;
+        let blocks = view::read_blocks(&*self.archive).await?;
         Ok(blocks.iter().any(|block| block.user == *user))
     }
 }

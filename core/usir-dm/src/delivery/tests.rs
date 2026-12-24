@@ -521,6 +521,86 @@ fn clocks_merge_unless_far_ahead() {
     assert_eq!(inserted(&stored)[0].timestamp, at(4 * 60 * 1000));
     let (_, step) = send(&mut bob, "after", at(4), &rng);
     assert_eq!(msgs(&step)[0].clock, (T0 + 4 * 60 * 1000 + 1) as u64, "merged");
+    // One that is too far ahead comes behind both.
+    let (_, step) = send(&mut alice, "still ahead", at(60 * 60 * 1000 + 2), &rng);
+    let [stored] = cross(&step, &mut bob, Path::Direct, at(5)).try_into().unwrap();
+    assert_eq!(inserted(&stored)[0].timestamp, at(4 * 60 * 1000 + 2));
+}
+
+fn note(clock: Timestamp, rng: &SeededRng) -> Note {
+    Note {
+        id: MessageId::generate(clock, rng),
+        clock,
+        text: "Hello".to_owned(),
+    }
+}
+
+#[test]
+fn the_note_is_the_first_message_on_both_phones() {
+    let rng = SeededRng::new(70);
+    let note = note(at(1), &rng);
+    let conversation = alice_chat().conversation;
+    let (mut alice, mut bob) = (alice(), bob());
+    let sent = alice.begin(&note, true, at(1));
+    let came = bob.begin(&note, false, at(5));
+    assert_eq!(inserted(&came), inserted(&sent));
+    let [record] = inserted(&sent).try_into().unwrap();
+    assert_eq!((&record.id, record.timestamp), (&note.id, at(1)));
+    assert_eq!(
+        (&record.sender, &record.content["body"]),
+        (&alice_chat().me, &json!("Hello"))
+    );
+    assert_eq!(record.content[DM_KEY]["id"], json!(note.id.as_str()));
+
+    // The peer has it: nothing goes out, and nothing waits for a receipt.
+    let delivered = status_with(OutgoingState::Delivered, &[Path::Server]);
+    assert_eq!(status_in(&sent, &conversation, &note.id), Some(delivered));
+    let came_on = Delivery::incoming_key(&conversation, &note.id, Path::Server);
+    assert_eq!(self::record(&came, &came_on), Some(Some(Vec::new())));
+    for (phone, step) in [(&alice, &sent), (&bob, &came)] {
+        assert!(step.actions.is_empty());
+        assert_eq!(phone.unconfirmed().count(), 0);
+    }
+    // What either side writes comes after it, whatever its clock says.
+    for (phone, me) in [(&mut alice, &alice_chat().me), (&mut bob, &bob_chat().me)] {
+        let (_, step) = send(phone, "x", at(0), &rng);
+        let [next] = inserted(&step).try_into().unwrap();
+        assert_eq!((&next.sender, next.timestamp), (me, at(2)));
+    }
+}
+
+#[test]
+fn nothing_comes_before_the_note() {
+    let rng = SeededRng::new(71);
+    let (mut alice, mut bob) = (alice(), bob());
+    alice.channel_opened(Path::Direct);
+    let (_, step) = send(&mut alice, "earlier", at(1), &rng);
+    let earlier = IncomingMsg::from_frame(&msgs(&step)[0], &DeviceId::new("ALICEPHONE")).unwrap();
+    bob.begin(&note(at(100), &rng), false, at(100));
+    let stored = bob.on_msg(earlier, Path::Direct, at(200));
+    assert_eq!(inserted(&stored)[0].timestamp, at(101));
+
+    // A note from the future is where it came, and the answer behind it.
+    let mut bob = self::bob();
+    let step = bob.begin(&note(at(60 * 60 * 1000), &rng), false, at(7));
+    assert_eq!(inserted(&step)[0].timestamp, at(7));
+    let (_, step) = send(&mut bob, "answer", at(7), &rng);
+    assert_eq!(inserted(&step)[0].timestamp, at(8));
+}
+
+#[test]
+fn a_record_says_which_message_it_is_about() {
+    let (chat, id) = (ConversationId::new("dm/!room/1:example.org"), MessageId::new("m"));
+    let it = Some((chat.clone(), id.clone()));
+    assert_eq!(Delivery::message_of(&Delivery::outgoing_key(&chat, &id)), it);
+    for path in [Path::Direct, Path::Relayed, Path::Server] {
+        assert_eq!(Delivery::message_of(&Delivery::incoming_key(&chat, &id, path)), it);
+        assert_eq!(Path::named(path.as_str()), Some(path));
+    }
+    for other in ["", "out/m", "in/m/direct", "delivery/dm/!room", "block/@a:example.org"] {
+        assert_eq!(Delivery::message_of(other), None, "{other}");
+    }
+    assert_eq!(Path::named("pigeon"), None);
 }
 
 #[test]
@@ -1950,6 +2030,28 @@ fn recalls_are_sent_again_like_messages() {
     alice.channel_opened(Path::Direct);
     let step = alice.on_summary(&Summary::default(), at(4 * DAY + 3));
     assert_eq!(recalls(&step).len(), 1);
+}
+
+/// Its user has just stopped blocking this account, or it was only away.
+#[test]
+fn a_peer_that_tells_its_settings_gets_the_recalls_again() {
+    let rng = SeededRng::new(63);
+    let mut alice = alice();
+    alice.set_server_use(ServerUse::Everything);
+    let record = posted(&mut alice, at(1), &rng);
+    posted(&mut alice, at(2), &rng);
+    let [post] = recall_posts(&take_back(&mut alice, &record)).try_into().unwrap();
+    alice.recall_sent(post.attempt, at(3));
+    assert!(alice.peer_online().actions.is_empty(), "the server has both for it");
+    let step = alice.peer_told_settings();
+    let [again] = recall_posts(&step).try_into().unwrap();
+    assert_eq!(again.content, post.content);
+    assert!(posts(&step).is_empty(), "the message is in the room");
+    alice.recall_sent(again.attempt, at(4));
+
+    // A receipt ends that.
+    alice.on_ack(&ack_for(T0 as u64, &[1, 2, 3]), Path::Server, at(5));
+    assert!(alice.peer_told_settings().actions.is_empty());
 }
 
 #[test]

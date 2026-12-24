@@ -9,7 +9,7 @@
 | `gen_constants.py` | 从 `contracts/constants.yaml` 生成 Rust、Python、Dart 和 TypeScript 的常量；`--check` 只检查，`--release` 查还有没有占位值 |
 | `gen_ffi.sh` | 用 flutter_rust_bridge 2.13.0 从 `core/usir-ffi/src/api/` 生成 C1 的绑定：`core/usir-ffi/src/frb_generated.rs` 和 `app/lib/core_api/generated/`，补上许可标识并格式化 |
 | `gen_l10n.sh` | 按功能目录生成 App 的文案类：`app/lib/features/<功能>/l10n/` 里的中文和英文 ARB 文件，各生成一个 `<功能>Localizations` |
-| `ci/app_checks.py` | App 的两项检查：`ffi-calls` 确认生成的 Dart 只在 Mock 拦得住的地方调用核心库，`l10n` 确认每个功能的中英文文案条目和占位符一致 |
+| `ci/app_checks.py` | App 的三项检查：`ffi-calls` 确认生成的 Dart 只在 Mock 拦得住的地方调用核心库，`l10n` 确认每个功能的中英文文案条目和占位符一致，`host-core` 确认要用核心库的测试都在 `app/test/host_core/`，CI 只在那里找它们 |
 | `ci/app_licenses.py` | App 第三方依赖的许可证：`dart` 读 pub 缓存里的许可证全文，`pods` 和 `gradle` 对照 `app/licenses/` 的名单；GPL、LGPL、AGPL 和认不出的都失败 |
 | `fonts/golden_font.py` | App 截图测试用的字体：从固定版本和校验值的 Ubuntu 软件包 fonts-noto-cjk 取出 Noto Sans CJK SC，做出子集（`app/test/fonts/`），检查提交的字体与之一致、文案里的字都在字体里 |
 | `ci/owners.py` | `OWNERS.yaml` 的校验（`validate`）、查归属（`who <路径>`）和 PR 的归属检查（`check`） |
@@ -20,6 +20,7 @@
 | `ci/trace_table.py` | 需求追踪表 `docs/trace/` 的格式检查（`validate`）和按牵头工作包的统计（`report`，闸口时加 `--gate g1` 或 `--gate g3`） |
 | `ci/pathmatch.py` | 上面几个脚本共用的路径模式 |
 | `ci/install-flutter.sh` | CI 装 `app/.flutter-version` 的 Flutter，按写死的 SHA-256 核对下载的包 |
+| `ci/cargo_test.py` | 和 `cargo test` 一样，但是几个测试程序同时跑；连开发服务器的测试用它，`cd core && ../tools/ci/cargo_test.py 2 --workspace --features usir-matrix/devserver --test devserver` |
 | `ci/prune_cargo_target.py` | CI 存 Rust 的编译结果之前，清掉以后用不上的：我们自己的代码，锁文件里已经没有的旧版本 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
 | `release/` | 发布的签名：项目方用的网页 `sign.html`（存在自己的电脑上打开，不联网），服务器代码包的 `server_package.py`，从加一版到签好的 `server_release.py`，测试安装和升级用的 `trial_release.py` 和 `check_upgrade.sh`。谁做什么见 [release/README.md](release/README.md) |

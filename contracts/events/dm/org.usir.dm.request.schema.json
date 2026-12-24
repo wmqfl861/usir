@@ -21,9 +21,27 @@
       "$ref": "../defs.schema.json#/$defs/room_id"
     },
     "note": {
-      "type": "string",
-      "maxLength": 500,
-      "description": "Optional request note. A user with never-use-server on must confirm before a request with a note is sent."
+      "type": "object",
+      "description": "Optional request note. Once the receiver accepted, it is the first message of the DM on both phones, under this ID and at this clock, and can be quoted and recalled like any other. Every copy of the request carries the same one. A user with never-use-server on must confirm before a request with a note is sent.",
+      "required": [
+        "id",
+        "clock",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../defs.schema.json#/$defs/uuid_v7"
+        },
+        "clock": {
+          "$ref": "../defs.schema.json#/$defs/ts_ms",
+          "description": "When the sender wrote it; the sender's logical clock of the DM starts here."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Plain text."
+        }
+      }
     },
     "source": {
       "$ref": "../defs.schema.json#/$defs/community_ref",
@@ -56,7 +74,11 @@
     {
       "v": 1,
       "room_id": "!pR7tY1uI3oP5aS7dF9gH1jK3lZ5xC7vB9nM1qW3eR5t",
-      "note": "群里认识的，想私聊几句",
+      "note": {
+        "id": "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e",
+        "clock": 1797465600000,
+        "text": "群里认识的，想私聊几句"
+      },
       "source": {
         "server_name": "hs1.usir.test",
         "space_id": "!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"
