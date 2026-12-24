@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
-use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, SystemClock};
+use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock};
 use usir_notify::push::{Gateway, Registration};
 use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
 
@@ -39,6 +39,8 @@ pub(crate) struct Core {
     /// `online.with` for a call, `online.follow` for a stream, which
     /// [`Self::forward`] hands to the app.
     pub(crate) online: Online,
+    /// The settings that belong to the phone.
+    pub(crate) phone_file: PhoneFile,
     pub(crate) clock: Arc<dyn Clock>,
     /// Where everything runs. The functions of C1 that are not asynchronous
     /// are called from other threads.
@@ -81,6 +83,7 @@ impl Core {
     pub(crate) async fn assemble(config: AppConfig, host: HostServices, parts: Parts) -> Result<Self, UsirError> {
         let (servers, secrets, clock) = (parts.servers.clone(), parts.secrets.clone(), parts.clock.clone());
         let rng = parts.rng.clone();
+        let phone_file = PhoneFile::open(&parts.data_dir).await?;
         let account = Account::open(parts).await?;
         let phone = Host::new(lifecycle(host.foreground), host.network.into());
         let online = Online::start(&account, &phone, clock.clone(), rng.clone());
@@ -98,6 +101,7 @@ impl Core {
             _registering: Working(runtime.spawn(work).abort_handle()),
             phone,
             online,
+            phone_file,
             clock,
             runtime,
             state: Mutex::new(CoreState {

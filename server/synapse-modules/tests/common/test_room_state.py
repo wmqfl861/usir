@@ -4,12 +4,13 @@ reaches Synapse as it does with Synapse's own version, whose class these tests u
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from synapse.api.errors import ModuleFailedException, SynapseError
+from synapse.api.errors import ModuleFailedException, NotFoundError, SynapseError
 from synapse.module_api.callbacks.third_party_event_rules_callbacks import (
     ThirdPartyEventRulesModuleApiCallbacks,
 )
@@ -30,7 +31,8 @@ class Server:
 
     def __init__(self, *, installed: bool = True) -> None:
         self.events = {f"${t}{k}": SimpleNamespace(type=t, state_key=k) for t, k in STATE}
-        self.events[MESSAGE] = SimpleNamespace(room_id=ROOM, type="m.room.message")
+        self.message = SimpleNamespace(room_id=ROOM, type="m.room.message", rejected_reason=None)
+        self.events[MESSAGE] = self.message
         self.read: list[str] = []
         self.hostname = "hs1.usir.test"
         self.rules = ThirdPartyEventRulesModuleApiCallbacks(self)  # type: ignore[arg-type]
@@ -48,8 +50,11 @@ class Server:
 
     # -- the store ------------------------------------------------------------
 
-    async def get_event(self, event_id: str) -> Any:
-        return self.events[event_id]
+    async def get_event(self, event_id: str, allow_rejected: bool = False) -> Any:
+        event = self.events.get(event_id)
+        if event is None or (event.rejected_reason is not None and not allow_rejected):
+            raise NotFoundError(f"Could not find event {event_id}")
+        return event
 
     async def get_events(self, event_ids: Iterable[str]) -> dict[str, Any]:
         found = {i: self.events[i] for i in event_ids if i in self.events}
@@ -190,3 +195,23 @@ def test_answers_and_errors_reach_synapse_as_from_its_own_version(installed: boo
     server.tell()
     server.tell(answering("breaks", RuntimeError("the database went away")), last)
     assert asked == ["breaks", "last"]
+
+
+def test_nobody_hears_of_an_event_that_was_rejected(caplog: pytest.LogCaptureFixture) -> None:
+    server = Server()
+    callback, got = asking(CREATE)
+    server.message.rejected_reason = "auth_error"
+    with caplog.at_level(logging.DEBUG):
+        server.tell(callback)
+    assert got == []
+    [record] = caplog.records
+    assert (record.levelno, record.getMessage()) == (
+        logging.DEBUG,
+        f"a new event was rejected: {MESSAGE}",
+    )
+
+    # One that should be there and is not is an error, as with Synapse's own version.
+    del server.events[MESSAGE]
+    with pytest.raises(NotFoundError):
+        server.tell(callback)
+    assert got == []

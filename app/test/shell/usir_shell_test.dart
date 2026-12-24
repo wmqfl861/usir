@@ -11,6 +11,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../scenarios/change_settings.dart';
 import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
 import '../scenarios/key_sign_up.dart';
@@ -29,15 +30,14 @@ void main() {
     await threeTabs(tester, MockUsirApp(phone: MockPhone.regular()));
   });
 
-  testWidgets('signs up, goes through the three tabs and logs out', (
-    tester,
-  ) async {
+  testWidgets('signs up, uses the app and logs out', (tester) async {
     await emailSignUp(
       tester,
       MockUsirApp(),
       address: 'me@example.org',
       code: () async => MockCodeCheck.code,
     );
+    await changeSettings(tester);
     await logOutAndDelete(tester);
   });
 

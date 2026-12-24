@@ -19,15 +19,17 @@ mod notices;
 mod own_server;
 mod present;
 mod rest;
+mod settings;
 mod signals;
 mod syncing;
 #[cfg(test)]
 mod tests;
+mod unstored;
 
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
@@ -35,8 +37,10 @@ pub use self::communities::{Communities, InUse};
 use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
+pub use self::own_server::OwnServer;
 pub use self::present::{Kept, Present, changes_only};
 use self::rest::Resting;
+pub use self::settings::{AccountSetting, AccountSettings, NotificationContent, Settings};
 use self::signals::{Session, Signals, Stand};
 use self::syncing::Course;
 use crate::account::Account;
@@ -59,12 +63,15 @@ pub enum Connection {
 }
 
 /// See the module documentation. Dropping it ends it, in the background: a
-/// sync whose answer has come is still taken in, or it would be lost.
+/// sync whose answer has come is still taken in. What the modules have not
+/// stored by then comes again when the app is opened the next time.
 pub struct Online {
     connection: watch::Receiver<Connection>,
     account: Account,
     modules: watch::Receiver<Option<Modules>>,
     resting: Arc<Resting>,
+    /// Held by whoever writes down what the user has seen.
+    marking: Mutex<()>,
     clock: Arc<dyn Clock>,
     open: watch::Sender<bool>,
 }
@@ -97,6 +104,7 @@ impl Online {
             account: account.clone(),
             modules,
             resting: Arc::new(resting),
+            marking: Mutex::default(),
             clock,
             open,
         }
@@ -147,7 +155,7 @@ impl Work {
     /// everything may rest, or be made anew.
     async fn work_for(&mut self, session: &Session) {
         let device = &session.login.device_id;
-        let mut course = Course::new(self.clock.now());
+        let mut course = Course::new(&session.login, self.clock.now());
         loop {
             // Whoever wants everything to rest says so first and then looks
             // at this; here it is the other way round.
@@ -161,11 +169,16 @@ impl Work {
                 self.signals.change(device).await;
                 continue;
             }
-            match AtWork::begin(session, self).await {
+            match AtWork::begin(session, self, &course).await {
                 Ok(mut at_work) => {
                     self.modules.send_replace(Some(at_work.modules().clone()));
                     self.sync_for(&session.login, &mut course, &mut at_work).await;
                     self.modules.send_replace(None);
+                    course.unread = if at_work.chats_are_unread() {
+                        course.unread + 1
+                    } else {
+                        0
+                    };
                     at_work.end().await;
                 }
                 // The device is logged out, and the account is about to say so.

@@ -123,7 +123,12 @@ def install(api: Any) -> None:
             return
         if not callbacks:
             return
-        event = await store.get_event(event_id)
+        event = await store.get_event(event_id, allow_rejected=True)
+        if event.rejected_reason is not None:
+            # Another server sent it, and by the rules of the room it does not count. Synapse
+            # tells of it all the same; its own version would fail to find it.
+            logger.debug("a new event was rejected: %s", event_id)
+            return
 
         async def current(state_filter: StateFilter) -> Mapping[StateKey, str]:
             # Never waits for the full state of a room joined over federation, like

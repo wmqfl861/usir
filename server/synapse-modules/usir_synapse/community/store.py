@@ -233,6 +233,21 @@ class Store:
 
         await self._db.run_db_interaction("usir_community_set_pending", txn)
 
+    async def behind(self) -> list[tuple[str, int]]:
+        """The communities that this server may have lost something of (``recovery``), and where
+        the stream of events went on from after the restore. The deployment's
+        ``after-restore.sql`` puts that into ``pending_since``, below zero."""
+
+        def txn(t: Any) -> list[tuple[str, int]]:
+            t.execute(
+                "SELECT space_id, -pending_since FROM usir_community_spaces"
+                " WHERE pending_since < 0 AND state <> ?",
+                (DISSOLVED,),
+            )
+            return [(str(row[0]), int(row[1])) for row in t.fetchall()]
+
+        return await self._db.run_db_interaction("usir_community_behind", txn)
+
     async def pending_spaces(self) -> list[str]:
         """Communities with unfinished work, the longest waiting first."""
 

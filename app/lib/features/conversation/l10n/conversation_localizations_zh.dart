@@ -186,6 +186,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationQuoteMissing => '看不到原来的消息';
 
   @override
+  String conversationQuoteRead(String name, String text) {
+    return '引用$name的话：$text';
+  }
+
+  @override
   String get conversationDirect => '直连';
 
   @override
@@ -251,6 +256,30 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
 
   @override
   String get conversationKeepWaiting => '继续等';
+
+  @override
+  String get conversationNudge => '叫对方上线';
+
+  @override
+  String get conversationNudgeAgain => '再叫一次';
+
+  @override
+  String get conversationNudgeAsk => '叫对方打开 App？';
+
+  @override
+  String get conversationNudgeText =>
+      '这会给对方的手机发一条提醒，写明是你在叫，不带消息内容。提醒要经过服务器和手机系统的推送。对方可能关掉了这种提醒，响没响，App 也不知道。';
+
+  @override
+  String get conversationNudgeSend => '发提醒';
+
+  @override
+  String get conversationNudgeSent => '提醒发出去了';
+
+  @override
+  String conversationNudgedAt(String time) {
+    return '$time 叫过对方';
+  }
 
   @override
   String get conversationSendNow => '发送';

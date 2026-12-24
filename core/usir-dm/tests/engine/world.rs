@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,7 +35,7 @@ use usir_types::archive::{ConversationRecord, MessageRecord, Mutation, RecalledB
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
-use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
+use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session, SyncPosition};
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
@@ -84,6 +84,8 @@ struct App {
     /// runs.
     runner: Option<RemoteHandle<Result<()>>>,
     list: RefCell<List>,
+    /// The syncs that the engine has not stored yet, the oldest first.
+    unstored: RefCell<VecDeque<(SyncPosition, BoxFuture<'static, bool>)>>,
 }
 
 /// The list of chats as the app shows it.
@@ -417,6 +419,7 @@ impl World {
             engine,
             runner: None,
             list,
+            unstored: RefCell::default(),
         });
         runner
     }
@@ -434,12 +437,16 @@ impl World {
         self.open(phone);
     }
 
-    /// A sync gives the Matrix client of `phone` what is there, but the app
-    /// ends before the engine takes it in.
+    /// A sync gives the Matrix client of `phone` what is there, and none of
+    /// it ever gets to the engine.
     pub fn lose_sync(&mut self, phone: &mut Phone) {
         self.close(phone);
         let client = phone.client.clone();
-        let items = self.call(async move { client.sync_once(Duration::ZERO).await.unwrap() });
+        let items = self.call(async move {
+            let items = client.sync_once(Duration::ZERO).await.unwrap();
+            client.taken(client.position()).await.unwrap();
+            items
+        });
         phone.network.synced(&items);
         self.open(phone);
     }
@@ -523,9 +530,32 @@ impl World {
             items
         });
         let calls = phone.network.calls();
-        drop(phone.engine().synced());
+        let app = phone.app.as_ref().expect("the app is open");
+        let synced = (phone.client.position(), app.engine.synced().boxed());
+        app.unstored.borrow_mut().push_back(synced);
         self.run();
+        self.note_stored(phone);
         !items.is_empty() || phone.network.calls() != calls
+    }
+
+    /// The device hears which of its syncs the engine has stored by now. The
+    /// others come again when the app does.
+    fn note_stored(&mut self, phone: &Phone) {
+        let app = phone.app.as_ref().expect("the app is open");
+        let mut stored = None;
+        let mut unstored = app.unstored.borrow_mut();
+        while let Some((position, synced)) = unstored.front_mut()
+            && let Some(is_stored) = synced.now_or_never()
+        {
+            // An engine that has ended stores no more.
+            stored = is_stored.then_some(*position).or(stored);
+            unstored.pop_front();
+        }
+        drop(unstored);
+        if let Some(position) = stored {
+            let client = phone.client.clone();
+            self.call(async move { client.taken(position).await.unwrap() });
+        }
     }
 
     /// The phones sync until none has news.

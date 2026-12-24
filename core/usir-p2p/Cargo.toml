@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 usir-types.workspace = true
 async-trait.workspace = true
+# For a trait of webrtc.
+async-trait-crate.workspace = true
 futures.workspace = true
 webrtc.workspace = true
 rtc-shared.workspace = true

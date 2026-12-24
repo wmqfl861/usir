@@ -204,6 +204,9 @@ paths:
   - pattern: core/Cargo.lock
     owner: shared
     note: 冲突时在最新的主干上重新生成，不手工合并
+  - pattern: core/usir-async-trait/
+    owner: wp0
+    note: 各包的异步接口都用的宏，写它是为了编译快（ADR 0030）
   - pattern: core/usir-security/
     owner: wp4
   - pattern: core/usir-p2p/

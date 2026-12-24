@@ -459,9 +459,10 @@ def back_up(server: Homeserver) -> None:
     )  # fmt: skip
 
 
-def bring_back(server: Homeserver) -> None:
+def bring_back(server: Homeserver, *, alone: bool = False) -> None:
     """Start the server on its database as ``back_up`` exported it, prepared as ``install.sh
-    --restore`` does. What happened on it since then, it does not know."""
+    --restore`` does. What happened on it since then, it does not know. ``alone``: the other
+    server is down."""
 
     def on_the_database(*command: str, script: str | None = None) -> None:
         subprocess.run(  # noqa: S603
@@ -490,7 +491,11 @@ def bring_back(server: Homeserver) -> None:
         "psql", "-U", "synapse", "-d", "synapse", "-q", "-v", "ON_ERROR_STOP=1",
         script=prepare.read_text(encoding="utf-8"),
     )  # fmt: skip
-    start(server)
+    if not alone:
+        start(server)
+        return
+    compose("start", server.service)
+    wait_healthy(server)
 
 
 class WriteLock:

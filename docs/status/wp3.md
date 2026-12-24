@@ -1,9 +1,16 @@
 # WP3 客户端核心底座
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-23
+- 更新时间：2026-12-24
 
 ## 做到哪一步
+
+App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 6 到 8 条。
+
+- 接口（C2，`core/usir-types/src/matrix.rs`）：`position`、`taken`、`repeat`。用的人都存好了，才告诉设备“到这里都收下了”；App 重开以后，没有收下的再来一次。
+- 真实的客户端（`core/usir-matrix/src/syncs.rs`）自己记着收到哪里，打开数据库时把 SDK 记的位置退回到这里。发给这台设备的消息和这个位置写在一起，直到收下，最多 1 MiB。
+- 同步循环（`core/usir-core/src/online/unstored.rs`）等身份、私聊、社群都存好。手机满了就等到写得进去；一直写不进的一项试 4 次就跳过；换上来的一套模块补上前一套没有存好的；私聊读不出来时隔 1 分钟到 1 小时再读。
+- 测试：`core/usir-testkit/src/matrix/conformance/syncs.rs` 里新的 4 个（假的和真的都跑）；`core/usir-core/src/online/tests/modules.rs` 的 `what_nobody_has_stored_comes_again`、`chats_that_cannot_be_read_keep_nobody_from_working`；`syncs.rs` 和 `unstored.rs` 的单元测试。私聊和社群的引擎测试里，手机重开以后都会收到没有存好的。
 
 登录着的时候，各模块一起工作（PR #887）：身份、私聊和社群接到了同步循环上。做法和理由见 [ADR 0029](../adr/0029-modules-follow-the-login.md)。
 
@@ -12,7 +19,7 @@
 - C1 的 `PushApi::place_of`、`PushApi::badge` 和 `SettingsApi::server` 是真的了（`online/notices.rs`、`online/own_server.rs`）。
 - `online.rest()` 让全部停下、再接着做，WP4 的面对面迁移用它。
 - 测试：`core/usir-core/src/online/tests/modules.rs`（假服务器，用手拨的钟，模块都是真的），`core/usir-core/tests/devserver/apps.rs`（两个完整的 App 各在一台真的开发服务器上：请求私聊，互发消息，一起进一个社群，一方关掉再打开），`core/usir-ffi/src/session.rs` 经 C1 走一遍。
-- 还没有接上的，见 ADR 0029 的“剩下的缺口”：登录以后建立交叉签名、发声明、放好记录密钥（等 WP4 的函数），C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写），发布前要做的“一次同步和存档之间不丢”（下一个 PR）。
+- 还没有接上的，见 ADR 0029 的“剩下的缺口”：登录以后建立交叉签名、发声明、放好记录密钥（等 WP4 的函数），C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
 
 同步循环（PR #844）：开着 App 就连着自己的服务器，断了自己接上，没有人看的时候停下。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md)。
 
@@ -22,7 +29,6 @@
 - C2 多了 `interrupt_sync` 和 `SyncItem::OwnDevices`。真实的客户端（`core/usir-matrix/src/http.rs`）换了自己配的 HTTP 客户端：连接安静 15 秒就问服务器还在不在，10 秒没有回音就换一条；一次同步的回答还没有开始来时可以提前结束，开始来了就一定做完，不丢东西。
 - 同一份存档在一个进程里只能打开一次（`core/usir-store/src/claim.rs`），`account.json` 也只有一把锁：App 的界面被系统收走、在同一个进程里再打开时，后来的等前一个放手，最多 10 秒。
 - 测试：`core/usir-core/src/online/tests.rs`（假服务器，用手拨的钟）、`core/usir-core/tests/devserver/online.rs`（真的开发服务器，路断了自己接上）、`core/usir-testkit/src/matrix/conformance/syncs.rs`（两边都跑）。
-- 还没有做的：发布前要做的“一次同步和存档之间不丢”（ADR 0028 的“剩下的缺口”）。
 
 社群要用的服务器接口（PR #799，WP6 要用）：预览、建立、目录、文件用量、对方的服务器连不连得上。
 
@@ -215,7 +221,6 @@ matrix-sdk 升到 0.20.1（安全修复）。
    - 服务器接口（PR #724）和登录的状态、邮箱和手机号登录、接管、退出（PR #780）做好了。WP4 在它上面写密钥身份的几步。
    - WP3 接着写 Google 和 Apple 登录（随机数对照 C7 的测试向量），二次验证，登录口令，注销账号。
    - 同步循环（PR #844）和各引擎的组装（PR #887）做好了。WP4 的“登录以后手机自己做得了的几步”写好以后，在循环连上服务器的地方调用它（ADR 0029）。
-   - 一次同步带回来的东西先存下来，等各模块都收下再删：现在 App 正好停在中间时会丢（ADR 0028）。
    - 加密的频道里，服务器把旧消息换个编号再给一次，手机认得出来、不给界面（matrix-sdk 不查；接上频道的会话之前做）。
    - `SettingsApi` 的其余部分。带 `wp3` 标签的“接口约定变更” issue 逐条核对。
    - 人很多的社群：每台设备的第一次同步带着每个频道完整的成员名单，要量一次，改成要用的时候再取。

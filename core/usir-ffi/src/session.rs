@@ -218,10 +218,20 @@ impl From<server_api::Announcement> for auth::Announcement {
             body: announcement.body,
             language: announcement.language,
             updated_at_ms: announcement.updated.as_millis(),
-            // Which ones the user has seen comes with
-            // `SettingsApi::mark_announcement_read`.
             unread: false,
         }
+    }
+}
+
+impl From<online::OwnServer> for auth::ServerInfo {
+    fn from(server: online::OwnServer) -> Self {
+        let announcements = server.info.announcements.iter();
+        let unread: Vec<_> = announcements.map(|now| server.is_unread(now)).collect();
+        let mut info = Self::from(server.info);
+        for (announcement, unread) in info.announcements.iter_mut().zip(unread) {
+            announcement.unread = unread;
+        }
+        info
     }
 }
 
@@ -249,6 +259,7 @@ pub(crate) mod tests {
 
     mod chats;
     mod keys;
+    mod settings;
 
     const SERVER: &str = "fake.usir.test";
 

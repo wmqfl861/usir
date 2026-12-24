@@ -59,9 +59,9 @@ pub(crate) fn settings(core: &Core, chat_id: String) -> BoxStream<'static, ChatS
         // The one that follows them goes on when they end.
         settings.chain(once(ready(None)))
     });
-    let relay = core.online.server_info().map(|info| {
+    let relay = core.online.server_info().map(|server| {
         // As long as nobody knows, the engine takes it that there is one.
-        info.is_none_or(|info| info.relay_available)
+        server.is_none_or(|server| server.info.relay_available)
     });
     let news = select(of_chat.map(Left), relay.map(Right));
     let settings = news.scan((None, None), |(of_chat, has_relay), news| {

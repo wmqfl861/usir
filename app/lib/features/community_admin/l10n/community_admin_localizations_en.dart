@@ -172,6 +172,10 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'They are banned from this community. Lift the ban first.';
 
   @override
+  String get adminErrorServerBlocked =>
+      'Your server does not deal with the server of this account, so they cannot be invited.';
+
+  @override
   String get adminErrorBudget =>
       'The server takes no more earlier messages from this phone today.';
 

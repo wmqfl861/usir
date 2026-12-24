@@ -76,6 +76,7 @@ class PrivateChatPage extends StatelessWidget {
     key: ValueKey(chatId),
     id: chatId,
     open: (core) => core.chats().openConversation(chatId: chatId),
+    nudge: (core) => core.chats().nudge(chatId: chatId),
     onForward: forwardMessage,
     onReport: (context, message) => openPage<void>(
       context,

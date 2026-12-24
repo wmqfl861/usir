@@ -7,6 +7,15 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第二十七批（第四阶段）：社群所在的服务器从备份恢复以后，先从别的服务器补齐，再对账（验证报告 04 的发现 22）。
+
+- 问题：恢复的服务器不知道备份之后的事。备份之后才进来的、别的服务器的成员在频道里说话，它在空间里找不到这个人，就把他移出各个频道，他自己也回不来；拉黑、任命、转让和新建的频道也都退回备份时的样子。
+- `install.sh --restore` 给每个社群做一个记号（`server/deploy/postgres/after-restore.sql`）。启动以后，对账器先向还有人在里面的服务器要来缺的事件，照这台服务器当初见到的先后补上，备份之后新建的频道重新加入，补好以前不动社群（`usir_synapse/community/recovery.py`、`catch_up.py`）。没有人回答就先照备份里的用，过一阵再问，收到其中一台的消息时很快再问；频道里已经听说、空间还不知道的人，问到以前不动。
+- 只在恢复以后问：没有记号的社群，别人发来什么都不会让服务器去问。
+- 补不回来的写在部署说明的“从备份恢复”里。服务器的版本说明加第 11 版；只要社群所在的服务器升级，成员的服务器不用。
+- 顺带修了三处：社群所在的服务器停机一阵，别处的管理员那时解除的禁言又被加上，是第 10 版带进来的（发现 23）；刚解除拉黑、马上又进来的人进不了频道（发现 24）；别的服务器发来、按房间的规则不算数的事件，日志里不再每条留一个错误（`common/room_state.py`，WP1 同意）。
+- 测试：`tests/community/test_recovery.py`、`test_catch_up.py`；两台服务器上 `tests/e2e/wp2/test_recovery.py` 的三个，在原来的代码上都失败。`test_late_events.py` 多一个：别的服务器停机一阵再回来。
+
 第二十六批（第四阶段）：一台落后了一截的服务器接着说话，社群里已经定下的事不再被撤回去（验证报告 04 的发现 21，安全更新）。
 
 - 问题（自己复查时发现）：别的服务器断线或者从备份恢复以后，它的人写的消息接在旧的后面，每台服务器都要把两边合起来推算房间的状态。这时已经卸任的管理员做的拉黑、移出和禁言，前任群主改的设置（包括转让）会作废；社群还能自由加入时进来、后来改成要审核的成员会出去。
@@ -225,7 +234,7 @@
 ## 下一步
 
 1. G1 之后：按冻结的接口约定核对本包的实现；贯通流程（WP6 的 App）接上之后，按它用到的地方补测试和修问题。
-2. 第四阶段里不用等 G1 的：社群所在的服务器从备份恢复以后，备份之后才进来的、别的服务器的成员会被移出频道，要先退出社群才能再进（2026-12-23 在两台服务器上查到，下一个 PR 修）。
+2. 第四阶段里不用等 G1 的都做完了。之后审各包改到本包文件的 PR，修它们和每晚的测试查出来的问题。
 
 ## 已经达到的验收标准
 
@@ -240,7 +249,7 @@
 - 第 10 条：四项上限、24 小时没有确认的删除并归还额度、系统类别的三条限制。证据：验证报告 06、`tests/media/test_media.py::test_the_four_limits`、`test_unconfirmed_claims_expire_and_give_the_quota_back`、`test_uploads_without_a_declaration_are_the_system_category`、`test_system_files_go_after_their_days`，真实 Synapse 上的 `tests/media/test_synapse_media.py`。确认只认发这个文件的事件：`test_the_confirming_event_must_be_the_one_the_file_was_sent_with`、真实 Synapse 上的 `test_a_file_is_confirmed_only_by_the_message_it_was_sent_with`。
 - 第 12 条：新建频道后本服务器的成员直接加入，其他服务器的成员收到邀请。5000 人的社群新建频道，本服务器的近 5000 人 11 到 13 分钟内全部进入，另一台服务器的成员几秒内收到邀请。证据：`test_reconciler.py::test_a_new_channel_takes_in_everyone_at_once`、`tests/e2e/wp2/test_federation.py::test_a_new_channel_invites_the_members_of_the_other_server`、验证报告 04 的“5000 人的社群新建频道”和“5000 人、30 个频道的社群”。
 - 第 7 条：改为申请后审核或仅限邀请后全部频道加密，之后新建的频道也加密；加密后改回自由加入被拒绝；对账器不代发已有频道的邀请，没发完的记在对账结果里；仅限邀请的社群，预览照常返回资料、没有入群问题，社群在另一台服务器上时一样。证据：`test_reconciler.py::test_switching_to_approval_encrypts_every_channel_and_keeps_new_members_waiting`、`test_reconciler.py::test_switching_to_invite_only_encrypts_every_channel_and_later_ones_too`、`test_layer1.py::test_an_encrypted_community_cannot_become_open_again`、`tests/community/test_preview.py::test_the_join_question_comes_only_while_the_community_takes_applications`、`tests/e2e/wp2/test_preview.py`。
-- 第 13 条：另一台服务器上的成员加入、被移出、拉黑、解除拉黑和被禁言，各频道一致，耗时和本服务器的成员相同。刚加入就被移出时，移出也送得到（报告 04 的发现 13）；他的服务器那时停着，或者后来从备份恢复过，也补得上（发现 19）。证据：`tests/e2e/wp2/test_federation.py::test_members_of_the_other_server_follow_the_space` 和 `test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server`、`tests/e2e/wp2/test_missed_removals.py`、验证报告 04 的表。
+- 第 13 条：另一台服务器上的成员加入、被移出、拉黑、解除拉黑和被禁言，各频道一致，耗时和本服务器的成员相同。刚加入就被移出时，移出也送得到（报告 04 的发现 13）；他的服务器那时停着，或者后来从备份恢复过，也补得上（发现 19）；社群所在的服务器从备份恢复过也一样（发现 22）。证据：`tests/e2e/wp2/test_federation.py::test_members_of_the_other_server_follow_the_space` 和 `test_a_removal_right_after_joining_everything_at_once_reaches_the_other_server`、`tests/e2e/wp2/test_missed_removals.py` 和 `test_recovery.py`、验证报告 04 的表。
 - 第 14 条：成员数和频道数都到上限（5000 人、30 个频道）的社群里，移出、禁言、任命等操作 3 到 9 秒，新成员 5 秒进完全部频道，重启后的全量对账不到 2 秒；一轮清除平时不到 1 秒，每天一次问遍全部房间的那一轮 5 到 9 秒，启动后的第一轮约 26 秒。证据：验证报告 04 的“5000 人、30 个频道的社群”、验证报告 06 的“一轮清除的耗时”。
 - 第 15 条：运营者关闭社群（WP10 的 #881），先冻结，到期才解散。冻结以后群主和管理员也不能发言和改设置，没有邀请的人进不来，成员看得到以前的内容、也能退出；别的服务器上的管理员这时写入的设置被改回；服务器重启以后仍然冻结。撤销以后权限、加入方式、成员和设置都和关闭以前一样；到期以后解散，对账器不再重建。证据：`tests/community/test_frozen.py`，真实 Synapse 上的 `tests/governance/test_synapse_closures.py::test_a_community_is_frozen_given_back_and_at_last_dissolved` 和 `tests/community/test_synapse_merges.py::test_a_frozen_community_stays_frozen_and_is_given_back_as_it_was`，两台服务器上的 `tests/e2e/wp10/closure.py`。
 - 第 11 条：删除群文件后额度恢复，文件在另一台服务器上时一样；没有管理权限的成员释放不了、也删不掉别人的文件；群主和管理员都能按声明列出社群的文件和每名成员的占用，并删除任何群文件。列出的是本服务器的账号声明的文件，每台服务器只统计自己的（“技术方案”页“文件的额度和到期”）。证据：`tests/media/test_media.py::test_an_admin_lists_and_releases_files_like_the_owner`、`test_a_deleted_message_takes_its_files_with_it`、`test_files_are_released_by_their_uploader_or_the_communitys_admins`，真实 Synapse 上的 `tests/media/test_synapse_media.py::test_a_deleted_message_takes_its_file_with_it`，`tests/e2e/wp2/test_files.py`。
@@ -253,6 +262,7 @@
 - 成员的服务器用以前的备份恢复过，备份之后他被移出了社群：要等他在社群里写了什么，他的服务器才会知道。在这之前他又受到邀请的话，接受不起作用，要先退出、再加入。自己退出的不能由别人重复，要他自己再退出一次（验证报告 04 的发现 19）。
 - 服务器重启的那几秒里，另一台服务器发给它的请求失败，Synapse 就对它退避 10 分钟（`destination_min_retry_interval` 的默认值），这段时间里那台服务器的用户加入重启的服务器上的社群立刻失败（502）。重启的服务器恢复向它发送时退避就解除，所以正式环境里通常很快恢复；两台服务器的测试里用资料查询清掉。配置基线里要不要调短，由 WP1 定。
 - 别的服务器落后了一截又接着说话时，从那条消息到补好之间（平常不到一秒，接连不断地来时最多一分钟），大家看到的是被撤回的样子；社群的服务器停着的话，要等它回来。升级以前就已经被撤回去的，查不出来（验证报告 04 的发现 21）。
+- 从备份恢复的服务器，别处没有第二份的补不回来：只有本服务器用户的社群和频道，备份之后建立的社群；备份之后解散的社群要再解散一次（验证报告 04 的发现 22）。
 - 另一台服务器的成员刚加入空间、还没收到频道邀请就自己加入频道时，可能被受限规则拒绝，App 要稍等重试，见 issue #76（WP6）。
 - 成员都退出了的社群不删副本，群文件和额度留着，和计划不同（按需求文档 R06-31 做）；这台服务器之后看不到群主删除文件（社群解散问得到）。是不是照计划删除，见 issue #137，等 G1 确认。
 - 确认文件时核对得了事件在不在声明的房间里、是不是声明者发的、有没有被删除，但加密的消息里是不是真带着这个文件核对不了，滥用的上限是四项额度。同一个账号的声明在一个进程里排队，Synapse 拆成多个进程时要改用数据库里的检查。
@@ -266,6 +276,7 @@
 - `community/restricted_joins.py` 换掉受限频道里找“谁能邀请”的两个方法，`community/withdrawals.py` 换掉撤回申请的一步，`community/crossings.py` 换掉改成员身份、请对方签邀请、给加入模板三步。真实 Synapse 上的 `tests/community/test_synapse_community.py` 跑得到前一个，后两个由每晚的 `tests/e2e/wp2/test_federation.py` 在两台服务器上跑。
 - `community/matrix.py`：不限速的成员操作、设备间消息、唤醒发往别的服务器的队列、按 `unsigned.replaces_state` 往回找进空间的那一条。`test_synapse_community.py` 跑得到，唤醒队列只有每晚的测试碰得到。
 - `community/merges.py` 和 `community/matrix.py` 里给它用的：写一个接在指定的事件后面、由指定的事件授权的事件（`create_event` 和 `handle_new_client_event`），房间状态的变化记录（`get_current_state_deltas_for_room_txn` 和它的缓存 `_curr_state_delta_stream_cache`），某个事件之后的状态，两边授权链的差（`get_auth_chain_difference`），按到达顺序翻页，`unsigned.replaces_state`。真实 Synapse 上的 `test_synapse_merges.py` 都跑得到，两台服务器上的 `tests/e2e/wp2/test_late_events.py` 每晚跑。怎样推算状态由房间版本定：换新的房间版本时，先看 `merges.py` 开头说的还成不成立。
+- `community/catch_up.py` 和 `community/recovery.py`：用“请给我一个加入的模板”（`make_join`）问出别的服务器上最新的事件，用 `backfill` 成页地取，逐条交给 `on_receive_pdu`，清除房间时用的锁，房间里的服务器按加入的先后排（`get_current_hosts_in_room_ordered`），收到事件时最先问模块的 `check_event_for_spam`。只有每晚的 `tests/e2e/wp2/test_recovery.py` 在真实的 Synapse 上跑。
 - `community/removals.py` 换掉“别的服务器问房间的事时，它的人在不在里面”这一道检查，和答它的五个函数（补消息、单个事件、房间状态的两种问法、授权链），还换掉补发时挑事件的函数（`per_destination_queue.py` 里的 `filter_events_for_server`）。单元测试拿 Synapse 自己的补发循环查后一个；其余只由每晚的 `tests/e2e/wp2/test_missed_removals.py` 跑到；里面的 `test_a_server_gets_what_came_before_the_removal_and_nothing_else` 把能问的都问一遍，升级以后多出来的问法要加进去。
 - `community/reminders.py`：绕过发往一台服务器的队列、直接发一批事件（`TransactionManager.send_new_transaction`），按 `unsigned.replaces_state` 往回找移出。也只有上面那个文件跑得到。
 - 建了一半的房间：Synapse 先存头两个事件，再一批存下其余的初始状态，而且是先问完模块（`check_event_allowed`）才存。`community/callbacks.py` 在这时记下社群，`community/reconciler.py` 据此认出没有建成的空间。每晚的 `tests/e2e/wp2/test_restart.py` 在建社群的中途杀掉服务器，查得到。
@@ -276,7 +287,7 @@
 
 ## 正在等什么
 
-在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了；第三阶段里不用等 G1 的也做完了，接着做第四阶段里不用等的，见“下一步”第 2 条。issue #137 等审核线程在 G1 汇总时确认。
+在等 G1。第一阶段做完了；第二阶段里不依赖未定接口的部分（建立社群、两种加入方式的跨服务器加入、频道消息的收发、加密社群里没发完的邀请的记录、文件的声明、上传时的核对和确认、社群预览、服务器可达性、申请结束的通知）也都做完了；第三阶段里不用等 G1 的也做完了，第四阶段里不用等的也做完了，见“下一步”第 2 条。issue #137 等审核线程在 G1 汇总时确认。
 
 ## 需要的真实凭据
 
