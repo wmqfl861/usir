@@ -13,6 +13,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type EvidenceItem, EvidenceList } from "./evidence.tsx";
+import { Foreign } from "./foreign.tsx";
 import type { KnownCommunityAnswer } from "./governance.ts";
 import type { Go } from "./places.ts";
 import {
@@ -538,7 +539,12 @@ function ReportDetails({
       {report.source_report_id !== undefined && (
         <p class="ids">{R.sourceId(report.source_report_id)}</p>
       )}
-      {report.comment !== undefined && <blockquote>{C.comment(report.comment)}</blockquote>}
+      {report.comment !== undefined && (
+        <blockquote>
+          {C.comment}
+          <Foreign text={report.comment} />
+        </blockquote>
+      )}
       {report.handed_over !== undefined && <HandedOverList items={report.handed_over} />}
       <EvidenceList
         evidence={shown ?? report.evidence}

@@ -78,8 +78,10 @@ def read(base, report):
 
 
 def names_nobody(report, copy):
-    """Whether a copy is there and leaves out who reported."""
-    return bool(copy) and report["reporter"] not in json.dumps(copy)
+    """Whether a copy is there and leaves out who reported: the name of the account, also
+    where it stands without the server."""
+    name = report["reporter"].removeprefix("@").partition(":")[0]
+    return bool(copy) and bool(name) and name not in json.dumps(copy)
 
 
 chat, whole = reported(HS1, "dm"), reported(HS2, "community")

@@ -814,7 +814,8 @@ export const COMMON_TEXT = {
   resolve: "处理完",
   reopen: "重新打开",
   note: (note: string) => `备注：${note}`,
-  comment: (text: string) => `举报人的说明：${text}`,
+  /** What the reporter wrote follows. */
+  comment: "举报人的说明：",
   evidence: (n: number) => `证据 ${n} 条`,
   checkedHere: "本服务器核对的",
   said: (server: string, result: string) => `${server} 说：${result}`,

@@ -271,11 +271,14 @@ class BlockedCommunities:
         name: str | None,
         note: str | None,
         now_ms: int,
+        *,
+        along: DatabaseRunner | None = None,
     ) -> tuple[BlockedCommunity, bool]:
-        """Adds the entry, or changes only its note; True when it is new."""
+        """Adds the entry, or changes only its note; True when it is new. ``along``: what
+        logs the change with it (``ActionLog.along``)."""
         if self._db is None:
             raise RuntimeError("no database")
-        result = await self._db.run_db_interaction(
+        result = await (along or self._db).run_db_interaction(
             "usir_governance_blocked_community_put",
             _put_txn,
             BlockedCommunity(space_id, server_name, name, note, now_ms),
@@ -284,10 +287,10 @@ class BlockedCommunities:
         await self.load()
         return result
 
-    async def delete(self, space_id: str) -> bool:
+    async def delete(self, space_id: str, *, along: DatabaseRunner | None = None) -> bool:
         if self._db is None:
             return False
-        deleted = await self._db.run_db_interaction(
+        deleted = await (along or self._db).run_db_interaction(
             "usir_governance_blocked_community_delete", _delete_txn, space_id
         )
         self._changes += 1
@@ -454,11 +457,11 @@ class BlockedCommunitiesAdmin:
         space_id = self._space_id(call)
         note = note_of(call)
         server_name, name = await self._describe(space_id)
-        community, added = await self._blocked.put(
-            space_id, server_name, name, note, self._clock_ms()
+        log = self._log.along(
+            who, lambda done: [("community.block" if done[1] else "community.note", space_id, note)]
         )
-        await self._log.record(
-            who, "community.block" if added else "community.note", space_id, note
+        community, added = await self._blocked.put(
+            space_id, server_name, name, note, self._clock_ms(), along=log
         )
         if added and self._on_blocked is not None:
             self._on_blocked(space_id)
@@ -486,7 +489,8 @@ class BlockedCommunitiesAdmin:
     async def delete(self, call: Call) -> tuple[int, dict[str, Any]]:
         who = actor(call)
         space_id = self._space_id(call)
-        if not await self._blocked.delete(space_id):
+        entry = ("community.unblock", space_id, None)
+        log = self._log.along(who, lambda deleted: [entry] if deleted else [])
+        if not await self._blocked.delete(space_id, along=log):
             raise SynapseError(404, "not blocked", Codes.NOT_FOUND)
-        await self._log.record(who, "community.unblock", space_id, None)
         return 200, {"v": 1}

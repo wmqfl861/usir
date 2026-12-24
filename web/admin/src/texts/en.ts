@@ -937,7 +937,7 @@ export const COMMON_TEXT = {
   resolve: "Resolve",
   reopen: "Reopen",
   note: (note: string) => `Note: ${note}`,
-  comment: (text: string) => `The reporter wrote: ${text}`,
+  comment: "The reporter wrote: ",
   evidence: (n: number) => `${count(n, "piece")} of evidence`,
   checkedHere: "checked by this server",
   said: (server: string, result: string) => `${server} says: ${result}`,
