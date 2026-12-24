@@ -405,6 +405,9 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   String get measurePhoneSettingsHelper => '和省电、自启动有关的，例如 自启动关-省电默认。改了设置就改一下';
 
   @override
+  String get measurePhoneSettingsOpen => '去手机的设置里改';
+
+  @override
   String measureNoticesOn(String time) {
     return '第一条消息一分钟后就来，先等它一下。然后关掉 App，照常用手机。到 $time 就测完了，那以后再回到这一页。';
   }
