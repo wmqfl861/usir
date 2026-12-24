@@ -485,9 +485,13 @@ fn encode_recovery_key(key: &[u8; 32]) -> String {
     groups.join(" ")
 }
 
+pub(super) fn is_recovery_key(text: &str) -> bool {
+    decode_recovery_key(text).is_ok()
+}
+
 /// The key of a recovery key, whitespace ignored.
-fn decode_recovery_key(key: &RecoveryKey) -> Result<[u8; 32]> {
-    let compact: String = key.expose().chars().filter(|c| !c.is_whitespace()).collect();
+fn decode_recovery_key(text: &str) -> Result<[u8; 32]> {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = base58_decode(&compact).ok_or_else(malformed)?;
     if bytes.len() != 35 || bytes[..2] != RECOVERY_KEY_PREFIX || bytes.iter().fold(0, |parity, byte| parity ^ byte) != 0
     {
@@ -582,7 +586,7 @@ fn open_key(id: &str, description: &Value, secret: &RecoverySecret) -> Result<Va
             };
             passphrase_material(salt, passphrase.expose())
         }
-        RecoverySecret::Key(key) => decode_recovery_key(key)?,
+        RecoverySecret::Key(key) => decode_recovery_key(key.expose())?,
     };
     let field = |field: &str| description[field].as_str().and_then(unb64).unwrap_or_default();
     let (iv, mac) = (field("iv"), field("mac"));
@@ -766,7 +770,7 @@ impl Server {
                 let info = json!({ "algorithm": PBKDF2, "salt": salt, "iterations": PBKDF2_ITERATIONS });
                 (material, Some(info))
             }
-            RecoverySecret::Key(key) => (decode_recovery_key(key)?, None),
+            RecoverySecret::Key(key) => (decode_recovery_key(key.expose())?, None),
         };
         let id = self.random_text();
         let iv = self.random_bytes()[..16].to_vec();
@@ -984,13 +988,22 @@ impl Server {
         RecoveryKey::new(encode_recovery_key(&self.random_bytes()))
     }
 
+    /// The default key with its description, if the app can use it.
+    fn usable_default_key(&self, user: &UserId) -> Option<(String, Value)> {
+        let key_id = self.default_key_id(user)?;
+        let description = self.description(user, &key_id).ok()??;
+        Some((key_id, description))
+    }
+
+    pub(super) fn recovery_takes_passphrase(&self, user: &UserId) -> bool {
+        let key = self.usable_default_key(user);
+        key.is_some_and(|(_, description)| description.get("passphrase").is_some())
+    }
+
     pub(super) fn recovery_state(&self, user: &UserId) -> RecoveryState {
-        let Some(key_id) = self.default_key_id(user) else {
+        let Some((key_id, _)) = self.usable_default_key(user) else {
             return RecoveryState::Disabled;
         };
-        if !matches!(self.description(user, &key_id), Ok(Some(_))) {
-            return RecoveryState::Disabled;
-        }
         let mut needed: Vec<&str> = CROSS_SIGNING.to_vec();
         if self
             .accounts
@@ -2009,11 +2022,10 @@ mod tests {
         assert_eq!(groups.len(), 12, "{text}");
         assert!(groups.iter().all(|group| group.len() == 4), "{text}");
         assert!(text.starts_with("Es"), "{text}");
-        let key = RecoveryKey::new(text.replace(' ', "\n"));
-        assert_eq!(decode_recovery_key(&key).unwrap(), [42; 32]);
+        assert_eq!(decode_recovery_key(&text.replace(' ', "\n")).unwrap(), [42; 32]);
         // One character more or less, or another one, breaks it.
         for typo in [format!("{text}A"), text[1..].to_owned(), text.replacen('E', "F", 1)] {
-            let err = decode_recovery_key(&RecoveryKey::new(typo)).unwrap_err();
+            let err = decode_recovery_key(&typo).unwrap_err();
             assert_eq!(err.code, codes::RECOVERY_KEY_MALFORMED);
         }
     }

@@ -207,6 +207,27 @@ void main() {
     expect(key('profile.serviceDevice'), findsOneWidget);
   });
 
+  testWidgets('says which communities are being closed', (tester) async {
+    final communities = TestCommunities(
+      views: [
+        communityIn(const CommunityState.member()),
+        communityIn(const CommunityState.member(), id: 'other'),
+      ],
+    );
+    await pumpPage(tester, signedIn(communities), const CommunitiesPage());
+    expect(find.text('社群正在关闭'), findsNothing);
+    communities.inside.close(dissolvesAtMs: dissolution);
+    await settle(tester);
+    expect(
+      find.descendant(of: row(hiking), matching: find.text('社群正在关闭')),
+      findsOneWidget,
+    );
+    expect(find.text('社群正在关闭'), findsOneWidget);
+    communities.inside.close(dissolvesAtMs: null);
+    await settle(tester);
+    expect(find.text('社群正在关闭'), findsNothing);
+  });
+
   testWidgets('marks an open community, however long the line gets', (
     tester,
   ) async {

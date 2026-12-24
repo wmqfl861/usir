@@ -792,6 +792,10 @@ void main() {
         NoSendReason.muted(untilMs: before(-const Duration(days: 1))),
         '你被禁言了，2026年7月2日 14:30 之后可以上传',
       ),
+      (
+        NoSendReason.communityClosing(dissolvesAtMs: dissolution),
+        '社群正在关闭，不能再上传群文件',
+      ),
     ]) {
       final now = withFiles([
         fileOf('map', '北线路线图.pdf'),

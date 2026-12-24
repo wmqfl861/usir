@@ -45,7 +45,7 @@ impl App {
     }
 
     /// Waits until the phone has set itself up as far as that.
-    async fn has_set_up(&self, how_far: SetUp) {
+    pub(super) async fn has_set_up(&self, how_far: SetUp) {
         let now = self.modules().await.set_up;
         eventually(move || *now.borrow() == Some(how_far)).await;
     }

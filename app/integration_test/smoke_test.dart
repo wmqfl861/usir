@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The smoke test of an app build on the Android emulator and the iOS
-// simulator: on the mock core, sign up in three ways, go through the three
-// tabs, change settings, log out and delete accounts, the same scenarios as
-// in test/.
+// simulator: on the mock core, sign up in three ways, keep a recovery key, go
+// through the three tabs, look at the account, change settings, log out and
+// delete accounts, the same scenarios as in test/.
 //
 //   flutter test integration_test/smoke_test.dart -d <device>
 
@@ -20,6 +20,7 @@ import '../test/scenarios/google_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
+import '../test/scenarios/see_own_account.dart';
 import '../test/support/mock_browser.dart';
 
 void main() {
@@ -35,6 +36,7 @@ void main() {
       address: 'me@example.org',
       code: code,
     );
+    await seeOwnAccount(tester);
     await changeSettings(tester);
     await changeLoginPassphrase(tester, code: code);
     await logOutAndDelete(tester);
@@ -42,6 +44,7 @@ void main() {
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
     await keySignUp(tester, MockUsirApp());
+    await seeOwnCode(tester);
     await deleteKeyIdentity(tester);
   });
 

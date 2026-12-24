@@ -629,6 +629,38 @@
   "@communitiesServiceDeviceText": {
     "description": "Explains communitiesServiceDevice."
   },
+  "communitiesClosing": "社群正在关闭",
+  "@communitiesClosing": {
+    "description": "For a community that the operator of its server is closing: title of what the pages about it say, and a line in the list of communities."
+  },
+  "communitiesClosingBanner": "服务器的运营者正在关闭这个社群，{time} 解散，在那之前可能撤销",
+  "@communitiesClosingBanner": {
+    "description": "Above the channels of a community that is being closed. The time is when it is dissolved.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      }
+    }
+  },
+  "communitiesClosingText": "服务器的运营者正在关闭它，{time} 解散，在那之前可能撤销。",
+  "@communitiesClosingText": {
+    "description": "Below communitiesClosing. The time is when the community is dissolved.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      }
+    }
+  },
+  "communitiesClosingInside": "现在谁也不能发言和改设置，以前的内容还能看。",
+  "@communitiesClosingInside": {
+    "description": "After communitiesClosingText, for a member."
+  },
+  "communitiesClosingOutside": "现在不能加入，也不能申请。",
+  "@communitiesClosingOutside": {
+    "description": "After communitiesClosingText, for somebody who wants to join."
+  },
   "communitiesServerDownText": "别的服务器上的成员之间还能聊天。加入、邀请和改设置，要等它恢复。",
   "@communitiesServerDownText": {
     "description": "Explains communitiesServerDown."
@@ -678,6 +710,10 @@
   "communitiesOwnerStays": "群主不能退出，要先把社群转让给别人，或者解散它。",
   "@communitiesOwnerStays": {
     "description": "On the page about a community that the user owns, in place of communitiesLeave."
+  },
+  "communitiesOwnerStaysClosing": "群主不能退出，不过现在就可以解散它。",
+  "@communitiesOwnerStaysClosing": {
+    "description": "In place of communitiesOwnerStays while the operator of the server is closing the community: it cannot be handed over then."
   },
   "communitiesNoChannels": "频道还没有准备好",
   "@communitiesNoChannels": {
@@ -926,6 +962,10 @@
   "communitiesFilesMutedAll": "已经全员禁言，只有群主和管理员可以上传",
   "@communitiesFilesMutedAll": {
     "description": "In place of communitiesFilesUpload."
+  },
+  "communitiesFilesClosing": "社群正在关闭，不能再上传群文件",
+  "@communitiesFilesClosing": {
+    "description": "In place of communitiesFilesUpload, while the operator of the server is closing the community."
   },
   "communitiesFilesMuted": "你被禁言了，{time} 之后可以上传",
   "@communitiesFilesMuted": {

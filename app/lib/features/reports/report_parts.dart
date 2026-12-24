@@ -271,6 +271,7 @@ class ReportedFilePage extends StatelessWidget {
       return AdminPage.custom(
         community: community,
         title: texts.reportsReportedFile,
+        whileClosing: true,
         body: channel?.roomId == null
             ? gone
             : GroupFilesView.only(

@@ -165,6 +165,7 @@ class _SettingPageState extends State<SettingPage> {
     return AdminPage(
       community: community,
       title: widget.title,
+      whileClosing: true,
       children: [
         ...widget.builder(context, community, locked: locked),
         Column(

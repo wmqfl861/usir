@@ -132,6 +132,10 @@
   "@meCodeUnderWay": {
     "description": "In place of the QR code while a key identity replaces its key"
   },
+  "meCodeUnreadable": "这台手机现在读不出这个账号的密钥，所以没有二维码。",
+  "@meCodeUnreadable": {
+    "description": "“我的二维码”页：手机的安全存储读不出密钥，或者密钥是更新版本的 App 存的。页面顶上的提醒说怎么办"
+  },
   "meCodeRenewing": "正在更新二维码，一会儿就好。",
   "@meCodeRenewing": {
     "description": "In place of the QR code while the core library renews it"

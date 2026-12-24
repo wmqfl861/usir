@@ -732,13 +732,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationMutedAll => '已经全员禁言，只有群主和管理员能发言';
 
   @override
-  String conversationMuted(String time) {
-    return '你被禁言了，$time 之后可以发言';
-  }
+  String get conversationCommunityClosing => '社群正在关闭，不能再发言';
 
   @override
-  String conversationCommunityClosing(String time) {
-    return '社群正在关闭，$time 解散，不能再发言';
+  String conversationMuted(String time) {
+    return '你被禁言了，$time 之后可以发言';
   }
 
   @override

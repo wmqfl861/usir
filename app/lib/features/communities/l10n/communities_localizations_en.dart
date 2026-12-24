@@ -536,6 +536,27 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The service account that set up this community should never have a device of its own, but now there is one: somebody logged in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
 
   @override
+  String get communitiesClosing => 'This community is being closed';
+
+  @override
+  String communitiesClosingBanner(String time) {
+    return 'The operator of its server is closing this community. It will be dissolved on $time, unless they call it off before then.';
+  }
+
+  @override
+  String communitiesClosingText(String time) {
+    return 'The operator of its server is closing it. It will be dissolved on $time, unless they call it off before then.';
+  }
+
+  @override
+  String get communitiesClosingInside =>
+      'Nobody can write in it or change its settings now. What was written before can still be read.';
+
+  @override
+  String get communitiesClosingOutside =>
+      'Nobody can join it or apply to it now.';
+
+  @override
   String get communitiesServerDownText =>
       'Members on other servers can still talk to each other. Joining, inviting and changing settings have to wait until it is back.';
 
@@ -574,6 +595,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesOwnerStays =>
       'The owner cannot leave without handing the community over or dissolving it.';
+
+  @override
+  String get communitiesOwnerStaysClosing =>
+      'The owner cannot leave, but can dissolve it right now.';
 
   @override
   String get communitiesNoChannels => 'The channels are not ready yet';
@@ -750,6 +775,10 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   @override
   String get communitiesFilesMutedAll =>
       'Everyone is muted: only the owner and the admins can upload';
+
+  @override
+  String get communitiesFilesClosing =>
+      'This community is being closed. Nobody can upload to it any more.';
 
   @override
   String communitiesFilesMuted(String time) {
