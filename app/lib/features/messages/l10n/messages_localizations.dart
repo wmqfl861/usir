@@ -147,7 +147,7 @@ abstract class MessagesLocalizations {
   /// **'免打扰'**
   String get messagesMuted;
 
-  /// What screen readers say for the number of unread messages of a chat.
+  /// What screen readers say for the number of unread messages of a chat, and at the Messages tab for how much waits there.
   ///
   /// In zh, this message translates to:
   /// **'{count} 条未读'**
