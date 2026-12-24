@@ -14,6 +14,7 @@ import XCTest
 ///     see <text>       only looks whether the system shows this text
 ///     badge <number>   looks for this number on the app's icon on the home
 ///                      screen, 0 for none
+///     front <app>      only looks whether the app with this ID is in front
 ///     home             leaves the app that is in front
 ///     end
 ///
@@ -47,6 +48,7 @@ final class Robot: XCTestCase {
     case "notice": return tap(element(with: text))
     case "see": return element(with: text).exists
     case "badge": return badge(is: Int(text) ?? 0)
+    case "front": return XCUIApplication(bundleIdentifier: text).state == .runningForeground
     case "home": XCUIDevice.shared.press(.home)
     case "end": break
     default: return false

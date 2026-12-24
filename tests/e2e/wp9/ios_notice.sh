@@ -68,6 +68,14 @@ start_robot
 xcrun simctl launch "$simulator" "$app" >/dev/null
 robot button Allow || fail 'the app does not ask whether it may show notifications'
 sleep 5
+# On a slow simulator the robot's press on the home button can take effect as late
+# as now, and leave the app that has opened in the meantime.
+bring_to_front() {
+  xcrun simctl launch "$simulator" "$app" >/dev/null
+  sleep 2
+  robot front "$app"
+}
+until_true 60 bring_to_front || fail 'the app does not stay in front'
 echo "after the user has allowed notifications: $(heard | tr '\n' ' ')"
 
 push '!seen:usir.test'
