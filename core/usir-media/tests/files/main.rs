@@ -4,7 +4,10 @@
 //! from the server into the archive: with the fake server, the archive in
 //! memory and a clock that only the tests move.
 
+mod bare;
 mod cipher;
 mod content;
 mod downloads;
+mod images;
 mod pictures;
+mod pixels;

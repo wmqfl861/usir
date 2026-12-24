@@ -67,6 +67,7 @@ MARKS = {
     "CC0-1.0": r"cc0 1\.0 universal",
     "Unlicense": "this is free and unencumbered software released into the public domain",
     LLVM: r"llvm exceptions to the apache 2\.0 license",
+    "IJG": "this software is based in part on the work of the independent jpeg group",
 }
 #: How long the copyright line of a file can be that has nothing else besides a licence's text.
 BESIDES = 200

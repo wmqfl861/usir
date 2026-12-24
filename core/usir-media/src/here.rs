@@ -9,8 +9,8 @@ use usir_types::{ConversationId, ErrorKind, MessageId, Result, UsirError};
 
 use crate::picture::Picture;
 
-/// How large a small version of an image is at most, in bytes: a PNG of
-/// [`SMALL_SIDE`](crate::picture::SMALL_SIDE) that does not get any smaller.
+/// How large a small version of an image is at most, in bytes: a PNG file of
+/// 800 by 800 pixels that does not get any smaller.
 pub(crate) const MAX_SMALL_BYTES: u64 = 3 << 20;
 
 /// Which of `messages` have their file here.
