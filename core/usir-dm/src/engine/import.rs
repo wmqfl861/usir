@@ -285,7 +285,7 @@ impl Import<'_> {
         let is_active = chat.state == ChatState::Active;
         self.chats.push(chat.to_record());
         let delivery = self.delivery_of(&theirs.id).await?.as_ref().filter(|_| is_active);
-        Ok(Some(delivery.map_or(0, |delivery| delivery.from_backup() as u64)))
+        Ok(Some(delivery.map_or(0, |delivery| delivery.waiting_for_user() as u64)))
     }
 }
 

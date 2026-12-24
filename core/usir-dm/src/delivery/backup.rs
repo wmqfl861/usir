@@ -57,7 +57,7 @@ impl Saved {
     }
 
     /// How many messages wait for the user.
-    pub fn from_backup(&self) -> usize {
+    pub fn waiting_for_user(&self) -> usize {
         let entries = self.0.outgoing.iter();
         entries.filter(|entry| entry.slot == Slot::FromBackup).count()
     }
