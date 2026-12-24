@@ -34,9 +34,6 @@ android {
 
     compileSdk = 36
 
-    // The NDK of the app (android/app/build.gradle.kts).
-    ndkVersion = android.ndkVersion
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
