@@ -1302,6 +1302,21 @@ impl Recovery<'_> {
         self.take_current(&cross_signing, &backup_keys).await
     }
 
+    /// Takes the key of the current key backup, if another device of the
+    /// account has sent it to this one, which holds the private keys.
+    /// matrix-sdk does so when it arrives; when it cannot ask the server for
+    /// the key backup at that moment, it leaves the key where it is until the
+    /// app starts again.
+    pub(crate) async fn take_sent_backup_key(&self) -> Result<()> {
+        let sent = self.store.get_secrets_from_inbox(&SecretName::RecoveryKey).await;
+        let sent = sent.map_err(|e| store_error("read the backup keys of other devices", e))?;
+        if sent.is_empty() {
+            return Ok(());
+        }
+        let cross_signing = self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?;
+        self.take_current(&cross_signing.private, &sent).await.map(drop)
+    }
+
     /// Fails unless `keys` (master, self-signing, user-signing), which come
     /// from a file, are those of the identity whose private keys this device
     /// held last, or it has held none yet. Asks no server: one that wants to

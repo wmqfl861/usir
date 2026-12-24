@@ -92,6 +92,8 @@ struct State {
     /// How often a phone has asked the same before when it gets no answer, and
     /// whether the server heard it then.
     breaks: Option<(usize, bool)>,
+    /// Requests about this get no answer.
+    lost: Option<&'static str>,
 }
 
 /// A homeserver on a local port with one account, which has no rooms.
@@ -322,7 +324,10 @@ impl Server {
             };
             let same = |asked: &&Asked| asked.by == request.phone && asked.what == what;
             let before = state.asked.iter().filter(same).count();
-            let breaks = state.breaks.filter(|(at, _)| *at == before);
+            let breaks = match state.lost == Some(&*what) {
+                true => Some((before, false)),
+                false => state.breaks.filter(|(at, _)| *at == before),
+            };
             state.asked.push(Asked {
                 by: request.phone.clone(),
                 what,
@@ -825,6 +830,33 @@ fn a_backup_key_that_nobody_has_is_not_waited_for() {
             new.sync().await;
             assert_eq!(both.new.state(), state);
         }
+    });
+}
+
+/// The new phone cannot ask the server which key backup there is just when
+/// the key of it arrives. It takes the key afterwards, and says only then that
+/// it is done.
+#[test]
+fn a_backup_key_is_not_forgotten_when_the_connection_breaks() {
+    usir_testkit::block_on(async {
+        let server = Server::start();
+        let (old, new) = phones(&server).await;
+        let both = compare(&old, &new).await;
+        server.hold_the_keys_back();
+        both.confirm().await;
+        sync_until([&new, &old], "the keys", || server.readers().len() == 4).await;
+        server.let_go();
+        server.state().lost = Some("room_keys/version");
+        new.sync().await;
+        assert!(new.holds_the_identity().await);
+        assert_eq!(both.new.state(), VerificationState::WaitingForOther);
+        server.state().lost = None;
+        new.sync().await;
+        assert_eq!(both.new.state(), VerificationState::Done);
+        let [ours, theirs] = [&new, &old].map(|phone| phone.client.export_private_keys());
+        let ours = ours.await.expect("keys");
+        assert!(ours.key_backup.is_some());
+        assert_eq!(ours, theirs.await.expect("keys"));
     });
 }
 

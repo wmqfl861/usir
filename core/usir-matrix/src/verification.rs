@@ -689,8 +689,15 @@ impl Verifier {
         if !(own.device_signed && own.has_private_keys) {
             return Ok(None);
         }
-        let backup = recovery.current_backup().await?;
-        if is_all || backup.is_none() || recovery.held_backup_key(backup.as_ref()).await?.is_some() {
+        let Some(backup) = recovery.current_backup().await? else {
+            return Ok(Some(VerificationState::Done));
+        };
+        let mut backup_key = recovery.held_backup_key(Some(&backup)).await?;
+        if backup_key.is_none() {
+            recovery.take_sent_backup_key().await?;
+            backup_key = recovery.held_backup_key(Some(&backup)).await?;
+        }
+        if is_all || backup_key.is_some() {
             return Ok(Some(VerificationState::Done));
         }
         let now = self.now();
