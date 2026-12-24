@@ -9,11 +9,13 @@ import '../frb_generated.dart';
 import 'error.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
 import 'task.dart';
+part 'diagnostics.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `made_up`, `new`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `made_up`, `new`, `new`, `of`, `phone`, `require_test_account`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DiagnosticsApi>>
 abstract class DiagnosticsApi implements RustOpaqueInterface {
@@ -22,6 +24,11 @@ abstract class DiagnosticsApi implements RustOpaqueInterface {
 
   /// Deletes the archive of [`Self::fill_archive`] without measuring it.
   Future<void> discardArchive();
+
+  /// Ends the tests: the account of [`Self::prepare_test_account`] logs out,
+  /// and nothing of it stays on the phone, nor of a test of the notices. The
+  /// app takes the results first.
+  Future<void> endTestAccount();
 
   /// Fills an archive with `messages` made-up messages and takes in some
   /// more one by one, the first half of measuring an archive. A million need
@@ -47,6 +54,77 @@ abstract class DiagnosticsApi implements RustOpaqueInterface {
     required int rounds,
     required int gapS,
   });
+
+  /// Connects to the phone with the account `user_id`, which is waiting, as
+  /// direct chats do, `rounds` times one after the other. The steps are in
+  /// `core/usir-measure/src/direct.rs`; a connection that fails is a result,
+  /// not an error of the task. The task ends with
+  /// `USIR_DIAGNOSTICS_NOBODY_THERE` (`Unavailable`) when the other phone does
+  /// not answer any more. Fails with `USIR_CLIENT_NO_SESSION` before
+  /// [`Self::prepare_test_account`].
+  Future<MeasurementTask> measureDirect({
+    required String userId,
+    required int rounds,
+  });
+
+  /// How the messages have come until now, the oldest first: how long after
+  /// the server had sent it the phone heard of each. One that it has not
+  /// heard of after 15 minutes has the error `missing`; those that may still
+  /// come are left out. Asks the server. Fails with
+  /// `USIR_CLIENT_NOT_FOUND` before [`Self::start_notice_test`].
+  Future<List<Measurement>> measureNotices();
+
+  /// Asks the phone with the account `user_id`, which is waiting
+  /// ([`Self::wait_for_phones`]), which network it is in. Fails with
+  /// `USIR_DIAGNOSTICS_NOBODY_THERE` (`Unavailable`) when it does not answer
+  /// within half a minute, and with `USIR_CLIENT_NO_SESSION` before
+  /// [`Self::prepare_test_account`].
+  Future<TestNetwork> meetPhone({required String userId});
+
+  /// How far the test of the notices is: whether they come while nobody
+  /// looks at the phone, and how late.
+  Future<NoticeTest> noticeTest();
+
+  /// Makes an account on the server called `server`, for the tests only, and
+  /// logs in to it; does nothing when it is logged in. `invite_code` for a
+  /// server that asks for one. Takes seconds.
+  ///
+  /// Fails with `USIR_DIAGNOSTICS_ACCOUNT_IN_USE` (`Conflict`) when
+  /// somebody uses this app: a test never touches their account. Otherwise
+  /// fails as `AuthApi::register_key_identity`.
+  Future<void> prepareTestAccount({required String server, String? inviteCode});
+
+  /// Has the server send this phone `messages` messages, at most 100, the
+  /// first one in a minute and the others by chance over the next `minutes`:
+  /// another account, made for this, leaves them there. The tester closes the
+  /// app and uses the phone as always (`PushApi`). The phone writes down when
+  /// it hears of each. Takes the place of a test that was not ended.
+  ///
+  /// Fails with `USIR_CLIENT_INVALID_INPUT` for more than 100 messages, with
+  /// `USIR_CLIENT_NO_SESSION` before [`Self::prepare_test_account`], and with
+  /// `USIR_DIAGNOSTICS_NOTHING_LATER` (`Unsupported`) when the server does
+  /// not send messages at a later time: the operator has to allow that
+  /// (`max_event_delay_duration` of Synapse).
+  Future<void> startNoticeTest({
+    required NoticeTestWay way,
+    required int messages,
+    required int minutes,
+    String? inviteCode,
+  });
+
+  /// The ID of the account that [`Self::prepare_test_account`] made, while it
+  /// is logged in. The tester with the other phone needs it for
+  /// [`Self::measure_direct`].
+  Future<String?> testAccount();
+
+  /// Waits for other phones that measure how they connect to this one
+  /// ([`Self::measure_direct`]), and connects to each that asks, until it is
+  /// cancelled. They hear `network`, this phone's, and its addresses. It has
+  /// no results; `done` of its progress counts the connections that came up.
+  ///
+  /// The app has to stay in front. Fails with `USIR_CLIENT_NO_SESSION` before
+  /// [`Self::prepare_test_account`].
+  Future<MeasurementTask> waitForPhones({required TestNetwork network});
 }
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MeasurementTask>>
@@ -88,7 +166,8 @@ class Measurement {
   /// The round it belongs to, from 1.
   final int round;
 
-  /// The step, a fixed name such as `tls` or `archive_open`.
+  /// The step, a fixed name such as `tls`, `archive_open`, `p2p_direct` or
+  /// `notice_google`.
   final String step;
 
   /// How long it took, in milliseconds; when it failed, how long that took.
@@ -136,4 +215,68 @@ class Measurement {
           endedAtMs == other.endedAtMs &&
           family == other.family &&
           error == other.error;
+}
+
+@freezed
+sealed class NoticeTest with _$NoticeTest {
+  const NoticeTest._();
+
+  /// There is none.
+  const factory NoticeTest.none() = NoticeTest_None;
+
+  /// The account for the tests is logged in, so that the phone can register
+  /// for the way that the tester wants.
+  const factory NoticeTest.prepared() = NoticeTest_Prepared;
+
+  /// The messages come, or all have come, and nobody has ended it yet.
+  const factory NoticeTest.started({
+    /// How the phone hears of the messages.
+    required NoticeTestWay way,
+
+    /// How many there will be.
+    required int messages,
+
+    /// When it is over, milliseconds since the Unix epoch: the last one
+    /// has come by then, or counts as lost.
+    required PlatformInt64 untilMs,
+  }) = NoticeTest_Started;
+}
+
+/// How a phone hears of messages while a test of the notices goes on. The
+/// app chooses it, as always (`app/lib/platform/push.dart`), and says here
+/// what the results are about.
+enum NoticeTestWay {
+  /// Apple's push service.
+  apple,
+
+  /// Google's.
+  google,
+
+  /// The user's UnifiedPush distributor.
+  unifiedPush,
+
+  /// The app stays connected to the server.
+  ownConnection,
+}
+
+/// The network that a phone is in, as its tester describes it.
+class TestNetwork {
+  /// Such as `移动-5G-广州`. Of the other phone's the first 40 characters.
+  final String name;
+
+  /// Whether it is in mainland China.
+  final bool inMainland;
+
+  const TestNetwork({required this.name, required this.inMainland});
+
+  @override
+  int get hashCode => name.hashCode ^ inMainland.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TestNetwork &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          inMainland == other.inMainland;
 }

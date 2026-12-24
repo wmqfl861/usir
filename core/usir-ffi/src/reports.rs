@@ -3,62 +3,242 @@
 //! What C1 hands in to the operators of servers ([`crate::api::reports`]),
 //! as the account's server takes it, and what that answers.
 
-use usir_types::server_api::reports::{MAX_COMMENT, MAX_EVIDENCE};
-use usir_types::{UsirError, server_api};
+use usir_core::online::Modules;
+use usir_dm::delivery::is_copy;
+use usir_dm::engine::ChatState;
+use usir_dm::view::ChatView;
+use usir_types::archive::MessageRecord;
+use usir_types::error::ErrorParams;
+use usir_types::matrix::RoomEvent;
+use usir_types::matrix::codes::EVENT_NOT_AS_SHOWN;
+use usir_types::server_api::reports::{MAX_COMMENT, MAX_DIRECT_BODY, MAX_EVIDENCE};
+use usir_types::server_api::{DirectMessage, Evidence};
+use usir_types::{Archive, ErrorKind, MessageId, RoomId, Timestamp, UsirError, server_api};
 
 use crate::api::reports;
+use crate::chats;
 use crate::communities::{named, same_names};
+use crate::core::Core;
 
-/// What a report is about. The messages in it are no part of that.
-pub(crate) fn target(target: &reports::OperatorReportTarget) -> Result<server_api::ReportTarget, UsirError> {
-    match target {
-        reports::OperatorReportTarget::Community { community_id, .. } => {
-            Ok(server_api::ReportTarget::Community(named(community_id)?))
-        }
-        reports::OperatorReportTarget::Chat { .. } => {
-            Err(UsirError::unsupported("private chats cannot be reported yet"))
-        }
-    }
+/// A message that goes with a report was taken back or is another one at the
+/// server.
+const MESSAGE_DIFFERS: &str = "USIR_REPORT_MESSAGE_DIFFERS";
+
+/// Who would get a report.
+pub(crate) async fn recipients(
+    core: &Core,
+    target: reports::OperatorReportTarget,
+    forward: bool,
+) -> Result<Vec<reports::OperatorRecipient>, UsirError> {
+    let asked = core.online.with(|modules| async move {
+        let target = match target {
+            reports::OperatorReportTarget::Community { community_id, .. } => community(&community_id)?,
+            reports::OperatorReportTarget::Chat { chat_id, .. } => Chat::read(&modules, chat_id).await?.target(),
+        };
+        modules.login.server.report_operators(&target, forward).await
+    });
+    Ok(operators(asked.await?))
 }
 
-/// A report to hand in.
-pub(crate) fn new_report(report: reports::OperatorReport) -> Result<server_api::NewReport, UsirError> {
-    let messages = match &report.target {
+/// Hands a report in, with its messages.
+pub(crate) async fn submit(
+    core: &Core,
+    report: reports::OperatorReport,
+) -> Result<reports::OperatorReceipt, UsirError> {
+    let reports::OperatorReport {
+        target,
+        reason,
+        comment,
+        forward,
+    } = report;
+    let messages = match &target {
         reports::OperatorReportTarget::Community { messages, .. } => messages.len(),
         reports::OperatorReportTarget::Chat { message_ids, note, .. } => message_ids.len() + usize::from(*note),
     };
     if messages > MAX_EVIDENCE {
         return Err(UsirError::invalid_input("too many messages"));
     }
-    let comment = report.comment.as_deref().map(str::trim);
-    let comment = comment.filter(|comment| !comment.is_empty());
+    let comment = comment.as_deref().map(str::trim).filter(|comment| !comment.is_empty());
     if comment.is_some_and(|comment| comment.chars().count() > MAX_COMMENT) {
         return Err(UsirError::invalid_input("the comment is too long"));
     }
-    let target = target(&report.target)?;
-    if messages > 0 {
-        return Err(UsirError::unsupported("messages cannot go with a report yet"));
-    }
-    Ok(server_api::NewReport {
-        target,
-        reason: report.reason.into(),
-        comment: comment.map(str::to_owned),
-        evidence: Vec::new(),
-        forward: report.forward,
+    let comment = comment.map(str::to_owned);
+    let handed_in = core.online.with(|modules| async move {
+        let (target, cited) = match target {
+            reports::OperatorReportTarget::Community { community_id, messages } => {
+                let target = community(&community_id)?;
+                if !messages.is_empty() {
+                    return Err(UsirError::unsupported(
+                        "messages of channels cannot go with a report yet",
+                    ));
+                }
+                (target, Vec::new())
+            }
+            reports::OperatorReportTarget::Chat {
+                chat_id,
+                message_ids,
+                note,
+            } => {
+                let chat = Chat::read(&modules, chat_id).await?;
+                let mut cited = Vec::with_capacity(messages);
+                for id in message_ids {
+                    cited.push(chat.message(id).await?);
+                }
+                if note {
+                    cited.push(chat.note()?);
+                }
+                (chat.target(), cited)
+            }
+        };
+        let (ids, evidence): (Vec<_>, _) = cited.into_iter().map(|cited| (cited.id, cited.evidence)).unzip();
+        let report = server_api::NewReport {
+            target,
+            reason: reason.into(),
+            comment,
+            evidence,
+            forward,
+        };
+        let receipt = modules.login.server.submit_report(&report).await?;
+        Ok((receipt, ids))
+    });
+    let (receipt, ids) = handed_in.await?;
+    let checks = ids.into_iter().zip(receipt.evidence);
+    let of_message = |(id, found): (Option<String>, server_api::EvidenceResult)| {
+        Some(reports::EvidenceCheck {
+            message_id: id?,
+            result: found.into(),
+        })
+    };
+    Ok(reports::OperatorReceipt {
+        report_id: receipt.report_id,
+        recipients: operators(receipt.operators),
+        messages: checks.filter_map(of_message).collect(),
     })
 }
 
-/// What became of a report without messages.
-pub(crate) fn receipt(receipt: server_api::ReportReceipt) -> reports::OperatorReceipt {
-    reports::OperatorReceipt {
-        report_id: receipt.report_id,
-        recipients: recipients(receipt.operators),
-        messages: Vec::new(),
+fn community(community_id: &str) -> Result<server_api::ReportTarget, UsirError> {
+    Ok(server_api::ReportTarget::Community(named(community_id)?))
+}
+
+/// What the user picked for a report, as the server takes it.
+struct Cited {
+    /// The message; `None` for the note of a request, which is none yet.
+    id: Option<String>,
+    /// One message.
+    evidence: Evidence,
+}
+
+/// A private chat that the user reports.
+struct Chat<'a> {
+    modules: &'a Modules,
+    view: ChatView,
+    room_id: RoomId,
+}
+
+impl<'a> Chat<'a> {
+    async fn read(modules: &'a Modules, chat_id: String) -> Result<Self, UsirError> {
+        let view = chats::read(modules, chat_id).await?;
+        let record = modules.archive.conversation(&view.id).await?;
+        let room_id = record.and_then(|record| record.room_id);
+        Ok(Self {
+            modules,
+            view,
+            room_id: room_id.ok_or_else(|| UsirError::not_found("the private chat has no room"))?,
+        })
+    }
+
+    fn target(&self) -> server_api::ReportTarget {
+        server_api::ReportTarget::Chat {
+            room_id: self.room_id.clone(),
+            user_id: self.view.peer.clone(),
+        }
+    }
+
+    /// A message of the other account. The operators go by the server's copy
+    /// and get the key that opens it. Without one they can only be told what
+    /// this phone has: for what went from phone to phone, for what the server
+    /// has deleted by now, and for what this phone has no key of.
+    async fn message(&self, id: String) -> Result<Cited, UsirError> {
+        let Modules { archive, login, .. } = self.modules;
+        let message = archive.message(&self.view.id, &MessageId::new(id.as_str())).await?;
+        let message = message.filter(|message| !message.is_note());
+        let message = message.ok_or_else(|| UsirError::not_found("no such message"))?;
+        if message.sender != self.view.peer {
+            return Err(UsirError::invalid_input(
+                "only messages of the other account can be reported",
+            ));
+        }
+        let room_id = self.room_id.clone();
+        let evidence = match (&message.event_id, message.recalled_by()) {
+            (None, None) => direct(message.timestamp, text(&message)),
+            // Nothing of it is left, neither here nor there.
+            (None, Some(_)) => return Err(differs(id)),
+            (Some(event), Some(_)) => Evidence::Plain {
+                room_id,
+                events: vec![event.clone()],
+            },
+            (Some(event), None) => {
+                let events = std::slice::from_ref(event);
+                let is_it = |copy: &RoomEvent| is_copy(copy, &message);
+                match login.device.crypto.message_keys(&room_id, events, &is_it).await {
+                    Ok(messages) => Evidence::Encrypted { room_id, messages },
+                    Err(error) if error.code == EVENT_NOT_AS_SHOWN => return Err(differs(id)),
+                    Err(error) if matches!(error.kind, ErrorKind::NotFound | ErrorKind::InvalidInput) => {
+                        direct(message.timestamp, text(&message))
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        Ok(Cited { id: Some(id), evidence })
+    }
+
+    /// The note of a request that waits for the user's answer. It came from
+    /// phone to phone.
+    fn note(&self) -> Result<Cited, UsirError> {
+        let request = self.view.request.as_ref();
+        let note = request.and_then(|request| Some((request.at, request.note.as_ref()?)));
+        let (at, note) = note.ok_or_else(|| UsirError::not_found("no request with a note"))?;
+        if self.view.state != ChatState::Incoming {
+            return Err(UsirError::invalid_input(
+                "only the note of the other account can be reported",
+            ));
+        }
+        Ok(Cited {
+            id: None,
+            evidence: direct(at, &note.text),
+        })
     }
 }
 
+/// What the message says; of a picture or a file its name.
+fn text(message: &MessageRecord) -> &str {
+    message.content["body"].as_str().unwrap_or_default()
+}
+
+/// Something that nobody but this phone says the other account wrote.
+fn direct(ts: Timestamp, body: &str) -> Evidence {
+    Evidence::Direct(vec![DirectMessage {
+        from_reported: true,
+        ts,
+        body: body.chars().take(MAX_DIRECT_BODY).collect(),
+    }])
+}
+
+fn differs(message_id: String) -> UsirError {
+    let error = UsirError::new(
+        ErrorKind::Conflict,
+        MESSAGE_DIFFERS,
+        "the server has another message than the one shown",
+    );
+    error.with_params(ErrorParams {
+        message_id: Some(message_id),
+        ..ErrorParams::default()
+    })
+}
+
 /// Those who get a report.
-pub(crate) fn recipients(operators: Vec<server_api::ReportOperator>) -> Vec<reports::OperatorRecipient> {
+fn operators(operators: Vec<server_api::ReportOperator>) -> Vec<reports::OperatorRecipient> {
     let shown = |operator: server_api::ReportOperator| reports::OperatorRecipient {
         kind: match operator.kind {
             server_api::OperatorKind::OwnServer => reports::OperatorKind::OwnServer,
@@ -78,18 +258,29 @@ same_names! {
     usir_types::ReportReason => reports::ReportReason {
         Spam, Scam, Harassment, Hate, Violence, Sexual, Minors, Illegal, Impersonation, Other,
     }
+    server_api::EvidenceResult => reports::EvidenceResult {
+        Verified, Failed, NotFound, Unverified,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::json;
+    use usir_core::SystemClock;
+    use usir_types::archive::{Mutation, RecalledBy, TimelineNote};
     use usir_types::error_codes::USIR_GOVERNANCE_TARGET_INVALID;
-    use usir_types::{CommunityRef, ErrorKind, JoinMode, RoomId};
+    use usir_types::{Clock, CommunityRef, ConversationId, EventId, JoinMode, UserId};
 
     use super::*;
+    use crate::api::chats::{ChatTarget, ChatsApi, NewChat};
     use crate::api::reports::{
-        ChannelMessage, OperatorKind, OperatorRecipient, OperatorReport, OperatorReportTarget, ReportReason, ReportsApi,
+        ChannelMessage, EvidenceCheck, EvidenceResult, OperatorKind, OperatorRecipient, OperatorReport,
+        OperatorReportTarget, ReportReason, ReportsApi,
     };
-    use crate::session::tests::World;
+    use crate::session::tests::{Phone, World};
 
     const ELSEWHERE: &str = "other.usir.test";
 
@@ -215,8 +406,8 @@ mod tests {
             (with(21), ErrorKind::InvalidInput),
             (with(20), ErrorKind::Unsupported),
             (chat(20, true), ErrorKind::InvalidInput),
-            (chat(20, false), ErrorKind::Unsupported),
-            (chat(0, true), ErrorKind::Unsupported),
+            (chat(20, false), ErrorKind::NotFound),
+            (chat(0, true), ErrorKind::NotFound),
         ] {
             let error = api.submit(refused.clone()).await.unwrap_err();
             assert_eq!(error.kind, kind, "{refused:?}");
@@ -227,8 +418,305 @@ mod tests {
         ] {
             assert_eq!(error.code, USIR_GOVERNANCE_TARGET_INVALID);
         }
+        let no_chat = api.recipients(chat(0, false).target, true).await.unwrap_err();
+        assert_eq!(no_chat.kind, ErrorKind::NotFound);
         assert_eq!(world.server.reports(), []);
         api.submit(commented(1000)).await.unwrap();
+    }
+
+    const NOTE: &str = "在吗";
+
+    /// A private chat that Alice asked Bob for, on the phones of both.
+    struct Asked {
+        world: World,
+        alice: Phone,
+        bob: Phone,
+        /// The accounts of the two.
+        users: [String; 2],
+        id: String,
+    }
+
+    impl Asked {
+        async fn new() -> Self {
+            let world = World::new();
+            let [(alice, a), (bob, b)] = [logged_in(&world, "alice").await, logged_in(&world, "bob").await];
+            let request = NewChat {
+                target: ChatTarget::User { user_id: b.clone() },
+                note: Some(NOTE.to_owned()),
+                note_via_server_confirmed: false,
+            };
+            let id = ChatsApi::new(alice.core.clone()).start_chat(request).await.unwrap();
+            let asked = Self {
+                world,
+                alice,
+                bob,
+                users: [a, b],
+                id,
+            };
+            asked.is(&asked.bob, ChatState::Incoming).await;
+            asked
+        }
+
+        /// The same, and Bob has agreed.
+        async fn accepted() -> Self {
+            let asked = Self::new().await;
+            asked.accept().await;
+            asked
+        }
+
+        async fn accept(&self) {
+            let chats = ChatsApi::new(self.bob.core.clone());
+            chats.accept_request(self.id.clone(), false).await.unwrap();
+            for phone in [&self.alice, &self.bob] {
+                self.is(phone, ChatState::Active).await;
+            }
+        }
+
+        /// Waits until the chat is so on `phone`.
+        async fn is(&self, phone: &Phone, state: ChatState) -> ChatView {
+            let modules = modules(phone).await;
+            for _ in 0..2000 {
+                match chats::read(&modules, self.id.clone()).await {
+                    Ok(chat) if chat.state == state => return chat,
+                    _ => SystemClock.sleep(Duration::from_millis(5)).await,
+                }
+            }
+            panic!("the chat does not become {state:?}");
+        }
+
+        async fn room(&self) -> RoomId {
+            let modules = modules(&self.bob).await;
+            Chat::read(&modules, self.id.clone()).await.unwrap().room_id
+        }
+
+        /// Alice writes that through the server. Gives it as Bob's phone has
+        /// it.
+        async fn writes(&self, number: u8, body: &str) -> MessageRecord {
+            let id = message_id(number);
+            let clock = self.world.clock.now();
+            let content = json!({
+                "msgtype": "m.text",
+                "body": body,
+                "org.usir.dm": { "v": 1, "id": id, "seq": number, "epoch": 1, "clock": clock },
+            });
+            let matrix = modules(&self.alice).await.login.device.matrix;
+            matrix
+                .send_message(&self.room().await, "org.usir.dm.msg", content)
+                .await
+                .unwrap();
+            let (archive, chat) = (modules(&self.bob).await.archive, ConversationId::new(self.id.as_str()));
+            for _ in 0..2000 {
+                if let Some(message) = archive.message(&chat, &id).await.unwrap() {
+                    return message;
+                }
+                SystemClock.sleep(Duration::from_millis(5)).await;
+            }
+            panic!("the message does not come");
+        }
+
+        /// Puts a message into the archive of Bob's phone.
+        async fn keeps(&self, message: &MessageRecord) {
+            let archive = modules(&self.bob).await.archive;
+            archive
+                .commit(vec![Mutation::PutMessage(message.clone())])
+                .await
+                .unwrap();
+        }
+
+        /// A report with these messages, and with the note of the request.
+        fn report(&self, messages: &[MessageId], note: bool) -> OperatorReport {
+            OperatorReport {
+                target: OperatorReportTarget::Chat {
+                    chat_id: self.id.clone(),
+                    message_ids: messages.iter().map(ToString::to_string).collect(),
+                    note,
+                },
+                reason: ReportReason::Harassment,
+                comment: None,
+                forward: true,
+            }
+        }
+    }
+
+    /// Somebody who can be written to.
+    async fn logged_in(world: &World, name: &str) -> (Phone, String) {
+        let phone = world.phone().await;
+        let (_, user) = phone.log_in(world, &format!("{name}@mail.test")).await;
+        modules(&phone).await.identity.set_up().await.unwrap();
+        (phone, user.unwrap())
+    }
+
+    async fn modules(phone: &Phone) -> Modules {
+        phone.core.online.with(|modules| async { Ok(modules) }).await.unwrap()
+    }
+
+    fn message_id(number: u8) -> MessageId {
+        MessageId::new(format!("019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f{number:02x}"))
+    }
+
+    /// The operators read what the user picked, and are told what of it
+    /// nobody else can confirm.
+    #[tokio::test]
+    async fn the_messages_of_a_private_chat_go_with_a_report() {
+        let chat = Asked::accepted().await;
+        let sent = chat.writes(1, "one").await;
+        let (deleted, mut recalled) = (chat.writes(2, "two").await, chat.writes(3, "three").await);
+        let room = chat.room().await;
+        let event_of = |message: &MessageRecord| message.event_id.clone().unwrap();
+        let alices = modules(&chat.alice).await.login.device.matrix;
+        alices.redact(&room, &event_of(&deleted)).await.unwrap();
+        recalled.recall(RecalledBy::Sender);
+        // This one went from phone to phone.
+        let mut long = MessageRecord {
+            id: message_id(4),
+            event_id: None,
+            timestamp: Timestamp::from_millis(5),
+            ..sent.clone()
+        };
+        long.content["body"] = json!("好".repeat(MAX_DIRECT_BODY + 1));
+        // The server does not have this one any more.
+        let mut old = MessageRecord {
+            id: message_id(5),
+            event_id: Some(EventId::new("$old")),
+            timestamp: Timestamp::from_millis(3),
+            ..sent.clone()
+        };
+        old.content["body"] = json!("zero");
+        for message in [&recalled, &long, &old] {
+            chat.keeps(message).await;
+        }
+
+        let picked = [&long, &sent, &recalled, &deleted, &old].map(|message| message.id.clone());
+        let report = chat.report(&picked, false);
+        let api = ReportsApi::new(chat.bob.core.clone());
+        let recipients = api.recipients(report.target.clone(), true).await.unwrap();
+        let receipt = api.submit(report).await.unwrap();
+        assert_eq!(receipt.recipients, recipients);
+        let found = [
+            EvidenceResult::Unverified,
+            EvidenceResult::Verified,
+            EvidenceResult::Failed,
+            EvidenceResult::Unverified,
+            EvidenceResult::Unverified,
+        ];
+        let checks = picked.iter().zip(found).map(|(message, result)| EvidenceCheck {
+            message_id: message.to_string(),
+            result,
+        });
+        assert_eq!(receipt.messages, checks.collect::<Vec<_>>());
+
+        let taken = chat.world.server.reports().remove(0).report;
+        let target = server_api::ReportTarget::Chat {
+            room_id: room.clone(),
+            user_id: UserId::new(chat.users[0].clone()),
+        };
+        assert_eq!(taken.target, target);
+        let from_here = |message: &MessageRecord, body: String| {
+            Evidence::Direct(vec![DirectMessage {
+                from_reported: true,
+                ts: message.timestamp,
+                body,
+            }])
+        };
+        let [first, second, third, fourth, last] = taken.evidence.try_into().unwrap();
+        assert_eq!(first, from_here(&long, "好".repeat(MAX_DIRECT_BODY)));
+        let Evidence::Encrypted { room_id, messages } = second else {
+            panic!("the server has it");
+        };
+        let events: Vec<_> = messages.into_iter().map(|message| message.event_id).collect();
+        assert_eq!((room_id, events), (room.clone(), vec![event_of(&sent)]));
+        let events = vec![event_of(&recalled)];
+        assert_eq!(third, Evidence::Plain { room_id: room, events });
+        assert_eq!(fourth, from_here(&deleted, "two".to_owned()));
+        assert_eq!(last, from_here(&old, "zero".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_message_that_cannot_go_along_stops_the_report() {
+        let chat = Asked::accepted().await;
+        let sent = chat.writes(1, "one").await;
+        let own = MessageRecord {
+            id: message_id(2),
+            sender: UserId::new(chat.users[1].clone()),
+            ..sent.clone()
+        };
+        // The server has another message in the place of this one.
+        let mut swapped = MessageRecord {
+            id: message_id(3),
+            ..sent.clone()
+        };
+        swapped.content["body"] = json!("three");
+        let mut gone = MessageRecord {
+            id: message_id(4),
+            event_id: None,
+            ..sent.clone()
+        };
+        gone.recall(RecalledBy::Sender);
+        // A line between the messages is none.
+        let line = MessageRecord::of_note(
+            sent.conversation.clone(),
+            message_id(5),
+            sent.sender.clone(),
+            sent.timestamp,
+            TimelineNote::PeerLeft,
+        );
+        for message in [&own, &swapped, &gone, &line] {
+            chat.keeps(message).await;
+        }
+
+        let api = ReportsApi::new(chat.bob.core.clone());
+        for (messages, kind) in [
+            (&[1, 2][..], ErrorKind::InvalidInput),
+            (&[1, 5], ErrorKind::NotFound),
+            (&[1, 9], ErrorKind::NotFound),
+        ] {
+            let messages: Vec<_> = messages.iter().copied().map(message_id).collect();
+            let error = api.submit(chat.report(&messages, false)).await.unwrap_err();
+            assert_eq!((error.kind, error.params), (kind, None));
+        }
+        for messages in [[1, 3, 4], [4, 3, 1]] {
+            let first = messages.into_iter().find(|number| *number != 1);
+            let error = api.submit(chat.report(&messages.map(message_id), false)).await;
+            let error = error.unwrap_err();
+            assert_eq!(
+                (error.kind, error.code.as_str()),
+                (ErrorKind::Conflict, MESSAGE_DIFFERS)
+            );
+            let named = error.params.unwrap().message_id;
+            assert_eq!(named, first.map(|number| message_id(number).into_string()));
+        }
+        assert_eq!(chat.world.server.reports(), []);
+
+        // Whatever else keeps the phone from its key says nothing about it.
+        let mut modules = modules(&chat.bob).await;
+        modules.login.device.crypto = Arc::new(chat.world.matrix.client());
+        let reported = Chat::read(&modules, chat.id.clone()).await.unwrap();
+        let error = reported.message(sent.id.into_string()).await.err().unwrap();
+        assert_eq!(error, UsirError::no_session());
+    }
+
+    #[tokio::test]
+    async fn the_note_goes_with_a_report_until_the_request_is_accepted() {
+        let chat = Asked::new().await;
+        let request = chat.is(&chat.bob, ChatState::Incoming).await.request.unwrap();
+        let report = chat.report(&[], true);
+        let own = ReportsApi::new(chat.alice.core.clone()).submit(report.clone()).await;
+        assert_eq!(own.unwrap_err().kind, ErrorKind::InvalidInput);
+
+        let api = ReportsApi::new(chat.bob.core.clone());
+        assert_eq!(api.submit(report.clone()).await.unwrap().messages, []);
+        let [taken] = &chat.world.server.reports()[..] else {
+            panic!("it is the only one");
+        };
+        let note = DirectMessage {
+            from_reported: true,
+            ts: request.at,
+            body: NOTE.to_owned(),
+        };
+        assert_eq!(taken.report.evidence, [Evidence::Direct(vec![note])]);
+
+        chat.accept().await;
+        assert_eq!(api.submit(report).await.unwrap_err().kind, ErrorKind::NotFound);
     }
 
     #[test]

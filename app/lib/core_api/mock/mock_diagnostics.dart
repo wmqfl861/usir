@@ -2,6 +2,8 @@
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+
 import '../generated/api/diagnostics.dart';
 import '../generated/api/error.dart';
 import '../generated/api/task.dart';
@@ -25,6 +27,27 @@ abstract final class MockDiagnosticsErrors {
     code: 'USIR_DIAGNOSTICS_RESTART_NEEDED',
     message: 'the app has not started again yet (mock core)',
   );
+
+  /// The account in this app was not made for a test.
+  static const accountInUse = UsirError(
+    kind: ErrorKind.conflict,
+    code: 'USIR_DIAGNOSTICS_ACCOUNT_IN_USE',
+    message: 'the account in this app was not made for a test (mock core)',
+  );
+
+  /// The other phone does not answer.
+  static const nobodyThere = UsirError(
+    kind: ErrorKind.unavailable,
+    code: 'USIR_DIAGNOSTICS_NOBODY_THERE',
+    message: 'the other phone does not answer (mock core)',
+  );
+
+  /// The server sends messages at once or not at all.
+  static const nothingLater = UsirError(
+    kind: ErrorKind.unsupported,
+    code: 'USIR_DIAGNOSTICS_NOTHING_LATER',
+    message: 'the server sends nothing at a later time (mock core)',
+  );
 }
 
 /// The mock of [DiagnosticsApi]. A measurement goes on until the test ends
@@ -36,13 +59,32 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
   /// Where the measurement of the archive stands.
   ArchiveMeasurement archive = ArchiveMeasurement.none;
 
+  /// How far the test of the notices is.
+  NoticeTest notices = const NoticeTest.none();
+
+  /// The phones that wait to be connected to, by the ID of the test account.
+  final Map<String, TestNetwork> waiting = {};
+
+  /// What [measureNotices] gives.
+  List<Measurement> arrived = const [];
+
+  /// What the server of the test of the notices refuses with, if it does.
+  UsirError? refusal;
+
+  /// The invite codes that server got.
+  final List<String?> inviteCodes = [];
+
+  void _failIfRunning() {
+    if (running case final task? when !task.ended) {
+      throw MockDiagnosticsErrors.busy;
+    }
+  }
+
   MockMeasurementTask _start(
     String what, {
     void Function({required bool succeeded})? onEnd,
   }) {
-    if (running case final task? when !task.ended) {
-      throw MockDiagnosticsErrors.busy;
-    }
+    _failIfRunning();
     return running = MockMeasurementTask(what, onEnd: onEnd);
   }
 
@@ -87,10 +129,93 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
 
   @override
   Future<void> discardArchive() async {
-    if (running case final task? when !task.ended) {
-      throw MockDiagnosticsErrors.busy;
-    }
+    _failIfRunning();
     archive = ArchiveMeasurement.none;
+  }
+
+  @override
+  Future<NoticeTest> noticeTest() async => notices;
+
+  @override
+  Future<void> prepareTestAccount({
+    required String server,
+    String? inviteCode,
+  }) async {
+    _failIfRunning();
+    if (server.contains('/')) throw MockErrors.invalidInput;
+    _askServer(inviteCode);
+    if (notices is NoticeTest_None) notices = const NoticeTest.prepared();
+  }
+
+  /// The ID of the account for the tests, whenever there is one.
+  static const accountId = '@k7f2m9q4x8w3n6r5t1y0z2b4c6d8f1g3:chat.example.org';
+
+  void _needsAccount() {
+    if (notices is NoticeTest_None) throw MockErrors.noSession;
+  }
+
+  @override
+  Future<String?> testAccount() async =>
+      notices is NoticeTest_None ? null : accountId;
+
+  @override
+  Future<MeasurementTask> waitForPhones({required TestNetwork network}) async {
+    _needsAccount();
+    return _start('waits in ${network.name}');
+  }
+
+  @override
+  Future<TestNetwork> meetPhone({required String userId}) async {
+    _needsAccount();
+    _failIfRunning();
+    if (!userId.startsWith('@')) throw MockErrors.invalidInput;
+    return waiting[userId] ?? (throw MockDiagnosticsErrors.nobodyThere);
+  }
+
+  @override
+  Future<MeasurementTask> measureDirect({
+    required String userId,
+    required int rounds,
+  }) async {
+    _needsAccount();
+    return _start('$userId, $rounds rounds');
+  }
+
+  @override
+  Future<void> startNoticeTest({
+    required NoticeTestWay way,
+    required int messages,
+    required int minutes,
+    String? inviteCode,
+  }) async {
+    _failIfRunning();
+    _needsAccount();
+    _askServer(inviteCode);
+    final over = clock.now().add(Duration(minutes: minutes + 15));
+    notices = NoticeTest.started(
+      way: way,
+      messages: messages,
+      untilMs: over.millisecondsSinceEpoch,
+    );
+  }
+
+  void _askServer(String? inviteCode) {
+    if (refusal case final refusal?) throw refusal;
+    inviteCodes.add(inviteCode);
+  }
+
+  @override
+  Future<List<Measurement>> measureNotices() async {
+    _failIfRunning();
+    if (notices is! NoticeTest_Started) throw MockErrors.notFound;
+    if (refusal case final refusal?) throw refusal;
+    return arrived;
+  }
+
+  @override
+  Future<void> endTestAccount() async {
+    _failIfRunning();
+    notices = const NoticeTest.none();
   }
 }
 

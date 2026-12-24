@@ -60,10 +60,9 @@ fn send(delivery: &mut Delivery, body: &str, now: Timestamp, rng: &SeededRng) ->
     delivery.send(text(body), None, now, rng).expect("valid content")
 }
 
-/// The message in `content` as it comes from the room, where `device` sent
-/// it.
-fn from_room(content: Value, event_id: &str, device: &str) -> IncomingMsg {
-    let event = RoomEvent {
+/// An event of the room with `content`, which `device` encrypted.
+fn room_event(content: Value, event_id: &str, device: &str) -> RoomEvent {
+    RoomEvent {
         room_id: RoomId::new("!dm:example.org"),
         event_id: EventId::new(event_id),
         sender: UserId::new("@peer:example.org"),
@@ -76,8 +75,13 @@ fn from_room(content: Value, event_id: &str, device: &str) -> IncomingMsg {
             sender_master_key: None,
         },
         replaces: None,
-    };
-    IncomingMsg::from_room_event(&event).expect("a valid message")
+    }
+}
+
+/// The message in `content` as it comes from the room, where `device` sent
+/// it.
+fn from_room(content: Value, event_id: &str, device: &str) -> IncomingMsg {
+    IncomingMsg::from_room_event(&room_event(content, event_id, device)).expect("a valid message")
 }
 
 fn frames(step: &Step) -> Vec<Body> {
@@ -342,6 +346,51 @@ fn messages_go_through_the_server_when_allowed() {
         alice.channel_opened(Path::Direct).actions.len() == 1,
         "only the summary: the copy is on its way"
     );
+}
+
+/// Before the key of a message leaves the phone.
+#[test]
+fn a_copy_on_the_server_is_the_message_that_the_phone_has() {
+    const ID: &str = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e";
+    const OTHER: &str = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0f";
+    let fields = json!({ "v": 1, "id": ID, "seq": 1, "epoch": T0, "clock": T0, "reply_to": OTHER });
+    // This phone took out what the sender may not write.
+    let content = json!({ "msgtype": "m.text", "body": "one", "org.usir.recalled": "operator", DM_KEY: fields });
+    let event = RoomEvent {
+        sender: alice_chat().me,
+        ..room_event(content, "$one", "ALICEPHONE")
+    };
+    let came = bob().on_msg(IncomingMsg::from_room_event(&event).unwrap(), Path::Server, at(5));
+    let [message] = inserted(&came).try_into().expect("one message");
+    assert!(is_copy(&event, &message));
+
+    let changed = |change: fn(&mut RoomEvent)| {
+        let mut event = event.clone();
+        change(&mut event);
+        event
+    };
+    let numbered_anew = changed(|event| event.content[DM_KEY]["seq"] = json!(2));
+    assert!(is_copy(&numbered_anew, &message), "the number is not kept");
+    let others = [
+        changed(|event| event.content["body"] = json!("two")),
+        changed(|event| event.content["format"] = json!("org.matrix.custom.html")),
+        changed(|event| event.content[DM_KEY]["id"] = json!(OTHER)),
+        changed(|event| event.content[DM_KEY]["clock"] = json!(T0 + 1)),
+        changed(|event| drop(event.content[DM_KEY].as_object_mut().unwrap().remove("reply_to"))),
+        changed(|event| event.sender = bob_chat().me),
+        changed(|event| event.encryption = EventEncryption::Plain),
+        changed(|event| event.content = json!({})),
+    ];
+    for other in others {
+        assert!(!is_copy(&other, &message), "{other:?}");
+    }
+
+    let mut restored = message.clone();
+    assert!(restored.mark_from_old_backup());
+    assert!(is_copy(&event, &restored), "nobody vouched for it before");
+    let mut recalled = message;
+    recalled.recall(RecalledBy::Sender);
+    assert!(!is_copy(&event, &recalled), "nothing of it is left here");
 }
 
 #[test]

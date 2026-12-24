@@ -57,6 +57,10 @@ const decode = (html: string) =>
     .replaceAll("&#39;", "'")
     .replaceAll("&amp;", "&");
 
+/** What the scripts print that the guide tells people to run, all of it in Chinese. */
+const PRINTED = ["install.sh", "selfcheck.py"].map((name) => read(`server/deploy/${name}`)).join();
+const CODE = /<code>([^<]*)<\/code>/g;
+
 /** The fenced code blocks of a Markdown file. */
 function codeOf(markdown: string): string[] {
   return [...markdown.matchAll(/^( *)```[a-z]*\n([\s\S]*?)^\1```$/gm)].map((m) =>
@@ -105,8 +109,10 @@ describe.each([
     }
   });
 
-  it("is English in English, apart from the name U社", () => {
-    const english = `${en.title}\n${en.body.text}`.replaceAll("U社", "");
+  it("is English in English, apart from the name U社 and what the server's scripts print", () => {
+    const english = `${en.title}\n${en.body.text}`
+      .replace(CODE, (code, words: string) => (PRINTED.includes(decode(words)) ? "" : code))
+      .replaceAll("U社", "");
     expect(english).not.toMatch(/\p{Script=Han}/u);
     expect(`${zh.title}${zh.body.text}`).toMatch(/\p{Script=Han}/u);
   });
@@ -324,6 +330,26 @@ describe("the self-hosting guide", () => {
       const page = sitePages(DEFAULT_CONFIG).find((one) => one.path === pathname);
       expect(page?.body.text).toContain(`<h3 id="${hash.slice(1)}">${heading}</h3>`);
     }
+  });
+
+  it("gives an English reader the words for all that stops the installation", () => {
+    const { text } = (pages[LANGUAGES.indexOf("en")] as Document).body;
+    const [, table = ""] = /<h3 id="trouble">.*?<tbody>(.*?)<\/tbody>/s.exec(text) ?? [];
+    const seen = [...table.matchAll(/<tr>\s*<td>(.*?)<\/td>/gs)].map((m) => decode(m[1] ?? ""));
+    expect(seen.length).toBeGreaterThan(5);
+    for (const what of seen) {
+      // Let's Encrypt itself answers in English.
+      if (!what.startsWith("The answer of Let's Encrypt")) {
+        expect(what).toMatch(/<code>[^<]*\p{Script=Han}[^<]*<\/code>/u);
+      }
+    }
+    // The words for a warning, an error and a check that failed are the scripts' own.
+    for (const words of ["注意：", "错误：", "没通过", "全部通过。"]) {
+      expect(PRINTED).toMatch(new RegExp(`(printf|print\\()[^\\n]*${words}`));
+      expect(text).toContain(`<code>${words}</code>`);
+    }
+    const page = sitePages(DEFAULT_CONFIG).find(({ path }) => path === "/en/self-host");
+    expect(page?.body.text).toContain('<code lang="zh-CN">错误：</code>');
   });
 
   it("downloads the installer the way the deployment's README does", () => {

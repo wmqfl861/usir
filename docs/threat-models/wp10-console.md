@@ -3,7 +3,7 @@
 - 负责方：wp10。登录链接和会话、邀请码、可调数值的接口归 wp1，见 [wp1-login](wp1-login.md) 的 T20 和 T57，这里不重复
 - 范围：每台服务器的网页后台：`/admin/` 的网页，`/_usir/admin/v1` 下治理的接口，治理日志，运营者看举报的内容和文件；官方服务器的后台调目录管理接口的那一段。举报、封停和屏蔽的规则本身见 [wp10-governance](wp10-governance.md)，目录见 [wp10-directory](wp10-directory.md)
 - 依据：需求 R03-15、R10-05、R10-06；技术方案“治理后台”；[ADR 0003](../adr/0003-report-evidence-decryption.md)、[0007](../adr/0007-admin-console.md)、[0025](../adr/0025-official-website.md)；`contracts/http/admin-auth.yaml`、`admin-governance.yaml`
-- 日期：2026-12-23
+- 日期：2026-12-24
 
 ## 要保护的资产
 
@@ -57,8 +57,8 @@
 | T9 | 让被举报的人知道有人在查他：运营者一看，他的服务器就收到请求 | R | 本服务器没有的文件不自动去取，先说明对方会知道，再点一次才取。消息里的网址不是链接，网页的内容安全策略也只许连本站，所以运营者的浏览器哪里都不去 | `governance/test_media.py::test_another_server_is_asked_only_when_the_operator_says_so`；`file-entry.test.tsx`“is asked for there only when the operator says so”；`evidence.test.tsx`“are no link when the address is another's: the operator's browser goes nowhere” |
 | T10 | 给运营者看的和当初发的不是同一个：换掉文件，编造证据 | R | 证据的核对结果如实写出，没有核对的写明只是线索（[0003](../adr/0003-report-evidence-decryption.md)）。收到举报时在本服务器上的文件当时就留下一份；加密的文件由网页核对 SHA-256，对不上的不显示；没有加密、又不是留下的，写明核对不了 | `file-entry.test.tsx`“is said to be another one when it is not what the message was sent with”；`governance/test_kept.py::test_the_file_kept_for_the_report_comes_first`；`report-pages.test.tsx`“say in words why a check failed” |
 | T11 | 运营者翻看别人的私聊，不留痕迹 | O | 举报的详情里没有内容。内容和文件都要点了、确认了才给，每次都记进治理日志，记不下来就不给 | `governance/test_reports_admin.py::test_a_report_shows_the_check_results_without_content`、`test_decrypting_shows_the_content_and_is_recorded`；`governance/test_media.py::test_nothing_is_shown_that_is_not_in_the_log` |
-| T12 | 做了事不认账 | O | 每次改动都写进治理日志：时间、谁、对什么、做了什么、备注。接口里没有改和删，日志一直保留。在目录里做的由目录自己记，见 [wp10-directory](wp10-directory.md) 的 T22 | `governance/test_actions.py::test_the_log_says_who_did_what_and_when_newest_first`、`test_the_contract_names_every_action_of_governance`；`auth/test_admin.py::test_changes_go_into_the_governance_log` |
-| T13 | 会话落到别人手里：电脑丢了，人离开了，用的是公用的电脑 | O | 会话 8 小时到期，不延长；点“退出”马上结束。概况页列出现在登录着的每一个：名字、什么时候登录的、哪一个是自己。一个按钮或者 `usir-admin logout-operators` 结束所有人的会话，自己的也算，因为别人拿到的可能正是它；以前签发的链接一起作废，抢先拿到链接的人也进不来；用户的登录不受影响（[0007](../adr/0007-admin-console.md) 的第 3 条）。签发链接的密钥也落到了别人手里时要换掉它，用旧的签发的链接和登录着的会话随着失效（[wp1-login](wp1-login.md) 的 T57） | `auth/test_admin.py::test_sessions_end`、`test_logging_out`、`test_who_else_is_logged_in`、`test_ending_every_session`、`test_ending_every_session_voids_the_links_made_before`、`test_replacing_the_link_key_ends_the_sessions`；`session.test.ts`；`overview-page.test.tsx`；真浏览器“logging out ends the session”“ending every login ends the operator's own”“a link made before that no longer opens the console” |
+| T12 | 做了事不认账，或者进来过没人知道 | O | 每次改动都写进治理日志：时间、谁、对什么、做了什么、备注；每次登录和退出后台也写，记不下来就不让进。经命令行来的一样，所以拿着签链接的密钥从哪里登录都看得见。接口里没有改和删，日志一直保留。在目录里做的由目录自己记，见 [wp10-directory](wp10-directory.md) 的 T22 | `governance/test_actions.py::test_the_log_says_who_did_what_and_when_newest_first`、`test_the_contract_names_every_action_of_governance`；`auth/test_admin.py::test_changes_go_into_the_governance_log`、`test_who_logs_in_and_out_is_in_the_governance_log`、`test_nobody_gets_in_when_the_login_cannot_be_recorded` |
+| T13 | 会话落到别人手里：电脑丢了，人离开了，用的是公用的电脑 | O | 会话 8 小时到期，不延长；点“退出”马上结束。概况页列出现在登录着的每一个：名字、什么时候登录的、哪一个是自己；已经退出的和到期的，治理日志里都有（T12）。一个按钮或者 `usir-admin logout-operators` 结束所有人的会话，自己的也算，因为别人拿到的可能正是它；以前签发的链接一起作废，抢先拿到链接的人也进不来；用户的登录不受影响（[0007](../adr/0007-admin-console.md) 的第 3 条）。签发链接的密钥也落到了别人手里时要换掉它，用旧的签发的链接和登录着的会话随着失效（[wp1-login](wp1-login.md) 的 T57） | `auth/test_admin.py::test_sessions_end`、`test_logging_out`、`test_who_else_is_logged_in`、`test_ending_every_session`、`test_ending_every_session_voids_the_links_made_before`、`test_replacing_the_link_key_ends_the_sessions`；`session.test.ts`；`overview-page.test.tsx`；真浏览器“logging out ends the session”“ending every login ends the operator's own”“a link made before that no longer opens the console” |
 | T14 | 从浏览器里读到能登录的东西 | R、W | Cookie 是 `HttpOnly`，网页拿不到；链接里的令牌一打开就从地址栏和历史里去掉，才发出去；网页只存运营者换过的语言，没有换过就什么都不存，本身也不缓存，不把自己的地址告诉别的网站 | `app.test.tsx`“takes the token out of the address before it sends it, then shows who is logged in”；真浏览器“scripts cannot read the session cookie”“nothing is kept in web storage”“the browser keeps that choice and nothing else”“going back and forth finds no link in the history” |
 | T15 | 从日志、数据库或备份里读到会话、链接或者举报的内容 | E | 数据库只存会话的散列；链接的令牌在 `#` 后面，不进任何日志；举报的内容用单独的密钥封存；日志里只有编号和条数，没有内容和备注 | `auth/test_admin.py::test_the_database_holds_neither_cookie_nor_key`；`governance/test_reports.py::test_the_evidence_key_binds_the_content_to_its_report`、`test_the_log_has_counts_only`；`governance/test_kept.py::test_the_log_names_no_file` |
 | T16 | 网页里带进第三方的脚本、统计或字体，把看到的发出去 | D | 网页只连本站（官方服务器的另加目录），什么第三方服务都不用；运行时只有 Preact 一个依赖。依赖写死版本和完整性散列，构建时不运行它们的安装脚本，基础镜像按摘要固定 | `governance/test_console.py::test_other_origins_are_only_ever_added_to_connect_src`；`licenses.test.ts`；真浏览器“the page calls nothing but the admin API: …” |
@@ -73,11 +73,12 @@
 | T25 | 运营者以为暂停了骚扰别人的账号，受害的人就安全了，其实已有的私聊没有断 | 失误 | 暂停的表单上写明：已有的私聊里消息在两部手机之间直接传，不经过服务器，改过的 App 可以接着发；该请受骚扰的人在 App 里拉黑它。自建服务器的说明里也写了。为什么断不了见 [wp10-governance](wp10-governance.md) 的 R9 | `account-pages.test.tsx`“suspends with a note; the answer replaces the entry” |
 | T26 | 会话结束以后，从浏览器的历史里看出谁被举报过、被处理过：别人用同一台电脑，或者历史同步到了别的设备 | E | 地址里只有是哪一页，历史里另有一个数字。那一页是关于谁的只在网页的内存里，退出登录、会话到期或者重新载入以后就没有了（[0007](../adr/0007-admin-console.md) 的第 13 条） | `places.test.ts`“write a page and a number into the browser's history, and no ID”、“are forgotten at the end of the session, and when the console is loaded again”；`app.test.tsx`“leads from a report to an account and back, and writes no ID down”；真浏览器里的 `tests/e2e/wp10/browser/governance.mjs`“neither the address nor the browser's history has an ID” |
 | T27 | 拿一个账号去查它举报过谁，好报复它 | O | 举报的详情里写着举报人，因为处理时要用到；但是只列得出关于一个账号的举报，列不出它提交的。查一个账号和一个社群时，答的都是运营者在服务器上本来看得到的，私聊和不认识的房间答得一样 | `governance/test_reports_admin.py::test_whoever_reports_is_not_found_by_it`；`governance/test_known.py::test_everything_else_is_not_found_and_answers_the_same` |
+| T28 | 后台或者浏览器以后有了新的漏洞，互联网上谁都能来试；偷到会话或者链接的人在自己的电脑上就能用 | W、O | 运营者的地址固定时，`install.sh --admin-from` 写明哪些地址和网段打得开。别的地址去要后台的网页和接口、目录的管理接口，得到的都是 404 `M_UNRECOGNIZED`，带着有效的会话也一样；在入口代理上就拦下，到不了模块。看的是连接本身的地址，不看请求自称的。路径按解析以后的算，换写法绕不过，带 `..` 的一律不转。这台服务器自己总是进得去：命令行和自检靠它，写错了地址把自己挡在外面的，在服务器上再运行一次就改回来。写错的地址安装脚本不收 | `deploy/test_deploy_files.py::test_the_back_end_is_there_for_the_addresses_named_only`、`test_both_ingress_proxies_have_the_same_rules`；`deploy/test_directory.py::test_the_site_has_the_two_apis_and_nothing_else`；`deploy/test_admin_from.py::test_every_address_is_told_from_what_is_none`；`deploy/test_selfcheck.py::test_a_back_end_for_some_addresses_is_not_there_for_others`；冒烟的入口一项；`tests/e2e/wp1/two_servers.sh` 从写明的和别的地址各去要一遍 |
 
 ## 接受的剩余风险
 
 - R1 运营者的权限都一样大，没有“只能看举报”这样的分级。首版的服务器多半只有一两个运营者，分级要到有人需要时再做。名字由签发链接的人写，所以日志分得清谁是谁，靠的是各用各的链接（部署说明写明）。
-- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，关闭社群最少 3 天以后才解散、在那以前能撤销（T7），改短保存期要等 7 天（T24）。马上生效、又撤不掉的有删除文件，还有关掉一个账号的登录保护口令；屏蔽一台服务器移出的人，解除以后要自己回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。他登录着的时候，概况页的列表里看得到；名字是签发链接时写的，抢先打开链接的人显示的是链接主人的名字，所以要看时间和个数。发现以后结束所有人的会话（T13），再从治理日志里看他改过什么；以前签发的链接靠时间作废，所以在这以后服务器的时钟要是被拨回到那以前，还没有用过、没到 15 分钟的那一个又能用，担心这一点的换掉签链接的密钥，它不看时钟（[wp1-login](wp1-login.md) 的 T57）；他在那以前为目录取的断言，最多还能用 5 分钟（T18）。
+- R2 拿着会话的人，在它到期以前（最多 8 小时）能做后台里的一切，看过的内容收不回来。大多数改动撤得掉：暂停能恢复，屏蔽能解除，隔离能放行，停用要等申诉期，关闭社群最少 3 天以后才解散、在那以前能撤销（T7），改短保存期要等 7 天（T24）。马上生效、又撤不掉的有删除文件，还有关掉一个账号的登录保护口令；屏蔽一台服务器移出的人，解除以后要自己回来。运营者的电脑被人控制、浏览器装了恶意的扩展，也是这样。登录没有第二道验证：能签发链接的人本来就有服务器的 shell。他登录着的时候，概况页的列表里看得到；名字是签发链接时写的，抢先打开链接的人显示的是链接主人的名字，所以要看时间和个数。他退出了、到期了，治理日志里还有他什么时候登录过。发现以后结束所有人的会话（T13），再从治理日志里看他改过什么；以前签发的链接靠时间作废，所以在这以后服务器的时钟要是被拨回到那以前，还没有用过、没到 15 分钟的那一个又能用，担心这一点的换掉签链接的密钥，它不看时钟（[wp1-login](wp1-login.md) 的 T57）；他在那以前为目录取的断言，最多还能用 5 分钟（T18）。
 - R3 登录链接谁先打开谁登录。被别人先用掉的，运营者自己打不开，看得出来，部署说明写了这时怎么办。
 - R4 模块先做改动，再写治理日志。中间数据库正好出错，就会有一次改动没有记录，后台会报错。看内容和文件的顺序相反：先记，再给。目录在同一个事务里做这两件事。
 - R5 治理日志防的是经后台和命令行做事的人。有 shell 的人能直接改数据库，日志挡不住他。
@@ -86,8 +87,8 @@
 - R8 网页在服务器上构建，用到约一百个 npm 包。锁文件保证装的是我们见过的那一份，挡不住我们在更新依赖时没看出来的坏版本（D）。更新依赖时逐个看改了什么。锁住的版本后来被查出漏洞，每天的流水线会查到，开一个 issue（`.github/workflows/advisories.yml`）；还没有公告的漏洞谁也查不到。
 - R9 备注由运营者自己写，治理日志又一直保留：写进去的姓名、号码删不掉。写备注的地方和部署说明都提醒不要写。
 - R10 有的内容本来就不该被任何人看到，运营者处理举报时却要看。是否看、怎么保护看的人，由运营者自己安排；页面不自动显示任何内容，这是能做到的。
-- R11 后台从互联网上任何地方都连得到，没有按来源地址限制，守住它的是 T1、T2 和 T22。运营者的地址固定时，可以自己在前面的防火墙或者代理上再限制 `/admin/` 和 `/_usir/admin/`。
+- R11 后台默认从互联网上任何地方都连得到，守住它的是 T1、T2 和 T22。地址固定的运营者可以限制（T28），默认不限制，因为多数人的地址会变，先挡住的往往是自己。限制了也只是多一层：和运营者用同一个公网地址的人都算在里面。它看的是连到这台服务器的地址，所以前面另有负载均衡的部署用不了，要在那里自己限制 `/admin`、`/_usir/admin/`，还有目录域名下的 `/admin/`。
 
 ## 后续工作
 
-- 登录和退出现在只在 Synapse 的日志里，不在治理日志里；概况页只列现在登录着的，已经退出和到期的不留。几个人共用时要不要也记进治理日志，等有人需要再做。
+- 现在没有。

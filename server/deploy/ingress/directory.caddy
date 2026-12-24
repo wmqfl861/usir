@@ -15,6 +15,17 @@ http://{$USIR_DIRECTORY_DOMAIN} {
 	import port443
 	import tls_{$USIR_TLS}
 
+	# As for the server itself: no path gets past the rules below with a .., which is
+	# resolved here and is part of a name for the directory. Nobody asks for one.
+	@dots vars_regexp {path} (^|/)\.\.(/|$)
+	handle @dots {
+		header Content-Type application/json
+		respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404
+	}
+
+	# What the backend calls is there for those only who may open the backend itself.
+	import admin_from
+
 	@api path /v1/* /admin/v1/*
 	handle @api {
 		request_body {

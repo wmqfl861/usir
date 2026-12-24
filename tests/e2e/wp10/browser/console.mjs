@@ -8,21 +8,23 @@
 // Signs in with a one-time login link that `tools/dev/env.sh admin hs1 link` issues
 // for this run; neither the link nor the session cookie is ever printed. Checks that
 // the link leaves the address bar and the history before anything else, that the page
-// keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request
-// carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is
+// keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request to hs1
+// carries a token) and talks only to /_usir/admin/v1, besides asking the directory, which
+// does not answer hs1's backend, what waits there; that a used or malformed link is
 // refused (the malformed one without a request), that logging out ends the session, that
 // the page cannot be framed, that a page under a sibling name cannot use the session, that
 // the first page names who else is logged in and its button ends every login, with the links
-// made before, as `usir-admin logout-operators` does, that a browser that asks for English
-// gets English, that the content security policy is never violated and that it keeps a
-// script from turning text into markup, and how the files are served. Whoever else is in
-// the backend of hs1 meanwhile is logged out.
+// made before, as `usir-admin logout-operators` does, that the governance log has each of
+// these logins and logouts, that a browser that asks for English gets English, that the
+// content security policy is never violated and that it keeps a script from turning text into
+// markup, and how the files are served. Whoever else is in the backend of hs1 meanwhile is
+// logged out.
 // USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
 import { createServer } from "node:http";
 import { chromium } from "playwright";
-import { devServer, newLink, openLink } from "./server.mjs";
+import { devServer, newLink, openLink, saysStopped, WAITING } from "./server.mjs";
 
 const server = devServer("hs1");
 const HS1 = server.origin;
@@ -50,10 +52,13 @@ function check(name, ok) {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
 }
 
-/** Paths of the requests a page makes, never their query or fragment. */
+/** The paths of a page's requests, whole addresses beyond hs1, never the query or fragment. */
 function recordRequests(page) {
   const seen = [];
-  page.on("request", (r) => seen.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  page.on("request", (r) => {
+    const { origin, pathname } = new URL(r.url());
+    seen.push(`${r.method()} ${origin === HS1 ? "" : origin}${pathname}`);
+  });
   return seen;
 }
 
@@ -71,11 +76,14 @@ function nextLoad(page) {
   );
 }
 
-/** Whether any request of the page carried an Authorization header (a Matrix token). */
+/**
+ * Whether any request of the page carried an Authorization header (a Matrix token). The one
+ * to the directory has an assertion there; directory.mjs looks at those.
+ */
 function watchTokens(page) {
   const carried = { any: false };
   page.on("request", (r) => {
-    if (r.headers().authorization !== undefined) carried.any = true;
+    if (r.headers().authorization !== undefined && r.url() !== WAITING) carried.any = true;
   });
   return carried;
 }
@@ -103,7 +111,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    if (m.type() === "error" && !saysStopped(m)) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
   const requests = recordRequests(page);
@@ -154,19 +162,19 @@ try {
   const loads = requests.filter((r) => r === "GET /admin/").length;
   // hs1 has a directory assertion key, so each time the page loads it asks once
   // whether its backend manages the directory (going forward above loads it again), and
-  // once whether a security update is missing. No directory page is opened here, so
-  // nothing goes to the directory. The first page is the overview, which reads six lists,
-  // that of the logins among them, and the tunables.
-  const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
+  // once whether a security update is missing. The first page is the overview, which reads
+  // the lists above, that of the logins among them, and the tunables, and asks the
+  // directory what waits there.
+  const overview = [...OVERVIEW_READS.map((path) => `GET ${API}${path}`), `GET ${WAITING}`];
   check(
-    "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads",
+    "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads; and the directory once for each overview",
     calls.length > 0 &&
       calls.every(
         (r) => r.endsWith(`${API}session`) || EVERY_LOAD.includes(r) || overview.includes(r),
       ) &&
       EVERY_LOAD.every((call) => calls.filter((r) => r === call).length === loads),
   );
-  check("no request carries a token (no Matrix access token in the browser)", !tokens.any);
+  check("no request to hs1 carries a token (no Matrix access token in the browser)", !tokens.any);
 
   // Moving around.
   await page.getByRole("link", { name: "账号" }).click();
@@ -302,18 +310,42 @@ try {
   await openLink(theirs, unopened);
   await theirs.getByText("This sign-in link does not work").waitFor({ timeout: WAIT_MS });
   check("a link made before that no longer opens the console", true);
-  // Then one comes in with a new link, and the log says what was done. The address differs
-  // only after the "#", so the browser does not load the page again.
+  // Then one comes in with a new link. The address differs only after the "#", so the browser
+  // does not load the page again.
   await openLink(theirs, newLink(server));
   await theirs.getByText("Signed in as e2e until").waitFor({ timeout: WAIT_MS });
   check("a new one does, in the same tab", !theirs.url().includes("#"));
   await theirs.getByRole("link", { name: "Governance log" }).click();
   await theirs.getByLabel("Kind").selectOption({ label: "Sign-ins to the console" });
-  const newest = theirs.locator("article.entry").first();
-  await newest.getByText("Ended every sign-in to the console").waitFor({ timeout: WAIT_MS });
+  // Everything since this script began, the newest first.
+  const made = [
+    "Signed in to the console",
+    "Ended every sign-in to the console",
+    "Signed in to the console",
+    "Signed in to the console",
+    "Signed out of the console",
+    "Signed in to the console",
+  ];
+  const newest = async () =>
+    (await theirs.locator("article.entry h3").allTextContents()).slice(0, made.length).join();
+  for (let i = 0; i < 100 && (await newest()) !== made.join(); i++) {
+    await theirs.waitForTimeout(100);
+  }
+  const log = (await theirs.locator("article.entry").allTextContents()).slice(0, made.length);
   check(
-    "the governance log has it",
-    /\d+ other sign-ins?/.test((await newest.textContent()) ?? ""),
+    "the governance log has who ended them all",
+    (await newest()) === made.join() &&
+      log.every((entry) => entry.includes(" · e2e")) &&
+      /\d+ other sign-ins?/.test(log[1]),
+  );
+  // Each login has a number of its own, and its logout the same.
+  const numbers = log.map((entry) => /Sign-in ([0-9a-f]{16})/.exec(entry)?.[1]);
+  check(
+    "and each login and logout, which one ended by its number",
+    numbers[4] !== undefined &&
+      numbers[4] === numbers[5] &&
+      new Set([0, 2, 3, 5].map((at) => numbers[at])).size === 4 &&
+      ![0, 2, 3, 5].some((at) => numbers[at] === undefined),
   );
   // The same from the server's command line, for when the console cannot be reached.
   const said = server.admin("logout-operators", "--name", "e2e");

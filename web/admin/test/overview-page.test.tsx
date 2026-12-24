@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The first page against a stand-in admin API: the counts of the lists' first pages, the
-// registration settings, the links to the other pages, who is logged in and the end of every
-// login, and what a failure leaves.
+// The first page against a stand-in admin API and directory: the counts of the lists' first
+// pages, the registration settings, the links to the other pages, who is logged in and the
+// end of every login, and what a failure leaves.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import type { Tunable } from "../src/config.ts";
+import { DirectoryApi } from "../src/directory.ts";
 import { OverviewPage } from "../src/overview-page.tsx";
 import {
   COMMON_TEXT as C,
@@ -28,6 +29,9 @@ const UNLISTED = `${API}/listed_communities?problems=true`;
 const CLOSING = `${API}/closing_communities`;
 const CONFIG = `${API}/config`;
 const SESSIONS = `${API}/sessions`;
+const ASSERTION = `${API}/directory_assertion`;
+const DIRECTORY = "https://directory.usir.test";
+const WAITING = `${DIRECTORY}/admin/v1/waiting`;
 
 let root: HTMLElement;
 let page: ReturnType<typeof dom>;
@@ -87,10 +91,15 @@ function show(
   onSessionEnded: () => void = () => {},
   readUpdates: () => void = () => {},
   onAllEnded: () => void = () => {},
+  hasDirectory: boolean | null = false,
+  api = new AdminApi(server.fetch),
+  directory = new DirectoryApi(api, server.fetch),
 ) {
   render(
     <OverviewPage
-      api={new AdminApi(server.fetch)}
+      api={api}
+      directory={directory}
+      hasDirectory={hasDirectory}
       updates={null}
       readUpdates={readUpdates}
       onSessionEnded={onSessionEnded}
@@ -135,6 +144,93 @@ describe("the overview", () => {
     await vi.waitFor(() => expect(count("unlisted")).toBe("3"));
     page.click(root.querySelector('li[data-count="unlisted"] a'));
     expect(navigate).toHaveBeenLastCalledWith("communities");
+  });
+
+  describe("on the server that manages the directory", () => {
+    const go = vi.fn<(to: string) => void>();
+
+    /** The page as the frame shows it: first it asks whether there is a directory. */
+    function showDirectory(server: FakeServer) {
+      const api = new AdminApi(server.fetch);
+      const directory = new DirectoryApi(api, server.fetch);
+      const shown = (has: boolean | null) =>
+        show(server, go, undefined, undefined, undefined, has, api, directory);
+      shown(null);
+      return () => shown(true);
+    }
+
+    function answerDirectory(server: FakeServer): void {
+      server.answer("POST", ASSERTION, 200, {
+        v: 1,
+        assertion: "tok",
+        expires_ts: Date.now() + 5 * 60_000,
+        directory_url: DIRECTORY,
+      });
+      server.answer("GET", WAITING, 200, {
+        v: 1,
+        review: { count: 3, newest_ts: 1_766_534_400_000 },
+        reports: { count: 120, newest_ts: 1_766_534_400_000 },
+      });
+    }
+
+    it("counts what waits in there too, next to this server's reports", async () => {
+      const server = new FakeServer();
+      answerAll(server, { email: true });
+      answerDirectory(server);
+      const found = showDirectory(server);
+      await vi.waitFor(() => expect(count("reports")).toBe("100 以上"));
+      expect(count("directory_review")).toBeUndefined();
+
+      found();
+      await vi.waitFor(() => expect(count("directory_reports")).toBe("120"));
+      expect(count("directory_review")).toBe("3");
+      const names = [...root.querySelectorAll("li[data-count]")].map((li) =>
+        li.getAttribute("data-count"),
+      );
+      expect(names.slice(0, 4)).toEqual([
+        "reports",
+        "directory_review",
+        "directory_reports",
+        "accounts",
+      ]);
+      // What this server has was not read again for it.
+      expect(server.callsTo("GET", REPORTS)).toHaveLength(1);
+      expect(server.callsTo("POST", ASSERTION)).toHaveLength(1);
+
+      for (const [name, to] of [
+        ["directory_review", "directory/review"],
+        ["directory_reports", "directory/reports"],
+      ]) {
+        page.click(root.querySelector(`li[data-count="${name}"] a`));
+        expect(go).toHaveBeenLastCalledWith(to);
+      }
+
+      server.answer("GET", WAITING, 200, { v: 1, review: { count: 0 }, reports: { count: 0 } });
+      page.click(page.button(C.reload));
+      await vi.waitFor(() => expect(count("directory_review")).toBe("0"));
+    });
+
+    it("says that it cannot be read when the directory does not answer", async () => {
+      const server = new FakeServer();
+      answerAll(server, { email: true });
+      answerDirectory(server);
+      server.failNetwork("GET", WAITING);
+      showDirectory(server)();
+
+      await vi.waitFor(() => expect(count("directory_review")).toBe(O.unavailable));
+      expect(count("directory_reports")).toBe(O.unavailable);
+      await vi.waitFor(() => expect(count("reports")).toBe("100 以上"));
+    });
+  });
+
+  it("asks no directory on any other server", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await vi.waitFor(() => expect(count("reports")).toBe("100 以上"));
+    expect(count("directory_review")).toBeUndefined();
+    expect(count("directory_reports")).toBeUndefined();
+    expect(server.callsTo("POST", ASSERTION)).toHaveLength(0);
   });
 
   it("names the registration methods that are on, and whether a code is needed", async () => {

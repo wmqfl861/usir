@@ -91,6 +91,7 @@ describe("the governance log page", () => {
       // The list has them all: servers by their names, and settings.
       ["server.block", "spam.example"],
       ["config.set", "retention.dm_days"],
+      ["session.start", "0f1e2d3c4b5a6978"],
       ["session.end_all", "2"],
     ];
     show(
@@ -149,15 +150,19 @@ describe("the governance log page", () => {
       entry("config.set", "auth.something_new", { note: "true" }),
       entry("invite.revoke", "7K3M"),
       entry("directory.session", "c2Vzc2lvbg"),
+      entry("session.start", "0f1e2d3c4b5a6978"),
+      entry("session.end", "0f1e2d3c4b5a6978"),
       entry("session.end_all", "2"),
       entry("session.end_all", "0"),
     ]);
-    await vi.waitFor(() => expect(page.entries()).toHaveLength(6));
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(8));
     expect(texts().map((parts) => parts.slice(2))).toEqual([
       ["私聊消息在这台服务器上保存多少天（retention.dm_days）", L.newValue("14")],
       ["auth.something_new", L.newValue("true")],
       [L.invite("7K3M")],
       [L.directorySession("c2Vzc2lvbg"), S.look],
+      ["登录编号 0f1e2d3c4b5a6978"],
+      ["登录编号 0f1e2d3c4b5a6978"],
       ["另外 2 个登录"],
       ["没有别人登录着"],
     ]);

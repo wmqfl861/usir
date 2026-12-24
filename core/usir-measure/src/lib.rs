@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the measuring app (WP9) measures on real phones: the way from a
-//! network to the server ([`connection`], docs/verification/03) and an
-//! archive with years of messages ([`archive`], docs/verification/08).
+//! network to the server ([`connection`], docs/verification/03), an archive
+//! with years of messages ([`archive`], docs/verification/08), how two phones
+//! connect directly ([`direct`], docs/verification/02) and which notices come,
+//! and when ([`notices`], docs/verification/12). For what needs a server the
+//! phone gets an account of its own ([`phone`]).
 //!
 //! The app reaches it through C1's `DiagnosticsApi` and writes the results
 //! down as the JSON lines that `tests/e2e/wp1/mainland_probe.py report` sums
@@ -10,6 +13,9 @@
 
 pub mod archive;
 pub mod connection;
+pub mod direct;
+pub mod notices;
+pub mod phone;
 mod stun;
 
 use std::time::{Duration, Instant};

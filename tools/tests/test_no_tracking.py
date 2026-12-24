@@ -99,3 +99,9 @@ def test_the_lists_of_native_libraries_let_none_in(list_file: Path, key: str, li
     listed = yaml.safe_load(list_file.read_text(encoding="utf-8"))[key]
     let_in, _ = check_listed(libraries, listed, "library", list_file)
     assert let_in == []
+
+
+def test_no_closed_part_of_the_app_is_one() -> None:
+    closed = yaml.safe_load(GRADLE_LIST.read_text(encoding="utf-8")).get("closed") or {}
+    assert [library for library in closed if is_of_a_service(library)] == []
+    assert all(is_of_a_service(library) for library in GRADLE_LIBRARIES)

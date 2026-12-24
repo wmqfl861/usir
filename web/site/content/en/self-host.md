@@ -48,6 +48,21 @@ The script checks the system, memory, disk, time sync, DNS and ports; installs D
 
 On a fresh server all of it takes about 2 minutes, depending on the network.
 
+What the script, the check of the server and `usir-admin` print is in Chinese for now, while the web console is in English as well. These are the words to look for:
+
+| It prints | It means |
+| --- | --- |
+| `==>` | What it is doing now |
+| `注意：` | A warning; it goes on |
+| `错误：` | An error; it has stopped, and this line says why |
+| `通过` and `没通过` | A check of the server that passed, and one that failed |
+| `全部通过。` | All checks passed |
+| `服务器装好了` | The server is installed |
+| `第一批邀请码` | Below this line are the first invite codes |
+| `后台的登录链接` | Below this line is the sign-in link for the console |
+
+The words for what can go wrong are under “When the installation stops”. For any other line a translator will do.
+
 After the first installation the script ends by printing a sign-in link for the console and 5 invite codes, only this once. The link works once within 15 minutes: open it in a browser right away and you are signed in to [the web console](#console). Each invite code is good for 1 sign-up within 30 days, so write them down.
 
 ::: server-release
@@ -88,7 +103,7 @@ Only the first installation needs this. When you upgrade later, the release that
 
 To change one of these later, give it to `sudo usir-admin upgrade`, see [Upgrading](#upgrade). What you do not give stays as it is.
 
-The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option.
+The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option, in Chinese.
 
 ### When the installation stops {#trouble}
 
@@ -96,14 +111,14 @@ When the script stops, its last line says why. Once that is fixed, run the same 
 
 | What you see | What to do |
 | --- | --- |
-| The domain has no A record yet | Add it where you manage the domain and wait a few minutes. Run the script again once `getent ahostsv4 <domain>` shows the address |
-| Let's Encrypt issued no certificate | Usually the domain's A record is not this server's public address, or the firewall or the cloud provider's security group does not let TCP 80 and 443 in. The script waits a minute and asks once more by itself; if it is fixed by then, the installation goes on |
+| The domain has no A record yet: `还没有 A 记录` | Add it where you manage the domain and wait a few minutes. Run the script again once `getent ahostsv4 <domain>` shows the address |
+| Let's Encrypt issued no certificate: `Let's Encrypt 没有签发` | Usually the domain's A record is not this server's public address, or the firewall or the cloud provider's security group does not let TCP 80 and 443 in. The script waits a minute and asks once more by itself; if it is fixed by then, the installation goes on |
 | The answer of Let's Encrypt says too many | It was asked too often; run the script again at the time it gives. This happens after 5 failures in an hour or 5 certificates in a week for the same domain, so fix the cause first, and do not keep deleting the installation directory to start over: the certificate is in it |
-| Another program uses a port | The program is named in brackets, usually a web site or a database that is already installed. Stop it, or use another machine |
-| Another program is installing software | A server that has just started is updating itself. The script waits, for up to 15 minutes |
-| An image could not be downloaded or built | See the reason above it. Too Many Requests: Docker Hub limits downloads without an account; run the script again in a few hours, or run `docker login` first. timeout: it cannot be reached, which is common in mainland China, see below. If this happens during an upgrade, the server keeps running as before |
-| A container did not start | In `/opt/usir`, run `docker compose ps` to see which one, then `docker compose logs <name>` to see why |
-| One of the checks failed | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the same command again |
+| Another program uses a port: `已经被别的程序占用` | The program is named in brackets, usually a web site or a database that is already installed. Stop it, or use another machine |
+| Another program is installing software: `有别的程序正在安装软件` | A server that has just started is updating itself. The script waits, for up to 15 minutes |
+| An image could not be downloaded, `没有下载下来`, or built, `构建失败` | See the reason above it. Too Many Requests: Docker Hub limits downloads without an account; run the script again in a few hours, or run `docker login` first. timeout: it cannot be reached, which is common in mainland China, see below. If this happens during an upgrade, the server keeps running as before |
+| A container did not start: `有容器没有正常启动` | In `/opt/usir`, run `docker compose ps` to see which one, then `docker compose logs <name>` to see why |
+| One of the checks failed: `自检没有全部通过` | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the same command again |
 
 In mainland China, Docker Hub and Docker's own repository often cannot be reached:
 
@@ -123,9 +138,9 @@ If you ask someone for help, you can show them what the script printed: there ar
 
 ### The web console {#console}
 
-The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser, on a computer or a phone, and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
+The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser, on a computer or a phone, and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name, and so does each sign-in and sign-out; when several people run the server, issue each a link under a name of their own.
 
-If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The console's page Overview also lists who is signed in to it, and since when. If one of those sign-ins belongs to none of you, or a computer that is signed in to the console was lost, choose “End every sign-in” below the list, or run this on the server:
+If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The console's page Overview also lists who is signed in to it, and since when; those that signed out or ran out are on the page Governance log, under the kind “Sign-ins to the console”. If one of these sign-ins belongs to none of you, or a computer that is signed in to the console was lost, choose “End every sign-in” below the list, or run this on the server:
 
 ```sh
 usir-admin logout-operators
@@ -134,6 +149,14 @@ usir-admin logout-operators
 It ends every sign-in to the console at once and voids every sign-in link issued before, while users stay signed in. Then issue a new link, sign in, and look on the page Governance log for changes that none of you made.
 
 In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read on the page Governance log who did what and when. The console is in English or in Chinese, whichever your browser asks for; a button at the top of the page changes it.
+
+The console can be opened from anywhere, and the sign-in link is what guards it. If everybody who runs the server has a fixed public address, you can add one more layer and let only those addresses open it:
+
+```sh
+sudo usir-admin upgrade --admin-from 203.0.113.7,2001:db8:1::/48
+```
+
+Name addresses as they are seen from outside, or whole ranges: sign in to the server from that computer by SSH, and the first thing that `echo $SSH_CLIENT` prints is its address. If your server name has an IPv6 address as well, browsers use that, so name the IPv6 range too. To any other address the console looks like a page that does not exist; the app and other servers are not affected. Most home connections and mobile networks change their addresses, so this is not for them. If you cannot open the console yourself any more, run the command on the server again with the new address, or with an empty value (`""`) to remove the limit.
 
 Most settings take effect at once, and you can change them back at any time. Keeping messages and files for less time is the exception: it deletes what is older for good, so it takes effect only after 7 days. Until then the page Overview shows it, and you can take it back if it was a mistake or if it was not you.
 
@@ -150,7 +173,7 @@ usir-admin invite revoke K7QM-2XRA-9WEH
 usir-admin config set auth.invite_code_required=false
 ```
 
-The last line opens sign-up without invite codes, at once. `usir-admin --help` lists every command.
+The last line opens sign-up without invite codes, at once. `usir-admin --help` lists every command, in Chinese.
 
 ### Someone forgot their login passphrase {#passphrase}
 

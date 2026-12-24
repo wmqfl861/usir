@@ -138,11 +138,29 @@ try {
   await page.getByText("目录里没有这样的社群。").waitFor({ timeout: WAIT_MS });
   check("and looked up, by a word that none of them has", await quiet(page));
 
+  // What waits for an operator, on its own page and, counted, on the first one.
+  const entries = page.locator("article.entry");
   await open(page, "待审核");
   check("the review queue is read", await quiet(page));
+  const waits = { directory_review: await entries.count() };
 
   await open(page, "目录的举报");
   check("the directory's reports are read", await quiet(page));
+  waits.directory_reports = await entries.count();
+
+  await open(page, "概况");
+  await idle(page);
+  const counted = {};
+  for (const name of Object.keys(waits)) {
+    counted[name] = await page.locator(`main li[data-count="${name}"] strong`).textContent();
+  }
+  check(
+    `the first page counts both (${JSON.stringify(counted)})`,
+    // A page has 50 of them; the count is of all.
+    Object.entries(waits).every(([name, first]) =>
+      first < 50 ? counted[name] === String(first) : Number(counted[name]) >= first,
+    ),
+  );
 
   await open(page, "分类");
   await page.getByText(/^当前版本 \d+$/).waitFor({ timeout: WAIT_MS });
@@ -175,7 +193,6 @@ try {
 
   // The directory's log has the four changes, the newest first.
   const made = ["不再拒收服务器", "拒收服务器", "改关键词", "改关键词"];
-  const entries = page.locator("article.entry");
   /** What the first entries of the log say was done, those that say e2e did it. */
   const byUs = async (title) => {
     await page.locator("main h2", { hasText: title }).waitFor({ timeout: WAIT_MS });
@@ -200,7 +217,7 @@ try {
   );
   await open(page, "治理日志");
   await entries
-    .filter({ hasText: "登录后台，可以管理目录" })
+    .filter({ hasText: "取得目录的管理凭据" })
     .first()
     .getByRole("button", { name: "去看", exact: true })
     .click();

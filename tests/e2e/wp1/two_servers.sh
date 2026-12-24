@@ -9,7 +9,8 @@
 # operator then puts something on it. Then the second server moves to a third fresh
 # machine from its backup, and the first comes back from one on its own machine,
 # goes on without its directory and with the website under its own name, and at last
-# with the directory again and without a website. All of this is installed from a release
+# with the directory again, without a website and with its back end for one address only
+# (docs/adr/0007-admin-console.md). All of this is installed from a release
 # with the project's signature (docs/adr/0022-signed-server-releases.md), and when the
 # next one is out, the first server upgrades to it.
 #
@@ -446,7 +447,7 @@ run_install m3 --restore "${backup##*/}" --backup-key backup_key || fail "$hs2 �
 outside moved
 check_again m1 m3
 
-say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名，这一次装没有签名的 main；再从签好的那一版装，装回目录，去掉官网"
+say "在原来的机器上从备份恢复 $hs1 和它的社群目录、官网；去掉目录，官网换到服务器的域名，这一次装没有签名的 main；再从签好的那一版装，装回目录，去掉官网，后台只让一个地址打开"
 docker exec "$name-m1" sh -c '
   /opt/usir/bin/backup && cd /opt/usir && docker compose down && mv /opt/usir /root/before &&
   mv /root/before/backups/usir-backup-*.tar.age /root/' >"$work/out/backup.txt" 2>&1 ||
@@ -461,14 +462,18 @@ docker exec "$name-m1" test ! -e /opt/usir/signed-release.json || fail "装了�
 directory_gone m1
 outside unlisted
 outside here
-run_install m1 --directory-domain "$directory" --site-domain "" ||
+run_install m1 --directory-domain "$directory" --site-domain "" --admin-from 44.128.7.22 ||
   fail "$hs1 的社群目录没有装回来，或者官网没有去掉"
-outside listed
+outside listed 44.128.7.22
+outside elsewhere
 outside siteless
 has_release m1 "$work/releases/first"
 check_again m1
+grep -q '^通过  后台只让写明的 1 个地址或者网段打开' "$work/out/m1-again.txt" ||
+  fail "$hs1 的自检没有从别的地址试后台"
 
 say "修好一个漏洞的下一版发布了：$hs1 的自检提示，用留在服务器上的命令升级"
 upgrade m1
-outside listed
+outside listed 44.128.7.22
+outside elsewhere
 say "全部通过"

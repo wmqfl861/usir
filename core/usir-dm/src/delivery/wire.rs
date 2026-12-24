@@ -5,6 +5,7 @@
 //! `org.usir.dm.recall` (C4, C5).
 
 use serde_json::{Map, Value, json};
+use usir_types::archive::MessageRecord;
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::{DeviceId, EventId, MessageId, Result, RoomId, UsirError};
 
@@ -151,6 +152,29 @@ impl IncomingMsg {
             device,
         })
     }
+}
+
+/// Whether `event`, as the server shows it now, is a copy of a message that
+/// the archive has: what the user sees, from the same account and under the
+/// same ID. How it came is not kept, so the numbers are not looked at.
+///
+/// Before the phone gives the key of a message to anybody it makes sure with
+/// this that the key opens that message. The server could answer with
+/// another one instead, such as one of the user's own.
+pub fn is_copy(event: &RoomEvent, message: &MessageRecord) -> bool {
+    let Ok(msg) = IncomingMsg::from_room_event(event) else {
+        return false;
+    };
+    let fields = dm_fields(&msg.id, msg.clock, msg.reply_to.as_ref());
+    let mut copy = MessageRecord {
+        sender: event.sender.clone(),
+        content: with_fields(msg.content, fields),
+        ..message.clone()
+    };
+    copy.remove_marks();
+    let mut kept = message.clone();
+    kept.remove_marks();
+    copy == kept
 }
 
 /// The peer took one of its messages back: from a `Recall` frame or a
