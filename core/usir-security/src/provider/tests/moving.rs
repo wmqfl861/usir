@@ -272,6 +272,7 @@ pub(super) const ALL: Imported = Imported {
     left_out: 0,
     needs_update: false,
     unsent: 1,
+    damaged: false,
 };
 
 /// The new phone of a key identity has nothing but the backup: it logs in
@@ -576,6 +577,48 @@ fn a_backup_has_only_the_keys_of_its_account() {
     });
 }
 
+/// Without a login nothing of an account works but its archive and the secure
+/// storage, and a backup begins with what these two have.
+#[test]
+fn a_backup_without_a_login_has_the_seed_and_no_private_keys() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let (alice, _) = old_phone(&setup, 742).await;
+        let identity = &alice.identity;
+        let kept = async |user: UserId| {
+            let now = harness.clock.now();
+            kept_front(&user, &*identity.secrets, &*identity.archive, now).await
+        };
+        let whole = identity.backup_front(&alice.user_id()).await.unwrap();
+        assert!(whole.identity.as_ref().is_some_and(|own| own.declaration.is_some()));
+        let front = kept(alice.user_id()).await.unwrap();
+        let without_secrets = Front {
+            secrets: BackupSecrets::default(),
+            ..whole
+        };
+        assert_eq!(front, without_secrets);
+        // That is enough to log in with, and to have it all.
+        let new = next_phone(&setup, &alice.user_id(), 744).await;
+        new.restore_from_backup(&front).await.unwrap();
+        assert_eq!(new.backup_origin(&front).await.unwrap(), Origin::Own);
+
+        // For another account than that of the key it is as if there were
+        // none, whatever is wrong with the key.
+        let others = [regular("mallory"), setup.key_account(741).await.user_id().into_string()].map(UserId::new);
+        for user in &others {
+            let front = kept(user.clone()).await.unwrap();
+            assert_eq!((&front.user_id, front.identity), (user, None));
+        }
+        harness.set_phone_locked(identity, true);
+        assert_eq!(kept(alice.user_id()).await.unwrap_err().code, store_codes::LOCKED);
+        assert!(kept(others[0].clone()).await.is_ok());
+        harness.set_phone_locked(identity, false);
+        harness.lose_seed(identity);
+        assert_eq!(kept(alice.user_id()).await.unwrap().identity, None);
+    });
+}
+
 /// A contact that changed before the new phone looked first: with what the
 /// backup remembers that is a change, and the user hears of it.
 #[test]
@@ -648,8 +691,17 @@ fn a_backup_of_somebody_else_is_only_read() {
                 ..ALL
             }
         );
+        // Of the records only that of the community, for the names in it.
         let mut expected = rows(&*alice.identity.archive).await;
-        expected.retain(|row| !matches!(row, ArchiveRow::Setting { .. } | ArchiveRow::Record { .. }));
+        expected.retain(|row| match row {
+            ArchiveRow::Setting { .. } => false,
+            ArchiveRow::Record { module, .. } => module == "community",
+            _ => true,
+        });
+        assert!(matches!(
+            &expected[..2],
+            [ArchiveRow::Record { .. }, ArchiveRow::Conversation(_)]
+        ));
         assert_eq!(rows(&*archive).await, expected);
 
         let front = Front {
@@ -657,6 +709,15 @@ fn a_backup_of_somebody_else_is_only_read() {
             secrets: BackupSecrets::default(),
             ..front_of(&body)
         };
+        // Whatever else an archive has.
+        let others = vec![
+            record("dm", "out/1"),
+            Mutation::SetSetting {
+                key: "privacy.never_use_server".to_owned(),
+                value: Some(json!(true)),
+            },
+        ];
+        archive.commit(others).await.unwrap();
         let mut export = Export::again(BackupWriter::to_body(&front), archive);
         let mut again = Vec::new();
         while let Some(next) = export.next().await.unwrap() {
@@ -733,6 +794,7 @@ fn a_damaged_file_brings_what_is_before_the_damage() {
             let [(imported, there)] = &taken[..] else {
                 panic!("one of them")
             };
+            assert!(imported.damaged);
             assert!(imported.messages < 700 || broken.len() == file.len() - 1);
             let all = rows(&*alice.identity.archive).await;
             let mut messages = there.iter().filter(|row| matches!(row, ArchiveRow::Message(_)));

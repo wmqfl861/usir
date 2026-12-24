@@ -18,7 +18,7 @@ use usir_types::archive::{ArchiveRow, ConversationRecord, MessageRecord};
 use zeroize::Zeroizing;
 
 use super::body::BackupWriter;
-use super::rows::to_line;
+use super::rows::{has_names, to_line};
 
 /// How many rows of the archive are read at a time.
 const ROWS: usize = 500;
@@ -47,8 +47,8 @@ pub struct Export {
     /// `None` once they are written, and when there are none to write.
     room_keys: Option<BoxStream<'static, Json>>,
     archive: Arc<dyn Archive>,
-    /// Only conversations, unread counts and messages.
-    conversations_only: bool,
+    /// Only what an archive has that is only to be read.
+    only_to_read: bool,
     /// The last row that was read, without what is in it.
     after: Option<ArchiveRow>,
     /// Whether the conversation that the rows are at has a message already.
@@ -67,21 +67,21 @@ impl Export {
             writer: Some(writer),
             room_keys,
             archive,
-            conversations_only: false,
+            only_to_read: false,
             after: None,
             has_message: false,
             exported: Exported::default(),
         }
     }
 
-    /// The backup that `writer` has begun, of what is in `archive`, one that
-    /// [`Import::to_read`](super::import::Import::to_read) filled: only
-    /// conversations, unread counts and messages, whatever else is there.
-    /// `writer` began with the account and the time of the first backup and
-    /// without any keys (contracts/formats/backup.md, "只读存档").
+    /// The backup that `writer` has begun, of what
+    /// [`Import::to_read`](super::import::Import::to_read) put into `archive`,
+    /// whatever else is there. `writer` began with the account and the time of
+    /// the first backup and without any keys (contracts/formats/backup.md,
+    /// "只读存档").
     pub fn again(writer: BackupWriter, archive: Arc<dyn Archive>) -> Self {
         Self {
-            conversations_only: true,
+            only_to_read: true,
             ..Self::new(writer, None, archive)
         }
     }
@@ -121,7 +121,7 @@ impl Export {
     }
 
     /// Whether all keys are written and the rest is from the archive.
-    pub(crate) fn has_keys(&self) -> bool {
+    pub fn has_keys(&self) -> bool {
         self.room_keys.is_none()
     }
 
@@ -133,7 +133,8 @@ impl Export {
     fn row(&mut self, row: ArchiveRow) {
         let message = matches!(row, ArchiveRow::Message(_));
         match row {
-            ArchiveRow::Setting { .. } | ArchiveRow::Record { .. } if self.conversations_only => return,
+            ArchiveRow::Setting { .. } if self.only_to_read => return,
+            ArchiveRow::Record { .. } if self.only_to_read && !has_names(&row) => return,
             ArchiveRow::Conversation(_) => self.has_message = false,
             _ => {}
         }

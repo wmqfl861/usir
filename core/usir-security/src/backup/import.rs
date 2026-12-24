@@ -25,7 +25,7 @@ use usir_types::{ConversationId, ErrorKind, Result, Timestamp, UsirError};
 
 use super::body::{BackupReader, Entry, Front, JsonObject, LineKind};
 use super::origin::Origin;
-use super::rows::from_line;
+use super::rows::{from_line, has_names};
 use super::{BackupError, codes};
 use crate::declaration::DeclarationError;
 use crate::migration::Recognized;
@@ -104,6 +104,9 @@ pub struct Imported {
     /// The messages of direct chats that were still waiting to be sent, and
     /// wait for the user now.
     pub unsent: u64,
+    /// The backup is not whole, which the user has accepted: this is what
+    /// comes before the damage.
+    pub damaged: bool,
 }
 
 /// The account that a backup is taken into.
@@ -212,7 +215,8 @@ impl Import {
 
     /// Takes what can be read of the backup of `reader`, whosever it is, into
     /// `archive`, an empty one apart from the account's: conversations, unread
-    /// counts and messages.
+    /// counts and messages, and the records of the communities, which have
+    /// the names of the channels.
     pub fn to_read(reader: BackupReader, archive: Arc<dyn Archive>, accept_damaged: bool) -> Self {
         Self::new(reader, archive, None, accept_damaged)
     }
@@ -232,7 +236,7 @@ impl Import {
     }
 
     /// Whether everything before the archive is taken in.
-    pub(crate) fn has_keys(&self) -> bool {
+    pub fn has_keys(&self) -> bool {
         self.in_archive
     }
 
@@ -257,6 +261,7 @@ impl Import {
         self.write().await?;
         let left_out = self.reader.left_out();
         let mut imported = self.imported;
+        imported.damaged = self.stopped;
         imported.left_out += left_out.room_keys + left_out.archive + u64::from(left_out.secrets);
         imported.needs_update |= left_out.identity == Some(DeclarationError::UnsupportedVersion)
             || [
@@ -327,9 +332,11 @@ impl Import {
             return Ok(());
         };
         let own = self.account.as_ref().map(|account| account.origin) == Some(Origin::Own);
+        let only_to_read = self.account.is_none();
         let row = match row {
-            ArchiveRow::Setting { .. } | ArchiveRow::Record { .. } if !own => return Ok(()),
-            ArchiveRow::Conversation(record) if self.account.is_some() && !own => {
+            ArchiveRow::Setting { .. } if !own => return Ok(()),
+            ArchiveRow::Record { .. } if !own && !(only_to_read && has_names(&row)) => return Ok(()),
+            ArchiveRow::Conversation(record) if !only_to_read && !own => {
                 // Whom messages go to stands in there.
                 let data = Json::Object(Map::new());
                 ArchiveRow::Conversation(ConversationRecord { data, ..record })

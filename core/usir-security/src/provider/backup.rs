@@ -13,13 +13,13 @@ use usir_types::archive::Mutation;
 use usir_types::crypto::{CrossSigningKeys, KeyBackupKey, PrivateKeys, RoomKeysImported};
 use usir_types::identity::{OwnKeyIdentity, codes};
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{Result, SecretBytes, Timestamp, UserId, UsirError};
+use usir_types::{Archive, Result, SecretBytes, SecretStore, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use super::standing::STANDING_RECORD;
 use super::{
-    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, master_key_bytes,
-    no_key_identity, put_changed, read_stored, root_record, scan_record,
+    DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, last_signed,
+    master_key_bytes, no_key_identity, put_changed, read_stored, root_record, scan_record,
 };
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
 use crate::backup::origin::{LoggedIn, Origin, origin};
@@ -61,18 +61,10 @@ impl DeviceIdentity {
             Ok(session) if session == *user => self.secrets_for_backup().await?,
             _ => BackupSecrets::default(),
         };
-        // For any other account it does not matter what this device stores.
-        let key = match contacts::root_id(user) {
-            Some(_) => unless_unreadable(self.read_own_key().await)?.flatten(),
-            None => None,
-        };
         Ok(Front {
             user_id: user.clone(),
             created: self.clock.now(),
-            identity: match key.filter(|key| key.own.user_id == *user) {
-                Some(key) => Some(self.identity_for_backup(key).await?),
-                None => None,
-            },
+            identity: identity_for_backup(user, self.read_own_key(), &*self.archive).await?,
             secrets,
         })
     }
@@ -87,14 +79,6 @@ impl DeviceIdentity {
             identity.declaration = self.last_signed().await?;
         }
         Ok(front)
-    }
-
-    async fn identity_for_backup(&self, key: OwnKey) -> Result<BackupIdentity> {
-        Ok(BackupIdentity {
-            seed: key.seed,
-            chain: key.own.chain,
-            declaration: self.last_signed().await?,
-        })
     }
 
     async fn secrets_for_backup(&self) -> Result<BackupSecrets> {
@@ -327,6 +311,46 @@ impl DeviceIdentity {
         let read = |(key, value): (String, Vec<u8>)| Ok((UserId::new(&key[kind.len()..]), read_stored(&value)?));
         records.into_iter().map(read).collect()
     }
+}
+
+/// What a backup begins with of the account `user` while nobody is logged in to
+/// it: its messages are in `archive`, on this phone, whose secure storage
+/// `secrets` is. Otherwise as [`DeviceIdentity::backup_front`]. The private
+/// keys are gone with the login, so the backup of a regular account can later
+/// only be read.
+pub async fn kept_front(
+    user: &UserId,
+    secrets: &dyn SecretStore,
+    archive: &dyn Archive,
+    now: Timestamp,
+) -> Result<Front> {
+    Ok(Front {
+        user_id: user.clone(),
+        created: now,
+        identity: identity_for_backup(user, OwnKey::read(secrets), archive).await?,
+        secrets: BackupSecrets::default(),
+    })
+}
+
+/// The seed and the chain of `user`, if `key` reads that key identity. For any
+/// other account it does not matter what this device stores.
+async fn identity_for_backup(
+    user: &UserId,
+    key: impl Future<Output = Result<Option<OwnKey>>>,
+    archive: &dyn Archive,
+) -> Result<Option<BackupIdentity>> {
+    if contacts::root_id(user).is_none() {
+        return Ok(None);
+    }
+    let key = unless_unreadable(key.await)?.flatten();
+    let Some(key) = key.filter(|key| key.own.user_id == *user) else {
+        return Ok(None);
+    };
+    Ok(Some(BackupIdentity {
+        seed: key.seed,
+        chain: key.own.chain,
+        declaration: last_signed(archive).await?,
+    }))
 }
 
 /// `None` when `read` failed because nobody can read this device's key

@@ -265,7 +265,7 @@ fn backups_are_imported_to_be_read() {
         let whole = case["result"] == "valid";
         match read(false) {
             Ok(imported) => {
-                assert!(whole && checked.is_ok(), "{}", id(case));
+                assert!(whole && checked.is_ok() && !imported.damaged, "{}", id(case));
                 let said = json!([
                     case["unknown"]["items"],
                     case["unknown"]["secrets"],
@@ -286,7 +286,7 @@ fn backups_are_imported_to_be_read() {
                 assert!(codes.contains(&error.code.as_str()), "{}: {error}", id(case));
                 // Once its beginning is read, the good part of it can be had.
                 assert_eq!(error.code == codes::DAMAGED, begun, "{}", id(case));
-                assert_eq!(read(true).is_ok(), begun, "{}", id(case));
+                assert_eq!(read(true).is_ok_and(|part| part.damaged), begun, "{}", id(case));
             }
         }
     }

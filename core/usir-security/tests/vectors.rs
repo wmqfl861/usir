@@ -1102,6 +1102,7 @@ fn frame_of(case: &Json) -> Frame {
             left_out: count("left_out"),
             needs_update: frame["needs_update"].as_bool().unwrap(),
             unsent: count("unsent"),
+            ..Imported::default()
         }),
         "alive" => Frame::Alive,
         "stop" => Frame::Stop(match frame["reason"].as_str().unwrap() {
