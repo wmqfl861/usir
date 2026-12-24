@@ -70,7 +70,7 @@ void main() {
     'connection_wrong_address',
     page: () => ConnectionPage(kit: _kit()),
     act: (tester) async {
-      await tester.enterText(key('measure.server'), 'http://10.0.0.1');
+      await typeInto(tester, key('measure.server'), 'http://10.0.0.1');
       await tapOn(tester, key('measure.start'));
     },
   );
@@ -78,12 +78,10 @@ void main() {
   testWidgets('needs an address and a name for the network', (tester) async {
     await pumpPage(tester, newCore(), ConnectionPage(kit: newKit()));
     await tapOn(tester, key('measure.start'));
-    await tester.enterText(key('measure.server'), 'https://test.usir.example');
-    await settle(tester);
+    await typeInto(tester, key('measure.server'), 'https://test.usir.example');
     await tapOn(tester, key('measure.start'));
     expect(core.diagnosticsApi.running, isNull);
-    await tester.enterText(key('measure.network'), ' 电信-宽带-上海 ');
-    await settle(tester);
+    await typeInto(tester, key('measure.network'), ' 电信-宽带-上海 ');
     await tapOn(tester, key('measure.start'));
     expect(
       core.diagnosticsApi.running!.what,

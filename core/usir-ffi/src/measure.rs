@@ -12,7 +12,7 @@ use std::{fs, io};
 use futures::future::{BoxFuture, Either, select};
 use usir_core::{OsRng, SystemClock};
 use usir_measure::connection::Server;
-use usir_measure::{Family, archive, connection};
+use usir_measure::{archive, connection};
 use usir_store::{ArchiveConfig, SqlArchive};
 use usir_types::{Archive, ErrorKind, Result, SecretStore, UsirError};
 
@@ -107,6 +107,12 @@ impl Measurements {
         archive.discard().await
     }
 
+    /// Runs `action`, unless a task or another one is running.
+    pub(crate) async fn alone<T>(&self, action: impl Future<Output = Result<T>>) -> Result<T> {
+        let _running = self.running.try_lock().map_err(|_| busy())?;
+        action.await
+    }
+
     /// Runs `action` as a task, unless another one is running. Needs a tokio
     /// runtime.
     fn start(
@@ -163,17 +169,7 @@ impl Report {
     }
 
     fn result(&self, round: u32, result: usir_measure::Measurement) {
-        self.results.add(Measurement {
-            round,
-            step: result.step.to_owned(),
-            ms: result.ms,
-            ended_at_ms: result.at.as_millis(),
-            family: result.family.map(|family| match family {
-                Family::Ipv4 => "ipv4".to_owned(),
-                Family::Ipv6 => "ipv6".to_owned(),
-            }),
-            error: result.error,
-        });
+        self.results.add(Measurement::of(round, result));
     }
 
     /// `action`, which stops where it is when the app cancels the task.

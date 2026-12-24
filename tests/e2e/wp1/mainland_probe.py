@@ -718,6 +718,10 @@ STEP_ORDER = (
     "archive_jump",
     "archive_export",
     "archive_delete_chat",
+    "notice_apple",
+    "notice_google",
+    "notice_unified_push",
+    "notice_own_connection",
 )
 
 #: Lines that say something about the network or the phone and are not attempts.

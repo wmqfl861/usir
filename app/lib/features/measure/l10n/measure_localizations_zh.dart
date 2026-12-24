@@ -40,6 +40,12 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
   String get measureScrollingAbout => '翻一万条消息时画面流不流畅。约 4 分钟，结果在测完的那一页上复制';
 
   @override
+  String get measureNotices => '消息提醒';
+
+  @override
+  String get measureNoticesAbout => 'App 没打开的时候，新消息的提醒来不来、晚多久。要一天，照常用手机就行';
+
+  @override
   String get measureResults => '结果';
 
   @override
@@ -312,4 +318,132 @@ class MeasureLocalizationsZh extends MeasureLocalizations {
 
   @override
   String get measureServerInvalid => '地址不对。要以 https:// 开头，后面是服务器的名称。';
+
+  @override
+  String get measureNoticesHow =>
+      'App 会在测试服务器上建两个只用一次的账号，请服务器在一天里不定时地发些消息来。你关掉 App，照常用手机，第二天再回来看来了几条、晚了多久。';
+
+  @override
+  String get measureServerName => '服务器名称';
+
+  @override
+  String get measureServerNameHelper => '测试服务器的名称，例如 chat.example.org';
+
+  @override
+  String get measureInviteCode => '邀请码';
+
+  @override
+  String get measureInviteCodeHelper => '我们没有给你的话，就空着';
+
+  @override
+  String get measurePrepare => '准备';
+
+  @override
+  String get measureNoticesWay => '怎样知道有新消息';
+
+  @override
+  String get measureWayApple => '苹果推送';
+
+  @override
+  String get measureWayGoogle => '谷歌推送';
+
+  @override
+  String get measureWayGoogleAbout => '手机上要有谷歌服务';
+
+  @override
+  String get measureWayUnifiedPush => 'UnifiedPush';
+
+  @override
+  String get measureWayUnifiedPushAbout => '手机上要装有支持它的 App，例如 ntfy';
+
+  @override
+  String get measureWayOwnConnection => 'App 自己保持连接';
+
+  @override
+  String get measureWayOwnConnectionAbout => '不用装别的，多费一点电';
+
+  @override
+  String get measureNoticesRegistering => '正在登记，几秒钟就好';
+
+  @override
+  String get measureNoticesNotAllowed =>
+      '没有允许这个 App 发通知，所以收不到提醒。请在手机的设置里允许，再回到这里。';
+
+  @override
+  String get measureNoticesNoService =>
+      '这种方式在这台手机上用不了。请选另一种，“App 自己保持连接”每台手机都行。';
+
+  @override
+  String get measureNoticesNotSupported =>
+      '你的 UnifiedPush 用的推送服务，不在我们支持的名单里。请给它换一个服务，或者选“App 自己保持连接”。';
+
+  @override
+  String get measureNoticesHeldBack =>
+      '手机睡着以后，可能不让这个 App 联网，提醒会晚到。点“允许”可以放开它；想知道不放开是什么样，就不点，直接测。';
+
+  @override
+  String get measureNoticesAllow => '允许';
+
+  @override
+  String get measureNoticesTime => '测多久';
+
+  @override
+  String get measureNoticesDay => '一天';
+
+  @override
+  String get measureNoticesHour => '一小时，先试试';
+
+  @override
+  String measureNoticesMessages(int count) {
+    return '$count 条消息';
+  }
+
+  @override
+  String get measurePhoneSettings => '手机的设置';
+
+  @override
+  String get measurePhoneSettingsHelper => '和省电、自启动有关的，例如 自启动关-省电默认。改了设置就改一下';
+
+  @override
+  String measureNoticesOn(String time) {
+    return '第一条消息一分钟后就来，先等它一下。然后关掉 App，照常用手机。到 $time 就测完了，那以后再回到这一页。';
+  }
+
+  @override
+  String get measureNoticesOver => '测完了，请保存结果。';
+
+  @override
+  String get measureNoticesLook => '看现在的结果';
+
+  @override
+  String get measureNoticesEnd => '结束并保存';
+
+  @override
+  String get measureNoticesEndAsk => '现在就结束？';
+
+  @override
+  String get measureNoticesEndText => '后面的消息就不算了。到现在的结果会存好。';
+
+  @override
+  String get measureNoticesDiscard => '不测了';
+
+  @override
+  String get measureNoticesDiscardAsk => '不要这次的结果？';
+
+  @override
+  String get measureNoticesDiscardText => '到现在的结果会删掉，不能恢复。';
+
+  @override
+  String measureMinutes(String min) {
+    return '$min 分钟';
+  }
+
+  @override
+  String get measureErrorMissing => '没有收到';
+
+  @override
+  String get measureAccountInUse => '这个 App 里已经有一个账号，不是测试用的，所以没有动它。请换一台手机测这一项。';
+
+  @override
+  String get measureNothingLater => '这台服务器不能定时发消息，这一项测不了。请填我们给你的测试服务器。';
 }
