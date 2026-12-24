@@ -40,6 +40,7 @@ test=
 cleanup() {
   emulator gsm cancel $caller >/dev/null 2>&1 || true
   networks enable >/dev/null 2>&1 || true
+  shell 'pm enable com.android.chrome' >/dev/null 2>&1 || true
   shell "locksettings clear --old $pin; rm -f $pictures/usir-test.*; rm -rf $pictures/U社" >/dev/null 2>&1 || true
   if [ -n "$test" ]; then kill "$test" 2>/dev/null || true; fi
 }
@@ -206,6 +207,14 @@ do_step() {
     log-in)
       until_true 60 not_in_front "$package" || fail 'no login page'
       echo "the login page: $(front)"
+      ;;
+    change-browser)
+      shell "am broadcast -n '$package/.BrowserStandIn\$Switch' --ez on true" >/dev/null
+      shell 'pm disable-user --user 0 com.android.chrome' >/dev/null
+      ;;
+    change-browser-back)
+      shell 'pm enable com.android.chrome' >/dev/null
+      shell "am broadcast -n '$package/.BrowserStandIn\$Switch'" >/dev/null
       ;;
     see-settings)
       until_true 30 in_front com.android.settings || fail 'no settings'
