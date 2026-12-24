@@ -175,7 +175,7 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 
 ### 第 9 步：提交两个商店
 
-WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/en/privacy`（能按语言各填一个的，中文填 `/privacy`），注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
+WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)；两个后台里要填的每一栏、给审核的说明，照着[两个商店的材料](stores/README.md)抄。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/en/privacy`（能按语言各填一个的，中文填 `/privacy`），注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
 
 ### 第 10 步：开放注册
 

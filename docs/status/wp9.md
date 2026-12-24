@@ -1,6 +1,6 @@
 # WP9 消息提醒、平台集成与发布
 
-- 阶段：第一阶段（到 G1）
+- 阶段：第三阶段（到 G3）做完了，差真手机、账号和域名的见“已经达到的验收标准”；第四阶段的商店材料、发布流水线和编译文档有了第一稿
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -152,13 +152,20 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 免打扰的会话不算进图标上的数字；服务器还不知道的时候推送来了，也不显示。
 - 代码在 `core/usir-core/src/online/quiet.rs`。测试在它旁边的 `quiet/rooms.rs` 和 `tests/quiet.rs`；`core/usir-core/tests/devserver/quiet.rs` 对着真的服务器看推送网关收到了哪几条。
 
+提交两个商店要的材料写好了第一稿，在 [docs/stores/](../stores/README.md)：商店页面上的文字（中英文）、年龄分级、出口合规、前台服务的申报、给审核的说明。账号到了照着抄。还差要官方服务器才做得了的：审核用的账号、前台服务的视频。
+
+- 测试：`app/test/stores/listing_test.dart` 核对每一段放不放得下、有没有商店不许写的词，说到的页面和按钮跟 App 里是不是一样的叫法。App 的文字改了，这里会失败。
+- 截图由流水线 store-pictures 在两个模拟器上截，中英文各六张，提交之前手动触发一次；`app/test/stores/pictures_test.dart` 看着这些页面都打得开。谷歌另外要的图标和宣传图在 `docs/stores/google/`，由测试画。
+- 安装包里的权限逐个写在 `app/android/check_release.sh` 里，多一个少一个都停下，因为每一个都要跟商店说得清。
+- iOS 只编 iPhone 版。
+
 ## 下一步
 
 - 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。
 - 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
-- 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的申报和视频。
+- 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的视频，等测试服务器。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
 
@@ -182,7 +189,28 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 
 ## 已经达到的验收标准
 
-还没有。
+凭自动测试就能判定的四条：
+
+- 默认情况下通知只显示会话的名称，用户在设置里打开之后才显示发送人和内容预览：`core/usir-notify/src/notice/tests.rs`，`src/entry.rs` 的 `a_notice_says_as_much_as_the_user_wants`；`tests/e2e/wp9/android_notice.sh` 从系统里读出通知的每一行字；设置的页面在 `app/test/features/me/notifications_page_test.dart`。
+- 官网版在版本清单验签失败或安装包哈希不符时拒绝安装，更换发布密钥的清单通过测试向量，商店版里没有更新代码、也不申请安装权限：`core/usir-update` 的 `only_the_project_can_offer_an_update`、`takes_no_other_package`、`a_new_release_key_takes_the_place_of_the_old_one`，测试向量 `contracts/testvectors/android-release/`，模拟器上的 `tests/e2e/wp9/android_update.sh`，编好的两种安装包由 `app/android/check_release.sh` 核对。
+- 官网版的依赖里没有闭源组件，商店版的闭源组件限于名单里列出的谷歌组件：CI 的 `licenses / the app's dependencies`（`tools/ci/app_licenses.py`，名单在 `app/licenses/gradle.yaml`）。
+- 免打扰的会话不产生推送；不加密的社群里选了有人 @ 自己时仍然提醒之后，只有提到自己的消息产生推送：`core/usir-core/tests/devserver/quiet.rs` 对着真的服务器看推送网关收到了哪几条，手机这一半在 `core/usir-core/src/online/tests/quiet.rs`。
+
+做好了，模拟器或者替身上试过，还差真手机、账号或网站的：
+
+| 验收标准 | 现在 | 还差 |
+| --- | --- | --- |
+| App 在后台或被系统结束后仍能收到提醒；网关收到的内容里没有正文和未读数 | 安卓的三条路在模拟器上都收得到；从登记到网关的替身，`core/usir-notify/tests/devserver.rs` 核对送出去的内容 | 苹果的开发者账号；国内各牌子的安卓手机 |
+| iOS 通知扩展的内存低于上限；失败时退回通用提醒；App 和扩展同时读写不损坏 | 模拟器上最多 21.3 MB，上限约 24 MB；后两样有测试（ADR 0023） | 真的 iPhone 上量一次 |
+| 数据库密钥只在安全硬件里，不经过 Dart，不出现在日志和备份里 | 核心库直接交给手机系统存取，C1 里没有它；安卓的备份在模拟器上核对过 | 真手机上看密钥确实在硬件里；用电脑备份一次 iPhone |
+| 图标上的未读数和 App 里的一致 | 数得对，两个平台的模拟器上核对过（ADR 0037） | 华为、荣耀、vivo、小米、三星的手机 |
+| 没有谷歌服务的安卓用 UnifiedPush，或者 App 自己保持连接，说明局限 | 在模拟器上试过，页面上写明了 | 测试服务器上的转发网关；国内的手机 |
+| 安卓和 iOS 的云备份都不包含 App 的数据 | 安卓：`tests/e2e/wp9/android_backup.sh`，云备份和换机都试 | 真的 iPhone |
+| 两种链接在 App 已安装时直接打开对应的页面 | `usir://` 在两个平台上，官网的链接在安卓上试过 | 正式的域名和苹果账号 |
+| Apple 和 Google 登录用手机的组件，没有时走网页，登录后回到 App | 网页的走得完；组件接好了（ADR 0034） | 两家的客户端编号 |
+| 测量 App 发到测试者手里，数据可以导出 | 五样都做好了，每晚编出安卓的安装包 | 测试服务器和测试者；iPhone 的要账号 |
+| CI 产出签好名的安装包；第三方照文档编得出 App | 文档由 `tests/e2e/wp9/building.sh` 每月照做一遍；安卓的发布流水线用临时的密钥试过（ADR 0035） | 正式的签名密钥；iOS 的要账号 |
+| 两个商店审核的材料齐全，审核的结论写进报告 | 材料写好了第一稿（`docs/stores/`） | 两个商店的账号，官方服务器，审核 |
 
 ## 没有解决的问题
 

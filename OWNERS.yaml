@@ -610,9 +610,15 @@ paths:
   - pattern: app/integration_test/update_app.dart
     owner: wp9
     note: 只更新自己的 App；由 tests/e2e/wp9/android_update.sh 在模拟器上用
+  - pattern: app/integration_test/stores/
+    owner: wp9
+    note: 给两个商店截图的 App，人和内容都是编的；由 tests/e2e/wp9/store_pictures.sh 在模拟器上用
   - pattern: app/test/platform/
     owner: wp9
     note: app/lib/platform/ 的测试
+  - pattern: app/test/stores/
+    owner: wp9
+    note: docs/stores/ 里商店页面上的文字，放不放得下，叫法和 App 里一不一样
   - pattern: app/android/
     owner: wp9
   - pattern: app/ios/

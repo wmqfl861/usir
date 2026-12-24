@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Boots an iPhone simulator for the self-check and prints its UDID.
 
-    tools/ci/ios_simulator.py
+    tools/ci/ios_simulator.py [size]
 
 The macOS runner images carry the simulator runtimes of several Xcode
 versions, and the newest runtime usually belongs to a newer Xcode than the
 selected one. The simulator is picked on the runtime of the selected Xcode's
 SDK (`xcrun --sdk iphonesimulator --show-sdk-version`), else the newest
-runtime of the same major version, else the newest runtime there is. What it
-found and picked goes to standard error.
+runtime of the same major version, else the newest runtime there is. With a
+size, such as "Pro Max", only an iPhone whose name ends with it will do. What
+it found and picked goes to standard error.
 """
 
 from __future__ import annotations
@@ -23,12 +24,12 @@ def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split(".") if part.isdigit())
 
 
-def pick(runtimes: list[dict], devices: dict[str, list[dict]], sdk: str) -> tuple[dict, dict]:
+def pick(runtimes: list[dict], devices: dict[str, list[dict]], sdk: str, size: str = "") -> tuple[dict, dict]:
     """Returns the runtime and the iPhone to use.
 
     `runtimes` is `simctl list runtimes --json`["runtimes"], `devices` is
-    `simctl list devices available --json`["devices"] and `sdk` the version
-    of the selected Xcode's simulator SDK.
+    `simctl list devices available --json`["devices"], `sdk` the version of
+    the selected Xcode's simulator SDK and `size` how the iPhone's name ends.
     """
     want = _version(sdk)
     ios = [r for r in runtimes if r.get("platform") == "iOS" and r.get("isAvailable")]
@@ -47,11 +48,11 @@ def pick(runtimes: list[dict], devices: dict[str, list[dict]], sdk: str) -> tupl
         phones = [
             d
             for d in devices.get(runtime["identifier"], [])
-            if d.get("isAvailable", True) and d["name"].startswith("iPhone")
+            if d.get("isAvailable", True) and d["name"].startswith("iPhone") and d["name"].endswith(size)
         ]
         if phones:
             return runtime, sorted(phones, key=lambda d: d["name"])[0]
-    raise LookupError("no available iPhone simulator on an iOS runtime")
+    raise LookupError(f"no available iPhone {size} simulator on an iOS runtime".replace("  ", " "))
 
 
 def _json(*args: str) -> dict:
@@ -71,7 +72,7 @@ def main() -> int:
         if r.get("platform") == "iOS":
             print(f"  runtime {r['version']} ({r['identifier']}), available: {r.get('isAvailable')}", file=sys.stderr)
     try:
-        runtime, device = pick(runtimes, devices, sdk)
+        runtime, device = pick(runtimes, devices, sdk, *sys.argv[1:])
     except LookupError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
