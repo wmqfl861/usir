@@ -49,6 +49,22 @@
 //!   owner by now;
 //! - `USIR_COMMUNITY_INVALID_STATE`: anything else a server refused.
 //!
+//! # While a community is being closed
+//!
+//! The operator of a community's server can close it. First it is frozen for
+//! some days, in which the operator can take that back, and then it is
+//! dissolved, at [`CommunityView::dissolves_at_ms`] or a few minutes later.
+//! In those days the members read on, delete messages of their own, report
+//! and leave, and the owner can dissolve it at once. Nobody does anything
+//! else, the owner and the admins included: the actions do not have it, no
+//! channel takes a message, and the lists of applications, of those who wait
+//! and of the banned are empty. The channel invitations that have not gone
+//! out yet wait. Taken back, everything is as it was.
+//!
+//! Nobody joins or applies in those days
+//! ([`crate::api::communities::CommunityPreview`]), but somebody who was
+//! invited before can still come in.
+//!
 //! The notices of [`crate::api::app::UsirApp`] about a community,
 //! `NoticeKind::JoinRequest`, `NoticeKind::Report` and
 //! `NoticeKind::ReportUnanswered`, have its `community_id` as their
@@ -179,6 +195,7 @@ use crate::api::conversation::{Conversation, MessageView, MuteState};
 use crate::api::reports::{ReceivedReportListDiff, ReportPerson, ReportReason, ReportTarget, SentReport};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::communities::{self, Batches, Told};
+use crate::conversation::Channel;
 use crate::core::{Core, Working};
 use crate::frb_generated::StreamSink;
 
@@ -645,6 +662,11 @@ pub struct CommunityView {
     /// The reason given when the application was turned down or the user
     /// was removed or banned, if any; `None` in every other state.
     pub reason: Option<String>,
+    /// For a member: when the community will be dissolved, milliseconds
+    /// since the Unix epoch, while the operator of its server is closing it.
+    /// The app says so in the community and in its channels; see "While a
+    /// community is being closed" above.
+    pub dissolves_at_ms: Option<i64>,
     /// The current user's role.
     pub role: CommunityRole,
     /// The nickname the current user set for this community, which its
@@ -1622,8 +1644,8 @@ impl Community {
     /// created. A channel the user is not in, or not yet, opens too: its
     /// conversation shows what the phone holds, which may be nothing.
     pub async fn open_channel(&self, key: String) -> Result<Conversation, UsirError> {
-        let _ = key;
-        Err(self.not_yet())
+        let channel = Channel::open(self.core.clone(), self.community.clone(), key).await?;
+        Ok(Conversation::new(self.core.clone(), Arc::new(channel)))
     }
 }
 

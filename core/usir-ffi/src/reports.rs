@@ -114,6 +114,7 @@ mod tests {
             max_members: None,
             join_mode: JoinMode::Open,
             join_question: None,
+            dissolves: None,
         };
         world.server.add_community_elsewhere(&community, Some(shown));
         community

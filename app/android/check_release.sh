@@ -41,6 +41,15 @@ members=(
   "org.usir.core.CoreLibrary void setUp(android.content.Context)"
   "org.usir.core.Notices java.lang.String open(byte[])"
   "org.usir.core.Notices java.lang.String ask(java.lang.String,java.lang.String,java.lang.String,int)"
+  "org.usir.core.Connection int open()"
+  "org.usir.core.Connection java.lang.String stay(int,java.lang.String,java.lang.String,org.usir.core.Connection\$Phone)"
+  "org.usir.core.Connection void network(int,boolean)"
+  "org.usir.core.Connection void alarm(int)"
+  "org.usir.core.Connection void close(int)"
+  "org.usir.app.push.ConnectionService void stayAwake()"
+  "org.usir.app.push.ConnectionService void maySleep(long)"
+  "org.usir.app.push.ConnectionService void arrived(java.lang.String,java.lang.String)"
+  "org.usir.app.push.ConnectionService void remember(java.lang.String)"
   "org.usir.core.SecretFiles byte[] get(android.content.Context,java.lang.String)"
   "org.usir.core.SecretFiles void put(android.content.Context,java.lang.String,byte[],boolean)"
   "org.usir.core.SecretFiles void delete(android.content.Context,java.lang.String)"
@@ -52,6 +61,11 @@ functions=(
   Java_org_usir_core_CoreLibrary_setUp
   Java_org_usir_core_Notices_open
   Java_org_usir_core_Notices_ask
+  Java_org_usir_core_Connection_open
+  Java_org_usir_core_Connection_stay
+  Java_org_usir_core_Connection_network
+  Java_org_usir_core_Connection_alarm
+  Java_org_usir_core_Connection_close
 )
 
 work="$(mktemp -d)"

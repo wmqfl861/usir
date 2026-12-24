@@ -14,6 +14,14 @@
     native <methods>;
 }
 
+# core/usir-notify/src/android/connection.rs
+-keep class org.usir.core.Connection {
+    native <methods>;
+}
+-keep interface org.usir.core.Connection$Phone {
+    <methods>;
+}
+
 # core/usir-platform/src/android/secrets.rs
 -keep class org.usir.core.SecretFiles {
     public static *** get(...);

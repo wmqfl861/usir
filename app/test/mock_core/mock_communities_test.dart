@@ -63,17 +63,22 @@ CommunityView _view(
 /// The picture of the communities of [_preview].
 const _picture = 'mxc://hs2.usir.test/picture';
 
-CommunityPreview _preview(String id, String name, JoinMode mode) =>
-    CommunityPreview(
-      communityId: id,
-      serverName: 'hs2.usir.test',
-      name: name,
-      avatar: _picture,
-      memberCount: 42,
-      maxMembers: 5000,
-      joinMode: mode,
-      joinQuestion: mode == JoinMode.approval ? '为什么想加入？' : null,
-    );
+CommunityPreview _preview(
+  String id,
+  String name,
+  JoinMode mode, {
+  int? dissolvesAtMs,
+}) => CommunityPreview(
+  communityId: id,
+  serverName: 'hs2.usir.test',
+  name: name,
+  avatar: _picture,
+  memberCount: 42,
+  maxMembers: 5000,
+  joinMode: mode,
+  joinQuestion: mode == JoinMode.approval ? '为什么想加入？' : null,
+  dissolvesAtMs: dissolvesAtMs,
+);
 
 /// Applies [batch] to [list] as the app does.
 void _apply(List<CommunityView> list, List<CommunityListDiff> batch) {
@@ -815,6 +820,63 @@ void main() {
     api.receiveInvitation('a');
     await api.joinCommunity(communityId: 'a');
     expect(api.communities.single.avatar, _picture);
+  });
+
+  test('only the invited come into a community that is being closed', () async {
+    const dissolves = 1798070400000;
+    MockCommunity closed(String id, CommunityState state, JoinMode mode) =>
+        MockCommunity(_view(id, id, state, mode: mode))
+          ..close(dissolvesAtMs: dissolves);
+    const left = CommunityState.left();
+    final invited = closed(
+      'invited',
+      const CommunityState.invited(),
+      JoinMode.open,
+    );
+    final api = MockCommunitiesApi(
+      communities: [
+        closed('left', left, JoinMode.open),
+        closed('applied before', left, JoinMode.approval),
+        invited,
+      ],
+      previews: {
+        for (final (id, mode) in [
+          ('open', JoinMode.open),
+          ('approval', JoinMode.approval),
+        ])
+          id: _preview(id, id, mode, dissolvesAtMs: dissolves),
+      },
+    );
+    for (final id in ['open', 'approval', 'left', 'invited']) {
+      final preview = await api.previewCommunity(communityId: id);
+      expect(preview.dissolvesAtMs, dissolves, reason: id);
+    }
+    // Only a member is told in the list.
+    expect(api.communities.map((v) => v.dissolvesAtMs), everyElement(isNull));
+
+    final isForbidden = _throwsUsir('M_FORBIDDEN', ErrorKind.forbidden);
+    for (final id in ['open', 'left']) {
+      await expectLater(api.joinCommunity(communityId: id), isForbidden);
+    }
+    for (final id in ['approval', 'applied before']) {
+      await expectLater(api.applyToCommunity(communityId: id), isForbidden);
+    }
+    await api.joinCommunity(communityId: 'invited');
+    final view = invited.current;
+    expect(view.state, const CommunityState.member());
+    expect(view.dissolvesAtMs, dissolves);
+    expect(view.actions, [CommunityAction.report, CommunityAction.leave]);
+
+    // Everybody else once the operator has taken it back.
+    for (final id in ['left', 'applied before', 'invited']) {
+      api.community(id)!.close(dissolvesAtMs: null);
+    }
+    expect(invited.current.actions, contains(CommunityAction.postInChat));
+    await api.joinCommunity(communityId: 'left');
+    await api.applyToCommunity(communityId: 'applied before');
+    expect([
+      for (final view in api.communities) view.state,
+    ], everyElement(isNot(left)));
   });
 
   test('a dissolved community stays in the list as it was', () async {

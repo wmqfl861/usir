@@ -123,6 +123,13 @@ impl FakeServer {
         self.lock().communities.blocked_communities.insert(space.clone());
     }
 
+    /// Test control: the operator of this server closes its community whose
+    /// space is `space`, for it to be dissolved at `dissolves`; `None` takes
+    /// that back.
+    pub fn close_community(&self, space: &RoomId, dissolves: Option<Timestamp>) -> Result<()> {
+        self.matrix.close_community(space, dissolves)
+    }
+
     /// Test control: what the directory has; `None` when it does not answer.
     /// At the start it has one category and no community.
     pub fn set_directory(&self, directory: Option<FakeDirectory>) {
@@ -209,6 +216,7 @@ fn preview_of(community: KnownCommunity, max_members: Option<u32>) -> CommunityP
         max_members,
         join_question: community.join_question.filter(|_| asks),
         join_mode: community.join_mode,
+        dissolves: community.dissolves,
     }
 }
 

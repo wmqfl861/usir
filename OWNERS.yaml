@@ -249,6 +249,16 @@ paths:
   - pattern: core/usir-matrix/src/pushers.rs
     owner: wp9
     note: 登记推送的三个请求（C6 contracts/events/push/）
+  - pattern: core/usir-matrix/src/watch.rs
+    owner: wp9
+    note: 没有推送服务的安卓手机自己保持的连接（ADR 0027），改动先给 WP3 看
+  - pattern: core/usir-matrix/src/request.rs
+    owner: wp9
+    note: 不经过 SDK 的请求，读一条消息和保持连接共用
+  - pattern: core/usir-matrix/tests/watch.rs
+    owner: wp9
+  - pattern: core/usir-matrix/tests/devserver/watch.rs
+    owner: wp9
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理
@@ -318,7 +328,7 @@ paths:
     owner: wp5
   - pattern: core/usir-ffi/src/conversation/
     owner: wp8
-    note: api/conversation.rs 背后：窗口、草稿、存档里的消息怎样变成 C1 的；改动先问 WP3 和 WP5
+    note: api/conversation.rs 背后：窗口、草稿、存档里的消息怎样变成 C1 的，还有频道的那一半；改动先问 WP3 和 WP5
   - pattern: core/usir-ffi/src/api/conversation.rs
     owner: wp3
     note: WP3 做通用部分和频道，私聊的部分由 WP5 提供

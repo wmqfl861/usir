@@ -5,12 +5,26 @@
 // self-hosting guide says only what the installer, the backup script and usir-admin can
 // do, asks for the server that the deployment's README asks for, upgrades the way the
 // server's own letter says and has the script compared with a release that is signed, and
-// it and the page about appeals give the module's own numbers.
+// it and the page about appeals give the module's own numbers. The guide calls the pages,
+// buttons and results of the console by the names that they have in its language, and has
+// the sections that the console links to.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { guideUrl } from "../../admin/src/guide.ts";
+import * as consoleEn from "../../admin/src/texts/en.ts";
+import * as consoleZh from "../../admin/src/texts/zh.ts";
+import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
+import { DEFAULT_CONFIG } from "../tools/config.ts";
 import type { Document } from "../tools/markdown.ts";
-import { type ContentName, HOME_PAGE, LANGUAGES, readText, TEXT_PAGES } from "../tools/pages.ts";
+import {
+  type ContentName,
+  HOME_PAGE,
+  LANGUAGES,
+  readText,
+  sitePages,
+  TEXT_PAGES,
+} from "../tools/pages.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -251,7 +265,7 @@ describe("the self-hosting guide", () => {
     expect(en).toContain(`No more than ${amount} for each account that reports`);
   });
 
-  it("says how to handle reports with the module's numbers and the console's words", () => {
+  it("says how to handle reports with the module's numbers", () => {
     const [zh = "", en = ""] = pages.map(
       (page) => /<h3 id="reports">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0],
     );
@@ -269,16 +283,42 @@ describe("the self-hosting guide", () => {
         expect(text).toContain(`<code>governance.${setting}</code>`);
       }
     }
-    // The console is in Chinese only: what the Chinese guide tells to look for is there.
-    const strings = read("web/admin/src/strings.ts");
-    const [, results = ""] = /EVIDENCE_LABELS = \{([^}]+)\}/.exec(strings) ?? [];
-    const labels = [...results.matchAll(/: "([^"]+)"/g)].map((m) => m[1] ?? "");
-    expect(labels).toHaveLength(4);
-    const titles = [...strings.matchAll(/\{ path: "\w*", title: "([^"]+)" \}/g)].map((m) => m[1]);
-    const named = ["概况", "举报", "账号", "社群", "文件", "屏蔽的服务器", "公告", "治理日志"];
-    expect(titles).toEqual(expect.arrayContaining(named));
-    for (const label of [...labels, ...named]) {
-      expect(zh, label).toContain(label);
+  });
+
+  it.each([
+    ["Chinese", "zh", consoleZh, (page: string) => `“${page}”页`],
+    ["English", "en", consoleEn, (page: string) => `page ${page}`],
+  ] as const)(
+    "names the console's pages, buttons and results in its words, in %s",
+    (_, language, texts, onPage) => {
+      const guide = decode((pages[LANGUAGES.indexOf(language)] as Document).body.text);
+      const { ACCOUNT_TEXT, COMMON_TEXT, EVIDENCE_LABELS, LOGINS_TEXT, PAGE_TITLES } = texts;
+      const { retention, storage, settings, ...named } = PAGE_TITLES;
+      for (const page of Object.values(named)) {
+        expect(guide).toContain(onPage(page));
+      }
+      const elsewhere = COMMON_TEXT.said("other.example", EVIDENCE_LABELS.verified);
+      for (const words of [
+        ...Object.values(EVIDENCE_LABELS),
+        `${elsewhere}${COMMON_TEXT.aside(COMMON_TEXT.notCheckedHere)}`,
+        LOGINS_TEXT.end,
+        ACCOUNT_TEXT.removeGuard,
+      ]) {
+        expect(guide).toContain(`“${words}”`);
+      }
+    },
+  );
+
+  it.each([
+    ["Chinese", "zh", consoleZh],
+    ["English", "en", consoleEn],
+  ] as const)("has the sections that the console links to, in %s", (_, language, texts) => {
+    const sections = Object.entries(texts.GUIDE_SECTIONS) as ["blocking" | "reports", string][];
+    for (const [section, heading] of sections) {
+      const { origin, pathname, hash } = new URL(guideUrl(language, section));
+      expect(origin).toBe(`https://${WEBSITE_DOMAIN}`);
+      const page = sitePages(DEFAULT_CONFIG).find((one) => one.path === pathname);
+      expect(page?.body.text).toContain(`<h3 id="${hash.slice(1)}">${heading}</h3>`);
     }
   });
 

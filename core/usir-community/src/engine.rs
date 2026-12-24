@@ -2452,6 +2452,11 @@ impl Engine {
         unless_cancelled(sent)
     }
 
+    /// [`SpaceState::is_running`] of `space`.
+    fn is_running(&self, space: &RoomId) -> bool {
+        self.lock().followed.get(space).is_some_and(|f| f.space.is_running())
+    }
+
     /// Whether `user`'s application to `space` waits for review.
     fn applies(&self, space: &RoomId, user: &UserId) -> bool {
         self.entry(space, user)
@@ -2626,7 +2631,7 @@ impl Engine {
         for (space, f) in &inner.followed {
             let admin = inner.joined(space, me)
                 && f.space.encrypted()
-                && f.space.dissolved.is_none()
+                && f.space.is_running()
                 && f.space.role_of(me).is_admin();
             let Some(status) = f.space.status.as_ref().filter(|_| admin) else {
                 continue;
@@ -2720,10 +2725,11 @@ impl Engine {
     /// Sends planned channel invitations to `user`: with the keys of every
     /// earlier message in announcements and group files, of the retention
     /// period in chat channels, or plain where the plan hands over nothing.
-    /// Stops once `user` is out of the space ([`gone`]), and at a room that
-    /// this device does not know for a channel of the community, of the kind
-    /// planned ([`Self::own_channel`]): the member would get in there, or get
-    /// more of its history than is for them.
+    /// Stops once `user` is out of the space ([`gone`]) or the operator of
+    /// the community's server is closing it, and at a room that this device
+    /// does not know for a channel of the community, of the kind planned
+    /// ([`Self::own_channel`]): the member would get in there, or get more of
+    /// its history than is for them.
     ///
     /// When `user` uses another master key than the one checked, it checks
     /// once more. Mostly that stops the batch, and has the question ready
@@ -2748,6 +2754,9 @@ impl Engine {
             async move {
                 let signed_by = || self.sees_through(space, user).ok_or_else(gone);
                 signed_by()?;
+                if !self.is_running(space) {
+                    return Err(not_allowed());
+                }
                 if self.own_channel(space, &room).await?.kind != kind {
                     return Err(UsirError::not_found("the room is another kind of channel"));
                 }

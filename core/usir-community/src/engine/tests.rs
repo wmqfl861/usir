@@ -44,6 +44,7 @@ use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
 mod again;
+mod frozen;
 mod gone;
 mod identity;
 mod manage;

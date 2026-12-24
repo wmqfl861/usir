@@ -16,6 +16,7 @@ const SERVICE_ACCOUNT: &str = "usir-service";
 pub(super) const SETTINGS: &str = "org.usir.community";
 const CHANNELS: &str = "org.usir.community.channels";
 const DISSOLVED: &str = "org.usir.community.dissolved";
+const FROZEN: &str = "org.usir.community.frozen";
 const JOIN_QUESTION: &str = "org.usir.community.join_question";
 const LISTING: &str = "org.usir.community.listing";
 const MUTE: &str = "org.usir.community.mute";
@@ -42,6 +43,17 @@ pub(crate) struct KnownCommunity {
     pub(crate) members: Vec<UserId>,
     pub(crate) admins: Vec<UserId>,
     pub(crate) dissolved: bool,
+    /// When it will be, while the operator is closing it.
+    pub(crate) dissolves: Option<Timestamp>,
+}
+
+/// The rule of a space whose community lets people in this way.
+fn join_rule(mode: JoinMode) -> &'static str {
+    match mode {
+        JoinMode::Open => "public",
+        JoinMode::Approval => "knock",
+        JoinMode::Invite => "invite",
+    }
 }
 
 impl Server {
@@ -73,13 +85,18 @@ impl Server {
                 .filter_map(|admin| admin.as_str().map(UserId::new))
                 .collect(),
             dissolved: self.state_content(space, DISSOLVED, "").is_some(),
+            dissolves: self
+                .state_content(space, FROZEN, "")
+                .filter(|frozen| frozen["frozen"] == true)
+                .and_then(|frozen| frozen["dissolves_ts"].as_i64().map(Timestamp::from_millis)),
         })
     }
 
     /// The card with which the directory lists the community, if its owner
-    /// lists it.
+    /// lists it and nobody is closing it.
     fn card(&self, space: &RoomId) -> Option<CommunityCard> {
-        let community = self.community(space).filter(|community| !community.dissolved)?;
+        let goes_on = |community: &KnownCommunity| !community.dissolved && community.dissolves.is_none();
+        let community = self.community(space).filter(goes_on)?;
         let key = (LISTING.to_owned(), String::new());
         let listing = self.rooms.get(space)?.state.get(&key)?;
         let listed = listing.content["listed"] == true && community.join_mode != JoinMode::Invite;
@@ -147,17 +164,37 @@ impl FakeMatrix {
         server.rooms.keys().filter_map(|room| server.card(room)).collect()
     }
 
+    /// The operator of this server closes the community whose space is
+    /// `space`, for it to be dissolved at `dissolves`, or takes that back:
+    /// the service account says so, and nobody comes in meanwhile without an
+    /// invitation. What the server refuses the owner and the admins then the
+    /// fake does not.
+    pub(crate) fn close_community(&self, space: &RoomId, dissolves: Option<Timestamp>) -> Result<()> {
+        let mut server = self.lock();
+        let community = server.community(space);
+        let community = community.ok_or_else(|| UsirError::not_found("no community of this server"))?;
+        let (frozen, rule) = match dissolves {
+            Some(at) => (json!({ "v": 1, "frozen": true, "dissolves_ts": at }), "invite"),
+            None => (json!({ "v": 1, "frozen": false }), join_rule(community.join_mode)),
+        };
+        let service = server.user_id(SERVICE_ACCOUNT);
+        for (event_type, content) in [(FROZEN, frozen), ("m.room.join_rules", json!({ "join_rule": rule }))] {
+            let event = Outgoing {
+                event_type,
+                state_key: Some(""),
+                content,
+            };
+            server.send_event(space, &service, None, event, None)?;
+        }
+        Ok(())
+    }
+
     /// Creates a community as `createCommunity` of C3 does: the space with
     /// its settings, the three first channels and the status that names them,
     /// with `owner` in all of them.
     pub(crate) fn create_community(&self, owner: &UserId, new: &NewCommunity, retention_days: u32) -> Result<RoomId> {
         let mut server = self.lock();
         let encrypted = new.join_mode.encrypted();
-        let join_rule = match new.join_mode {
-            JoinMode::Open => "public",
-            JoinMode::Approval => "knock",
-            JoinMode::Invite => "invite",
-        };
         let channels: Vec<_> = (0..)
             .zip(NEW_CHANNELS)
             .map(|(order, (key, name, kind))| json!({ "key": key, "name": name, "kind": kind, "order": order }))
@@ -179,7 +216,7 @@ impl FakeMatrix {
         };
         let mut initial = vec![
             StateEvent::new("m.room.power_levels", levels(Value::Object(events), 100, 50)),
-            StateEvent::new("m.room.join_rules", json!({ "join_rule": join_rule })),
+            StateEvent::new("m.room.join_rules", json!({ "join_rule": join_rule(new.join_mode) })),
             StateEvent::new(
                 SETTINGS,
                 json!({

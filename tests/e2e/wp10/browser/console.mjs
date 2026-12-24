@@ -13,9 +13,10 @@
 // refused (the malformed one without a request), that logging out ends the session, that
 // the page cannot be framed, that a page under a sibling name cannot use the session, that
 // the first page names who else is logged in and its button ends every login, with the links
-// made before, as `usir-admin logout-operators` does, that the content security policy is
-// never violated and that it keeps a script from turning text into markup, and how the
-// files are served. Whoever else is in the backend of hs1 meanwhile is logged out.
+// made before, as `usir-admin logout-operators` does, that a browser that asks for English
+// gets English, that the content security policy is never violated and that it keeps a
+// script from turning text into markup, and how the files are served. Whoever else is in
+// the backend of hs1 meanwhile is logged out.
 // USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
 // Prints PASS or FAIL per check and ALL PASS at the end; exits 1 on any failure.
 
@@ -92,7 +93,7 @@ const browser = await chromium.launch(
   process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
 );
 try {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ locale: "zh-CN" });
   await context.addInitScript(() => {
     window.__csp = [];
     document.addEventListener("securitypolicyviolation", (e) =>
@@ -264,13 +265,19 @@ try {
     !(await page.getByText("e2e 已登录").count()),
   );
 
-  // Somebody else is in, too, in another browser. The first page shows it; its button ends
-  // that login as well as the operator's own, and voids a link that nobody has opened yet.
+  // Somebody else is in, too, in another browser, one that asks for English. The first page
+  // shows it; its button ends that login as well as the operator's own, and voids a link that
+  // nobody has opened yet.
   const unopened = newLink(server);
-  const elsewhere = await browser.newContext();
+  const elsewhere = await browser.newContext({ locale: "en-GB" });
   const theirs = await elsewhere.newPage();
   await openLink(theirs, newLink(server));
-  await theirs.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  await theirs.getByText("Signed in as e2e until").waitFor({ timeout: WAIT_MS });
+  check(
+    "a browser that asks for English gets English",
+    (await theirs.title()) === "U社 console" &&
+      (await theirs.evaluate(() => document.documentElement.lang)) === "en",
+  );
   await openLink(page, newLink(server));
   const logins = page.locator(".logins li");
   const own = logins.filter({ hasText: "（你现在用的）" });
@@ -289,26 +296,29 @@ try {
     "ending every login ends the operator's own",
     (await context.cookies()).every((c) => c.name !== SESSION_COOKIE || !c.value),
   );
-  await theirs.getByRole("link", { name: "账号" }).click();
-  await theirs.getByText("请用登录链接进入").waitFor({ timeout: WAIT_MS });
-  check("and that of the other browser", !(await theirs.getByText("e2e 已登录").count()));
+  await theirs.getByRole("link", { name: "Accounts" }).click();
+  await theirs.getByText("Open a sign-in link").waitFor({ timeout: WAIT_MS });
+  check("and that of the other browser", !(await theirs.getByText("Signed in as e2e").count()));
   await openLink(theirs, unopened);
-  await theirs.getByText("这个登录链接无效").waitFor({ timeout: WAIT_MS });
+  await theirs.getByText("This sign-in link does not work").waitFor({ timeout: WAIT_MS });
   check("a link made before that no longer opens the console", true);
   // Then one comes in with a new link, and the log says what was done. The address differs
   // only after the "#", so the browser does not load the page again.
   await openLink(theirs, newLink(server));
-  await theirs.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
+  await theirs.getByText("Signed in as e2e until").waitFor({ timeout: WAIT_MS });
   check("a new one does, in the same tab", !theirs.url().includes("#"));
-  await theirs.getByRole("link", { name: "治理日志" }).click();
-  await theirs.getByLabel("类别").selectOption({ label: "后台的登录" });
+  await theirs.getByRole("link", { name: "Governance log" }).click();
+  await theirs.getByLabel("Kind").selectOption({ label: "Sign-ins to the console" });
   const newest = theirs.locator("article.entry").first();
-  await newest.getByText("结束所有人的后台登录").waitFor({ timeout: WAIT_MS });
-  check("the governance log has it", /另外 \d+ 个登录/.test((await newest.textContent()) ?? ""));
+  await newest.getByText("Ended every sign-in to the console").waitFor({ timeout: WAIT_MS });
+  check(
+    "the governance log has it",
+    /\d+ other sign-ins?/.test((await newest.textContent()) ?? ""),
+  );
   // The same from the server's command line, for when the console cannot be reached.
   const said = server.admin("logout-operators", "--name", "e2e");
-  await theirs.getByRole("link", { name: "账号" }).click();
-  await theirs.getByText("请用登录链接进入").waitFor({ timeout: WAIT_MS });
+  await theirs.getByRole("link", { name: "Accounts" }).click();
+  await theirs.getByText("Open a sign-in link").waitFor({ timeout: WAIT_MS });
   check("usir-admin logout-operators does the same", said.includes("已经结束 1 个后台登录"));
   await elsewhere.close();
 

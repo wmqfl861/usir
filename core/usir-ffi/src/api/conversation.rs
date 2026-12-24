@@ -144,6 +144,14 @@ pub enum NoSendReason {
         /// Until when, milliseconds since the Unix epoch.
         until_ms: i64,
     },
+    /// The operator of the community's server is closing the community:
+    /// nobody sends anything there any more, and everybody can still delete
+    /// their own messages.
+    CommunityClosing {
+        /// When the community will be dissolved, milliseconds since the Unix
+        /// epoch (`CommunityView::dissolves_at_ms`).
+        dissolves_at_ms: i64,
+    },
     /// The user is not in the channel: not yet, or not any more. The
     /// community's view says why (`CommunityView::state`,
     /// `ChannelView::access`).
@@ -844,7 +852,6 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    #[expect(dead_code, reason = "used once a chat or a channel opens")]
     pub(crate) fn new(core: Arc<Core>, backend: Arc<dyn Backend>) -> Self {
         Self { core, backend }
     }
