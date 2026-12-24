@@ -467,7 +467,7 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupNotChecked => '还不知道能不能导入';
 
   @override
-  String get backupNotCheckedText => '里面的密钥是不是这个账号现在用的，要先问服务器。';
+  String get backupNotCheckedText => '文件里的密钥是不是这个账号现在用的，要问过服务器才知道。';
 
   @override
   String backupContactsTitle(String time) {

@@ -915,7 +915,7 @@ abstract class BackupLocalizations {
   /// Below backupNotChecked, above a button that asks again
   ///
   /// In zh, this message translates to:
-  /// **'里面的密钥是不是这个账号现在用的，要先问服务器。'**
+  /// **'文件里的密钥是不是这个账号现在用的，要问过服务器才知道。'**
   String get backupNotCheckedText;
 
   /// First lines of the text file with the contacts and communities, below the heading of which each has a name and a link

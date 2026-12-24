@@ -634,7 +634,7 @@
   "@backupNotChecked": {
     "description": "Notice: the file is of the account on this phone, and nobody has told yet whether it holds its keys"
   },
-  "backupNotCheckedText": "里面的密钥是不是这个账号现在用的，要先问服务器。",
+  "backupNotCheckedText": "文件里的密钥是不是这个账号现在用的，要问过服务器才知道。",
   "@backupNotCheckedText": {
     "description": "Below backupNotChecked, above a button that asks again"
   },
