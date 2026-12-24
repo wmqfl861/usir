@@ -40,7 +40,8 @@ had been repaired by 1.97.1 five months before.
 
 .github/workflows/advisories.yml runs this every day. An advisory or a release that an
 issue with the label names already, open or closed, does not open another one. Flutter is
-repaired every other week, so of Rust and Flutter only one issue is open at a time.
+repaired every week or two, so about the repairs of Rust and Flutter only one issue each is
+open at a time.
 """
 
 from __future__ import annotations
@@ -345,7 +346,8 @@ def check_flutter(result: Result, get: Get) -> None:
     if ours not in stable:
         raise UpstreamError(f"{FLUTTER_RELEASES} has no stable release {ours}")
     branch = ".".join(ours.split(".")[:2])
-    newer = [number for number in stable if TAG_RE.fullmatch(number) and version(number) > version(ours)]
+    # Until 2020 they were called v1.0.0 and v1.12.13+hotfix.9.
+    newer = [number for number in stable if number[0].isdigit() and version(number) > version(ours)]
     for number in sorted(newer, key=version, reverse=True):
         date = re.sub(r"[^0-9-]", "", stable[number])
         if number.startswith(f"{branch}."):
@@ -496,14 +498,15 @@ def report(results: list[Result], repo: str, run_url: str, get_all: Get, create:
 
 def print_result(result: Result) -> None:
     print(f"{result.program} {result.pin.version} ({', '.join(result.pin.files)})")
+    what = "repair" if result.pin.image in TOOLCHAINS else "security update"
     for finding in result.updates:
-        print(f"  security update {finding.name}, {finding.note}: {finding.url}")
+        print(f"  {what} {finding.name}, {finding.note}: {finding.url}")
     for finding in result.advisories:
         print(f"  advisory {finding.name} ({finding.note}): {finding.url}")
     if result.others:
-        print(f"  newer, without a security fix that we lack: {', '.join(result.others)}")
+        print(f"  newer, without a {what} that we lack: {', '.join(result.others)}")
     if not result.findings:
-        print("  no security update that we lack")
+        print(f"  no {what} that we lack")
 
 
 def main(argv: list[str] | None = None, get: Get = fetch, get_all: Get = fetch_all) -> int:

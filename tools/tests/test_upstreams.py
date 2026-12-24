@@ -360,8 +360,8 @@ def flutter(*stable: tuple[str, str]) -> dict[str, Any]:
         return {"channel": channel, "version": number, "release_date": f"{date}T19:21:17.123456Z"}
 
     beta = one("beta", "3.52.0-0.2.pre", "2026-12-16")
-    old = one("stable", "v1.12.13+hotfix.9", "2020-04-01")
-    return {upstreams.FLUTTER_RELEASES: {"releases": [beta, *(one("stable", *each) for each in stable), old]}}
+    old = [one("stable", "v1.12.13+hotfix.9", "2020-04-01"), one("stable", "v1.0.0", "2018-12-04")]
+    return {upstreams.FLUTTER_RELEASES: {"releases": [beta, *(one("stable", *each) for each in stable), *old]}}
 
 
 def test_flutter_repairs_the_newest_version_only() -> None:
