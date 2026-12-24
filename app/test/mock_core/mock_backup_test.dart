@@ -180,21 +180,16 @@ void main() {
     final files = (await _exported(MockPhone.keyIdentity(key: 1))).files;
     final phone = MockPhone.keyIdentity(key: 1, files: files);
     final core = MockUsirApp(phone: phone);
-    // The file says how the key was replaced before.
-    phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
     final own = await _open(core);
     expect(own.info().origin, BackupOrigin.own);
     await (await own.importIntoAccount(acceptDamaged: false)).wait();
-    expect(phone.security.value.alerts, isEmpty);
 
     // It replaced the key since: only messages, and unproven.
-    phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
     phone.serverKeys[phone.session.value.userId]!.add(2);
     phone.key = 2;
     final file = await _open(core);
     expect(file.info().origin, BackupOrigin.beforeKeyReplacement);
     await (await file.importIntoAccount(acceptDamaged: false)).wait();
-    expect(phone.security.value.alerts, [SecurityAlert.keyHistoryMissing]);
   });
 
   test('only a login tells whose file it is', () async {

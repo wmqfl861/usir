@@ -81,7 +81,6 @@ void main() {
     expect(core.phone.security.value.alerts, [
       SecurityAlert.keyLeaked,
       SecurityAlert.identityReplaced,
-      SecurityAlert.keyHistoryMissing,
       SecurityAlert.keyUnreadable,
       SecurityAlert.updateNeeded,
     ]);
@@ -756,6 +755,40 @@ void main() {
       core.securityApi.holdKeyReplacement = false;
       await (await security.replaceKey()).wait();
       expect(state(), KeyReplacement.none);
+    });
+
+    test('goes with the old key when the user logs out', () async {
+      final auth = core.auth();
+      await prepare();
+      // The keys stay when the server ends the login.
+      phone.endSession(SessionReason.logInAgain);
+      await auth.logInAgainWithKey();
+      expect(state(), KeyReplacement.prepared);
+      expect(await security.newKey(), isNotNull);
+
+      await auth.logOut(keepMessages: true);
+      await auth.logInWithMnemonic(
+        server: 'usir.test',
+        mnemonic: MockMnemonics.text(0),
+      );
+      expect(state(), KeyReplacement.none);
+      expect(await security.newKey(), isNull);
+    });
+
+    test('can only be dropped once the phone has lost the new key', () async {
+      await prepare();
+      core.securityApi.newKeyIsLost = true;
+      final unreadable = _throwsUsir(
+        'USIR_SECURITY_KEY_IDENTITY_UNREADABLE',
+        ErrorKind.internal,
+      );
+      await expectLater(security.newKey(), unreadable);
+      final task = await security.replaceKey();
+      await expectLater(task.wait(), unreadable);
+      expect(state(), KeyReplacement.prepared);
+      await security.discardNewKey();
+      expect(state(), KeyReplacement.none);
+      expect(await security.newKey(), isNull);
     });
 
     test('goes on without the user, who hears of it', () async {

@@ -9,16 +9,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../support/core_harness.dart';
 import 'first_start.dart';
+import 'key_sign_up.dart';
 import 'log_out.dart';
 import 'see_own_account.dart';
 
-const _password = 'nine lamps along the pier';
-
-/// Replaces the key of the key identity that the shell shows, and keeps a key
-/// file of the new one. The QR code has the new one in it.
+/// Replaces the key of the key identity that the shell shows, and writes the 12
+/// words of the new one down. The QR code has the new one in it.
 ///
 /// Then the user logs out and deletes everything on the phone. The [words] of
-/// before do not log in any more, and the key file brings the account back.
+/// before do not log in any more, and the new ones bring the account back.
 Future<void> replaceKey(
   WidgetTester tester, {
   required List<String> words,
@@ -33,13 +32,7 @@ Future<void> replaceKey(
   await tap('me.account');
   await tap('account.replaceKey');
   await tap('replaceKey.make');
-  await tap('keys.file');
-  await type('newPassword.typed', _password);
-  await type('newPassword.again', _password);
-  await tap('keyFile.save');
-  await tap('keyFile.pick');
-  await type('keyFile.password', _password);
-  await tap('keyFile.check');
+  final newWords = await writeWordsDown(tester);
   await tap('replaceKey.go');
   // The passphrases of both keys: each takes an emulator some ten seconds.
   await pumpUntilFound(tester, find.text('新的密钥换好了'), attempts: 3000);
@@ -58,11 +51,15 @@ Future<void> replaceKey(
   await tap('keys.logInWithWords');
   await pumpUntilFound(tester, find.textContaining('这份备份已经作废'));
 
-  await tap('keys.logInWithFile');
-  await tap('file.pick');
-  await type('file.password', _password);
-  await tap('file.open');
-  await tap('keyFile.logIn');
+  await scrollTo(tester, find.byKey(const Key('keys.mnemonic')));
+  await type('keys.mnemonic', newWords.join(' '));
+  await tap('keys.logInWithWords');
+  // The phone looks at the account for whose words these are.
+  await pumpUntilFound(
+    tester,
+    find.byKey(const Key('moving.start')),
+    attempts: 3000,
+  );
   await tap('moving.start');
   await tap('dialog.confirm');
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));

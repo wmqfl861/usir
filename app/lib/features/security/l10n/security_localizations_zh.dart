@@ -552,13 +552,6 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
       '更换密钥的时候，服务器没有把它们的密钥全部交回来。这台手机上的照常能看。换新手机时，要从这台手机上传过去，或者用备份文件。';
 
   @override
-  String get securityAlertHistory => '联系人核对不了你的身份';
-
-  @override
-  String get securityAlertHistoryText =>
-      '这个账号换过密钥，这台手机却查不到是怎样换的，拿不出证明。请导入最后一次换密钥以后存的密钥文件或者备份文件。';
-
-  @override
   String get securityAlertUnreadable => '这台手机读不出账号的密钥';
 
   @override

@@ -583,14 +583,6 @@
   "@backupKeyFileGood": {
     "description": "Notice about a key file that belongs to the account on this phone"
   },
-  "backupImportedHistory": "更换密钥的记录补上了。",
-  "@backupImportedHistory": {
-    "description": "Below backupImported, after a file has brought the record of how the key of the account was replaced"
-  },
-  "backupImportedHistoryOld": "这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。",
-  "@backupImportedHistoryOld": {
-    "description": "Notice: the file does not have the record of how the key of the account was replaced last"
-  },
   "backupStopped": "停下了。已经导入的会留着，再导入一次就接着补上缺的。",
   "@backupStopped": {
     "description": "Notice after the user has stopped importing a file"
@@ -598,10 +590,6 @@
   "backupErrorImportFull": "这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。",
   "@backupErrorImportFull": {
     "description": "Error: the phone ran out of storage while a file was being imported"
-  },
-  "backupAnotherFile": "换一个文件",
-  "@backupAnotherFile": {
-    "description": "Button that goes back to choose another file"
   },
   "backupArchiveFileName": "U社存档 {date}.usir",
   "@backupArchiveFileName": {
@@ -643,10 +631,6 @@
   "backupOpenWelcome": "打开备份文件（不用登录）",
   "@backupOpenWelcome": {
     "description": "Small button on the first page of the app, for whoever has no account on this phone"
-  },
-  "backupKeyFileHistory": "它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。",
-  "@backupKeyFileHistory": {
-    "description": "Notice about a key file of the account on this phone, which misses the record of how its key was replaced"
   },
   "backupImportedPart": "文件坏了：坏掉的地方往后的都没有导入。",
   "@backupImportedPart": {

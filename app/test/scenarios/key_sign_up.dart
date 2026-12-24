@@ -34,9 +34,22 @@ Future<List<String>> keySignUp(
     await tap('keys.risk.$risk');
   }
   await tap('keys.create');
-  await tap('keys.words');
+  final words = await writeWordsDown(tester);
+  await tap('keys.register');
 
-  // Write the words down.
+  // The pages above the tabs close.
+  await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
+  await tester.pumpAndSettle();
+  await visitTabs(tester);
+  return words;
+}
+
+/// Writes down the 12 words of the new key that the page is about, and types
+/// those that the app asks for. Gives them.
+Future<List<String>> writeWordsDown(WidgetTester tester) async {
+  Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
+
+  await tap('keys.words');
   await pumpUntilFound(tester, find.byKey(const Key('keys.place.1')));
   final words = [
     for (var place = 1; place <= 12; place++)
@@ -57,11 +70,5 @@ Future<List<String>> keySignUp(
     await typeWhenFound(tester, field, words[place - 1]);
   }
   await tap('keys.check');
-  await tap('keys.register');
-
-  // The pages above the tabs close.
-  await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
-  await tester.pumpAndSettle();
-  await visitTabs(tester);
   return words;
 }

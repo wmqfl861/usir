@@ -40,6 +40,7 @@ mod restoring;
 mod setting_up;
 mod standing;
 mod verifying;
+mod whose_key;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 
@@ -225,7 +226,10 @@ impl IdentityHarness for RealIdentityHarness {
     }
 
     fn lose_seed(&self, provider: &DeviceIdentity) {
-        self.secrets(provider).store.lose(own::SEED_NAME);
+        let secrets = &self.secrets(provider).store;
+        for name in [own::SEED_NAME, own::SECOND_SEED_NAME] {
+            secrets.lose(name);
+        }
     }
 
     fn set_phone_locked(&self, provider: &DeviceIdentity, locked: bool) {

@@ -667,14 +667,6 @@
   "@securityAlertMessagesLostText": {
     "description": "Below securityAlertMessagesLost"
   },
-  "securityAlertHistory": "联系人核对不了你的身份",
-  "@securityAlertHistory": {
-    "description": "Notice: this phone does not know how the key of the account was replaced earlier"
-  },
-  "securityAlertHistoryText": "这个账号换过密钥，这台手机却查不到是怎样换的，拿不出证明。请导入最后一次换密钥以后存的密钥文件或者备份文件。",
-  "@securityAlertHistoryText": {
-    "description": "Below securityAlertHistory"
-  },
   "securityAlertUnreadable": "这台手机读不出账号的密钥",
   "@securityAlertUnreadable": {
     "description": "Notice: the key of the account cannot be read from the storage of this phone"

@@ -46,6 +46,7 @@ use usir_types::{
 };
 
 pub use self::device::{KeptLogin, kept_login};
+use self::enter::Pass;
 use self::file::{AccountFile, Held};
 use self::places::{Kind, Place, Places};
 use crate::disk::blocking;
@@ -476,9 +477,12 @@ impl Account {
     /// Does nothing about the key of a key identity, which
     /// [`Self::enter_with_key`] keeps as well.
     pub async fn enter(&self, server: &ServerAddress, granted: &LoginResult, identity: &LoginIdentity) -> Result<()> {
-        let inner = Arc::clone(&self.inner);
-        self.run(inner.enter(server.clone(), granted.clone(), identity.clone(), None))
-            .await?
+        let pass = Pass {
+            granted: granted.clone(),
+            identity: identity.clone(),
+            key: None,
+        };
+        self.run(Arc::clone(&self.inner).enter(server.clone(), pass)).await?
     }
 
     /// The account is on this phone now, and every other one is logged out.

@@ -18,8 +18,9 @@ use usir_types::identity::{MnemonicLanguage, codes as identity_codes};
 use usir_types::server_api::{LoginResult, ServerAddress};
 use usir_types::{ErrorKind, Result, UserId, UsirError};
 
+use super::enter::Pass;
 use super::file::AccountFile;
-use super::{Account, Inner, Known, LoginIdentity, Phase, Reason, State};
+use super::{Account, Inner, Known, LoginIdentity, Phase, Reason, State, is_key_identity};
 
 #[cfg(test)]
 mod tests;
@@ -104,29 +105,53 @@ impl Account {
     /// [`Self::may_enter`]; and with `KEY_IDENTITY_EXISTS` as long as a key
     /// that is not registered waits, be it this one: the user has to finish
     /// that first.
+    ///
+    /// The words of a key that has replaced another one do not tell the
+    /// account. It may be the one here, and only the server can say.
     pub async fn may_enter_with_key(&self, server: &ServerAddress, key: &StoredKey) -> Result<()> {
-        self.may_enter(server, Some(key.user_id()), &LoginIdentity::Key)?;
+        let account = self.state().account;
+        let may_be_here = |user_id: &UserId| may_be_of(key, user_id);
+        let user_id = match account.is_some_and(|known| may_be_here(&known.user_id)) {
+            true => None,
+            false => Some(key.user_id()),
+        };
+        self.may_enter(server, user_id, &LoginIdentity::Key)?;
         if self.waiting_key().await?.is_some_and(|waiting| waiting.is_new()) {
             return Err(stored_key::key_identity_exists());
         }
-        key.is_here(&*self.inner.secrets).await.map(|_| ())
+        let secrets = &*self.inner.secrets;
+        match stored_key::account(secrets)
+            .await?
+            .is_some_and(|here| may_be_here(&here))
+        {
+            true => Ok(()),
+            false => key.is_here(secrets).await.map(|_| ()),
+        }
     }
 
     /// Logs in as [`Self::enter`] does, to the key identity of `key`, which
     /// from then on is on this phone. When that fails, a key that was not
     /// here before does not stay.
     ///
-    /// Fails with `Unsupported` when `granted` is for another account than
-    /// `key` is known for: that account has had another key before, and
-    /// nothing here says which.
+    /// `granted` may be for another account than `key` says, whose words do
+    /// not tell when it has replaced another key. This phone keeps the key
+    /// once the account itself has shown that it goes with it, and otherwise
+    /// logs out again: fails as [`StoredKey::of_account`] then.
     pub async fn enter_with_key(&self, server: &ServerAddress, granted: &LoginResult, key: StoredKey) -> Result<()> {
-        if granted.user_id != *key.user_id() {
-            return Err(UsirError::unsupported("logging in with a key that replaced another"));
-        }
-        let inner = Arc::clone(&self.inner);
-        self.run(inner.enter(server.clone(), granted.clone(), LoginIdentity::Key, Some(key)))
-            .await?
+        let pass = Pass {
+            granted: granted.clone(),
+            identity: LoginIdentity::Key,
+            key: Some(key),
+        };
+        self.run(Arc::clone(&self.inner).enter(server.clone(), pass)).await?
     }
+}
+
+/// Whether `key` may be one of the key identity `user_id`, although it says
+/// that it is another account: it is known by its words, and they do not tell
+/// whether it has replaced another key.
+fn may_be_of(key: &StoredKey, user_id: &UserId) -> bool {
+    !key.is_rotated() && is_key_identity(user_id) && user_id.server_name() == Some(key.server_name())
 }
 
 impl Inner {

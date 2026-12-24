@@ -22,8 +22,8 @@ use usir_types::{Clock, SecretStore, Timestamp, UserId};
 use super::*;
 use crate::account::{Account, LoginIdentity, Phase, Reason};
 use crate::test_phone::{
-    ALICE, KEY, KEY_NAME, NAME, Phone, SEED_NAME, World, devices_of, eventually, from_words, has_note, key_identity,
-    stands, take_note,
+    ALICE, KEY, KEY_NAME, NAME, NEW_KEY, Phone, SEED_NAME, Then, World, devices_of, eventually, from_words, has_note,
+    key_identity, stands, take_note,
 };
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -203,7 +203,7 @@ async fn words_make_no_account() {
 #[tokio::test]
 async fn a_key_that_was_replaced_says_so() {
     let world = World::new();
-    let [first, second] = [KEY, [8; 16]].map(|seed| {
+    let [first, second] = [KEY, NEW_KEY].map(|seed| {
         let key = IdentitySeed::from_bytes(seed).identity_key();
         public_key(&key.public_key())
     });
@@ -211,11 +211,50 @@ async fn a_key_that_was_replaced_says_so() {
     let (phone, account, logins) = new_phone(&world).await;
     let refused = logins.log_in_with_key(from_words(KEY)).await;
     assert_eq!(code(refused), USIR_AUTH_KEY_SUPERSEDED);
-    // The words of the present one do not say whose they are.
-    let refused = logins.log_in_with_key(from_words([8; 16])).await.unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Unsupported);
+    // The words of the present one do not say whose they are, nor does this
+    // server show it.
+    for _ in 0..2 {
+        let refused = logins.log_in_with_key(from_words(NEW_KEY)).await;
+        assert_eq!(code(refused), codes::KEY_HISTORY_MISSING);
+    }
     assert_eq!((stands(&account), phone.key().await), ((Phase::SignedOut, None), None));
+    assert_eq!(phone.places(), (0, 0, 0));
     assert_eq!(user, key_identity(KEY));
+
+    world.replace_key().await;
+    logins.log_in_with_key(from_words(NEW_KEY)).await.unwrap();
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert_eq!(account.state().account.unwrap().user_id, user);
+    assert_eq!(phone.key().await, Some(user));
+}
+
+/// The connection breaks before the account has said whose the words are. The
+/// user tries again, and is alone with the phone.
+#[tokio::test]
+async fn nothing_is_left_of_words_that_nobody_knows_yet() {
+    let world = World::new();
+    let user = world.replace_key().await;
+    let (phone, account, logins) = new_phone(&world).await;
+    let server = world.server.clone();
+    phone.set_hook(move |step| {
+        if step == "have logged in" {
+            server.set_reachable(false);
+        }
+        Then::GoOn
+    });
+    for _ in 0..2 {
+        world.server.set_reachable(true);
+        let refused = logins.log_in_with_key(from_words(NEW_KEY)).await;
+        assert_eq!(refused.unwrap_err().kind, ErrorKind::Network);
+        assert_eq!((stands(&account), phone.key().await), ((Phase::SignedOut, None), None));
+        assert_eq!(phone.places(), (0, 0, 0));
+    }
+
+    phone.drop_hook();
+    world.server.set_reachable(true);
+    logins.log_in_with_key(from_words(NEW_KEY)).await.unwrap();
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert_eq!(phone.key().await, Some(user));
 }
 
 /// Whoever asks this clock has to wait for six minutes. It is right.

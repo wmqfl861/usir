@@ -304,17 +304,6 @@ void main() {
       await settle(tester);
       expect(find.textContaining('这个文件不能导入'), findsOneWidget);
     });
-
-    testWidgets('brings the record of the key back', (tester) async {
-      final (_, _) = await start(
-        tester,
-        _keyPhone()..updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]),
-        backupOf(_keyAccount, key: _key),
-      );
-      await tapOn(tester, key('backup.import'));
-      expect(find.text('更换密钥的记录补上了。'), findsOneWidget);
-      expect(find.textContaining('40 条消息'), findsOneWidget);
-    });
   });
 
   testWidgets('of before a new key only gives its messages', (tester) async {
@@ -423,30 +412,6 @@ void main() {
           expect(key('backup.$way'), findsNothing, reason: '$text: $way');
         }
       }
-    });
-
-    testWidgets('brings the record of the key back', (tester) async {
-      final (core, _) = await start(
-        tester,
-        _keyPhone()..updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]),
-        keyFile(_key),
-      );
-      expect(find.textContaining('就能补上更换密钥的记录'), findsOneWidget);
-      core.backupApi.holdTasks = true;
-      await tapOn(tester, key('backup.import'));
-      core.backupApi.transfers.single.finish();
-      // This one is from before the last time.
-      core.phone.updateSecurity(alerts: [SecurityAlert.keyHistoryMissing]);
-      await settle(tester);
-      expect(find.textContaining('没有最后一次更换密钥的记录'), findsOneWidget);
-      await tapOn(tester, key('backup.another'));
-
-      core.backupApi.holdTasks = false;
-      await openFile(tester);
-      await tapOn(tester, key('backup.import'));
-      expect(find.text('更换密钥的记录补上了。'), findsOneWidget);
-      await tapOn(tester, key('backup.done'));
-      expect(find.byType(OpenFilePage), findsNothing);
     });
   });
 

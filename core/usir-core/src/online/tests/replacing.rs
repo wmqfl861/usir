@@ -16,7 +16,7 @@ use super::security::Heard;
 use super::standing::suspended;
 use super::*;
 use crate::SystemClock;
-use crate::test_phone::{BOB, KEY, KEY_NAME, SEED_NAME, Then, from_words, keys_phone};
+use crate::test_phone::{BOB, KEY, KEY_NAME, SEED_NAME, Then, from_words, has_note, keys_phone, take_note};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -49,6 +49,23 @@ impl App {
         key
     }
 
+    /// The user goes on here with `key`, and has what `other` has.
+    async fn takes_over(&self, other: &App, key: StoredKey) {
+        let (user, held) = (other.user_id(), other.holds().await);
+        self.logins().log_in_with_key(key).await.unwrap();
+        assert_eq!(self.user_id(), user);
+        self.account.complete_takeover().await.unwrap();
+        self.has_set_up(SetUp::Ready).await;
+        assert_eq!(self.holds().await, held);
+    }
+
+    /// The server says to this phone that its login is over.
+    async fn hears_that_it_is_over(&self) {
+        let login = self.login();
+        let refusal = login.server.takeover().await.unwrap_err();
+        self.account.refused(&login.device_id, &refusal).await;
+    }
+
     /// The user puts it in place, and waits for that.
     async fn replaces(&self) -> Result<()> {
         self.online.replace_key().await?.run(&|_| {}).await
@@ -63,9 +80,7 @@ impl App {
         self.phone.drop_hook();
         world.server.set_reachable(true);
         world.server.matrix().expire_logins(&self.user_id());
-        let login = self.login();
-        let refusal = login.server.takeover().await.unwrap_err();
-        self.account.refused(&login.device_id, &refusal).await;
+        self.hears_that_it_is_over().await;
         assert_eq!(stands(&self.account).1, Some(Reason::LogInAgain));
     }
 }
@@ -80,19 +95,23 @@ fn is_done(now: &Security) -> bool {
     now.key_replacement == Replacement::None && now.concerns == [Concern::KeyReplaced]
 }
 
-/// `new` logs in on another phone, the old key does not, and that phone gets
-/// the encryption identity of `app` with it.
+/// The key that the user types the words of.
+fn in_words(key: &StoredKey) -> StoredKey {
+    StoredKey::from_mnemonic(&key.words().unwrap().join(" "), key.server_name()).unwrap()
+}
+
+/// The one in a file with it that the user makes now.
+fn in_file(world: &World, key: &StoredKey) -> StoredKey {
+    StoredKey::from_backup(&key.key_file(world.clock.now())).unwrap()
+}
+
+/// The words of `new` log in on another phone, those of the old key do not, and
+/// that phone gets the encryption identity of `app` with them.
 async fn is_replaced(world: &World, app: &App, new: &StoredKey) {
     let next = App::open(world, Phone::new(world)).await;
     let refused = next.logins().log_in_with_key(from_words(KEY)).await;
     assert_eq!(code(refused), USIR_AUTH_KEY_SUPERSEDED);
-    let file = StoredKey::from_backup(&new.key_file(world.clock.now())).unwrap();
-    next.logins().log_in_with_key(file).await.unwrap();
-    assert_eq!(next.account.state().account.unwrap().user_id, app.user_id());
-    let held = app.holds().await;
-    next.account.complete_takeover().await.unwrap();
-    next.has_set_up(SetUp::Ready).await;
-    assert_eq!(next.holds().await, held);
+    next.takes_over(app, in_words(new)).await;
 }
 
 /// Has `phone` wait once the server has taken the new key, until it is told to
@@ -167,6 +186,35 @@ async fn a_new_key_takes_the_place_of_the_old_one() {
     app.online.was_read(Concern::KeyReplaced).await.unwrap();
     heard.is(|now| now.concerns.is_empty()).await;
     is_replaced(&world, &app, &new).await;
+}
+
+/// The key was replaced on the phone that the user has now. With that key they
+/// come back to the one before, which has the old one and the messages.
+#[tokio::test]
+async fn the_phone_before_goes_on_with_the_new_key() {
+    for has_file in [false, true] {
+        let world = World::new();
+        let before = App::of_a_key(&world).await;
+        take_note(&before.account).await;
+        let app = App::open(&world, Phone::new(&world)).await;
+        app.takes_over(&before, from_words(KEY)).await;
+        in_time(&world, async || stands(&before.account).0 == Phase::ReadOnly).await;
+        let heard = Heard::by(&app);
+        let new = app.prepares().await;
+        app.replaces().await.unwrap();
+        heard.is(is_done).await;
+
+        let refused = before.logins().log_in_with_key(from_words(KEY)).await;
+        assert_eq!(code(refused), USIR_AUTH_KEY_SUPERSEDED);
+        let key = match has_file {
+            true => in_file(&world, &new),
+            false => in_words(&new),
+        };
+        before.takes_over(&app, key).await;
+        assert!(has_note(&before.account).await);
+        let key = StoredKey::read(&*before.phone.edge).await.unwrap().unwrap();
+        assert!(key.is_same_as(&new));
+    }
 }
 
 /// The answer gets lost with which the server takes the new key, or one of the
@@ -356,14 +404,10 @@ async fn whoever_logs_in_again_meanwhile_gets_there_as_well() {
         }
 
         let logins = app.logins();
-        let words = StoredKey::from_mnemonic(&new.words().unwrap().join(" "), new.server_name());
         let done = match with {
             With::Nothing => logins.log_in_again_with_key().await,
-            With::NewWords => logins.log_in_with_key(words.unwrap()).await,
-            With::NewFile => {
-                let file = StoredKey::from_backup(&new.key_file(world.clock.now()));
-                logins.log_in_with_key(file.unwrap()).await
-            }
+            With::NewWords => logins.log_in_with_key(in_words(&new)).await,
+            With::NewFile => logins.log_in_with_key(in_file(&world, &new)).await,
             With::OldWords => logins.log_in_with_key(from_words(KEY)).await,
         };
         done.expect(&what);
@@ -374,6 +418,31 @@ async fn whoever_logs_in_again_meanwhile_gets_there_as_well() {
         takes(&world, SECOND, heard.is(is_done)).await;
         is_replaced(&world, &app, &new).await;
     }
+}
+
+/// The phone has lost the new key and nothing else. The user drops it, or, when
+/// the server may have it, logs out and comes back with the words.
+#[tokio::test]
+async fn a_new_key_that_the_phone_has_lost_is_dropped_or_brought_back() {
+    let world = World::new();
+    let app = App::of_a_key(&world).await;
+    let lost = codes::KEY_IDENTITY_UNREADABLE;
+    app.prepares().await;
+    app.phone.edge.secrets.lose(NEXT_SEED);
+    assert_eq!(code(app.online.new_key().await), lost);
+    assert_eq!(code(app.replaces().await), lost);
+    app.online.discard_new_key().await.unwrap();
+
+    let new = app.prepares().await;
+    fails_after(&app.phone, 1);
+    app.replaces().await.unwrap_err();
+    app.phone.edge.secrets.lose(NEXT_SEED);
+    app.phone.drop_hook();
+    assert_eq!(code(app.replaces().await), lost);
+    app.account.log_out(true).await.unwrap();
+    app.logins().log_in_with_key(in_words(&new)).await.unwrap();
+    takes(&world, SECOND, Heard::by(&app).is(is_done)).await;
+    is_replaced(&world, &app, &new).await;
 }
 
 /// Somebody else was first to replace the key. The phone does not log in with
@@ -393,8 +462,9 @@ async fn nothing_here_logs_in_once_somebody_was_faster() {
     assert_eq!(code(logins.log_in_again_with_key().await), USIR_AUTH_KEY_SUPERSEDED);
     let refused = logins.log_in_with_key(from_words(KEY)).await;
     assert_eq!(code(refused), USIR_AUTH_KEY_SUPERSEDED);
-    let file = StoredKey::from_backup(&new.key_file(world.clock.now())).unwrap();
-    assert_eq!(code(logins.log_in_with_key(file).await), USIR_AUTH_KEY_NOT_REGISTERED);
+    for key in [in_words(&new), in_file(&world, &new)] {
+        assert_eq!(code(logins.log_in_with_key(key).await), USIR_AUTH_KEY_NOT_REGISTERED);
+    }
     assert_eq!(stands(&app.account).1, Some(Reason::LogInAgain));
 }
 

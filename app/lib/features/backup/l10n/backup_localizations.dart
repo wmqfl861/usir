@@ -834,18 +834,6 @@ abstract class BackupLocalizations {
   /// **'它是这个账号的密钥文件，打得开，也是对的。以后换手机或者重新登录时用它。'**
   String get backupKeyFileGood;
 
-  /// Below backupImported, after a file has brought the record of how the key of the account was replaced
-  ///
-  /// In zh, this message translates to:
-  /// **'更换密钥的记录补上了。'**
-  String get backupImportedHistory;
-
-  /// Notice: the file does not have the record of how the key of the account was replaced last
-  ///
-  /// In zh, this message translates to:
-  /// **'这个文件里没有最后一次更换密钥的记录。请换一个那以后存的文件。'**
-  String get backupImportedHistoryOld;
-
   /// Notice after the user has stopped importing a file
   ///
   /// In zh, this message translates to:
@@ -857,12 +845,6 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'这台手机的存储空间不够了。已经导入的会留着：腾出一些地方，再导入一次，就接着补上缺的。'**
   String get backupErrorImportFull;
-
-  /// Button that goes back to choose another file
-  ///
-  /// In zh, this message translates to:
-  /// **'换一个文件'**
-  String get backupAnotherFile;
 
   /// File name of an archive that is exported again; it differs from backupFileName, so that it does not take the place of the original
   ///
@@ -917,12 +899,6 @@ abstract class BackupLocalizations {
   /// In zh, this message translates to:
   /// **'打开备份文件（不用登录）'**
   String get backupOpenWelcome;
-
-  /// Notice about a key file of the account on this phone, which misses the record of how its key was replaced
-  ///
-  /// In zh, this message translates to:
-  /// **'它是这个账号的密钥文件。导入它，就能补上更换密钥的记录。'**
-  String get backupKeyFileHistory;
 
   /// Notice after the good part of a damaged file was imported
   ///

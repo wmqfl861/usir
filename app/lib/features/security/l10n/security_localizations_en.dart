@@ -598,13 +598,6 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
       'When the key was replaced, the server did not give back all of their keys. You can still read them on this phone. When you change phones, transfer them from this one or use a backup file.';
 
   @override
-  String get securityAlertHistory => 'Contacts cannot check your identity';
-
-  @override
-  String get securityAlertHistoryText =>
-      'The key of this account was replaced before, but this phone cannot find out how and has no proof of it. Import a key file or backup file from after the last time you replaced the key.';
-
-  @override
   String get securityAlertUnreadable =>
       'This phone cannot read the key of the account';
 
