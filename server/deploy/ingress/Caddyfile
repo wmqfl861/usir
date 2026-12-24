@@ -56,6 +56,10 @@
 			tls
 		}
 	}
+	# At its start Caddy clears the storage of empty folders. In a new one that can be the
+	# folder it has just made for a certificate, which then comes a minute late; on a first
+	# install Let's Encrypt signs it a second time, one of the few it allows per name a week.
+	storage_clean_interval off
 	log {
 		level ERROR
 		include tls
