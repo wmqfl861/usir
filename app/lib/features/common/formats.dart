@@ -28,12 +28,13 @@ String timeOfDay(BuildContext context, DateTime time) => _timeOfDay(
 ).format(time.toLocal());
 
 /// When something happened, with the date and the time.
-String fullTime(BuildContext context, DateTime time) {
-  final language = Localizations.localeOf(context).languageCode;
-  time = time.toLocal();
-  return '${DateFormat.yMMMd(language).format(time)} '
-      '${_timeOfDay(context, language).format(time)}';
-}
+String fullTime(BuildContext context, DateTime time) =>
+    '${fullDate(context, time)} ${timeOfDay(context, time)}';
+
+/// The day on which something happened, with the year.
+String fullDate(BuildContext context, DateTime time) =>
+    DateFormat.yMMMd(Localizations.localeOf(context).languageCode)
+        .format(time.toLocal());
 
 DateFormat _timeOfDay(BuildContext context, String language) =>
     MediaQuery.alwaysUse24HourFormatOf(context)

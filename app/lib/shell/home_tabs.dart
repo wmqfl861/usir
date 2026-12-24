@@ -10,6 +10,7 @@ import '../features/me/new_announcements.dart';
 import '../features/messages/l10n/messages_localizations.dart';
 import '../features/messages/messages_page.dart';
 import 'follow_link.dart';
+import 'phone_notices.dart';
 
 /// The three tabs at the bottom: Messages, Communities, Me. A tab is built
 /// when it is opened for the first time and keeps its state from then on.
@@ -32,8 +33,9 @@ class _HomeTabsState extends State<HomeTabs> {
   });
 
   @override
-  Widget build(BuildContext context) =>
-      FollowOpenedLinks(child: NewAnnouncements(child: _tabs(context)));
+  Widget build(BuildContext context) => FollowOpenedLinks(
+    child: FollowTappedNotices(child: NewAnnouncements(child: _tabs(context))),
+  );
 
   Widget _tabs(BuildContext context) {
     return Scaffold(

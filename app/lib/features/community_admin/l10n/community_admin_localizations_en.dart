@@ -763,6 +763,77 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminListingLang => 'Main language';
 
   @override
+  String get adminAnswerWait => 'Waiting for the directory';
+
+  @override
+  String get adminAnswerWaitText =>
+      'It usually answers within seconds. This page updates by itself.';
+
+  @override
+  String get adminAnswerTaken => 'The directory has taken it';
+
+  @override
+  String get adminAnswerTakenText =>
+      'Its operator reviews some communities first. People can find those only after that.';
+
+  @override
+  String get adminAnswerNone => 'The directory cannot be reached';
+
+  @override
+  String get adminAnswerNoneText =>
+      'The server tries again by itself. You do not have to list the community again.';
+
+  @override
+  String get adminAnswerUnreachable =>
+      'The directory could not get the details';
+
+  @override
+  String get adminAnswerUnreachableText =>
+      'The server tries again by itself. You do not have to list the community again. If this goes on, tell the operator of your server.';
+
+  @override
+  String get adminAnswerRefused => 'The directory does not take this community';
+
+  @override
+  String get adminAnswerRemoved =>
+      'The operator of the directory has removed it, so nobody can find it there. Ask the operator of your server for the reason.';
+
+  @override
+  String get adminAnswerServer =>
+      'The directory takes no communities of this server, so nobody can find it there. Ask the operator of your server for the reason.';
+
+  @override
+  String get adminAnswerInvite =>
+      'The directory only takes communities that people can join or ask to join.';
+
+  @override
+  String get adminAnswerOther =>
+      'Changing the details does not help. Ask the operator of your server for the reason.';
+
+  @override
+  String adminAnswerSince(String time) {
+    return 'It has been like this since $time.';
+  }
+
+  @override
+  String get adminAnswerStill => 'It may still be in the directory';
+
+  @override
+  String get adminAnswerStillText =>
+      'The directory does not know yet that the community is not listed any more, and until then people may find it. The server keeps telling the directory by itself.';
+
+  @override
+  String get adminAnswerNoDirectory => 'This server has no public directory';
+
+  @override
+  String get adminAnswerNoDirectoryText =>
+      'Nobody can find the community there, even if you list it. If you want that, tell the operator of your server.';
+
+  @override
+  String get adminAnswerUnknown =>
+      'It is not known yet whether the directory has taken the community. That shows up here by itself once the phone is online.';
+
+  @override
   String adminLanguage(String tag) {
     String _temp0 = intl.Intl.selectLogic(tag, {
       'zhHans': 'Chinese (simplified)',
@@ -788,7 +859,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminList => 'List it';
 
   @override
-  String get adminListed => 'Listed. People find it in a while';
+  String get adminListed => 'Listed';
 
   @override
   String get adminUnlist => 'Take it out of the directory';
@@ -798,7 +869,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminUnlistText =>
-      'People no longer find it there. Those who have its link or QR code still can.';
+      'Once the directory has updated, people cannot find it there any more. Those with the link or the QR code still can.';
 
   @override
   String get adminUnlisted => 'Taken out of the directory';

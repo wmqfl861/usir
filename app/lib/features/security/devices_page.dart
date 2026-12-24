@@ -10,6 +10,7 @@ import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
+import '../account/account_banner.dart';
 import '../common/common.dart';
 import 'device_page.dart';
 import 'l10n/security_localizations.dart';
@@ -86,7 +87,13 @@ class _DevicesPageState extends State<DevicesPage> {
           },
         );
       }
-      return UsirPage(title: title, children: _sections(context, devices));
+      return UsirPage(
+        title: title,
+        // No device counts as verified when the server shows another identity
+        // of the account, which this says.
+        banner: const AccountBanner(),
+        children: _sections(context, devices),
+      );
     },
   );
 

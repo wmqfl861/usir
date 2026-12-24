@@ -10,13 +10,13 @@ publish.workspace = true
 
 [dependencies]
 usir-types.workspace = true
+async-trait.workspace = true
 futures.workspace = true
 prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 base64.workspace = true
 usir-testkit = { workspace = true, features = ["devlogin"] }
 # The real signaling, and in tests/devserver the real channels, which ask

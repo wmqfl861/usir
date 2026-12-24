@@ -3,15 +3,21 @@
 @TestOn('linux')
 library;
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_directory.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/community_admin/listing_answer.dart';
 import 'package:usir_app/features/community_admin/listing_page.dart';
 import 'package:usir_app/features/directory/categories.dart';
 
@@ -100,6 +106,25 @@ Future<void> _open(
   );
 }
 
+/// [_owned] in the directory, which has given [answer].
+TestCommunities _answered(
+  ListingState answer, {
+  DirectoryListing listing = _listed,
+  Duration? since,
+}) => _owned(listing)
+  ..inside.directoryAnswer = ListingStatus(
+    state: answer,
+    sinceMs: since == null ? null : before(since),
+  );
+
+/// What the page says about the answer of the directory; null for nothing.
+({String? title, String text})? _answer(WidgetTester tester) {
+  final notice = tester.widgetList<NoticeCard>(key('listing.answer'));
+  return notice.isEmpty
+      ? null
+      : (title: notice.single.title, text: notice.single.text);
+}
+
 void main() {
   setUpGoldens();
 
@@ -124,6 +149,37 @@ void main() {
     core: () => _core(_owned(_never), categories: const []),
   );
 
+  pageGolden(
+    'listing_refused',
+    page: () => _page(
+      _answered(
+        const ListingState.refused(reason: ListingRefusal.communityRemoved),
+        since: const Duration(days: 2),
+      ),
+    ),
+    core: () => _core(
+      _answered(
+        const ListingState.refused(reason: ListingRefusal.communityRemoved),
+        since: const Duration(days: 2),
+      ),
+    ),
+  );
+  pageGolden(
+    'listing_unreachable',
+    page: () => _page(
+      _answered(
+        const ListingState.unreachable(),
+        since: const Duration(minutes: 20),
+      ),
+    ),
+    core: () => _core(
+      _answered(
+        const ListingState.unreachable(),
+        since: const Duration(minutes: 20),
+      ),
+    ),
+  );
+
   testWidgets('puts the community into the directory', (tester) async {
     final communities = _owned(_never);
     await _open(tester, communities);
@@ -139,8 +195,11 @@ void main() {
       // The language is that of the app until the owner chooses another.
       CommunityChange.list(category: 'outdoors', tags: ['爬山'], lang: 'zh-Hans'),
     ]);
-    expect(find.text('已上架，过一会儿就搜得到'), findsOneWidget);
-    expect(belowPage, findsOneWidget);
+    expect(find.text('已上架'), findsOneWidget);
+    // The page stays, for what the directory says.
+    expect(belowPage, findsNothing);
+    expect(canTap(tester, _list), isFalse);
+    expect(_unlist, findsOneWidget);
   });
 
   testWidgets('takes tags with the keyboard, the button and as they stand', (
@@ -204,6 +263,11 @@ void main() {
     expect(canTap(tester, _list), isTrue);
     await tapOn(tester, key('listing.language'));
     await tapOn(tester, find.text('中文（简体）').last);
+    expect(canTap(tester, _list), isFalse);
+
+    await tapOn(tester, key('listing.category.local'));
+    expect(canTap(tester, _list), isTrue);
+    await tapOn(tester, key('listing.category.outdoors'));
     expect(canTap(tester, _list), isFalse);
 
     await tapOn(tester, key('listing.tag.新手友好'));
@@ -317,6 +381,331 @@ void main() {
     expect(tester.widget<TextField>(_field).enabled, isFalse);
     expect(canTap(tester, _list), isFalse);
     expect(canTap(tester, _unlist), isFalse);
+  });
+
+  group('the answer of the directory', () {
+    for (final (state, title, text) in [
+      (const ListingState.waiting(), '等目录回答', '一般几秒钟就有，这里会自己更新。'),
+      (const ListingState.taken(), '目录收下了', '有的社群要先由目录的运营者审核，审核以后才搜得到。'),
+      (const ListingState.noAnswer(), '连不上目录', '服务器会自己再试，不用重新上架。'),
+      (
+        const ListingState.unreachable(),
+        '目录取不到社群的资料',
+        '服务器会自己再试，不用重新上架。一直这样的话，请告诉服务器的运营者。',
+      ),
+      (
+        const ListingState.refused(reason: ListingRefusal.communityRemoved),
+        '目录不收这个社群',
+        '目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。',
+      ),
+      (
+        const ListingState.refused(reason: ListingRefusal.serverRefused),
+        '目录不收这个社群',
+        '目录不收这台服务器上的社群，在目录里搜不到它。要问原因，请找服务器的运营者。',
+      ),
+      (
+        const ListingState.refused(reason: ListingRefusal.inviteOnly),
+        '目录不收这个社群',
+        '目录只收可以自己加入或者申请加入的社群。',
+      ),
+      (
+        const ListingState.refused(reason: ListingRefusal.other),
+        '目录不收这个社群',
+        '改资料解决不了。要问原因，请找服务器的运营者。',
+      ),
+      // The server is about to notice that the community is listed.
+      (const ListingState.notListed(), '等目录回答', '一般几秒钟就有，这里会自己更新。'),
+    ]) {
+      testWidgets('is there for $state', (tester) async {
+        await _open(tester, _answered(state));
+        expect(_answer(tester), (title: title, text: text));
+        // It is there with the page, and nothing that happens on it.
+        final notice = tester.widget<NoticeCard>(key('listing.answer'));
+        expect(notice.announce, isFalse);
+        // What stands there says it already.
+        expect(find.textContaining('目录过一会儿才更新'), findsNothing);
+        // Nobody finds a community that the directory does not take.
+        expect(
+          find.textContaining('任何人都能在“社群”页搜到它'),
+          state is ListingState_Refused ? findsNothing : findsOneWidget,
+        );
+      });
+
+      testWidgets('may still find what was taken out, for $state', (
+        tester,
+      ) async {
+        await _open(tester, _answered(state, listing: _never));
+        expect(_answer(tester), switch (state) {
+          ListingState_Waiting() ||
+          ListingState_NoAnswer() ||
+          ListingState_Unreachable() => (
+            title: '目录里可能还有它',
+            text: '目录还不知道已经下架，知道以前别人还可能搜到。服务器会自己接着告诉它。',
+          ),
+          _ => null,
+        });
+        expect(find.textContaining('目录过一会儿才更新'), findsOneWidget);
+        expect(find.textContaining('任何人都能在“社群”页搜到它'), findsOneWidget);
+      });
+    }
+
+    testWidgets('says since when something is wrong', (tester) async {
+      const since = Duration(hours: 2);
+      final communities = _answered(
+        const ListingState.noAnswer(),
+        since: since,
+      );
+      await _open(tester, communities);
+      expect(
+        _answer(tester)?.text,
+        '服务器会自己再试，不用重新上架。\n从 2026年7月1日 12:30 起就是这样。',
+      );
+      // Another way to show the time is no reason to ask. The app notices it
+      // when something else about texts changes, too.
+      tester.platformDispatcher
+        ..alwaysUse24HourFormatTestValue = true
+        ..textScaleFactorTestValue = 1.1;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await settle(tester);
+      expect(communities.inside.listingAsked, 1);
+    });
+
+    testWidgets('comes by itself, asked for less and less often', (
+      tester,
+    ) async {
+      final communities = _answered(const ListingState.waiting());
+      final community = communities.inside;
+      await _open(tester, communities);
+      expect(community.listingAsked, 1);
+      for (final seconds in [3, 6, 12, 24, 48, 60, 60]) {
+        final asked = community.listingAsked;
+        await tester.pump(Duration(seconds: seconds - 1));
+        expect(community.listingAsked, asked, reason: 'before $seconds s');
+        await tester.pump(const Duration(seconds: 1));
+        expect(community.listingAsked, asked + 1, reason: 'after $seconds s');
+      }
+      community.directoryAnswer = const ListingStatus(
+        state: ListingState.taken(),
+      );
+      await tester.pump(const Duration(minutes: 1));
+      await settle(tester);
+      expect(_answer(tester)?.title, '目录收下了');
+      // There is nothing more to come.
+      final asked = community.listingAsked;
+      await tester.pump(const Duration(minutes: 5));
+      expect(community.listingAsked, asked);
+    });
+
+    testWidgets('is asked for once only, whatever else changes', (
+      tester,
+    ) async {
+      final communities = _answered(
+        const ListingState.taken(),
+        since: const Duration(hours: 2),
+      );
+      final community = communities.inside;
+      await _open(tester, communities);
+      // Another view of the community has a list of tags of its own.
+      community.current = MockCommunity.copyView(
+        community.current,
+        applications: 3,
+        settings: MockCommunity.copySettings(
+          community.current.settings!,
+          listing: () => DirectoryListing(
+            listed: true,
+            category: _listed.category,
+            tags: [..._listed.tags],
+            lang: _listed.lang,
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(_answer(tester)?.title, '目录收下了');
+      await tester.pump(const Duration(minutes: 5));
+      expect(community.listingAsked, 1);
+    });
+
+    testWidgets('is asked for again until the server notices the listing', (
+      tester,
+    ) async {
+      final communities = _answered(const ListingState.notListed());
+      final community = communities.inside;
+      await _open(tester, communities);
+      community.directoryAnswer = null;
+      await tester.pump(ListingAnswer.firstPause);
+      await settle(tester);
+      expect(community.listingAsked, 2);
+      expect(_answer(tester)?.title, '目录收下了');
+    });
+
+    testWidgets('does not come for what nobody has listed', (tester) async {
+      final communities = _owned(_never);
+      await _open(tester, communities);
+      await tester.pump(const Duration(minutes: 5));
+      expect(_answer(tester), isNull);
+      expect(communities.inside.listingAsked, 1);
+    });
+
+    testWidgets('is not the one from before a change', (tester) async {
+      final communities = _answered(const ListingState.taken());
+      final community = communities.inside;
+      final late = community.listingWaits = Completer();
+      await _open(tester, communities);
+      community
+        ..listingWaits = null
+        ..directoryAnswer = const ListingStatus(state: ListingState.noAnswer());
+      await _add(tester, '露营');
+      await tapOn(tester, _list);
+      late.complete();
+      await settle(tester);
+      expect(_answer(tester)?.title, '等目录回答');
+      await tester.pump(ListingAnswer.firstPause);
+      await settle(tester);
+      expect(_answer(tester)?.title, '连不上目录');
+    });
+
+    testWidgets('is asked for as at first after a change', (tester) async {
+      final communities = _answered(const ListingState.waiting());
+      final community = communities.inside;
+      await _open(tester, communities);
+      for (final seconds in [3, 6, 12]) {
+        await tester.pump(Duration(seconds: seconds));
+      }
+      // The next time would have been in 24 seconds.
+      await tester.pump(const Duration(seconds: 20));
+      expect(community.listingAsked, 4);
+      await _add(tester, '露营');
+      await tapOn(tester, _list);
+      for (final seconds in [3, 6, 12]) {
+        await tester.pump(Duration(seconds: seconds));
+      }
+      expect(community.listingAsked, 7);
+    });
+
+    testWidgets('is awaited anew after a change', (tester) async {
+      final communities = _answered(const ListingState.taken());
+      final community = communities.inside;
+      await _open(tester, communities);
+      expect(_answer(tester)?.title, '目录收下了');
+      await _add(tester, '露营');
+      await tapOn(tester, _list);
+      // Not what it said about the tags from before, which the server may
+      // still say for a moment.
+      expect(_answer(tester)?.title, '等目录回答');
+      expect(community.listingAsked, 1);
+      community.directoryAnswer = const ListingStatus(
+        state: ListingState.refused(reason: ListingRefusal.other),
+      );
+      await tester.pump(ListingAnswer.firstPause);
+      await settle(tester);
+      expect(community.listingAsked, 2);
+      expect(_answer(tester)?.title, '目录不收这个社群');
+    });
+
+    for (final kind in [
+      ErrorKind.network,
+      ErrorKind.unavailable,
+      ErrorKind.rateLimited,
+    ]) {
+      testWidgets('waits for what passes: ${kind.name}', (tester) async {
+        final communities = _owned(_listed);
+        final community = communities.inside
+          ..listingStatusError = UsirError(
+            kind: kind,
+            code: 'ANY',
+            message: 'mock',
+          );
+        await _open(tester, communities);
+        expect(_answer(tester), (
+          title: null,
+          text: '还没有问到目录收了没有。连上网以后，这里会自己出现。',
+        ));
+        community.listingStatusError = null;
+        await tester.pump(ListingAnswer.firstPause);
+        await settle(tester);
+        expect(_answer(tester)?.title, '目录收下了');
+      });
+    }
+
+    testWidgets('stays when the phone gets offline', (tester) async {
+      final communities = _answered(const ListingState.noAnswer());
+      final community = communities.inside;
+      await _open(tester, communities);
+      community.listingStatusError = MockErrors.offline;
+      await tester.pump(ListingAnswer.firstPause);
+      await settle(tester);
+      expect(community.listingAsked, 2);
+      expect(_answer(tester)?.title, '连不上目录');
+    });
+
+    testWidgets('is nothing the phone needs for one that is not listed', (
+      tester,
+    ) async {
+      final communities = _owned(_never);
+      communities.inside.listingStatusError = MockErrors.offline;
+      await _open(tester, communities);
+      expect(_answer(tester), isNull);
+    });
+
+    for (final listing in [_never, _listed]) {
+      testWidgets(
+        'never comes on a server without one, listed: ${listing.listed}',
+        (tester) async {
+          final communities = _owned(listing);
+          final community = communities.inside
+            ..listingStatusError = MockDirectoryApi.unavailable;
+          await _open(tester, communities);
+          expect(_answer(tester), (
+            title: '这台服务器没有连接社群目录',
+            text: '上架了别人也搜不到。想用目录，请告诉服务器的运营者。',
+          ));
+          expect(find.textContaining('任何人都能在“社群”页搜到它'), findsNothing);
+          await tester.pump(const Duration(minutes: 5));
+          expect(community.listingAsked, 1);
+        },
+      );
+    }
+
+    testWidgets('is not asked for again when the server gives none', (
+      tester,
+    ) async {
+      final communities = _owned(_listed);
+      final community = communities.inside
+        ..listingStatusError = MockErrors.noSession;
+      await _open(tester, communities);
+      expect(_answer(tester), isNull);
+      await tester.pump(const Duration(minutes: 5));
+      expect(community.listingAsked, 1);
+    });
+  });
+
+  testWidgets('goes to what the directory says once it is listed', (
+    tester,
+  ) async {
+    final communities = _owned(_never);
+    // So small that the end of the page is far from its beginning.
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(320, 250);
+    addTearDown(tester.view.reset);
+    await pumpPage(tester, _core(communities), _page(communities));
+    await tapOn(tester, key('listing.category.outdoors'));
+    await typeInto(tester, _field, '爬山');
+    await tapOn(tester, _list);
+    final notice = key('listing.answer').hitTestable();
+    expect(notice, findsOneWidget);
+    expect(_answer(tester)?.title, '等目录回答');
+    expect(tester.testTextInput.isVisible, isFalse);
+    // Screen readers say what comes, for which nobody has to look.
+    expect(tester.widget<NoticeCard>(notice).announce, isTrue);
+    await tester.pump(ListingAnswer.firstPause);
+    await settle(tester);
+    expect(_answer(tester)?.title, '目录收下了');
+    // The tag that was still in the field is one of the community now.
+    tester.view.physicalSize = const Size(320, 2000);
+    await settle(tester);
+    expect(_tags(tester), ['#爬山']);
+    expect(tester.widget<TextField>(_field).controller!.text, isEmpty);
   });
 
   testWidgets('is nothing for a community that only invited people join', (

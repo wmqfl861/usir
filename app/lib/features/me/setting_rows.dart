@@ -84,9 +84,8 @@ class SettingChoices<T> extends StatelessWidget {
   /// An explanation below the rows.
   final String? footer;
 
-  /// The values and what they are called. The rows have the names of the
-  /// keys, for tests.
-  final List<({Key key, T value, String title})> choices;
+  /// The values.
+  final List<SettingChoice<T>> choices;
 
   /// The current one, as the core library has it.
   final T value;
@@ -106,13 +105,41 @@ class SettingChoices<T> extends StatelessWidget {
           ChoiceRow(
             key: choice.key,
             title: choice.title,
+            subtitle: choice.subtitle,
             selected: choice.value == value,
-            onTap: onChanged == null ? null : () => onChanged(choice.value),
+            onTap: onChanged == null || !choice.isPossible
+                ? null
+                : () => onChanged(choice.value),
           ),
         ?error,
       ],
     ),
   );
+}
+
+/// One of the values of [SettingChoices].
+class SettingChoice<T> {
+  const SettingChoice({
+    required this.key,
+    required this.value,
+    required this.title,
+    this.subtitle,
+    this.isPossible = true,
+  });
+
+  /// The key of its row, for tests.
+  final Key key;
+
+  final T value;
+
+  /// What it is called.
+  final String title;
+
+  /// What it means, or why it is not possible.
+  final String? subtitle;
+
+  /// Whether the user can choose it on this phone.
+  final bool isPossible;
 }
 
 /// Builds on the value that the user wants while the core library takes it,

@@ -1203,6 +1203,120 @@ abstract class CommunityAdminLocalizations {
   /// **'主要用的语言'**
   String get adminListingLang;
 
+  /// Title of the notice about a listed community that the public directory has not answered yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'等目录回答'**
+  String get adminAnswerWait;
+
+  /// Below adminAnswerWait.
+  ///
+  /// In zh, this message translates to:
+  /// **'一般几秒钟就有，这里会自己更新。'**
+  String get adminAnswerWaitText;
+
+  /// Title of the notice about a listed community that the public directory has. It must not say that people find it there now.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录收下了'**
+  String get adminAnswerTaken;
+
+  /// Below adminAnswerTaken. The directory does not say whether it is so for this community.
+  ///
+  /// In zh, this message translates to:
+  /// **'有的社群要先由目录的运营者审核，审核以后才搜得到。'**
+  String get adminAnswerTakenText;
+
+  /// Title of the notice while the server of the community does not get through to the public directory.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上目录'**
+  String get adminAnswerNone;
+
+  /// Below adminAnswerNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器会自己再试，不用重新上架。'**
+  String get adminAnswerNoneText;
+
+  /// Title of the notice while the public directory does not get through to the server of the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录取不到社群的资料'**
+  String get adminAnswerUnreachable;
+
+  /// Below adminAnswerUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器会自己再试，不用重新上架。一直这样的话，请告诉服务器的运营者。'**
+  String get adminAnswerUnreachableText;
+
+  /// Title of the notice about a community that the public directory refused. The reason follows.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录不收这个社群'**
+  String get adminAnswerRefused;
+
+  /// Below adminAnswerRefused.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。'**
+  String get adminAnswerRemoved;
+
+  /// Below adminAnswerRefused.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录不收这台服务器上的社群，在目录里搜不到它。要问原因，请找服务器的运营者。'**
+  String get adminAnswerServer;
+
+  /// Below adminAnswerRefused.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录只收可以自己加入或者申请加入的社群。'**
+  String get adminAnswerInvite;
+
+  /// Below adminAnswerRefused, where the reason is something that the owner cannot change.
+  ///
+  /// In zh, this message translates to:
+  /// **'改资料解决不了。要问原因，请找服务器的运营者。'**
+  String get adminAnswerOther;
+
+  /// The last line of a notice about a problem with the public directory.
+  ///
+  /// In zh, this message translates to:
+  /// **'从 {time} 起就是这样。'**
+  String adminAnswerSince(String time);
+
+  /// Title of the notice about a community that its owner has taken out of the public directory, while the directory does not know that yet.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录里可能还有它'**
+  String get adminAnswerStill;
+
+  /// Below adminAnswerStill.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录还不知道已经下架，知道以前别人还可能搜到。服务器会自己接着告诉它。'**
+  String get adminAnswerStillText;
+
+  /// Title of the notice where a community cannot get into the public directory at all.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台服务器没有连接社群目录'**
+  String get adminAnswerNoDirectory;
+
+  /// Below adminAnswerNoDirectory.
+  ///
+  /// In zh, this message translates to:
+  /// **'上架了别人也搜不到。想用目录，请告诉服务器的运营者。'**
+  String get adminAnswerNoDirectoryText;
+
+  /// Shown while the app cannot ask the server what the public directory makes of a listed community.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有问到目录收了没有。连上网以后，这里会自己出现。'**
+  String get adminAnswerUnknown;
+
   /// A language of a community in the directory. Of one that is not among these the tag shows.
   ///
   /// In zh, this message translates to:
@@ -1215,10 +1329,10 @@ abstract class CommunityAdminLocalizations {
   /// **'上架'**
   String get adminList;
 
-  /// Shown for a moment after the community was put into the directory.
+  /// Shown for a moment after the community was put into the directory. What the directory makes of it stands on the page.
   ///
   /// In zh, this message translates to:
-  /// **'已上架，过一会儿就搜得到'**
+  /// **'已上架'**
   String get adminListed;
 
   /// Button on the page adminListing, and the one that confirms it.
@@ -1236,7 +1350,7 @@ abstract class CommunityAdminLocalizations {
   /// Below adminUnlistSure.
   ///
   /// In zh, this message translates to:
-  /// **'别人搜不到了。有链接或者二维码的人还能找到它。'**
+  /// **'目录更新以后，别人就搜不到它了。有链接或者二维码的人还能找到它。'**
   String get adminUnlistText;
 
   /// Shown for a moment after the community left the directory.

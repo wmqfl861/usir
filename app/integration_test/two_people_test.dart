@@ -2,13 +2,17 @@
 
 // Two people with accounts on two servers of the development environment
 // (tools/dev/env.sh up), each with the app on a real core library of their
-// own, meet in communities and come to a private chat: the same scenarios as
-// in test/features/communities/scenario_test.dart and
-// test/features/messages/scenario_test.dart.
+// own, meet in communities, come to a private chat, write to each other there
+// and report something to the operators: the same scenarios as in
+// test/features/communities/scenario_test.dart,
+// test/features/messages/scenario_test.dart and
+// test/features/reports/scenario_test.dart.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
-// phone then, each with a data directory of their own.
+// phone then, each with a data directory of their own. Afterwards
+// tests/e2e/wp10/app_report.py looks for the two reports, with the same words,
+// where the operators see them.
 
 import 'dart:io';
 
@@ -17,12 +21,15 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/library.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
+import '../test/scenarios/messages.dart';
 import '../test/scenarios/private_chats.dart';
+import '../test/scenarios/reports.dart';
 import '../test/support/clipboard.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
@@ -34,27 +41,27 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(Platform.isAndroid ? loadCoreLibrary : loadHostCore);
 
-  testWidgets('people from two servers meet and come to a private chat', (
+  testWidgets('people from two servers meet and write to each other', (
     tester,
   ) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     watchClipboard(tester);
 
-    // Anybody can join the first one.
+    // Anybody can join the first one, and find it in the public directory.
     final hiking = '周末爬山 $now';
     final owner = await _signUp(tester, 'owner$now', devServer);
     await makeCommunity(tester, name: hiking, mode: JoinMode.open);
-    await copyCommunityLink(tester);
+    await listCommunity(tester, interest: '户外', tag: '新手友好');
 
     final guest = await _signUp(tester, 'guest$now', _otherServer);
-    await joinByLink(tester, name: hiking, asksFirst: true);
+    await joinFromDirectory(tester, name: hiking);
     await takeNickname(tester, nickname: '小本');
 
     await _show(tester, owner);
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
     await findMember(tester, nickname: '小本');
 
-    // The owner lets people into the second one.
+    // The owner lets people into the second one, who get to it with its link.
     final reading = '读书会 $now';
     const question = '为什么想加入？';
     const answer = '喜欢读科幻';
@@ -98,6 +105,69 @@ void main() {
     await askForChat(tester, note: note);
     await _show(tester, owner);
     await acceptRequest(tester, name: '小本', note: note);
+
+    // They write to each other, from phone to phone.
+    const invitation = '周六去爬山吗？';
+    const reply = '去，几点出发？';
+    const mistake = '这条写错了';
+    await _show(tester, guest);
+    await enterChat(tester);
+    await writeMessage(tester, invitation);
+    await findMarks(tester, invitation, ['直连', '已送达']);
+
+    await _show(tester, owner);
+    await enterChat(tester);
+    await answerMessage(tester, to: invitation, text: reply);
+    await writeMessage(tester, mistake);
+    await findMarks(tester, mistake, ['已送达']);
+    await takeMessageBack(tester, mistake);
+
+    await _show(tester, guest);
+    await enterChat(tester);
+    await findAnswer(tester, to: invitation, text: reply);
+    await findTakenBack(tester, line: '对方撤回了一条消息');
+
+    // Then through a relay, which the owner does not learn the address from.
+    const relayed = '八点，在南门见';
+    await hideAddress(tester);
+    await writeMessage(tester, relayed);
+    await findMarks(tester, relayed, ['经中继', '已送达']);
+
+    // While the phone of the owner is off, the servers keep a message.
+    const kept = '记得带水';
+    owner.setNetwork(network: NetworkKind.none);
+    await writeMessage(tester, kept);
+    await findMarks(tester, kept, ['经服务器', '已发出']);
+    owner.setNetwork(network: NetworkKind.wifi);
+    await findMarks(tester, kept, ['已送达']);
+    await _show(tester, owner);
+    await enterChat(tester);
+    await findMessage(tester, relayed);
+    await findMessage(tester, kept);
+
+    // The owner reports both messages to the operators of the two servers,
+    // which held only the second one.
+    await reportMessages(
+      tester,
+      held: kept,
+      unheld: relayed,
+      reason: ReportReason.harassment,
+      comment: '一直来催我',
+    );
+
+    // The guest reports the first community, which the directory has as well.
+    await _show(tester, guest);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await reportCommunity(
+      tester,
+      reason: ReportReason.scam,
+      comment: '说好免费，去了要交钱',
+      to: const [
+        OperatorKind.ownServer,
+        OperatorKind.communityServer,
+        OperatorKind.directory,
+      ],
+    );
   });
 }
 

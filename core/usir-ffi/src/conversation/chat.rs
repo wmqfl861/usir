@@ -246,6 +246,9 @@ fn sending(is_recalled: bool, kept: Option<OutgoingState>, progress: Option<Prog
         (Some(OutgoingState::Pending), None) => SendState::Waiting {
             reason: WaitReason::Network,
         },
+        (Some(OutgoingState::FromBackup), None) => SendState::Waiting {
+            reason: WaitReason::FromBackup,
+        },
         (Some(OutgoingState::NotReceived), None) => SendState::NotReceived,
         (Some(OutgoingState::Sent) | None, None) => SendState::Sent,
     }
@@ -295,6 +298,7 @@ fn actions(says: &MessageContent, sending: Option<&SendState>, may_send: bool) -
         (MessageAction::SendNow, can_go_now && may_send),
         (MessageAction::AllowServer, can_go_through_server),
         (MessageAction::Recall, sending.is_some()),
+        (MessageAction::Report, is_known && sending.is_none()),
     ]
     .into_iter()
     .filter_map(|(action, may)| may.then_some(action))
@@ -567,6 +571,7 @@ impl From<WaitsFor> for WaitReason {
             WaitsFor::BothChoices => Self::BothChoices,
             WaitsFor::PeerChoiceUnknown => Self::PeerChoiceUnknown,
             WaitsFor::PeerIdentity => Self::PeerIdentity,
+            WaitsFor::FromBackup => Self::FromBackup,
         }
     }
 }

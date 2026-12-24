@@ -141,7 +141,7 @@ fn messages(items: &[TimelineItem]) -> Vec<&MessageView> {
 
 #[tokio::test]
 async fn what_the_two_say_shows_on_both_phones() {
-    use MessageAction::{Forward, Quote as Answer, Recall};
+    use MessageAction::{Forward, Quote as Answer, Recall, Report};
     let two = Two::talk().await;
     let [(hers, mut on_hers), (his, mut on_his)] = two.opened().await;
     // The note of the request is the first message.
@@ -181,7 +181,7 @@ async fn what_the_two_say_shows_on_both_phones() {
         sender: from_her,
         outgoing: false,
         sending: None,
-        actions: vec![Answer, Forward],
+        actions: vec![Answer, Forward, Report],
         ..expected
     };
     assert_eq!(*messages(&items)[0], came);
@@ -529,7 +529,7 @@ fn the_app_says_what_keeps_the_user_from_sending() {
 
 #[test]
 fn the_app_says_how_far_a_message_is() {
-    use OutgoingState::{Delivered, NotReceived, Pending, Sent};
+    use OutgoingState::{Delivered, FromBackup, NotReceived, Pending, Sent};
     let waits_for = |what| Some(Progress::Waits(what));
     for (kept, progress, goes, shown) in [
         (None, None, true, SendState::Sent),
@@ -538,6 +538,15 @@ fn the_app_says_how_far_a_message_is() {
         (Some(Pending), None, true, SendState::Sending),
         // It goes once somebody is logged in.
         (Some(Pending), None, false, waits(WaitReason::Network)),
+        // This one does not, before the user says so.
+        (Some(FromBackup), None, true, waits(WaitReason::FromBackup)),
+        (Some(FromBackup), None, false, waits(WaitReason::FromBackup)),
+        (
+            Some(FromBackup),
+            waits_for(WaitsFor::FromBackup),
+            true,
+            waits(WaitReason::FromBackup),
+        ),
         // The engine knows better, except when it has come.
         (
             Some(Pending),
@@ -558,13 +567,13 @@ fn the_app_says_how_far_a_message_is() {
 
 #[test]
 fn the_app_offers_what_the_user_can_do_with_a_message() {
-    use MessageAction::{AllowServer, Forward, Quote as Answer, Recall, SendNow};
+    use MessageAction::{AllowServer, Forward, Quote as Answer, Recall, Report, SendNow};
     let failed = SendState::Failed {
         error: UsirError::unsupported(""),
     };
     let gone = [Answer, Forward, Recall];
     for (sending, may) in [
-        (None, &[Answer, Forward][..]),
+        (None, &[Answer, Forward, Report][..]),
         (Some(SendState::Sent), &gone),
         (Some(SendState::Delivered), &gone),
         (Some(SendState::NotReceived), &gone),
@@ -584,7 +593,7 @@ fn the_app_offers_what_the_user_can_do_with_a_message() {
         assert_eq!(offered(&text("Hi"), false), without(&[Answer, SendNow]), "{sending:?}");
         // Nobody knows what one from a later version says.
         let unknown = offered(&MessageContent::Unknown, true);
-        assert_eq!(unknown, without(&[Answer, Forward]), "{sending:?}");
+        assert_eq!(unknown, without(&[Answer, Forward, Report]), "{sending:?}");
         let by = crate::api::conversation::RecalledBy::Sender;
         assert_eq!(offered(&MessageContent::Recalled { by }, true), []);
     }

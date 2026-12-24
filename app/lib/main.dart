@@ -4,7 +4,6 @@
 // directories and hand it to the shell. main_mock.dart starts the app on the
 // mock core instead.
 
-import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 
@@ -35,13 +34,10 @@ void main() {
   if (kReleaseMode) logErrorsWithoutTheirTexts();
   runApp(
     StartUp(
-      open: () async {
-        final core = await openCore();
-        openPush(core);
-        if (isFromWebsite) unawaited(AppUpdates.start(core));
-        return core;
-      },
+      open: openCore,
       system: PhoneServices(),
+      push: openPush,
+      updates: isFromWebsite ? AppUpdates.start : null,
     ),
   );
 }

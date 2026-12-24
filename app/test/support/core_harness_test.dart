@@ -5,13 +5,19 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'core_harness.dart';
 
-/// A page with a button at its end, from which something takes the lower
-/// part of the window away, as the keyboard of a slow phone does that comes
-/// up late.
+/// A page with a button [above] pixels below its top, from which something
+/// takes the lower part of the window away, as the keyboard of a slow phone
+/// does that comes up late: at once, or when the page is scrolled.
 class _Page extends StatefulWidget {
-  const _Page({required this.onTap});
+  const _Page({
+    required this.above,
+    required this.onTap,
+    this.isScrolledFirst = false,
+  });
 
+  final double above;
   final VoidCallback onTap;
+  final bool isScrolledFirst;
 
   @override
   State<_Page> createState() => _PageState();
@@ -21,7 +27,13 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
   late final _keyboard = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 300),
-  )..forward();
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.isScrolledFirst) _keyboard.forward();
+  }
 
   @override
   void dispose() {
@@ -38,16 +50,22 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
         padding: EdgeInsets.only(bottom: 400 * _keyboard.value),
         child: page,
       ),
-      child: ListView(
-        children: [
-          const SizedBox(height: 550),
-          GestureDetector(
-            key: const Key('button'),
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: const SizedBox(height: 48),
-          ),
-        ],
+      child: NotificationListener<ScrollStartNotification>(
+        onNotification: (_) {
+          _keyboard.forward();
+          return false;
+        },
+        child: ListView(
+          children: [
+            SizedBox(height: widget.above),
+            GestureDetector(
+              key: const Key('button'),
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onTap,
+              child: const SizedBox(height: 48),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -58,7 +76,21 @@ void main() {
     tester,
   ) async {
     var taps = 0;
-    await tester.pumpWidget(_Page(onTap: () => taps++));
+    await tester.pumpWidget(_Page(above: 550, onTap: () => taps++));
+    final button = find.byKey(const Key('button'));
+    expect(button, findsOneWidget);
+
+    await tapWhenFound(tester, button);
+    expect(taps, 1);
+  });
+
+  testWidgets('also when the keyboard comes after the page was scrolled', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      _Page(above: 580, isScrolledFirst: true, onTap: () => taps++),
+    );
     final button = find.byKey(const Key('button'));
     expect(button, findsOneWidget);
 

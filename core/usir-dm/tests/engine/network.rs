@@ -18,7 +18,7 @@ use usir_dm::delivery::MSG;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::identity::FakeIdentity;
 use usir_testkit::matrix::FakeMatrixClient;
-use usir_types::archive::{ArchiveChange, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::{
     IdentityCheck, IdentityEvent, MnemonicLanguage, NewKeyIdentity, OwnDeclaration, OwnKeyIdentity, ReauthPurpose,
@@ -815,19 +815,32 @@ pub struct Disk {
     /// The chats cannot be read.
     unreadable: AtomicBool,
     /// Everything that was written.
-    commits: Mutex<Vec<Vec<Mutation>>>,
+    written: Mutex<Vec<Written>>,
     /// The most that each chat let through the server at some time since
     /// [`Self::take_let_through`].
     let_through: Mutex<BTreeMap<ConversationId, Lets>>,
+}
+
+/// One transaction of a [`Disk`].
+#[derive(Clone)]
+enum Written {
+    Commit(Vec<Mutation>),
+    Import(Vec<ArchiveRow>),
 }
 
 impl Disk {
     /// A backup of the archive as it is now, on another disk.
     pub fn copy(&self) -> Self {
         let copy = Self::default();
-        for commit in lock(&self.commits).iter() {
-            let written = copy.commit(commit.clone()).now_or_never();
-            written.expect("nothing to wait for").expect("it was written before");
+        for written in lock(&self.written).iter().cloned() {
+            let again = async {
+                match written {
+                    Written::Commit(mutations) => copy.commit(mutations).await.map(drop),
+                    Written::Import(rows) => copy.import(rows).await.map(drop),
+                }
+            };
+            let again = again.now_or_never().expect("nothing to wait for");
+            again.expect("it was written before");
         }
         copy.take_let_through();
         copy
@@ -870,11 +883,9 @@ impl Disk {
             false => Ok(()),
         }
     }
-}
 
-#[async_trait]
-impl Archive for Disk {
-    async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+    /// Something is about to be written.
+    async fn begin(&self) -> Result<()> {
         if self.full.load(Ordering::Relaxed) {
             return Err(UsirError::internal("the disk is full"));
         }
@@ -882,6 +893,14 @@ impl Archive for Disk {
         if let Some(gate) = gate {
             gate.pass().await;
         }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Archive for Disk {
+    async fn commit(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+        self.begin().await?;
         let changes = self.archive.commit(mutations.clone()).await?;
         for mutation in &mutations {
             if let Mutation::PutConversation(chat) = mutation {
@@ -890,7 +909,7 @@ impl Archive for Disk {
                 *most = Lets::of(chat).max(*most);
             }
         }
-        lock(&self.commits).push(mutations);
+        lock(&self.written).push(Written::Commit(mutations));
         Ok(changes)
     }
 
@@ -938,5 +957,16 @@ impl Archive for Disk {
 
     fn changes(&self) -> BoxStream<'static, Vec<ArchiveChange>> {
         self.archive.changes()
+    }
+
+    async fn export(&self, after: Option<&ArchiveRow>, limit: usize) -> Result<Vec<ArchiveRow>> {
+        self.archive.export(after, limit).await
+    }
+
+    async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
+        self.begin().await?;
+        let imported = self.archive.import(rows.clone()).await?;
+        lock(&self.written).push(Written::Import(rows));
+        Ok(imported)
     }
 }

@@ -50,20 +50,18 @@ impl Core {
 
     /// The identity that the chats with `user` go by, or went by. When there
     /// was none, it is the one that the user confirmed, if any.
-    pub fn registered(&self, user: &UserId) -> Option<&Registration> {
+    pub fn registered(&self, user: &UserId) -> Option<Registration> {
         let chats = self.chats.values().filter(|chat| chat.peer == *user);
         let known = self.known.get(user).map(|known| &known.registration);
-        chats
-            .map(|chat| &chat.registration)
-            .chain(known)
-            .max_by_key(|registration| registration.updated)
+        let all = chats.map(|chat| &chat.registration).chain(known);
+        all.cloned().reduce(Registration::or)
     }
 
     /// The same for other modules of the app.
     pub fn goes_by(&self, user: &UserId) -> Registered {
         let mut chats = self.chats.values().filter(|chat| chat.peer == *user);
         let by_the_user = self.known.contains_key(user) || chats.any(|chat| chat.state != ChatState::Incoming);
-        match self.registered(user).map(|r| r.master_key.clone()) {
+        match self.registered(user).map(|r| r.master_key) {
             None => Registered::Nothing,
             Some(key) if by_the_user => Registered::Key(key),
             Some(key) => Registered::Asked(key),
@@ -76,13 +74,11 @@ impl Core {
         if chat.state == ChatState::Incoming {
             return;
         }
-        let known = self.known.entry(chat.peer.clone()).or_insert_with(|| Known {
+        let known = Known {
             user: chat.peer.clone(),
             registration: chat.registration.clone(),
-        });
-        if known.registration.updated < chat.registration.updated {
-            known.registration = chat.registration.clone();
-        }
+        };
+        self.known.insert(chat.peer.clone(), known);
         self.unsaved.insert(Kept::Known(chat.peer.clone()));
     }
 
@@ -99,6 +95,7 @@ impl Core {
                 let registration = Registration {
                     master_key,
                     declared: chain_end.zip(declaration_ts),
+                    confirmed: true,
                     updated: self.now(),
                 };
                 self.confirmed(&user_id, registration).await;
@@ -228,7 +225,6 @@ impl Core {
             }
             if declared.is_some() {
                 chat.registration.declared = declared;
-                chat.registration.updated = now;
                 chat.record_due = chat.state != ChatState::Incoming;
             }
             chat.standing = standing;
@@ -244,7 +240,7 @@ impl Core {
     /// The user confirmed the peer's identity: every chat with it goes by
     /// that identity from now on, also one that starts later.
     async fn confirmed(&mut self, user: &UserId, registration: Registration) {
-        if self.registered(user).map(|known| &known.master_key) != Some(&registration.master_key) {
+        if self.registered(user).map(|known| known.master_key).as_ref() != Some(&registration.master_key) {
             // This identity may vouch for them.
             self.strangers.remove(user);
         }
@@ -252,17 +248,9 @@ impl Core {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;
             };
-            let is_new = chat.registration.master_key != registration.master_key;
             let is_active = chat.state == ChatState::Active;
-            if is_new {
-                // The devices of the other identity do not count.
-                chat.requested.clear();
-            }
-            chat.registration = registration.clone();
+            let is_new = chat.go_by(registration.clone());
             chat.standing = Standing::Proceed;
-            // Until now no request went out.
-            chat.looked = None;
-            chat.record_due = chat.state != ChatState::Incoming;
             self.unsaved.insert(Kept::Chat(id.clone()));
             if is_new && is_active {
                 self.deliver(&id, Delivery::note_confirmed);

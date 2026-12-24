@@ -21,6 +21,10 @@ import '../features/recovery/l10n/recovery_localizations.dart';
 import '../features/reports/l10n/reports_localizations.dart';
 import '../features/scan/l10n/scan_localizations.dart';
 import '../features/security/l10n/security_localizations.dart';
+import '../features/updates/l10n/updates_localizations.dart';
+import '../features/updates/update_first.dart';
+import '../platform/push.dart';
+import '../platform/updates.dart';
 import 'app_lock.dart';
 import 'connection_watch.dart';
 import 'core_scope.dart';
@@ -28,17 +32,22 @@ import 'core_values.dart';
 import 'languages.dart';
 import 'new_phone_strip.dart';
 import 'opened_links.dart';
+import 'phone_notices.dart';
 import 'session_gate.dart';
 import 'system_services.dart';
+import 'updates_scope.dart';
 
 /// The app: its pages on the core library [core] and the phone [system]. It
 /// tells the core library when the app goes to the background and back, and
-/// which links open it.
+/// which links open it, and goes to the conversation of a notice that the user
+/// taps.
 class UsirShell extends StatefulWidget {
   const UsirShell({
     super.key,
     required this.core,
     this.system = const NoSystemServices(),
+    this.push,
+    this.updates,
     this.locale,
     this.themeMode = ThemeMode.system,
     this.home = const SessionGate(),
@@ -49,6 +58,14 @@ class UsirShell extends StatefulWidget {
 
   /// What the phone does for the pages.
   final SystemServices system;
+
+  /// What the phone does so that the user hears of new messages while the app
+  /// is closed; without it the app does not speak of that.
+  final PhonePush? push;
+
+  /// The updates of the app itself; null in an app that a store updates, and
+  /// until they are there.
+  final AppUpdates? updates;
 
   /// The language; by default the one that the user chose in the settings,
   /// or else the one of the phone, see [chooseLocale].
@@ -89,20 +106,29 @@ class _UsirShellState extends State<UsirShell> {
     core: widget.core,
     child: SystemScope(
       system: widget.system,
-      child: OpenedLinks(
-        child: ConnectionWatch(
-          child: CoreValue(
-            stream: (core) => core.settings().settings(),
-            builder: (context, settings) => AppLock(
-              isOn: settings?.appLock,
-              child: UsirFrame(
-                locale: widget.locale ?? localeOf(settings?.language),
-                themeMode: widget.themeMode,
-                navigator: _navigator,
-                builder: (context, child) => AppLockCover(
-                  child: NewPhoneStrip(navigator: _navigator, child: child!),
+      child: UpdatesScope(
+        updates: widget.updates,
+        child: PhoneNotices(
+          push: widget.push,
+          child: OpenedLinks(
+            child: ConnectionWatch(
+              child: CoreValue(
+                stream: (core) => core.settings().settings(),
+                builder: (context, settings) => AppLock(
+                  isOn: settings?.appLock,
+                  child: UsirFrame(
+                    locale: widget.locale ?? localeOf(settings?.language),
+                    themeMode: widget.themeMode,
+                    navigator: _navigator,
+                    builder: (context, child) => AppLockCover(
+                      child: NewPhoneStrip(
+                        navigator: _navigator,
+                        child: child!,
+                      ),
+                    ),
+                    home: UpdateFirst(child: widget.home),
+                  ),
                 ),
-                home: widget.home,
               ),
             ),
           ),
@@ -160,6 +186,7 @@ class UsirFrame extends StatelessWidget {
     SecurityLocalizations.delegate,
     MovingLocalizations.delegate,
     PicturesLocalizations.delegate,
+    UpdatesLocalizations.delegate,
   ];
 
   static final _light = usirTheme(Brightness.light);

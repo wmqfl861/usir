@@ -86,6 +86,14 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
+//! - What a backup has comes in while the engine rests ([`BackupImport`]),
+//!   and what this phone has stays. Of two registrations of a peer the one
+//!   counts that the user confirmed, then the one that was seen first. A
+//!   message that the peer had not confirmed waits for the user when it comes
+//!   from a file, as nobody knows whether it went since; the old phone, face
+//!   to face, hands its messages over, and they go on from here. The next
+//!   start of the engine compares what came in with the messages, because the
+//!   app went on while it wrote the file.
 //! - Messages go over a channel between the two phones when there is one,
 //!   direct or through relays, and through relays only when one side hides
 //!   its address; without a relay of its own server a phone has none then.
@@ -114,6 +122,7 @@
 mod calls;
 mod channels;
 mod gaps;
+mod import;
 mod incoming;
 mod jobs;
 mod link;
@@ -159,9 +168,10 @@ use jobs::Done;
 use state::Core;
 
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState, OtherAccount};
+pub use import::BackupImport;
 pub use link::LinkConfig;
 pub use progress::{MessageProgress, Progress, WaitsFor};
-pub(crate) use state::BLOCK_PREFIX;
+pub(crate) use state::Entry;
 
 /// The setting "never through the server" of the direct chats that have no
 /// choice of their own, a boolean. It is `false` until the user sets it, and
@@ -499,8 +509,10 @@ impl Engine {
         .await
     }
 
-    /// Tries a message again that the server refused ([`Progress::Failed`]),
-    /// and those behind it. Does nothing for a message that went meanwhile.
+    /// Lets a message go that came with a backup file
+    /// ([`WaitsFor::FromBackup`]), or tries one again that the server refused
+    /// ([`Progress::Failed`]), and those behind it. Does nothing for a message
+    /// that went meanwhile.
     /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of this
     /// side, and as [`Engine::send`] does when no message can be sent.
     pub async fn send_now(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {
