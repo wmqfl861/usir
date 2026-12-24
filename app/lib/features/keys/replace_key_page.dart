@@ -201,7 +201,7 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
             text: texts.keysReplaceUpdateText,
           ),
         const ReplaceKeyEffects(),
-        ?_error(context, _make.error),
+        ?_error(_make.error, (error) => storedKeyErrorText(context, error)),
       ],
     );
   }
@@ -221,7 +221,12 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
         ),
         _dropButton(texts),
       ],
-      children: [?_error(context, _open.error ?? _drop.error)],
+      children: [
+        ?_error(
+          _open.error ?? _drop.error,
+          (error) => newKeyErrorText(context, error),
+        ),
+      ],
     );
   }
 
@@ -245,7 +250,10 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
           title: texts.keysReplaceKeepOld,
           text: texts.keysReplaceKeepOldText,
         ),
-        ?_error(context, _replace.error ?? _drop.error),
+        ?_error(
+          _replace.error ?? _drop.error,
+          (error) => newKeyErrorText(context, error),
+        ),
       ],
     );
   }
@@ -258,10 +266,6 @@ class _ReplaceKeyPageState extends State<ReplaceKeyPage> {
     onPressed: _open.running ? null : _onDrop,
   );
 
-  static Widget? _error(BuildContext context, UsirError? error) => error == null
-      ? null
-      : ErrorNotice(
-          error: error,
-          text: keyErrorText(context, error, server: null),
-        );
+  static Widget? _error(UsirError? error, String Function(UsirError) text) =>
+      error == null ? null : ErrorNotice(error: error, text: text(error));
 }

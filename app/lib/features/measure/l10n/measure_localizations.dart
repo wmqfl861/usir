@@ -813,6 +813,12 @@ abstract class MeasureLocalizations {
   /// **'和省电、自启动有关的，例如 自启动关-省电默认。改了设置就改一下'**
   String get measurePhoneSettingsHelper;
 
+  /// Button under the field for the settings of the phone: opens the page that the maker of the phone has for them.
+  ///
+  /// In zh, this message translates to:
+  /// **'去手机的设置里改'**
+  String get measurePhoneSettingsOpen;
+
   /// Shown while the messages come.
   ///
   /// In zh, this message translates to:

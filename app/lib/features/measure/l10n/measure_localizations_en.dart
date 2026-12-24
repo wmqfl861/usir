@@ -438,6 +438,9 @@ class MeasureLocalizationsEn extends MeasureLocalizations {
       'About saving battery and starting apps, such as Autostart off, battery default. Change it when you change them';
 
   @override
+  String get measurePhoneSettingsOpen => 'Change them on the phone';
+
+  @override
   String measureNoticesOn(String time) {
     return 'The first message comes in a minute: wait for it. Then close the app and use the phone as always. The test is over at $time. Come back here after that.';
   }

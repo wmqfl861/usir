@@ -395,6 +395,35 @@ void main() {
     expect(find.text('新的密钥换好了'), findsOneWidget);
   });
 
+  testWidgets('says what helps when the phone has lost the new key', (
+    tester,
+  ) async {
+    // The server has not heard of it.
+    final core = _core(state: KeyReplacement.prepared);
+    final security = await _start(tester, core);
+    security.newKeyIsLost = true;
+    await tapOn(tester, _open);
+    _expectText('点“不换了”，再重新生成一把');
+    await tapOn(tester, _drop);
+    await tapOn(tester, agree);
+    expect(_stateOf(core), KeyReplacement.none);
+
+    // It was there when the user came, but not when it was to go.
+    final ready = _core(state: KeyReplacement.prepared, isBackedUp: true);
+    final readySecurity = await _start(tester, ready);
+    await tapOn(tester, _open);
+    readySecurity.newKeyIsLost = true;
+    await tapOn(tester, _go);
+    _expectText('点“不换了”，再重新生成一把');
+
+    // The server may have it.
+    final underWay = _core(state: KeyReplacement.underWay);
+    underWay.securityApi.newKeyIsLost = true;
+    await _start(tester, underWay);
+    _expectText('请退出登录，再用新的备份登录');
+    expect(_drop, findsNothing);
+  });
+
   testWidgets('says that the account is gone when somebody was faster', (
     tester,
   ) async {

@@ -260,6 +260,15 @@
   "@keysErrorSuperseded": {
     "description": "Error when the account has replaced the key."
   },
+  "keysErrorHistoryMissing": "这 12 个词没有错。它们的账号换过密钥，{server} 上却没有更换的记录，这台手机核对不了是哪个账号，所以没有登录。请用换密钥以后存的密钥文件或者备份文件登录。",
+  "@keysErrorHistoryMissing": {
+    "description": "Error when the 12 words are those of a new key of an account, and its server has nothing that shows whose key it is.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
   "keysErrorClock": "手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。",
   "@keysErrorClock": {
     "description": "Error when the clock of the phone is wrong."
@@ -561,6 +570,15 @@
   "@keysReplaceDropped": {
     "description": "Shortly after the new key was dropped"
   },
+  "keysReplaceLost": "这台手机上，新的那把密钥坏了，用不了。点“{drop}”，再重新生成一把。",
+  "@keysReplaceLost": {
+    "description": "Error: the phone has lost the new key before the server heard of it. {drop} is the button that drops it, keysReplaceDrop",
+    "placeholders": {
+      "drop": {
+        "type": "String"
+      }
+    }
+  },
   "keysReplaceReady": "换上新的密钥",
   "@keysReplaceReady": {
     "description": "Heading: the backup of the new key is good, and now it can go in place"
@@ -600,6 +618,10 @@
   "keysReplacingMessages": "正在把以前的消息转到新的密钥下",
   "@keysReplacingMessages": {
     "description": "What goes on: the keys of earlier messages come from the server and are stored again under the new key"
+  },
+  "keysReplacingLost": "这台手机上，新的那把密钥坏了，没法接着换。请退出登录，再用新的备份登录。登录不了的话，用原来的那一份。",
+  "@keysReplacingLost": {
+    "description": "Error: the phone has lost the new key, which the server may have by now. Which of the two backups logs in says whether it has"
   },
   "keysReplaceGoOn": "看看换到哪里了",
   "@keysReplaceGoOn": {

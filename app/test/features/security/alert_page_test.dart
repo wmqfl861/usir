@@ -9,7 +9,6 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
-import 'package:usir_app/core_api/mock/mock_backup.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -27,7 +26,6 @@ import 'package:usir_app/features/security/intruder_page.dart';
 import 'package:usir_app/features/security/log_out_page.dart';
 import 'package:usir_app/features/security/login_guard_page.dart';
 
-import '../../support/fake_system.dart';
 import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -44,7 +42,6 @@ const _ofKeys = {
   SecurityAlert.identityRebuilt,
   SecurityAlert.oldKeyUsed,
   SecurityAlert.earlierMessagesLost,
-  SecurityAlert.keyHistoryMissing,
   SecurityAlert.keyUnreadable,
 };
 
@@ -84,7 +81,6 @@ void main() {
     ('alert_identity_rebuilt', SecurityAlert.identityRebuilt),
     ('alert_old_key_used', SecurityAlert.oldKeyUsed),
     ('alert_messages_lost', SecurityAlert.earlierMessagesLost),
-    ('alert_key_history', SecurityAlert.keyHistoryMissing),
     ('alert_key_unreadable', SecurityAlert.keyUnreadable),
     ('alert_update', SecurityAlert.updateNeeded),
   ]) {
@@ -285,26 +281,5 @@ void main() {
     expect(find.byType(ExportBackupPage), findsOneWidget);
     await goBack(tester);
     expect(key('alert.read'), findsOneWidget);
-  });
-
-  testWidgets('a file says how the key was replaced', (tester) async {
-    const alert = SecurityAlert.keyHistoryMissing;
-    final core = _core(alert);
-    await _open(tester, core, alert);
-    systemOf(tester).kept['key.usir'] = MockBackup(
-      userId: core.session.value.userId!,
-      password: _passphrase,
-      key: _key,
-      keyFile: true,
-    );
-    await tapOn(tester, key('alert.openFile'));
-    await tapOn(tester, key('file.pick'));
-    await typeInto(tester, key('file.password'), _passphrase);
-    await tapOn(tester, key('file.open'));
-    await tapOn(tester, key('backup.import'));
-    expect(core.phone.security.value.alerts, isEmpty);
-    await tapOn(tester, key('backup.done'));
-    // There is nothing left to say here.
-    expect(belowPage, findsOneWidget);
   });
 }

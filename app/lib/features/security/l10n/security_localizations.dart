@@ -1023,18 +1023,6 @@ abstract class SecurityLocalizations {
   /// **'更换密钥的时候，服务器没有把它们的密钥全部交回来。这台手机上的照常能看。换新手机时，要从这台手机上传过去，或者用备份文件。'**
   String get securityAlertMessagesLostText;
 
-  /// Notice: this phone does not know how the key of the account was replaced earlier
-  ///
-  /// In zh, this message translates to:
-  /// **'联系人核对不了你的身份'**
-  String get securityAlertHistory;
-
-  /// Below securityAlertHistory
-  ///
-  /// In zh, this message translates to:
-  /// **'这个账号换过密钥，这台手机却查不到是怎样换的，拿不出证明。请导入最后一次换密钥以后存的密钥文件或者备份文件。'**
-  String get securityAlertHistoryText;
-
   /// Notice: the key of the account cannot be read from the storage of this phone
   ///
   /// In zh, this message translates to:

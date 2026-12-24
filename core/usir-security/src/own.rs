@@ -82,6 +82,13 @@ impl Own {
         !self.chain.statements().is_empty()
     }
 
+    /// Whether `later` is the same account after its key was replaced, once or
+    /// more often.
+    pub(crate) fn is_followed_by(&self, later: &Self) -> bool {
+        let (keys, later_keys) = (self.chain.keys(), later.chain.keys());
+        self.user_id == later.user_id && later_keys.len() > keys.len() && later_keys.starts_with(keys)
+    }
+
     pub(crate) fn current_key(&self) -> IdentityPublicKey {
         IdentityPublicKey::new(b64::encode(&self.chain.current_key()))
     }
@@ -309,7 +316,8 @@ impl OwnKey {
     /// Stores it in place of what there is. Of the same key, a key that is
     /// about to replace it stays. When it is that key itself, and has been
     /// submitted, it comes to its place ([`accept_next`]): the server has
-    /// taken it.
+    /// taken it. One that has replaced the key here on another phone goes into
+    /// the other place first as well.
     pub(crate) async fn store(&self, secrets: &dyn SecretStore) -> Result<()> {
         let before = Public::read(secrets).await?;
         if let Some(before) = &before
@@ -320,6 +328,11 @@ impl OwnKey {
             // It opens nothing any more, and when this fails it is nobody's.
             let _ = delete_replaced_seed(secrets).await;
             return Ok(());
+        }
+        if let Some(before) = &before
+            && before.own.is_followed_by(&self.own)
+        {
+            return self.store_after(before, secrets).await;
         }
         let place = before.as_ref().map_or(Place::First, |before| before.place);
         match &before {
@@ -336,6 +349,35 @@ impl OwnKey {
             place,
         };
         public.write(secrets).await
+    }
+
+    /// Stores it in place of `before`, an earlier key of its account, which the
+    /// user has replaced on another phone.
+    async fn store_after(&self, before: &Public, secrets: &dyn SecretStore) -> Result<()> {
+        // The key that waits here was to replace that one too, and does not go
+        // with this one.
+        if before.next.is_some() {
+            Public {
+                next: None,
+                ..before.clone()
+            }
+            .write(secrets)
+            .await?;
+        }
+        let place = before.place.other();
+        put_seed(secrets, place, &self.seed).await?;
+        let public = Public {
+            own: self.own.clone(),
+            new: self.new,
+            // Whatever goes with the account is new on this phone.
+            unfinished: false,
+            next: None,
+            place,
+        };
+        public.write(secrets).await?;
+        // It opens nothing any more, and when this fails it is nobody's.
+        let _ = delete_replaced_seed(secrets).await;
+        Ok(())
     }
 
     /// Has this key, a [successor](Self::successor) of the one on this device,
@@ -392,6 +434,12 @@ impl Public {
     pub(crate) fn has_submitted(&self, own: &Own) -> bool {
         let next = self.next.as_ref().filter(|next| next.submitted);
         own.user_id == self.own.user_id && next.is_some_and(|next| next.chain == own.chain)
+    }
+
+    /// Whether `own` may take the place of the key here once the server lets
+    /// the user in with it: it is that key, or one that replaces it.
+    pub(crate) fn gives_way_to(&self, own: &Own) -> bool {
+        self.own == *own || self.has_submitted(own) || self.own.is_followed_by(own)
     }
 
     fn to_secret(&self) -> SecretBytes {
@@ -1083,6 +1131,45 @@ pub(crate) mod tests {
                 assert_eq!(both(&secrets).await, [current, next]);
                 delete_replaced_seed(&secrets).await.unwrap();
                 assert_eq!(secrets.names().len(), 2 + usize::from(most == 0));
+            }
+        });
+    }
+
+    /// The user has replaced the key on another phone, and logs in here with the
+    /// one that the account has now. Wherever the app is stopped, the one or
+    /// the other is there and whole.
+    #[test]
+    fn a_key_replaced_elsewhere_gives_way() {
+        block_on(async {
+            let key = rotated();
+            let mut later = successor(&successor(&key, 3), 4);
+            later.new = None;
+            for waits in [None, Some(false), Some(true)] {
+                for most in 0.. {
+                    let secrets = phone_with(&key).await;
+                    if let Some(submitted) = waits {
+                        successor(&key, 5).store_as_next(&secrets).await.unwrap();
+                        let set = |next: &mut Next| next.submitted = submitted;
+                        assert!(change_next(&secrets, &public_key(5), set).await.unwrap());
+                    }
+                    let changes = Changes::at_most(most, &secrets);
+                    let stored = later.store(&changes).await;
+                    let is_done = changes.made().len() < most;
+                    let [current, next] = both(&secrets).await;
+                    assert_eq!(current == Some(public_key(4)), stored.is_ok(), "{waits:?}, {most}");
+                    assert!(current.is_some() && (next.is_none() || most == 0));
+
+                    later.store(&secrets).await.unwrap();
+                    assert_eq!(both(&secrets).await, [Some(public_key(4)), None]);
+                    delete_replaced_seed(&secrets).await.unwrap();
+                    assert_eq!(secrets.names(), [SECRET_NAME, SECOND_SEED_NAME]);
+                    let public = Public::read(&secrets).await.unwrap().unwrap();
+                    assert_eq!((public.own, public.unfinished), (later.own.clone(), false));
+                    if is_done {
+                        assert_eq!(most, 4 + usize::from(waits.is_some()));
+                        break;
+                    }
+                }
             }
         });
     }
