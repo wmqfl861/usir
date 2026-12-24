@@ -666,7 +666,10 @@ function ReportEntry({
         </div>
       )}
       {details.comment !== undefined && details.comment !== "" && (
-        <p class="comment">{D.comment(details.comment)}</p>
+        <blockquote>
+          {D.comment}
+          <Foreign text={details.comment} />
+        </blockquote>
       )}
       <EvidenceList
         evidence={details.evidence}

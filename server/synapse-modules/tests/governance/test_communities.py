@@ -570,7 +570,8 @@ def test_its_owner_can_be_faster(admin: Admin) -> None:
     assert admin.rows() == [(OTHER_SPACE, "closing")]
     admin.round_after()
     assert admin.rows() == []
-    assert [action[1] for action in admin.actions()] == ["community.close"] * 2
+    logged = [action[1] for action in admin.actions()]
+    assert logged == ["community.close"] * 2 + ["community.reopen"]
 
 
 def test_a_dissolved_community_is_not_closed(admin: Admin) -> None:

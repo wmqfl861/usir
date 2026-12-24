@@ -188,6 +188,12 @@ class KeptFiles:
                 return file, kept_for
         return None
 
+    async def has(self, server_name: str, media_id: str) -> bool:
+        """Whether ``delete`` would find the file."""
+        return await self._api.run_db_interaction(
+            "usir_governance_report_files_has", _has_txn, server_name, media_id
+        )
+
     async def delete(self, server_name: str, media_id: str) -> int:
         """Deletes the file from every report that keeps it; how many did."""
         file_ids = await self._api.run_db_interaction(
@@ -307,11 +313,18 @@ def _find_txn(
     return [(str(kept_for), str(file_id)) for kept_for, file_id in txn.fetchall()]
 
 
+_OF_MEDIA = " FROM usir_governance_report_files WHERE server_name = ? AND media_id = ?"
+
+
+def _has_txn(txn: Any, server_name: str, media_id: str) -> bool:
+    txn.execute(f"SELECT COUNT(*){_OF_MEDIA}", (server_name, media_id))
+    return bool(txn.fetchone()[0])
+
+
 def _delete_txn(txn: Any, server_name: str, media_id: str) -> list[str]:
-    where = " FROM usir_governance_report_files WHERE server_name = ? AND media_id = ?"
-    txn.execute(f"SELECT file_id{where}", (server_name, media_id))
+    txn.execute(f"SELECT file_id{_OF_MEDIA}", (server_name, media_id))
     file_ids = [str(file_id) for (file_id,) in txn.fetchall()]
-    txn.execute(f"DELETE{where}", (server_name, media_id))
+    txn.execute(f"DELETE{_OF_MEDIA}", (server_name, media_id))
     return file_ids
 
 

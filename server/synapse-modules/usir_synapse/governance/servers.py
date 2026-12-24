@@ -178,21 +178,24 @@ class BlockedServers:
             return []
         return await self._db.run_db_interaction("usir_governance_blocked_list", _list_txn)
 
-    async def put(self, entry: str, note: str | None, now_ms: int) -> tuple[BlockedServer, bool]:
-        """Adds the entry, or changes only its note; True when it is new."""
+    async def put(
+        self, entry: str, note: str | None, now_ms: int, *, along: DatabaseRunner | None = None
+    ) -> tuple[BlockedServer, bool]:
+        """Adds the entry, or changes only its note; True when it is new. ``along``: what
+        logs the change with it (``ActionLog.along``)."""
         if self._db is None:
             raise RuntimeError("no database")
-        result = await self._db.run_db_interaction(
+        result = await (along or self._db).run_db_interaction(
             "usir_governance_blocked_put", _put_txn, entry, note, now_ms
         )
         self._changes += 1
         await self.load()
         return result
 
-    async def delete(self, entry: str) -> bool:
+    async def delete(self, entry: str, *, along: DatabaseRunner | None = None) -> bool:
         if self._db is None:
             return False
-        deleted = await self._db.run_db_interaction(
+        deleted = await (along or self._db).run_db_interaction(
             "usir_governance_blocked_delete", _delete_txn, entry
         )
         self._changes += 1

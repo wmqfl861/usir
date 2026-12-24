@@ -9,6 +9,7 @@ print a response body that can hold a token.
 # ruff: noqa: S310, S603
 
 import concurrent.futures
+import datetime
 import http.client
 import json
 import pathlib
@@ -405,6 +406,12 @@ def closed_earlier(server, space, ms):
         "UPDATE usir_governance_closures SET closed_ts = closed_ts - "  # noqa: S608
         f"{ms}, dissolves_ts = dissolves_ts - {ms} WHERE space_id = '{space}'",
     )
+
+
+def log_time():
+    """The time for ``logs``, finer than a second: in the one in which a script starts, the
+    script before it may still have been at work."""
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def logs(service, since):

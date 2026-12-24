@@ -14,7 +14,6 @@ Never prints a response body, the link or the cookie.
 """
 
 import atexit
-import datetime
 import json
 import re
 
@@ -24,6 +23,7 @@ from devenv import (
     Results,
     admin_session,
     compose,
+    log_time,
     logs,
     need,
     psql,
@@ -38,7 +38,7 @@ ID = re.compile(r"[A-Za-z0-9_-]{22}")
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 session = {"cookie": admin_session("hs1", HS1)}
 mine: list[str] = []
 
