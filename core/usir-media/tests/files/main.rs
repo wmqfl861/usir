@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What messages say about their files, how those are read, and how they get
+//! from the server into the archive: with the fake server, the archive in
+//! memory and a clock that only the tests move.
+
+mod cipher;
+mod content;
+mod downloads;
+mod pictures;

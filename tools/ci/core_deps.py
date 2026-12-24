@@ -41,6 +41,7 @@ MODULE_CRATES = {
     "usir-p2p",
     "usir-dm",
     "usir-community",
+    "usir-media",
     "usir-platform",
 }
 MODULE_ALLOWED = {"usir-types", "usir-async-trait"}
