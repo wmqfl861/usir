@@ -702,6 +702,9 @@ impl MatrixClient {
         if devices != *before.devices {
             items.push(SyncItem::OwnDevices);
         }
+        if push_rules::come_with(response, since.is_none()) {
+            items.push(SyncItem::PushRules);
+        }
         untold.peers.extend(self.rules.take_changed_peers());
         items.extend(untold.peers.iter().map(|peer| SyncItem::PeerDevices {
             user_id: UserId::new(peer.as_str()),
@@ -2705,6 +2708,11 @@ impl PushRules for MatrixClient {
     async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()> {
         self.own_user()?;
         push_rules::remove(&self.client, kind, id).await
+    }
+
+    async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>> {
+        self.own_user()?;
+        push_rules::synced(&self.client).await
     }
 }
 

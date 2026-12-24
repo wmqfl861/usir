@@ -482,6 +482,7 @@ macro_rules! matrix_conformance_tests {
             push_rules_hold_for_the_whole_account,
             push_rules_that_are_switched_off_count_as_none,
             push_rules_need_a_name_of_the_app,
+            push_rules_come_with_the_syncs,
             nudges_go_in_the_clear_into_direct_chats,
             nudges_go_nowhere_else,
             nudges_have_a_limit,

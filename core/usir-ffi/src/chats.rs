@@ -11,7 +11,7 @@ use std::future::ready;
 use futures::StreamExt;
 use futures::future::Either::{Left, Right};
 use futures::stream::{BoxStream, iter, once, select};
-use usir_core::online::{Modules, Present, changes_only};
+use usir_core::online::{Modules, Present, QuietRooms, changes_only, together};
 use usir_dm::delivery::Path;
 use usir_dm::engine::{self, Block, StartChat};
 use usir_dm::view::{self, ChatRow, ChatView, LatestMessage};
@@ -34,7 +34,8 @@ pub(crate) fn list(core: &Core) -> BoxStream<'static, Vec<ChatListDiff>> {
         Some(archive) => view::chats(archive.clone(), clock.clone()),
         None => once(ready(Vec::new())).boxed(),
     });
-    let summaries = lists.map(|rows| rows.into_iter().map(ChatSummary::from).collect::<Vec<_>>());
+    let lists = together(lists, core.online.quiet_rooms());
+    let summaries = lists.map(|(rows, quiet)| rows.into_iter().map(|row| summary(row, &quiet)).collect::<Vec<_>>());
     batches(summaries, |chat| &chat.chat_id).boxed()
 }
 
@@ -207,27 +208,30 @@ pub(crate) async fn find(modules: &Modules, target: ChatTarget) -> Result<Found,
     })
 }
 
-impl From<ChatRow> for ChatSummary {
-    fn from(row: ChatRow) -> Self {
-        let ChatRow { chat, latest } = row;
-        Self {
-            peer_name: chat.peer_name().cloned(),
-            peer_user_id: match chat.is_through_community() {
-                true => None,
-                false => chat.peer.map(UserId::into_string),
-            },
-            chat_id: chat.id.into_string(),
-            state: chat.state.into(),
-            ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
-            request: chat.request.map(Into::into),
-            last_message: latest.map(Into::into),
-            unread_count: chat.unread,
-            // Nothing mutes a chat yet.
-            muted: false,
-            blocked: chat.blocked,
-            alerts: chat.alerts.into_iter().map(Into::into).collect(),
-        }
+/// A chat of the list, with what the user has muted.
+fn summary(ChatRow { chat, latest }: ChatRow, quiet: &QuietRooms) -> ChatSummary {
+    ChatSummary {
+        muted: is_muted(&chat.id, quiet),
+        peer_name: chat.peer_name().cloned(),
+        peer_user_id: match chat.is_through_community() {
+            true => None,
+            false => chat.peer.map(UserId::into_string),
+        },
+        chat_id: chat.id.into_string(),
+        state: chat.state.into(),
+        ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
+        request: chat.request.map(Into::into),
+        last_message: latest.map(Into::into),
+        unread_count: chat.unread,
+        blocked: chat.blocked,
+        alerts: chat.alerts.into_iter().map(Into::into).collect(),
     }
+}
+
+/// Whether the user has muted the chat `id`.
+pub(crate) fn is_muted(id: &ConversationId, quiet: &QuietRooms) -> bool {
+    let room = id.room_of_direct_chat();
+    room.is_some_and(|room| quiet.of(&room).is_some())
 }
 
 impl From<(view::ChatSettings, bool)> for ChatSettings {
@@ -416,7 +420,7 @@ pub(crate) mod tests {
                 server_blocked,
                 ..active_chat()
             };
-            ChatSummary::from(ChatRow { chat, latest: None }).ended
+            summary(ChatRow { chat, latest: None }, &QuietRooms::default()).ended
         };
         assert_eq!(ended(false), None);
         assert_eq!(ended(true), Some(ChatEnd::ServerBlocked));

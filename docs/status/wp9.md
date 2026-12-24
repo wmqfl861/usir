@@ -145,9 +145,16 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 商店版里谷歌的闭源组件自己也用了开源代码，许可放在谷歌的包里。`app/android/app/build.gradle.kts` 编译时取出来，`app/lib/platform/notices_of_google.dart` 交给许可页。官网版没有这些组件，也没有这一份。
 - 测试：`tools/tests/test_notices.py`、`app/test/platform/notices_of_google_test.dart`；`app/android/check_release.sh` 看编好的安装包里有没有。
 
+私聊和社群可以设成免打扰了（R08-10、R08-11），核心库的一半由 WP3 审，页面 WP8 早先做好了。做法和理由见 [ADR 0039](../adr/0039-muted-conversations.md)。
+
+- 每个免打扰的房间在账号的推送规则里有一条，写法见 [C6 推送的约定](../../contracts/events/push/README.md#免打扰)。服务器照它不推送，手机不会被叫醒。不加密的社群里 @ 自己的照样推，用户可以关掉；加密的社群里服务器看不到谁被提到，没有这个选择。
+- 没有网时改了也马上算数，连上以后写到服务器。社群的频道跟着社群走，退出、被移出、解散和删除以后规则收走。
+- 免打扰的会话不算进图标上的数字；服务器还不知道的时候推送来了，也不显示。
+- 代码在 `core/usir-core/src/online/quiet.rs`。测试在它旁边的 `quiet/rooms.rs` 和 `tests/quiet.rs`；`core/usir-core/tests/devserver/quiet.rs` 对着真的服务器看推送网关收到了哪几条。
+
 ## 下一步
 
-- 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。免打扰做好以后，免打扰的会话不算进去（`Announced::badge` 一处）。
+- 图标上的数字在各家的真机上看：华为、荣耀、vivo、小米、三星、OPPO。
 - 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。

@@ -49,6 +49,6 @@ App 里的未读数由存档照“看到了哪里”算（`Archive::total_unread
 
 ## 影响
 
-- WP3：`usir_core::online` 多了 `Announced`；`Online::unread` 连同它们一起数；`SqlArchive::dir`。免打扰做好以后，“免打扰的会话算不算进图标上的数字”只有 `Announced::badge` 一处要改。
+- WP3：`usir_core::online` 多了 `Announced`；`Online::unread` 连同它们一起数；`SqlArchive::dir`。免打扰的会话不算进图标上的数字，见 [ADR 0039](0039-muted-conversations.md)。
 - WP6：`KeptCommunity::role_of`，给“@ 所有人算不算数”用。
 - WP8：“一条消息 @ 了谁”搬到 `usir_core::content`，会话页和通知用同一份。

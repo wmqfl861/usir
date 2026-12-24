@@ -267,6 +267,16 @@ paths:
     owner: wp9
   - pattern: core/usir-matrix/tests/devserver/watch.rs
     owner: wp9
+  # What the user has muted: a push rule per room, so beside the modules.
+  - pattern: core/usir-core/src/online/quiet.rs
+    owner: wp9
+    note: 免打扰（ADR 0039），改动先给 WP3 看
+  - pattern: core/usir-core/src/online/quiet/
+    owner: wp9
+  - pattern: core/usir-core/src/online/tests/quiet.rs
+    owner: wp9
+  - pattern: core/usir-core/tests/devserver/quiet.rs
+    owner: wp9
   - pattern: core/spikes/
     owner: shared
     note: 第一阶段的验证原型，每个工作包用自己的子目录，G1 时清理

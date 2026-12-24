@@ -1751,11 +1751,10 @@ impl Community {
 
     /// Turns the notifications of the community off or on. It is one setting
     /// for all its channels, the same that [`Conversation::set_muted`] of any
-    /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
-    /// member.
+    /// of them changes, and goes without a network as that does. Fails with
+    /// `M_FORBIDDEN` for somebody who is not a member.
     pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
-        let _ = muted;
-        Err(self.not_yet())
+        self.core.online.mute_community(&self.space(), muted).await
     }
 
     /// Sets [`MuteState::mentions`], as [`Conversation::set_mention_alerts`]
@@ -1763,8 +1762,7 @@ impl Community {
     /// encrypted community, where there is no such choice, and with
     /// `M_FORBIDDEN` for somebody who is not a member.
     pub async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
-        let _ = enabled;
-        Err(self.not_yet())
+        self.core.online.hear_of_mentions(&self.space(), enabled).await
     }
 
     /// The conversation of a channel, by its key. Fails with

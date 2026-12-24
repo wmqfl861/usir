@@ -14,7 +14,7 @@ use futures::future::Either::{Left, Right};
 use futures::stream::{BoxStream, iter, once, select};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value};
-use usir_core::online::{Kept, Modules, Present, changes_only};
+use usir_core::online::{Kept, Modules, Present, QuietRooms, changes_only, together};
 use usir_dm::Engine;
 use usir_dm::delivery::{DM_KEY, Delivery, OutgoingState, RECORD_MODULE};
 use usir_dm::engine::{ChatState, MessageProgress, OtherAccount, Progress, WaitsFor};
@@ -35,7 +35,7 @@ use crate::api::conversation::{
     NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, UnprovenReason,
     WaitReason, WindowStart,
 };
-use crate::chats::mark;
+use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
 
 /// What the app calls the two in a chat. Nobody else writes there.
@@ -115,15 +115,17 @@ impl Chat {
 impl Backend for Chat {
     fn state(&self) -> BoxStream<'static, ConversationState> {
         let (id, clock) = (self.id.clone(), self.core.clock.clone());
-        let states = self.core.online.follow(move |present| {
+        let chats = self.core.online.follow(move |present| {
             let may_write = matches!(&present, Present::AtWork(modules) if !modules.suspended);
             let archive = present.archive().cloned();
             let chats = archive.map(|archive| view::chat(archive, clock.clone(), id.clone()));
-            let states = iter(chats).flatten().map(move |chat| state(Some(&chat), may_write));
             // When they end, the chat is gone.
-            states.chain(once(ready(state(None, may_write))))
+            let chats = iter(chats).flatten().map(Some).chain(once(ready(None)));
+            chats.map(move |chat| (chat, may_write))
         });
-        changes_only(states)
+        let states = together(chats, self.core.online.quiet_rooms());
+        let states = states.map(|((chat, may_write), quiet)| state(chat.as_ref(), may_write, &quiet));
+        changes_only(states.boxed())
     }
 
     async fn open_window(&self, start: WindowStart) -> Result<Window, UsirError> {
@@ -186,6 +188,10 @@ impl Backend for Chat {
             .await
     }
 
+    async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        self.core.online.mute_chat(&self.id, muted).await
+    }
+
     async fn answer_server_question(&self, message_id: String, allow: bool) -> Result<(), UsirError> {
         let message = MessageId::new(message_id);
         let answers = async |engine: Engine, chat| engine.answer_server_question(&chat, &message, allow).await;
@@ -214,9 +220,9 @@ fn content_to_send(content: NewContent) -> Result<Map<String, Value>, UsirError>
     ]))
 }
 
-/// How a chat is; `None` for one that is gone. `may_write` unless the account
-/// can only be read.
-fn state(chat: Option<&ChatView>, may_write: bool) -> ConversationState {
+/// How a chat is, with what the user has muted; `None` for one that is gone.
+/// `may_write` unless the account can only be read.
+fn state(chat: Option<&ChatView>, may_write: bool, quiet: &QuietRooms) -> ConversationState {
     let no_send = match chat {
         None => Some(NoSendReason::ChatNotActive),
         Some(_) if !may_write => Some(NoSendReason::AccountReadOnly),
@@ -227,9 +233,8 @@ fn state(chat: Option<&ChatView>, may_write: bool) -> ConversationState {
         no_send,
         unread: chat.map(|chat| chat.unread).unwrap_or_default(),
         unread_mentions: 0,
-        // Nothing mutes a chat yet.
         mute: MuteState {
-            muted: false,
+            muted: chat.is_some_and(|chat| is_muted(&chat.id, quiet)),
             mentions: None,
         },
         may_mention_everyone: false,

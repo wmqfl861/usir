@@ -32,6 +32,7 @@ impl App {
         let app = Self::open(world, Phone::new(world)).await;
         world.log_in(&app.account, email).await.unwrap();
         app.has_set_up(SetUp::Ready).await;
+        app.chats_are_set_up(world).await;
         app
     }
 

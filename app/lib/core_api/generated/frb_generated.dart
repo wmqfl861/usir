@@ -29119,8 +29119,8 @@ class CommunityImpl extends RustOpaque implements Community {
 
   /// Turns the notifications of the community off or on. It is one setting
   /// for all its channels, the same that [`Conversation::set_muted`] of any
-  /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
-  /// member.
+  /// of them changes, and goes without a network as that does. Fails with
+  /// `M_FORBIDDEN` for somebody who is not a member.
   Future<void> setMuted({required bool muted}) => RustLib.instance.api
       .crateApiCommunityCommunitySetMuted(that: this, muted: muted);
 
@@ -29365,7 +29365,8 @@ class ConversationImpl extends RustOpaque implements Conversation {
       );
 
   /// Turns the notifications off or on: of the private chat, or of the
-  /// whole community that the channel is in.
+  /// whole community that the channel is in. That counts at once, also
+  /// without a network: the server gets it as soon as it can be reached.
   Future<void> setMuted({required bool muted}) => RustLib.instance.api
       .crateApiConversationConversationSetMuted(that: this, muted: muted);
 
