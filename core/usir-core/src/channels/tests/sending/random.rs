@@ -136,7 +136,7 @@ const FOR_EVER: usize = 100_000;
 
 impl Life {
     async fn new(seed: u64) -> Self {
-        let community = Community::new(seed % 2 == 0).await;
+        let community = Community::new(seed.is_multiple_of(2)).await;
         let (alice, bob) = (community.member("alice").await, community.member("bob").await);
         let tablet = community.phone("alice").await;
         tablet.sync().await;

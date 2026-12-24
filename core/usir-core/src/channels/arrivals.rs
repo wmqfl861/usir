@@ -257,8 +257,8 @@ impl Work<'_> {
             self.about.read = Some(had.unwrap_or(came));
         }
 
-        let messages = events.iter().zip(of_events).filter(|(event, _)| is_message(event));
-        let last_message = messages.last().map(|(_, place)| *place);
+        let last_message = events.iter().zip(of_events).rfind(|(event, _)| is_message(event));
+        let last_message = last_message.map(|(_, place)| *place);
         if let Some(behind) = last_message.or(gap.as_ref().map(|_| first_place)) {
             self.put_behind(behind, tail);
         }

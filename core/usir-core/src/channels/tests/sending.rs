@@ -432,7 +432,7 @@ async fn what_the_server_refuses_stays_and_the_others_go() {
     let one = alice.writes("one").await;
     community.server.refuse_messages(Some(forbidden()));
     assert_eq!(alice.sends_out().await, [], "nothing waits for another attempt");
-    assert_eq!(alice.told.lost.lock().unwrap().as_slice(), [community.room.clone()]);
+    assert_eq!(*alice.told.lost.lock().unwrap(), std::slice::from_ref(&community.room));
     assert_eq!(alice.shows().await, ["one (M_FORBIDDEN)"]);
     community.server.refuse_messages(None);
     alice.writes("two").await;
@@ -490,7 +490,7 @@ async fn a_message_does_not_go_again_and_again_for_ever() {
     for passes in [unwell(), logged_out()] {
         community.server.refuse_messages(Some(passes.clone()));
         for _ in 0..20 {
-            assert_eq!(alice.sends_out().await, [passes.clone()]);
+            assert_eq!(alice.sends_out().await, std::slice::from_ref(&passes));
         }
     }
     community.server.refuse_messages(None);
@@ -589,9 +589,7 @@ async fn after_a_day_nobody_can_tell_whether_a_message_went() {
             let community = Community::new(encrypted).await;
             let (alice, bob) = (community.member("alice").await, community.member("bob").await);
             community.server.lose_answers_to_messages(has_arrived);
-            community
-                .server
-                .refuse_messages(Some(unwell()).filter(|_| !has_arrived));
+            community.server.refuse_messages((!has_arrived).then(unwell));
             let one = alice.writes("one").await;
             assert_eq!(alice.sends_out().await.len(), 1);
             community.server.lose_answers_to_messages(false);
@@ -725,9 +723,7 @@ async fn the_same_text_need_not_be_the_same_message() {
         tablet.says("hi").await;
         community.clock.advance(HOUR);
         community.server.lose_answers_to_messages(has_arrived);
-        community
-            .server
-            .refuse_messages(Some(unwell()).filter(|_| !has_arrived));
+        community.server.refuse_messages((!has_arrived).then(unwell));
         let last = alice.writes("hi").await;
         assert_eq!(alice.sends_out().await.len(), 1);
         community.server.lose_answers_to_messages(false);
@@ -860,9 +856,7 @@ async fn the_next_login_finds_what_went_before_it() {
         assert_eq!(alice.sends_out().await, []);
         alice.sync().await;
         community.server.lose_answers_to_messages(has_arrived);
-        community
-            .server
-            .refuse_messages(Some(unwell()).filter(|_| !has_arrived));
+        community.server.refuse_messages((!has_arrived).then(unwell));
         let one = alice.writes("one").await;
         alice.writes("two").await;
         assert_eq!(alice.sends_out().await.len(), 1);
