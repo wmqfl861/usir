@@ -463,19 +463,8 @@ class BackupLocalizationsEn extends BackupLocalizations {
       'It is a key file of this account. It opens, and it is a good one. Use it when you change phones or log in again.';
 
   @override
-  String get backupImportedHistory =>
-      'The record of how your key was replaced is complete again.';
-
-  @override
-  String get backupImportedHistoryOld =>
-      'This file does not say how your key was replaced last. Try one that you saved after that.';
-
-  @override
   String get backupStopped =>
       'Stopped. What was imported stays. Import the file again to add the rest.';
-
-  @override
-  String get backupAnotherFile => 'Choose another file';
 
   @override
   String backupArchiveFileName(String date) {
@@ -508,10 +497,6 @@ class BackupLocalizationsEn extends BackupLocalizations {
 
   @override
   String get backupOpenWelcome => 'Open a backup file (no login needed)';
-
-  @override
-  String get backupKeyFileHistory =>
-      'It is a key file of this account. Import it to complete the record of how your key was replaced.';
 
   @override
   String get backupImportedPart =>

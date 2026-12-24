@@ -34,6 +34,14 @@ abstract final class MockKeyIdentityErrors {
     code: UsirErrorCodes.authKeySuperseded,
     message: 'the account has replaced this key (mock core)',
   );
+
+  /// The words are those of a key that has replaced another one, and nothing
+  /// on the server shows whose it is.
+  static const historyMissing = UsirError(
+    kind: ErrorKind.notFound,
+    code: 'USIR_SECURITY_KEY_HISTORY_MISSING',
+    message: 'nothing shows whose key this is (mock core)',
+  );
 }
 
 /// The mock of [Reauth], on fake data in memory: the second verification
@@ -399,6 +407,10 @@ class MockAuthApi with MockOpaque implements AuthApi {
   Future<void> logOut({required bool keepMessages}) async {
     final now = phone.session.value;
     phone.key = null;
+    if (phone.security.value.keyReplacement == KeyReplacement.prepared) {
+      // The one that was to replace it is deleted as well.
+      phone.updateSecurity(keyReplacement: KeyReplacement.none);
+    }
     if (now.phase == SessionPhase.takeoverPending) {
       phone.endSession(SessionReason.takeoverEnded, keepMessages: keepMessages);
     } else if (keepMessages && now.userId != null) {

@@ -7,7 +7,6 @@ import '../../design/design.dart';
 import '../../shell/core_scope.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
-import '../backup/backup_file_page.dart';
 import '../backup/export_backup_page.dart';
 import '../backup/l10n/backup_localizations.dart';
 import '../common/common.dart';
@@ -41,7 +40,6 @@ class AlertPage extends StatelessWidget {
     SecurityAlert.identityRebuilt ||
     SecurityAlert.oldKeyUsed ||
     SecurityAlert.earlierMessagesLost => _ReadOncePage(alert: alert),
-    SecurityAlert.keyHistoryMissing => const _KeyHistoryPage(),
     SecurityAlert.updateNeeded => StepPage(
       heading: alertTitle(context, alert),
       intro: alertText(context, alert),
@@ -187,30 +185,6 @@ class _KeyUnreadablePageState extends State<_KeyUnreadablePage> {
       ],
     );
   }
-}
-
-/// This phone does not know how the key of the account was replaced, which a
-/// file from after that says.
-class _KeyHistoryPage extends StatelessWidget {
-  const _KeyHistoryPage();
-
-  Future<void> _open(BuildContext context) async {
-    final isImported = await openPage<bool>(context, const OpenBackupPage());
-    if (isImported == true && context.mounted) closePageOf<void>(context);
-  }
-
-  @override
-  Widget build(BuildContext context) => StepPage(
-    heading: alertTitle(context, SecurityAlert.keyHistoryMissing),
-    intro: alertText(context, SecurityAlert.keyHistoryMissing),
-    actions: [
-      UsirButton(
-        key: const Key('alert.openFile'),
-        label: BackupLocalizations.of(context).backupPickFile,
-        onPressed: () => _open(context),
-      ),
-    ],
-  );
 }
 
 /// Leads to a backup file with what this phone still has.

@@ -55,6 +55,7 @@ pub mod b64;
 pub mod backup;
 mod contacts;
 pub mod declaration;
+mod key_history;
 pub mod key_login;
 pub mod key_reauth;
 pub mod links;

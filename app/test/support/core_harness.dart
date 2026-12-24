@@ -131,6 +131,9 @@ Future<void> typeWhenFound(
   String text,
 ) async {
   await bringIntoView(tester, finder);
+  // The field may have lost the keyboard since it was typed into last, as when
+  // it was disabled meanwhile. Then it needs to ask for it again.
+  tester.binding.focusedEditable = null;
   await tester.enterText(finder, text);
   await tester.pump();
 }

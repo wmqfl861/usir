@@ -759,17 +759,26 @@ class MockPhone {
   );
 
   /// Logs in to the account that has [key] on [server], which the user has
-  /// brought along: not while one that is not registered waits, nor while
-  /// another one is here.
+  /// brought along: not while one that is not registered waits, nor while that
+  /// of another account is here.
   void signInWithBackup(int key, String server) {
     final noAccount = session.value.phase == SessionPhase.signedOut;
     final waiting = noAccount ? waitingKey : null;
     final here = waiting?.key ?? keyWithoutArchive;
-    if (waiting?.isRegistered == false || (here != null && here != key)) {
+    if (waiting?.isRegistered == false ||
+        (here != null && !_isFollowedBy(here, key))) {
       throw MockSecurityErrors.keyIdentityExists;
     }
     signInWithKey(key, server);
   }
+
+  /// Whether an account has replaced the key [here] with [key], if it is not
+  /// the same one.
+  bool _isFollowedBy(int here, int key) =>
+      here == key ||
+      serverKeys.values.any(
+        (keys) => keys.skipWhile((k) => k != here).contains(key),
+      );
 
   /// Logs in to the account that has [key] on [server].
   void signInWithKey(int key, String server) {
@@ -1137,6 +1146,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
 
   /// The new key that waits.
   MockNewKey? replacementKey;
+
+  /// Set by a test when this phone can no longer read the new key: all that
+  /// is left to do with it is [discardNewKey].
+  bool newKeyIsLost = false;
 
   /// Whether [replaceKey] waits for the test.
   bool holdKeyReplacement = false;
@@ -1558,7 +1571,13 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   };
 
   @override
-  Future<NewKey?> newKey() async => _waitingKey;
+  Future<NewKey?> newKey() async {
+    final key = _waitingKey;
+    if (key != null && newKeyIsLost) {
+      throw MockSecurityErrors.keyIdentityUnreadable;
+    }
+    return key;
+  }
 
   @override
   Future<void> discardNewKey() async {
@@ -1584,7 +1603,11 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
       phone.updateSecurity(keyReplacement: KeyReplacement.underWay);
     }).ignore();
     task.wait().then((_) => goOnReplacingKey()).ignore();
-    if (!holdKeyReplacement) {
+    if (newKeyIsLost) {
+      scheduleMicrotask(
+        () => task.finish(MockSecurityErrors.keyIdentityUnreadable),
+      );
+    } else if (!holdKeyReplacement) {
       scheduleMicrotask(() {
         for (final stage in const ['submit', 'identity', 'messages']) {
           task.report(TaskProgress(done: BigInt.one, stage: stage));

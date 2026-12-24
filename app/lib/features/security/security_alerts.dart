@@ -17,7 +17,6 @@ String alertTitle(BuildContext context, SecurityAlert alert) {
     SecurityAlert.identityRebuilt => texts.securityAlertRebuilt,
     SecurityAlert.oldKeyUsed => texts.securityAlertOldKey,
     SecurityAlert.earlierMessagesLost => texts.securityAlertMessagesLost,
-    SecurityAlert.keyHistoryMissing => texts.securityAlertHistory,
     SecurityAlert.keyUnreadable => texts.securityAlertUnreadable,
     SecurityAlert.updateNeeded => texts.securityAlertUpdate,
     SecurityAlert.keyReplaced => KeysLocalizations.of(context).keysReplaced,
@@ -34,7 +33,6 @@ String alertText(BuildContext context, SecurityAlert alert) {
     SecurityAlert.identityRebuilt => texts.securityAlertRebuiltText,
     SecurityAlert.oldKeyUsed => texts.securityAlertOldKeyText,
     SecurityAlert.earlierMessagesLost => texts.securityAlertMessagesLostText,
-    SecurityAlert.keyHistoryMissing => texts.securityAlertHistoryText,
     SecurityAlert.keyUnreadable => texts.securityAlertUnreadableText,
     SecurityAlert.updateNeeded => texts.securityAlertUpdateText,
     SecurityAlert.keyReplaced => KeysLocalizations.of(context).keysReplacedText,
@@ -50,7 +48,6 @@ Tone alertTone(SecurityAlert alert) => switch (alert) {
   SecurityAlert.keyLeaked || SecurityAlert.identityReplaced => Tone.danger,
   SecurityAlert.identityRebuilt ||
   SecurityAlert.oldKeyUsed ||
-  SecurityAlert.keyHistoryMissing ||
   SecurityAlert.keyUnreadable => Tone.warning,
   SecurityAlert.earlierMessagesLost ||
   SecurityAlert.updateNeeded ||

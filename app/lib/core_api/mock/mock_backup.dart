@@ -343,9 +343,7 @@ class MockBackupFile with MockOpaque implements BackupFile {
     return _api._transfer(() {
       if (file.damaged && !acceptDamaged) throw MockBackupErrors.damaged;
       if (info().origin == BackupOrigin.own) {
-        _api.phone
-          ..updateSecurity(encryption: EncryptionState.ready)
-          ..settle({SecurityAlert.keyHistoryMissing});
+        _api.phone.updateSecurity(encryption: EncryptionState.ready);
       }
       return file.report;
     });

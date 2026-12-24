@@ -426,6 +426,12 @@ abstract class KeysLocalizations {
   /// **'这个账号换过密钥，这份备份已经作废，要用换密钥时做的新备份。要是你没有换过，那就是别人换的：账号已经被人接管，谁也收不回来。'**
   String get keysErrorSuperseded;
 
+  /// Error when the 12 words are those of a new key of an account, and its server has nothing that shows whose key it is.
+  ///
+  /// In zh, this message translates to:
+  /// **'这 12 个词没有错。它们的账号换过密钥，{server} 上却没有更换的记录，这台手机核对不了是哪个账号，所以没有登录。请用换密钥以后存的密钥文件或者备份文件登录。'**
+  String keysErrorHistoryMissing(String server);
+
   /// Error when the clock of the phone is wrong.
   ///
   /// In zh, this message translates to:
@@ -870,6 +876,12 @@ abstract class KeysLocalizations {
   /// **'没有换，还是原来的密钥'**
   String get keysReplaceDropped;
 
+  /// Error: the phone has lost the new key before the server heard of it. {drop} is the button that drops it, keysReplaceDrop
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上，新的那把密钥坏了，用不了。点“{drop}”，再重新生成一把。'**
+  String keysReplaceLost(String drop);
+
   /// Heading: the backup of the new key is good, and now it can go in place
   ///
   /// In zh, this message translates to:
@@ -929,6 +941,12 @@ abstract class KeysLocalizations {
   /// In zh, this message translates to:
   /// **'正在把以前的消息转到新的密钥下'**
   String get keysReplacingMessages;
+
+  /// Error: the phone has lost the new key, which the server may have by now. Which of the two backups logs in says whether it has
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机上，新的那把密钥坏了，没法接着换。请退出登录，再用新的备份登录。登录不了的话，用原来的那一份。'**
+  String get keysReplacingLost;
 
   /// Button that leads to the page that shows how far replacing the key has come
   ///
