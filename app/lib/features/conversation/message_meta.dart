@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
-import '../common/common.dart';
 import 'message_texts.dart';
 
 /// The small line of a message: when it was sent, how it travelled, and how
@@ -21,7 +20,6 @@ class MessageMeta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = UsirColors.of(context);
-    final time = DateTime.fromMillisecondsSinceEpoch(message.sentAtMs);
     final path = message.path;
     final sending = message.sending;
     return Wrap(
@@ -30,7 +28,7 @@ class MessageMeta extends StatelessWidget {
       spacing: Gaps.s,
       children: [
         Text(
-          dated ? fullTime(context, time) : timeOfDay(context, time),
+          sentAtText(context, message, dated: dated),
           style: Theme.of(context).textTheme.labelSmall!
               .copyWith(color: colors.muted),
         ),

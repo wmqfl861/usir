@@ -313,15 +313,21 @@ void main() {
     expect(key('report.reason.scam'), findsOneWidget);
   });
 
-  testWidgets('goes back to the reasons, with nothing sent', (tester) async {
+  testWidgets('goes back to the reasons, with nothing sent and nothing lost', (
+    tester,
+  ) async {
     final now = Reporting();
     await open(tester, now);
     await choose(tester);
+    await typeInto(tester, key('report.comment'), '先收了我的定金。');
     await goBack(tester);
     expect(keyStarting('report.reason.'), findsNWidgets(10));
+    expect(now.reports.sent, isEmpty);
     await choose(tester, ReportReason.hate);
     expect(find.text('仇恨、歧视'), findsOneWidget);
-    expect(now.reports.sent, isEmpty);
+    await tapOn(tester, key('report.send'));
+    expect(now.reports.sent.single.reason, ReportReason.hate);
+    expect(now.reports.sent.single.comment, '先收了我的定金。');
   });
 
   testWidgets('reads who gets it before the way to send it', (tester) async {

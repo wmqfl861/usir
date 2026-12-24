@@ -104,6 +104,7 @@
   "messagesBlock": "Block",
   "messagesBlockTitle": "Block {name}?",
   "messagesBlockText": "Their messages and requests no longer reach you, and neither does what they write in communities. They are not told.",
+  "messagesBlockRequestText": "If you want to report them, do so first: once they are blocked, this request no longer shows.",
   "messagesBlockConfirm": "Block",
   "messagesBlockedToast": "Blocked",
   "messagesUnblock": "Unblock",

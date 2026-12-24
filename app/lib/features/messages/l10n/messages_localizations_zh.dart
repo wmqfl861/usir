@@ -355,6 +355,9 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesBlockText => '对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。';
 
   @override
+  String get messagesBlockRequestText => '要举报的话，先举报再拉黑：拉黑以后，这个请求就不显示了。';
+
+  @override
   String get messagesBlockConfirm => '拉黑';
 
   @override

@@ -101,6 +101,209 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
   String get reportsNotFound => '找不到被举报的人或消息了，可能刚刚离开或者撤回。';
 
   @override
+  String reportsCommunity(String name) {
+    return '举报社群“$name”';
+  }
+
+  @override
+  String get reportsCommunityRow => '举报这个社群';
+
+  @override
+  String get reportsCommunityRowText => '交给服务器的运营者';
+
+  @override
+  String get reportsWhole => '这里举报的是整个社群。只想举报某个人或者某条消息，就打开那个人的资料，或者长按那条消息。';
+
+  @override
+  String get reportsInstead => '你也可以改向服务器的运营者举报这个社群。';
+
+  @override
+  String get reportsToOperators => '交给服务器的运营者';
+
+  @override
+  String get reportsMessages => '附上的消息（可以不选）';
+
+  @override
+  String get reportsChooseMessages => '选消息';
+
+  @override
+  String get reportsNoneChosen => '没有选';
+
+  @override
+  String reportsChosen(int count) {
+    return '$count 条';
+  }
+
+  @override
+  String get reportsReadChosen =>
+      '运营者会看到你选的这几条，和其中的图片、语音、文件。别的消息他们看不到，前后紧挨着的也看不到。';
+
+  @override
+  String get reportsReadOpen => '这个社群的内容不加密，服务器的运营者本来就看得到。选出几条，他们就知道你说的是哪些。';
+
+  @override
+  String get reportsNote => '附上对方的附言';
+
+  @override
+  String reportsNoteText(String note) {
+    return '对方写的是：“$note”';
+  }
+
+  @override
+  String get reportsReadNote => '运营者会看到这段附言。服务器上没有留着它，所以没有人能证明是对方写的，运营者也知道这一点。';
+
+  @override
+  String get reportsOwnOperator => '你的服务器的运营者';
+
+  @override
+  String reportsOwnOperatorText(String server) {
+    return '$server。知道是你举报的。';
+  }
+
+  @override
+  String get reportsCommunityOperator => '社群所在服务器的运营者';
+
+  @override
+  String get reportsPeerOperator => '对方服务器的运营者';
+
+  @override
+  String reportsPeerOperatorText(String server) {
+    return '$server。看得出是你举报的，因为这段私聊里只有你们两个人。';
+  }
+
+  @override
+  String get reportsProject => 'U社 的项目方';
+
+  @override
+  String reportsSeesServer(String server, String own) {
+    return '$server。只看得到举报来自 $own。那里没有几个人的话，猜得出是你。';
+  }
+
+  @override
+  String reportsProjectText(String own) {
+    return '这个社群上架在公开目录里，项目方能把它下架。只看得到举报来自 $own。那里没有几个人的话，猜得出是你。';
+  }
+
+  @override
+  String get reportsForwardCommunity => '也交给社群所在的服务器';
+
+  @override
+  String get reportsForwardCommunityText => '那里的运营者往往就是群主本人。不想让他们看到，就关掉。';
+
+  @override
+  String get reportsForwardListed => '关掉以后，项目方照样会收到。';
+
+  @override
+  String get reportsForwardPeer => '也交给对方的服务器';
+
+  @override
+  String get reportsForwardPeerText => '只有那里的运营者能暂停对方的账号。不想让他们看到，就关掉。';
+
+  @override
+  String get reportsAdvice => '运营者会看到原文。别写名字、号码和邮箱。';
+
+  @override
+  String get reportsTargetInvalid => '你的服务器不接受这份举报：它找不到你要举报的社群或者私聊。';
+
+  @override
+  String get reportsMessageDiffers =>
+      '有一条消息和服务器上的对不上，或者这台手机没有它的密钥，所以举报没有提交。去掉那一条再试。';
+
+  @override
+  String get reportsWhichOne => '看是哪一条';
+
+  @override
+  String get reportsTakeOut => '去掉它';
+
+  @override
+  String get reportsRequestGone => '找不到这个请求或者里面的附言了，可能刚刚撤回。可以不附上附言再试一次。';
+
+  @override
+  String get reportsMessageGone => '你选的消息有一条已经找不到了。换几条再试。';
+
+  @override
+  String get reportsTooManyMessages => '一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。';
+
+  @override
+  String get reportsTooManyToday => '你今天举报了太多次。明天再试。';
+
+  @override
+  String get reportsSuspended => '你的账号被服务器的运营者暂停了，现在不能举报。';
+
+  @override
+  String get reportsNobodyKnows => '服务器没有回答，不知道举报交上去了没有。再提交一次也没有关系。';
+
+  @override
+  String get reportsChooseHint => '点一条消息就选上，最多 20 条。自己发的不能选。';
+
+  @override
+  String reportsChosenOf(int count) {
+    return '选了 $count 条，最多 20 条';
+  }
+
+  @override
+  String get reportsChosenMost => '最多选 20 条';
+
+  @override
+  String get reportsNothingToChoose => '这台手机上没有这个社群的消息';
+
+  @override
+  String get reportsSubmitted => '举报已经提交';
+
+  @override
+  String get reportsSubmittedText => '运营者怎样处理，App 不会告诉你。想问结果，就把编号告诉你的服务器的运营者。';
+
+  @override
+  String get reportsNumber => '举报编号';
+
+  @override
+  String get reportsNumberText => 'App 不保存这个编号。以后可能要用的话，现在就复制下来。';
+
+  @override
+  String get reportsWentTo => '已经交给';
+
+  @override
+  String get reportsIncluded => '附上的消息';
+
+  @override
+  String reportsVerified(int count) {
+    return '$count 条核对过了';
+  }
+
+  @override
+  String get reportsVerifiedText => '和服务器上的一样，运营者看得到内容。';
+
+  @override
+  String reportsUnverified(int count) {
+    return '$count 条没有办法核对';
+  }
+
+  @override
+  String get reportsUnverifiedText => '在手机之间直接传送的，没有经过服务器。运营者看得到内容，也知道没有人能证明。';
+
+  @override
+  String reportsFailed(int count) {
+    return '$count 条没有通过核对';
+  }
+
+  @override
+  String get reportsFailedText => '可能已经撤回了。运营者只知道你指的是哪条，看不到内容。';
+
+  @override
+  String reportsNotHeld(int count) {
+    return '$count 条在服务器上已经没有了';
+  }
+
+  @override
+  String get reportsNotHeldText => '运营者只知道你指的是哪条，看不到内容。';
+
+  @override
+  String get reportsStillThere => '举报不会让对方停下来';
+
+  @override
+  String get reportsStillThereText => '不想再收到对方的消息，就拉黑对方。';
+
+  @override
   String get reportsMine => '我的举报';
 
   @override

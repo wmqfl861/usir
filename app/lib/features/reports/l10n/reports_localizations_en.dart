@@ -107,6 +107,258 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
       'Whoever or whatever you report cannot be found. They may have left, or the message may have been taken back.';
 
   @override
+  String reportsCommunity(String name) {
+    return 'Report the community $name';
+  }
+
+  @override
+  String get reportsCommunityRow => 'Report this community';
+
+  @override
+  String get reportsCommunityRowText => 'To the operators of the servers';
+
+  @override
+  String get reportsWhole =>
+      'This reports the whole community. To report one person or one message, open the page about that person, or press and hold the message.';
+
+  @override
+  String get reportsInstead =>
+      'You can also report the community to the operators of the servers instead.';
+
+  @override
+  String get reportsToOperators => 'Report to the operators';
+
+  @override
+  String get reportsMessages => 'Messages to include (optional)';
+
+  @override
+  String get reportsChooseMessages => 'Choose messages';
+
+  @override
+  String get reportsNoneChosen => 'None';
+
+  @override
+  String reportsChosen(int count) {
+    return '$count';
+  }
+
+  @override
+  String get reportsReadChosen =>
+      'The operators can read the messages that you choose, with the pictures, voice messages and files in them. They cannot read any others, not even those sent right before or after.';
+
+  @override
+  String get reportsReadOpen =>
+      'Nothing in this community is encrypted, so the operators of its servers can read it anyway. Choose a few messages to show them which ones you mean.';
+
+  @override
+  String get reportsNote => 'Include their note';
+
+  @override
+  String reportsNoteText(String note) {
+    return 'They wrote: “$note”';
+  }
+
+  @override
+  String get reportsReadNote =>
+      'The operators can read the note. No server keeps it, so nobody can confirm that they wrote it, and the operators know that.';
+
+  @override
+  String get reportsOwnOperator => 'The operator of your server';
+
+  @override
+  String reportsOwnOperatorText(String server) {
+    return '$server. Can see that it comes from you.';
+  }
+
+  @override
+  String get reportsCommunityOperator =>
+      'The operator of the community’s server';
+
+  @override
+  String get reportsPeerOperator => 'The operator of their server';
+
+  @override
+  String reportsPeerOperatorText(String server) {
+    return '$server. Can tell that it was you, because only the two of you are in the chat.';
+  }
+
+  @override
+  String get reportsProject => 'The U社 project';
+
+  @override
+  String reportsSeesServer(String server, String own) {
+    return '$server. Can only see that it comes from $own. If few people use that server, they can guess that it was you.';
+  }
+
+  @override
+  String reportsProjectText(String own) {
+    return 'The community is listed in the public directory, and the project can take it off. Can only see that it comes from $own. If few people use that server, they can guess that it was you.';
+  }
+
+  @override
+  String get reportsForwardCommunity =>
+      'Also send it to the community’s server';
+
+  @override
+  String get reportsForwardCommunityText =>
+      'Its operator is often the owner of the community. Turn this off if they should not see it.';
+
+  @override
+  String get reportsForwardListed => 'The U社 project gets it in any case.';
+
+  @override
+  String get reportsForwardPeer => 'Also send it to their server';
+
+  @override
+  String get reportsForwardPeerText =>
+      'Only its operator can suspend the other account. Turn this off if they should not see it.';
+
+  @override
+  String get reportsAdvice =>
+      'The operators read it as it is. Leave out names, phone numbers and email addresses.';
+
+  @override
+  String get reportsTargetInvalid =>
+      'Your server does not take this report: it cannot find the community or the chat.';
+
+  @override
+  String get reportsMessageDiffers =>
+      'One of the messages is not the same on the server, or this phone does not have its key, so the report was not sent. Take that one out and try again.';
+
+  @override
+  String get reportsWhichOne => 'See which one';
+
+  @override
+  String get reportsTakeOut => 'Take it out';
+
+  @override
+  String get reportsRequestGone =>
+      'The request or the note in it cannot be found any more. It may have been withdrawn. You can try again without the note.';
+
+  @override
+  String get reportsMessageGone =>
+      'One of the messages that you chose cannot be found any more. Choose others and try again.';
+
+  @override
+  String get reportsTooManyMessages =>
+      'A report can include up to 20 messages, and an edited one counts as two. Take some out and try again.';
+
+  @override
+  String get reportsTooManyToday =>
+      'You have sent too many reports today. Try again tomorrow.';
+
+  @override
+  String get reportsSuspended =>
+      'The operator of your server has suspended your account. You cannot send reports.';
+
+  @override
+  String get reportsNobodyKnows =>
+      'The server did not answer, so the app does not know whether it has the report. It does no harm to send it again.';
+
+  @override
+  String get reportsChooseHint =>
+      'Tap a message to choose it, up to 20. You cannot choose your own.';
+
+  @override
+  String reportsChosenOf(int count) {
+    return '$count chosen, up to 20';
+  }
+
+  @override
+  String get reportsChosenMost => 'You can choose up to 20';
+
+  @override
+  String get reportsNothingToChoose =>
+      'This phone has no messages of this community';
+
+  @override
+  String get reportsSubmitted => 'Your report was sent';
+
+  @override
+  String get reportsSubmittedText =>
+      'The app will not tell you what the operators decide. To ask, give the number to the operator of your server.';
+
+  @override
+  String get reportsNumber => 'Report number';
+
+  @override
+  String get reportsNumberText =>
+      'The app does not keep this number. If you may need it, copy it now.';
+
+  @override
+  String get reportsWentTo => 'Sent to';
+
+  @override
+  String get reportsIncluded => 'Messages included';
+
+  @override
+  String reportsVerified(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages checked',
+      one: '1 message checked',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reportsVerifiedText =>
+      'The same as on the server. The operators can read the content.';
+
+  @override
+  String reportsUnverified(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages cannot be checked',
+      one: '1 message cannot be checked',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reportsUnverifiedText =>
+      'Sent from phone to phone and not through a server. The operators can read the content, and they know that nobody else can confirm it.';
+
+  @override
+  String reportsFailed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages did not pass the check',
+      one: '1 message did not pass the check',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reportsFailedText =>
+      'Perhaps taken back since. The operators see what you pointed to, but not the content.';
+
+  @override
+  String reportsNotHeld(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages are no longer on the server',
+      one: '1 message is no longer on the server',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reportsNotHeldText =>
+      'The operators see what you pointed to, but not the content.';
+
+  @override
+  String get reportsStillThere => 'The report does not stop them';
+
+  @override
+  String get reportsStillThereText =>
+      'To get no more messages from them, block them.';
+
+  @override
   String get reportsMine => 'My reports';
 
   @override

@@ -490,9 +490,9 @@
   "@communitiesBlockInviter": {
     "description": "Button on the page of an invitation: blocks the account that sent it and declines the invitation."
   },
-  "communitiesBlockInviterText": "对方也不能再邀请你。这个邀请会一起拒绝。",
+  "communitiesBlockInviterText": "对方也不能再邀请你。这个邀请会一起拒绝。要举报的话，先举报再拉黑。",
   "@communitiesBlockInviterText": {
-    "description": "Follows what blocking does in the question before communitiesBlockInviter blocks."
+    "description": "Follows what blocking does in the question before communitiesBlockInviter blocks. The way to report the community is on the same page."
   },
   "communitiesAppliedText": "没有通过的话，消息不一定送得到你这里。等了很久没有结果，可以撤回，再申请一次。",
   "@communitiesAppliedText": {

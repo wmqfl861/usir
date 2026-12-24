@@ -729,10 +729,10 @@ abstract class CommunitiesLocalizations {
   /// **'拉黑邀请人'**
   String get communitiesBlockInviter;
 
-  /// Follows what blocking does in the question before communitiesBlockInviter blocks.
+  /// Follows what blocking does in the question before communitiesBlockInviter blocks. The way to report the community is on the same page.
   ///
   /// In zh, this message translates to:
-  /// **'对方也不能再邀请你。这个邀请会一起拒绝。'**
+  /// **'对方也不能再邀请你。这个邀请会一起拒绝。要举报的话，先举报再拉黑。'**
   String get communitiesBlockInviterText;
 
   /// On the page of an application that waits.
