@@ -14,7 +14,7 @@ const BEFORE_LIMITS: [&str; 3] = [
 ];
 
 /// A server that was refused with its port is refused on every port from now on, and
-/// the reports in the queue get their sizes.
+/// the reports in the queue get their sizes and reasons.
 #[tokio::test]
 async fn refused_servers_lose_their_ports() {
     let db = TestDb::new().await;
@@ -38,7 +38,8 @@ async fn refused_servers_lose_their_ports() {
              ('a.example:9000', '!3', 'pending', 0, 0, 1), ('b.example:2', '!4', 'removed', 0, 0, NULL), \
              ('c.example:8448', '!5', 'listed', 0, 0, 1); \
          INSERT INTO reports (id, from_server, source_report_id, server_name, space_id, report, \
-             received_ts, state_ts) VALUES ('dr_1', 'a.example', 'r_1', 'a.example', '!1', '{\"a\": \"夜\"}', 0, 0)")
+             received_ts, state_ts) VALUES ('dr_1', 'a.example', 'r_1', 'a.example', '!1', \
+             '{\"reason\": \"夜\"}', 0, 0)")
         .await;
 
     store.migrate(START_MS).await.expect("migrate");
@@ -63,11 +64,11 @@ async fn refused_servers_lose_their_ports() {
         .map(|(id, status, next)| (id.to_owned(), status.to_owned(), next))
         .collect();
     assert_eq!(statuses, expected);
-    let bytes: i64 = sqlx::query_scalar("SELECT report_bytes FROM reports")
+    let report: (i64, String) = sqlx::query_as("SELECT report_bytes, reason FROM reports")
         .fetch_one(store.pool())
         .await
-        .expect("size");
-    assert_eq!(bytes, 12);
+        .expect("report");
+    assert_eq!(report, (17, "夜".to_owned()));
 
     // Once is enough.
     store.migrate(START_MS).await.expect("migrate again");

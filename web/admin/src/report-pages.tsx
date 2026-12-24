@@ -20,12 +20,14 @@ import {
   type HandedOver,
   type Involved,
   involved,
+  isReason,
   REPORT_OUTCOMES,
   type Report,
   type ReportAnswer,
   type ReportOrigin,
   type ReportOutcome,
   type ReportPage,
+  type ReportReason,
   type ReportState,
   type ReportSummary,
   validReportId,
@@ -44,7 +46,7 @@ import {
   SUBJECT_TEXT as S,
 } from "./strings.ts";
 import { Before, CommunityFacts, CommunityName } from "./subject.tsx";
-import { Failure, GuideLink, NoteForm, useFailure, useRead } from "./ui.tsx";
+import { Failure, GuideLink, NoteForm, ReasonFilter, useFailure, useRead } from "./ui.tsx";
 
 interface ReportProps {
   api: AdminApi;
@@ -54,24 +56,33 @@ interface ReportProps {
 }
 
 export interface ReportsPageProps extends ReportProps {
-  /** The number of a report to open, or an account or a community: only reports about it. */
+  /**
+   * The number of a report to open, an account or a community: only reports about it, or a
+   * reason: the open reports made for it.
+   */
   about?: string | undefined;
 }
 
 interface Filters {
   state: ReportState | "";
   origin: ReportOrigin | "";
+  reason: ReportReason | "";
   about: string | null;
 }
 
-const OPEN_ONES: Filters = { state: "open", origin: "", about: null };
+const OPEN_ONES: Filters = { state: "open", origin: "", reason: "", about: null };
+
+function filtersFor(about: string | undefined): Filters {
+  if (about === undefined || validReportId(about)) {
+    return OPEN_ONES;
+  }
+  return isReason(about) ? { ...OPEN_ONES, reason: about } : { ...OPEN_ONES, state: "", about };
+}
 
 export function ReportsPage({ about, ...props }: ReportsPageProps) {
   const { api, onSessionEnded } = props;
   const number = about !== undefined && validReportId(about) ? about : null;
-  const [filters, setFilters] = useState<Filters>(
-    about === undefined || number !== null ? OPEN_ONES : { state: "", origin: "", about },
-  );
+  const [filters, setFilters] = useState<Filters>(filtersFor(about));
   const [found, setFound] = useState<Report | null>(null);
   /** Until the report that the page was opened for is there. */
   const [opening, setOpening] = useState(number !== null);
@@ -193,7 +204,7 @@ function ReportList({
   ...props
 }: ReportProps & { filters: Filters; onFilters: (filters: Filters) => void }) {
   const { api, onSessionEnded } = props;
-  const { state, origin, about } = filters;
+  const { state, origin, reason, about } = filters;
   const [items, setItems] = useState<ReportSummary[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -206,6 +217,9 @@ function ReportList({
     }
     if (origin !== "") {
       query.set("origin", origin);
+    }
+    if (reason !== "") {
+      query.set("reason", reason);
     }
     if (about !== null) {
       query.set("about", about);
@@ -238,7 +252,7 @@ function ReportList({
     return () => {
       cancelled = true;
     };
-  }, [api, state, origin, about, round]);
+  }, [api, state, origin, reason, about, round]);
 
   const more = async () => {
     if (cursor === null) {
@@ -295,6 +309,10 @@ function ReportList({
             <option value="inbound">{ORIGIN_LABELS.inbound}</option>
           </select>
         </label>{" "}
+        <ReasonFilter
+          value={reason}
+          onChange={(chosen) => onFilters({ ...filters, reason: chosen })}
+        />{" "}
         <button type="button" onClick={() => setRound(round + 1)}>
           {C.reload}
         </button>

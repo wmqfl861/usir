@@ -22,12 +22,14 @@ mod channel;
 mod chat;
 mod content;
 mod draft;
+mod forward;
 mod mentions;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
 pub(crate) use self::channel::Channel;
 pub(crate) use self::chat::Chat;
+pub(crate) use self::forward::forward;
 
 /// What there is behind a [`Conversation`] of one kind, whose documentation
 /// says what each of these does and how it fails. A message goes by the ID
@@ -48,7 +50,6 @@ pub(crate) trait Backend: Send + Sync {
     async fn open_window(&self, start: WindowStart) -> Result<Window, UsirError>;
 
     /// The message as the archive has it.
-    #[allow(dead_code, reason = "used once messages are sent on")]
     async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError>;
 
     /// The draft that [`draft::read`] gives.

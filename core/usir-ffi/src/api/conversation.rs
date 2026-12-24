@@ -86,8 +86,8 @@ use usir_types::UsirError;
 use crate::api::chats::{ChatAlert, MessagePath, PreviewKind};
 use crate::api::community::{CommunityRole, SinceJoinedReason};
 use crate::api::task::TaskProgress;
-use crate::conversation::Backend;
 use crate::conversation::window::Window;
+use crate::conversation::{self, Backend};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -924,8 +924,7 @@ impl Conversation {
     /// stored it; an attachment that is not on this phone comes here first,
     /// which can take a while. Fails as [`Self::send`] does in the target.
     pub async fn forward(&self, message_id: String, to: ForwardTarget) -> Result<(), UsirError> {
-        let _ = (message_id, to);
-        Err(self.not_yet())
+        conversation::forward(&self.core, &*self.backend, &message_id, to).await
     }
 
     /// The text that the user began here and has not sent.

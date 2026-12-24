@@ -72,7 +72,7 @@ ECOSYSTEMS = {"npm": "npm", "pub": "Dart", "pip": "Python"}
 # Packages in one question. GitHub takes 1000, but they stand in the address.
 CHUNK = 100
 
-PINNED_RE = re.compile(r"([A-Za-z0-9][\w.-]*)(?:\[[\w,.-]+\])?==([\w.!+-]+)")
+PINNED_RE = re.compile(r"([A-Za-z0-9][\w.-]*)(?:\[[\w,.-]+\])?==([\w.!+-]+)(?: --hash=sha256:[0-9a-f]{64})*")
 FIXED_RE = re.compile(r"\d[\w.+-]*")
 
 
@@ -100,7 +100,7 @@ def read_pip(text: str) -> Iterator[Package]:
     for line in text.splitlines():
         line = line.partition("#")[0].strip()
         # Another file that this one includes is asked about on its own.
-        if not line or line.startswith("-r "):
+        if not line or line.startswith(("-r ", "--only-binary ")) or line == "--require-hashes":
             continue
         pinned = PINNED_RE.fullmatch(line)
         if not pinned:

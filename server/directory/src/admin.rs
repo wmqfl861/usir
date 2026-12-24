@@ -365,6 +365,7 @@ pub struct PageQuery {
     cursor: Option<String>,
     status: Option<String>,
     state: Option<String>,
+    reason: Option<String>,
     find: Option<String>,
 }
 
@@ -483,11 +484,12 @@ fn waiting_json(waiting: Waiting) -> Value {
 
 /// `GET /admin/v1/waiting`: how much is in the two queues, without reading them.
 pub async fn waiting(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let (review, reports) = state.store.waiting().await?;
+    let queues = state.store.waiting().await?;
     Ok(Json(json!({
         "v": 1,
-        "review": waiting_json(review),
-        "reports": waiting_json(reports),
+        "review": waiting_json(queues.review),
+        "reports": waiting_json(queues.reports),
+        "reports_minors": waiting_json(queues.reports_minors),
     })))
 }
 
@@ -694,10 +696,14 @@ pub async fn reports(
         Some(s @ ("open" | "resolved")) => Some(s),
         Some(_) => return Err(ApiError::invalid_param("state must be open or resolved")),
     };
+    let reason = query.reason.as_deref().filter(|r| !r.is_empty());
+    if reason.is_some_and(|r| !crate::reports::is_word(r)) {
+        return Err(ApiError::invalid_param("reason must be a word"));
+    }
     let offset = offset_of(&query)?;
     let (rows, more) = state
         .store
-        .list_reports(wanted, PAGE_SIZE, MAX_REPORTS_PAGE_BYTES, offset)
+        .list_reports(wanted, reason, PAGE_SIZE, MAX_REPORTS_PAGE_BYTES, offset)
         .await?;
     let next_cursor = next_cursor(offset, rows.len(), more);
     let mut items = Vec::with_capacity(rows.len());

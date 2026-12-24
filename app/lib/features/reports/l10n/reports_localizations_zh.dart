@@ -222,7 +222,7 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
   String get reportsMessageGone => '你选的消息有一条已经找不到了。换几条再试。';
 
   @override
-  String get reportsTooManyMessages => '一份举报最多附 20 条消息，修改过的消息算两条。去掉几条再试。';
+  String get reportsTooManyMessages => '一份举报最多附 20 条消息。去掉几条再试。';
 
   @override
   String get reportsTooManyToday => '你今天举报了太多次。明天再试。';

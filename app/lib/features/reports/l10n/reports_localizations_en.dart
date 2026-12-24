@@ -241,7 +241,7 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String get reportsTooManyMessages =>
-      'A report can include up to 20 messages, and an edited one counts as two. Take some out and try again.';
+      'A report can include up to 20 messages. Take some out and try again.';
 
   @override
   String get reportsTooManyToday =>

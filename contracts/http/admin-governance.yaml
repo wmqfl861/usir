@@ -4,7 +4,7 @@
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.10.1
+  version: 0.11.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -38,6 +38,13 @@ paths:
       parameters:
         - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
         - {name: origin, in: query, required: false, schema: {enum: [local, inbound]}}
+        - name: reason
+          in: query
+          required: false
+          description: >
+            Only reports made with this reason, such as minors, those that an operator
+            looks at first.
+          schema: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
         - name: about
           in: query
           required: false

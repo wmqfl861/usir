@@ -137,11 +137,13 @@ export interface WaitingQueue {
   newest_ts?: number;
 }
 
-/** What waits for an operator in the directory: communities to review, open reports. */
+/** What waits for an operator in the directory: communities to review, open reports, and
+ * those of the reports about harm to minors. */
 export interface DirectoryWaiting {
   v: 1;
   review: WaitingQueue;
   reports: WaitingQueue;
+  reports_minors: WaitingQueue;
 }
 
 export interface StringList {

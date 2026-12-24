@@ -79,7 +79,7 @@ fn is_b64url(s: &str) -> bool {
 }
 
 /// `ReportReason` and the failure words: a lowercase word of up to 32 characters.
-fn is_word(s: &str) -> bool {
+pub fn is_word(s: &str) -> bool {
     let mut bytes = s.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_lowercase())
         && s.len() <= 32
