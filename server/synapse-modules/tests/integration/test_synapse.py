@@ -9,6 +9,7 @@ and ``probe_module.ProbeModule``, then talks HTTP to it. Takes about ten seconds
 from __future__ import annotations
 
 import base64
+import datetime
 import gzip
 import hashlib
 import hmac
@@ -223,9 +224,11 @@ def write_config(
             }
     if releases is not None:
         usir = next(m for m in config["modules"] if m["module"] == "usir_synapse.UsirModule")
-        usir["config"]["auth"]["updates"] = {"url": releases, "email": OPERATOR}
+        usir["config"]["auth"]["updates"] = {"url": releases}
+        usir["config"]["auth"]["operator_email"] = OPERATOR
         probe = next(m for m in config["modules"] if m["module"] == "probe_module.ProbeModule")
         probe["config"]["ask_for_updates_every_ms"] = 1000
+        probe["config"]["write_letters_every_ms"] = 1000
         key = signing.public_key_of(Releases.SEED)
         probe["config"]["release_keys"] = [signing.b64url(key)]
     path = directory / "homeserver.yaml"
@@ -1316,18 +1319,62 @@ def test_admin_command_line(server: Server) -> None:
     assert rows == [(0,)]
 
 
+def letters_to_the_operator(smtp: SmtpSink, subject: str) -> list[str]:
+    """The texts of the emails to the operator with ``subject`` in their subject."""
+    from email import message_from_bytes
+    from email.header import decode_header, make_header
+
+    texts = []
+    for envelope in smtp.received:
+        message = message_from_bytes(envelope.data)
+        if subject in str(make_header(decode_header(message["Subject"]))):
+            assert envelope.rcpt_to == [OPERATOR]
+            texts.append(message.get_payload(decode=True).decode(message.get_content_charset()))
+    return texts
+
+
+def test_the_operator_hears_of_new_reports(server: Server, smtp: SmtpSink) -> None:
+    def letters() -> list[str]:
+        return letters_to_the_operator(smtp, "New reports on your U社 server")
+
+    def report(number: int) -> None:
+        """Through the app's API, and the letter it brings."""
+        target = {"server_name": "elsewhere.usir.test", "space_id": "!" + "s" * 43}
+        body = {
+            "v": 1,
+            "target": {"kind": "community", "community": target},
+            "reason": "harassment",
+            "comment": "integration comment",
+            "forward": False,
+        }
+        status, _, answer = server.request(
+            "POST", "/_usir/client/v1/reports", body, token=dev_login(server, "letters.reporter")
+        )
+        assert status == 200, answer
+        wait_until("a letter", lambda: len(letters()) == number, 15)
+
+    assert letters() == []
+    report(1)
+    (text,) = letters()
+    today = datetime.datetime.now(datetime.UTC).date().isoformat()
+    assert f"hs1.usir.test 上有 1 条举报等着处理，最早的一条是 {today}（UTC）收到的。" in text
+    for said in ("letters.reporter", "elsewhere", "harassment", "integration comment"):
+        assert said not in text
+    report(2)
+    assert "上有 2 条举报" in letters()[1]
+    assert OPERATOR not in server.log.read_text()
+
+
 def test_the_operator_hears_of_a_security_update(
     server: Server, smtp: SmtpSink, releases: Releases
 ) -> None:
-    from email import message_from_bytes
-
     def updates() -> dict[str, Any]:
         status, _, body = server.request("GET", "/_usir/admin/v1/updates", headers=cookie)
         assert status == 200, body
         return dict(body)
 
-    def emails() -> list[bytes]:
-        return [envelope.data for envelope in smtp.received if envelope.rcpt_to == [OPERATOR]]
+    def emails() -> list[str]:
+        return letters_to_the_operator(smtp, "Security update for your U社 server")
 
     cookie = admin_cookie(server)
     own = installed_release()
@@ -1346,9 +1393,7 @@ def test_the_operator_hears_of_a_security_update(
 
     releases.answer(newer)
     assert updates()["newer"] == {"release": newest, "date": "2027-02-01", "security": True}
-    (data,) = emails()
-    message = message_from_bytes(data)
-    text = message.get_payload(decode=True).decode(message.get_content_charset())
+    (text,) = emails()
     assert "sudo usir-admin upgrade" in text
     assert OPERATOR not in server.log.read_text()
 

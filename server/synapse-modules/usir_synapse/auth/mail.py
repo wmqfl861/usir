@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Sending email over SMTP: login codes, second-verification codes, and the notice of a
-security update to the server's operator (updates.py).
+"""Sending email over SMTP: login codes, second-verification codes, and what the server
+writes to its operator: that a security update is out (updates.py), and what other
+sub-packages have to say (``hooks.write_to_operator``).
 
 The module has its own small SMTP client instead of ``ModuleApi.send_mail``, because
 Synapse logs every recipient address (``Sending email to ...``), and addresses must
@@ -17,6 +18,9 @@ Configuration, under ``auth.email`` of the module configuration::
       smtp_password_path: /run/secrets/smtp_password   # or smtp_password
       from: "U社 <codes@example.org>"
 
+``auth.operator_email`` is the address of the operator, optional: without it nobody is
+written to. It needs ``auth.email``.
+
 ``starttls`` and ``tls`` check the server's certificate against the system CAs and its
 name. The text of the email is in texts/ (Chinese and English, both in one email: the
 server does not know the reader's language).
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import email.utils
 import logging
+import re
 import smtplib
 import ssl
 import string
@@ -53,6 +58,10 @@ _KEYS = frozenset(
         "from",
     }
 )
+
+
+#: One bare address; install.sh lets fewer through.
+_ADDRESS_RE = re.compile(r"[^\s@<>\"]+@[^\s@<>\"]+")
 
 
 class DeliveryFailedError(Exception):
@@ -111,6 +120,13 @@ def parse_email_config(raw: Any) -> SmtpConfig:
     if (username is None) != (password is None):
         raise ValueError("auth.email: smtp_user and a password go together")
     return SmtpConfig(host, port, security, sender, username, password)
+
+
+def parse_operator_email(raw: Any) -> str:
+    """``auth.operator_email``: whom the server writes to about itself."""
+    if not isinstance(raw, str) or _ADDRESS_RE.fullmatch(raw) is None:
+        raise ValueError("auth.operator_email must be an address like operator@example.org")
+    return raw
 
 
 def _password(raw: Mapping[str, Any]) -> str | None:

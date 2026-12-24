@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from tests.auth.harness import EMAIL, IDENTITY_KEY, RecordingMailer, Server, make_server
-from usir_synapse.auth.service import parse_config
 from usir_synapse.auth.updates import (
     CHECK_EVERY_MS,
     RETRY_MS,
@@ -98,9 +97,9 @@ def start(
 ) -> Setup:
     auth: dict[str, Any] = {"admin_link_key": IDENTITY_KEY}
     if looks:
-        auth["updates"] = {"url": URL, **({"email": email} if email is not None else {})}
+        auth["updates"] = {"url": URL}
     if email is not None:
-        auth.update({"identity_key": IDENTITY_KEY, "email": EMAIL})
+        auth.update({"identity_key": IDENTITY_KEY, "email": EMAIL, "operator_email": email})
     server = make_server({"auth": auth}, restart_of=restart_of)
     if email is not None:
         server.auth.mailer = RecordingMailer()
@@ -160,8 +159,7 @@ def test_anything_else_is_no_release(raw: bytes) -> None:
 
 
 def test_settings() -> None:
-    assert parse_updates_config({"url": URL}).email is None
-    assert parse_updates_config({"url": URL, "email": OPERATOR}).email == OPERATOR
+    assert parse_updates_config({"url": URL}).url == URL
 
 
 @pytest.mark.parametrize(
@@ -170,23 +168,12 @@ def test_settings() -> None:
         ([], "mapping"),
         ({}, "url"),
         ({"url": "ftp://files.example.org/x"}, "url"),
-        ({"url": URL, "mail": OPERATOR}, "unknown options"),
-        ({"url": URL, "email": "operator"}, "email"),
-        ({"url": URL, "email": "a@example.org\nBcc: b@example.org"}, "email"),
-        ({"url": URL, "email": "Ops <operator@example.org>"}, "email"),
-        ({"url": URL, "email": "<operator@example.org>"}, "email"),
-        ({"url": URL, "email": "a@example.org,b@example.org"}, "email"),
-        ({"url": URL, "email": ["operator@example.org"]}, "email"),
+        ({"url": URL, "email": OPERATOR}, "unknown options"),
     ],
 )
 def test_bad_settings(raw: Any, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         parse_updates_config(raw)
-
-
-def test_writing_to_the_operator_needs_a_mail_server() -> None:
-    with pytest.raises(ValueError, match=r"needs auth\.email"):
-        parse_config({"updates": {"url": URL, "email": OPERATOR}})
 
 
 # -- the signed manifest, once the project has release keys -------------------------------
@@ -260,6 +247,14 @@ def test_a_server_that_was_not_told_to_look_asks_nobody() -> None:
         "checking": False,
     }
     assert setup.files.requests == []
+
+
+def test_an_address_alone_makes_it_ask_nobody() -> None:
+    """The operator may want to hear of new reports only."""
+    setup = start(email=OPERATOR, looks=False, files=FileServer(body=release_json(6, 6)))
+    setup.tick()
+    assert setup.files.requests == [] and setup.server.mailer.sent == []
+    assert setup.updates()["checking"] is False
 
 
 def test_what_was_known_is_not_shown_once_it_stops_looking() -> None:

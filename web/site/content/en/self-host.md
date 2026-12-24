@@ -90,7 +90,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
-| `--operator-email EMAIL` | The server writes to this address when there is a security update, see [Hearing of new versions](#updates). It needs a mail server |
+| `--operator-email EMAIL` | The server writes to this address when a security update is missing and when there are new reports, see [Hearing of new versions](#updates) and [Hearing of new reports](#report-emails). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
 | `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
@@ -196,14 +196,14 @@ Afterwards the owner should sign in at once and set a new passphrase.
 
 ### Handling reports and suspending accounts {#reports}
 
-When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page Reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: those say which server that is, but not who reported. With a private chat you can still tell, because only two people are in it; do not let the reported account learn it from you. A report about one member or one message in a community does not come here; it goes to that community's owner and admins.
+When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page Reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: those say which server that is, but not who reported. With a private chat you can still tell, because only two people are in it; do not let the reported account learn it from you. A report about one member or one message in a community does not come here; it goes to that community's owner and admins. How you hear of new ones is under [Hearing of new reports](#report-emails).
 
 Every piece of evidence shows what checking it found:
 
 - “Confirmed”: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
 - “The check failed”: the reason follows, for example that the message was deleted before the report. “Not on the server”: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
 - “other.example says: Confirmed (not checked by this server)”: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
-- “Not verified (sent from phone to phone)”: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
+- “Not verified (only on the reporter's phone)”: no server can check it. The message went straight from phone to phone; or its retention is over, and the server has deleted it; or the reporter's phone has no key for it. What you see is what that phone has kept, so take it as a lead.
 
 A report on a community first says which one it is: its name, its owner, how many are in it, and whether it is being closed or blocked already. Then look at “Reports about it” and “What was done to it before”: with “Show” you see whether this is the first time. The buttons after “Deal with” open that community, the account that sent the messages or the other server, so there is no ID to copy. When you are done there, your browser's back button returns to this report.
 
@@ -230,6 +230,22 @@ The app tells people who want to know what became of their report to ask you, wi
 The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement on the console's page Announcements that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page Accounts.
 
 What you must act on, how quickly, and whether you must report it to somebody depends on the law where your server is.
+
+### Hearing of new reports {#report-emails}
+
+Nobody keeps the console open all day. If you have set a mail server and leave an address, the server writes to you when there are new reports:
+
+```sh
+sudo usir-admin upgrade --operator-email you@example.org
+```
+
+It writes once a day at most, and not at all when nothing new has come in. The email only says how many reports are waiting and on which day the oldest came in: email is not encrypted, so it does not say who was reported, by whom or for what. There is no link in it to follow, either. Anybody can send an email in your server's name, and one that asks you to sign in through a link is not from your server. To stop these emails, run this; those about security updates still come:
+
+```sh
+usir-admin config set governance.report_emails=false
+```
+
+**Without a mail server there are no emails, so look for yourself:** open the console's page Overview once a day; it says how many reports are waiting. Even with the emails, look every few days, as one may have ended up in the spam folder.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
@@ -312,10 +328,10 @@ The signature and the package are checked all the same, and nothing is installed
 Nobody knows that you run a server, so nobody can write to you about it. The server looks for itself instead: once a day it reads the number of the newest version from GitHub and compares it with its own. The request says nothing about your server; GitHub sees only its IP address. The server never upgrades by itself, it only tells you:
 
 - The console's page Overview shows which version is installed and whether there is a newer one. While a security update is missing, every page of the console says so, and how to upgrade.
-- If you left an address with `--operator-email`, you get one email for each security update.
+- If you left an address with `--operator-email`, you get one email for each security update. Without a mail server there is none.
 - The check of the server has a line about it, and while a security update is missing, the log has a warning every day.
 
-You may not open the console every day, so set up a mail server and leave an address that you read:
+You may not open the console every day, so set up a mail server and leave an address that you read; the server also writes there when there are [new reports](#report-emails):
 
 ```sh
 sudo usir-admin upgrade --operator-email you@example.org
