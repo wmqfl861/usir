@@ -126,6 +126,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 苹果收安装包时要核对的隐私清单有了，App、通知扩展和核心库各一份 `PrivacyInfo.xcprivacy`：收集哪些数据，苹果列出的那几类函数用了哪些、为什么用。收集哪些照[两个商店的隐私问卷](../stores/privacy.md)写，那里也有问卷里每一项怎样答。`app/ios/check_privacy.py` 核对编好的 App 调用的函数都写明了；核心库升级以后多用了哪一类，它会说出来。
 
+交给苹果的那一份 App 里有什么，每晚由 `app/ios/check_release.py` 核对：只给 iPhone 用；向用户要的权限不多不少，每一样都用中英文写明做什么用；通知扩展和 App 的版本一样；核心库只有一份，只露出 Dart 和 Swift 要用的函数；没有哪个程序被拿掉了 Swift 的名字，苹果的工具拿掉它们时可能弄坏程序，App 在哪台 iPhone 上都打不开（`app/ios/Flutter/Release.xcconfig` 的 `STRIP_SWIFT_SYMBOLS`）。
+
 安卓的发布流水线有了第一稿（`.github/workflows/app-release.yml`）：编译和签名分成两个任务，签名的密钥在 GitHub 的受保护环境里，编译时跑的代码碰不到；官网版的版本清单由项目方在自己的电脑上签。做法和理由见 [ADR 0035](../adr/0035-releases-of-the-app.md)，每一步谁做什么见[发布 App](../../app/release/README.md)。用临时密钥在 GitHub 上试过；真的发一版，要等项目方的密钥，和 `contracts/constants.yaml` 里正式的名字、签名的公钥、安装包的证书指纹。
 
 正式的安装包每晚在模拟器上打开一次：商店版、官网版和测量 App（`tests/e2e/wp9/android_release.sh`）。别的测试开的都是调试版，而且是给电脑的芯片（x86_64）编的；正式版里 R8 删掉、改名了一部分代码，Dart 也提前编成了手机芯片（arm64）的机器码，模拟器能翻译着跑。再用同样的编法跑一遍自检和 HTTPS 测试，看核心库按名字找的 Kotlin 代码、手机的安全存储和证书检查在正式版里真的能用。2026-12-24 第一次打开就查出 arm64 的包打不开，是 Rust 1.98 以前的编译器的错（`core/rust-toolchain.toml`）。

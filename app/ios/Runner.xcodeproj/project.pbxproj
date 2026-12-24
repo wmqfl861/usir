@@ -1043,6 +1043,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).UsirCore";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
+				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -1073,6 +1074,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).UsirCore";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
+				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Profile;
