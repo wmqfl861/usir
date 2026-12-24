@@ -143,7 +143,7 @@ WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人�
 
 - 先做安卓的三把密钥，照[发布 App](../app/release/README.md#第一次项目方要做的)：签安装包的和上传到 Google Play 用的，放进 GitHub 的受保护环境，只有发布的流水线用得到；签版本清单的留在项目方自己的电脑上。都另存一份（见最后的表）。
 - 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 登录时报给两家的 `google_web_client_id`（网页的 OAuth 客户端的 ID，谷歌的登录窗口和网页都用它）和 `apple_services_id`（Services ID，苹果的网页用它）。
-- 安装脚本的 `--directory-url` 以官方目录为默认值（WP1），官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条（WP10）。
+- 安装脚本的 `--directory-url` 以官方目录为默认值（WP1；要记住谁去掉了它，见 [wp1.md](status/wp1.md) 的“下一步”第 5 条），官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条（WP10）。
 - `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。
 
 做完的样子：`https://www.example.org/.well-known/assetlinks.json` 和 `https://www.example.org/.well-known/apple-app-site-association` 打得开，升级结束时不再有“App 里写的……”的提示。
