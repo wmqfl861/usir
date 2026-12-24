@@ -10,8 +10,10 @@ enum PhotoLibrary {
   /// them the first time.
   static func add(_ picture: URL, name: String, result: @escaping FlutterResult) {
     let answer = { (what: Any) in DispatchQueue.main.async { result(what) } }
-    // What it is, its name does not say.
-    guard let source = CGImageSourceCreateWithURL(picture as CFURL, nil), let kind = CGImageSourceGetType(source)
+    // The name of the file does not say what it is, and Photos takes no file
+    // without an extension, whatever the options say. So it gets the bytes.
+    guard let data = try? Data(contentsOf: picture, options: .mappedIfSafe),
+      let source = CGImageSourceCreateWithData(data as CFData, nil), let kind = CGImageSourceGetType(source)
     else { return answer(FlutterError(code: "USIR_APP_FILE_UNREADABLE", message: nil, details: nil)) }
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { access in
       guard access == .authorized else { return answer(false) }
@@ -19,7 +21,7 @@ enum PhotoLibrary {
         let options = PHAssetResourceCreationOptions()
         options.originalFilename = name
         options.uniformTypeIdentifier = kind as String
-        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: picture, options: options)
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
       } completionHandler: { isAdded, error in
         answer(isAdded ? true : failure(error))
       }

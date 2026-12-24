@@ -8,8 +8,21 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/voice.dart';
+
+/// [testWidgets] for what may fail with a [UsirError], which does not say by
+/// itself what is wrong.
+void phoneTest(String what, Future<void> Function(WidgetTester tester) body) =>
+    testWidgets(what, (tester) async {
+      try {
+        await body(tester);
+      } on UsirError catch (error, trace) {
+        final failure = TestFailure('${error.code}: ${error.message}');
+        Error.throwWithStackTrace(failure, trace);
+      }
+    });
 
 /// A PNG file, green all over.
 Future<Uint8List> greenPicture() async {

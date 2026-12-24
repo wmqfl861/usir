@@ -64,7 +64,7 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('links that open the app', (tester) async {
+  phoneTest('links that open the app', (tester) async {
     debugPrint('USIR_STEP ${++steps} open-links');
     expect(await nextLink(), 'usir://u#%E4%B8%80');
     // The website hands this over in two parts.
@@ -73,7 +73,7 @@ void main() {
     expect(await nextLink(), 'usir://u#done');
   });
 
-  testWidgets('pages in the browser', (tester) async {
+  phoneTest('pages in the browser', (tester) async {
     expect(await system.openInBrowser('intent://example.org'), isFalse);
     expect(await system.openInBrowser('https://example.org/'), isTrue);
     await user('see-browser');
@@ -87,7 +87,7 @@ void main() {
     await user('see-settings');
   });
 
-  testWidgets('what screenshots and recent apps show', (tester) async {
+  phoneTest('what screenshots and recent apps show', (tester) async {
     await showGreen(tester);
     await user('see-green');
     await system.hideScreen(hide: true);
@@ -102,14 +102,14 @@ void main() {
     await user('see-green-in-recent-apps');
   });
 
-  testWidgets('a screen that stays on', (tester) async {
+  phoneTest('a screen that stays on', (tester) async {
     await system.keepScreenOn(on: true);
     await user('see-screen-stays-on');
     await system.keepScreenOn(on: false);
     await user('see-screen-goes-off');
   });
 
-  testWidgets('the owner of the phone', (tester) async {
+  phoneTest('the owner of the phone', (tester) async {
     expect(
       await system.confirmOwner(reason: 'A test'),
       OwnerCheck.noScreenLock,
@@ -124,7 +124,7 @@ void main() {
     await user('clear-pin');
   });
 
-  testWidgets('a picture', (tester) async {
+  phoneTest('a picture', (tester) async {
     var picture = system.pickPicture(limit: 1 << 20);
     await user('go-back');
     expect(await picture, isNull);
@@ -146,7 +146,7 @@ void main() {
     await tooLarge;
   });
 
-  testWidgets('pictures to send', (tester) async {
+  phoneTest('pictures to send', (tester) async {
     await user('add-picture');
     var chosen = system.pickPictures(most: 3);
     await user('go-back');
@@ -172,7 +172,7 @@ void main() {
     }
   });
 
-  testWidgets('a picture for the photos', (tester) async {
+  phoneTest('a picture for the photos', (tester) async {
     final path = await system.newFile();
     File(path).writeAsBytesSync(await greenPicture());
     final saved = system.savePicture(path, name: 'U社 test.png');
@@ -190,7 +190,7 @@ void main() {
     await system.deleteFile(path);
   });
 
-  testWidgets('files', (tester) async {
+  phoneTest('files', (tester) async {
     final random = Random();
     final contents = Uint8List.fromList(
       List.generate(3 << 20, (_) => random.nextInt(256)),
@@ -223,7 +223,7 @@ void main() {
     expect(File(copy).existsSync(), isFalse);
   });
 
-  testWidgets('a file in another app', (tester) async {
+  phoneTest('a file in another app', (tester) async {
     final path = await system.newFile();
     File(path).writeAsStringSync('What the file says');
     // Whoever sent it could have the user install it.
@@ -234,7 +234,7 @@ void main() {
     await user('read-file');
   });
 
-  testWidgets('a code in front of the camera', (tester) async {
+  phoneTest('a code in front of the camera', (tester) async {
     final camera = system.openCamera();
     var seen = Completer<String>();
     final codes = camera.codes.listen((text) {
@@ -261,7 +261,7 @@ void main() {
     await user('see-camera-off');
   });
 
-  testWidgets('voice messages', (tester) async {
+  phoneTest('voice messages', (tester) async {
     var access = system.askForMicrophone();
     await user('refuse');
     expect(await access, MicrophoneAccess.notAllowed);
@@ -290,13 +290,13 @@ void main() {
     player.close();
   });
 
-  testWidgets('the clipboard', (tester) async {
+  phoneTest('the clipboard', (tester) async {
     await system.copySecret('12 words');
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     expect(data?.text, '12 words');
   });
 
-  testWidgets('the network', (tester) async {
+  phoneTest('the network', (tester) async {
     final networks = StreamIterator(phoneNetwork());
     expect(await networks.moveNext(), isTrue);
     expect(networks.current, isNot(NetworkKind.none));

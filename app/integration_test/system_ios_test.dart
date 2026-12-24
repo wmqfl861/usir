@@ -42,13 +42,13 @@ void main() {
     done.deleteSync();
   }
 
-  testWidgets('a link that opens the app', (tester) async {
+  phoneTest('a link that opens the app', (tester) async {
     final link = system.openedLinks.first;
     await outside('open-link');
     expect(await link, 'usir://u#%E4%B8%80');
   });
 
-  testWidgets('voice messages', (tester) async {
+  phoneTest('voice messages', (tester) async {
     expect(await system.askForMicrophone(), MicrophoneAccess.allowed);
     await recordAndPlay(system);
 
@@ -59,7 +59,7 @@ void main() {
     player.close();
   });
 
-  testWidgets('a picture for the photos', (tester) async {
+  phoneTest('a picture for the photos', (tester) async {
     final path = await system.newFile();
     File(path).writeAsBytesSync(await greenPicture());
     expect(await system.savePicture(path, name: 'U社 test.png'), isTrue);
@@ -67,18 +67,18 @@ void main() {
     await system.deleteFile(path);
   });
 
-  testWidgets('the clipboard', (tester) async {
+  phoneTest('the clipboard', (tester) async {
     await system.copySecret('12 words');
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     expect(data?.text, '12 words');
   });
 
-  testWidgets('the network', (tester) async {
+  phoneTest('the network', (tester) async {
     expect(await phoneNetwork().first, isNot(NetworkKind.none));
   });
 
   // The last one: nobody closes it.
-  testWidgets('a file over the app', (tester) async {
+  phoneTest('a file over the app', (tester) async {
     await tester.pumpWidget(const ColoredBox(color: Color(0xff0000ff)));
     final path = await system.newFile();
     File(path).writeAsBytesSync(await greenPicture());
