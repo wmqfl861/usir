@@ -416,7 +416,7 @@ impl FakeServer {
     /// Test control: whether requests reach the server: those of this
     /// interface, and those with which a device logs in and out, asks for the
     /// list of the devices or the identity of the account and changes its
-    /// name.
+    /// name. So do those for what a sync left out of a timeline.
     pub fn set_reachable(&self, reachable: bool) {
         self.matrix.set_reachable(reachable);
     }
