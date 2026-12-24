@@ -23,21 +23,21 @@ use super::account::{Phone, stands};
 use super::*;
 
 /// An app that is open.
-struct App {
-    account: Account,
+pub(super) struct App {
+    pub(super) account: Account,
     host: Host,
-    online: Online,
+    pub(super) online: Online,
 }
 
 impl App {
-    async fn open(phone: &Phone) -> Self {
+    pub(super) async fn open(phone: &Phone) -> Self {
         let account = phone.open().await;
         let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
         let online = Online::start(&account, &host, Arc::new(SystemClock), Arc::new(OsRng));
         Self { account, host, online }
     }
 
-    async fn shows(&self, connection: Connection) {
+    pub(super) async fn shows(&self, connection: Connection) {
         let what = format!("it does not show {connection:?}");
         becomes(&what, self.online.connection(), |now| *now == connection).await;
     }

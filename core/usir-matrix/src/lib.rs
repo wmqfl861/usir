@@ -104,6 +104,9 @@
 //! development server: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
 
+// The futures of matrix-sdk have more inside one another than the usual 128.
+#![recursion_limit = "256"]
+
 mod client;
 mod convert;
 mod error;
@@ -123,6 +126,7 @@ pub mod selfcheck;
 mod senders;
 mod store_version;
 mod stores;
+mod syncs;
 mod verification;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};

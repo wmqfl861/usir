@@ -23,7 +23,9 @@ pub(crate) struct Claim(PathBuf);
 
 impl Claim {
     /// Fails with [`codes::BUSY`] while the archive in `dir` is open. `dir` is
-    /// the canonical path, so that the archive has no other.
+    /// the canonical path, so that the archive has no other: whoever calls
+    /// this has it from [`std::fs::canonicalize`], as
+    /// [`SqlArchive::open`](crate::SqlArchive::open) does, the only one.
     pub(crate) fn take(dir: PathBuf) -> Result<Self> {
         if open().insert(dir.clone()) {
             Ok(Self(dir))

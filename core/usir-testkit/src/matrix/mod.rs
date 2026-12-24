@@ -151,8 +151,8 @@ use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
     Membership, NUDGE, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
-    TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
-    rooms_left, target_account,
+    SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    is_plain_to_device_type, rooms_left, target_account,
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
@@ -307,6 +307,9 @@ struct Server {
     /// Unused credentials of second verifications, with the account and
     /// the UIA session each is for.
     reauth_credentials: HashMap<String, (UserId, String)>,
+    /// The private key of every master key that a device has made. The server
+    /// has none of them: this is for the devices that hold one.
+    master_keys: HashMap<MasterKey, [u8; 32]>,
     /// Test control: accounts that are not told when a knock of theirs is
     /// refused.
     remote_applicants: BTreeSet<UserId>,
@@ -368,6 +371,18 @@ struct Device {
     /// What other devices of the account have sent it about a verification,
     /// for its next sync.
     verifications: Vec<verification::Message>,
+    /// What it returns ahead of that: what a sync gave out before, but was
+    /// not stored when the device was opened again.
+    again: Vec<SyncItem>,
+    /// The to-device messages among that, as they were given out.
+    messages_again: Vec<SyncItem>,
+    /// How the last sync left the device.
+    stand: Stand,
+    /// How the last one did whose items are stored, where the device goes
+    /// back to when it is opened again ([`MatrixGateway::taken`]).
+    taken: Stand,
+    /// What the later ones gave out, the oldest first.
+    given: Vec<Given>,
     /// The master key whose private cross-signing keys the device holds:
     /// it set them up, or took them from secret storage or a file. Gone
     /// once the server shows another identity of the account.
@@ -396,21 +411,37 @@ struct Device {
     /// knocked on itself. They stay known after a leave. A key backup restore
     /// covers these.
     known_rooms: BTreeSet<RoomId>,
-    /// The device completed a sync, as the real client keeps a sync token:
-    /// a key backup restore needs one.
-    synced: bool,
-    /// The rooms its account was in at the device's last sync, whose state
-    /// the device has, and those deleted since that it does not know of yet.
-    followed: BTreeSet<RoomId>,
     /// The messages its syncs left out of each room's timeline, until a
     /// history invite goes back through them.
     gaps: BTreeMap<RoomId, Vec<EventId>>,
-    /// The other devices of its account as of its last sync.
-    other_devices: BTreeSet<DeviceId>,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that its syncs showed it.
     acquainted: BTreeSet<UserId>,
+}
+
+/// How a sync left a device, as far as the next one goes by it.
+#[derive(Clone, Default)]
+struct Stand {
+    /// There was one, as the real client keeps a sync token: a key backup
+    /// restore needs one.
+    synced: bool,
+    /// The rooms its account was in, whose state the device has, and those
+    /// deleted since that it does not know of yet.
+    followed: BTreeSet<RoomId>,
+    /// The other devices of its account.
+    other_devices: BTreeSet<DeviceId>,
+}
+
+/// What a sync gave out.
+struct Given {
+    position: SyncPosition,
+    /// What it took from the inbox, without the to-device messages.
+    inbox: Vec<SyncItem>,
+    /// Those messages, as they were given out.
+    messages: Vec<SyncItem>,
+    /// How it left the device, or a later one that gave out nothing.
+    stand: Stand,
 }
 
 struct Room {
@@ -665,6 +696,12 @@ impl Room {
     /// Whether the event at `position` is a message that was deleted.
     fn is_deleted(&self, position: usize) -> bool {
         !self.timeline[position].deleted_by.is_empty()
+    }
+
+    /// Whether `user` was in the room and has left it itself.
+    fn was_left_by(&self, user: &UserId) -> bool {
+        let own = self.state.get(&("m.room.member".to_owned(), user.to_string()));
+        self.members.get(user) == Some(&Membership::Leave) && own.is_some_and(|own| own.sender == *user)
     }
 
     /// How a sync gives the events of `timeline`, positions of events since
@@ -1059,7 +1096,7 @@ impl Server {
     /// the room's state, from a sync that shows its account in the room.
     fn creation(&self, me: &(UserId, DeviceId), room: &RoomId) -> Result<Option<RoomCreation>> {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
-        if !device.is_some_and(|device| device.followed.contains(room)) {
+        if !device.is_some_and(|device| device.stand.followed.contains(room)) {
             return Ok(None);
         }
         let Some(event) = self.creation_event(room) else {
@@ -1383,8 +1420,9 @@ impl Server {
     /// What a sync gives `me`: what came for the device since its last one,
     /// but of each room's timeline only the latest events, with the gap and
     /// the state before them ([`Room::section`]) ahead of everything else. An
-    /// invite or a knock comes only while it is open.
-    fn take_sync(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
+    /// invite or a knock comes only while it is open. With it, for
+    /// [`Self::note_given`], what it took from the inbox.
+    fn take_sync(&mut self, me: &(UserId, DeviceId)) -> (Vec<SyncItem>, Vec<SyncItem>) {
         let (user, _) = me;
         let joined: BTreeSet<RoomId> = self
             .rooms
@@ -1394,12 +1432,15 @@ impl Server {
             .collect();
         let deleted: BTreeSet<RoomId> = self.deleted_rooms.keys().cloned().collect();
         let Some(device) = self.device_mut(me) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
-        let first = !std::mem::replace(&mut device.synced, true);
-        let mut inbox = std::mem::take(&mut device.inbox);
-        let followed = std::mem::replace(&mut device.followed, joined.clone());
-        device.followed.extend(followed.intersection(&deleted).cloned());
+        let first = !std::mem::replace(&mut device.stand.synced, true);
+        let mut inbox = std::mem::take(&mut device.again);
+        inbox.append(&mut device.inbox);
+        let taken = inbox.clone();
+        let messages_again = std::mem::take(&mut device.messages_again);
+        let followed = std::mem::replace(&mut device.stand.followed, joined.clone());
+        device.stand.followed.extend(followed.intersection(&deleted).cloned());
         // The sync asks for the identities of the members it shows before it
         // gives out their messages.
         for member in self.fellow_members(&joined) {
@@ -1479,6 +1520,7 @@ impl Server {
                 inbox.remove(index);
             }
         }
+        items.extend(messages_again);
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
             for (room_id, events) in left_out {
@@ -1486,7 +1528,75 @@ impl Server {
                 device.gaps.entry(room_id).or_default().extend(events);
             }
         }
-        items
+        (items, taken)
+    }
+
+    /// The sync that `me` has just made gives out `items`, for which it took
+    /// `inbox`: the next restart brings that again, unless its app has said
+    /// by then that it has stored what came up to `position`.
+    fn note_given(
+        &mut self,
+        me: &(UserId, DeviceId),
+        position: SyncPosition,
+        inbox: Vec<SyncItem>,
+        items: &[SyncItem],
+    ) {
+        let Some(device) = self.device_mut(me) else {
+            return;
+        };
+        let stand = device.stand.clone();
+        if items.is_empty() {
+            let before = device.given.last_mut().map(|given| &mut given.stand);
+            *before.unwrap_or(&mut device.taken) = stand;
+            return;
+        }
+        let is_message = |item: &&SyncItem| matches!(item, SyncItem::ToDevice(_));
+        device.given.push(Given {
+            position,
+            inbox: inbox.into_iter().filter(|item| !is_message(&item)).collect(),
+            messages: items.iter().filter(is_message).cloned().collect(),
+            stand,
+        });
+    }
+
+    /// The app of `me` has stored what the syncs gave out up to `position`.
+    fn take_given(&mut self, me: &(UserId, DeviceId), position: SyncPosition) {
+        let Some(device) = self.device_mut(me) else {
+            return;
+        };
+        while device.given.first().is_some_and(|given| given.position <= position) {
+            device.taken = device.given.remove(0).stand;
+        }
+    }
+
+    /// `me` is opened again: the next sync brings what was not stored once
+    /// more, with what has come since. A first one has nothing of the rooms
+    /// that the account has left itself.
+    fn go_back(&mut self, me: &(UserId, DeviceId)) {
+        let Some(device) = self.device_mut(me) else {
+            return;
+        };
+        device.stand = device.taken.clone();
+        let is_first = !device.stand.synced;
+        for given in std::mem::take(&mut device.given) {
+            device.again.extend(given.inbox);
+            device.messages_again.extend(given.messages);
+        }
+        let mut lists = [&mut device.again, &mut device.inbox].map(std::mem::take);
+        for list in &mut lists {
+            list.retain_mut(|item| {
+                let SyncItem::Timeline(event) = item else {
+                    return true;
+                };
+                let room = &self.rooms[&event.room_id];
+                let position = room.positions[&event.event_id];
+                *event = room.event_for(&event.room_id, position, me);
+                !is_first || !room.was_left_by(&me.0)
+            });
+        }
+        if let Some(device) = self.device_mut(me) {
+            [device.again, device.inbox] = lists;
+        }
     }
 
     /// The devices of the account of `me` apart from this one.
@@ -1503,8 +1613,8 @@ impl Server {
         let Some(device) = self.device_mut(me) else {
             return false;
         };
-        let changed = device.other_devices != others;
-        device.other_devices = others;
+        let changed = device.stand.other_devices != others;
+        device.stand.other_devices = others;
         changed
     }
 
@@ -1515,11 +1625,18 @@ impl Server {
         let Some(device) = account.and_then(|account| account.devices.get(&me.1)) else {
             return true;
         };
-        !device.synced
+        let Stand {
+            synced,
+            followed,
+            other_devices,
+        } = &device.stand;
+        !synced
             || !device.inbox.is_empty()
             || !device.verifications.is_empty()
-            || device.other_devices != self.other_devices(me)
-            || asks_for_rooms && device.followed.iter().any(|room| self.deleted_rooms.contains_key(room))
+            || !device.again.is_empty()
+            || !device.messages_again.is_empty()
+            || *other_devices != self.other_devices(me)
+            || asks_for_rooms && followed.iter().any(|room| self.deleted_rooms.contains_key(room))
     }
 
     /// The rooms that `me` still has the account in although the server has
@@ -1529,10 +1646,10 @@ impl Server {
         let Some(device) = self.device_mut(me) else {
             return Vec::new();
         };
-        let (gone, followed) = std::mem::take(&mut device.followed)
+        let (gone, followed) = std::mem::take(&mut device.stand.followed)
             .into_iter()
             .partition::<BTreeSet<_>, _>(|room| deleted.contains(room));
-        device.followed = followed;
+        device.stand.followed = followed;
         gone.into_iter().map(|room_id| SyncItem::Gone { room_id }).collect()
     }
 
@@ -1609,7 +1726,7 @@ impl Server {
     }
 
     /// Whether the next sync of `me` brings an invite to `room` or the own
-    /// knock on it.
+    /// knock on it that none has brought before.
     fn is_waiting(&self, me: &(UserId, DeviceId), room: &RoomId) -> bool {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
         let mut inbox = device.into_iter().flat_map(|device| &device.inbox);
@@ -1970,6 +2087,7 @@ impl FakeMatrix {
                 nudges: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
+                master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
@@ -2006,6 +2124,7 @@ impl FakeMatrix {
             state: Arc::new(Mutex::new(ClientState {
                 session: None,
                 subscribers: Subscribers::new(),
+                position: SyncPosition::default(),
                 key_rules: HashMap::new(),
                 alerted: HashSet::new(),
                 outsiders: Outsiders::default(),
@@ -2071,7 +2190,10 @@ impl FakeMatrix {
         server.deleted_rooms.insert(room.clone(), creator);
         let accounts = server.accounts.values_mut();
         for device in accounts.flat_map(|account| account.devices.values_mut()) {
-            device.inbox.retain(|item| room_of(item) != Some(room));
+            let given = device.given.iter_mut().map(|given| &mut given.inbox);
+            for list in given.chain([&mut device.again, &mut device.inbox]) {
+                list.retain(|item| room_of(item) != Some(room));
+            }
         }
         Ok(())
     }
@@ -2107,11 +2229,10 @@ impl FakeMatrix {
         let session = {
             let mut server = self.lock();
             server.account(user)?;
-            let n = server.next();
+            let master_key = server.new_master_key();
             let device_id = server.new_device_id();
             let session = server.new_device(user, device_id);
             let account = server.accounts.get_mut(user).expect("account exists");
-            let master_key = MasterKey::new(format!("fakemasterkey{n}"));
             account.show_identity(master_key.clone());
             for (device_id, device) in &mut account.devices {
                 let impostor = *device_id == session.device_id;
@@ -2398,6 +2519,7 @@ pub struct FakeMatrixClient {
 struct ClientState {
     session: Option<Session>,
     subscribers: Subscribers<SyncItem>,
+    position: SyncPosition,
     key_rules: HashMap<RoomId, KeyRule>,
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
@@ -2507,10 +2629,13 @@ impl MatrixGateway for FakeMatrixClient {
         // As the real client when it starts: the upload goes to the version
         // whose key the device holds. Whether the login still counts, only
         // the next request shows.
-        self.server
-            .lock()
-            .resume_key_uploads(&session.user_id, &session.device_id);
-        self.lock().session = Some(session);
+        let mut server = self.server.lock();
+        server.resume_key_uploads(&session.user_id, &session.device_id);
+        let mut state = self.lock();
+        if state.session.is_none() {
+            server.go_back(&(session.user_id.clone(), session.device_id.clone()));
+        }
+        state.session = Some(session);
         Ok(())
     }
 
@@ -2548,7 +2673,7 @@ impl MatrixGateway for FakeMatrixClient {
         // Whoever does not get the answer asks for the same again.
         server.network.bring_answer()?;
         let me = self.me(&server)?;
-        let mut items = server.take_sync(&me);
+        let (mut items, inbox) = server.take_sync(&me);
         if server.note_other_devices(&me) {
             items.push(SyncItem::OwnDevices);
         }
@@ -2603,6 +2728,10 @@ impl MatrixGateway for FakeMatrixClient {
                 items.push(SyncItem::KeyRuleAlert(alert));
             }
         }
+        if !items.is_empty() {
+            state.position = state.position.following();
+        }
+        server.note_given(&me, state.position, inbox, &items);
         drop(server);
         for item in &items {
             state.subscribers.send(item);
@@ -2616,6 +2745,24 @@ impl MatrixGateway for FakeMatrixClient {
 
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         self.lock().subscribers.subscribe([])
+    }
+
+    fn position(&self) -> SyncPosition {
+        self.lock().position
+    }
+
+    async fn taken(&self, position: SyncPosition) -> Result<()> {
+        let session = self.session().ok_or_else(UsirError::no_session)?;
+        let me = (session.user_id, session.device_id);
+        self.server.lock().take_given(&me, position);
+        Ok(())
+    }
+
+    fn repeat(&self, items: &[SyncItem]) {
+        let mut state = self.lock();
+        for item in items {
+            state.subscribers.send(item);
+        }
     }
 
     async fn create_room(&self, request: CreateRoom) -> Result<RoomId> {
@@ -2700,7 +2847,7 @@ impl MatrixGateway for FakeMatrixClient {
         if server.deleted_rooms.contains_key(room) {
             // From now on the device has the room as left.
             if let Some(device) = server.device_mut(&holder) {
-                device.followed.remove(room);
+                device.stand.followed.remove(room);
             }
             return Ok(());
         }
@@ -3240,7 +3387,7 @@ impl CryptoGateway for FakeMatrixClient {
         let (me, device) = self.me(&server)?;
         let (master_key, is_new) = match server.master_key(&me) {
             Some(master_key) => (master_key, false),
-            None => (MasterKey::new(format!("fakemasterkey{}", server.next())), true),
+            None => (server.new_master_key(), true),
         };
         let account = server.accounts.get_mut(&me).ok_or_else(unknown_token)?;
         if is_new {
@@ -3527,7 +3674,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        let master_key = MasterKey::new(format!("fakemasterkey{}", server.next()));
+        let master_key = server.new_master_key();
         server.note_reset(&me, &device, &master_key)?;
         self.lock().pending_reset = Some(PendingReset {
             master_key: master_key.clone(),
@@ -3743,7 +3890,7 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         conformance::TestAccount::new(Arc::new(client))
     }
 
-    async fn restart(&self, account: conformance::TestAccount) -> conformance::TestAccount {
+    async fn reopen(&self, account: conformance::TestAccount) -> conformance::TestAccount {
         let session = account.matrix.session().expect("the test account is logged in");
         let client = self.server.client();
         client.restore_session(session).await.expect("restore the session");

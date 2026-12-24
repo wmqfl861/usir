@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/community.dart';
@@ -471,36 +472,34 @@ class _Quoted extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
     final quoted = quote.quoted;
+    final name = switch (quoted) {
+      null => null,
+      QuotedMessage(outgoing: true) => texts.conversationMe,
+      QuotedMessage(:final senderName) => oneLine(
+        nameOfSender(context, senderName, inChannel: host.showsSenders),
+      ),
+    };
+    final text = quoted == null
+        ? texts.conversationQuoteMissing
+        : messageOnOneLine(context, quoted.kind, quoted.text);
+    void goThere() => host.goTo(quote.messageId);
     return Semantics(
       button: true,
+      // Only read out, it would be a part of the message below it.
+      label: name == null ? text : texts.conversationQuoteRead(name, text),
+      excludeSemantics: true,
+      onTap: goThere,
       child: InkWell(
         key: const Key('message.quote'),
-        onTap: () => host.goTo(quote.messageId),
+        onTap: goThere,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: minTapHeight),
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             heightFactor: 1,
-            child: QuoteBlock(
-              title: switch (quoted) {
-                null => null,
-                QuotedMessage(outgoing: true) => ConversationLocalizations.of(
-                  context,
-                ).conversationMe,
-                QuotedMessage(:final senderName) => oneLine(
-                  nameOfSender(
-                    context,
-                    senderName,
-                    inChannel: host.showsSenders,
-                  ),
-                ),
-              },
-              text: quoted == null
-                  ? ConversationLocalizations.of(context)
-                        .conversationQuoteMissing
-                  : messageOnOneLine(context, quoted.kind, quoted.text),
-            ),
+            child: QuoteBlock(title: name, text: text),
           ),
         ),
       ),
@@ -623,6 +622,8 @@ class _Next extends StatelessWidget {
             tone: sending is SendState_Failed ? Tone.danger : null,
           ),
         if (buttons.isNotEmpty) Wrap(children: buttons),
+        if (host.onNudge case final onNudge? when row.lastToWait)
+          _Nudge(nudged: host.nudged, onNudge: onNudge),
       ],
     );
   }
@@ -638,6 +639,41 @@ class _Next extends StatelessWidget {
     expand: false,
     onPressed: onPressed,
   );
+}
+
+/// Asks the peer to open the app, which is what the message above waits for,
+/// and says when the user last did that.
+class _Nudge extends StatelessWidget {
+  const _Nudge({required this.nudged, required this.onNudge});
+
+  final ValueListenable<Nudged> nudged;
+  final VoidCallback onNudge;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = ConversationLocalizations.of(context);
+    return ValueListenableBuilder(
+      valueListenable: nudged,
+      builder: (context, nudged, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (nudged.at case final at?)
+            _Below(text: texts.conversationNudgedAt(timeOfDay(context, at))),
+          UsirButton(
+            key: const Key('message.nudge'),
+            label: nudged.at == null
+                ? texts.conversationNudge
+                : texts.conversationNudgeAgain,
+            rank: ButtonRank.plain,
+            expand: false,
+            busy: nudged.running,
+            onPressed: onNudge,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// In place of a message that the server could have made up. Its text shows

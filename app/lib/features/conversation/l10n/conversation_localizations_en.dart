@@ -204,6 +204,11 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationQuoteMissing => 'The original message is not here';
 
   @override
+  String conversationQuoteRead(String name, String text) {
+    return 'Quoted message. $name: $text';
+  }
+
+  @override
   String get conversationDirect => 'Direct';
 
   @override
@@ -273,6 +278,30 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
 
   @override
   String get conversationKeepWaiting => 'Keep waiting';
+
+  @override
+  String get conversationNudge => 'Ask them to come online';
+
+  @override
+  String get conversationNudgeAgain => 'Ask again';
+
+  @override
+  String get conversationNudgeAsk => 'Ask them to open the app?';
+
+  @override
+  String get conversationNudgeText =>
+      'This sends a reminder to their phone. It says that it is you who asks, and nothing about your messages. It goes through the servers and the phone’s push service. They may have turned such reminders off, and nobody learns whether the phone rang.';
+
+  @override
+  String get conversationNudgeSend => 'Send the reminder';
+
+  @override
+  String get conversationNudgeSent => 'The reminder has gone out';
+
+  @override
+  String conversationNudgedAt(String time) {
+    return 'You asked them at $time';
+  }
 
   @override
   String get conversationSendNow => 'Send';

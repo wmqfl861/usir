@@ -157,6 +157,9 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminErrorBanned => '对方被这个社群拉黑了，要先解除拉黑。';
 
   @override
+  String get adminErrorServerBlocked => '你的服务器不和这个账号的服务器来往，邀请不了。';
+
+  @override
   String get adminErrorBudget => '今天能交出去的历史消息到了服务器的上限。';
 
   @override
@@ -494,10 +497,17 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminSaved => '已保存';
 
   @override
-  String get adminProfile => '名称和简介';
+  String get adminProfile => '头像、名称和简介';
 
   @override
-  String get adminProfileText => '名称和简介都不加密。有社群链接的人看得到名称，上架以后，别人在社群目录里两样都看得到。';
+  String get adminProfileText =>
+      '头像、名称和简介都不加密。有社群链接的人看得到头像和名称，上架以后，别人在社群目录里都看得到。';
+
+  @override
+  String get adminPictureChanged => '头像换好了';
+
+  @override
+  String get adminPictureRemoved => '头像去掉了';
 
   @override
   String get adminModeOneWay => '改成后两种，就会开始端到端加密，以后不能再改回自由加入。';

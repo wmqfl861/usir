@@ -14,6 +14,7 @@ class TimelineRow {
     this.leads = true,
     this.dated = false,
     this.explains = true,
+    this.lastToWait = false,
     this.endsHandedOver = false,
   });
 
@@ -40,6 +41,10 @@ class TimelineRow {
   /// of which the same is true only the last one does.
   final bool explains;
 
+  /// Whether it is the last of the messages that go once the peer of a
+  /// private chat opens the app. Below that one the user can ask for it.
+  final bool lastToWait;
+
   /// Whether what somebody else handed over, which this phone cannot check,
   /// ends with it: a line below it says so.
   final bool endsHandedOver;
@@ -56,11 +61,20 @@ class TimelineRow {
       other.leads == leads &&
       other.dated == dated &&
       other.explains == explains &&
+      other.lastToWait == lastToWait &&
       other.endsHandedOver == endsHandedOver;
 
   @override
-  int get hashCode =>
-      Object.hash(item, day, beginsNew, leads, dated, explains, endsHandedOver);
+  int get hashCode => Object.hash(
+    item,
+    day,
+    beginsNew,
+    leads,
+    dated,
+    explains,
+    lastToWait,
+    endsHandedOver,
+  );
 }
 
 /// Names an item among the others of its conversation. The core library
@@ -90,6 +104,7 @@ List<TimelineRow> timelineRows(
   // The day that the last line says. It only moves on: with a time that went
   // back every message in between would get a line of its own.
   DateTime? day;
+  final lastToWait = items.lastIndexWhere(_waitsForPeer);
   for (final (index, item) in items.indexed) {
     final time = _timeOf(item);
     DateTime? newDay;
@@ -110,6 +125,7 @@ List<TimelineRow> timelineRows(
         leads: newDay != null || beginsNew || !_continues(before, message),
         dated: time != null && _dateOf(time) != day,
         explains: !_explainedBelow(message, _messageOf(after)),
+        lastToWait: index == lastToWait,
         endsHandedOver:
             message?.unproven == UnprovenReason.handedOver &&
             _handOverEnds(items, index, complete: complete),
@@ -159,6 +175,22 @@ bool _hasBubble(MessageView message) => switch (message.content) {
 bool _explainedBelow(MessageView? message, MessageView? next) =>
     message?.sending is! SendState_AsksForServer &&
     message?.sending == next?.sending;
+
+/// Whether [item] is a message that goes, or goes again, once the peer of the
+/// private chat opens the app.
+bool _waitsForPeer(TimelineItem item) => switch (_messageOf(item)?.sending) {
+  SendState_AsksForServer() || SendState_NotReceived() => true,
+  SendState_Waiting(:final reason) => switch (reason) {
+    WaitReason.myChoice ||
+    WaitReason.peerChoice ||
+    WaitReason.bothChoices ||
+    WaitReason.peerChoiceUnknown => true,
+    WaitReason.network ||
+    WaitReason.peerIdentity ||
+    WaitReason.fromBackup => false,
+  },
+  _ => false,
+};
 
 /// Whether the next message after [index] is one that this phone could check
 /// itself, or there is none.

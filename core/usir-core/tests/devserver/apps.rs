@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Two whole apps, each with its own server: what the syncs bring reaches the
+//! direct chats and the communities, what those send reaches the other
+//! phone, and all of it is there again after a restart. What a module does
+//! when is tested where it is; here is that they are put together right.
+
+use futures::StreamExt;
+use futures::stream::{BoxStream, pending};
+use usir_community::Role;
+use usir_core::online::{Connection, Place, Present};
+use usir_dm::engine::{ChatChange, ChatState, ChatView, StartChat};
+use usir_testkit::block_on;
+use usir_types::archive::Window;
+use usir_types::clock::timeout;
+use usir_types::crypto::RecoverySecret;
+use usir_types::{Archive, ConversationId, IdentityProvider};
+
+use super::account::Phone;
+use super::online::App;
+use super::*;
+
+/// How long a step may take. Between two servers it can be many seconds.
+const STEP: Duration = Duration::from_secs(90);
+
+/// Waits until `so`.
+async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
+    let waits = async {
+        while !so().await {
+            SystemClock.sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let waited = timeout(&SystemClock, STEP, waits).await;
+    assert!(waited.is_ok(), "{what}");
+}
+
+impl App {
+    /// The app of a new account on `server`, which is set up like after
+    /// signing up.
+    async fn of_new_account(phone: &Phone, server: &SynapseHarness) -> Self {
+        let app = Self::open(phone).await;
+        let login = server.dev.login().await.unwrap();
+        let granted = LoginResult {
+            login_token: login.login_token,
+            user_id: login.user_id,
+            device_id: login.device_id,
+            new_account: login.new_account,
+            takeover_required: false,
+            valid_for: Duration::from_secs(120),
+        };
+        phone.enter(&app.account, &granted).await;
+        app.shows(Connection::Connected).await;
+        let crypto = app.account.state().login.unwrap().device.crypto;
+        crypto.bootstrap_cross_signing().await.unwrap();
+        let recovery = RecoverySecret::Key(crypto.generate_recovery_key().unwrap());
+        crypto.enable_recovery(&recovery).await.unwrap();
+        let set_up = app
+            .online
+            .with(|modules| async move { modules.identity.set_up_record_key(Some(&recovery)).await });
+        set_up.await.unwrap();
+        app
+    }
+
+    fn user(&self) -> UserId {
+        self.account.state().account.unwrap().user_id
+    }
+
+    /// Waits until the list of chats has `chat` as `so`, as a page would.
+    async fn shows_chat(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) {
+        let mut changes = self.online.follow(|present| -> BoxStream<'static, ChatChange> {
+            match present {
+                Present::AtWork(modules) => modules.chats.chats().boxed(),
+                Present::Kept(_) | Present::Nothing => pending().boxed(),
+            }
+        });
+        let shows = async {
+            while let Some(change) = changes.next().await {
+                let views = match change {
+                    ChatChange::Reset(all) => all,
+                    ChatChange::Put(view) => vec![view],
+                    ChatChange::Removed(_) => Vec::new(),
+                };
+                if views.iter().any(|view| view.id == *chat && so(view)) {
+                    return;
+                }
+            }
+        };
+        let waited = timeout(&SystemClock, STEP, shows).await;
+        assert!(waited.is_ok(), "{} does not see the chat like that", self.user());
+    }
+
+    async fn accept(&self, chat: &ConversationId) {
+        let accepted = self
+            .online
+            .with(|modules| async move { modules.chats.accept(chat, false).await });
+        accepted.await.unwrap();
+    }
+
+    async fn send(&self, chat: &ConversationId, body: &str) {
+        let Value::Object(content) = json!({ "msgtype": "m.text", "body": body }) else {
+            unreachable!()
+        };
+        let sent = self
+            .online
+            .with(|modules| async move { modules.chats.send(chat, content, None).await });
+        sent.await.unwrap();
+    }
+
+    /// Waits until the messages of `chat` are these.
+    async fn says(&self, chat: &ConversationId, bodies: &[&str]) {
+        let what = format!("{} does not have {bodies:?}", self.user());
+        eventually(&what, async || {
+            let archive = self.account.state().archive.unwrap();
+            let messages = archive.messages(chat, Window::Latest { limit: 100 }).await.unwrap();
+            messages.iter().map(|message| &message.content["body"]).eq(bodies)
+        })
+        .await;
+    }
+
+    /// Waits until `community` is here with its three channels. Each is where
+    /// the notices of its room lead.
+    async fn has_community(&self, community: &CommunityRef, role: Role) {
+        let channels = async || {
+            let channels = self.online.with(|modules| async move {
+                let view = modules.communities.engine().await.view(&community.space_id);
+                let view = view.filter(|view| view.role == role).into_iter();
+                Ok(view.flat_map(|view| view.channels))
+            });
+            let rooms = channels.await.unwrap();
+            let rooms = rooms.filter_map(|channel| Some((channel.key, channel.room?)));
+            rooms.collect::<Vec<_>>()
+        };
+        let what = format!("{} does not have the community", self.user());
+        eventually(&what, async || channels().await.len() == 3).await;
+        for (key, room) in channels().await {
+            let community = community.clone();
+            let place = Place::Channel { community, key };
+            assert_eq!(self.online.place_of(&room).await, Some(place));
+        }
+    }
+
+    async fn join(&self, community: &CommunityRef) {
+        let community = community.clone();
+        let joined = self.online.with(|modules| async move {
+            let communities = modules.communities;
+            let updates = communities.engine().await.join(community).await?;
+            communities.tell(updates);
+            Ok(())
+        });
+        joined.await.unwrap();
+    }
+}
+
+#[test]
+fn two_apps_chat_and_share_a_community() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+
+        let request = StartChat {
+            peer: bob.user(),
+            name: None,
+            source: None,
+            note: None,
+            note_via_server_confirmed: false,
+        };
+        let asked = alice
+            .online
+            .with(|modules| async move { modules.chats.start_chat(request).await });
+        let chat = asked.await.unwrap();
+        bob.shows_chat(&chat, |view| view.state == ChatState::Incoming).await;
+        bob.accept(&chat).await;
+        for app in [&alice, &bob] {
+            app.shows_chat(&chat, |view| view.state == ChatState::Active).await;
+        }
+        alice.send(&chat, "one").await;
+        bob.says(&chat, &["one"]).await;
+        assert_eq!(bob.online.unread().next().await, Some(1));
+
+        let new = NewCommunity {
+            name: "Book club".to_owned(),
+            description: None,
+            avatar: None,
+            join_mode: JoinMode::Open,
+            retention_days: None,
+        };
+        let created = alice.online.with(|modules| async move {
+            let communities = modules.communities;
+            let (community, updates) = communities.engine().await.create(new).await?;
+            communities.tell(updates);
+            Ok(community)
+        });
+        let community = created.await.unwrap();
+        alice.has_community(&community, Role::Owner).await;
+        bob.join(&community).await;
+        bob.has_community(&community, Role::Member).await;
+
+        // Bob's app is closed for a while.
+        drop(bob);
+        alice.send(&chat, "two").await;
+        let bob = App::open(&bobs).await;
+        bob.says(&chat, &["one", "two"]).await;
+        bob.shows(Connection::Connected).await;
+        bob.send(&chat, "three").await;
+        alice.says(&chat, &["one", "two", "three"]).await;
+        bob.has_community(&community, Role::Member).await;
+    });
+}

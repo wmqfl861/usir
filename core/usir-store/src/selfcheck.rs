@@ -10,6 +10,8 @@ use std::path::Path;
 use rusqlite::Connection;
 use usir_types::{Result, UsirError};
 
+use crate::connection::set_key;
+
 /// The header of every plaintext SQLite file.
 const PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
@@ -84,7 +86,7 @@ fn open(path: &Path, key: &[u8; 32]) -> Result<Connection> {
         let _ = write!(pragma, "{byte:02x}");
     }
     pragma.push('\'');
-    conn.pragma_update(None, "key", &pragma).map_err(|e| sql("key", e))?;
+    set_key(&conn, &pragma).map_err(|e| sql("key", e))?;
     Ok(conn)
 }
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
+use async_trait_crate::async_trait;
 use rtc_ice::mdns::MulticastDnsMode;
 use tokio::sync::mpsc;
 use usir_types::signaling::MAX_CANDIDATE_CHARS;

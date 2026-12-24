@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What works for the account while this phone is logged in to it: who the
+//! account and the others are, the direct chats and the communities. Here
+//! they are put together, get what the syncs bring, and end with the login.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::future::BoxFuture;
+use futures::{FutureExt, StreamExt};
+use tokio::sync::{Notify, watch};
+use tokio::task::{JoinHandle, JoinSet};
+use usir_community::{DirectContacts, Registered as Known};
+use usir_dm::delivery::DeliveryConfig;
+use usir_dm::engine::{Deps, Engine, LinkConfig, Registered, Runner};
+use usir_p2p::MatrixSignaling;
+use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
+use usir_security::provider::DeviceIdentity;
+use usir_store::SqlArchive;
+use usir_types::clock::timeout;
+use usir_types::matrix::{DeviceTarget, SyncItem};
+use usir_types::server_api::ServerInfo;
+use usir_types::signaling::SignalingConfig;
+use usir_types::{Clock, DeviceId, Result, Timestamp, UserId, UsirError};
+
+use super::communities::{self, Communities};
+use super::signals::Session;
+use super::syncing::Course;
+use super::unstored::{Batch, Inbox, Keeper, Outbox, Unstored, insist, queue};
+use super::{Work, own_server};
+use crate::account::{Login, Phase, State};
+
+/// How long the direct chats have to say goodbye to the phones that they are
+/// connected to.
+const GOODBYE: Duration = Duration::from_secs(2);
+
+/// How long until the direct chats are read again, when that did not work.
+/// After each further time it is twice as long.
+const READ_AGAIN: Duration = Duration::from_secs(60);
+
+/// The longest of these waits. Everything is made anew for that.
+const LONGEST_READ_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+/// What works for one login of this phone. A clone is the same.
+///
+/// Once the login is over, or while everything rests
+/// ([`Online::rest`](super::Online::rest)), the calls fail and the streams
+/// end. Nobody should keep it for longer than that: it holds the archive
+/// open. So there is [`Online::with`](super::Online::with) for a call, and
+/// [`Online::follow`](super::Online::follow) for whatever goes on.
+#[derive(Clone)]
+pub struct Modules {
+    /// The account.
+    pub user_id: UserId,
+    /// This phone, and the server's modules for it.
+    pub login: Login,
+    /// The archive of the account.
+    pub archive: Arc<SqlArchive>,
+    /// What the server says about itself, as far as this phone has ever
+    /// heard. Asked for again every few minutes.
+    pub server_info: watch::Receiver<Option<ServerInfo>>,
+    /// Who the account is, and who the others are.
+    pub identity: Arc<DeviceIdentity>,
+    /// The direct chats. Their calls do not answer while another phone has
+    /// the account ([`Phase::TakeoverPending`]).
+    pub chats: Engine,
+    /// The communities. They wait for that as well.
+    pub communities: Communities,
+}
+
+/// The modules of a login at work.
+pub(super) struct AtWork {
+    modules: Modules,
+    /// When to read the direct chats again, if that did not work.
+    read_again: Timestamp,
+    /// What the direct chats go by.
+    delivery: DeliveryConfig,
+    chats: JoinHandle<()>,
+    /// Tells the direct chats not to begin any more.
+    not_now: Arc<Notify>,
+    turn: Turn,
+    others: JoinSet<()>,
+    unstored: Arc<Unstored>,
+    to_identity: Outbox<Arc<[SyncItem]>>,
+    to_chats: Outbox<Saved>,
+    to_communities: Outbox<Arc<[SyncItem]>>,
+    connected: Arc<Notify>,
+    clock: Arc<dyn Clock>,
+}
+
+/// The direct chats get from the device itself what the syncs bring. This
+/// says whether they have stored it, and `false` when they ended before that.
+type Saved = BoxFuture<'static, bool>;
+
+impl AtWork {
+    /// Puts them together for `session`, before a sync brings something for
+    /// them, and gives them what the ones before had not stored. Fails when
+    /// the device is not logged in any more.
+    pub(super) async fn begin(session: &Session, work: &Work, course: &Course) -> Result<Self> {
+        let Session {
+            user_id,
+            login,
+            archive,
+        } = session.clone();
+        let (clock, rng) = (&work.clock, &work.rng);
+        let matrix = login.device.matrix.clone();
+        let identity = Arc::new(DeviceIdentity::new(
+            matrix.clone(),
+            login.device.crypto.clone(),
+            work.account.secrets(),
+            archive.clone(),
+            clock.clone(),
+            rng.clone(),
+        ));
+
+        let host = Arc::new(work.host.clone());
+        let signaling = MatrixSignaling::new(matrix.clone(), clock.clone(), SignalingConfig::default());
+        let signaling = Arc::new(signaling);
+        let relay = OwnRelay::new(login.server.clone(), &*host, clock.clone(), rng.clone());
+        let this_phone = DeviceTarget {
+            user_id: user_id.clone(),
+            device_id: login.device_id.clone(),
+        };
+        let connector = WebRtcConnector::new(
+            this_phone,
+            signaling.clone(),
+            Arc::new(relay),
+            clock.clone(),
+            rng.clone(),
+        );
+
+        let (server_says, server_info) = watch::channel(own_server::last_known(&archive).await);
+        let delivery = delivery(server_info.borrow().as_ref());
+        // As long as nobody knows, the server is asked for one.
+        let info = server_info.clone();
+        let has_relay = move || info.borrow().as_ref().is_none_or(|info| info.relay_available);
+        let (chats, runner) = Engine::new(Deps {
+            matrix: matrix.clone(),
+            push_rules: login.device.push_rules.clone(),
+            identity: identity.clone(),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            rng: rng.clone(),
+            connectivity: host.clone(),
+            lifecycle: host,
+            signaling,
+            connector: Arc::new(connector),
+            has_relay: Arc::new(has_relay),
+            delivery,
+            link: LinkConfig::default(),
+        })?;
+
+        let parts = usir_community::Parts {
+            matrix,
+            server: login.server.clone(),
+            identity: identity.clone(),
+            contacts: Arc::new(Contacts(chats.clone())),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            rng: rng.clone(),
+        };
+        let communities = Communities::new(usir_community::Engine::new(parts, user_id.clone()));
+
+        let turn = Turn {
+            account: work.account.states(),
+            device: login.device_id.clone(),
+        };
+        let unstored = course.unstored.clone();
+        let (to_identity, for_identity) = queue(&unstored, Keeper::Identity);
+        let (to_chats, for_chats) = queue(&unstored, Keeper::Chats);
+        let (to_communities, for_communities) = queue(&unstored, Keeper::Communities);
+        let (connected, not_now) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let mut others = JoinSet::new();
+        others.spawn(keep_identity(identity.clone(), for_identity, clock.clone()));
+        others.spawn(wait_for_chats(for_chats));
+        others.spawn({
+            let driver = communities::Driver::new(communities.clone(), &login, work);
+            let turn = turn.clone();
+            async move {
+                if turn.comes().await {
+                    driver.run(for_communities).await;
+                }
+            }
+        });
+        others.spawn(own_server::keep_up(
+            login.clone(),
+            archive.clone(),
+            server_says,
+            connected.clone(),
+            work.account.clone(),
+            clock.clone(),
+        ));
+        let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
+        let mut at_work = Self {
+            read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
+            delivery,
+            chats: tokio::spawn(run_chats(runner, turn.clone(), not_now.clone())),
+            not_now,
+            turn,
+            others,
+            unstored,
+            to_identity,
+            to_chats,
+            to_communities,
+            connected,
+            clock: clock.clone(),
+            modules: Modules {
+                user_id,
+                login,
+                archive,
+                server_info,
+                identity,
+                chats,
+                communities,
+            },
+        };
+        at_work.catch_up();
+        Ok(at_work)
+    }
+
+    pub(super) fn modules(&self) -> &Modules {
+        &self.modules
+    }
+
+    /// Gives them what the ones before had not stored.
+    fn catch_up(&mut self) {
+        for Batch { position, items } in self.unstored.by(Keeper::Identity) {
+            self.to_identity.send(position, items);
+        }
+        for Batch { position, items } in self.unstored.by(Keeper::Chats) {
+            self.modules.login.device.matrix.repeat(&items);
+            self.to_chats.send(position, self.modules.chats.synced().boxed());
+        }
+        for Batch { position, items } in self.unstored.by(Keeper::Communities) {
+            self.to_communities.send(position, items);
+        }
+    }
+
+    /// A sync is over and has brought `items`.
+    pub(super) fn take(&mut self, items: Vec<SyncItem>) {
+        // They want to know of every one.
+        let saved = self.modules.chats.synced().boxed();
+        if let Some(Batch { position, items }) = self.unstored.add(items) {
+            self.to_identity.send(position, items.clone());
+            self.to_chats.send(position, saved);
+            self.to_communities.send(position, items);
+        }
+    }
+
+    /// The server is there: what waits for that can go on.
+    pub(super) fn connected(&self) {
+        self.connected.notify_one();
+    }
+
+    /// Whether they have to be made anew: the direct chats could not be read,
+    /// or go by what the server has changed since.
+    pub(super) fn is_over(&self) -> bool {
+        let is_unread = self.chats_are_unread() && self.clock.now() >= self.read_again;
+        is_unread || delivery(self.modules.server_info.borrow().as_ref()) != self.delivery
+    }
+
+    /// Whether the direct chats could not be read.
+    pub(super) fn chats_are_unread(&self) -> bool {
+        self.chats.is_finished()
+    }
+
+    /// Waits until they have stored all that the syncs have brought.
+    pub(super) async fn settled(&mut self) {
+        self.to_identity.settled().await;
+        if self.turn.has_come() {
+            self.to_communities.settled().await;
+            self.to_chats.settled().await;
+        }
+    }
+
+    /// Ends all of them. What they are in the middle of goes on with the next
+    /// ones.
+    pub(super) async fn end(self) {
+        let Self {
+            modules,
+            mut chats,
+            not_now,
+            mut others,
+            clock,
+            ..
+        } = self;
+        drop(modules);
+        others.shutdown().await;
+        // They end when nobody has them any more.
+        not_now.notify_one();
+        if timeout(&*clock, GOODBYE, &mut chats).await.is_err() {
+            chats.abort();
+            let _ = chats.await;
+        }
+    }
+}
+
+/// What the direct chats go by, as `server` keeps their messages.
+fn delivery(server: Option<&ServerInfo>) -> DeliveryConfig {
+    let mut config = DeliveryConfig::default();
+    if let Some(days) = server.and_then(|server| server.retention.dm_days) {
+        config.server_retention = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
+    }
+    config
+}
+
+/// When the direct chats and the communities of a login may work.
+#[derive(Clone)]
+struct Turn {
+    account: watch::Receiver<State>,
+    device: DeviceId,
+}
+
+impl Turn {
+    fn has_come(&self) -> bool {
+        self.account.borrow().phase == Phase::SignedIn
+    }
+
+    /// Waits until this phone has the account: until a takeover is completed
+    /// another one does, and answers in its name. `false` when the login is
+    /// over before that.
+    async fn comes(mut self) -> bool {
+        let device = &self.device;
+        let decided = |state: &State| state.phase == Phase::SignedIn || !state.is_logged_in_as(device);
+        let state = self.account.wait_for(decided).await;
+        state.is_ok_and(|state| state.is_logged_in_as(device))
+    }
+}
+
+async fn run_chats(runner: Runner, turn: Turn, not_now: Arc<Notify>) {
+    let has_come = tokio::select! {
+        biased;
+        () = not_now.notified() => false,
+        has_come = turn.comes() => has_come,
+    };
+    if has_come {
+        // When it fails they are made anew ([`AtWork::is_over`]).
+        let _ = runner.run().await;
+    }
+}
+
+/// Tells who the account is what the syncs bring.
+async fn keep_identity(identity: Arc<DeviceIdentity>, mut items: Inbox<Arc<[SyncItem]>>, clock: Arc<dyn Clock>) {
+    while let Some(items) = items.next().await {
+        for item in &*items {
+            // What is lost with that comes another way.
+            let _ = insist(&*clock, || identity.handle(item)).await;
+        }
+    }
+}
+
+async fn wait_for_chats(mut saved: Inbox<Saved>) {
+    while let Some(saved) = saved.next().await {
+        if !saved.await {
+            return;
+        }
+    }
+}
+
+/// What the communities ask the direct chats.
+struct Contacts(Engine);
+
+#[async_trait]
+impl DirectContacts for Contacts {
+    async fn registered(&self, user: &UserId) -> Result<Known> {
+        Ok(match self.0.registered(user.clone()).await? {
+            Registered::Nothing => Known::Nothing,
+            Registered::Asked(key) | Registered::Key(key) => Known::Key(key),
+            Registered::Lost => Known::Lost,
+        })
+    }
+
+    async fn blocked(&self, user: &UserId) -> Result<bool> {
+        let blocks = self.0.blocks().next().await;
+        let blocks = blocks.ok_or_else(|| UsirError::closed("the direct chats have ended"))?;
+        Ok(blocks.iter().any(|block| block.user == *user))
+    }
+}

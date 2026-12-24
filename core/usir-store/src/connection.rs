@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::Path;
+use std::thread;
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
@@ -137,10 +138,28 @@ pub(crate) fn open(path: &Path, key: &ArchiveKey, access: Access) -> Result<Conn
         return Err(UsirError::internal("archive: this SQLite is not SQLCipher"));
     }
     // The error would quote the statement, with the key in it.
-    conn.pragma_update(None, "key", key.literal().as_str())
-        .map_err(|_| UsirError::internal("archive: set the key"))?;
+    set_key(&conn, &key.literal())
+        .map_err(|e| UsirError::internal(format!("archive: set the key: {:?}", e.sqlite_error())))?;
     configure(&conn, access).map_err(|e| error("open", &e))?;
     Ok(conn)
+}
+
+/// Gives `conn` its key, in SQLCipher's notation.
+///
+/// The first thread of a process that uses SQLite also starts SQLCipher, and
+/// SQLite lets the others in a moment before that is done
+/// (`SQLITE_EXTRA_INIT`). A key that comes in between is refused, and taken a
+/// moment later. That the archives wait for each other would not be enough:
+/// the first user can be matrix-sdk with a database of its own.
+pub(crate) fn set_key(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    const ATTEMPTS: u32 = 1000;
+    for _ in 1..ATTEMPTS {
+        if conn.pragma_update(None, "key", key).is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    conn.pragma_update(None, "key", key)
 }
 
 fn configure(conn: &Connection, access: Access) -> rusqlite::Result<()> {
@@ -197,6 +216,10 @@ fn unreadable(why: &str) -> UsirError {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use usir_testkit::platform::SeededRng;
 
     use super::*;
@@ -252,6 +275,38 @@ mod tests {
             assert_eq!((err.kind, err.code.as_str()), (ErrorKind::Internal, codes::UNREADABLE));
         }
         assert!(open(&path, &key, Access::Read).is_ok());
+    }
+
+    /// Every process has only one first time, and a thread rarely comes at the
+    /// wrong moment, hence so many of both.
+    #[test]
+    fn a_key_is_taken_while_another_thread_starts_sqlcipher() {
+        const NAME: &str = "connection::tests::a_key_is_taken_while_another_thread_starts_sqlcipher";
+        const IS_CHILD: &str = "USIR_STORE_FIRST_USE";
+        const THREADS: usize = 16;
+        if env::var_os(IS_CHILD).is_none() {
+            let app = env::current_exe().unwrap();
+            for _ in 0..100 {
+                let mut child = Command::new(&app);
+                let ended = child.args(["--exact", NAME]).env(IS_CHILD, "1").output().unwrap();
+                assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stdout));
+            }
+            return;
+        }
+        let key = ArchiveKey::generate(&SeededRng::new(1)).literal();
+        let ready = AtomicUsize::new(0);
+        thread::scope(|threads| {
+            for _ in 0..THREADS {
+                threads.spawn(|| {
+                    ready.fetch_add(1, Ordering::SeqCst);
+                    while ready.load(Ordering::SeqCst) < THREADS {
+                        thread::yield_now();
+                    }
+                    let conn = Connection::open_in_memory().unwrap();
+                    set_key(&conn, &key).unwrap();
+                });
+            }
+        });
     }
 
     /// The key never ends up in an error or a log.

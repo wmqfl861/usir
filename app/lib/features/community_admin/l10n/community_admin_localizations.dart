@@ -333,6 +333,12 @@ abstract class CommunityAdminLocalizations {
   /// **'对方被这个社群拉黑了，要先解除拉黑。'**
   String get adminErrorBanned;
 
+  /// Why somebody cannot be invited: the operator of the user's server has blocked their server, or the two are not connected.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不和这个账号的服务器来往，邀请不了。'**
+  String get adminErrorServerBlocked;
+
   /// Why invitations stopped: the server limits how much is handed over in a day.
   ///
   /// In zh, this message translates to:
@@ -870,14 +876,26 @@ abstract class CommunityAdminLocalizations {
   /// Row on the page adminManage, and title of the page that it opens.
   ///
   /// In zh, this message translates to:
-  /// **'名称和简介'**
+  /// **'头像、名称和简介'**
   String get adminProfile;
 
   /// On the page adminProfile.
   ///
   /// In zh, this message translates to:
-  /// **'名称和简介都不加密。有社群链接的人看得到名称，上架以后，别人在社群目录里两样都看得到。'**
+  /// **'头像、名称和简介都不加密。有社群链接的人看得到头像和名称，上架以后，别人在社群目录里都看得到。'**
   String get adminProfileText;
+
+  /// Shown for a moment once the community has another picture.
+  ///
+  /// In zh, this message translates to:
+  /// **'头像换好了'**
+  String get adminPictureChanged;
+
+  /// Shown for a moment once the community has no picture any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'头像去掉了'**
+  String get adminPictureRemoved;
 
   /// Below the three ways to join, in a community that anyone can join.
   ///
