@@ -292,7 +292,7 @@ impl Import<'_> {
         let chat = match (ours.map(|ours| Chat::from_record(&ours)), Chat::from_record(&theirs)) {
             (Some(Some(ours)), Some(theirs)) if ours.is_with_another(&theirs) => return Ok(None),
             (Some(Some(mut ours)), Some(theirs)) => {
-                let lacks_the_past = ours.is_found || ours.registration.is_none();
+                let lacks_the_past = ours.is_found;
                 ours.take_in(theirs);
                 if lacks_the_past {
                     self.catch_up(&mut ours).await?;

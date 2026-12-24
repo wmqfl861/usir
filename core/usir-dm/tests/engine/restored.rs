@@ -21,6 +21,7 @@ use usir_types::{Clock, ConversationId, CryptoGateway, ErrorKind, EventId, RoomI
 
 use crate::network::{Call, Fault};
 use crate::peers::{key_phone, rotate};
+use crate::requests::ask_twice;
 use crate::trust::message;
 use crate::world::{Phone, World, note_of, room_of, said, start, start_with, talking, written};
 
@@ -680,6 +681,39 @@ fn a_record_that_cannot_be_right_does_not_count() {
 
 /// The server held the record back at first. It comes while the user is
 /// about to choose somebody else.
+/// The clock of the phone before was ahead of the one of this phone.
+#[test]
+fn what_the_user_confirms_counts_as_later_than_the_record() {
+    let (mut world, alice, bob, chat) = talking();
+    let ahead = world.clock.now().saturating_add(DAY).as_millis();
+    let mut record = world.peer_record(&alice, &chat).unwrap();
+    record["updated_ts"] = ahead.into();
+    let sealed = seal(&mut world, &alice, &chat, record);
+    put_record(&world, &alice.user, &chat, Some(sealed));
+    let alice = restored(&mut world, alice, &[&bob]);
+    world.reset_identity(&bob.client());
+    world.check_elsewhere(&alice, &bob.user);
+    world.confirm(&alice, &bob.user);
+    let record = world.peer_record(&alice, &chat).unwrap();
+    assert_eq!(record["peer_master_key"], written(&world.master_key(&bob.user)));
+    assert!(record["updated_ts"].as_i64().unwrap() > ahead);
+}
+
+/// The app was closed before it had checked the peer.
+#[test]
+fn the_peer_of_a_found_chat_is_checked_at_the_latest_when_the_user_opens_it() {
+    let (mut world, alice, bob, chat) = talking();
+    world.server.replace_identity(&bob.user).unwrap();
+    let mut alice = world.blank_phone(alice, &[]);
+    let gate = alice.network.hold(Call::CheckContact);
+    world.sync(&alice);
+    world.restart(&mut alice);
+    drop(gate);
+    assert_eq!(alerts(&alice, &chat), []);
+    world.check_peer(&alice, &chat).unwrap();
+    assert_eq!(alerts(&alice, &chat), [ChatAlert::IdentityChanged]);
+}
+
 #[test]
 fn a_record_that_comes_late_says_who_the_peer_is() {
     let (mut world, alice, bob, chat) = talking();
@@ -1275,6 +1309,50 @@ fn a_chat_that_the_backup_brings_is_looked_for_no_more() {
     world.give_record_key(&alice);
     assert_eq!(world.found(&alice), BTreeSet::new());
     assert_eq!(world.messages(&alice, &chat), said(&[("alice", "Hello")]));
+}
+
+/// The user deleted a chat on the phone before, which could not leave the
+/// room any more.
+#[test]
+fn a_chat_that_was_deleted_goes_unless_the_user_went_on_with_it() {
+    for goes_on in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        world.set_online(&alice, false);
+        world.delete(&alice, &chat).unwrap();
+        let rows = world.backup(&alice);
+        let mut alice = restored(&mut world, alice, &[&bob]);
+        assert_eq!(alice.state(&chat), Some(ChatState::Active));
+        if goes_on {
+            world.send(&alice, &chat, "Hello").unwrap();
+        }
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync_all(&[&alice, &bob]);
+        assert_eq!(alice.state(&chat).is_some(), goes_on);
+        let shown = if goes_on {
+            ChatState::Active
+        } else {
+            ChatState::PeerLeft
+        };
+        assert_eq!(bob.state(&chat), Some(shown));
+    }
+}
+
+/// The phone before showed a later request of the same account in place of
+/// this one. The user accepted this one on another phone since.
+#[test]
+fn a_request_that_was_set_aside_does_not_end_the_chat() {
+    let mut world = World::new();
+    let (alice, bob) = (world.device("alice"), world.phone("bob"));
+    let (room, _) = ask_twice(&mut world, &alice, &bob);
+    let rows = world.backup(&bob);
+    let (client, joined) = (bob.client(), room.clone());
+    world.call(async move { client.join(&joined).await.unwrap() });
+    let mut bob = restored(&mut world, bob, &[]);
+    let chat = ConversationId::of_direct_chat(&room);
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    world.import(&mut bob, &rows, ImportSource::File);
+    world.sync(&bob);
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
 }
 
 /// The server shows an earlier record than the last one.

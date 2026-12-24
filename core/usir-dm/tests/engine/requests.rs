@@ -434,7 +434,7 @@ fn malformed_requests_are_dropped() {
 }
 
 /// Alice asks Bob twice. The two rooms, and the chat that shows.
-fn ask_twice(world: &mut World, alice: &Arc<FakeMatrixClient>, bob: &Phone) -> (RoomId, ConversationId) {
+pub fn ask_twice(world: &mut World, alice: &Arc<FakeMatrixClient>, bob: &Phone) -> (RoomId, ConversationId) {
     let rooms = ["Hello", "Hello again"].map(|note| {
         let room = world.invite(alice, &bob.user);
         world.send_request(alice, &bob.user, &room, note);
