@@ -77,6 +77,7 @@ class Target:
 @pytest.fixture
 def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Target:
     monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     (tmp_path / "Cargo.lock").write_text(LOCK, encoding="utf-8")
     return Target(tmp_path / "target")
 
@@ -120,6 +121,7 @@ def test_what_is_ours_goes(target: Target) -> None:
     _prune(target)
     left = [str(p.relative_to(target.root)) for p in target.root.rglob("*") if p.is_file()]
     assert sorted(left) == [
+        ".cached-units",
         "debug/.cargo-lock",
         f"debug/.fingerprint/syn-{_unit(3)}/invoked.timestamp",
         f"debug/deps/libsyn-{_unit(3)}.so",
@@ -159,7 +161,35 @@ def test_downloads_of_other_versions_go(target: Target, tmp_path: Path) -> None:
     ]
 
 
+def test_a_build_that_compiled_a_crate_is_worth_a_cache(target: Target, tmp_path: Path) -> None:
+    output = tmp_path / "output"
+
+    def compiled() -> str:
+        output.unlink(missing_ok=True)
+        _prune(target)
+        return output.read_text(encoding="utf-8")
+
+    source = f"/r/registry/src/{INDEX}/serde-1.0.228"
+    target.crate("debug", "serde", 1, source)
+    target.file(f"debug/.fingerprint/serde-{_unit(1)}/lib-serde", "fingerprint 1")
+    assert compiled() == "compiled=true\n"
+    # The next build starts from that cache. Our own crates are compiled each time.
+    target.crate("debug", "usir-matrix", 2, "/w/core/usir-matrix")
+    target.file(f"debug/.fingerprint/usir-matrix-{_unit(2)}/lib-usir_matrix", "fingerprint 2")
+    target.file(f"debug/.fingerprint/serde-{_unit(1)}/invoked.timestamp", "later")
+    assert compiled() == "compiled=false\n"
+    # The same version with another feature is a unit of its own.
+    target.crate("debug", "serde", 3, source)
+    target.file(f"debug/.fingerprint/serde-{_unit(3)}/lib-serde", "fingerprint 3")
+    assert compiled() == "compiled=true\n"
+    assert compiled() == "compiled=false\n"
+    # Compiled again in its old place, because something else has changed for it.
+    target.file(f"debug/.fingerprint/serde-{_unit(1)}/lib-serde", "fingerprint 4")
+    assert compiled() == "compiled=true\n"
+
+
 def test_a_job_that_built_nothing_is_fine(target: Target, capsys: pytest.CaptureFixture) -> None:
     _prune(target)
     assert "nothing to prune" in capsys.readouterr().out
+    assert not (target.root.parent / "output").exists(), "there is nothing to cache either"
     assert prune_cargo_target.main(["prune_cargo_target.py"]) == 2

@@ -77,7 +77,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: bindings-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: bindings-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: bindings-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: bindings are up to date
         run: tools/gen_ffi.sh --check
@@ -88,11 +88,12 @@ jobs:
         # By their directory: with --tags Flutter compiles every other test as well.
         working-directory: app
         run: flutter test test/host_core
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index

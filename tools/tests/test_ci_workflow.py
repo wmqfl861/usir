@@ -70,8 +70,9 @@ def test_no_commit_of_main_goes_unchecked() -> None:
 
 
 def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> None:
-    """All caches together may take 10 GB. A run with a new lock file starts from the cache of
-    the one before, but never from what another toolchain compiled: it cannot use that."""
+    """All caches together may take 10 GB. A run starts from the newest cache of its kind, but
+    never from what another toolchain compiled: it cannot use that. main saves the next one when
+    a run had to compile something that the cache did not have."""
     read, written = set(), set()
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
@@ -84,15 +85,14 @@ def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> Non
                 if step["uses"].startswith("actions/cache/restore@"):
                     family = step["with"]["restore-keys"]
                     assert re.search(r"-\$\{\{ hashFiles\('[^']+/rust-toolchain.toml'\) \}\}-$", family)
-                    lock = f"{Path(target).parent}/Cargo.lock"
-                    assert step["with"]["key"] == f"{family}${{{{ hashFiles('{lock}') }}}}"
+                    assert step["with"]["key"] == f"{family}${{{{ github.run_id }}}}"
                     restored[f"${{{{ steps.{step.get('id')}.outputs.cache-primary-key }}}}"] = family
                     read.add(family)
                 else:
                     assert step["uses"].startswith("actions/cache/save@")
                     assert before["run"] == f"tools/ci/prune_cargo_target.py {target}"
-                    assert before["if"] == step["if"]
-                    assert "github.ref == 'refs/heads/main'" in step["if"]
+                    assert before["if"] == "github.ref == 'refs/heads/main'"
+                    assert step["if"] == f"steps.{before['id']}.outputs.compiled == 'true'"
                     written.add(restored[step["with"]["key"]])
     # A job that only reads, such as those of integration.yml, reads what another one keeps.
     assert read == written
@@ -231,13 +231,29 @@ def test_the_ios_build_asks_twice_for_a_machine() -> None:
 
 
 PACKAGES = ROOT / "tools" / "ci" / "mobile-packages.sh"
+LOCK = """version = 4
+
+[[package]]
+name = "serde"
+version = "{serde}"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "usir-core"
+version = "0.0.0"
+dependencies = [
+ {ours}
+]
+"""
 
 
-def _commit(repo: Path, path: str) -> str:
-    """Changes the file at the path and commits that. Returns the commit."""
+def _commit(repo: Path, path: str, text: str | None = None) -> str:
+    """Writes the text, or one character more, into the file and commits that. Returns the
+    commit."""
     file = repo / path
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(f"{file.read_text(encoding='utf-8') if file.exists() else ''}.", encoding="utf-8")
+    before = file.read_text(encoding="utf-8") if file.exists() else ""
+    file.write_text(f"{before}." if text is None else text, encoding="utf-8")
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.org"]
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", path], check=True)
@@ -246,34 +262,37 @@ def _commit(repo: Path, path: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("event", "cache_hit", "passed", "wanted", "packages"),
+    ("event", "passed", "wanted", "packages"),
     [
         # After a merge: what changed since the run that passed last, not only the merge.
-        ("push", "true", "before the code", "", False),
-        ("push", "true", "before the packing", "", True),
-        # The run that fills the cache has to build everything.
-        ("push", "false", "before the code", "", True),
-        ("push", "", "before the code", "", True),
+        ("push", "before the code", "", False),
+        ("push", "before the crates", "", True),
+        ("push", "before the packing", "", True),
         # When nobody knows what the last run covered.
-        ("push", "true", "", "", True),
-        ("push", "true", "0" * 40, "", True),
-        ("schedule", "true", "before the code", "", True),
-        ("workflow_dispatch", "true", "before the code", "true", True),
-        ("workflow_dispatch", "true", "before the packing", "false", False),
+        ("push", "", "", True),
+        ("push", "0" * 40, "", True),
+        ("schedule", "before the code", "", True),
+        ("workflow_dispatch", "before the code", "true", True),
+        ("workflow_dispatch", "before the packing", "false", False),
     ],
 )
 def test_when_the_phones_packages_are_built(
-    tmp_path: Path, event: str, cache_hit: str, passed: str, wanted: str, packages: bool
+    tmp_path: Path, event: str, passed: str, wanted: str, packages: bool
 ) -> None:
     origin, clone = tmp_path / "origin", tmp_path / "clone"
     subprocess.run(["git", "init", "-q", str(origin)], check=True)
     # GitHub gives out any commit.
     allow = ["config", "uploadpack.allowAnySHA1InWant", "true"]
     subprocess.run(["git", "-C", str(origin), *allow], check=True)
-    commits = {"before the packing": _commit(origin, "app/lib/main.dart")}
+    commits = {}
+    _commit(origin, "core/Cargo.lock", LOCK.format(serde="1.0.227", ours='"serde",'))
+    commits["before the packing"] = _commit(origin, "app/lib/main.dart")
     _commit(origin, "app/android/app/build.gradle.kts")
-    commits["before the code"] = _commit(origin, "app/rust_builder/pubspec.yaml")
+    commits["before the crates"] = _commit(origin, "app/rust_builder/pubspec.yaml")
+    lock = LOCK.format(serde="1.0.228", ours='"serde",')
+    commits["before the code"] = _commit(origin, "core/Cargo.lock", lock)
     _commit(origin, "core/usir-core/src/lib.rs")
+    _commit(origin, "core/Cargo.lock", lock.replace('"serde",', '"serde",\n "usir-types",'))
     # As actions/checkout does it: the last commit only.
     subprocess.run(["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)], check=True)
 
@@ -282,7 +301,7 @@ def test_when_the_phones_packages_are_built(
     gh.chmod(0o755)
     output = tmp_path / "output"
     subprocess.run(
-        [str(PACKAGES), cache_hit],
+        [str(PACKAGES)],
         cwd=clone,
         env={
             "PATH": f"{tmp_path}:/usr/bin:/bin",
@@ -306,14 +325,13 @@ def test_what_says_how_the_app_is_packed_is_there() -> None:
     assert [path for path in paths if path and not (ROOT / path).exists()] == []
 
 
-def test_only_a_phone_build_with_packages_saves_its_caches() -> None:
-    """A cache is never written again: what the first run did not compile, all others would."""
-    for job in ("android", "ios"):
-        steps = _mobile_build()[job]["steps"]
-        saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
-        assert saves
-        for step in saves:
-            assert "steps.packages.outputs.packages == 'true'" in step["if"]
+def test_only_a_build_of_the_packages_keeps_what_gradle_downloads() -> None:
+    """Its cache goes by the files that ask for the downloads, and is never written again: what
+    the first run did not need, all later ones would download."""
+    steps = _mobile_build()["android"]["steps"]
+    saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+    (gradle,) = (step for step in saves if "~/.gradle/" in step["with"]["path"])
+    assert "steps.packages.outputs.packages == 'true'" in gradle["if"]
 
 
 def _told(args: list[str]) -> str:

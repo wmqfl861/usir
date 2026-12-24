@@ -5,9 +5,9 @@
 # evidence for G0, and a failure on main opens an issue for the integration
 # on-call.
 #
-# After a merge it is mostly the tests alone, a quarter of an hour. The packages
-# come with them at night, by hand, and when a merge changes how the app is
-# packed or its dependencies (tools/ci/mobile-packages.sh).
+# After a merge it is mostly the tests alone: 15 minutes for Android, 20 for
+# iOS. The packages come with them at night, by hand, and when a merge changes
+# how the app is packed or its dependencies (tools/ci/mobile-packages.sh).
 #
 #   android  on an x86_64 emulator with KVM the self-check of the core
 #            library, the smoke test of the app on the mock core and the
@@ -105,6 +105,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
+      - &packages
+        id: packages
+        name: the packages too, or only the tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.packages }}
+        run: tools/ci/mobile-packages.sh
       - name: toolchains, and the emulator meanwhile
         # Its camera looks at a QR code.
         timeout-minutes: 20
@@ -124,15 +131,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-
-      - &packages
-        id: packages
-        name: the packages too, or only the tests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WANTED: ${{ inputs.packages }}
-        run: tools/ci/mobile-packages.sh "${{ steps.cache.outputs.cache-hit }}"
       - name: dependencies
         working-directory: app
         run: flutter pub get
@@ -252,11 +252,12 @@ jobs:
           path: ${{ runner.temp }}/usir-measure-arm64-v8a.apk
           if-no-files-found: error
           retention-days: 14
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.packages.outputs.packages == 'true' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.packages.outputs.packages == 'true' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index
@@ -289,18 +290,13 @@ jobs:
     steps: &ios_steps
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
-      - name: toolchains, and a simulator meanwhile
-        timeout-minutes: 20
+      - *packages
+      - name: toolchains
         run: |
-          tools/ci/ios_simulator.py >"$RUNNER_TEMP/simulator" 2>"$RUNNER_TEMP/boot.log" &
           (cd core && rustup toolchain install && rustc -vV)
           tools/ci/install-flutter.sh
           xcodebuild -version
           pod --version
-          wait $! || started=$?
-          cat "$RUNNER_TEMP/boot.log"
-          echo "SIMULATOR=$(cat "$RUNNER_TEMP/simulator")" >> "$GITHUB_ENV"
-          exit "${started:-0}"
       - id: cache
         uses: actions/cache/restore@v6
         with:
@@ -308,9 +304,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-
-      - *packages
       - name: system libraries of the core library
         if: steps.packages.outputs.packages == 'true'
         # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
@@ -323,6 +318,13 @@ jobs:
       - name: dependencies
         working-directory: app
         run: flutter pub get
+      - name: start a simulator
+        # After the toolchains, not meanwhile as on Android: it keeps the three processors
+        # busy for minutes, and unpacking Flutter then took five of them instead of one.
+        timeout-minutes: 15
+        run: |
+          udid=$(tools/ci/ios_simulator.py)
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: self-check on the simulator
         timeout-minutes: 45
         working-directory: app
@@ -408,11 +410,12 @@ jobs:
           name: ios-simulator-package
           path: ${{ runner.temp }}/Runner-simulator.zip
           retention-days: 14
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.packages.outputs.packages == 'true' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.packages.outputs.packages == 'true' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index
