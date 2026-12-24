@@ -27,9 +27,9 @@
   - 草稿（`draft.rs`）：存在存档里，删掉会话时一起删，不进备份。
   - 哪些会话正开着（`on_screen.rs`）：打开页面时记下，离开时去掉。推送来的消息在正看着的会话里，WP9 就不弹通知（`Core::is_on_screen`）。
   - 文字里 @ 的人在哪几个字上（`mentions.rs`）：约定是 `contracts/events/community/field.org.usir.mentions.schema.json`。
-  - 私聊那一半是 WP5 写的（`chat.rs`），接的是同样两个接口（`Timeline` 和 `Backend`）。频道里还在等 WP3 的是发送、撤回、删除和附件；接上以前答 `Unsupported`。转发到频道、转发图片和文件跟着它们接上。
+  - 私聊那一半是 WP5 写的（`chat.rs`），接的是同样两个接口（`Timeline` 和 `Backend`）。频道里还在等 WP3 的是发送、撤回和删除；接上以前答 `Unsupported`。转发到频道、转发图片和文件跟着它们接上。
 - 图片、语音和文件在手机上怎样存，`core/usir-store/`（存档本身是 WP3 的，这一块商定由 WP8 写，ADR 0038）：每个文件一把密钥，内容加密放在存档的目录里，属于哪条消息、还差哪一步、每个会话占了多少空间记在存档的数据库里；跟着消息、会话和清理一起删，断了可以接着写。写和删在单独的线程上，写着大文件也不耽误收消息（[验证 08](../verification/08-local-archive.md)）。和服务器之间的上传、下载、声明、确认和放掉也有了（`core/usir-matrix/src/media.rs`、`core/usir-core/src/server/`），真的和假的服务器跑同一套测试。
-- 把消息里的图片、语音和文件从服务器取到手机上，`core/usir-media/`（新的 crate，私聊和频道共用）：从消息里读出文件在哪里、怎样解密，边收边解密写进存档，和消息里的哈希对过才算数；几个同时来，断了自己再试，图片先来小图；解开图片之前先看它有多少像素。登录后的那一套和会话页还没有用上它，是下一个 PR。
+- 把消息里的图片、语音和文件从服务器取到手机上，`core/usir-media/`（新的 crate，私聊和频道共用）：从消息里读出文件在哪里、怎样解密，边收边解密写进存档，和消息里的哈希对过才算数；几个同时来，断了自己再试，图片先来小图；解开图片之前先看它有多少像素。没有网时先等着，消息撤回了就停下。登录后的那一套里有它一份（`usir_core::online::Modules::media`）；频道、私聊和群文件从 `core/usir-ffi/src/conversation/files.rs` 用它：列表里的小图自己来，别的由用户点了才来，能打开、另存、存进相册。
 - 会话页 `app/lib/features/conversation/`，私聊和频道共用，对着 Mock 核心：
   - 两头都能长、中间内容变动时画面不跳的消息列表（`anchored_list.dart`），一万条消息时只建屏幕上的那几十行。消息按窗口取，快到头时提前取，取不到时点一下再试（`loaded_window.dart`）。
   - 日期线、新消息的线、同一个人连着发的几条算一组等规则（`timeline.dart`）。断网期间来的消息太多、手机上缺了一段时，线先画在缺口上面，缺的取来以后画在第一条没读过的上面，在屏幕上的位置不动；还没有取来、没有人看到过的，不会跟着下面的算成已读。
@@ -109,8 +109,8 @@
 
 ## 下一步
 
-- 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。还没有接上的是频道里的发送、撤回和删除，附件，换头像，接上一处走一处。
-- 附件整块（手机上怎样存、上传、下载、图片处理、头像、存储空间）由 WP8 写，WP3 审，做法见 [ADR 0038](../adr/0038-files-of-messages.md)。接口（#1153）、手机上的加密存放（#1183）、和服务器之间的传送（#1213）做完了，从服务器下载的那一半写好了，还没有接到会话页上。接着依次是：接上，频道里别人发的看得到；图片处理和上传，和 WP3 的发送队列接上；头像，存储空间的统计和清理，删了以后把空间还给手机。
+- 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。还没有接上的是频道里的发送、撤回和删除，发图片和文件，换头像，接上一处走一处。
+- 附件整块（手机上怎样存、上传、下载、图片处理、头像、存储空间）由 WP8 写，WP3 审，做法见 [ADR 0038](../adr/0038-files-of-messages.md)。接口（#1153）、手机上的加密存放（#1183）、和服务器之间的传送（#1213）做完了，从服务器下载、在会话页和群文件里看得到打得开，也做完了。接着依次是：图片处理和上传，和 WP3 的发送队列接上；没有带小图的大图，到那时由自己的手机缩小；头像，存储空间的统计和清理，删了以后把空间还给手机。
 - 两个人的场景接着走到频道里互相发消息：先是文字，再是图片；私聊里的图片等上传接上。
 
 ## 已经达到的验收标准
@@ -125,6 +125,7 @@
 - 语音录好才发送，可以取消，播放时显示进度：`app/test/features/conversation/voice_test.dart`。麦克风和扬声器要在真机上看，见下面的“要在真机上看的”。
 - 图片、语音和文件在手机上加密存放，从存储里看不出内容、名字和密钥；断在哪一步都不丢说过写完的，也不留下没人要的：`core/usir-store/tests/files.rs`、`core/usir-store/src/chunks.rs`、`core/usir-store/tests/like_memory.rs`。
 - 从服务器来的文件不是消息里说的那一个，就不会成为这条消息的文件；断了、服务器忙时自己再试；手机存不下时说得出来，也不留下一半：`core/usir-media/tests/files/`。
+- 频道、私聊和群文件里，别人发的图片、语音和文件看得到、打得开、存得下；没有网时等着，网回来自己接着来；离开会话、停下来、重新登录都不丢：`core/usir-ffi/src/conversation/channel/tests/files.rs`、`core/usir-ffi/src/conversation/chat/tests.rs`、`core/usir-ffi/src/communities/tests/engine/files.rs`。另一台服务器上的人发的图片，对着两台真服务器取得到：`core/usir-core/tests/devserver/files.rs`。
 - 八种发送状态和三种传送方式在界面上可以区分：`app/test/features/conversation/conversation_pictures_test.dart`。
 - 传送设置四种组合下的界面：询问，等待并说明原因，或者不询问：`app/test/features/conversation/conversation_view_test.dart`。
 - 对方不在线时可以叫对方上线，发之前写明提醒里有什么、经过哪里；一小时里次数用完了也写明：`app/test/features/conversation/conversation_view_test.dart`、`app/test/features/messages/private_chat_page_test.dart`。

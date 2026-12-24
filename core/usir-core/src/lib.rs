@@ -24,6 +24,7 @@ pub mod channels;
 pub mod content;
 mod devices;
 mod disk;
+pub mod files;
 mod host;
 mod key_backup;
 pub mod login;

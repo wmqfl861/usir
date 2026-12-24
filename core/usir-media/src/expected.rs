@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use futures::future::{AbortHandle, AbortRegistration};
 use tokio::sync::watch;
+use usir_types::archive::ArchiveChange;
 use usir_types::{ConversationId, ErrorKind, MessageId, Timestamp, UsirError};
 
 use crate::codes::NOT_AS_SENT;
@@ -22,9 +23,9 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 /// The longest of these waits, also when the server asks for a longer one.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
-/// How many small versions wait at most. The user has scrolled past the older
-/// ones long ago.
-const SMALL_ONES_WAITING: usize = 60;
+/// How many files wait at most that only lists ask for. The user has scrolled
+/// past the older ones long ago.
+const FOR_LISTS_WAITING: usize = 60;
 
 /// One of the two files of a message.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -101,6 +102,15 @@ impl Lane {
     }
 }
 
+/// Who asks for a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// The user, who waits until it has come.
+    User,
+    /// A list with an image in it, for as long as that is on the screen.
+    List,
+}
+
 /// The files of messages that are to come to this phone, and why others did
 /// not. Whoever has the login keeps this: [`Media`](crate::Media) is made anew
 /// several times within one, and each goes on with what the one before had
@@ -136,8 +146,11 @@ pub(crate) struct Files {
 
 struct Coming {
     lane: Lane,
-    /// The more, the later it was asked for.
+    for_whom: Asks,
+    /// Which one it is of all that were asked for so far.
     number: u64,
+    /// The more, the later it was asked for.
+    turn: u64,
     /// How often it did not come.
     failures: u32,
     /// Not before this.
@@ -172,8 +185,32 @@ impl Files {
         }
     }
 
+    /// The network has gone or is back. What was on its way does not come any
+    /// more, and everything has all of its tries before it.
+    pub(crate) fn begin_anew(&mut self) {
+        for coming in self.coming.values_mut() {
+            if let Some(at_work) = coming.at_work.take() {
+                at_work.abort();
+            }
+            coming.progress.send_replace(Progress::default());
+            (coming.failures, coming.from) = (0, None);
+        }
+    }
+
     pub(crate) fn is_coming(&self, which: &Which) -> bool {
         self.coming.contains_key(which)
+    }
+
+    /// The files that are coming of the messages that `change` is about.
+    pub(crate) fn concerned(&self, change: &ArchiveChange) -> Vec<Which> {
+        let is_concerned = |which: &&Which| match change {
+            ArchiveChange::MessageUpdated { conversation, id } | ArchiveChange::MessageDeleted { conversation, id } => {
+                which.conversation == *conversation && which.message == *id
+            }
+            ArchiveChange::ConversationDeleted { id } => which.conversation == *id,
+            _ => false,
+        };
+        self.coming.keys().filter(is_concerned).cloned().collect()
     }
 
     /// How `which` is, unless nobody has asked for it or it has come.
@@ -197,16 +234,22 @@ impl Files {
         self.coming.get(which).map(|coming| coming.progress.subscribe())
     }
 
-    /// `which` is to come, unless it is on its way.
-    pub(crate) fn ask(&mut self, which: Which, lane: Lane) -> bool {
-        if self.is_coming(&which) {
+    /// `which` is to come, unless it is on its way already. One that only a
+    /// list has asked for so far takes its turn anew.
+    pub(crate) fn ask(&mut self, which: Which, lane: Lane, for_whom: Asks) -> bool {
+        self.asked += 1;
+        if let Some(coming) = self.coming.get_mut(&which) {
+            if coming.for_whom == Asks::List {
+                (coming.for_whom, coming.turn) = (for_whom, self.asked);
+            }
             return false;
         }
         self.missing.remove(&which);
-        self.asked += 1;
         let coming = Coming {
             lane,
+            for_whom,
             number: self.asked,
+            turn: self.asked,
             failures: 0,
             from: None,
             at_work: None,
@@ -217,12 +260,12 @@ impl Files {
         true
     }
 
-    /// Drops the small version that was asked for first, when too many wait.
+    /// Drops the one that a list asked for first, when too many wait.
     fn forget_old_ones(&mut self) {
-        let waits = |(which, coming): &(&Which, &Coming)| which.is_small && coming.at_work.is_none();
+        let waits = |(_, coming): &(&Which, &Coming)| coming.for_whom == Asks::List && coming.at_work.is_none();
         let waiting = || self.coming.iter().filter(waits);
-        if waiting().count() > SMALL_ONES_WAITING
-            && let Some((oldest, _)) = waiting().min_by_key(|(_, coming)| coming.number)
+        if waiting().count() > FOR_LISTS_WAITING
+            && let Some((oldest, _)) = waiting().min_by_key(|(_, coming)| coming.turn)
         {
             let oldest = oldest.clone();
             self.coming.remove(&oldest);
@@ -238,9 +281,9 @@ impl Files {
         coming.is_some()
     }
 
-    /// The next one to bring in `lane`, if there is a place for it: first the
-    /// files, in the order in which they were asked for, and then the small
-    /// versions, the last one first, which the user looks at now.
+    /// The next one to bring in `lane`, if there is a place for it: first what
+    /// the user has asked for, in that order, and then what is for lists, the
+    /// last one first, which the user looks at now.
     pub(crate) fn next(&mut self, lane: Lane, now: Timestamp) -> Option<Job> {
         let in_lane = |coming: &&mut Coming| coming.lane == lane;
         let at_work = self.coming.values_mut().filter(in_lane);
@@ -250,9 +293,9 @@ impl Files {
         let may_come = |(_, coming): &(&Which, &mut Coming)| {
             coming.lane == lane && coming.at_work.is_none() && coming.from.is_none_or(|from| from <= now)
         };
-        let turn = |(which, coming): &(&Which, &mut Coming)| match which.is_small {
-            false => coming.number,
-            true => u64::MAX - coming.number,
+        let turn = |(_, coming): &(&Which, &mut Coming)| match coming.for_whom {
+            Asks::User => coming.turn,
+            Asks::List => u64::MAX - coming.turn,
         };
         let (which, coming) = self.coming.iter_mut().filter(may_come).min_by_key(turn)?;
         let (stops, stopped) = AbortHandle::new_pair();
@@ -321,11 +364,11 @@ mod tests {
         let which = Which::of(&ConversationId::new("chat"), &MessageId::new("message"), false);
         let now = Timestamp::from_millis(0);
         let mut files = Files::default();
-        files.ask(which.clone(), Lane::Other);
+        files.ask(which.clone(), Lane::Other, Asks::User);
         let old = files.next(Lane::Other, now).unwrap();
         files.give_up(&which);
         assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
-        files.ask(which.clone(), Lane::Other);
+        files.ask(which.clone(), Lane::Other, Asks::User);
         let new = files.next(Lane::Other, now).unwrap();
         assert!(!files.settle(&which, old.number(), Outcome::Gone, now));
         assert_eq!(files.state(&which), Some(State::Coming));

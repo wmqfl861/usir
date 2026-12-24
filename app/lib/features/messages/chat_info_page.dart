@@ -10,6 +10,7 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../common/common.dart';
+import '../conversation/opened_conversation.dart';
 import '../reports/l10n/reports_localizations.dart';
 import '../reports/operator_report_page.dart';
 import '../reports/operator_subject.dart';
@@ -51,7 +52,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
     try {
       await conversation.setMuted(muted: muted);
     } finally {
-      conversation.dispose();
+      conversation.letGo();
     }
   });
 

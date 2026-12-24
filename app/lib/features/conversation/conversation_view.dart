@@ -53,7 +53,7 @@ class ConversationView extends StatelessWidget {
     this.onForward,
     this.onReport,
     this.nudge,
-    this.describe = errorText,
+    this.describe = fileErrorText,
     this.notices,
     this.above,
     this.commands,

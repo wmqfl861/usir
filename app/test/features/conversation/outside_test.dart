@@ -342,15 +342,12 @@ void main() {
       conversation.error = null;
       phone.fileError = const UsirError(
         kind: ErrorKind.internal,
-        code: SystemErrorCodes.fileUnreadable,
+        code: SystemErrorCodes.fileNotWritten,
         message: 'mock error for tests',
       );
       await tapOn(tester, _row('file'));
       expect(find.textContaining('空间'), findsNothing);
-      expect(
-        find.textContaining(SystemErrorCodes.fileUnreadable),
-        findsOneWidget,
-      );
+      expect(find.textContaining('文件没有存成'), findsOneWidget);
       expect(phone.written, isEmpty);
 
       phone.fileError = null;

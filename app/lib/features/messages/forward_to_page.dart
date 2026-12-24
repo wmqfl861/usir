@@ -24,6 +24,7 @@ import '../conversation/file_names.dart';
 import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/message_files.dart';
 import '../conversation/message_texts.dart';
+import '../conversation/opened_conversation.dart';
 import '../conversation/thumbnail.dart';
 import 'alert_card.dart';
 import 'chat_texts.dart';
@@ -152,7 +153,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
   void dispose() {
     widget.what.messages.removeListener(_onChange);
     unawaited(_states?.cancel());
-    _there?.dispose();
+    _there?.letGo();
     _open.dispose();
     _fetch.dispose();
     _send.dispose();
@@ -175,7 +176,7 @@ class _ForwardToPageState extends State<ForwardToPage> {
     final core = CoreScope.of(context);
     return _open.run(() async {
       final there = await widget.place.open(core);
-      if (!mounted) return there.dispose();
+      if (!mounted) return there.letGo();
       _there = there;
       _states = there.state().listen((state) => setState(() => _state = state));
       if (_file != null) unawaited(_askRoute());

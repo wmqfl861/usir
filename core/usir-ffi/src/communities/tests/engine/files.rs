@@ -4,8 +4,10 @@
 //! shows on every phone.
 
 use tokio::sync::watch;
+use usir_types::MessageId;
 use usir_types::archive::RecalledBy;
 use usir_types::error::codes::{M_LIMIT_EXCEEDED, NETWORK};
+use usir_types::media::MediaUri;
 
 use super::*;
 use crate::api::community::{FileSpace, GroupFilesState, OlderFiles};
@@ -125,6 +127,46 @@ async fn the_list_has_what_brings_a_file() {
     let archive = two.bob.modules().await.archive;
     archive.commit(vec![all]).await.unwrap();
     page.lists(&[]).await;
+}
+
+#[tokio::test]
+async fn the_list_says_where_the_files_are() {
+    use AttachmentState::{Local, Remote, Transferring};
+    fn are(expected: &[AttachmentState]) -> impl Fn(&[MessageView]) -> bool {
+        move |files| {
+            let states = files.iter().map(|message| match &message.content {
+                MessageContent::File { file } => &file.state,
+                other => panic!("{other:?}"),
+            });
+            states.eq(expected)
+        }
+    }
+    let two = Two::meet_in("files").await;
+    let mut page = Page::of(&two.bob, &two.id).await;
+    let mut events = Vec::new();
+    for name in ["章程.pdf", "合同.pdf"] {
+        events.push(two.alice.sends(&two.room, file(name)).await);
+    }
+    page.list.until(are(&[Remote, Remote])).await;
+
+    let (server, uri) = (&two.world.matrix, MediaUri::parse("mxc://fake.usir.test/abc").unwrap());
+    server.put_file(&uri, &[7; 1234]);
+    server.stop_files_after(Some(0));
+    let (channel, contract) = (ConversationId::of_channel(&two.room), MessageId::of_event(&events[0]));
+    let media = two.bob.modules().await.media;
+    media.fetch(&channel, &contract).await.unwrap();
+    page.list.until(are(&[Remote, Transferring])).await;
+    server.stop_files_after(None);
+    page.list.until(are(&[Remote, Local])).await;
+
+    // Also when all of them are looked at again.
+    let mut late = List::of(page.files.list()).await;
+    let nickname = Some("爱丽丝".to_owned());
+    let hers = two.alice.opens(&two.id).await;
+    hers.set_nickname(nickname.clone()).await.unwrap();
+    let are_hers = |files: &[MessageView]| files.iter().all(|file| file.sender.as_ref().unwrap().name == nickname);
+    let files = late.until(are_hers).await;
+    assert!(are(&[Remote, Local])(files));
 }
 
 /// Nobody can tell what is in a message until its key is there.

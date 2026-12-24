@@ -24,6 +24,7 @@ use usir_community::{
 use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
 use usir_core::content::{names, names_everyone};
 use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
+use usir_media::Media;
 use usir_store::SqlArchive;
 use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
@@ -32,6 +33,7 @@ use usir_types::{
 };
 
 use super::content::{content, quoted, text_to_send, unproven, unvouched};
+use super::files::locate;
 use super::mentions::{self, Target};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
@@ -111,7 +113,7 @@ pub(crate) struct Channel {
     core: Arc<Core>,
     place: Place,
     /// For as long as the app shows it.
-    _page: Option<Page>,
+    page: Mutex<Option<Page>>,
 }
 
 impl Channel {
@@ -125,16 +127,16 @@ impl Channel {
             .and_then(|channel| channel.room_id);
         let room = RoomId::new(room.ok_or_else(|| UsirError::not_found("no such channel"))?);
         let place = Place::new(community, key, room);
-        let _page = None;
-        Ok(Self { core, place, _page })
+        let page = Mutex::default();
+        Ok(Self { core, place, page })
     }
 
     /// The channel `key` of `community`, once it has a room, for the page that
     /// shows it.
     pub(crate) async fn open(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
         let channel = Self::find(core, community, key).await?;
-        let _page = Some(channel.core.on_screen.open(&channel.place.id));
-        Ok(Self { _page, ..channel })
+        *lock(&channel.page) = Some(channel.core.on_screen.open(&channel.place.id));
+        Ok(channel)
     }
 
     /// The messages by what there is of the account right now.
@@ -191,6 +193,14 @@ impl Backend for Channel {
     async fn draft(&self) -> Result<Option<Draft>, UsirError> {
         let now = self.now().await?;
         draft::read(now.archive(), &self.place.id, |user| now.handle(user)).await
+    }
+
+    fn close(&self) {
+        lock(&self.page).take();
+    }
+
+    fn has_files_of(&self) -> Option<&ConversationId> {
+        Some(&self.place.id)
     }
 
     async fn save_draft(&self, draft: Option<Draft>) -> Result<(), UsirError> {
@@ -276,6 +286,7 @@ enum Known {
         communities: Communities,
         engine: InUse,
         channels: Channels,
+        media: Media,
         /// The operator of the server has suspended the account.
         suspended: bool,
     },
@@ -325,6 +336,7 @@ impl Messages {
             archive,
             communities,
             channels,
+            media,
             suspended,
             ..
         } = modules;
@@ -334,6 +346,7 @@ impl Messages {
             communities,
             engine,
             channels,
+            media,
             suspended,
         };
         let messages = Self::new(place, archive, user_id, known, phone);
@@ -367,6 +380,14 @@ impl Messages {
         match &*self.known {
             Known::AtWork { channels, .. } => Ok(channels),
             Known::Kept(_) => Err(UsirError::no_session()),
+        }
+    }
+
+    /// What brings the files of the messages.
+    fn media(&self) -> Option<&Media> {
+        match &*self.known {
+            Known::AtWork { media, .. } => Some(media),
+            Known::Kept(_) => None,
         }
     }
 
@@ -619,8 +640,17 @@ impl Messages {
         }
     }
 
-    /// How a message shows, but for what it quotes.
-    pub(crate) fn view(&self, record: &MessageRecord) -> MessageView {
+    /// How messages show, but for what they quote.
+    pub(crate) async fn views(&self, records: &[&MessageRecord]) -> Result<Vec<MessageView>, UsirError> {
+        let mut views: Vec<_> = records.iter().map(|record| self.view(record)).collect();
+        let contents = views.iter_mut().map(|view| &mut view.content);
+        let shown = records.iter().copied().zip(contents).collect();
+        locate(&*self.archive, self.media(), &self.place.id, shown).await?;
+        Ok(views)
+    }
+
+    /// How a message shows, but for what it quotes and where its file is.
+    fn view(&self, record: &MessageRecord) -> MessageView {
         let is_vouched = unvouched(record).is_none();
         let outgoing = is_vouched && record.sender == self.me;
         let mut content = content(record);
@@ -796,7 +826,9 @@ impl Timeline for Messages {
             let is_between = !none_if_gone(before.await)?.is_empty();
             return Ok(is_between.then_some(Shown { item, quotes: None }));
         }
-        let mut message = self.view(record);
+        let Some(mut message) = self.views(&[record]).await?.pop() else {
+            return Ok(None);
+        };
         let answered = answered(&record.content).filter(|_| message.sender.is_some());
         let mut quotes = None;
         if let Some(event) = answered {
@@ -829,7 +861,10 @@ impl Timeline for Messages {
 
     fn news(&self) -> BoxStream<'static, Anew> {
         let Known::AtWork {
-            communities, channels, ..
+            communities,
+            channels,
+            media,
+            ..
         } = &*self.known
         else {
             return pending().into_stream().boxed();
@@ -856,7 +891,14 @@ impl Timeline for Messages {
             async move { messages.ask_for(event).await }
         });
         let of_quotes = of_quotes.buffer_unordered(ASKED_AT_ONCE).filter_map(ready);
-        select_all([of_community.boxed(), of_sending.boxed(), of_quotes.boxed()]).boxed()
+        let of_files = media.news(&self.place.id).map(Anew::Message);
+        let news = [
+            of_community.boxed(),
+            of_sending.boxed(),
+            of_quotes.boxed(),
+            of_files.boxed(),
+        ];
+        select_all(news).boxed()
     }
 
     async fn find(&self, message_id: &str) -> Result<Option<MessageRecord>, UsirError> {

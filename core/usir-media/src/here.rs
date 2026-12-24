@@ -2,6 +2,8 @@
 
 //! The files of messages that are on this phone, whole.
 
+use std::collections::HashSet;
+
 use usir_types::archive::{Archive, FileOwner, FileRecord, FileRole, Mutation, codes};
 use usir_types::{ConversationId, ErrorKind, MessageId, Result, UsirError};
 
@@ -10,6 +12,21 @@ use crate::picture::Picture;
 /// How large a small version of an image is at most, in bytes: a PNG of
 /// [`SMALL_SIDE`](crate::picture::SMALL_SIDE) that does not get any smaller.
 pub(crate) const MAX_SMALL_BYTES: u64 = 3 << 20;
+
+/// Which of `messages` have their file here.
+///
+/// # Errors
+///
+/// When the archive cannot be read.
+pub async fn those_with_files(
+    archive: &dyn Archive,
+    conversation: &ConversationId,
+    messages: &[MessageId],
+) -> Result<HashSet<MessageId>> {
+    let files = archive.files_of(conversation, messages).await?;
+    let of = files.iter().filter_map(|file| message_of(file, false));
+    Ok(of.cloned().collect())
+}
 
 /// The file of a message; `None` when it is not here.
 ///
@@ -32,14 +49,18 @@ pub(crate) async fn find(
     is_small: bool,
 ) -> Result<Option<FileRecord>> {
     let files = archive.files_of(conversation, std::slice::from_ref(message)).await?;
-    let is_that = |file: &FileRecord| {
-        let role = match &file.owner {
-            FileOwner::Message { role, .. } => Some(role),
-            FileOwner::Copy { .. } => None,
-        };
-        file.size.is_some() && role.is_some_and(|role| (*role == FileRole::Small) == is_small)
-    };
-    Ok(files.into_iter().find(is_that))
+    Ok(files.into_iter().find(|file| message_of(file, is_small).is_some()))
+}
+
+/// The message whose file this is, or the small version of whose image, if
+/// all of it is here.
+fn message_of(file: &FileRecord, is_small: bool) -> Option<&MessageId> {
+    match &file.owner {
+        FileOwner::Message { id, role, .. } => {
+            (file.size.is_some() && (*role == FileRole::Small) == is_small).then_some(id)
+        }
+        FileOwner::Copy { .. } => None,
+    }
 }
 
 /// All bytes of a file that has at most `most`.

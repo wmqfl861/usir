@@ -2,8 +2,8 @@
 
 //! What works for the account while this phone is logged in to it: who the
 //! account and the others are, the direct chats, the communities and the
-//! messages of their channels. Here they are put together, get what the syncs
-//! bring, and end with the login.
+//! messages of their channels, and the files of all these messages. Here they
+//! are put together, get what the syncs bring, and end with the login.
 
 use std::future::pending;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use usir_community::{DirectContacts, Registered as Known};
 use usir_dm::delivery::DeliveryConfig;
 use usir_dm::engine::{Deps, Engine, LinkConfig, Registered, Runner};
 use usir_dm::view;
+use usir_media::Media;
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::{DeviceIdentity, SetUp};
@@ -96,6 +97,8 @@ pub struct Modules {
     /// The messages of their channels. Nothing new comes there either before
     /// that.
     pub channels: Channels,
+    /// Brings the files of messages, once this phone has the account.
+    pub media: Media,
     /// Brings the direct chats what other phones say to get a channel.
     pub signaling: Arc<dyn Signaling>,
     /// Makes the channels of the direct chats.
@@ -223,7 +226,7 @@ impl AtWork {
             clock: clock.clone(),
             rng: rng.clone(),
             connectivity: host.clone(),
-            lifecycle: host,
+            lifecycle: host.clone(),
             signaling: signaling.clone(),
             connector: connector.clone(),
             has_relay: Arc::new(has_relay),
@@ -247,6 +250,14 @@ impl AtWork {
         };
         let engine = usir_community::Engine::new(parts, user_id.clone());
         let communities = Communities::new(engine, work.host.clone(), clock.clone());
+
+        let parts = usir_media::Parts {
+            matrix: matrix.clone(),
+            archive: archive.clone(),
+            clock: clock.clone(),
+            connectivity: host,
+        };
+        let media = Media::new(parts, course.expected.clone());
 
         let channels = Parts {
             matrix,
@@ -286,6 +297,14 @@ impl AtWork {
             async move {
                 if turn.comes().await {
                     driver.run(for_channels).await;
+                }
+            }
+        });
+        others.spawn({
+            let (media, turn) = (media.clone(), turn.clone());
+            async move {
+                if turn.comes().await {
+                    media.run().await;
                 }
             }
         });
@@ -362,6 +381,7 @@ impl AtWork {
                 chats,
                 communities,
                 channels,
+                media,
                 signaling,
                 connector,
                 contact,

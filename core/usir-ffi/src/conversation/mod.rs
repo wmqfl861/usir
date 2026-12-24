@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 #[cfg(doc)]
 use usir_core::Online;
-use usir_types::UsirError;
 use usir_types::archive::MessageRecord;
+use usir_types::{ConversationId, UsirError};
 
 use crate::api::conversation::{ConversationState, Draft, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
@@ -23,6 +23,7 @@ mod channel;
 mod chat;
 mod content;
 mod draft;
+pub(crate) mod files;
 mod forward;
 mod mentions;
 mod on_screen;
@@ -41,7 +42,8 @@ pub(crate) use self::on_screen::OnScreen;
 /// It lasts for as long as the page is open, whoever logs in or out in the
 /// meantime. So it keeps nothing of the account: a call goes through
 /// [`Online::with`], and a stream through [`Online::follow`]. What has to be
-/// there while the page is open ends when this is dropped.
+/// there while the page is open ends with [`Self::close`], or when this is
+/// dropped.
 ///
 /// [`Conversation`]: crate::api::conversation::Conversation
 #[async_trait]
@@ -57,6 +59,15 @@ pub(crate) trait Backend: Send + Sync {
 
     /// The draft that [`draft::read`] gives.
     async fn draft(&self) -> Result<Option<Draft>, UsirError>;
+
+    /// The page closes. This may last longer, for as long as a call runs.
+    fn close(&self) {}
+
+    /// The conversation in the archive of the account whose files the app
+    /// gets; `None` when it gets none.
+    fn has_files_of(&self) -> Option<&ConversationId> {
+        None
+    }
 
     // What is in a backup file stays as it is.
 

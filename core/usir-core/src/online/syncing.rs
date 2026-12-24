@@ -6,6 +6,7 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
+use usir_media::Expected;
 use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
 use usir_types::{DeviceId, ErrorKind, Result, Rng, Timestamp, UsirError};
@@ -57,6 +58,8 @@ pub(super) struct Course {
     told: Told,
     /// How many times in a row the direct chats could not be read.
     pub(super) unread: u32,
+    /// The files of messages that are to come.
+    pub(super) expected: Expected,
 }
 
 impl Course {
@@ -69,6 +72,7 @@ impl Course {
             unstored: Arc::new(Unstored::new(matrix, told.clone())),
             told,
             unread: 0,
+            expected: Expected::default(),
         }
     }
 }
