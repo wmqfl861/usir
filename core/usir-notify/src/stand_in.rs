@@ -29,6 +29,9 @@ pub(crate) const PEER: &str = "@bob:b.usir.test";
 /// The room of a channel of the community in [`SPACE`].
 pub(crate) const CHANNEL: &str = "!channel:a.usir.test";
 pub(crate) const SPACE: &str = "!space:a.usir.test";
+pub(crate) const OWNER: &str = "@olga:a.usir.test";
+/// An admin of it who has left. The server has not taken them off the list yet.
+pub(crate) const LEFT: &str = "@pavel:a.usir.test";
 
 /// Makes this phone look as if [`USER`] had logged in with `token` at the
 /// homeserver at `url`. `shows_all`: they want to see in the notifications who
@@ -112,7 +115,7 @@ pub(crate) fn channel(join_mode: JoinMode) -> [Mutation; 2] {
     let space = SpaceState {
         name: Some("Birds".to_owned()),
         settings: Some(Settings {
-            owner: "@olga:a.usir.test".into(),
+            owner: OWNER.into(),
             join_mode,
             retention_days: 30,
             history_visible: true,
@@ -128,13 +131,18 @@ pub(crate) fn channel(join_mode: JoinMode) -> [Mutation; 2] {
             channels: [("one".to_owned(), room.clone())].into(),
             ..Status::default()
         }),
+        admins: [LEFT.into()].into(),
         ..SpaceState::default()
     };
-    let community = json!({
+    let mut community = json!({
         "v": 1,
         "community": { "server_name": "a.usir.test", "space_id": SPACE },
         "space": space,
         "channels": {},
+    });
+    community["space"]["members"] = json!({
+        (OWNER): { "membership": "join", "sender": OWNER },
+        (LEFT): { "membership": "leave", "sender": LEFT },
     });
     [
         record("community", format!("space/{SPACE}"), &community),

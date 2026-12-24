@@ -15,7 +15,9 @@ use usir_types::archive::{MessageRecord, Mutation, RecalledBy};
 use usir_types::{JoinMode, MasterKey, MessageId, Timestamp};
 
 use super::*;
-use crate::stand_in::{CHANNEL, CHAT, PEER as BOB, SPACE, USER as ME, channel, chat as chat_with, record, show_all};
+use crate::stand_in::{
+    CHANNEL, CHAT, LEFT, OWNER, PEER as BOB, SPACE, USER as ME, channel, chat as chat_with, record, show_all,
+};
 
 /// Whom the app does not know, only the server.
 const CAROL: &str = "@carol:a.usir.test";
@@ -590,7 +592,6 @@ fn a_message_counts_once_whether_or_not_the_app_has_it() {
 
 #[test]
 fn a_message_can_mention_the_user() {
-    const OLGA: &str = "@olga:a.usir.test";
     let to = |mentions: Value| {
         let mut content = text("hello");
         content["m.mentions"] = mentions;
@@ -602,8 +603,9 @@ fn a_message_can_mention_the_user() {
         (BOB, me.clone(), true),
         (BOB, json!({ "user_ids": [CAROL] }), false),
         (BOB, json!({}), false),
-        // Only those who run the community reach everyone.
-        (OLGA, everyone.clone(), true),
+        // Only those who run the community reach everyone, while they are in it.
+        (OWNER, everyone.clone(), true),
+        (LEFT, everyone.clone(), false),
         (BOB, everyone, false),
     ] {
         let phone = Phone::new(known(), Ok(of_channel(sender, to(mentions.clone()))));

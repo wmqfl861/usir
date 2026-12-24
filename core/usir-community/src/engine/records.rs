@@ -314,9 +314,11 @@ impl KeptCommunity {
         self.0.space.unencrypted()
     }
 
-    /// The role of `user` in it, whom the community has as a member.
+    /// The role of `user` in it. [`Role::Member`] also for somebody who is not
+    /// in it, such as an admin who has left and is still on the list.
     pub fn role_of(&self, user: &UserId) -> Role {
-        self.0.space.role_of(user)
+        let member = view::sender(&self.0.space, user, String::new());
+        member.role.unwrap_or(Role::Member)
     }
 
     /// The name of `user` in it, as [`KeptCommunities::sender`] gives it.
