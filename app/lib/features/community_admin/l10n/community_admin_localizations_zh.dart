@@ -157,6 +157,9 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminErrorBanned => '对方被这个社群拉黑了，要先解除拉黑。';
 
   @override
+  String get adminErrorServerBlocked => '你的服务器不和这个账号的服务器来往，邀请不了。';
+
+  @override
   String get adminErrorBudget => '今天能交出去的历史消息到了服务器的上限。';
 
   @override

@@ -129,6 +129,11 @@ class InviteProblem {
           InviteKind.completion => texts.adminErrorLeft,
         },
       ),
+      // The server of the account, not the one of the community.
+      UsirErrorCodes.governanceServerBlocked => InviteProblem._(
+        tone: Tone.warning,
+        text: texts.adminErrorServerBlocked,
+      ),
       InviteErrorCodes.budgetSpent => InviteProblem._(
         tone: Tone.warning,
         text: texts.adminErrorBudget,

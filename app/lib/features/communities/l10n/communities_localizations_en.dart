@@ -76,7 +76,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesNewNameText =>
-      'The name and the description are not encrypted. Everybody who has the community\'s link can see the name.';
+      'The name and the description are not encrypted. Everybody who has the community’s link can see the name.';
 
   @override
   String get communitiesName => 'Name';
@@ -118,7 +118,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesNewRetentionDefault =>
-      'The server\'s default applies for now; you can change it later.';
+      'The server’s default applies for now; you can change it later.';
 
   @override
   String get communitiesCreated => 'Community created';
@@ -524,7 +524,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesServiceDevice =>
-      'The server\'s service account looks wrong';
+      'The server’s service account looks wrong';
 
   @override
   String get communitiesServiceDeviceText =>
@@ -941,11 +941,11 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesErrorUnreachable =>
-      'The community\'s server cannot be reached. Try again later.';
+      'The community’s server cannot be reached. Try again later.';
 
   @override
   String get communitiesErrorServerBlocked =>
-      'Your server does not deal with the community\'s server, so you can neither see nor join it.';
+      'Your server does not deal with the community’s server, so you can neither see nor join it.';
 
   @override
   String get communitiesErrorBlocked =>

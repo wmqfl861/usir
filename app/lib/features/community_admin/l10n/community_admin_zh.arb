@@ -181,6 +181,10 @@
   "@adminErrorBanned": {
     "description": "Why somebody cannot be invited."
   },
+  "adminErrorServerBlocked": "你的服务器不和这个账号的服务器来往，邀请不了。",
+  "@adminErrorServerBlocked": {
+    "description": "Why somebody cannot be invited: the operator of the user's server has blocked their server, or the two are not connected."
+  },
   "adminErrorBudget": "今天能交出去的历史消息到了服务器的上限。",
   "@adminErrorBudget": {
     "description": "Why invitations stopped: the server limits how much is handed over in a day."
