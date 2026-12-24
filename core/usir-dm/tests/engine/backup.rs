@@ -28,14 +28,18 @@ fn unsent(unsent: u64) -> ModuleImported {
     ModuleImported { skipped: 0, unsent }
 }
 
+/// Whom `chat` goes by in the archive of `phone`.
+fn registration(world: &mut World, phone: &Phone, chat: &ConversationId) -> Value {
+    let (disk, id) = (phone.disk.clone(), chat.clone());
+    let record = world.call(async move { disk.conversation(&id).await.unwrap().unwrap() });
+    record.data["registration"].clone()
+}
+
 /// Whom the chats of `phone` go by, and everything that they show.
 fn everything_shown(world: &mut World, phone: &Phone) -> BTreeMap<ConversationId, (Value, Vec<MessageRecord>)> {
     let chats = phone.chats();
     let shown = chats.into_iter().map(|chat| {
-        let disk = phone.disk.clone();
-        let id = chat.id.clone();
-        let record = world.call(async move { disk.conversation(&id).await.unwrap().unwrap() });
-        let registration = record.data["registration"].clone();
+        let registration = registration(world, phone, &chat.id);
         (chat.id.clone(), (registration, world.timeline(phone, &chat.id)))
     });
     shown.collect()
@@ -421,6 +425,24 @@ fn an_identity_that_the_user_confirmed_on_the_new_phone_counts() {
 
 /// The same goes for whom she had a chat with and has none.
 #[test]
+fn that_the_user_confirmed_a_peer_holds_for_all_chats_with_it() {
+    let (mut world, alice, bob, first) = talking();
+    world.verify(&alice, &bob);
+    world.delete(&bob, &first).unwrap();
+    world.sync(&alice);
+    let rows = world.backup(&alice);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    let second = world.chat(&bob, &alice);
+    assert_ne!(registration(&mut world, &alice, &second)["confirmed"], true);
+    // Also when the phone cannot tell the server yet.
+    world.set_online(&alice, false);
+    world.import(&mut alice, &rows, ImportSource::File);
+    for chat in [&first, &second] {
+        assert_eq!(registration(&mut world, &alice, chat)["confirmed"], true, "{chat}");
+    }
+}
+
+#[test]
 fn the_identity_of_somebody_without_a_chat_comes_with_the_backup() {
     for confirmed in [false, true] {
         let (mut world, mut alice, bob, [_, chat], rows) = another_identity_before_the_backup(true);
@@ -630,7 +652,6 @@ fn whom_to_hide_the_address_from_holds_for_all_chats_with_a_peer() {
         world.set_default(&alice, HIDE_IP, default);
         let second = world.chat(&bob, &alice);
         assert_eq!(alice.view(&second).unwrap().settings.hide_ip_on, default);
-        world.set_online(&alice, false);
         world.import(&mut alice, &rows, ImportSource::File);
         let [first, second] = [&first, &second].map(|chat| alice.view(chat).unwrap().settings);
         assert!(first.hide_ip_on && second.hide_ip_on, "{choice}");

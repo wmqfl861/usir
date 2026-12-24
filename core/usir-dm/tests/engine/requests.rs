@@ -501,16 +501,22 @@ fn the_last_request_shows_whichever_is_checked_first() {
 }
 
 #[test]
-fn of_the_requests_in_one_sync_the_last_one_shows() {
+fn a_request_that_the_user_accepted_gives_way_to_no_other() {
     let mut world = World::new();
     let bob = world.phone("bob");
-    let last = ["alice", "carol", "dave", "erin"].map(|name| {
-        let client = world.device(name);
-        let rooms = ["Hello", "Hello again", "Hello once more"].map(|note| ask(&mut world, &client, &bob.user, note));
-        rooms[2].clone()
-    });
+    let alice = world.device("alice");
+    let first = ask(&mut world, &alice, &bob.user, "Hello");
     world.sync(&bob);
-    assert_eq!(rooms_of(&bob), last.into());
+    let gate = bob.network.hold(Call::Join);
+    let chat = bob.chats()[0].id.clone();
+    let accepting = world.begin(bob.accepting(&chat));
+    let second = ask(&mut world, &alice, &bob.user, "Hello again");
+    world.sync(&bob);
+    gate.open();
+    world.run();
+    accepting.answer().unwrap().unwrap();
+    assert_eq!(bob.state(&chat), Some(ChatState::Active));
+    assert_eq!(rooms_of(&bob), [first, second].into());
 }
 
 #[test]
