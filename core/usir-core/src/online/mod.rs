@@ -58,7 +58,7 @@ use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
 pub use self::own_server::OwnServer;
-pub use self::present::{Kept, Present, changes_only};
+pub use self::present::{Kept, Present, changes_only, together};
 pub use self::profile::OwnProfile;
 use self::rest::Resting;
 pub use self::restoring::RoomKeys;

@@ -37,6 +37,7 @@ use crate::delivery::{
 };
 use crate::events::{POLICY, Policy, PolicyMessage, RECALL, RECEIPT, clock_after};
 use crate::frame::Body;
+use crate::view;
 
 /// How often this phone asks again for what only the peer can give: a phone,
 /// while it has none, and its delivery settings, until it tells them.
@@ -727,25 +728,12 @@ impl Core {
         Ok(())
     }
 
-    /// How many messages are behind `anchor` that count as unread until the
-    /// user has seen them: those of the peer that it did not take back.
-    /// `most` are enough.
+    /// See [`view::count_behind`].
     async fn count_behind(&mut self, id: &ConversationId, anchor: &MessageId, most: u32) -> Result<u32> {
         let peer = self.chat(id)?.peer.clone();
         // The archive has to have them.
         self.save().await?;
-        let counts =
-            |message: &MessageRecord| message.sender == peer && !message.is_note() && message.recalled_by().is_none();
-        let (mut count, mut anchor) = (0, anchor.clone());
-        loop {
-            let limit = READ_AT_ONCE;
-            let messages = self.deps.archive.messages(id, Window::After { anchor, limit }).await?;
-            count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
-            match messages.last() {
-                Some(last) if messages.len() == limit && count < most => anchor = last.id.clone(),
-                _ => return Ok(count),
-            }
-        }
+        view::count_behind(&*self.deps.archive, id, &peer, anchor, most).await
     }
 
     /// The unread messages of a chat, those that wait to be saved included.

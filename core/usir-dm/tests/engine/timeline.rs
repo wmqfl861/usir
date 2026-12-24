@@ -530,6 +530,25 @@ fn what_comes_after_the_last_message_that_was_seen_stays_unread() {
     assert_eq!(world.unread(&bob, &chat), 0);
 }
 
+/// Nobody works for an account whose login is over, but what is on the phone
+/// can still be read.
+#[test]
+fn what_was_seen_after_the_login_is_not_unread() {
+    let (mut world, _alice, mut bob, chat, ids) = three_new_ones();
+    world.close(&mut bob);
+    let mut changes = bob.disk.changes();
+    let mark = |last: &MessageId| {
+        let marked = view::mark_read(&*bob.disk, &chat, last).now_or_never();
+        marked.expect("nothing to wait for")
+    };
+    for (last, unread, is_written) in [(&ids[1], 1, true), (&ids[0], 1, false), (&ids[2], 0, true)] {
+        mark(last).unwrap();
+        assert_eq!(world.unread(&bob, &chat), unread);
+        assert_eq!(changes.next().now_or_never().is_some(), is_written);
+    }
+    assert_eq!(mark(&MessageId::new("unknown")).unwrap_err().code, codes::NOT_FOUND);
+}
+
 #[test]
 fn unread_messages_count_however_many_there_are() {
     let (mut world, alice, bob, chat) = talking();

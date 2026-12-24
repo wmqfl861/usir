@@ -491,8 +491,11 @@ async fn a_chat_stays_to_be_read_after_the_login() {
     assert_eq!(Screen::of(again.state()).shows(|_| true).await.no_send, read_only);
     assert!(again.message(&hi).await.is_ok());
     assert_eq!(again.draft().await.unwrap(), None);
+    // She has not seen what he wrote. Now she has.
+    assert_eq!(Screen::of(again.state()).shows(|_| true).await.unread, 1);
+    again.mark_read(hi.clone()).await.unwrap();
+    state.shows(|state| state.unread == 0).await;
     for refused in [
-        again.mark_read(hi.clone()).await,
         again.recall(unsent.clone()).await,
         again.save_draft(None).await,
         again.send(write("Hey")).await.map(drop),

@@ -90,7 +90,8 @@ abstract class Conversation implements RustOpaqueInterface {
   Future<void> forward({required String messageId, required ForwardTarget to});
 
   /// The user has seen this message and everything before it. Nobody else
-  /// learns that.
+  /// learns that. A private chat takes it in as well when the account can
+  /// only be read.
   Future<void> markRead({required String messageId});
 
   /// The bytes of an image or a voice message that is on this phone. One
