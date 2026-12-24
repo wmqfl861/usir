@@ -6,7 +6,7 @@
 
 use std::pin::pin;
 
-use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
+use usir_types::archive::{ConversationKind, ConversationRecord, Doubt, Marks, MessageRecord, Unreadable};
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
 use usir_types::{ConversationId, MessageId, ReportReason};
 
@@ -376,9 +376,9 @@ async fn admins_who_are_out_neither_get_nor_have_reports() {
     assert_eq!(w.records(&ann).await, 0);
 }
 
-/// The phone may have a message that the server has not any more. One from an
-/// old backup says nothing: anybody who had the old key could have written
-/// that.
+/// The phone may have a message that the server has not any more, and goes by
+/// what it noted about it. One from an old backup says nothing: anybody who had
+/// the old key could have written that.
 #[tokio::test]
 async fn a_message_that_the_phone_kept_says_who_sent_it() {
     let w = World::new("approval").await;
@@ -390,24 +390,46 @@ async fn a_message_that_the_phone_kept_says_who_sent_it() {
         last_activity: w.c.clock.now(),
         data: Value::Null,
     };
-    let kept = |id: &str| MessageRecord {
-        conversation: conversation.clone(),
-        id: MessageId::of_event(&EventId::new(id)),
-        sender: user("eve"),
-        timestamp: w.c.clock.now(),
-        event_id: Some(EventId::new(id)),
-        content: json!({ "msgtype": "m.text", "body": "加我" }),
+    let kept = |event: &str, marks: Marks| {
+        let mut message = MessageRecord {
+            conversation: conversation.clone(),
+            id: MessageId::new(format!("the ID of {event}")),
+            sender: user("eve"),
+            timestamp: w.c.clock.now(),
+            event_id: Some(EventId::new(event)),
+            content: json!({ "msgtype": "m.text", "body": "加我" }),
+        };
+        assert!(message.set_marks(&marks));
+        message
     };
-    let mut old = kept("$old");
+    let doubted = Marks {
+        doubt: Some(Doubt::HandedOver),
+        ..Marks::default()
+    };
+    let sealed = Marks {
+        unreadable: Some(Unreadable::KeyMissing),
+        ..Marks::default()
+    };
+    let mut old = kept("$old", Marks::default());
     assert!(old.mark_from_old_backup());
-    let records = [Mutation::PutMessage(kept("$kept")), Mutation::PutMessage(old)];
-    let records = [Mutation::PutConversation(channel)].into_iter().chain(records);
+    let messages = [
+        kept("$sure", Marks::default()),
+        kept("$doubted", doubted),
+        kept("$sealed", sealed),
+        old,
+    ];
+    let messages = messages.map(Mutation::PutMessage);
+    let records = [Mutation::PutConversation(channel)].into_iter().chain(messages);
     w.bob.archive.commit(records.collect()).await.unwrap();
 
-    let sent = w.reports(&w.message(&EventId::new("$kept"))).await;
-    assert_eq!(sent.report.user_id, Some(user("eve")));
-    let error = w.refused(&w.message(&EventId::new("$old"))).await;
-    assert_eq!(error.kind, ErrorKind::NotFound);
+    for (event, sender) in [("$sure", Some(user("eve"))), ("$doubted", None)] {
+        let sent = w.reports(&w.message(&EventId::new(event))).await;
+        assert_eq!(sent.report.user_id, sender, "{event}");
+    }
+    for event in ["$sealed", "$old"] {
+        let error = w.refused(&w.message(&EventId::new(event))).await;
+        assert_eq!(error.kind, ErrorKind::NotFound, "{event}");
+    }
 }
 
 /// A message from before the community was encrypted looks like one that the
