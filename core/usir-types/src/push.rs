@@ -16,14 +16,19 @@
 //! WP9 defines this interface. `usir-matrix` implements it beside
 //! [`MatrixGateway`](crate::MatrixGateway), and so does the fake,
 //! `usir_testkit::matrix::FakeMatrixClient`.
+//!
+//! A phone that no push service reaches asks the homeserver itself, with a
+//! [`Watch`].
 
 use std::fmt;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::{Result, UsirError};
+use crate::{EventId, RoomId, Timestamp};
 
 /// Error codes of registering for push, besides those of every module
 /// ([`crate::error::codes`]).
@@ -186,6 +191,42 @@ pub trait PushRules: Send + Sync {
     /// is none.
     async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()>;
 }
+
+/// What the user wants a notice of, such as a message or an invitation, by the
+/// push rules of the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Arrived {
+    /// Where it is.
+    pub room_id: RoomId,
+    /// Which event it is.
+    pub event_id: EventId,
+    /// When the homeserver got it, by its own clock.
+    pub at: Timestamp,
+}
+
+/// Hears from the account's homeserver when something has arrived, while the
+/// app is closed and no push service reaches the phone.
+///
+/// The app may sync at the same time: this takes nothing away from it.
+/// `usir_matrix::MatrixWatch` implements it.
+#[async_trait]
+pub trait Watch: Send {
+    /// Waits until something has happened that can bring a notice, or until
+    /// `limit` is over: then the server answers as well, so that whoever hears
+    /// nothing for longer knows that the connection is gone. The first time
+    /// the answer comes at once.
+    ///
+    /// Dropping the future gives the question up. Nothing is lost with that,
+    /// and like after a failure the next question gets a new connection.
+    async fn wait(&mut self, limit: Duration) -> Result<()>;
+
+    /// What has arrived after `last`, the newest first and only the
+    /// [newest few](MOST_ARRIVED) of many; without `last` the newest of all.
+    async fn arrived(&mut self, last: Option<&Arrived>) -> Result<Vec<Arrived>>;
+}
+
+/// How much [`Watch::arrived`] tells of at once.
+pub const MOST_ARRIVED: usize = 20;
 
 #[cfg(test)]
 mod tests {

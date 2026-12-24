@@ -58,6 +58,8 @@ use usir_types::{
 
 #[path = "devserver/reader.rs"]
 mod reader;
+#[path = "devserver/watch.rs"]
+mod watch;
 
 /// The directory and the key of a client's stores.
 type Store = (PathBuf, [u8; 32]);
