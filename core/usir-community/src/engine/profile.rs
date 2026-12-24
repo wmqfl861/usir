@@ -30,17 +30,17 @@ use super::manage::{Permission, text};
 use super::*;
 
 /// The least a device waits before it corrects what it did not cause.
-const FIRST_LOOK: Duration = Duration::from_secs(2);
+pub(super) const FIRST_LOOK: Duration = Duration::from_secs(2);
 
 /// Up to this much more, by chance: the devices of the account take turns.
-const LOOK_SPREAD: Duration = Duration::from_secs(8);
+pub(super) const LOOK_SPREAD: Duration = Duration::from_secs(8);
 
 /// The longest wait before a look, however often the last ones failed or
 /// found something to correct.
-const MAX_LOOK_WAIT: Duration = Duration::from_secs(60 * 60);
+pub(super) const MAX_LOOK_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// Corrections longer ago than this no longer make the next one wait.
-const CALM_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+pub(super) const CALM_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How the account shows in one community, as far as this device knows. The
 /// archive keeps it with what else is at hand there: a new phone has it from

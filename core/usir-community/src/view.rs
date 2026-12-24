@@ -1184,7 +1184,9 @@ pub struct Application {
     /// The nickname the applicant knocked with.
     pub display_name: Option<String>,
     /// The answer to the join question, sent with the knock: not
-    /// encrypted, the reviewers and the servers involved see it.
+    /// encrypted. The devices of all members and the servers involved get
+    /// it, until the community's server erases it once the application is
+    /// over.
     pub answer: Option<String>,
     /// When the applicant knocked.
     pub since: Option<Timestamp>,
