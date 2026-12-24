@@ -172,6 +172,10 @@ impl People for Communities {
     async fn keep(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()> {
         self.engine().await.keep_people(space, people).await
     }
+
+    async fn come_back(&self, room: &RoomId) -> Result<bool> {
+        self.engine().await.come_back(room).await
+    }
 }
 
 /// Whether the app is in front and has a network.

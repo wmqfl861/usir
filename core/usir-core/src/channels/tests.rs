@@ -9,14 +9,15 @@ mod joins;
 mod keys;
 
 use std::iter;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use futures::FutureExt;
+use futures::{FutureExt, StreamExt};
 use serde_json::json;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::clock::ManualClock;
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
+use usir_testkit::platform::SeededRng;
 use usir_testkit::server_api::FakeServer;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation};
 use usir_types::crypto::MasterKey;
@@ -37,11 +38,25 @@ fn user(name: &str) -> UserId {
     UserId::new(format!("@{name}:{SERVER}"))
 }
 
-/// Whose messages there are, as the engine of the communities was told.
-#[derive(Default)]
+/// Whose messages there are, as the engine of the communities was told, and in
+/// which rooms the server refused something. It says whether the account is
+/// back there.
 struct Told {
     people: Mutex<Vec<(RoomId, BTreeSet<UserId>)>>,
     refuses: AtomicBool,
+    lost: Mutex<Vec<RoomId>>,
+    is_back: Mutex<Result<bool>>,
+}
+
+impl Default for Told {
+    fn default() -> Self {
+        Self {
+            people: Mutex::default(),
+            refuses: AtomicBool::default(),
+            lost: Mutex::default(),
+            is_back: Mutex::new(Ok(false)),
+        }
+    }
 }
 
 #[async_trait]
@@ -52,6 +67,11 @@ impl People for Told {
         }
         self.people.lock().unwrap().push((space.clone(), people.clone()));
         Ok(())
+    }
+
+    async fn come_back(&self, room: &RoomId) -> Result<bool> {
+        self.lost.lock().unwrap().push(room.clone());
+        self.is_back.lock().unwrap().clone()
     }
 }
 
@@ -64,6 +84,7 @@ struct Community {
     space: RoomId,
     room: RoomId,
     rule: KeyRule,
+    phones: AtomicU64,
 }
 
 impl Community {
@@ -106,6 +127,7 @@ impl Community {
             space,
             room,
             rule,
+            phones: AtomicU64::default(),
         }
     }
 
@@ -130,6 +152,7 @@ impl Community {
             archive: archive.clone(),
             people: told.clone(),
             clock: self.clock.clone(),
+            rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::SeqCst))),
             server: watch::channel(Some(self.info.clone())).1,
         };
         Phone {

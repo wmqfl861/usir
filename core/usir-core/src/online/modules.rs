@@ -223,6 +223,7 @@ impl AtWork {
             archive: archive.clone(),
             people: Arc::new(communities.clone()),
             clock: clock.clone(),
+            rng: rng.clone(),
             server: server_info.clone(),
         };
         let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
@@ -251,7 +252,7 @@ impl AtWork {
             }
         });
         others.spawn({
-            let driver = channels::Driver::new(channels.clone(), &login, work);
+            let driver = channels::Driver::new(channels.clone(), &login, contact.subscribe(), work);
             let turn = turn.clone();
             async move {
                 if turn.comes().await {

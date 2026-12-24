@@ -170,8 +170,14 @@ impl Work<'_> {
         let gap = stretch.gap.filter(|_| cut.is_none() && !is_connected);
         let mut gap = gap.map(|gap| (MessageId::new(format!("gap/{gap}")), gap.clone()));
 
+        // What the user has sent stays behind what comes, for as long as it
+        // is not among that.
+        let (mut last, tail) = self.tail(gap.is_some()).await?;
+        if gap.is_some() {
+            self.inner.queue.has_gap(self.room);
+        }
+
         // Two gaps with nothing between them are one.
-        let mut last = self.last().await?;
         if let Some((_, later)) = &gap
             && known.iter().all(Option::is_none)
             && let Some(other) = &last
@@ -198,7 +204,9 @@ impl Work<'_> {
             is_gap: false,
         }));
         let last_place = last.as_ref().map(|last| last.timestamp);
-        let places = self.lay_out(&entries, last_place, Next::Nothing).await?;
+        // The user has not seen any of them.
+        let after = last_place.max(self.about.read);
+        let places = self.lay_out(&entries, after, Next::Nothing).await?;
         let of_events = &places[usize::from(gap.is_some())..];
 
         let first_place = places.first().copied().or(last_place).unwrap_or(now);
@@ -221,6 +229,11 @@ impl Work<'_> {
             self.about.read = Some(had.unwrap_or(came));
         }
 
+        let messages = events.iter().zip(of_events).filter(|(event, _)| is_message(event));
+        let last_message = messages.last().map(|(_, place)| *place);
+        if let Some(behind) = last_message.or(gap.as_ref().map(|_| first_place)) {
+            self.put_behind(behind, tail);
+        }
         if let Some((id, gap)) = gap {
             self.put_gap(id, &gap, first_place);
         } else if last.is_none() {

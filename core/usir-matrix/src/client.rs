@@ -64,9 +64,9 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceRemoval, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert,
-    LoggedInDevice, Member, Membership, NUDGE, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent,
-    SyncItem, SyncPosition, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left,
-    target_account,
+    LoggedInDevice, Member, Membership, NUDGE, Outsiders, RoomEvent, RoomListCheck, RoomProfile, SentMessage, Session,
+    StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes,
+    rooms_left, target_account,
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation;
@@ -1117,7 +1117,7 @@ impl MatrixClient {
         transaction: &TransactionId,
         event_type: &str,
         content: Value,
-    ) -> Result<EventId> {
+    ) -> Result<SentMessage> {
         let room = self.room(room)?;
         let encrypted = self.may_send(&room, event_type, &content).await.map_err(not_sent)?;
         // The SDK asks for the members itself when a sync has left out
@@ -1132,8 +1132,12 @@ impl MatrixClient {
             let message = room.send_raw(event_type, content.clone());
             let failed = match message.with_transaction_id(transaction).await {
                 Ok(sent) => {
-                    debug_assert_eq!(sent.encryption_info.is_some(), encrypted, "{event_type} in the clear");
-                    return Ok(EventId::new(sent.response.event_id.as_str()));
+                    let encryption = sent.encryption_info;
+                    debug_assert_eq!(encryption.is_some(), encrypted, "{event_type} in the clear");
+                    return Ok(SentMessage {
+                        event_id: EventId::new(sent.response.event_id.as_str()),
+                        room_key: encryption.and_then(|info| info.session_id().map(RoomKeyId::new)),
+                    });
                 }
                 Err(e) => e,
             };
@@ -2101,7 +2105,8 @@ impl MatrixGateway for MatrixClient {
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
-        self.send(room, &TransactionId::new(), event_type, content).await
+        let sent = self.send(room, &TransactionId::new(), event_type, content).await?;
+        Ok(sent.event_id)
     }
 
     async fn send_message_as(
@@ -2110,7 +2115,7 @@ impl MatrixGateway for MatrixClient {
         id: &MessageId,
         event_type: &str,
         content: Value,
-    ) -> Result<EventId> {
+    ) -> Result<SentMessage> {
         self.send(room, id.as_str().into(), event_type, content).await
     }
 

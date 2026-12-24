@@ -3,16 +3,17 @@
 //! What becomes of the events of one channel in the archive. All that follows
 //! from a sync or from an answer of the server is written at once.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use usir_community::view::SinceJoinedReason;
 use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation, RecalledBy, Unreadable, Window};
 use usir_types::matrix::{EventEncryption, RoomEvent, TimelineGap};
-use usir_types::{ConversationId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId};
+use usir_types::{ConversationId, EventId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId};
 
 use super::kept::{About, Here, Waiting};
+use super::queue::Out;
 use super::stamp::{Suspect, is_proven, stamp};
 use super::{Channel, Inner, counts_as_unread, messages, places};
 
@@ -36,6 +37,11 @@ pub(super) struct Work<'a> {
     last_activity: Timestamp,
     /// The unread messages that the archive has.
     unread: u32,
+    /// The own messages that the server has not confirmed.
+    pub(super) outs: Vec<Out>,
+    /// Those of the user that are among the events which come now, by the
+    /// event ([`Self::look_up`]).
+    pub(super) echoes: HashMap<EventId, MessageRecord>,
     /// This phone is there since then ([`Here::since`]).
     pub(super) since: Timestamp,
     /// What goes into the archive besides the conversation.
@@ -46,9 +52,11 @@ pub(super) struct Work<'a> {
     opened: Vec<MessageRecord>,
     recalled: HashSet<MessageId>,
     /// Who wrote the messages that came, also those that the archive has.
-    senders: BTreeSet<UserId>,
-    /// What the archive has of the conversation.
+    pub(super) senders: BTreeSet<UserId>,
+    /// What the archive has of the conversation, and of the messages on their
+    /// way.
     before: (About, Timestamp, u32),
+    outs_before: Vec<Out>,
 }
 
 /// Something that gets a place: an event, or the gap in front of others.
@@ -80,6 +88,7 @@ impl<'a> Work<'a> {
             Some(_) => inner.archive.unread(&id).await?,
             None => 0,
         };
+        let outs = inner.queue.of(&*inner.archive, room).await?;
         Ok(Self {
             inner,
             room,
@@ -96,6 +105,9 @@ impl<'a> Work<'a> {
             id,
             last_activity,
             unread,
+            outs_before: outs.clone(),
+            outs,
+            echoes: HashMap::new(),
             since: Timestamp::from_millis(i64::MIN),
             mutations: Vec::new(),
             added: Vec::new(),
@@ -132,18 +144,6 @@ impl<'a> Work<'a> {
 
     pub(super) fn change(&mut self, mutation: Mutation) {
         self.mutations.push(mutation);
-    }
-
-    /// What the archive has of each of `events`.
-    pub(super) async fn look_up(&self, events: &[&RoomEvent]) -> Result<Vec<Option<MessageRecord>>> {
-        let mut found = Vec::with_capacity(events.len());
-        for event in events {
-            found.push(match is_message(event) {
-                true => self.inner.archive.message_of_event(&self.id, &event.event_id).await?,
-                false => None,
-            });
-        }
-        Ok(found)
     }
 
     /// Where `entries` go, which follow each other, the oldest first. `last`
@@ -261,8 +261,9 @@ impl<'a> Work<'a> {
         });
     }
 
-    /// Takes in `events` at their `places`, of which the archive has `known`,
-    /// and says whether there is something to see that was not there before.
+    /// Takes in `events` at their `places`, of which the archive has `known`
+    /// ([`Self::look_up`]), and says whether there is something to see that was
+    /// not there before.
     pub(super) async fn take_in(
         &mut self,
         events: &[&RoomEvent],
@@ -273,6 +274,10 @@ impl<'a> Work<'a> {
         let messages = events.iter().filter(|event| is_message(event));
         self.senders.extend(messages.map(|event| event.sender.clone()));
         for ((event, known), place) in events.iter().zip(known).zip(places) {
+            if let Some(own) = self.echoes.remove(&event.event_id) {
+                self.put_at(own, event, *place);
+                continue;
+            }
             match known {
                 // What was taken back stays so, whoever says that it was.
                 Some(message) if is_proven(&message) || message.recalled_by().is_some() => {}
@@ -298,14 +303,18 @@ impl<'a> Work<'a> {
         if self.is_copy(&record).await? {
             return Ok(());
         }
-        let sent_at = event.origin_server_ts.min(self.inner.clock.now());
-        self.last_activity = self.last_activity.max(sent_at);
+        self.was_active_at(event.origin_server_ts);
         self.wait(&record, waits_for)?;
         if instead.is_none() {
             self.added.push(record.clone());
         }
         self.mutations.push(Mutation::PutMessage(record));
         Ok(())
+    }
+
+    /// Somebody has written something at `time`, as their server says.
+    pub(super) fn was_active_at(&mut self, time: Timestamp) {
+        self.last_activity = self.last_activity.max(time.min(self.inner.clock.now()));
     }
 
     /// `event` as this phone sees it by now: its key may have come since. From
@@ -421,9 +430,11 @@ impl<'a> Work<'a> {
         };
         let has = |message: &MessageRecord| message.event_id.as_ref() == Some(&target);
         let new = self.added.iter().position(has);
-        let found = match new {
-            Some(at) => Some(self.added[at].clone()),
-            None => self.inner.archive.message_of_event(&self.id, &target).await?,
+        let changed = self.opened.iter().rposition(has);
+        let found = match (new, changed) {
+            (Some(at), _) => Some(self.added[at].clone()),
+            (None, Some(at)) => Some(self.opened[at].clone()),
+            (None, None) => self.inner.archive.message_of_event(&self.id, &target).await?,
         };
         let Some(mut message) = found.filter(|message| message.recalled_by().is_none()) else {
             return Ok(());
@@ -447,7 +458,7 @@ impl<'a> Work<'a> {
                 self.recalled.insert(message.id.clone());
             }
         }
-        self.mutations.push(Mutation::PutMessage(message));
+        self.replace(message);
         Ok(())
     }
 
@@ -528,23 +539,35 @@ impl<'a> Work<'a> {
         let new = self.added.iter().filter(|message| self.is_unread(message)).count();
         let unread = self.unread.saturating_add(u32::try_from(new).unwrap_or(u32::MAX));
 
+        let mut of_outs = self.changes_of_outs(&self.outs_before)?;
         let (about, last_activity, unread_before) = self.before;
-        let mut mutations = Vec::with_capacity(self.mutations.len() + 2);
+        let mut mutations = Vec::with_capacity(self.mutations.len() + of_outs.len() + 2);
         if !self.is_known || (&about, last_activity) != (&self.about, self.last_activity) {
             let conversation = self.about.into_record(self.room, self.last_activity)?;
             mutations.push(Mutation::PutConversation(conversation));
         }
         mutations.append(&mut self.mutations);
+        mutations.append(&mut of_outs);
         if unread != unread_before {
             mutations.push(Mutation::SetUnread {
                 conversation: self.id,
                 count: unread,
             });
         }
-        if !mutations.is_empty() {
-            self.inner.archive.commit(mutations).await?;
+        if mutations.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        // Whoever hears of a message in the archive can ask at once how far it
+        // is.
+        let has_other_outs = self.outs != self.outs_before;
+        if has_other_outs {
+            self.inner.queue.put(self.room, self.outs);
+        }
+        let written = self.inner.archive.commit(mutations).await;
+        if written.is_err() && has_other_outs {
+            self.inner.queue.put(self.room, self.outs_before);
+        }
+        written.map(|_| ())
     }
 }
 

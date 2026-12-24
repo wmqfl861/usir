@@ -136,9 +136,12 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "report/", true),
     record("community", "space/", true),
     // The messages of the channels (WP3): since when this phone is in them,
-    // and which ones wait for a key.
+    // how it numbers its own ones and which of those have not gone yet, and
+    // which ones wait for a key.
     record("channel", "device", false),
     record("channel", "here/", false),
+    record("channel", "number/", false),
+    record("channel", "out/", false),
     record("channel", "waits/", true),
     // What the user has begun to write in a conversation (WP8).
     record("conversation", "draft/", false),

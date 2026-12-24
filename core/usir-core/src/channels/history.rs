@@ -323,6 +323,6 @@ fn is_too_old(times: impl Iterator<Item = Timestamp>, kept_from: Option<Timestam
     times.peek().is_some() && times.all(|time| time < kept_from)
 }
 
-fn not_there() -> UsirError {
+pub(super) fn not_there() -> UsirError {
     UsirError::not_found("the account is not in this channel")
 }

@@ -69,7 +69,8 @@ use usir_types::error::codes::{
 };
 use usir_types::matrix::{
     CreateRoom, DeviceTarget, EventEncryption, KeyRule, KeyRuleAlert, Member, Membership, NEVER_ENCRYPTED_TYPES,
-    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, StateEvent, SyncItem, TimelineGap, ToDeviceEvent, codes,
+    PLAIN_TO_DEVICE_TYPES, RoomEvent, RoomProfile, SentMessage, StateEvent, SyncItem, TimelineGap, ToDeviceEvent,
+    codes,
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{

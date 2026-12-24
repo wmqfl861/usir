@@ -10,9 +10,14 @@ use super::gaps::timeline_of;
 use super::*;
 
 /// Sends `content` from `from` under `id`, which must succeed.
-async fn send_as(from: &TestAccount, room: &RoomId, id: &MessageId, content: &Value) -> EventId {
+async fn sent_as(from: &TestAccount, room: &RoomId, id: &MessageId, content: &Value) -> SentMessage {
     let sent = from.matrix.send_message_as(room, id, "m.room.message", content.clone());
     sent.await.expect("send a message")
+}
+
+/// The same, for whoever only wants the event.
+async fn send_as(from: &TestAccount, room: &RoomId, id: &MessageId, content: &Value) -> EventId {
+    sent_as(from, room, id, content).await.event_id
 }
 
 fn text(body: &str) -> Value {
@@ -64,7 +69,8 @@ pub async fn a_message_sent_again_is_the_same(harness: &dyn MatrixHarness) {
 /// With each of its messages a device gets the ID back that it sent it under,
 /// however the message comes, also after the app was closed before it had
 /// stored that. Nobody else gets it, not even another device of the account.
-/// The message says what it said, encrypted or not.
+/// The message says what it said, encrypted or not, and has the room key of
+/// which the device heard when it sent it.
 pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
     let (alice, bob, encrypted) = shared_encrypted_room(harness).await;
     let tablet = harness.new_device(&alice).await;
@@ -80,7 +86,10 @@ pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
             set_rule(harness, &alice, room, KeyRule::Unencrypted).await;
         }
         let id = MessageId::new(format!("01941f29-7c00-7000-8000-00000000000{n}"));
-        let event = send_as(&alice, room, &id, &content).await;
+        let SentMessage {
+            event_id: event,
+            room_key,
+        } = sent_as(&alice, room, &id, &content).await;
         let in_sync = sees(harness, &alice, &event).await;
         // The app ends before it has stored what the sync brought.
         alice = harness.reopen(alice).await;
@@ -97,6 +106,11 @@ pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
         for found in [&in_sync, &in_next, &by_id, &in_gap] {
             assert_eq!(found.sent_as, Some(id.clone()), "{found:?}");
             assert_eq!(found.content, content);
+            let encrypted_with = match &found.encryption {
+                EventEncryption::Decrypted { room_key, .. } => Some(room_key),
+                _ => None,
+            };
+            assert_eq!(encrypted_with, room_key.as_ref(), "{found:?}");
         }
         for other in [&bob, &tablet] {
             let found = sees(harness, other, &event).await;

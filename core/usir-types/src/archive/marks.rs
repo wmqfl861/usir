@@ -19,6 +19,7 @@ const DOUBT: &str = "doubt";
 const UNREADABLE: &str = "unreadable";
 const SEALED: &str = "sealed";
 const GAP: &str = "gap";
+const UNPLACED: &str = "unplaced";
 
 /// What a phone notes about a message ([`MessageRecord::marks`]). It stays
 /// with the message, in backup files too, and never leaves the account's
@@ -45,6 +46,10 @@ pub struct Marks {
     pub sealed: Option<Value>,
     /// It is no message, but stands for those that are missing in its place.
     pub gap: Option<TimelineGap>,
+    /// The server has the message, which this account sent, but has not said
+    /// yet where it is among the others: its place is only where this phone
+    /// has put it, and nothing follows from that about what is before it.
+    pub unplaced: bool,
 }
 
 /// Why it is not certain who wrote a message.
@@ -117,6 +122,7 @@ impl MessageRecord {
             }),
             sealed: marks.get(SEALED).cloned(),
             gap: text(GAP).map(TimelineGap::new),
+            unplaced: marks.get(UNPLACED) == Some(&Value::Bool(true)),
         }
     }
 
@@ -135,6 +141,7 @@ impl MessageRecord {
             unreadable,
             sealed,
             gap,
+            unplaced,
         } = marks;
         let fields = [
             (SENT_AT, sent_at.map(|time| json!(time.as_millis()))),
@@ -143,6 +150,7 @@ impl MessageRecord {
             (UNREADABLE, unreadable.map(|why| json!(why.as_str()))),
             (SEALED, sealed.clone()),
             (GAP, gap.as_ref().map(|gap| json!(gap))),
+            (UNPLACED, unplaced.then(|| json!(true))),
         ];
         let fields: serde_json::Map<String, Value> = fields
             .into_iter()
@@ -189,6 +197,7 @@ mod tests {
             unreadable: Some(Unreadable::KeyMissing),
             sealed: Some(json!({ "session_id": "k" })),
             gap: Some(TimelineGap::new("g")),
+            unplaced: true,
         }
     }
 
@@ -202,7 +211,7 @@ mod tests {
         let mut content = said.clone();
         content["org.usir.local"] = json!({
             "sent_at": 3, "stamp": "s", "doubt": "handed_over", "unreadable": "key_missing",
-            "sealed": { "session_id": "k" }, "gap": "g",
+            "sealed": { "session_id": "k" }, "gap": "g", "unplaced": true,
         });
         assert_eq!(marked.content, content);
         assert_eq!((marked.marks(), marked.sent_at()), (all(), Timestamp::from_millis(3)));
@@ -240,7 +249,7 @@ mod tests {
                 (Some(Doubt::UnknownDevice), Some(Unreadable::Damaged))
             );
         }
-        let odd = message(json!({ "org.usir.local": { "sent_at": "3", "stamp": 1, "gap": 2 } }));
+        let odd = message(json!({ "org.usir.local": { "sent_at": "3", "stamp": 1, "gap": 2, "unplaced": "true" } }));
         assert_eq!(odd.marks(), Marks::default());
         let last = Timestamp::LAST_DATE;
         for (sent_at, shown) in [(last, last), (last + Duration::from_millis(1), odd.timestamp)] {

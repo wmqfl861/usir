@@ -34,6 +34,8 @@ struct Inner {
     subscribers: Subscribers<Vec<ArchiveChange>>,
     /// The next commit fails.
     fails: bool,
+    /// Whoever calls gives way to others.
+    takes_turns: bool,
     /// How many files were begun so far, for their names.
     files_begun: u64,
     /// The files that somebody writes.
@@ -75,6 +77,7 @@ impl MemoryArchive {
                 data: Data::default(),
                 subscribers: Subscribers::new(),
                 fails: false,
+                takes_turns: false,
                 files_begun: 0,
                 written: HashSet::new(),
             })),
@@ -85,6 +88,36 @@ impl MemoryArchive {
     /// nothing.
     pub fn fail_next_commit(&self) {
         self.lock().fails = true;
+    }
+
+    /// Test control: from now on, whoever reads or writes messages, records
+    /// and conversations gives way to others before that, and after a commit,
+    /// as with an archive on a disk. Whoever is not polled again from there on
+    /// ends as if the app had been closed.
+    pub fn take_turns(&self) {
+        self.lock().takes_turns = true;
+    }
+
+    fn write(&self, mutations: Vec<Mutation>) -> Result<Vec<ArchiveChange>> {
+        let mut inner = self.lock();
+        if std::mem::take(&mut inner.fails) {
+            return Err(UsirError::internal("archive: the disk is full"));
+        }
+        let mut data = inner.data.clone();
+        let mut changes = Vec::new();
+        for mutation in mutations {
+            data.apply(mutation, &mut changes)?;
+        }
+        inner.data = data;
+        inner.tell(&changes);
+        Ok(changes)
+    }
+
+    async fn turn(&self) {
+        let takes_turns = self.lock().takes_turns;
+        if takes_turns {
+            tokio::task::yield_now().await;
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -392,21 +425,14 @@ impl Archive for MemoryArchive {
         for mutation in &mutations {
             mutation.check()?;
         }
-        let mut inner = self.lock();
-        if std::mem::take(&mut inner.fails) {
-            return Err(UsirError::internal("archive: the disk is full"));
-        }
-        let mut data = inner.data.clone();
-        let mut changes = Vec::new();
-        for mutation in mutations {
-            data.apply(mutation, &mut changes)?;
-        }
-        inner.data = data;
-        inner.tell(&changes);
-        Ok(changes)
+        self.turn().await;
+        let written = self.write(mutations);
+        self.turn().await;
+        written
     }
 
     async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
+        self.turn().await;
         Ok(self.lock().data.conversations.get(id).map(|c| c.record.clone()))
     }
 
@@ -423,6 +449,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn message(&self, conversation: &ConversationId, id: &MessageId) -> Result<Option<MessageRecord>> {
+        self.turn().await;
         Ok(self
             .lock()
             .data
@@ -432,6 +459,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn message_of_event(&self, conversation: &ConversationId, event: &EventId) -> Result<Option<MessageRecord>> {
+        self.turn().await;
         let inner = self.lock();
         let conversation = inner.data.conversations.get(conversation);
         Ok(conversation
@@ -440,6 +468,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn messages_stamped(&self, conversation: &ConversationId, stamp: &str) -> Result<Vec<MessageRecord>> {
+        self.turn().await;
         let inner = self.lock();
         let Some(conversation) = inner.data.conversations.get(conversation) else {
             return Ok(Vec::new());
@@ -450,6 +479,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>> {
+        self.turn().await;
         let inner = self.lock();
         inner
             .data
@@ -460,6 +490,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn unread(&self, conversation: &ConversationId) -> Result<u32> {
+        self.turn().await;
         Ok(self.lock().data.conversations.get(conversation).map_or(0, |c| c.unread))
     }
 
@@ -478,6 +509,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn record(&self, module: &str, key: &str) -> Result<Option<Vec<u8>>> {
+        self.turn().await;
         Ok(self
             .lock()
             .data
@@ -487,6 +519,7 @@ impl Archive for MemoryArchive {
     }
 
     async fn records(&self, module: &str, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        self.turn().await;
         let inner = self.lock();
         Ok(inner
             .data

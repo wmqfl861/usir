@@ -8,9 +8,9 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use usir_types::matrix::{KeyRule, Membership, check_encryptable, codes as matrix_codes};
+use usir_types::matrix::{KeyRule, Membership, SentMessage, check_encryptable, codes as matrix_codes};
 use usir_types::{
-    DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+    DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 use super::{
@@ -60,6 +60,12 @@ impl Room {
         });
         sent.map(|event| event.event_id.clone())
     }
+
+    /// The room key of `message`; `None` when it is not encrypted.
+    fn room_key_of(&self, message: &EventId) -> Option<RoomKeyId> {
+        let megolm = self.timeline[*self.positions.get(message)?].megolm.as_ref()?;
+        Some(RoomKeyId::new(self.sessions[megolm.session].id()))
+    }
 }
 
 impl Server {
@@ -95,7 +101,7 @@ impl FakeMatrixClient {
         id: Option<&MessageId>,
         event_type: &str,
         content: Value,
-    ) -> Result<EventId> {
+    ) -> Result<SentMessage> {
         let mut server = self.server.lock();
         let sender = self.me(&server)?;
         server.not_gone(room, &sender)?;
@@ -143,7 +149,7 @@ impl FakeMatrixClient {
         server.require_joined(room, me)?;
         let now = server.clock.now();
         let sent = id.and_then(|id| server.rooms.get(room)?.sent_as(&sender, id, now));
-        let event = match sent {
+        let event_id = match sent {
             Some(event) => event,
             None => {
                 // Without an ID of the caller the client makes one up, which
@@ -160,6 +166,7 @@ impl FakeMatrixClient {
             }
         };
         server.answers_message()?;
-        Ok(event)
+        let room_key = server.room(room)?.room_key_of(&event_id);
+        Ok(SentMessage { event_id, room_key })
     }
 }

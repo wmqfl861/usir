@@ -1110,7 +1110,9 @@ fn messages_can_get_lost_on_their_way() {
         let send = async || {
             let id = MessageId::new("m1");
             let content = json!({ "msgtype": "m.text", "body": "hello" });
-            alice.send_message_as(&room, &id, "m.room.message", content).await
+            let sent = alice.send_message_as(&room, &id, "m.room.message", content).await?;
+            assert_eq!(sent.room_key, None);
+            Ok(sent.event_id)
         };
         let taken = async || {
             let whole = TimelineGap::whole_timeline();

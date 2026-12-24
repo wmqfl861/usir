@@ -157,8 +157,8 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceRemoval, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert,
-    LoggedInDevice, Member, Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session,
-    StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
+    LoggedInDevice, Member, Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, SentMessage,
+    Session, StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
     is_plain_to_device_type, rooms_left, target_account,
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
@@ -3896,7 +3896,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
-        self.send(room, None, event_type, content)
+        Ok(self.send(room, None, event_type, content)?.event_id)
     }
 
     async fn send_message_as(
@@ -3905,7 +3905,7 @@ impl MatrixGateway for FakeMatrixClient {
         id: &MessageId,
         event_type: &str,
         content: Value,
-    ) -> Result<EventId> {
+    ) -> Result<SentMessage> {
         self.send(room, Some(id), event_type, content)
     }
 

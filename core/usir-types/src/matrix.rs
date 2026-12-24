@@ -597,6 +597,17 @@ pub struct RoomEvent {
     pub sent_as: Option<MessageId>,
 }
 
+/// A message that the server has taken ([`MatrixGateway::send_message_as`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMessage {
+    /// Its event.
+    pub event_id: EventId,
+    /// The room key that it was encrypted with just now; `None` in a room
+    /// without encryption. When the server had the message already, that one
+    /// can have another key: [`EventEncryption::Decrypted`] tells for certain.
+    pub room_key: Option<RoomKeyId>,
+}
+
 /// The type of the message that asks the other side of a direct chat to come
 /// online ([`MatrixGateway::nudge`]).
 pub const NUDGE: &str = "org.usir.dm.nudge";
@@ -1691,7 +1702,7 @@ pub trait MatrixGateway: Send + Sync {
         id: &MessageId,
         event_type: &str,
         content: Value,
-    ) -> Result<EventId> {
+    ) -> Result<SentMessage> {
         let _ = (room, id, event_type, content);
         Err(UsirError::unsupported("send_message_as"))
     }

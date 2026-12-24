@@ -19,10 +19,13 @@
 //! [`Marks::gap`]: usir_types::archive::Marks::gap
 
 mod arrivals;
+mod echoes;
 mod history;
 mod kept;
 mod keys;
+mod outgoing;
 mod places;
+mod queue;
 mod stamp;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -32,7 +35,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use futures::stream::{self, BoxStream, StreamExt};
+use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
@@ -43,13 +46,16 @@ use usir_types::matrix::{EventEncryption, RoomEvent, codes};
 use usir_types::room_creation::RoomCreation;
 use usir_types::server_api::ServerInfo;
 use usir_types::{
-    Archive, Clock, ConversationId, DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, RoomId, RoomKeyId,
-    Timestamp, UserId, UsirError,
+    Archive, Clock, ConversationId, DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, Result, Rng, RoomId,
+    RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 pub(crate) use self::arrivals::News;
+use self::history::not_there;
 pub use self::kept::KeptChannel;
 use self::kept::{About, Waiting};
+pub use self::outgoing::MAY_BE_SENT;
+use self::queue::Queue;
 use self::stamp::Suspect;
 use self::work::Work;
 
@@ -66,6 +72,7 @@ struct Inner {
     archive: Arc<dyn Archive>,
     people: Arc<dyn People>,
     clock: Arc<dyn Clock>,
+    rng: Arc<dyn Rng>,
     /// What the account's server says about itself.
     server: watch::Receiver<Option<ServerInfo>>,
     /// Whoever changes something about the messages holds this from the first
@@ -73,6 +80,10 @@ struct Inner {
     writing: tokio::sync::Mutex<()>,
     /// The rooms of which this phone knows whether they are channels.
     rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,
+    /// The own messages on their way.
+    queue: Queue,
+    /// What a sync brought is in the archive.
+    heard: watch::Sender<bool>,
 }
 
 /// A room that was created as a channel, which nobody can change later
@@ -93,17 +104,22 @@ pub(crate) struct Parts {
     pub(crate) archive: Arc<dyn Archive>,
     pub(crate) people: Arc<dyn People>,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) rng: Arc<dyn Rng>,
     pub(crate) server: watch::Receiver<Option<ServerInfo>>,
 }
 
-/// Whoever knows how the members of the communities show
-/// ([`usir_community::Engine::keep_people`]).
+/// The engine of the communities ([`usir_community::Engine`]).
 #[async_trait]
 pub(crate) trait People: Send + Sync {
     /// Has the archive keep how `people` show in the community of `space`.
     /// Messages of theirs go there right after, and are to have a name for as
     /// long as they are there.
     async fn keep(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()>;
+
+    /// The server has refused something in `room` for good. Brings the account
+    /// back in if the server has lost that it is there; whether that was so,
+    /// and the server may take it now.
+    async fn come_back(&self, room: &RoomId) -> Result<bool>;
 }
 
 /// Why there is nothing in the archive before the first message of a channel,
@@ -152,6 +168,7 @@ impl Channels {
             archive,
             people,
             clock,
+            rng,
             server,
         } = parts;
         let inner = Inner {
@@ -161,9 +178,12 @@ impl Channels {
             archive,
             people,
             clock,
+            rng,
             server,
             writing: tokio::sync::Mutex::default(),
             rooms: Mutex::default(),
+            queue: Queue::default(),
+            heard: watch::Sender::default(),
         };
         Self { inner: Arc::new(inner) }
     }
@@ -188,6 +208,14 @@ impl Channels {
     /// device ([`Self::is_new`]).
     pub(crate) async fn take(&self, news: &News<'_>, is_first: bool) -> Result<()> {
         self.inner.take(news, is_first).await
+    }
+
+    /// What a sync has brought is taken in: if the server has a message of
+    /// which nobody knew whether it had gone, its event has probably come.
+    pub(crate) fn has_heard(&self) {
+        self.inner
+            .heard
+            .send_if_modified(|heard| !std::mem::replace(heard, true));
     }
 
     /// The keys that messages wait for, each with its room.
@@ -260,24 +288,31 @@ impl Channels {
     /// returns, and goes out by itself, now or later, also after a restart of
     /// the app. Its ID stays; the archive has the event with it once the
     /// server has confirmed the message.
+    ///
+    /// Fails with `InvalidInput` when the content does not say of what kind
+    /// the message is, has more than 40 KiB of JSON, or cannot be stored or
+    /// encrypted as it is, and with `NotFound` when this phone does not know
+    /// the channel.
     pub async fn send(&self, room: &RoomId, content: Value) -> Result<MessageId> {
-        let _ = (room, content);
-        Err(UsirError::unsupported("send"))
+        self.inner.send(room, content).await
     }
 
-    /// Sends an own message again that did not go. Does nothing for one that
-    /// went.
+    /// Sends an own message again that did not go, or that came with a backup
+    /// before it had gone. It is the last one then. Does nothing for one that
+    /// went, or that is on its way.
+    ///
+    /// Fails with `NotFound` when the archive does not have the message.
     pub async fn send_again(&self, room: &RoomId, message: &MessageId) -> Result<()> {
-        let _ = (room, message);
-        Err(UsirError::unsupported("send_again"))
+        self.inner.send_again(room, message).await
     }
 
     /// Takes an own message back: at once on this phone, and on the others
     /// and the servers as soon as they can be reached. One that never went
     /// out goes away.
+    ///
+    /// Fails with `NotFound` when the archive does not have the message.
     pub async fn recall(&self, room: &RoomId, message: &MessageId) -> Result<()> {
-        let _ = (room, message);
-        Err(UsirError::unsupported("recall"))
+        self.inner.recall(room, message).await
     }
 
     /// Deletes a message of another member for everyone, as the owner or an
@@ -291,8 +326,24 @@ impl Channels {
     /// confirmed: all of them first, and again whenever that changes. One that
     /// is not among them is sent.
     pub fn outgoing(&self, room: &RoomId) -> BoxStream<'static, Vec<Outgoing>> {
-        let _ = room;
-        stream::iter([Vec::new()]).chain(stream::pending()).boxed()
+        self.inner.clone().outgoing(room.clone())
+    }
+
+    /// How far the own `message` of a channel is, as the archive has it;
+    /// `None` when the server has it. For whoever shows a message, and has
+    /// had the first of [`Self::outgoing`].
+    pub fn state_of(&self, room: &RoomId, message: &MessageRecord) -> Option<OutgoingState> {
+        self.inner.state_of(room, message)
+    }
+
+    /// Sends the messages that wait, for as long as somebody polls this. After
+    /// an attempt that failed, the next one in that channel waits for what
+    /// `pause` gives for the error and for how many failed in a row.
+    pub(crate) async fn keep_sending<F>(&self, pause: impl Fn(UsirError, u32) -> F)
+    where
+        F: Future<Output = ()>,
+    {
+        self.inner.keep_sending(pause).await;
     }
 }
 
@@ -358,7 +409,7 @@ impl Inner {
         let message = self.archive.message(&id, message).await?;
         let message = message.ok_or_else(|| UsirError::not_found("no such message"))?;
         let mut work = Work::on(self, room, None).await?;
-        work.read_up_to(message.timestamp).await?;
+        work.has_seen(message).await?;
         work.finish().await
     }
 }
