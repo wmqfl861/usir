@@ -28,8 +28,8 @@ use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
 use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
 use usir_types::crypto::{
-    OwnCrossSigning, PeerCrossSigning, PrivateKeys, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    CrossSigningReset, OwnCrossSigning, PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome,
+    RecoverySecret, RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::IdentityPublicKey;
@@ -134,6 +134,12 @@ impl Network {
         shown(&public)
     }
 
+    /// What the fake server calls `master_key`, one that was shown.
+    fn name(&self, master_key: &MasterKey) -> MasterKey {
+        let name = self.lock().names.get(master_key).cloned();
+        name.expect("a master key that was shown")
+    }
+
     /// `item` of the fake server as a provider gets it.
     pub(super) fn item(&self, item: SyncItem) -> SyncItem {
         match item {
@@ -205,7 +211,8 @@ impl Network {
         self.lock().breaks.is_some()
     }
 
-    /// The request `name`, for which the server does `work`.
+    /// The request `name`, for which the server does `work`. Its answer takes
+    /// a while.
     async fn request<T>(&self, name: &'static str, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
         let broken = {
             let mut inner = self.lock();
@@ -217,7 +224,11 @@ impl Network {
             broken
         };
         match broken {
-            None => work.await,
+            None => {
+                let answer = work.await;
+                self.arrives(name).await;
+                answer
+            }
             Some((_, heard)) => {
                 if heard {
                     let _ = work.await;
@@ -544,6 +555,10 @@ impl CryptoGateway for Keys {
         })
     }
 
+    fn generate_recovery_key(&self) -> Result<RecoveryKey> {
+        self.device.generate_recovery_key()
+    }
+
     fn read_recovery_key(&self, text: &str) -> Result<Option<RecoveryKey>> {
         self.device.read_recovery_key(text)
     }
@@ -561,6 +576,11 @@ impl CryptoGateway for Keys {
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         let key_id = self.device.default_recovery_key_id();
         self.network.request("default_recovery_key_id", key_id).await
+    }
+
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let opens = self.device.opens_recovery_key(secret);
+        self.network.request("opens_recovery_key", opens).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
@@ -680,6 +700,38 @@ impl CryptoGateway for Keys {
 
     async fn accept_verification(&self, id: &str) -> Result<Arc<dyn DeviceVerification>> {
         self.device.accept_verification(id).await
+    }
+
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+        let created = self.device.create_default_recovery_key(secret);
+        self.network.request("create_default_recovery_key", created).await
+    }
+
+    async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
+        self.network.arrives("start_cross_signing_reset").await;
+        let made = self.device.start_cross_signing_reset().await?;
+        Ok(self.network.master_key(&made))
+    }
+
+    async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        let submitted = self.device.submit_cross_signing_reset();
+        self.network.request("submit_cross_signing_reset", submitted).await
+    }
+
+    async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
+        let finished = self.device.finish_cross_signing_reset(credential);
+        self.network.request("finish_cross_signing_reset", finished).await
+    }
+
+    async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        let name = self.network.name(master_key);
+        let stored = self.device.store_cross_signing_keys(recovery, &name);
+        self.network.request("store_cross_signing_keys", stored).await
+    }
+
+    async fn discard_outbound_room_keys(&self) -> Result<()> {
+        self.network.arrives("discard_outbound_room_keys").await;
+        self.device.discard_outbound_room_keys().await
     }
 
     async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {

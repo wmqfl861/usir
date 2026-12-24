@@ -1,0 +1,949 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Starting over with a new cross-signing identity
+//! ([`DeviceIdentity::start_reset`]): whether what the user has afterwards
+//! brings everything back, and nothing from before opens what is new,
+//! wherever it was interrupted.
+
+use futures::poll;
+use usir_testkit::identity::conformance::{declared, valid};
+use usir_types::MatrixGateway as _;
+use usir_types::crypto::ReauthCredential;
+use usir_types::identity::{ChainComparison, IdentityVerdict, MasterKeyBinding};
+
+use super::recovering::{
+    Message, OTHER_PASSWORD, PASSWORD, Real, TYPED, alices_phone, brings_back, has, known, new_phone, opens_nothing,
+    typed,
+};
+use super::setting_up::{comes_back, reads_message, registered, with_the_words_of, write_another, write_message};
+use super::*;
+use crate::backup::codes::PASSWORD_WEAK;
+
+/// What the user has afterwards.
+const NEXT: &str = "what Alice takes after that";
+
+/// A phone of an account with everything, and what there is before a reset.
+struct Before<'a> {
+    phone: Real<'a>,
+    /// What this phone has written, all in one room.
+    messages: Vec<Message>,
+    master_key: MasterKey,
+    /// The version of the key backup.
+    backup: String,
+    /// The ID of the record key.
+    record_key: Json,
+}
+
+/// The version of the key backup of `phone`.
+fn backup(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>) -> String {
+    let backup = setup.server.key_backup(&phone.user_id(), None);
+    backup.expect("a key backup").version
+}
+
+/// The phone of a key identity, or of a regular account with a password.
+async fn with_everything<'a>(setup: &Setup<'a, RealIdentityHarness>, is_key: bool, seed: u64) -> Before<'a> {
+    let phone = if is_key {
+        let phone = registered(setup, seed).await;
+        phone.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+        phone
+    } else {
+        let phone = alices_phone(setup, seed).await;
+        phone.identity.set_recovery(PASSWORD).await.unwrap();
+        phone
+    };
+    let messages = vec![write_message(&phone).await];
+    Before {
+        messages,
+        master_key: phone.master_key().await,
+        backup: backup(setup, &phone),
+        record_key: sealed_with(&phone.identity).await,
+        phone,
+    }
+}
+
+/// What the user gives for it: a key identity needs nothing.
+fn given(is_key: bool) -> Option<&'static str> {
+    (!is_key).then_some(NEXT)
+}
+
+/// A reset that waits for the second verification, and that.
+struct Verified {
+    pending: PendingReset,
+    credential: ReauthCredential,
+}
+
+/// The user has begun on `phone`, and passed the second verification.
+async fn verified(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, given: Option<&str>) -> Result<Verified> {
+    let ResetStarted::NeedsReauth(pending) = phone.identity.start_reset(given).await? else {
+        panic!("the account has an identity");
+    };
+    assert!(keeps_no_secret(phone));
+    let credential = setup
+        .server
+        .reauth_credential(&phone.user_id(), &pending.uia_session)
+        .unwrap();
+    Ok(Verified { pending, credential })
+}
+
+/// The user starts over on `phone`, or goes on where that stopped.
+async fn start_over(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, given: Option<&str>) -> Result<()> {
+    let ResetStarted::NeedsReauth(pending) = phone.identity.start_reset(given).await? else {
+        return Ok(());
+    };
+    let credential = setup.server.reauth_credential(&phone.user_id(), &pending.uia_session);
+    phone.identity.finish_reset(&pending, &credential.unwrap()).await
+}
+
+/// Whether nothing is left in the memory of `phone` of what the user gave.
+fn keeps_no_secret(phone: &Real<'_>) -> bool {
+    lock(&phone.identity.resetting).is_none()
+}
+
+/// The user goes on with what they were `verified` for, and the connection of
+/// the phone breaks at the request that comes after `last`.
+async fn breaks_after(harness: &RealIdentityHarness, phone: &Real<'_>, verified: &Verified, last: &'static str) {
+    for answered in 1..20 {
+        harness.network.requests();
+        harness.network.break_after(answered, false);
+        let finishing = phone.identity.finish_reset(&verified.pending, &verified.credential);
+        assert_eq!(finishing.await.unwrap_err().kind, ErrorKind::Network);
+        let requests = harness.network.requests();
+        if requests.iter().rev().nth(1) == Some(&last) {
+            return;
+        }
+    }
+    panic!("no {last} was asked for");
+}
+
+/// `phone` after the app was closed and started again. What its client had
+/// only in memory is gone.
+async fn opened_again<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>) -> Real<'a> {
+    let client = setup.server.client();
+    client.restore_session(phone.client.session().unwrap()).await.unwrap();
+    client.sync_once(Duration::ZERO).await.unwrap();
+    on_the_same_phone(setup, phone, client)
+}
+
+/// `client` on the same phone as `phone`, with all that this has stored.
+fn on_the_same_phone<'a>(
+    setup: &Setup<'a, RealIdentityHarness>,
+    phone: &Real<'_>,
+    client: FakeMatrixClient,
+) -> Real<'a> {
+    let mut again = setup.phone_of(client, 1);
+    let old = &phone.identity;
+    again.identity = DeviceIdentity::new(
+        again.identity.matrix.clone(),
+        again.identity.crypto.clone(),
+        old.secrets.clone(),
+        old.archive.clone(),
+        old.clock.clone(),
+        old.rng.clone(),
+    );
+    again.mnemonic = phone.mnemonic.clone();
+    again
+}
+
+/// Whether the account has another identity than `before`.
+fn is_another(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>) -> bool {
+    let shown = setup.server.shown_identity(&before.phone.user_id());
+    setup.harness.network.master_key(&shown.expect("an identity")) != before.master_key
+}
+
+/// `phone` has started over since `before`: what the user has brings
+/// everything back, and nothing from before is good for what is new, also in
+/// a room where this phone wrote before.
+async fn has_started_over(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, before: &Before<'_>, what: &str) {
+    let user = phone.user_id();
+    assert!(is_another(setup, before), "{what}");
+    assert_ne!(backup(setup, phone), before.backup, "{what}");
+    assert_ne!(sealed_with(&phone.identity).await, before.record_key, "{what}");
+    if phone.mnemonic.is_some() {
+        comes_back(setup, phone, 1998, what).await;
+        let next = with_the_words_of(setup, phone, 1997).await;
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(next.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+        for message in &before.messages {
+            assert!(reads_message(&next, message).await, "{what}");
+        }
+    } else {
+        assert_eq!(known(phone).await, has(Recovery::Password), "{what}");
+        let messages: Vec<&Message> = before.messages.iter().collect();
+        brings_back(setup, phone, NEXT, &messages, what).await;
+        opens_nothing(phone, PASSWORD, what).await;
+    }
+    let (room, message) = write_another(phone, &before.messages[0].0).await;
+    for (version, expected) in [(&backup(setup, phone), true), (&before.backup, false)] {
+        let is_there = setup.server.is_backed_up(&user, version, &room, &message).unwrap();
+        assert_eq!(is_there, expected, "{what}: {version}");
+    }
+}
+
+/// Nothing has changed since `before`.
+async fn is_as_before(setup: &Setup<'_, RealIdentityHarness>, before: &Before<'_>, what: &str) {
+    assert!(!is_another(setup, before), "{what}");
+    let phone = &before.phone;
+    assert_eq!(phone.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    assert_eq!(sealed_with(&phone.identity).await, before.record_key, "{what}");
+    if phone.mnemonic.is_some() {
+        comes_back(setup, phone, 1996, what).await;
+    } else {
+        phone.identity.look_at_recovery().await.expect(what);
+        assert_eq!(known(phone).await, has(Recovery::Password), "{what}");
+        brings_back(setup, phone, PASSWORD, &[&before.messages[0]], what).await;
+    }
+    assert_eq!(backup(setup, phone), before.backup, "{what}");
+}
+
+/// The phone has a new identity, and the app was closed before what the user
+/// gave for it was in use. They are told at once that nothing brings the
+/// account back, and anything else than what they had before will do.
+async fn asks_again(setup: &Setup<'_, RealIdentityHarness>, phone: &Real<'_>, before: &Before<'_>, what: &str) {
+    for looks in [false, true] {
+        if looks {
+            phone.identity.look_at_recovery().await.expect(what);
+        }
+        let known = known(phone).await.expect(what);
+        assert_eq!(known.has, Recovery::Missing, "{what}");
+        assert!(known.remind_from.expect(what) <= setup.harness.clock.now(), "{what}");
+    }
+    for typed in opens_something(phone).await {
+        let refused = phone.identity.set_recovery(typed).await.expect_err(what);
+        assert_eq!(code(refused), reused(), "{what}");
+    }
+    phone.identity.set_recovery(NEXT).await.expect(what);
+    has_started_over(setup, phone, before, what).await;
+}
+
+/// What the user had before as they may type it, while it still opens
+/// something. After that nobody can tell.
+async fn opens_something(phone: &Real<'_>) -> Vec<&'static str> {
+    match phone.client.opens_recovery_key(&passphrase(PASSWORD)).await.unwrap() {
+        true => vec![PASSWORD, TYPED],
+        false => Vec::new(),
+    }
+}
+
+fn reused() -> (ErrorKind, String) {
+    (ErrorKind::InvalidInput, codes::RECOVERY_SECRET_REUSED.to_owned())
+}
+
+/// What is left in the memory of the phone after a reset stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    Everything,
+    /// The app has made its modules anew.
+    NoModules,
+    /// The app was closed and opened again.
+    Nothing,
+}
+
+/// What happens after that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    /// The app goes on by itself.
+    ByItself,
+    /// The user tries the same step once more.
+    Again,
+    /// The one, and then the other.
+    ByItselfAndAgain,
+    /// The user begins once more.
+    FromTheStart,
+    /// The user sets what brings the account back, as the app asks them to.
+    /// Only for a regular account.
+    SetsRecovery,
+}
+
+const WAYS: [(Left, Then); 12] = [
+    (Left::Everything, Then::ByItself),
+    (Left::Everything, Then::Again),
+    (Left::Everything, Then::ByItselfAndAgain),
+    (Left::Everything, Then::FromTheStart),
+    (Left::NoModules, Then::ByItself),
+    (Left::NoModules, Then::Again),
+    (Left::NoModules, Then::ByItselfAndAgain),
+    (Left::Nothing, Then::ByItself),
+    (Left::Nothing, Then::FromTheStart),
+    (Left::Everything, Then::SetsRecovery),
+    (Left::NoModules, Then::SetsRecovery),
+    (Left::Nothing, Then::SetsRecovery),
+];
+
+/// Both kinds of accounts, and for each every way in which a reset can go on.
+fn every_way() -> impl Iterator<Item = (bool, Left, Then)> {
+    let kinds = [false, true].into_iter();
+    let ways = kinds.flat_map(|is_key| WAYS.map(|(left, then)| (is_key, left, then)));
+    ways.filter(|(is_key, _, then)| !is_key || *then != Then::SetsRecovery)
+}
+
+/// Goes on with a reset on the phone of `before` that stopped, for which the
+/// user was `verified` or not yet, and looks at how that ends.
+async fn goes_on(
+    setup: &Setup<'_, RealIdentityHarness>,
+    mut before: Before<'_>,
+    verified: Option<&Verified>,
+    (left, then): (Left, Then),
+    what: &str,
+) {
+    // The user does not wait for the rest of it.
+    let another = write_another(&before.phone, &before.messages[0].0).await;
+    before.messages.push(another);
+    match left {
+        Left::Everything => {}
+        Left::NoModules => before.phone.identity = restarted(&before.phone.identity),
+        Left::Nothing => before.phone = opened_again(setup, &before.phone).await,
+    }
+    let phone = &before.phone;
+    let is_key = phone.mnemonic.is_some();
+    let rest = phone.identity.archive.record(MODULE, "reset").await.unwrap();
+    let is_done = is_another(setup, &before) && rest.is_none();
+    if !is_key {
+        phone.identity.look_at_recovery().await.expect(what);
+        let is_whole = is_done || !is_another(setup, &before);
+        let known = known(phone).await.expect(what).has;
+        assert_eq!(known == Recovery::Password, is_whole, "{what}: {known:?}");
+    }
+
+    if matches!(then, Then::ByItself | Then::ByItselfAndAgain) {
+        assert_eq!(phone.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    }
+    match (then, verified) {
+        (Then::ByItself, _) if !is_another(setup, &before) => {
+            is_as_before(setup, &before, what).await;
+            // Another one works as if there had been none.
+            start_over(setup, phone, given(is_key)).await.expect(what);
+        }
+        (Then::ByItself, _) if left != Left::Everything && !is_done && !is_key => {
+            return asks_again(setup, phone, &before, what).await;
+        }
+        (Then::ByItself, _) => {}
+        (Then::Again | Then::ByItselfAndAgain, Some(Verified { pending, credential })) => {
+            phone.identity.finish_reset(pending, credential).await.expect(what);
+        }
+        (Then::SetsRecovery, _) if is_another(setup, &before) => {
+            phone.identity.set_recovery(NEXT).await.expect(what);
+        }
+        (Then::FromTheStart, _) if !is_key => {
+            for typed in opens_something(phone).await {
+                let refused = phone.identity.start_reset(Some(typed)).await.expect_err(what);
+                assert_eq!(code(refused), reused(), "{what}");
+            }
+            match start_over(setup, phone, Some(NEXT)).await {
+                // It is what they have.
+                Err(refused) if is_done => assert_eq!(code(refused), reused(), "{what}"),
+                started => started.expect(what),
+            }
+        }
+        _ => start_over(setup, phone, given(is_key)).await.expect(what),
+    }
+    assert_eq!(phone.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    has_started_over(setup, phone, &before, what).await;
+}
+
+/// Both kinds of accounts have another identity afterwards, another key
+/// backup and another record key, and everything comes back with what the user
+/// has: the seed of a key identity, or what they gave for it. Whoever knows
+/// the account sees that its identity is another one.
+#[test]
+fn everything_is_new_and_comes_back() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1600), (true, 1601)] {
+            let what = format!("key identity: {is_key}");
+            let before = with_everything(&setup, is_key, seed).await;
+            let phone = &before.phone;
+            let bob = setup.regular_account(&format!("bob{seed}"), seed + 50).await;
+            let first = bob.check(&phone.user_id()).await;
+            let mut events = phone.identity.subscribe();
+
+            start_over(&setup, phone, given(is_key)).await.unwrap();
+            assert!(keeps_no_secret(phone), "{what}");
+            assert_eq!(drain(&mut events), [IdentityEvent::RecordKeyChanged], "{what}");
+            // The rest of a key identity: its declaration names the new one.
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            has_started_over(&setup, phone, &before, &what).await;
+            let seen = bob.check(&phone.user_id()).await;
+            assert_ne!(seen.master_key, first.master_key, "{what}");
+            if is_key {
+                assert_eq!(seen.verdict(), IdentityVerdict::Changed);
+                assert_eq!(valid(&seen), (ChainComparison::Same, MasterKeyBinding::Changed));
+            }
+            // Nothing is left to do.
+            harness.network.requests();
+            for identity in [&phone.identity, &restarted(&phone.identity)] {
+                assert_eq!(identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+                let asked = harness.network.requests();
+                assert!(asked.len() <= 3, "{what}: {asked:?}");
+            }
+        }
+    });
+}
+
+/// Another phone that held the identity from before, and was trusted by this
+/// one, gets nothing of what is new (T30 of the threat model): not the
+/// record key, not the keys of messages, and no signature.
+#[test]
+fn an_old_phone_gets_nothing() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1610), (true, 1612)] {
+            let what = format!("key identity: {is_key}");
+            let before = with_everything(&setup, is_key, seed).await;
+            let phone = &before.phone;
+            let old = if is_key {
+                let old = with_the_words_of(&setup, phone, seed + 1).await;
+                old.client.sync_once(Duration::ZERO).await.unwrap();
+                old
+            } else {
+                let old = new_phone(&setup, phone, seed + 1).await;
+                let secret = typed(PASSWORD, &old);
+                old.client.recover(&secret).await.unwrap();
+                old.identity.receive_record_key(&secret).await.unwrap();
+                old
+            };
+            assert_eq!(old.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            sync(&harness, phone).await;
+            assert!(reads_message(&old, &before.messages[0]).await, "{what}");
+            assert!(old.client.own_cross_signing().await.unwrap().device_signed, "{what}");
+            harness.network.messaged();
+
+            let verified = verified(&setup, phone, given(is_key)).await.unwrap();
+            breaks_after(&harness, phone, &verified, "finish_cross_signing_reset").await;
+            let meanwhile = write_another(phone, &before.messages[0].0).await;
+            let finishing = phone.identity.finish_reset(&verified.pending, &verified.credential);
+            finishing.await.unwrap();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            let (room, record) = dm();
+            let sealed = phone.identity.seal(CTX, &room, &record).await.unwrap();
+            let message = write_another(phone, &before.messages[0].0).await;
+            assert_eq!(harness.network.messaged(), [], "{what}");
+            sync(&harness, &old).await;
+            let own = old.client.own_cross_signing().await.unwrap();
+            assert!(!own.has_private_keys && !own.device_signed, "{what}: {own:?}");
+            // Only the user can say that this phone may go on.
+            assert_eq!(old.identity.set_up().await.unwrap(), SetUp::NotHeld, "{what}");
+            for message in [&meanwhile, &message] {
+                assert!(!reads_message(&old, message).await, "{what}");
+            }
+            let read = old.identity.unseal(CTX, &room, &sealed).await;
+            assert_eq!(code(read.unwrap_err()), waits(), "{what}");
+        }
+    });
+}
+
+/// What the user has now must not become what they have afterwards: the old
+/// identity is under it, for whoever knows it. However it is typed.
+#[test]
+fn what_opens_the_old_identity_is_refused() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1620).await;
+        for typed in [PASSWORD, TYPED] {
+            let refused = before.phone.identity.start_reset(Some(typed)).await.unwrap_err();
+            assert_eq!(code(refused), reused());
+        }
+        is_as_before(&setup, &before, "after it was refused").await;
+        let phone = &before.phone;
+        let key = phone.client.generate_recovery_key().unwrap().expose().to_owned();
+        phone.identity.set_recovery(&key).await.unwrap();
+        for typed in [&key, &key.replace(' ', "")] {
+            let refused = phone.identity.start_reset(Some(typed)).await.unwrap_err();
+            assert_eq!(code(refused), reused());
+        }
+        // The one before that opens nothing any more.
+        start_over(&setup, phone, Some(PASSWORD)).await.unwrap();
+        brings_back(&setup, phone, PASSWORD, &[&before.messages[0]], "with the first one").await;
+        opens_nothing(phone, &key, "with the first one").await;
+    });
+}
+
+/// What will not do is refused before anything changes.
+#[test]
+fn what_will_not_do_changes_nothing() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = with_everything(&setup, false, 1630).await;
+        let key_identity = with_everything(&setup, true, 1631).await;
+        let locked = with_everything(&setup, true, 1632).await;
+        harness.set_phone_locked(&locked.phone.identity, true);
+        let rotated = with_everything(&setup, true, 1633).await;
+        setup.rotate(&rotated.phone).await;
+        let rotating = with_everything(&setup, true, 1634).await;
+        rotating.phone.client.pause_for_key_rotation().await.unwrap();
+        let nobody = setup.phone(1635);
+        let weak = || (ErrorKind::InvalidInput, PASSWORD_WEAK.to_owned());
+        let invalid = || (ErrorKind::InvalidInput, client_codes::INVALID_INPUT.to_owned());
+        let unsupported = || (ErrorKind::Unsupported, client_codes::UNSUPPORTED.to_owned());
+        harness.network.requests();
+        for (phone, secret, refused) in [
+            (&alice.phone, None, invalid()),
+            (&alice.phone, Some(""), weak()),
+            (&alice.phone, Some("eleven char"), weak()),
+            (&key_identity.phone, Some(NEXT), invalid()),
+            (
+                &locked.phone,
+                None,
+                (
+                    ErrorKind::Unavailable,
+                    usir_types::secret_store::codes::LOCKED.to_owned(),
+                ),
+            ),
+            (&rotated.phone, None, unsupported()),
+            (
+                &rotating.phone,
+                None,
+                (ErrorKind::Unavailable, matrix_codes::KEY_ROTATION_UNDER_WAY.to_owned()),
+            ),
+            (
+                &nobody,
+                Some(NEXT),
+                (ErrorKind::Unauthorized, client_codes::NO_SESSION.to_owned()),
+            ),
+        ] {
+            let error = phone.identity.start_reset(secret).await.unwrap_err();
+            assert_eq!(code(error), refused, "{secret:?}");
+            assert_eq!(harness.network.requests(), [""; 0], "{refused:?}");
+        }
+        harness.set_phone_locked(&locked.phone.identity, false);
+        for (before, what) in [
+            (&alice, "a regular account"),
+            (&key_identity, "a key identity"),
+            (&locked, "a locked phone"),
+        ] {
+            is_as_before(&setup, before, what).await;
+        }
+    });
+}
+
+/// A seed that somebody else has opens the new identity as well, so nothing
+/// new comes under it: such a key is replaced instead.
+#[test]
+fn a_leaked_key_is_not_started_over_with() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, true, 1640).await;
+        let phone = &before.phone;
+        let elsewhere = setup.on_a_new_phone(phone, 1641).await;
+        harness.rotate_key(&setup.server, &elsewhere.identity).await;
+        let master_key = phone.master_key().await;
+        let chain = elsewhere.chain().await;
+        let says = declared(&phone.user_id(), &chain, &master_key, START + 1);
+        harness.set_declaration(&phone.user_id(), says);
+        phone.identity.check_own_declaration().await.unwrap();
+        let standing = phone.identity.standing().await.unwrap();
+        assert!(standing.concerns.contains(&Concern::KeyLeaked), "{standing:?}");
+        let refused = phone.identity.start_reset(None).await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Unsupported);
+        assert!(!is_another(&setup, &before));
+    });
+}
+
+/// Until the second verification nothing has changed, whether the user turns
+/// back, was not verified after all, or starts another one instead.
+#[test]
+fn nothing_changes_before_the_user_was_verified() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1650), (true, 1651)] {
+            let what = format!("key identity: {is_key}");
+            let mut before = with_everything(&setup, is_key, seed).await;
+            let user = before.phone.user_id();
+            let first = verified(&setup, &before.phone, given(is_key)).await.unwrap();
+            for secret in [NEXT, first.pending.uia_session.as_str()] {
+                assert!(!format!("{:?}", first.pending).contains(secret), "{what}");
+            }
+            is_as_before(&setup, &before, &what).await;
+            let nobody = ReauthCredential::new("not a credential".to_owned());
+            let refused = before.phone.identity.finish_reset(&first.pending, &nobody).await;
+            assert_eq!(refused.unwrap_err().code, matrix_codes::REAUTH_REFUSED, "{what}");
+            is_as_before(&setup, &before, &what).await;
+
+            let second = verified(&setup, &before.phone, given(is_key)).await.unwrap();
+            let refused = before
+                .phone
+                .identity
+                .finish_reset(&first.pending, &first.credential)
+                .await;
+            let not_started = matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED;
+            assert_eq!(refused.unwrap_err().code, not_started, "{what}");
+            is_as_before(&setup, &before, &what).await;
+
+            // The app makes its modules anew while the user looks for the code
+            // in another app.
+            before.phone.identity = restarted(&before.phone.identity);
+            let phone = &before.phone;
+            phone.identity.set_up().await.unwrap();
+            phone
+                .identity
+                .finish_reset(&second.pending, &second.credential)
+                .await
+                .unwrap();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            has_started_over(&setup, phone, &before, &what).await;
+
+            // Closed while the user looks for the code, it is lost.
+            let third = verified(&setup, phone, (!is_key).then_some(OTHER_PASSWORD))
+                .await
+                .unwrap();
+            let shown = setup.server.shown_identity(&user);
+            let again = opened_again(&setup, phone).await;
+            let refused = again.identity.finish_reset(&third.pending, &third.credential).await;
+            assert_eq!(refused.unwrap_err().code, not_started, "{what}");
+            assert_eq!(again.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            assert_eq!(setup.server.shown_identity(&user), shown, "{what}");
+            has_started_over(&setup, &again, &before, &what).await;
+        }
+    });
+}
+
+/// A connection that breaks at any request, whether or not the server still
+/// heard of it, leaves the account with the identity from before and all that
+/// goes with it, or with the new one. That gets the rest whichever way it
+/// goes on.
+#[test]
+fn it_goes_on_wherever_the_connection_broke() {
+    block_on(async {
+        for (heard, (is_key, left, then)) in [false, true]
+            .into_iter()
+            .flat_map(|heard| every_way().map(move |way| (heard, way)))
+        {
+            let mut new = 0;
+            for answered in 0.. {
+                let what = format!("key identity: {is_key}, {answered} answered, heard: {heard}, {left:?}, {then:?}");
+                let harness = RealIdentityHarness::new();
+                let setup = Setup::new(&harness);
+                let before = with_everything(&setup, is_key, 1660).await;
+                harness.network.break_after(answered, heard);
+                let verified = verified(&setup, &before.phone, given(is_key)).await.ok();
+                let done = match &verified {
+                    Some(reset) => {
+                        before
+                            .phone
+                            .identity
+                            .finish_reset(&reset.pending, &reset.credential)
+                            .await
+                    }
+                    None => Ok(()),
+                };
+                if harness.network.is_whole() {
+                    done.unwrap();
+                    assert!(answered > 8 && new > 5, "{what}: {new}");
+                    break;
+                }
+                if let Err(error) = done {
+                    assert!(error.is_retryable(), "{what}: {error:?}");
+                }
+                new += usize::from(is_another(&setup, &before));
+                goes_on(&setup, before, verified.as_ref(), (left, then), &what).await;
+            }
+        }
+    });
+}
+
+/// The same when it is stopped at any moment, with everything that this phone
+/// had in memory or without.
+#[test]
+fn it_goes_on_wherever_it_was_stopped() {
+    block_on(async {
+        for (is_key, left, then) in every_way() {
+            let mut new = 0;
+            for turns in 1.. {
+                let what = format!("key identity: {is_key}, stopped after {turns} turns, {left:?}, {then:?}");
+                let harness = RealIdentityHarness::new();
+                let setup = Setup::new(&harness);
+                let before = with_everything(&setup, is_key, 1670).await;
+                let verified = verified(&setup, &before.phone, given(is_key)).await.unwrap();
+                let is_done = {
+                    let finishing = before
+                        .phone
+                        .identity
+                        .finish_reset(&verified.pending, &verified.credential);
+                    let mut finishing = Box::pin(finishing);
+                    let mut is_done = false;
+                    for _ in 0..turns {
+                        is_done = poll!(&mut finishing).is_ready();
+                    }
+                    is_done
+                };
+                if is_done {
+                    assert!(turns > 20 && new > 15, "{what}: {new}");
+                    break;
+                }
+                new += usize::from(is_another(&setup, &before));
+                goes_on(&setup, before, Some(&verified), (left, then), &what).await;
+            }
+        }
+    });
+}
+
+/// The server takes the new identity, and its answer gets lost. The phone
+/// still has the keys and goes on with them, until the app is closed: then
+/// nobody has them, and the user can start over once more.
+#[test]
+fn the_answer_to_the_new_identity_gets_lost() {
+    block_on(async {
+        for (is_key, left, then) in every_way() {
+            let what = format!("key identity: {is_key}, {left:?}, {then:?}");
+            let harness = RealIdentityHarness::new();
+            let setup = Setup::new(&harness);
+            let before = with_everything(&setup, is_key, 1680).await;
+            let user = before.phone.user_id();
+            let verified = verified(&setup, &before.phone, given(is_key)).await.unwrap();
+            setup.server.lose_next_identity_answer(&user).unwrap();
+            let lost = before
+                .phone
+                .identity
+                .finish_reset(&verified.pending, &verified.credential);
+            assert_eq!(lost.await.unwrap_err().kind, ErrorKind::Network, "{what}");
+            assert!(is_another(&setup, &before), "{what}");
+            if left != Left::Nothing {
+                let shown = setup.server.shown_identity(&user);
+                goes_on(&setup, before, Some(&verified), (left, then), &what).await;
+                assert_eq!(setup.server.shown_identity(&user), shown, "{what}");
+                continue;
+            }
+            let phone = opened_again(&setup, &before.phone).await;
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld, "{what}");
+            let refused = phone
+                .identity
+                .finish_reset(&verified.pending, &verified.credential)
+                .await;
+            assert_eq!(
+                refused.unwrap_err().code,
+                matrix_codes::CROSS_SIGNING_RESET_NOT_STARTED,
+                "{what}"
+            );
+            if !is_key {
+                let refused = phone.identity.start_reset(Some(PASSWORD)).await.unwrap_err();
+                assert_eq!(code(refused), reused());
+            }
+            start_over(&setup, &phone, given(is_key)).await.unwrap();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            has_started_over(&setup, &phone, &before, &what).await;
+        }
+    });
+}
+
+/// A phone that never had the account's identity, and whose user has nothing
+/// that brings it back, starts over all the same.
+#[test]
+fn a_phone_without_the_keys_starts_over() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1690).await;
+        let phone = new_phone(&setup, &before.phone, 1691).await;
+        start_over(&setup, &phone, Some(NEXT)).await.unwrap();
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert!(is_another(&setup, &before));
+        assert_eq!(known(&phone).await, has(Recovery::Password));
+        // What was in the key backup is lost to it.
+        assert!(!reads_message(&phone, &before.messages[0]).await);
+        brings_back(&setup, &phone, NEXT, &[], "a regular account").await;
+        opens_nothing(&phone, PASSWORD, "a regular account").await;
+
+        // The server has lost the secret storage of a key identity.
+        let before = with_everything(&setup, true, 1692).await;
+        let user = before.phone.user_id();
+        let phone = with_the_words_of(&setup, &before.phone, 1693).await;
+        phone.client.sync_once(Duration::ZERO).await.unwrap();
+        setup
+            .server
+            .set_account_data(&user, "m.secret_storage.default_key", None)
+            .unwrap();
+        setup
+            .server
+            .set_account_data(&user, "m.cross_signing.master", None)
+            .unwrap();
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld);
+        start_over(&setup, &phone, None).await.unwrap();
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert!(is_another(&setup, &before));
+        comes_back(&setup, &phone, 1694, "a key identity").await;
+    });
+}
+
+/// The keys of all messages go along, also of those that this phone has not
+/// fetched from the old key backup yet.
+#[test]
+fn the_keys_of_messages_go_along() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1700).await;
+        let phone = new_phone(&setup, &before.phone, 1701).await;
+        let secret = typed(PASSWORD, &phone);
+        phone.client.recover(&secret).await.unwrap();
+        assert!(!reads_message(&phone, &before.messages[0]).await);
+        // Without them it does not begin.
+        for answered in 0..20 {
+            harness.network.requests();
+            harness.network.break_after(answered, false);
+            let started = verified(&setup, &phone, Some(NEXT)).await;
+            if harness.network.requests().last() == Some(&"restore_room_keys_from_backup") {
+                assert!(started.is_err_and(|error| error.is_retryable()));
+                harness.network.break_after(usize::MAX, false);
+                start_over(&setup, &phone, Some(NEXT)).await.unwrap();
+                assert!(reads_message(&phone, &before.messages[0]).await);
+                has_started_over(&setup, &phone, &before, "with the messages").await;
+                return;
+            }
+        }
+        panic!("the key backup was not asked");
+    });
+}
+
+/// The user can start over as often as they like. An identity that the
+/// account gets first needs no second verification.
+#[test]
+fn one_after_another() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let client = setup.server.logged_in_client(&regular("carol")).await;
+        let carol = setup.phone_of(client, 1710);
+        carol.client.sync_once(Duration::ZERO).await.unwrap();
+        let started = carol.identity.start_reset(Some(PASSWORD)).await.unwrap();
+        assert_eq!(started, ResetStarted::Done);
+        assert_eq!(carol.identity.set_up().await.unwrap(), SetUp::Ready);
+        brings_back(&setup, &carol, PASSWORD, &[], "the first").await;
+
+        let message = write_message(&carol).await;
+        for (secret, before) in [(NEXT, PASSWORD), (OTHER_PASSWORD, NEXT), (PASSWORD, OTHER_PASSWORD)] {
+            let shown = setup.server.shown_identity(&carol.user_id());
+            start_over(&setup, &carol, Some(secret)).await.unwrap();
+            assert_ne!(setup.server.shown_identity(&carol.user_id()), shown);
+            assert_eq!(carol.identity.set_up().await.unwrap(), SetUp::Ready);
+            brings_back(&setup, &carol, secret, &[&message], secret).await;
+            opens_nothing(&carol, before, secret).await;
+        }
+    });
+}
+
+/// What the user writes while the old key backup is still the current one has
+/// its key there. The next message has another one, also in the same room.
+#[test]
+fn messages_get_new_keys_with_the_new_backup() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1720), (true, 1721)] {
+            let what = format!("key identity: {is_key}");
+            let before = with_everything(&setup, is_key, seed).await;
+            let phone = &before.phone;
+            let verified = verified(&setup, phone, given(is_key)).await.unwrap();
+            harness.network.slow_down("store_cross_signing_keys");
+            let writing = async {
+                harness.network.slow_request().await;
+                write_another(phone, &before.messages[0].0).await
+            };
+            let finishing = phone.identity.finish_reset(&verified.pending, &verified.credential);
+            let (finished, (room, meanwhile)) = join(finishing, writing).await;
+            finished.unwrap();
+            // At once: a login of another phone ends the session as well.
+            let (_, afterwards) = write_another(phone, &room).await;
+            for (version, message, expected) in [
+                (&before.backup, &meanwhile, true),
+                (&before.backup, &afterwards, false),
+                (&backup(&setup, phone), &afterwards, true),
+            ] {
+                let is_there = setup.server.is_backed_up(&phone.user_id(), version, &room, message);
+                assert_eq!(is_there.unwrap(), expected, "{what}: {message:?} in {version}");
+            }
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            has_started_over(&setup, phone, &before, &what).await;
+        }
+    });
+}
+
+/// The phone goes on with the key backup that it has made. Other phones may
+/// have the key of that one by then.
+#[test]
+fn the_new_key_backup_is_made_once() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        for (is_key, seed) in [(false, 1730), (true, 1731)] {
+            let what = format!("key identity: {is_key}");
+            let before = with_everything(&setup, is_key, seed).await;
+            let phone = &before.phone;
+            let verified = verified(&setup, phone, given(is_key)).await.unwrap();
+            breaks_after(&harness, phone, &verified, "reset_key_backup").await;
+            let made = backup(&setup, phone);
+            assert_ne!(made, before.backup, "{what}");
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready, "{what}");
+            has_started_over(&setup, phone, &before, &what).await;
+            assert_eq!(backup(&setup, phone), made, "{what}");
+        }
+    });
+}
+
+/// The app was away, finished the reset without what the user had given for
+/// it, and they have set something else since. The page that still waits does
+/// not undo that.
+#[test]
+fn a_late_answer_changes_nothing() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let mut before = with_everything(&setup, false, 1740).await;
+        let verified = verified(&setup, &before.phone, Some(NEXT)).await.unwrap();
+        breaks_after(&harness, &before.phone, &verified, "finish_cross_signing_reset").await;
+        before.phone.identity = restarted(&before.phone.identity);
+        let phone = &before.phone;
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+        phone.identity.set_recovery(OTHER_PASSWORD).await.unwrap();
+        let shown = setup.server.shown_identity(&phone.user_id());
+        let finishing = phone.identity.finish_reset(&verified.pending, &verified.credential);
+        finishing.await.unwrap();
+        assert_eq!(setup.server.shown_identity(&phone.user_id()), shown);
+        brings_back(
+            &setup,
+            phone,
+            OTHER_PASSWORD,
+            &[&before.messages[0]],
+            "what was set last",
+        )
+        .await;
+        opens_nothing(phone, NEXT, "what was given before").await;
+    });
+}
+
+/// Only the login that started over goes on with it. The user logs in again on
+/// the same phone, and what they gave brings back the new identity: it stays
+/// what does.
+#[test]
+fn the_next_login_does_not_go_on_with_it() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let before = with_everything(&setup, false, 1750).await;
+        let user = before.phone.user_id();
+        let verified = verified(&setup, &before.phone, Some(NEXT)).await.unwrap();
+        breaks_after(&harness, &before.phone, &verified, "store_cross_signing_keys").await;
+        let client = setup.server.logged_in_client(user.localpart().unwrap()).await;
+        client.sync_once(Duration::ZERO).await.unwrap();
+        let phone = on_the_same_phone(&setup, &before.phone, client);
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld);
+        let default_key = || setup.server.account_data(&user, "m.secret_storage.default_key");
+        let given = default_key();
+        phone.client.recover(&typed(NEXT, &phone)).await.unwrap();
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(default_key(), given);
+        assert!(is_another(&setup, &before));
+        phone.identity.set_recovery(NEXT).await.unwrap();
+        assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+        brings_back(&setup, &phone, NEXT, &[], "what they gave").await;
+        opens_nothing(&phone, PASSWORD, "what they had before").await;
+        let (room, message) = write_message(&phone).await;
+        let is_there = setup.server.is_backed_up(&user, &before.backup, &room, &message);
+        assert!(!is_there.unwrap(), "in the old key backup");
+    });
+}

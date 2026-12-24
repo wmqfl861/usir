@@ -617,6 +617,17 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("default_recovery_key_id"))
     }
 
+    /// Whether `secret` opens one of the account's secret storage keys that
+    /// the app can use: the default one, or another that a secret has a copy
+    /// under. [`Self::enable_recovery`] and
+    /// [`Self::create_default_recovery_key`] go on with such a key, whatever
+    /// the server still knows from under it, and make a new one only for a
+    /// `secret` that opens none.
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let _ = secret;
+        Err(UsirError::unsupported("opens_recovery_key"))
+    }
+
     /// Sets up secret storage with a new default key made from `secret`, and
     /// stores under it the three private cross-signing keys of this device
     /// and the key of its key backup when it backs up to the server's
