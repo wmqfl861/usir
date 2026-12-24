@@ -51,7 +51,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
