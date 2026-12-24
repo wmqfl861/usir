@@ -125,6 +125,8 @@ python3 tools/gen_constants.py
 
 - 手机桌面上的名字：安卓是 `app/android/app/build.gradle.kts` 的 `label`，iPhone 是 `app/ios/Runner/Info.plist` 和 `app/ios/NotificationService/Info.plist` 的 `CFBundleDisplayName`；
 - 页面上的名字：`app/lib/features/*/l10n/*.arb` 里的“U社”，改完运行 `tools/gen_l10n.sh`；
+- iPhone 请用户用 Face ID 时说的那句话：`app/ios/Runner/Info.plist` 和 `app/ios/Runner/{zh-Hans,en}.lproj/InfoPlist.strings` 的 `NSFaceIDUsageDescription`；
+- 安卓上存图片的相册：`app/android/app/src/main/kotlin/org/usir/app/Photos.kt` 的 `ALBUM`；
 - 图标：见 [app/README.md](../app/README.md) 的“App 的图标”。
 
 App 的许可证是 AGPL-3.0：把改过的 App 给了别人，也要让他们拿得到你改过的源码。
