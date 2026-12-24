@@ -119,7 +119,7 @@ export PATH="${FLUTTER_HOME:-$HOME/flutter}/bin:$PATH"
 tools/check.sh app bindings   # 格式、静态检查、绑定和文案是否过期、对着两种核心的测试、截图比对
 ```
 
-Android 的打包要 Android SDK 和 NDK 27.3.13750724，iOS 要 macOS 和 Xcode，模拟器要硬件虚拟化，开发容器里都做不了。它们在 CI 的 mobile-build 流水线里跑：Android 和 iOS 的安装包，以及两个平台的模拟器上的核心库自检和冒烟测试。改了 `core/`、`app/` 或打包用的脚本的 PR 合并到主干后它自动运行，也可以在自己的分支上手动触发，只选一个平台。做法和理由见架构决定记录 [0006](docs/adr/0006-three-target-build.md)。
+Android 的打包要 Android SDK 和 NDK 27.3.13750724，iOS 要 macOS 和 Xcode，模拟器要硬件虚拟化，开发容器里都做不了。它们在 CI 的 mobile-build 流水线里跑：两个平台的模拟器上的核心库自检、冒烟测试和手机功能的测试，以及 Android 和 iOS 的安装包。改了 `core/`、`app/` 或这条流水线的 PR 合并到主干后它自动跑测试，Android 约一刻钟，iOS 约二十分钟；安装包慢得多，每晚编一次。也可以在自己的分支上手动触发，默认连安装包一起编，平台和要不要安装包都可以选；改了打包的，合并前先这样编一次。做法和理由见架构决定记录 [0006](docs/adr/0006-three-target-build.md)。
 
 ## 开发容器的实测结论
 

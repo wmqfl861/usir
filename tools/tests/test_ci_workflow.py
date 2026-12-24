@@ -70,8 +70,9 @@ def test_no_commit_of_main_goes_unchecked() -> None:
 
 
 def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> None:
-    """All caches together may take 10 GB. A run with a new lock file starts from the cache of
-    the one before, but never from what another toolchain compiled: it cannot use that."""
+    """All caches together may take 10 GB. A run starts from the newest cache of its kind, but
+    never from what another toolchain compiled: it cannot use that. main saves the next one when
+    a run had to compile something that the cache did not have."""
     read, written = set(), set()
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].values():
@@ -84,15 +85,14 @@ def test_a_cached_target_directory_is_pruned_and_named_by_its_toolchain() -> Non
                 if step["uses"].startswith("actions/cache/restore@"):
                     family = step["with"]["restore-keys"]
                     assert re.search(r"-\$\{\{ hashFiles\('[^']+/rust-toolchain.toml'\) \}\}-$", family)
-                    lock = f"{Path(target).parent}/Cargo.lock"
-                    assert step["with"]["key"] == f"{family}${{{{ hashFiles('{lock}') }}}}"
+                    assert step["with"]["key"] == f"{family}${{{{ github.run_id }}}}"
                     restored[f"${{{{ steps.{step.get('id')}.outputs.cache-primary-key }}}}"] = family
                     read.add(family)
                 else:
                     assert step["uses"].startswith("actions/cache/save@")
                     assert before["run"] == f"tools/ci/prune_cargo_target.py {target}"
-                    assert before["if"] == step["if"]
-                    assert "github.ref == 'refs/heads/main'" in step["if"]
+                    assert before["if"] == "github.ref == 'refs/heads/main'"
+                    assert step["if"] == f"steps.{before['id']}.outputs.compiled == 'true'"
                     written.add(restored[step["with"]["key"]])
     # A job that only reads, such as those of integration.yml, reads what another one keeps.
     assert read == written
@@ -228,6 +228,15 @@ def test_the_ios_build_asks_twice_for_a_machine() -> None:
     for key in ("runs-on", "timeout-minutes", "steps"):
         assert second[key] == first[key]
     assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
+
+
+def test_only_a_build_of_the_packages_keeps_what_gradle_downloads() -> None:
+    """Its cache goes by the files that ask for the downloads, and is never written again: what
+    the first run did not need, all later ones would download."""
+    steps = _mobile_build()["android"]["steps"]
+    saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
+    (gradle,) = (step for step in saves if "~/.gradle/" in step["with"]["path"])
+    assert "env.PACKAGES == 'true'" in gradle["if"]
 
 
 def _told(args: list[str]) -> str:
