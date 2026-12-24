@@ -1530,8 +1530,12 @@ impl Community {
     /// of their global profile again. See "Pictures" above; otherwise as
     /// [`Self::set_nickname`].
     pub async fn set_avatar(&self, path: Option<String>) -> Result<(), UsirError> {
-        let _ = path;
-        Err(self.not_yet())
+        if path.is_some() {
+            return Err(self.not_yet());
+        }
+        let space = self.space();
+        let none = |engine: InUse| async move { Ok(((), engine.set_avatar(&space, None).await?)) };
+        communities::act(&self.core, none).await
     }
 
     /// Who gets a report of `target`: the owner and the admins, the owner

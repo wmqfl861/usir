@@ -68,13 +68,17 @@ struct DeviceRecord {
     /// See [`Followed::profile`].
     #[serde(default, skip_serializing_if = "OwnProfile::is_empty")]
     profile: OwnProfile,
+    /// See [`Followed::pictures`].
+    #[serde(default, skip_serializing_if = "Pictures::is_empty")]
+    pictures: Pictures,
 }
 
 impl DeviceRecord {
     /// The record as the archive keeps it: none when nothing is at hand.
     fn bytes(&self) -> Result<Option<Vec<u8>>> {
-        let lists_empty = self.invitations.is_empty() && self.inviting.is_empty() && self.profile.is_empty();
-        let nothing = lists_empty && !self.left && !self.waits && self.lost.is_empty();
+        let nobody = self.invitations.is_empty() && self.inviting.is_empty();
+        let blank = self.profile.is_empty() && self.pictures.is_empty();
+        let nothing = nobody && blank && !self.left && !self.waits && self.lost.is_empty();
         (!nothing).then(|| to_record(self)).transpose()
     }
 }
@@ -136,6 +140,7 @@ pub(super) async fn read_records(
             followed.waits = record.waits;
             followed.lost = record.lost.into_iter().collect();
             followed.profile = record.profile;
+            followed.pictures = record.pictures;
             invitations.extend(record.invitations);
         }
     }
@@ -172,6 +177,7 @@ impl Engine {
                 waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
                 lost: f.still_lost(&self.me),
                 profile: f.profile.clone(),
+                pictures: f.pictures.clone(),
             };
             let people = f.people.keys().cloned().collect();
             (to_record(&record)?, at_hand.bytes()?, people)

@@ -17,7 +17,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use usir_community::events::{SETTINGS, STATUS};
+use usir_community::events::{PROFILE, SETTINGS, STATUS};
 use usir_core::SystemClock;
 use usir_core::online::{Connection, Modules};
 use usir_testkit::matrix::FakeMatrixClient;
@@ -402,6 +402,28 @@ async fn what_the_user_does_shows_at_once() {
     // A community is never without an owner.
     let refused = alice.api.leave_community(id).await.unwrap_err();
     assert_eq!(refused.code, M_FORBIDDEN);
+}
+
+/// The picture that the user has in a community from another phone. Nothing
+/// else changes there when they take it away.
+#[tokio::test]
+async fn the_user_has_a_picture_in_a_community() {
+    let world = World::new();
+    let alice = App::of(&world, "alice").await;
+    let id = alice.creates("读书会", JoinMode::Open).await;
+    let (uri, name) = ("mxc://hs1.usir.test/worm", "群主");
+    let profile = json!({ "v": 1, "displayname": name, "avatar_url": uri, "avatar_claim_id": "mc_1" });
+    let (space, matrix) = (named(&id).unwrap().space_id, alice.modules().await.login.device.matrix);
+    matrix.set_room_account_data(&space, PROFILE, profile).await.unwrap();
+    let shown = |view: &CommunityView| (view.own_avatar.clone(), view.nickname.clone());
+    let view = alice.sees(&id, |view| view.own_avatar.is_some()).await;
+    assert_eq!(shown(&view), (Some(uri.to_owned()), Some(name.to_owned())));
+
+    let page = alice.opens(&id).await;
+    let refused = page.set_avatar(Some("/picture.jpg".to_owned())).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Unsupported);
+    page.set_avatar(None).await.unwrap();
+    assert_eq!(shown(&alice.shows(&id).await), (None, Some(name.to_owned())));
 }
 
 #[tokio::test]
