@@ -890,7 +890,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminClosingAppealKeep => '在那以前不要自己解散社群：解散以后，申诉成功也恢复不了。';
 
   @override
-  String get adminClosingAppealHow => '看理由和申诉的办法';
+  String get adminAppealHow => '看理由和申诉的办法';
 
   @override
   String get adminClosingOver => '不再关闭了';

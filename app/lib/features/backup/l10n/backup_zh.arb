@@ -622,9 +622,9 @@
   "@backupImportedPart": {
     "description": "Notice after the good part of a damaged file was imported"
   },
-  "backupUnknownDeleted": "这个账号已经注销了，聊天记录没有地方可以导入。",
+  "backupUnknownDeleted": "服务器上没有这个账号了，聊天记录没有地方可以导入。",
   "@backupUnknownDeleted": {
-    "description": "Below backupUnknown: the account of the file is on this phone, and has been deleted on its server"
+    "description": "Below backupUnknown: the account of the file is on this phone, and was deleted on its server or closed by the operator"
   },
   "backupBringOver": "用备份文件，或者从服务器恢复",
   "@backupBringOver": {

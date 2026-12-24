@@ -894,10 +894,10 @@ abstract class BackupLocalizations {
   /// **'文件坏了：坏掉的地方往后的都没有导入。'**
   String get backupImportedPart;
 
-  /// Below backupUnknown: the account of the file is on this phone, and has been deleted on its server
+  /// Below backupUnknown: the account of the file is on this phone, and was deleted on its server or closed by the operator
   ///
   /// In zh, this message translates to:
-  /// **'这个账号已经注销了，聊天记录没有地方可以导入。'**
+  /// **'服务器上没有这个账号了，聊天记录没有地方可以导入。'**
   String get backupUnknownDeleted;
 
   /// Subtitle of the row that leads to the page about bringing messages over: the ways that are there.

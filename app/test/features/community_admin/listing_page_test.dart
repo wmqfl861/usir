@@ -20,8 +20,12 @@ import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/community_admin/listing_answer.dart';
 import 'package:usir_app/features/community_admin/listing_page.dart';
 import 'package:usir_app/features/directory/categories.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 
+import '../../support/fake_system.dart';
 import 'people.dart';
+
+const _official = UsirConstants.officialServerName;
 
 const _never = DirectoryListing(listed: false, tags: []);
 const _listed = DirectoryListing(
@@ -31,10 +35,10 @@ const _listed = DirectoryListing(
   lang: 'zh-Hans',
 );
 
-/// [hiking], which belongs to the user and is in the directory as [listing]
-/// says.
-TestCommunities _owned(DirectoryListing listing) {
-  final view = managed(role: CommunityRole.owner);
+/// [hiking] on [server], which belongs to the user and is in the directory as
+/// [listing] says.
+TestCommunities _owned(DirectoryListing listing, {String server = elsewhere}) {
+  final view = managed(server: server, role: CommunityRole.owner);
   return TestCommunities(
     views: [
       MockCommunity.copyView(
@@ -111,7 +115,8 @@ TestCommunities _answered(
   ListingState answer, {
   DirectoryListing listing = _listed,
   Duration? since,
-}) => _owned(listing)
+  String server = elsewhere,
+}) => _owned(listing, server: server)
   ..inside.directoryAnswer = ListingStatus(
     state: answer,
     sinceMs: since == null ? null : before(since),
@@ -448,6 +453,30 @@ void main() {
         expect(find.textContaining('任何人都能在“社群”页搜到它'), findsOneWidget);
       });
     }
+
+    testWidgets('leads to whoever took the community out of it', (
+      tester,
+    ) async {
+      const removed = ListingState.refused(
+        reason: ListingRefusal.communityRemoved,
+      );
+      final appeal = key('listing.appeal');
+      await _open(tester, _answered(removed, server: _official));
+      await tapOn(tester, appeal);
+      expect(systemOf(tester).opened, ['https://usir.example/appeals']);
+      // Whoever runs another server knows which directory it goes to.
+      await _open(tester, _answered(removed, server: elsewhere));
+      expect(_answer(tester)?.text, contains('请找服务器的运营者'));
+      expect(appeal, findsNothing);
+      // There is nobody to ask about these.
+      for (final state in const [
+        ListingState.refused(reason: ListingRefusal.inviteOnly),
+        ListingState.taken(),
+      ]) {
+        await _open(tester, _answered(state, server: _official));
+        expect(appeal, findsNothing, reason: '$state');
+      }
+    });
 
     testWidgets('says since when something is wrong', (tester) async {
       const since = Duration(hours: 2);

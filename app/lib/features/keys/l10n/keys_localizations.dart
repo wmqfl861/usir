@@ -432,10 +432,10 @@ abstract class KeysLocalizations {
   /// **'手机的时间差得太多，服务器不接受。请在系统设置里打开自动设置时间，然后再试一次。'**
   String get keysErrorClock;
 
-  /// Error when the account of the key was deleted.
+  /// Error when the account of the key was deleted, or closed by the operator: the server does not say which.
   ///
   /// In zh, this message translates to:
-  /// **'这个账号已经注销。它的密钥以后也不能再注册。'**
+  /// **'这个账号已经注销，或者被服务器的运营者停用了。它的密钥以后也不能再注册。'**
   String get keysErrorDeleted;
 
   /// Error when the server takes no new accounts with a key.

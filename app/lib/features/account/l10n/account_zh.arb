@@ -447,9 +447,9 @@
       }
     }
   },
-  "accountErrorDeleted": "这个账号已经注销，不能再登录。",
+  "accountErrorDeleted": "这个账号已经注销，或者被服务器的运营者停用了，不能再登录。",
   "@accountErrorDeleted": {
-    "description": "The account was deleted."
+    "description": "The account was deleted, or the operator closed it: the server does not say which."
   },
   "accountErrorOtherAccount": "这次登录的是另一个账号，手机上的内容没有变。请用原来的账号登录。",
   "@accountErrorOtherAccount": {
@@ -719,6 +719,14 @@
   "@accountNoticeDeviceGone": {
     "description": "Banner on every tab: the server does not know this phone any more"
   },
+  "accountNoticeStopped": "账号多半被运营者停用了，现在只能看",
+  "@accountNoticeStopped": {
+    "description": "Banner on every tab: the server does not know this phone any more, and most likely the operator closed the account"
+  },
+  "accountNoticeGone": "服务器上没有这个账号了，留下的记录只能看",
+  "@accountNoticeGone": {
+    "description": "Banner on every tab: the server says that the account was deleted or closed"
+  },
   "accountNoticeDeleted": "账号已经注销，留下的记录只能看",
   "@accountNoticeDeleted": {
     "description": "Banner on every tab: the account was deleted"
@@ -767,7 +775,7 @@
   "@accountDeviceGoneHeading": {
     "description": "Page about a phone that the server does not know any more"
   },
-  "accountDeviceGoneText": "多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥，或者注销了账号。这台手机上的聊天记录还在，只能看。",
+  "accountDeviceGoneText": "多半是你在另一台手机上登录了：一个账号同一时间只在一台手机上用。也可能是有人移除了这台手机、更换了密钥、注销了账号，或者服务器的运营者停用了它。这台手机上的聊天记录还在，只能看。",
   "@accountDeviceGoneText": {
     "description": "The same in full: all the possible reasons, the usual one first"
   },
@@ -775,7 +783,7 @@
   "@accountDeviceGoneNotYou": {
     "description": "Title of the note for somebody who did none of that"
   },
-  "accountDeviceGoneNotYouText": "那就有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}",
+  "accountDeviceGoneNotYouText": "那多半是有人进了你的账号。马上在这里重新登录，让那台手机退出。{kind, select, key{对方手里有你的 12 个词或者密钥文件，登录以后要更换密钥。} other{登录以后，换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。}}",
   "@accountDeviceGoneNotYouText": {
     "description": "What to do then; by the kind of account",
     "placeholders": {
@@ -784,9 +792,25 @@
       }
     }
   },
+  "accountStoppedHeading": "账号多半被停用了",
+  "@accountStoppedHeading": {
+    "description": "Page about an account that the operator has most likely closed"
+  },
+  "accountStoppedText": "服务器的运营者暂停过这个账号。现在申诉的时间过了，服务器也不认得这台手机了：多半是运营者停用了它，那就恢复不了了；也可能是账号在另一台手机上登录了。重新登录一次就知道。这台手机上的聊天记录还能看，也能导出。",
+  "@accountStoppedText": {
+    "description": "The same in full: why that is likely, what else it can be, and how to find out"
+  },
+  "accountGoneHeading": "服务器上没有这个账号了",
+  "@accountGoneHeading": {
+    "description": "Page about an account that the server says was deleted or closed"
+  },
+  "accountGoneText": "它已经注销，或者被服务器的运营者停用了，不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。",
+  "@accountGoneText": {
+    "description": "The same in full"
+  },
   "accountDeletedHeading": "账号已经注销",
   "@accountDeletedHeading": {
-    "description": "Page about an account that was deleted"
+    "description": "Page about an account that the user deleted on this phone"
   },
   "accountDeletedText": "这个账号不能再登录，也不能再注册。留在这台手机上的聊天记录只能看。不想留了，或者要用别的账号，先把它从这台手机上删掉。",
   "@accountDeletedText": {

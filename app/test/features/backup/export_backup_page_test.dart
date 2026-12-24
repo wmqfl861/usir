@@ -219,6 +219,8 @@ void main() {
       for (final (reason, stays) in [
         (SessionReason.loggedOut, false),
         (SessionReason.deviceGone, false),
+        (SessionReason.accountStopped, false),
+        (SessionReason.accountGone, false),
         (SessionReason.accountDeleted, false),
         (SessionReason.logInAgain, false),
         (SessionReason.accountSuspended, true),
@@ -249,7 +251,8 @@ void main() {
       for (final (what, takesOver, ends, stays) in [
         ('logged out', false, logOut, false),
         ('replaced', false, end(SessionReason.deviceGone), true),
-        ('deleted elsewhere', false, end(SessionReason.accountDeleted), true),
+        ('deleted elsewhere', false, end(SessionReason.accountGone), true),
+        ('closed', false, end(SessionReason.accountStopped), true),
         ('suspended', false, end(SessionReason.accountSuspended), true),
         ('took too long', true, end(SessionReason.takeoverEnded), true),
         ('given up', true, logOut, false),
