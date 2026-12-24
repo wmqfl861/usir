@@ -377,11 +377,13 @@ impl UsirApp {
     ///
     /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
     /// process holds the archive, or when the app before this one in the
-    /// same process has not let go of it for ten seconds, and with
+    /// same process has not let go of it for ten seconds, with
     /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
-    /// left. Nothing is wrong with the archive then: the app says why, tries
-    /// again when the user asks, and never offers to start over. An archive
-    /// that cannot be opened at all is no failure of this
+    /// left, and with `USIR_SECRET_STORE_LOCKED` (`Unavailable`) as long as
+    /// nobody has unlocked the phone since it was started. Nothing is wrong
+    /// with the archive or the login then: the app says why, tries again when
+    /// the user asks, and never offers to start over. An archive that cannot
+    /// be opened at all is no failure of this
     /// ([`SessionPhase::ArchiveUnavailable`]).
     pub async fn open(config: AppConfig, host: HostServices) -> Result<UsirApp, UsirError> {
         usir_platform::check_ready()?;

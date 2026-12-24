@@ -8,6 +8,7 @@ mod gaps;
 mod joins;
 mod keys;
 
+use std::iter;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -266,6 +267,15 @@ impl Phone {
         let message = MessageId::of_event(event);
         self.channels.mark_read(&self.room, &message).await.unwrap();
     }
+
+    /// The messages that are new to the user, by the place up to which they
+    /// have seen everything.
+    async fn news(&self) -> Vec<String> {
+        let read = read_up_to(&*self.archive, &self.room).await.unwrap().unwrap();
+        let mut messages = self.messages().await;
+        messages.retain(|message| message.timestamp > read && counts_as_unread(message, &self.me));
+        messages.iter().map(in_words).collect()
+    }
 }
 
 type Stand = (Vec<String>, u32, Option<Start>);
@@ -300,12 +310,16 @@ async fn the_unread_messages_are_counted() {
     }
     alice.sync().await;
     assert_eq!(alice.stands().await, stand(&["…", "one", "two", "three"], 3, None));
+    assert_eq!(alice.news().await, ["one", "two", "three"]);
+    let elsewhere = read_up_to(&*alice.archive, &community.space).await;
+    assert_eq!(elsewhere.unwrap(), None);
 
     alice.marks_read(&said[1]).await;
     assert_eq!(alice.stands().await.1, 1);
     // She scrolls up again.
     alice.marks_read(&said[0]).await;
     assert_eq!(alice.stands().await.1, 1);
+    assert_eq!(alice.news().await, ["three"]);
     let nowhere = MessageId::new("$nowhere");
     let refused = alice.channels.mark_read(&alice.room, &nowhere).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::NotFound);
@@ -319,6 +333,7 @@ async fn the_unread_messages_are_counted() {
     alice.sync().await;
     let all = ["…", "one", "two", "three", "four", "five", "six"];
     assert_eq!(alice.stands().await, stand(&all, 1, None));
+    assert_eq!(alice.news().await, ["six"]);
     bob.sync().await;
     assert_eq!(bob.stands().await.1, 0);
 }

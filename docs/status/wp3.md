@@ -11,12 +11,13 @@
 - 往前翻、补缺口、跳到一条消息：`fetch_older`、`fill_gap`、`fetch`。到了频道的开头、自己加入的那一刻或者服务器的保留期就停，不再问服务器。
 - 每条消息记着认不准是谁说的、读不出来的原因；密钥晚到了自己打开，App 关着时到的也算。服务器把旧消息换个编号再给一次，认得出来；加密的频道里，服务器自己说删了的不算数。
 - 未读数由它写，`mark_read` 记到哪一条；新登录的手机和刚进的频道不会一下子全是未读。
+- 看到了哪里：`usir_core::channels::read_up_to`，会话页把“以下是新消息”放在它后面的第一条前面，补回来的消息也按它算。
 - 还不能发：`send`、`send_again`、`recall`、`delete` 答 `USIR_CLIENT_UNSUPPORTED`，见“下一步”。
 - 测试：`core/usir-core/src/channels/tests.rs` 和 `tests/`（假服务器）；`core/usir-core/src/online/tests/channels.rs` 是整个 App；`core/usir-core/tests/devserver/channels.rs` 是两台真的开发服务器上的整个 App，公开的和加密的社群各一条；C2 的新函数，假的和真的跑同一套（`core/usir-testkit/src/matrix/conformance/`）。
 
 登录以后，手机自己把账号的加密身份建好（PR #942）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
 
-- 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没有连上就隔 1 分钟到 1 小时再试；换手机时只由拿着账号的那一台做。
+- 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没做成就隔 1 分钟到 1 小时再试，用户回到 App 或者手机换了网络就马上再试；换手机时只由拿着账号的那一台做。
 - 做到哪一步在 `Modules::set_up` 里，WP4 接 C1 `SecurityApi` 时用。
 - 测试：`core/usir-core/src/online/tests/modules.rs` 的 `a_new_account_gets_its_identity`、`only_the_phone_that_has_the_account_sets_it_up`；两台真的开发服务器上的两个 App（`core/usir-core/tests/devserver/apps.rs`）也都由自己建好，不再由测试代劳。
 
@@ -60,6 +61,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - 换手机：等待接管时每 150 秒告诉服务器一次还在，App 关掉重开接着等；服务器说没有这回事时，凭设备名单分清是已经完成、没有成，还是服务器还没有退出其中一边（#805）。
 - C2 多了退出登录、已登录设备的名单、打开一台设备（`Devices`），错误里能分清登录失效的两种。C1 的 `AuthApi` 对应的函数接上了，签名不变（`core/usir-ffi/src/{core,session}.rs`）。电脑上没有系统的安全存储，秘密放在数据目录里只有本人读得到的文件，手机上的版本不编译它。
 - 通知要用的登录信息由 `usir_core::account::kept_login` 读出来，不打开 App 的数据库（WP9 用）。
+- 手机重启以后还没有解锁时，安全存储读不出来，登录和存档都原样留着，App 请用户再试一次；安全存储说再也读不出来的，和没有这个秘密一样处理（ADR 0026 第 14 条）。以前设备的秘密一时读不出来，就算登录丢了（#1025）。
 - 测试：`core/usir-core/src/account/tests.rs`（登录和退出的每一步断一次电，回答丢了，写不进，各种损坏）、`core/usir-core/src/login/tests.rs`、`core/usir-ffi/src/session.rs` 经 C1 走一遍；对着本地的开发服务器，注册、重启、换手机、放弃接管（`core/usir-core/tests/devserver/account.rs`）。
 
 登录用的服务器接口（PR #724，`ServerApi`，WP4、WP5、WP6 要用）。
@@ -250,7 +252,7 @@ matrix-sdk 升到 0.20.1（安全修复）。
 
 ## 没有解决的问题
 
-- 安全存储答“读不出来”时，分不清是一时的还是永远的。存档的密钥要是永远读不出来，App 每次启动都打不开，用户只能重装。Android 上分得清，WP9 会加一个单独的错误码，加好以后当成“密钥没有了”处理（ADR 0026 的“剩下的缺口”）。
+- iOS 的安全存储还不会答“再也读不出来了”。钥匙串里的那一条坏了时，App 每次启动都打不开，用户只能重装（ADR 0026 的“剩下的缺口”，等 WP9）。
 - 更换密钥收尾取得回来的只是这台设备同步过的房间的会话，它登录之前就离开的房间的会话随旧版本删掉（WP4 在更换密钥的说明里写了这一点）。先下载一次整个备份拿到房间 ID、再逐个房间取回，能把它们也移过去，代价是多下载一遍整个备份；计划和 WP4 都接受了现在的做法，所以不做（ADR 0010 的“考虑过而没有选的做法”）。从 `reset_key_backup` 到 `finish_key_rotation` 返回之间丢了这台设备，还没传进新版本、旧版本里也没有的会话别的设备取不回（WP4 的威胁模型草稿记作 R15）。
 - `reset_key_backup` 只把“旧版本的上传请求在新版本建好之后才到服务器、SDK 连新版本一起停传”缩小到正好那时结束的一次同步，没有完全排除；碰上了更换密钥收尾答 `USIR_MATRIX_BACKUP_UPLOAD_STOPPED`，什么也不丢，再 `recover` 一次或者重开客户端。
 - `reset_key_backup` 新建了版本、存密钥时失败又没有重做的话，密钥存储里没有当前版本的密钥：别的设备 `recover` 只答 `WithoutKeyBackup`，读不了当前版本；当前版本里有密钥时，持有更早版本密钥的设备取回也被拒。更换密钥收尾这时什么也不删，先要重做 `reset_key_backup`（ADR 0010 第 17 条和“影响”）。
