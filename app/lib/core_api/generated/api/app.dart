@@ -407,7 +407,9 @@ class NewPhone {
           name == other.name;
 }
 
-/// Something that waits for the user.
+/// Something that waits for the user. A community gives one notice of a
+/// kind, however many people or reports wait there: it stays until the last
+/// of them is dealt with.
 class Notice {
   /// Opaque, stable identifier.
   final String id;
@@ -418,7 +420,8 @@ class Notice {
   /// The account, community or room it concerns; opaque.
   final String subjectId;
 
-  /// When it arrived, milliseconds since the Unix epoch.
+  /// When the last thing arrived that it is about, milliseconds since the
+  /// Unix epoch.
   final PlatformInt64 createdAtMs;
 
   const Notice({

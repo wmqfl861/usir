@@ -262,6 +262,7 @@ mod tests {
             event_id: Some(id(event_id)),
             ts: None,
             content: json!({}),
+            replaced: None,
         }
     }
 

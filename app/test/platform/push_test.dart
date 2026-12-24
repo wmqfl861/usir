@@ -45,7 +45,18 @@ void main() {
       if (call.method == 'ways') {
         return {'possible': possible, 'chosen': chosen};
       }
-      asked.add((call.method, call.arguments));
+      asked.add((
+        call.method,
+        switch (call.arguments) {
+          {
+            'room': final String room,
+            'event': final String event,
+            'show': final bool show,
+          } =>
+            (room, event, show: show),
+          final other => other,
+        },
+      ));
       if (call.method == 'choose') chosen = call.arguments as String?;
       return switch (call.method) {
         'allow' || 'allowed' => allowed,
@@ -77,7 +88,7 @@ void main() {
     return push;
   }
 
-  Future<void> say(String what, [Map<String, String> more = const {}]) async {
+  Future<void> say(String what, [Map<String, Object> more = const {}]) async {
     sink.success({'what': what, ...more});
     await settle();
   }
@@ -131,6 +142,19 @@ void main() {
     await settle();
     expect(asked, [('unregister', null)]);
     expect(core.pushApi.target, isNull);
+  });
+
+  test('an iPhone is registered with its token', () async {
+    possible = [];
+    final core = MockUsirApp(session: signedIn);
+    final push = await start(core);
+    expect(push.ways.value.possible, isEmpty);
+
+    final token = Uint8List.fromList(List.filled(32, 7));
+    await say('token', {'token': token, 'sandbox': true});
+    expect(core.pushApi.target, PushTarget.apple(token: token, sandbox: true));
+    expect(core.pushApi.now.value.way, const PushWay.apple());
+    expect(push.problem.value, isNull);
   });
 
   test('the user is asked once, and can allow notices later', () async {
@@ -286,14 +310,17 @@ void main() {
       ('!seen:usir.test', r'$1'),
       ('!other:usir.test', r'$2'),
     ]);
-    expect(asked, [('show', '!other:usir.test')]);
+    expect(asked, [
+      ('answer', ('!seen:usir.test', r'$1', show: false)),
+      ('answer', ('!other:usir.test', r'$2', show: true)),
+    ]);
   });
 
   test('a message that the core library cannot get has a notice', () async {
     await start(MockUsirApp(session: signedIn, push: _NoMessages()));
     asked.clear();
     await say('signal', {'room': '!a:usir.test', 'event': r'$1'});
-    expect(asked, [('show', '!a:usir.test')]);
+    expect(asked, [('answer', ('!a:usir.test', r'$1', show: true))]);
   });
 
   test('a tap waits until somebody listens', () async {

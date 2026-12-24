@@ -5,6 +5,8 @@
 //! for as long as the invitation or the application stands, and does
 //! nothing on that word.
 
+use usir_types::archive::record_kind;
+
 use super::*;
 
 impl Community {
@@ -96,8 +98,10 @@ impl Member {
     }
 
     async fn back_up_into(&self, archive: &MemoryArchive) {
-        let records = self.archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await.unwrap();
-        let records = records.into_iter().map(|(key, value)| Mutation::SetRecord {
+        let records = self.archive.records(ARCHIVE_MODULE, "").await.unwrap();
+        let carried = |key: &str| record_kind(ARCHIVE_MODULE, key).unwrap().carried;
+        let records = records.into_iter().filter(|(key, _)| carried(key));
+        let records = records.map(|(key, value)| Mutation::SetRecord {
             module: ARCHIVE_MODULE.to_owned(),
             key,
             value: Some(value),
@@ -108,7 +112,15 @@ impl Member {
     /// A new phone of the account that starts with `backup`, before its
     /// first sync.
     pub(super) async fn new_phone(&self, c: &Community, backup: Arc<MemoryArchive>) -> Member {
-        let client = c.server.logged_in_client(self.id.localpart().unwrap()).await;
+        self.new_flaky_phone(c, backup, &Knobs::default()).await
+    }
+
+    /// The same for a [`Flaky`] device.
+    pub(super) async fn new_flaky_phone(&self, c: &Community, backup: Arc<MemoryArchive>, knobs: &Knobs) -> Member {
+        let client = Flaky {
+            inner: c.server.logged_in_client(self.id.localpart().unwrap()).await,
+            knobs: knobs.clone(),
+        };
         let phone = Member::new(c, client, backup, self.id.clone());
         phone.engine.begin().await.unwrap();
         phone

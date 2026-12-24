@@ -402,16 +402,16 @@ class ReportPerson {
   /// The account: only for the owner and admins.
   final String? userId;
 
-  /// The nickname in the community, if this phone knows it.
+  /// The nickname in the community, if this phone knows it. It stays when
+  /// they leave, and so does the picture.
   final String? displayName;
 
   /// The picture, an `mxc://` URI, for fetching the picture only.
   final String? avatar;
 
   /// The role; `None` for somebody who is no longer in the community.
-  /// Without a login it is `None` for ordinary members as well, and there
-  /// is no nickname: the phone keeps only the owner, the admins and the
-  /// user.
+  /// Without a login it is `None` for ordinary members as well: the phone
+  /// keeps only who runs the community.
   final CommunityRole? role;
 
   const ReportPerson({

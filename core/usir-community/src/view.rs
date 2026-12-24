@@ -43,6 +43,10 @@ pub struct StateEntry {
     pub ts: Option<Timestamp>,
     /// Its content.
     pub content: Value,
+    /// The content of the one that it took the place of, where the account's
+    /// own server gave it: only to show ([`RoomEvent::replaces`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<Value>,
 }
 
 /// A member of the space.
@@ -179,6 +183,7 @@ impl StateEntry {
             event_id: Some(event.event_id.clone()),
             ts: Some(event.origin_server_ts),
             content: event.content.clone(),
+            replaced: event.replaces.as_ref().and_then(|before| before.content.clone()),
         })
     }
 }
@@ -219,19 +224,24 @@ impl SpaceState {
                         Some(old) if old.membership == m => old.previous,
                         old => old.map(|old| old.membership),
                     };
-                    // A server that takes somebody out leaves the nickname
-                    // out of the event: the one from before stays.
+                    // Who goes, or is taken out, leaves the nickname and the
+                    // picture out of the event: those from before stay.
                     let out = matches!(m, Membership::Leave | Membership::Ban);
-                    let kept = old.filter(|_| out && c.get("displayname").is_none());
-                    let display_name = c.get("displayname").and_then(Value::as_str).map(ToOwned::to_owned);
-                    let display_name = display_name.or_else(|| kept.and_then(|old| old.display_name.clone()));
+                    let before = entry.replaced.as_ref().filter(|_| out);
+                    let old_shown = old.filter(|_| out);
+                    let shown = |key: &str, old: Option<&String>| {
+                        let given = [Some(c), before].into_iter().flatten().find_map(|c| c.get(key));
+                        given.map_or_else(|| old.cloned(), |given| given.as_str().map(ToOwned::to_owned))
+                    };
+                    let display_name = shown("displayname", old_shown.and_then(|old| old.display_name.as_ref()));
+                    let avatar = shown("avatar_url", old_shown.and_then(|old| old.avatar.as_ref()));
                     let was_in = old.filter(|old| m == Membership::Join && old.membership == m && !old.assumed);
                     self.members.insert(
                         user,
                         SpaceMember {
                             membership: m,
                             display_name,
-                            avatar: c.get("avatar_url").and_then(Value::as_str).map(ToOwned::to_owned),
+                            avatar,
                             sender: entry.sender.clone(),
                             sender_name: None,
                             cause: events::parse_cause(c),
@@ -1293,6 +1303,7 @@ mod tests {
             event_id: None,
             ts: Some(Timestamp::from_millis(1_000)),
             content,
+            replaced: None,
         }
     }
 
@@ -2064,6 +2075,58 @@ mod tests {
             .map(|b| (b.user_id.localpart(), b.display_name.as_deref()))
             .collect();
         assert_eq!(names, [(Some("alice"), Some("alice")), (Some("stranger"), None)]);
+    }
+
+    /// They may have taken the name while the app was off, and gone since.
+    /// The event of that says how they showed before it.
+    #[test]
+    fn who_goes_shows_as_they_did_last() {
+        let bob = user("bob");
+        let shown =
+            |name: &str, picture: &str| json!({ "membership": "join", "displayname": name, "avatar_url": picture });
+        let with = |content: Value, replaced: Option<Value>| StateEntry {
+            replaced,
+            ..entry("m.room.member", bob.as_str(), &bob, content)
+        };
+        let out = |membership: &str| json!({ "membership": membership });
+        let joined = with(shown("鲍勃", "mxc://a/1"), None);
+        let newer = Some(shown("小鲍", "mxc://a/2"));
+        let unnamed = Some(json!({ "membership": "join", "displayname": null }));
+        let own = with(json!({ "membership": "leave", "displayname": "走了" }), newer.clone());
+        for (events, name, picture) in [
+            (
+                vec![joined.clone(), with(out("leave"), None)],
+                Some("鲍勃"),
+                Some("mxc://a/1"),
+            ),
+            (
+                vec![joined.clone(), with(out("leave"), newer.clone())],
+                Some("小鲍"),
+                Some("mxc://a/2"),
+            ),
+            (vec![with(out("ban"), newer.clone())], Some("小鲍"), Some("mxc://a/2")),
+            (vec![joined.clone(), own], Some("走了"), Some("mxc://a/2")),
+            (
+                vec![joined.clone(), with(out("leave"), unnamed)],
+                None,
+                Some("mxc://a/1"),
+            ),
+            // A ban after that has nothing to add.
+            (
+                vec![with(out("leave"), newer.clone()), with(out("ban"), Some(out("leave")))],
+                Some("小鲍"),
+                Some("mxc://a/2"),
+            ),
+            // Whoever is in shows as the event says.
+            (vec![joined.clone(), with(out("join"), newer)], None, None),
+        ] {
+            let space = SpaceState::from_entries(events);
+            let sender = sender(&space, &bob, String::new());
+            assert_eq!(
+                (sender.display_name.as_deref(), sender.avatar.as_deref()),
+                (name, picture)
+            );
+        }
     }
 
     #[test]
