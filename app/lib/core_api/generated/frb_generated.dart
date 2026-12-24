@@ -27999,7 +27999,8 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
   /// there is no such file. While this phone does not hold the encryption
   /// identity of the account that is logged in, it asks the server for it,
-  /// to tell whose file it is, and fails when that cannot be reached.
+  /// to tell whose file it is. When that does not answer, nobody can tell
+  /// ([`BackupOrigin::Unknown`]) until the file is opened once more.
   Future<BackupFile> openBackup({
     required String path,
     required String password,

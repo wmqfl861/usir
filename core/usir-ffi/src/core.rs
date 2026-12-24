@@ -86,7 +86,7 @@ impl Core {
         let phone_file = PhoneFile::open(&parts.data_dir).await?;
         let account = Account::open(parts).await?;
         // What cannot be removed now goes with the next start.
-        let _ = backup_files::clear(Path::new(&host.data_dir)).await;
+        let _ = backup_files::clear(Path::new(&host.cache_dir)).await;
         let phone = Host::new(lifecycle(host.foreground), host.network.into());
         let online = Online::start(&account, &phone, clock.clone(), rng.clone());
         let (gateway, runtime) = (Gateway::default(), Handle::current());

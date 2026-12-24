@@ -664,7 +664,8 @@ class MessageView {
   final SendState? sending;
 
   /// Private chats: how it travelled. `None` while it waits on this phone,
-  /// and in channels, whose messages all go through the servers.
+  /// in channels, whose messages all go through the servers, and in an
+  /// archive ([`NoSendReason::Archive`]), which does not know.
   final MessagePath? path;
 
   /// What the user may do with it now. Copying a text and opening an

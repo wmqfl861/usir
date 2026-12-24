@@ -17,7 +17,6 @@ use usir_security::backup::import::Imported;
 use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
 use usir_types::archive::{Archive, ConversationKind, Window};
-use usir_types::error::codes;
 use usir_types::{CommunityRef, ConversationId, DeviceId, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
@@ -116,13 +115,12 @@ pub(crate) fn new_password(typed: String) -> Result<Password, UsirError> {
     }
 }
 
-/// Who wrote the file that begins with `front`, and the login that says so;
-/// `None` when nobody is logged in.
-pub(crate) async fn origin(core: &Core, front: &Front) -> Result<Option<(DeviceId, Origin)>, UsirError> {
-    match core.online.backup_origin(front).await {
-        Err(error) if error.code == codes::NO_SESSION => Ok(None),
-        origin => origin.map(Some),
-    }
+/// Who wrote the file that begins with `front`, and the login that says so.
+/// `None` when nobody can tell now: nobody is logged in, or the server that
+/// would know does not answer. The user can read their messages all the same,
+/// also when their server is gone for good, and importing asks once more.
+pub(crate) async fn origin(core: &Core, front: &Front) -> Option<(DeviceId, Origin)> {
+    core.online.backup_origin(front).await.ok()
 }
 
 impl From<Origin> for BackupOrigin {

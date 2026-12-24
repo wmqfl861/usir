@@ -423,7 +423,8 @@ pub struct MessageView {
     /// is [`SendState::Sent`] or [`SendState::Delivered`].
     pub sending: Option<SendState>,
     /// Private chats: how it travelled. `None` while it waits on this phone,
-    /// and in channels, whose messages all go through the servers.
+    /// in channels, whose messages all go through the servers, and in an
+    /// archive ([`NoSendReason::Archive`]), which does not know.
     pub path: Option<MessagePath>,
     /// What the user may do with it now. Copying a text and opening an
     /// attachment are always possible and not listed.

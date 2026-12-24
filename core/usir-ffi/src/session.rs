@@ -267,7 +267,8 @@ impl From<online::OwnServer> for auth::ServerInfo {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::Path;
+    use std::fs;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -392,7 +393,8 @@ pub(crate) mod tests {
             self.phone_in(tempfile::tempdir().unwrap()).await
         }
 
-        /// A phone with the app's data directory `dir`.
+        /// A phone with the app's data directory `dir`, and its cache
+        /// directory in there.
         pub(crate) async fn phone_in(&self, dir: TempDir) -> Phone {
             let parts = Parts {
                 data_dir: dir.path().to_owned(),
@@ -402,6 +404,7 @@ pub(crate) mod tests {
                 clock: Arc::new(self.clock.clone()),
                 rng: Arc::new(SeededRng::new(self.phones.fetch_add(1, Ordering::Relaxed) + 1)),
             };
+            fs::create_dir_all(cache(dir.path())).unwrap();
             let core = Arc::new(Core::assemble(config(), host(dir.path()), parts).await.unwrap());
             let heard: Arc<Mutex<Vec<_>>> = Arc::default();
             let listener = {
@@ -460,10 +463,15 @@ pub(crate) mod tests {
     fn host(dir: &Path) -> HostServices {
         HostServices {
             data_dir: dir.to_string_lossy().into_owned(),
-            cache_dir: dir.to_string_lossy().into_owned(),
+            cache_dir: cache(dir).to_string_lossy().into_owned(),
             foreground: true,
             network: NetworkKind::Wifi,
         }
+    }
+
+    /// The cache directory of a phone with the data directory `dir`.
+    pub(crate) fn cache(dir: &Path) -> PathBuf {
+        dir.join("cache")
     }
 
     pub(crate) fn state(phase: SessionPhase, user_id: Option<&str>, reason: Option<SessionReason>) -> SessionState {

@@ -11,6 +11,7 @@ use usir_security::backup::codes as backup_codes;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationRecord, MessageRecord, Mutation};
+use usir_types::error::codes;
 use usir_types::{Clock as _, ErrorKind, MessageId, Rng, RoomId, UserId};
 
 use super::*;
@@ -21,7 +22,7 @@ use crate::api::community::JoinMode;
 use crate::api::conversation::{NewContent, NewMessage, WindowStart};
 use crate::communities;
 use crate::session::tests::chats::{by_id, request};
-use crate::session::tests::{Phone, World};
+use crate::session::tests::{Phone, World, cache};
 
 pub(crate) const PASSWORD: &str = "a boat on the lake";
 
@@ -291,6 +292,25 @@ async fn the_login_says_whose_a_file_is() {
     assert_eq!(alice.origin_of(&kept).await, BackupOrigin::Unknown);
 }
 
+/// What the user has exported can be read when the server is gone, and this
+/// phone never had the keys of the account.
+#[tokio::test]
+async fn a_file_opens_without_its_server() {
+    let world = World::new();
+    let [old, new] = [world.phone().await, world.phone().await];
+    old.chats_as(&world, "alice@mail.test").await;
+    let path = old.writes_a_backup("a.usir").await;
+    new.log_in(&world, "alice@mail.test").await;
+    new.auth.complete_takeover().await.unwrap();
+    world.server.set_reachable(false);
+    let file = new.opens(&path).await;
+    assert_eq!(file.info().origin, BackupOrigin::Unknown);
+    let task = file.open_read_only().await.unwrap();
+    assert!(!task.wait().await.unwrap().missing().damaged);
+    world.server.set_reachable(true);
+    assert_eq!(new.origin_of(&path).await, BackupOrigin::Own);
+}
+
 #[tokio::test]
 async fn a_backup_with_a_key_logs_in() {
     let world = World::new();
@@ -331,20 +351,20 @@ async fn a_task_that_is_stopped_leaves_nothing() {
     let task = phone.opens(&path).await.open_read_only().await.unwrap();
     task.cancel().await.unwrap();
     assert_eq!(task.wait().await.err().unwrap().kind, ErrorKind::Cancelled);
-    let kept = phone.file("reading");
+    let kept = Path::new(&phone.core.host.cache_dir).join("reading");
     for _ in 0..2000 {
         if std::fs::read_dir(&kept).unwrap().next().is_none() {
             return;
         }
         SystemClock.sleep(Duration::from_millis(5)).await;
     }
-    panic!("something is left in {kept}");
+    panic!("something is left in {}", kept.display());
 }
 
 #[tokio::test]
 async fn what_an_open_file_left_behind_goes_with_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
-    let left = dir.path().join("reading").join("0123456789abcdef");
+    let left = cache(dir.path()).join("reading").join("0123456789abcdef");
     std::fs::create_dir_all(&left).unwrap();
     std::fs::write(left.join("archive.db"), "messages").unwrap();
     World::new().phone_in(dir).await;

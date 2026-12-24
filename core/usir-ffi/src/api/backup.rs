@@ -149,8 +149,9 @@ pub enum BackupOrigin {
     /// be imported, and they stay marked as unproven.
     BeforeKeyReplacement,
     /// Nobody can tell: it is of another account, no account is logged in,
-    /// or it does not hold the keys of this one, as after the encryption
-    /// identity was reset. It can only be read.
+    /// it does not hold the keys of this one, as after the encryption
+    /// identity was reset, or the server that knows them did not answer. It
+    /// can only be read.
     Unknown,
 }
 
@@ -303,9 +304,9 @@ impl BackupFile {
     /// gives the archive.
     pub async fn open_read_only(&self) -> Result<ReadOnlyTask, UsirError> {
         let (file, rng) = (Arc::clone(&self.file), Arc::clone(&self.core.rng));
-        let data_dir = PathBuf::from(&self.core.host.data_dir);
+        let cache_dir = PathBuf::from(&self.core.host.cache_dir);
         let (task, contents) = backup::run(&self.core, move |reporter| {
-            async move { file.read(&data_dir, &*rng, steps(reporter)).await }.boxed()
+            async move { file.read(&cache_dir, &*rng, steps(reporter)).await }.boxed()
         });
         Ok(ReadOnlyTask {
             core: Arc::clone(&self.core),
@@ -631,11 +632,12 @@ impl BackupApi {
     /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
     /// there is no such file. While this phone does not hold the encryption
     /// identity of the account that is logged in, it asks the server for it,
-    /// to tell whose file it is, and fails when that cannot be reached.
+    /// to tell whose file it is. When that does not answer, nobody can tell
+    /// ([`BackupOrigin::Unknown`]) until the file is opened once more.
     pub async fn open_backup(&self, path: String, password: String) -> Result<BackupFile, UsirError> {
         let password = Zeroizing::new(password);
         let file = backup_files::BackupFile::open(path.into(), &password).await?;
-        let origin = backup::origin(&self.core, file.front()).await?;
+        let origin = backup::origin(&self.core, file.front()).await;
         Ok(BackupFile {
             core: Arc::clone(&self.core),
             file: Arc::new(file),
