@@ -237,6 +237,97 @@ fn senders_are_named_late() {
     assert_eq!(block_on(bob.matrix.event(&room, &sent)), Ok(now));
 }
 
+/// Nobody hears that the hidden member is there until a device asks for the
+/// whole list, as it does before a message, and then they read along. The
+/// device has them from then on, also when a later list leaves them out.
+#[test]
+fn hidden_members_come_with_the_whole_list() {
+    let harness = FakeMatrixHarness::new();
+    let [alice, bob, carol, dave, mallory] = [(); 5].map(|()| block_on(harness.new_account()));
+    block_on(mallory.crypto.bootstrap_cross_signing()).unwrap();
+    let room = block_on(alice.matrix.create_room(CreateRoom::default())).unwrap();
+    let rule = KeyRule::Community { space: room.clone() };
+    sync(&alice);
+    block_on(alice.matrix.set_key_rule(&room, rule)).unwrap();
+    let server = harness.server();
+    server.hide_member(&room, &mallory.user_id).unwrap();
+    server.force_join(&room, &mallory.user_id).unwrap();
+    server.force_join(&room, &bob.user_id).unwrap();
+    sync(&mallory);
+    sync(&bob);
+
+    let named = |events: Vec<RoomEvent>| events.into_iter().filter_map(|event| event.state_key);
+    let has = |account: &TestAccount| {
+        let events = block_on(account.matrix.state_events(&room, "m.room.member")).unwrap();
+        let listed = block_on(account.matrix.members(&room)).unwrap().into_iter();
+        let listed: Vec<_> = listed.map(|member| member.user_id.to_string()).collect();
+        assert_eq!(named(events).collect::<BTreeSet<_>>(), listed.iter().cloned().collect());
+        listed.contains(&mallory.user_id.to_string())
+    };
+    let shown = sync(&alice).into_iter().filter_map(|item| match item {
+        SyncItem::State(event) | SyncItem::Timeline(event) => event.state_key,
+        _ => None,
+    });
+    assert_eq!(shown.collect::<Vec<_>>(), [bob.user_id.to_string()]);
+    let state = block_on(alice.matrix.room_state(&room)).unwrap();
+    assert!(!named(state).any(|user| user == mallory.user_id.as_str()));
+    let own = |account: &TestAccount| {
+        let user = mallory.user_id.as_str();
+        block_on(account.matrix.state(&room, "m.room.member", user)).unwrap()
+    };
+    assert_eq!(own(&alice), None);
+    assert!(own(&mallory).is_some() && has(&mallory) && !has(&alice));
+
+    let event = send(&alice, &room, "for bob");
+    let read = |event: &EventId| find(&timeline(&mallory), event).content["body"].clone();
+    assert_eq!(read(&event), "for bob");
+    assert!(has(&alice) && !has(&bob));
+    assert_eq!((own(&alice), own(&bob)), (own(&mallory), None));
+    let told = SyncItem::Members { room_id: room.clone() };
+    assert_eq!(sync(&alice).last(), Some(&told));
+    assert!(!sync(&alice).contains(&told), "once");
+
+    server.leave_out_member(&room, &mallory.user_id).unwrap();
+    for (account, invited) in [(&alice, &carol), (&bob, &dave)] {
+        block_on(account.matrix.invite(&room, &invited.user_id)).unwrap();
+        block_on(account.matrix.complete_members(&room)).unwrap();
+        assert!(sync(account).contains(&told));
+    }
+    sync(&alice);
+    assert!(has(&alice) && !has(&bob));
+    assert_eq!(read(&send(&alice, &room, "for bob again")), "for bob again");
+}
+
+/// A device that does not hear that a member went still has them until it asks
+/// for the whole list.
+#[test]
+fn members_who_went_unseen_are_out_in_the_whole_list() {
+    let harness = FakeMatrixHarness::new();
+    let [alice, bob] = [(); 2].map(|()| block_on(harness.new_account()));
+    let room = block_on(alice.matrix.create_room(CreateRoom::default())).unwrap();
+    let (server, his) = (harness.server(), bob.user_id.as_str());
+    server.force_join(&room, &bob.user_id).unwrap();
+    sync(&alice);
+    server.hide_member(&room, &bob.user_id).unwrap();
+    block_on(bob.matrix.leave(&room)).unwrap();
+    assert_eq!(sync(&alice), []);
+
+    let known = || {
+        let members = block_on(alice.matrix.members(&room)).unwrap();
+        let listed = members.iter().find(|member| member.user_id == bob.user_id);
+        let content = block_on(alice.matrix.state(&room, "m.room.member", his)).unwrap();
+        let membership = Membership::parse(content.unwrap()["membership"].as_str().unwrap());
+        assert_eq!(listed.map(|member| member.membership), membership);
+        membership
+    };
+    assert_eq!(known(), Some(Membership::Join));
+    let given = block_on(alice.matrix.room_state(&room)).unwrap();
+    let given = given.iter().find(|event| event.state_key.as_deref() == Some(his));
+    assert_eq!(given.map(|event| &event.content["membership"]), Some(&json!("join")));
+    block_on(alice.matrix.complete_members(&room)).unwrap();
+    assert_eq!(known(), Some(Membership::Leave));
+}
+
 #[test]
 fn unsigned_devices_get_no_keys() {
     let harness = FakeMatrixHarness::new();

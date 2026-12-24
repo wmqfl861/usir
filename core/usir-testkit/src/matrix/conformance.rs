@@ -443,6 +443,7 @@ macro_rules! matrix_conformance_tests {
             leaving_the_space_ends_the_room_keys,
             accounts_outside_the_community_are_reported,
             member_lists_can_be_completed,
+            whole_member_lists_are_told,
             state_events_say_what_they_replaced,
             cross_signing_resets_after_a_second_verification,
             first_cross_signing_keys_need_no_verification,
