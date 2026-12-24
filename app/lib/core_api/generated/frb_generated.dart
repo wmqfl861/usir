@@ -29742,7 +29742,8 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
 
   /// Whether this file is a backup of this key identity: a key file, or a
   /// backup file that holds the key as well. Works with
-  /// [`SecurityAlert::KeyUnreadable`] too. Fails like
+  /// [`SecurityAlert::KeyUnreadable`] too, and fails then as
+  /// [`Self::check_mnemonic_backup`] does. Also fails like
   /// `BackupApi::open_backup` when it cannot be opened, with
   /// `USIR_BACKUP_NO_KEY` when it holds no key, and with
   /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
@@ -29757,9 +29758,12 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
 
   /// Whether these 12 words are the backup of this key identity, for the
   /// user to see that what they wrote down is right. Works with
-  /// [`SecurityAlert::KeyUnreadable`] too. Fails with the
-  /// `USIR_SECURITY_MNEMONIC_*` codes, and with
-  /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
+  /// [`SecurityAlert::KeyUnreadable`] too, where this phone may have to ask
+  /// the server which key is the present one: then it fails with
+  /// `USIR_CLIENT_NETWORK` or another retryable error when that does not
+  /// answer, and with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when nobody
+  /// can say. Also fails with the `USIR_SECURITY_MNEMONIC_*` codes, and
+  /// with `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
   Future<KeyBackupCheck> checkMnemonicBackup({required String mnemonic}) =>
       RustLib.instance.api.crateApiSecuritySecurityApiCheckMnemonicBackup(
         that: this,

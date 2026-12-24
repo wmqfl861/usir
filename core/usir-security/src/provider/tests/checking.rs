@@ -62,26 +62,51 @@ fn a_backup_is_good_while_it_has_the_present_key() {
     });
 }
 
-/// On a phone that never signed a declaration, only the account ID is left.
+/// A phone that nobody can read any key on, and that never signed a
+/// declaration either: the one on the server was good when the account came.
 #[test]
-fn the_first_key_is_known_by_the_account_id() {
+fn a_phone_that_knows_no_key_asks_the_server() {
     let harness = RealIdentityHarness::new();
     let setup = Setup::new(&harness);
     block_on(async {
         let alice = setup.key_account(1610).await;
-        let identity = &alice.identity;
-        let first = Kept::of(&harness, identity).await;
+        let first = Kept::of(&harness, &alice.identity).await;
+        setup.rotate(&alice).await;
+        let second = Kept::of(&harness, &alice.identity).await;
         let others = Kept::of(&harness, &setup.key_account(1611).await.identity).await;
-        identity
-            .write_record(DECLARATION_RECORD.to_owned(), None)
-            .await
-            .unwrap();
-        harness.make_key_identity_unreadable(identity, false).await;
-        assert_eq!(first.is_whose(identity).await, Ok(Current));
-        assert_eq!(others.is_whose(identity).await, Ok(Other));
-        identity.discard_unreadable_key_identity().await.unwrap();
-        assert_eq!(first.is_whose(identity).await, Ok(Current));
-        assert_eq!(others.is_whose(identity).await, Ok(Other));
+        let new = setup.phone(1612);
+        new.log_in(&setup.server, &alice.user_id()).await;
+        new.identity.restore_from_backup(&second.file).await.unwrap();
+        setup.recover_from(&alice, &new).await;
+        new.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(new.identity.set_up().await, Ok(SetUp::Ready));
+        assert_eq!(new.identity.last_signed().await, Ok(None));
+
+        harness.make_key_identity_unreadable(&new.identity, false).await;
+        for _ in 0..2 {
+            assert_eq!(first.is_whose(&new.identity).await, Ok(Earlier));
+            assert_eq!(second.is_whose(&new.identity).await, Ok(Current));
+            assert_eq!(others.is_whose(&new.identity).await, Ok(Other));
+            // Nor does it know the account ID of its key.
+            new.identity.discard_unreadable_key_identity().await.unwrap();
+        }
+
+        harness.set_reachable(SERVER, false);
+        for kept in [&first, &second] {
+            assert_eq!(kept.is_whose(&new.identity).await.unwrap_err().kind, ErrorKind::Network);
+        }
+        harness.set_reachable(SERVER, true);
+        // Nobody can say which key is the present one.
+        let reason = "bad_signature".to_owned();
+        harness.set_declaration(&alice.user_id(), Some(FakeDeclaration::Invalid { reason }));
+        for kept in [&first, &second] {
+            let refusal = kept.is_whose(&new.identity).await.unwrap_err();
+            assert_eq!(refusal.code, codes::KEY_IDENTITY_UNREADABLE);
+        }
+        // The key was never replaced, as far as anybody knows.
+        harness.set_declaration(&alice.user_id(), None);
+        assert_eq!(first.is_whose(&new.identity).await, Ok(Current));
+        assert_eq!(others.is_whose(&new.identity).await, Ok(Other));
     });
 }
 

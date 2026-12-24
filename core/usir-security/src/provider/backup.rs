@@ -13,7 +13,7 @@ use usir_types::archive::Mutation;
 use usir_types::crypto::{CrossSigningKeys, KeyBackupKey, PrivateKeys, RoomKeysImported};
 use usir_types::identity::{OwnKeyIdentity, codes};
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::{Result, SecretBytes, Timestamp, UserId, UsirError};
+use usir_types::{ErrorKind, Result, SecretBytes, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use super::standing::STANDING_RECORD;
@@ -23,10 +23,12 @@ use super::{
 };
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
 use crate::backup::origin::{LoggedIn, Origin, origin};
+use crate::canonical_json::Value;
 use crate::contacts::{self, Accepted, ContactKey, Memory, RootMemory, Scan};
 use crate::declaration;
 use crate::own::{Own, OwnKey};
 use crate::record_key::{BoundRecordKey, RecordKeyError};
+use crate::signing::PublicKey;
 use crate::standing::Notes;
 use crate::stored_key::{StoredKey, key_identity_exists};
 
@@ -103,19 +105,22 @@ impl DeviceIdentity {
     }
 
     /// Whose key `mnemonic` is, as the user typed it, for them to see that
-    /// what they wrote down is right. Asks no server.
+    /// what they wrote down is right.
     ///
     /// This works while the phone is locked, and when nobody can read the key
     /// here any more ([`Concern::KeyUnreadable`](super::Concern)): it goes by
     /// what the servers know of it as well. When not even that can be read
     /// any more, it is in the declaration that this device signed last. A
-    /// device that has none only knows the first key of an account, whose ID
-    /// is made from it, and takes it for the present one, and every other for
-    /// that of another account.
+    /// device that has none asks the server for the one in the profile, which
+    /// the first key of the account vouches for. When there is none either,
+    /// the key was never replaced, and the first is the present one.
     ///
     /// Fails with `NO_KEY_IDENTITY` for a regular account, with one of the
-    /// `USIR_SECURITY_MNEMONIC_*` codes when it is no mnemonic, and with
-    /// `KEY_IDENTITY_NEWER` when a later version of the app stored the key.
+    /// `USIR_SECURITY_MNEMONIC_*` codes when it is no mnemonic, with
+    /// `KEY_IDENTITY_NEWER` when a later version of the app stored the key,
+    /// when the server is needed and does not answer, and with
+    /// `KEY_IDENTITY_UNREADABLE` when what it shows does not check out:
+    /// nobody can say then which key is the present one.
     pub async fn whose_mnemonic(&self, mnemonic: &str) -> Result<KeyInBackup> {
         let user = self.key_account()?;
         let StoredKey(key) = StoredKey::from_mnemonic(mnemonic, user.server_name().unwrap_or_default())?;
@@ -149,17 +154,33 @@ impl DeviceIdentity {
         let own = unless_unreadable(self.own().await)?.flatten();
         let keys = match own.filter(|own| own.user_id == *user) {
             Some(own) => Some(own.chain.keys().to_vec()),
-            None => {
-                let signed = self.last_signed().await?;
-                let signed = signed.and_then(|signed| declaration::signed_ts(&signed, user.as_str()).ok());
-                signed.map(|(keys, _)| keys)
-            }
+            None => self.declared_keys(user).await?,
         };
         Ok(match keys {
             Some(keys) if keys.last() == Some(&key) => KeyInBackup::Current,
             Some(keys) if keys.contains(&key) => KeyInBackup::Earlier,
             None if backed_up.user_id == *user => KeyInBackup::Current,
             _ => KeyInBackup::Other,
+        })
+    }
+
+    /// The keys of the key identity `user`, for a device that cannot read its
+    /// own: as in the declaration that this device signed last, or else in
+    /// the one that the server has. `None` without any, which only an account
+    /// has that never replaced its key.
+    async fn declared_keys(&self, user: &UserId) -> Result<Option<Vec<PublicKey>>> {
+        let keys = |declared: &Value| declaration::signed_ts(declared, user.as_str()).map(|(keys, _)| keys);
+        let signed = self.last_signed().await?;
+        if let Some(keys) = signed.and_then(|signed| keys(&signed).ok()) {
+            return Ok(Some(keys));
+        }
+        let Some(published) = self.published(user).await? else {
+            return Ok(None);
+        };
+        let keys = Value::from_json(&published).and_then(|published| keys(&published).ok());
+        keys.map(Some).ok_or_else(|| {
+            let message = "neither this phone nor the server says which key is the present one";
+            UsirError::new(ErrorKind::Internal, codes::KEY_IDENTITY_UNREADABLE, message)
         })
     }
 
