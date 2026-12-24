@@ -119,6 +119,13 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             title: texts.communitiesServiceDevice,
             text: texts.communitiesServiceDeviceText,
           ),
+        if (outsidersWarning(context, community) case final warning?)
+          NoticeCard(
+            key: const Key('profile.outsiders'),
+            tone: Tone.warning,
+            title: warning.title,
+            text: warning.text,
+          ),
         if (description.isNotEmpty)
           CommunityDescription(
             title: texts.communitiesDescription,

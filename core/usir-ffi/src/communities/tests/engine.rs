@@ -543,6 +543,29 @@ async fn people_come_and_go() {
     out.until(|people| people.is_empty()).await;
 }
 
+/// The list of members does not have them. Ordinary members see no account
+/// IDs, so they hear only that there is somebody.
+#[tokio::test]
+async fn somebody_is_only_in_a_channel() {
+    let Two {
+        world,
+        id,
+        alice,
+        bob,
+        room,
+    } = Two::meet_in("general").await;
+    let carol = App::of(&world, "carol").await;
+    world
+        .matrix
+        .force_join(&room, &UserId::new(carol.user.clone()))
+        .unwrap();
+    for (app, user_ids) in [(&alice, vec![carol.user]), (&bob, Vec::new())] {
+        let hint = CommunityHint::Outsiders { user_ids };
+        let warns = app.sees(&id, |view| view.hints.contains(&hint));
+        world.meanwhile(Duration::from_secs(20), warns).await;
+    }
+}
+
 /// The app of the one who let them in may be gone.
 #[tokio::test]
 async fn an_admin_invites_those_who_wait() {

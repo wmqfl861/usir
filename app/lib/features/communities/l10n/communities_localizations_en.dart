@@ -545,6 +545,24 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
       'The service account that set up this community should never have a device of its own, but now there is one: somebody logged in with it, or the server made it up. The app gives it no keys, so it cannot read encrypted messages.';
 
   @override
+  String get communitiesOutsiders => 'Non-members in the channels';
+
+  @override
+  String get communitiesOutsidersText =>
+      'The list of members does not have them. The app gives them no keys, so they cannot read encrypted messages. The server may not have taken people out of the channels yet after they left, or it let these accounts in. If this stays, ask the operator of the server.';
+
+  @override
+  String communitiesOutsidersMore(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'and $count more',
+      one: 'and 1 more',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get communitiesClosing => 'This community is being closed';
 
   @override

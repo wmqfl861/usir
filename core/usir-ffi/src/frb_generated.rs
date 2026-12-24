@@ -13151,6 +13151,10 @@ impl SseDecode for crate::api::community::CommunityHint {
             8 => {
                 return crate::api::community::CommunityHint::ServiceDevice;
             }
+            9 => {
+                let mut var_userIds = <Vec<String>>::sse_decode(deserializer);
+                return crate::api::community::CommunityHint::Outsiders { user_ids: var_userIds };
+            }
             _ => {
                 unimplemented!("");
             }
@@ -18992,6 +18996,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::community::CommunityHint {
             ]
             .into_dart(),
             crate::api::community::CommunityHint::ServiceDevice => [8.into_dart()].into_dart(),
+            crate::api::community::CommunityHint::Outsiders { user_ids } => {
+                [9.into_dart(), user_ids.into_into_dart().into_dart()].into_dart()
+            }
             _ => {
                 unimplemented!("");
             }
@@ -23921,6 +23928,10 @@ impl SseEncode for crate::api::community::CommunityHint {
             }
             crate::api::community::CommunityHint::ServiceDevice => {
                 <i32>::sse_encode(8, serializer);
+            }
+            crate::api::community::CommunityHint::Outsiders { user_ids } => {
+                <i32>::sse_encode(9, serializer);
+                <Vec<String>>::sse_encode(user_ids, serializer);
             }
             _ => {
                 unimplemented!("");

@@ -570,6 +570,17 @@ pub enum CommunityHint {
     /// app closes; at every start the app sets the channels' key rules
     /// anew, and the warning comes again while the device is there.
     ServiceDevice,
+    /// Somebody is in an encrypted channel without being in the community,
+    /// since ten minutes or more: the server has not taken them out of it
+    /// after they left, or let them in there. The list of members does not
+    /// have them, and they get no keys, so they cannot read what the members
+    /// write. It is about the channels that the user is in, and goes when
+    /// nobody like that is there any more.
+    Outsiders {
+        /// Their accounts, for the owner and admins; empty for the others,
+        /// who see no account IDs.
+        user_ids: Vec<String>,
+    },
 }
 
 /// What a community says of itself in the directory.
