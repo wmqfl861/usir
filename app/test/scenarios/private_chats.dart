@@ -136,8 +136,13 @@ Finder _starting(String text) => find.byWidgetPredicate(
 Future<void> _tap(WidgetTester tester, String key) =>
     tapWhenFound(tester, find.byKey(Key(key)));
 
-Future<void> _type(WidgetTester tester, String key, String text) =>
-    typeWhenFound(tester, find.byKey(Key(key)), text);
+/// Types [text] and closes the keyboard: that of a slow phone may come up any
+/// time later, and takes away the room for what is at the end of the page.
+Future<void> _type(WidgetTester tester, String key, String text) async {
+  await typeWhenFound(tester, find.byKey(Key(key)), text);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+}
 
 Future<void> _back(WidgetTester tester) async {
   await tapWhenFound(tester, find.byType(BackButton));
