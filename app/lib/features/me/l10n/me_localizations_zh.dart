@@ -316,4 +316,121 @@ class MeLocalizationsZh extends MeLocalizations {
 
   @override
   String get mePictureUnsupported => '这张图片用不了，换一张试试。';
+
+  @override
+  String get meNoticeWays => '提醒怎样到这台手机';
+
+  @override
+  String get meNoticeAuto => '由 App 决定';
+
+  @override
+  String get meNoticeAutoText => '先用 Google 的推送，用不了再用 UnifiedPush。';
+
+  @override
+  String get meNoticeGoogle => 'Google 的推送';
+
+  @override
+  String get meNoticeGoogleMissing => '这台手机没有 Google 服务。';
+
+  @override
+  String get meNoticeUnifiedPush => 'UnifiedPush';
+
+  @override
+  String get meNoticeUnifiedPushText => '由手机上装的分发应用代收。';
+
+  @override
+  String get meNoticeUnifiedPushMissing => '要先装一个分发应用，例如 ntfy 或者 Sunup。';
+
+  @override
+  String get meNoticeOwn => 'App 自己保持连接';
+
+  @override
+  String get meNoticeOwnText => '费电多一些，手机的通知栏里一直有一条通知。';
+
+  @override
+  String get meNoticeNowGoogle =>
+      '现在用的是 Google 的推送。Google 只知道什么时候有提醒，看不到是谁发的、说了什么。';
+
+  @override
+  String meNoticeNowUnifiedPush(String service) {
+    return '现在用的是 UnifiedPush，推送服务是 $service。它只知道什么时候有提醒，看不到是谁发的、说了什么。';
+  }
+
+  @override
+  String get meNoticeNowOwn => '现在由 App 自己连着你的服务器，不经过别的推送服务。';
+
+  @override
+  String get meNoticeRegistering => '正在你的服务器上登记这台手机，登记好了才收得到提醒。';
+
+  @override
+  String get meNoticeNotAllowed => '手机没有允许 App 显示通知';
+
+  @override
+  String get meNoticeNotAllowedText => '来了新消息，手机不会提醒你。在手机的设置里可以打开。';
+
+  @override
+  String get meNoticeNone => 'App 没有打开时，收不到提醒';
+
+  @override
+  String meNoticeNoService(String way) {
+    String _temp0 = intl.Intl.selectLogic(way, {
+      'google': 'Google 的推送现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。',
+      'unifiedPush':
+          '手机上的分发应用没有给出地址，UnifiedPush 现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。',
+      'apple': '从这个网络连不上 Apple 的推送服务。换一个网络，再回到 App，它会再试一次。',
+      'other': 'Google 的推送和 UnifiedPush 现在都用不了。可以让 App 自己保持连接，费电会多一些。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String meNoticeNotSupported(String services) {
+    return '手机上的分发应用用的推送服务，这个 App 不支持。支持的有 $services。可以换一个分发应用，或者让 App 自己保持连接，费电会多一些。';
+  }
+
+  @override
+  String get meNoticeUseOwn => '让 App 自己保持连接';
+
+  @override
+  String get meNoticeSteps => '再做两件事，提醒才来得及时';
+
+  @override
+  String get meNoticeBattery => '让 App 在手机休眠时也能运行';
+
+  @override
+  String get meNoticeBatteryText => '点一下，手机会问你是不是允许。';
+
+  @override
+  String get meNoticeBatteryDone => '已经允许了。';
+
+  @override
+  String meNoticeBackground(String names) {
+    String _temp0 = intl.Intl.selectLogic(names, {
+      'launch': '允许 App 自启动、在后台活动',
+      'start': '允许 App 自启动',
+      'sleep': '把 App 加进从不休眠的应用',
+      'other': '打开“自启动”和“后台运行”',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String meNoticeBackgroundText(String names) {
+    String _temp0 = intl.Intl.selectLogic(names, {
+      'launch': '在手机的“应用启动管理”里，关掉 U社 的“自动管理”，再把出来的三项都打开。',
+      'start': '在手机的自启动设置里找到 U社，打开它的开关。',
+      'sleep': '在手机的设置里点加号，选 U社。',
+      'other': '有的手机另外有这样的开关，名字不完全一样，多半在手机设置里这个 App 的页面上。没有的不用管。',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get meNoticeLate => '提醒来得晚，或者没有来的时候';
+
+  @override
+  String get meNoticesMissing => '收不到';
+
+  @override
+  String get meNoticesLate => '可能晚到';
 }

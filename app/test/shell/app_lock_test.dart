@@ -9,18 +9,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
+import 'package:usir_app/core_api/generated/api/push.dart';
 import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_settings.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/me/language_page.dart';
 import 'package:usir_app/features/messages/person_page.dart';
+import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/security/locked_page.dart';
 import 'package:usir_app/shell/app_lock.dart';
 import 'package:usir_app/shell/home_tabs.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 import '../features/account/pages.dart';
+import '../support/fake_push.dart';
 import '../support/fake_system.dart';
 import '../support/page_goldens.dart';
 import '../support/read_aloud.dart';
@@ -32,13 +35,17 @@ Future<FakeSystem> _start(
   WidgetTester tester, {
   OwnerCheck owner = OwnerCheck.confirmed,
   Completer<void>? dialog,
+  FakePush? push,
 }) async {
   final core = demoCore(hasNews: false);
+  core.pushApi.places['!hemiao'] = const NoticePlace.chat(
+    chatId: 'demo-chat-hemiao',
+  );
   await core.settingsApi.setAppLock(value: true);
   final system = FakeSystem(core)
     ..owner = owner
     ..ownerDialog = dialog;
-  await startApp(tester, core, system: system);
+  await startApp(tester, core, system: system, push: push);
   return system;
 }
 
@@ -336,6 +343,18 @@ void main() {
     system.owner = OwnerCheck.confirmed;
     await tapOn(tester, key('locked.unlock'));
     expect(find.byType(PersonPage), findsOneWidget);
+  });
+
+  testWidgets('the chat of a notice waits behind it', (tester) async {
+    final push = FakePush();
+    final system = await _start(tester, owner: OwnerCheck.closed, push: push);
+    push.tapNotice('!hemiao');
+    await settle(tester);
+    _expectLocked();
+    expect(find.byType(PrivateChatPage), findsNothing);
+    system.owner = OwnerCheck.confirmed;
+    await tapOn(tester, key('locked.unlock'));
+    expect(find.byType(PrivateChatPage), findsOneWidget);
   });
 
   testWidgets('the camera is off behind it', (tester) async {

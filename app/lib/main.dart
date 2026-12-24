@@ -37,11 +37,11 @@ void main() {
     StartUp(
       open: () async {
         final core = await openCore();
-        openPush(core);
         if (isFromWebsite) unawaited(AppUpdates.start(core));
         return core;
       },
       system: PhoneServices(),
+      push: openPush,
     ),
   );
 }

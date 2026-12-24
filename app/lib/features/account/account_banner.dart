@@ -5,10 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
+import '../../platform/push.dart';
 import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../../shell/phone_notices.dart';
 import '../keys/replace_key_page.dart';
+import '../me/notifications_page.dart';
 import '../moving/bring_over_page.dart';
 import '../security/alert_page.dart';
 import '../security/security_alerts.dart';
@@ -18,15 +21,23 @@ import 'read_only_page.dart';
 /// The `banner` of the three tabs, and of other pages where the account
 /// matters, for the one thing that counts most now: that this phone can only
 /// read, that its key is only half replaced, what has happened to the
-/// security of the account, that this phone lacks the encryption keys, or
-/// that messages do not go through. A tap leads to what helps. Nothing while
-/// all is well.
+/// security of the account, that this phone lacks the encryption keys, that
+/// messages do not go through, or that nothing tells the user of them. A tap
+/// leads to what helps. Nothing while all is well.
 class AccountBanner extends StatelessWidget {
-  const AccountBanner({super.key, this.withAlerts = true});
+  const AccountBanner({
+    super.key,
+    this.withAlerts = true,
+    this.onFirstTab = false,
+  });
 
   /// Whether the user learns of [SecurityState.alerts] here; the page that
   /// lists all of them says no.
   final bool withAlerts;
+
+  /// Whether this is on the first tab, where the user also learns that they do
+  /// not hear of new messages while the app is closed: once is enough.
+  final bool onFirstTab;
 
   @override
   Widget build(BuildContext context) => CoreValue(
@@ -94,6 +105,7 @@ class AccountBanner extends StatelessWidget {
       ),
       _ => switch (alerts.firstOrNull) {
         final alert? => _alert(context, alert),
+        null when onFirstTab => const _NoNotices(),
         null => const SizedBox.shrink(),
       },
     };
@@ -106,4 +118,30 @@ class AccountBanner extends StatelessWidget {
         text: alertTitle(context, alert),
         onTap: () => openPage<void>(context, AlertPage(alert: alert)),
       );
+}
+
+/// That neither a push service nor the app itself tells the user of new
+/// messages. Nothing where they do not let the app show notifications.
+class _NoNotices extends StatelessWidget {
+  const _NoNotices();
+
+  @override
+  Widget build(BuildContext context) => switch (PhoneNotices.pushOf(context)) {
+    null => const SizedBox.shrink(),
+    final push => ValueListenableBuilder(
+      valueListenable: push.problem,
+      builder: (context, problem, _) => switch (problem) {
+        NoticeProblem.noService ||
+        NoticeProblem.serviceNotSupported => StatusBanner(
+          key: const Key('banner.notices'),
+          tone: Tone.info,
+          text: AccountLocalizations.of(context).accountNoticeNoNotifications,
+          onTap: () => openPage<void>(context, const NotificationsPage()),
+        ),
+        null ||
+        NoticeProblem.notAllowed ||
+        NoticeProblem.heldBack => const SizedBox.shrink(),
+      },
+    ),
+  };
 }

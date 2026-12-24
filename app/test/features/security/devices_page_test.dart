@@ -15,10 +15,12 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/code_reauth_page.dart';
 import 'package:usir_app/features/account/service_reauth_page.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
 import 'package:usir_app/features/recovery/reset_identity_page.dart';
+import 'package:usir_app/features/security/alert_page.dart';
 import 'package:usir_app/features/security/device_page.dart';
 import 'package:usir_app/features/security/device_removed.dart';
 import 'package:usir_app/features/security/devices_page.dart';
@@ -172,6 +174,21 @@ void main() {
     expect(find.text('正在登录这个账号\n没有验证过'), findsOneWidget);
     expect(find.text('没有名字的设备'), findsOneWidget);
     expect(find.text('最近在线：没有记录\n没有验证过'), findsOneWidget);
+  });
+
+  testWidgets('says why none is verified when the identity of the account is '
+      'another one', (tester) async {
+    final core = _core(others: [_unknown]);
+    await _start(tester, core);
+    expect(find.byType(StatusBanner), findsNothing);
+    core.phone.updateSecurity(
+      encryption: EncryptionState.notHeld,
+      alerts: [SecurityAlert.identityReplaced],
+    );
+    await settle(tester);
+    expect(find.text('账号的加密在别处重新设置过'), findsOneWidget);
+    await tapOn(tester, key('banner.alert'));
+    expect(find.byType(AlertPage), findsOneWidget);
   });
 
   testWidgets('a name cannot say more than a name', (tester) async {

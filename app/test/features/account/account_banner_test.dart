@@ -12,12 +12,15 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/account/account_banner.dart';
 import 'package:usir_app/features/keys/replace_key_page.dart';
+import 'package:usir_app/features/me/notifications_page.dart';
 import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/alert_page.dart';
+import 'package:usir_app/platform/push.dart';
 import 'package:usir_app/shell/connection_watch.dart';
 
+import '../../support/fake_push.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
 import 'pages.dart';
@@ -253,4 +256,49 @@ void main() {
     expect(find.text('账号的加密在别处重新设置过'), findsOneWidget);
     expect(find.text('请更新 App'), findsOneWidget);
   });
+
+  testWidgets(
+    'says on the first tab that no notifications come, and leads on',
+    (tester) async {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      final push = FakePush();
+      await startApp(tester, core, push: push);
+      final notices = key('banner.notices');
+      for (final (problem, says) in [
+        (null, false),
+        // The user wants none.
+        (NoticeProblem.notAllowed, false),
+        (NoticeProblem.noService, true),
+        (NoticeProblem.serviceNotSupported, true),
+        // The page has told them what to do.
+        (NoticeProblem.heldBack, false),
+      ]) {
+        push.problem.value = problem;
+        await settle(tester);
+        expect(notices.evaluate().isNotEmpty, says, reason: '$problem');
+      }
+
+      push.problem.value = NoticeProblem.noService;
+      await settle(tester);
+      expect(find.text('App 没有打开时，收不到新消息的提醒'), findsOneWidget);
+      for (final tab in ['communities', 'me']) {
+        await tapOn(tester, key('tab.$tab'));
+        expect(notices, findsNothing, reason: tab);
+      }
+      await tapOn(tester, key('tab.messages'));
+
+      // Without a network nothing comes at all.
+      await become(tester, core, Connection.noNetwork);
+      await tester.pump(ConnectionWatch.patience);
+      expect(notices, findsNothing);
+      expect(_connection, findsOneWidget);
+      await become(tester, core, Connection.connected);
+
+      await tapOn(tester, notices);
+      expect(find.byType(NotificationsPage), findsOneWidget);
+      await tapOn(tester, key('notifications.useOwn'));
+      await goBack(tester);
+      expect(notices, findsNothing);
+    },
+  );
 }

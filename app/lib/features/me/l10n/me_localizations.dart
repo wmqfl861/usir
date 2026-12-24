@@ -653,6 +653,180 @@ abstract class MeLocalizations {
   /// In zh, this message translates to:
   /// **'这张图片用不了，换一张试试。'**
   String get mePictureUnsupported;
+
+  /// Title of the choice of how notifications of new messages reach the phone while the app is closed
+  ///
+  /// In zh, this message translates to:
+  /// **'提醒怎样到这台手机'**
+  String get meNoticeWays;
+
+  /// Choice: the app takes the first way that works
+  ///
+  /// In zh, this message translates to:
+  /// **'由 App 决定'**
+  String get meNoticeAuto;
+
+  /// Below that choice
+  ///
+  /// In zh, this message translates to:
+  /// **'先用 Google 的推送，用不了再用 UnifiedPush。'**
+  String get meNoticeAutoText;
+
+  /// Choice: Google's push service
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 的推送'**
+  String get meNoticeGoogle;
+
+  /// Below that choice, which cannot be made
+  ///
+  /// In zh, this message translates to:
+  /// **'这台手机没有 Google 服务。'**
+  String get meNoticeGoogleMissing;
+
+  /// Choice: UnifiedPush, the name of an open standard for push notifications without Google. A distributor is the app that receives them for the others
+  ///
+  /// In zh, this message translates to:
+  /// **'UnifiedPush'**
+  String get meNoticeUnifiedPush;
+
+  /// Below that choice
+  ///
+  /// In zh, this message translates to:
+  /// **'由手机上装的分发应用代收。'**
+  String get meNoticeUnifiedPushText;
+
+  /// Below that choice, which cannot be made. ntfy and Sunup are names of apps
+  ///
+  /// In zh, this message translates to:
+  /// **'要先装一个分发应用，例如 ntfy 或者 Sunup。'**
+  String get meNoticeUnifiedPushMissing;
+
+  /// Choice: the app itself stays connected to the server
+  ///
+  /// In zh, this message translates to:
+  /// **'App 自己保持连接'**
+  String get meNoticeOwn;
+
+  /// Below that choice
+  ///
+  /// In zh, this message translates to:
+  /// **'费电多一些，手机的通知栏里一直有一条通知。'**
+  String get meNoticeOwnText;
+
+  /// Below the choice of how notifications come
+  ///
+  /// In zh, this message translates to:
+  /// **'现在用的是 Google 的推送。Google 只知道什么时候有提醒，看不到是谁发的、说了什么。'**
+  String get meNoticeNowGoogle;
+
+  /// Below the choice of how notifications come; service is the host of the push service, such as ntfy.sh
+  ///
+  /// In zh, this message translates to:
+  /// **'现在用的是 UnifiedPush，推送服务是 {service}。它只知道什么时候有提醒，看不到是谁发的、说了什么。'**
+  String meNoticeNowUnifiedPush(String service);
+
+  /// Below the choice of how notifications come
+  ///
+  /// In zh, this message translates to:
+  /// **'现在由 App 自己连着你的服务器，不经过别的推送服务。'**
+  String get meNoticeNowOwn;
+
+  /// Below the choice of how notifications come: the server does not know the phone yet
+  ///
+  /// In zh, this message translates to:
+  /// **'正在你的服务器上登记这台手机，登记好了才收得到提醒。'**
+  String get meNoticeRegistering;
+
+  /// Title of a notice in the notification settings
+  ///
+  /// In zh, this message translates to:
+  /// **'手机没有允许 App 显示通知'**
+  String get meNoticeNotAllowed;
+
+  /// Below that title, above a button that opens the settings of the phone
+  ///
+  /// In zh, this message translates to:
+  /// **'来了新消息，手机不会提醒你。在手机的设置里可以打开。'**
+  String get meNoticeNotAllowedText;
+
+  /// Title of a notice in the notification settings
+  ///
+  /// In zh, this message translates to:
+  /// **'App 没有打开时，收不到提醒'**
+  String get meNoticeNone;
+
+  /// Below that title, above the button meNoticeUseOwn, which an iPhone does not have. way: what the user has chosen; apple on an iPhone
+  ///
+  /// In zh, this message translates to:
+  /// **'{way, select, google{Google 的推送现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} unifiedPush{手机上的分发应用没有给出地址，UnifiedPush 现在用不了。可以换一种，或者让 App 自己保持连接，费电会多一些。} apple{从这个网络连不上 Apple 的推送服务。换一个网络，再回到 App，它会再试一次。} other{Google 的推送和 UnifiedPush 现在都用不了。可以让 App 自己保持连接，费电会多一些。}}'**
+  String meNoticeNoService(String way);
+
+  /// Below the title meNoticeNone, above the button meNoticeUseOwn; services is a list of hosts
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上的分发应用用的推送服务，这个 App 不支持。支持的有 {services}。可以换一个分发应用，或者让 App 自己保持连接，费电会多一些。'**
+  String meNoticeNotSupported(String services);
+
+  /// Button
+  ///
+  /// In zh, this message translates to:
+  /// **'让 App 自己保持连接'**
+  String get meNoticeUseOwn;
+
+  /// Title above two things to do so that the app can stay connected
+  ///
+  /// In zh, this message translates to:
+  /// **'再做两件事，提醒才来得及时'**
+  String get meNoticeSteps;
+
+  /// The first of the two things: the user takes the app out of the battery optimisation of the phone
+  ///
+  /// In zh, this message translates to:
+  /// **'让 App 在手机休眠时也能运行'**
+  String get meNoticeBattery;
+
+  /// Below that
+  ///
+  /// In zh, this message translates to:
+  /// **'点一下，手机会问你是不是允许。'**
+  String get meNoticeBatteryText;
+
+  /// In place of the text below that, once the user has allowed it
+  ///
+  /// In zh, this message translates to:
+  /// **'已经允许了。'**
+  String get meNoticeBatteryDone;
+
+  /// The second of the two things, and what helps with the other ways: switches that the makers of phones have added. names: what they are called there; launch on phones of Huawei and Honor, start on those of Xiaomi, OPPO and vivo, sleep on those of Samsung, other on those that we know nothing of
+  ///
+  /// In zh, this message translates to:
+  /// **'{names, select, launch{允许 App 自启动、在后台活动} start{允许 App 自启动} sleep{把 App 加进从不休眠的应用} other{打开“自启动”和“后台运行”}}'**
+  String meNoticeBackground(String names);
+
+  /// Below that; a tap opens that page of the phone's settings, or the one about the app where it cannot be opened. names: as in the title
+  ///
+  /// In zh, this message translates to:
+  /// **'{names, select, launch{在手机的“应用启动管理”里，关掉 U社 的“自动管理”，再把出来的三项都打开。} start{在手机的自启动设置里找到 U社，打开它的开关。} sleep{在手机的设置里点加号，选 U社。} other{有的手机另外有这样的开关，名字不完全一样，多半在手机设置里这个 App 的页面上。没有的不用管。}}'**
+  String meNoticeBackgroundText(String names);
+
+  /// Title above meNoticeBackground, where notifications come in another way than the app's own connection
+  ///
+  /// In zh, this message translates to:
+  /// **'提醒来得晚，或者没有来的时候'**
+  String get meNoticeLate;
+
+  /// Beside "Notifications" on the Me tab: none come while the app is closed
+  ///
+  /// In zh, this message translates to:
+  /// **'收不到'**
+  String get meNoticesMissing;
+
+  /// Beside "Notifications" on the Me tab: the phone may hold them back while it sleeps
+  ///
+  /// In zh, this message translates to:
+  /// **'可能晚到'**
+  String get meNoticesLate;
 }
 
 class _MeLocalizationsDelegate extends LocalizationsDelegate<MeLocalizations> {

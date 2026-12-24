@@ -9,6 +9,7 @@ import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/platform/push.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/fake_system.dart';
@@ -17,33 +18,40 @@ import '../../support/page_goldens.dart';
 export '../../support/clipboard.dart';
 
 /// Starts the app in Chinese with [page] as its first page, on [phone], at
-/// [pictureTime]. [auth] is there in place of the usual mock.
+/// [pictureTime]. [auth] is there in place of the usual mock; [push] is what
+/// the phone does about notices of new messages.
 Future<MockUsirApp> showOn(
   WidgetTester tester,
   MockPhone phone,
   Widget page, {
   MockAuthApi? auth,
+  PhonePush? push,
 }) async {
   final core = MockUsirApp(phone: phone, auth: auth);
-  await showCore(tester, core, page);
+  await showCore(tester, core, page, push: push);
   return core;
 }
 
 /// The same on [core].
-Future<void> showCore(WidgetTester tester, MockUsirApp core, Widget page) =>
-    withClock(Clock.fixed(pictureTime), () async {
-      await tester.pumpWidget(
-        UsirShell(
-          // A new state every time.
-          key: UniqueKey(),
-          core: core,
-          system: FakeSystem(core),
-          locale: const Locale('zh'),
-          home: page,
-        ),
-      );
-      await settle(tester);
-    });
+Future<void> showCore(
+  WidgetTester tester,
+  MockUsirApp core,
+  Widget page, {
+  PhonePush? push,
+}) => withClock(Clock.fixed(pictureTime), () async {
+  await tester.pumpWidget(
+    UsirShell(
+      // A new state every time.
+      key: UniqueKey(),
+      core: core,
+      system: FakeSystem(core),
+      push: push,
+      locale: const Locale('zh'),
+      home: page,
+    ),
+  );
+  await settle(tester);
+});
 
 /// The settings of [phone] now.
 Settings settingsOf(MockPhone phone) => phone.settings.value;

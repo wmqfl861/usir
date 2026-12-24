@@ -343,4 +343,129 @@ class MeLocalizationsEn extends MeLocalizations {
   @override
   String get mePictureUnsupported =>
       'This picture cannot be used. Try another one.';
+
+  @override
+  String get meNoticeWays => 'How notifications reach this phone';
+
+  @override
+  String get meNoticeAuto => 'Let the app choose';
+
+  @override
+  String get meNoticeAutoText => 'Google push first, then UnifiedPush.';
+
+  @override
+  String get meNoticeGoogle => 'Google push';
+
+  @override
+  String get meNoticeGoogleMissing => 'This phone has no Google Play services.';
+
+  @override
+  String get meNoticeUnifiedPush => 'UnifiedPush';
+
+  @override
+  String get meNoticeUnifiedPushText =>
+      'The distributor app on this phone receives them.';
+
+  @override
+  String get meNoticeUnifiedPushMissing =>
+      'You need a distributor app first, such as ntfy or Sunup.';
+
+  @override
+  String get meNoticeOwn => 'The app stays connected';
+
+  @override
+  String get meNoticeOwnText =>
+      'Uses more battery, and your phone shows a notification all the time.';
+
+  @override
+  String get meNoticeNowGoogle =>
+      'You are using Google push. Google only learns when there is a notification, not who wrote or what they said.';
+
+  @override
+  String meNoticeNowUnifiedPush(String service) {
+    return 'You are using UnifiedPush with the push service $service. It only learns when there is a notification, not who wrote or what they said.';
+  }
+
+  @override
+  String get meNoticeNowOwn =>
+      'The app itself is connected to your server, without any push service.';
+
+  @override
+  String get meNoticeRegistering =>
+      'Registering this phone with your server. Notifications come once that is done.';
+
+  @override
+  String get meNoticeNotAllowed =>
+      'This phone does not let the app show notifications';
+
+  @override
+  String get meNoticeNotAllowedText =>
+      'You are not told of new messages. You can allow notifications in the settings of your phone.';
+
+  @override
+  String get meNoticeNone => 'No notifications while the app is closed';
+
+  @override
+  String meNoticeNoService(String way) {
+    String _temp0 = intl.Intl.selectLogic(way, {
+      'google': 'Google push does not work now. You can choose another way, or have the app stay connected, which uses more battery.',
+      'unifiedPush': 'The distributor app on this phone gives out no address, so UnifiedPush does not work now. You can choose another way, or have the app stay connected, which uses more battery.',
+      'apple': 'The push service of Apple cannot be reached from this network. Change to another one and come back to the app, which then tries again.',
+      'other': 'Neither Google push nor UnifiedPush works now. You can have the app stay connected, which uses more battery.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String meNoticeNotSupported(String services) {
+    return 'This app does not support the push service of the distributor app on this phone. It supports $services. You can use another distributor app, or have this app stay connected, which uses more battery.';
+  }
+
+  @override
+  String get meNoticeUseOwn => 'Let the app stay connected';
+
+  @override
+  String get meNoticeSteps =>
+      'Two things to do so that notifications come in time';
+
+  @override
+  String get meNoticeBattery => 'Let the app work while the phone sleeps';
+
+  @override
+  String get meNoticeBatteryText =>
+      'Tap here, and the phone asks you whether it may.';
+
+  @override
+  String get meNoticeBatteryDone => 'You have allowed this.';
+
+  @override
+  String meNoticeBackground(String names) {
+    String _temp0 = intl.Intl.selectLogic(names, {
+      'launch': 'Let the app launch by itself and run in the background',
+      'start': 'Let the app start by itself',
+      'sleep': 'Add the app to those that never sleep',
+      'other': 'Turn on autostart and background activity',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String meNoticeBackgroundText(String names) {
+    String _temp0 = intl.Intl.selectLogic(names, {
+      'launch': 'In “App launch” in the phone’s settings, turn off “Manage automatically” for U社, then turn on the three switches that appear.',
+      'start': 'In the autostart settings of the phone, find U社 and turn its switch on.',
+      'sleep': 'In the phone’s settings, tap the plus sign and choose U社.',
+      'other': 'Some phones have switches of their own for this, under slightly different names, mostly on the page of this app in the phone’s settings. If yours has none, skip this.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get meNoticeLate => 'If notifications come late or not at all';
+
+  @override
+  String get meNoticesMissing => 'Not working';
+
+  @override
+  String get meNoticesLate => 'May be late';
 }

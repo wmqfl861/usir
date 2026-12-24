@@ -6,8 +6,10 @@ import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
+import '../../platform/push.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
+import '../../shell/phone_notices.dart';
 import '../../shell/website.dart';
 import '../account/account_banner.dart';
 import '../account/l10n/account_localizations.dart';
@@ -84,13 +86,7 @@ class MePage extends StatelessWidget {
                   title: texts.mePrivacy,
                   onTap: () => openPage<void>(context, const PrivacyPage()),
                 ),
-                SectionRow(
-                  key: const Key('me.notifications'),
-                  leading: const Icon(Icons.notifications_outlined),
-                  title: texts.meNotifications,
-                  onTap: () =>
-                      openPage<void>(context, const NotificationsPage()),
-                ),
+                const _NotificationsRow(),
                 SectionRow(
                   key: const Key('me.language'),
                   leading: const Icon(Icons.language),
@@ -246,6 +242,37 @@ class _AccountRow extends StatelessWidget {
             : null,
         onTap: () => openPage<void>(context, const AccountAndBackupPage()),
       ),
+    );
+  }
+}
+
+/// What notifications show and how they come, and whether they do not.
+class _NotificationsRow extends StatelessWidget {
+  const _NotificationsRow();
+
+  @override
+  Widget build(BuildContext context) => switch (PhoneNotices.pushOf(context)) {
+    null => _row(context, null),
+    final push => ValueListenableBuilder(
+      valueListenable: push.problem,
+      builder: (context, problem, _) => _row(context, problem),
+    ),
+  };
+
+  static Widget _row(BuildContext context, NoticeProblem? problem) {
+    final texts = MeLocalizations.of(context);
+    return SectionRow(
+      key: const Key('me.notifications'),
+      leading: const Icon(Icons.notifications_outlined),
+      title: texts.meNotifications,
+      value: switch (problem) {
+        null => null,
+        NoticeProblem.heldBack => texts.meNoticesLate,
+        NoticeProblem.notAllowed ||
+        NoticeProblem.noService ||
+        NoticeProblem.serviceNotSupported => texts.meNoticesMissing,
+      },
+      onTap: () => openPage<void>(context, const NotificationsPage()),
     );
   }
 }

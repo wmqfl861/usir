@@ -26,7 +26,9 @@ import 'package:usir_app/features/security/account_and_backup_page.dart';
 import 'package:usir_app/features/security/delete_account_page.dart';
 import 'package:usir_app/features/security/devices_page.dart';
 import 'package:usir_app/features/security/log_out_page.dart';
+import 'package:usir_app/platform/push.dart';
 
+import '../../support/fake_push.dart';
 import '../../support/fake_system.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -113,6 +115,23 @@ void main() {
     phone.endSession(SessionReason.deviceGone);
     await settle(tester);
     expect(find.text('没有恢复密钥'), findsNothing);
+  });
+
+  testWidgets('says when no notifications come', (tester) async {
+    final push = FakePush();
+    await showOn(tester, demoPhone(), const MePage(), push: push);
+    for (final (problem, text) in [
+      (null, null),
+      (NoticeProblem.notAllowed, '收不到'),
+      (NoticeProblem.noService, '收不到'),
+      (NoticeProblem.serviceNotSupported, '收不到'),
+      (NoticeProblem.heldBack, '可能晚到'),
+    ]) {
+      push.problem.value = problem;
+      await settle(tester);
+      final row = tester.widget<SectionRow>(key('me.notifications'));
+      expect(row.value, text, reason: '$problem');
+    }
   });
 
   testWidgets('says when the account can only be read', (tester) async {

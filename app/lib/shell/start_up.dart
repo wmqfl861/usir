@@ -6,6 +6,7 @@ import '../core_api/generated/api/app.dart';
 import '../core_api/generated/api/error.dart';
 import '../design/design.dart';
 import '../features/common/common.dart';
+import '../platform/push.dart';
 import 'system_services.dart';
 import 'user_action.dart';
 import 'usir_shell.dart';
@@ -19,6 +20,7 @@ class StartUp extends StatefulWidget {
     super.key,
     required this.open,
     this.system = const NoSystemServices(),
+    this.push,
     this.home,
   });
 
@@ -27,6 +29,11 @@ class StartUp extends StatefulWidget {
 
   /// What the phone does for the pages.
   final SystemServices system;
+
+  /// Has the user hear of new messages while the app is closed, from the
+  /// moment that the core library is open; gives null on a phone where the
+  /// app cannot do that yet. Without it nobody does.
+  final PhonePush? Function(UsirApp core)? push;
 
   /// The first page, for the measuring app; by default the one of [UsirShell].
   final Widget? home;
@@ -38,6 +45,7 @@ class StartUp extends StatefulWidget {
 class _StartUpState extends State<StartUp> {
   final _opening = UserAction();
   UsirApp? _core;
+  PhonePush? _push;
 
   @override
   void initState() {
@@ -46,7 +54,11 @@ class _StartUpState extends State<StartUp> {
     _open();
   }
 
-  Future<void> _open() => _opening.run(() async => _core = await widget.open());
+  Future<void> _open() => _opening.run(() async {
+    final core = await widget.open();
+    _push = widget.push?.call(core);
+    _core = core;
+  });
 
   @override
   void dispose() {
@@ -59,8 +71,13 @@ class _StartUpState extends State<StartUp> {
     listenable: _opening,
     builder: (context, _) => switch ((_core, _opening.error)) {
       (final core?, _) => switch (widget.home) {
-        null => UsirShell(core: core, system: widget.system),
-        final home => UsirShell(core: core, system: widget.system, home: home),
+        null => UsirShell(core: core, system: widget.system, push: _push),
+        final home => UsirShell(
+          core: core,
+          system: widget.system,
+          push: _push,
+          home: home,
+        ),
       },
       (null, final error?) => UsirFrame(
         home: StartUpErrorPage(error: error, onRetry: _open),

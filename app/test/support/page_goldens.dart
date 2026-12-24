@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
+import 'package:usir_app/platform/push.dart';
 import 'package:usir_app/shell/languages.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -29,16 +30,9 @@ const phone = Size(360, 780);
 const smallPhone = Size(320, 568);
 const largeText = 53 / 17;
 
-/// The largest text on Android.
-const _largeOnAndroid = 2.0;
-
 /// What a phone puts over the page: the clock at the top, and at the bottom
 /// the three buttons of Android, which are higher than anything else there.
 const _bars = FakeViewPadding(top: 24, bottom: 48);
-
-/// The pages that only have room for [_largeOnAndroid] so far. Whoever makes
-/// room for [largeText] on one takes it out.
-const _roomForAndroidOnly = <String>{};
 
 /// The pictures without the name of a page: it is still being loaded, or they
 /// show what several pages have in them, one below the other.
@@ -90,7 +84,9 @@ void setUpGoldens() {
 /// opened from another one and has an arrow that leads back. The time stands
 /// still at [pictureTime].
 ///
-/// The page runs on a [FakeSystem], which [act] gets with [systemOf].
+/// The page runs on a [FakeSystem], which [act] gets with [systemOf]. [push]
+/// makes what the phone does about notices of new messages, for the pages that
+/// speak of it; without it they do not.
 ///
 /// The test also checks what holds for every page:
 ///
@@ -104,6 +100,7 @@ void pageGolden(
   String name, {
   required Widget Function() page,
   UsirApp Function()? core,
+  PhonePush Function()? push,
   Future<void> Function(WidgetTester tester)? act,
   bool opened = true,
   Size size = phone,
@@ -120,6 +117,7 @@ void pageGolden(
             key: UniqueKey(),
             core: app,
             system: FakeSystem(app is MockUsirApp ? app : null),
+            push: push?.call(),
             locale: locale,
             themeMode: mode,
             home: opened ? const SizedBox.shrink() : page(),
@@ -186,8 +184,7 @@ void pageGolden(
       ..physicalSize = smallPhone + Offset(0, _bars.top + _bars.bottom)
       ..padding = _bars
       ..viewPadding = _bars;
-    tester.platformDispatcher.textScaleFactorTestValue =
-        _roomForAndroidOnly.contains(name) ? _largeOnAndroid : largeText;
+    tester.platformDispatcher.textScaleFactorTestValue = largeText;
     for (final locale in supportedLocales) {
       // Whatever overflows reports an error, which fails the test, but only
       // once it is on the screen.
