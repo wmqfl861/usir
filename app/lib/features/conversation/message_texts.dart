@@ -280,10 +280,7 @@ String noSendText(BuildContext context, NoSendReason reason) {
     NoSendReason_Muted(:final untilMs) => texts.conversationMuted(
       fullTime(context, DateTime.fromMillisecondsSinceEpoch(untilMs)),
     ),
-    NoSendReason_CommunityClosing(:final dissolvesAtMs) =>
-      texts.conversationCommunityClosing(
-        fullTime(context, DateTime.fromMillisecondsSinceEpoch(dissolvesAtMs)),
-      ),
+    NoSendReason_CommunityClosing() => texts.conversationCommunityClosing,
     NoSendReason_NotInChannel() => texts.conversationNotInChannel,
     NoSendReason_AccountReadOnly() => texts.conversationReadOnly,
     NoSendReason_Archive() => texts.conversationArchive,

@@ -87,3 +87,4 @@ pub mod security;
 pub mod selfcheck;
 pub mod settings;
 pub mod task;
+pub mod updates;

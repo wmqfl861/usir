@@ -4,6 +4,7 @@
 // (decryptReportEvidence) and its resolution (resolveReport, reopenReport).
 
 import type { EvidenceItem } from "./evidence.tsx";
+import { serverOf, validUserId, withoutPort } from "./governance.ts";
 
 export type ReportState = "open" | "resolved";
 export type ReportOrigin = "local" | "inbound";
@@ -75,4 +76,54 @@ export interface ReportAnswer {
 export interface EvidenceAnswer {
   v: 1;
   evidence: EvidenceItem[];
+}
+
+/** An account of this server in a report, and what it has to do with it. */
+export interface Involved {
+  userId: string;
+  reported: boolean;
+  owner: boolean;
+  /** How many of the messages in the evidence it sent. */
+  sent: number;
+}
+
+/**
+ * Whom an operator can do something about: the accounts of this server, and the other
+ * servers, that were reported or that sent what was reported. ``owner`` is the community's.
+ * Whoever reported is not among them, as nobody can cite their own messages.
+ */
+export function involved(
+  report: Report,
+  owner?: string,
+): { accounts: Involved[]; servers: string[] } {
+  const { target, evidence } = report;
+  const theirs =
+    target.kind === "community" ? target.community.server_name : serverOf(target.user_id);
+  // Another server hands a report over to the server that was reported.
+  const own = report.origin === "local" ? report.from_server : theirs;
+  const people = new Map<string, Involved>();
+  const person = (userId: string): Involved => {
+    const known = people.get(userId) ?? { userId, reported: false, owner: false, sent: 0 };
+    people.set(userId, known);
+    return known;
+  };
+  if (target.kind === "dm") {
+    person(target.user_id).reported = true;
+  }
+  for (const { sender } of evidence) {
+    if (sender !== undefined && validUserId(sender)) {
+      person(sender).sent += 1;
+    }
+  }
+  if (owner !== undefined && validUserId(owner)) {
+    person(owner).owner = true;
+  }
+  const all = [...people.values()].sort((a, b) => b.sent - a.sent);
+  const servers = [theirs, ...all.map(({ userId }) => serverOf(userId))]
+    .filter((server) => server !== own)
+    .map(withoutPort);
+  return {
+    accounts: all.filter(({ userId }) => serverOf(userId) === own),
+    servers: [...new Set(servers)],
+  };
 }

@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The communities page against a stand-in admin API and directory: closing only with the
-// space ID typed again, and what is being closed; blocking, the list of blocked communities,
-// and delisting in the directory only where this backend manages it.
+// The communities page against a stand-in admin API and directory: which community an ID
+// stands for and what can be done with it; closing only with the space ID typed again, and
+// what is being closed; blocking, the list of blocked communities, and delisting in the
+// directory only where this backend manages it.
 import { render } from "preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi } from "../src/api.ts";
 import { CommunitiesPage } from "../src/community-pages.tsx";
 import { DirectoryApi } from "../src/directory.ts";
-import type { BlockedCommunity, ClosingCommunity } from "../src/governance.ts";
+import type { BlockedCommunity, ClosingCommunity, KnownCommunity } from "../src/governance.ts";
 import {
   COMMON_TEXT as C,
+  CLOSING_TEXT,
   DIRECTORY_TEXT,
   formatTime,
+  REPORT_TEXT as R,
+  SUBJECT_TEXT as S,
   COMMUNITY_TEXT as T,
 } from "../src/strings.ts";
 import { called, defined, dom, type Overrides } from "./dom.ts";
@@ -23,6 +27,8 @@ const DIRECTORY = "https://directory.usir.test";
 const SPACE = `!${"s".repeat(43)}`;
 const OTHER = `!${"o".repeat(43)}`;
 const SPACE_PATH = encodeURIComponent(SPACE);
+const KNOWN = `${API}/communities/${SPACE_PATH}`;
+const OWNER = "@mallory:hs1.usir.test";
 const BLOCKED = `GET ${API}/blocked_communities`;
 const LISTED = `GET ${API}/listed_communities?problems=true`;
 const CLOSING = `GET ${API}/closing_communities`;
@@ -42,7 +48,19 @@ afterEach(() => {
   root.remove();
 });
 
-function show(server: FakeServer, { hasDirectory = false, onSessionEnded = () => {} } = {}) {
+/** Where the page led: the page, what it is about, and what this one is about afterwards. */
+const went = vi.fn();
+
+interface Shown {
+  about?: string;
+  hasDirectory?: boolean;
+  onSessionEnded?: () => void;
+}
+
+function show(
+  server: FakeServer,
+  { about, hasDirectory = false, onSessionEnded = () => {} }: Shown = {},
+) {
   if (hasDirectory) {
     server.answer("POST", ASSERTION, 200, {
       v: 1,
@@ -57,6 +75,8 @@ function show(server: FakeServer, { hasDirectory = false, onSessionEnded = () =>
       api={api}
       directory={new DirectoryApi(api, server.fetch)}
       hasDirectory={hasDirectory}
+      about={about}
+      onNavigate={went}
       onSessionEnded={onSessionEnded}
     />,
     root,
@@ -74,6 +94,28 @@ function blocked(overrides: Overrides<BlockedCommunity> = {}): BlockedCommunity 
   });
 }
 
+/** What this server knows of SPACE, which is its own. */
+function known(overrides: Overrides<KnownCommunity> = {}) {
+  const community = defined<KnownCommunity>({
+    space_id: SPACE,
+    server_name: "hs1.usir.test",
+    local: true,
+    state: "active",
+    listed: false,
+    blocked: false,
+    name: "转卖群",
+    owner: OWNER,
+    member_count: 12,
+    local_member_count: 12,
+    ...overrides,
+  });
+  return { v: 1, community };
+}
+
+/** One of another server. */
+const remote = (overrides: Overrides<KnownCommunity> = {}) =>
+  known({ server_name: "hs2.usir.test", local: false, owner: "@mal:hs2.usir.test", ...overrides });
+
 /** The list of blocked communities; none is being closed. */
 function listing(server: FakeServer, items: BlockedCommunity[], next?: string) {
   server.answer("GET", `${API}/closing_communities`, 200, { v: 1, items: [] });
@@ -88,10 +130,15 @@ function listing(server: FakeServer, items: BlockedCommunity[], next?: string) {
 /** Everything the page asked for, sorted. */
 const asked = (server: FakeServer) => server.calls.map((c) => `${c.method} ${c.url}`).sort();
 
-/** Gives SPACE (or another ID) to the first form and waits for its panel. */
+/** Gives SPACE (or another ID) to the first form. */
 function pick(spaceId: string = SPACE) {
   page.type(root.querySelector("form.add input"), ` ${spaceId} `);
   page.submit(root.querySelector("form.add"));
+}
+
+/** Waits until the panel shows what can be done, in this order. */
+async function offers(...labels: string[]) {
+  await vi.waitFor(() => expect(page.buttons(panel())).toEqual(labels));
 }
 
 function panel(): HTMLElement {
@@ -110,6 +157,93 @@ function listed(): HTMLElement[] {
     ),
   ];
 }
+
+describe("which community an ID stands for", () => {
+  it("is asked at once when the page is about one, and leads to what belongs to it", async () => {
+    const server = new FakeServer();
+    listing(server, []);
+    server.answer("GET", KNOWN, 200, known());
+    const about = new URLSearchParams({ about: SPACE });
+    server.answer("GET", `${API}/reports?${about}`, 200, { v: 1, items: [{}, {}] });
+    const target = new URLSearchParams({ target: SPACE });
+    server.answer("GET", `${API}/actions?${target}`, 200, { v: 1, items: [] });
+    show(server, { about: SPACE });
+
+    await offers(S.look, T.close, S.ownerAccount, S.files);
+    expect(panel().querySelector("h3")?.textContent).toBe("转卖群");
+    expect(panel().textContent).toContain(`${SPACE} · ${S.createdHere}`);
+    expect(panel().textContent).toContain(S.members(12, 12));
+    expect(panel().textContent).toContain(S.reports + S.count(2, false));
+    expect(panel().textContent).toContain(S.actions + S.none);
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe(SPACE);
+
+    page.click(page.button(S.look, panel()));
+    expect(went).toHaveBeenLastCalledWith("reports", SPACE, SPACE);
+    page.click(page.button(S.ownerAccount, panel()));
+    expect(went).toHaveBeenLastCalledWith("accounts", OWNER, SPACE);
+    page.click(page.button(S.files, panel()));
+    expect(went).toHaveBeenLastCalledWith("media", SPACE, SPACE);
+  });
+
+  it("decides what can be done with it", async () => {
+    const server = new FakeServer();
+    listing(server, []);
+    show(server);
+    await page.shows(C.empty);
+    const offered = async (answer: ReturnType<typeof known> | number, ...labels: string[]) => {
+      const status = typeof answer === "number" ? answer : 200;
+      server.answer("GET", KNOWN, status, answer);
+      pick(OTHER);
+      pick();
+      await offers(...labels);
+    };
+
+    await offered(known(), T.close, S.ownerAccount, S.files);
+    // An owner from another server has no account here.
+    await offered(known({ owner: "@mal:hs2.usir.test" }), T.close, S.files);
+    await offered(known({ owner: undefined }), T.close, S.files);
+    // It is being closed, or gone.
+    const closing = known({ state: "closing", dissolves_ts: NOW });
+    await offered(closing, S.ownerAccount, S.files);
+    expect(panel().querySelector(".flag")?.textContent).toBe(
+      S.closing + CLOSING_TEXT.line(formatTime(NOW)),
+    );
+    await offered(known({ state: "dissolved", owner: undefined }), S.files);
+    expect(panel().querySelector(".flag")?.textContent).toBe(S.dissolved);
+
+    // Another server's can only be blocked, with or without its server.
+    const its = R.goToServer("hs2.usir.test");
+    await offered(remote({ server_name: "hs2.usir.test:8448" }), T.block, S.files, its);
+    page.click(page.button(its, panel()));
+    expect(went).toHaveBeenLastCalledWith("servers", "hs2.usir.test", SPACE);
+    await offered(remote({ blocked: true }), S.files, its);
+    expect(panel().querySelector(".flag")?.textContent).toBe(S.blocked);
+    expect(panel().textContent).toContain(`${SPACE} · ${T.createdOn("hs2.usir.test")}`);
+
+    // One that nobody here has joined can be blocked ahead of time. Close is for this
+    // server's, which it would know.
+    await offered(404, T.block);
+    expect(panel().textContent).toContain(S.unknown);
+    expect(panel().querySelector("h3")?.textContent).toBe(SPACE);
+    // When it cannot be read, the server still refuses what does not apply.
+    await offered(500, T.close, T.block);
+    expect(panel().textContent).not.toContain(S.unknown);
+  });
+
+  it("offers nothing before it is known, and leaves when the session has ended", async () => {
+    const server = new FakeServer();
+    listing(server, []);
+    server.answer("GET", KNOWN, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
+    const ended = vi.fn();
+    show(server, { onSessionEnded: ended });
+    await page.shows(C.empty);
+    pick();
+    expect(panel().querySelector(".state")?.textContent).toBe(C.loading);
+    expect(page.buttons(panel())).toEqual([]);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+    expect(page.buttons(panel())).toEqual([]);
+  });
+});
 
 describe("closing and blocking a community", () => {
   it("asks nothing for what is no space ID", async () => {
@@ -136,12 +270,13 @@ describe("closing and blocking a community", () => {
       dissolves_ts: NOW + 7 * 86_400_000,
     };
     listing(server, []);
+    server.answer("GET", KNOWN, 200, known());
     server.answer("POST", `${API}/communities/${SPACE_PATH}/closure`, 200, { v: 1, community });
     show(server);
     await page.shows(C.empty);
     pick();
 
-    expect(page.buttons(panel())).toEqual([T.close, T.block]);
+    await offers(T.close, S.ownerAccount, S.files);
     page.click(page.button(T.close, panel()));
     expect(panel().querySelector(".confirm")?.textContent).toBe(T.closeHint);
     expect(panel().textContent).toContain(T.confirmClose(SPACE));
@@ -153,6 +288,8 @@ describe("closing and blocking a community", () => {
     expect(server.callsTo("POST", `${API}/communities/${SPACE_PATH}/closure`)).toEqual([]);
 
     server.answer("GET", `${API}/closing_communities`, 200, { v: 1, items: [community] });
+    const { dissolves_ts } = community;
+    server.answer("GET", KNOWN, 200, known({ state: "closing", dissolves_ts }));
     page.type(panel().querySelector("input.confirm-input"), SPACE);
     page.type(panel().querySelector("textarea"), "长期发布违法内容");
     page.submit(panel().querySelector("form"));
@@ -161,26 +298,29 @@ describe("closing and blocking a community", () => {
       v: 1,
       note: "长期发布违法内容",
     });
-    await page.shows(T.closed(formatTime(community.dissolves_ts)));
-    expect(page.buttons(panel())).toEqual([]);
+    await page.shows(T.closed(formatTime(dissolves_ts)));
+    await vi.waitFor(() => expect(panel().querySelector(".flag")).not.toBeNull());
+    await offers(S.ownerAccount, S.files);
     // It is frozen, and can be given back from the list below.
     await vi.waitFor(() =>
       expect(root.querySelector(".closing article.entry")?.textContent).toContain("转卖群"),
     );
     server.answer("DELETE", `${API}/communities/${SPACE_PATH}/closure`, 200, { v: 1 });
+    server.answer("GET", KNOWN, 200, known());
     const entry = root.querySelector(".closing article.entry") as HTMLElement;
     page.click(page.button(T.reopen, entry));
     page.click(page.button(T.reopen, entry));
     await vi.waitFor(() => expect(root.querySelector(".closing article.entry")).toBeNull());
     // Then the form no longer says that it is closed, and can close it again.
-    expect(root.textContent).not.toContain(T.closed(formatTime(community.dissolves_ts)));
+    expect(root.textContent).not.toContain(T.closed(formatTime(dissolves_ts)));
     pick();
-    expect(page.buttons(panel())).toEqual([T.close, T.block]);
+    await offers(T.close, S.ownerAccount, S.files);
   });
 
-  it("says to block a community of another server, and to close one of this server", async () => {
+  it("says what it is to be when nobody could say before whose community it is", async () => {
     const server = new FakeServer();
     listing(server, []);
+    server.answer("GET", KNOWN, 500, { errcode: "M_UNKNOWN" });
     server.answer("POST", `${API}/communities/${SPACE_PATH}/closure`, 409, {
       errcode: "USIR_GOVERNANCE_NOT_LOCAL",
     });
@@ -190,6 +330,7 @@ describe("closing and blocking a community", () => {
     show(server);
     await page.shows(C.empty);
     pick();
+    await offers(T.close, T.block);
 
     page.click(page.button(T.close, panel()));
     page.type(panel().querySelector("input.confirm-input"), SPACE);
@@ -205,15 +346,17 @@ describe("closing and blocking a community", () => {
     });
   });
 
-  it("says when there is no such community", async () => {
+  it("says when it is gone by now", async () => {
     const server = new FakeServer();
     listing(server, []);
+    server.answer("GET", KNOWN, 200, known());
     server.answer("POST", `${API}/communities/${SPACE_PATH}/closure`, 404, {
       errcode: "USIR_COMMUNITY_NOT_FOUND",
     });
     show(server);
     await page.shows(C.empty);
     pick();
+    await offers(T.close, S.ownerAccount, S.files);
     page.click(page.button(T.close, panel()));
     page.type(panel().querySelector("input.confirm-input"), SPACE);
     page.submit(panel().querySelector("form"));
@@ -234,13 +377,17 @@ describe("closing and blocking a community", () => {
       v: 1,
       community: blocked({ blocked_ts: NOW + 1 }),
     });
+    server.answer("GET", KNOWN, 200, remote());
     show(server);
     await page.shows("旧的");
     pick();
+    const its = R.goToServer("hs2.usir.test");
+    await offers(T.block, S.files, its);
 
     page.click(page.button(T.block, panel()));
     expect(panel().textContent).toContain(T.blockHint);
     page.type(panel().querySelector("textarea"), "诈骗");
+    server.answer("GET", KNOWN, 200, remote({ blocked: true }));
     page.submit(panel().querySelector("form"));
 
     expect(await called(server, "PUT", `${API}/blocked_communities/${SPACE_PATH}`)).toEqual({
@@ -248,6 +395,8 @@ describe("closing and blocking a community", () => {
       note: "诈骗",
     });
     await page.shows(T.blockedNow);
+    await vi.waitFor(() => expect(panel().querySelector(".flag")?.textContent).toBe(S.blocked));
+    await offers(S.files, its);
     expect(listed().map((entry) => entry.querySelector("h3")?.textContent)).toEqual([
       "转卖群",
       "旧的[U+202E]",

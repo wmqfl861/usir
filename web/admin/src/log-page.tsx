@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The governance log (admin-governance.yaml): who did what through this backend and the
-// command line, and when, newest first. Read only; reading it leaves no entry.
+// command line, and when, newest first; all of it, or what was done to one thing. Read only;
+// reading it leaves no entry.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AdminApi } from "./api.ts";
 import type { Action, Listed } from "./governance.ts";
+import type { Go } from "./places.ts";
+import type { PagePath } from "./routes.ts";
 import {
   ACTION_KINDS,
   ACTION_LABELS,
@@ -13,16 +16,21 @@ import {
   COMMON_TEXT as C,
   formatTime,
   LOG_TEXT as L,
+  SUBJECT_TEXT as S,
 } from "./strings.ts";
 import { Failure, useFailure } from "./ui.tsx";
 
 export interface LogPageProps {
   api: AdminApi;
+  onNavigate: Go;
   onSessionEnded: () => void;
+  /** Only what was done to this, such as an account. */
+  about?: string | undefined;
 }
 
-export function LogPage({ api, onSessionEnded }: LogPageProps) {
+export function LogPage({ api, onNavigate, onSessionEnded, about }: LogPageProps) {
   const [kind, setKind] = useState("");
+  const [target, setTarget] = useState<string | undefined>(about);
   const [items, setItems] = useState<Action[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -35,6 +43,9 @@ export function LogPage({ api, onSessionEnded }: LogPageProps) {
     const query = new URLSearchParams();
     if (kind !== "") {
       query.set("kind", kind);
+    }
+    if (target !== undefined) {
+      query.set("target", target);
     }
     if (from !== null) {
       query.set("cursor", from);
@@ -66,7 +77,7 @@ export function LogPage({ api, onSessionEnded }: LogPageProps) {
     return () => {
       list.current += 1;
     };
-  }, [api, kind, round]);
+  }, [api, kind, target, round]);
 
   const more = () => {
     clear();
@@ -76,6 +87,14 @@ export function LogPage({ api, onSessionEnded }: LogPageProps) {
   return (
     <>
       <p class="hint">{L.hint}</p>
+      {target !== undefined && (
+        <p class="filters">
+          <span>{L.onlyTarget(target)}</span>
+          <button type="button" onClick={() => setTarget(undefined)}>
+            {C.showAll}
+          </button>
+        </p>
+      )}
       <p class="filters">
         <label>
           {L.kind}{" "}
@@ -98,7 +117,7 @@ export function LogPage({ api, onSessionEnded }: LogPageProps) {
         <ul class="entries">
           {items.map((item) => (
             <li key={item.action_id}>
-              <LogEntry action={item} />
+              <LogEntry action={item} open={(page) => onNavigate(page, item.target, target)} />
             </li>
           ))}
         </ul>
@@ -113,7 +132,18 @@ export function LogPage({ api, onSessionEnded }: LogPageProps) {
   );
 }
 
-function LogEntry({ action }: { action: Action }) {
+/** The pages that show what an action was done to, by the kind of the action. */
+const PAGE_OF: Readonly<Record<string, PagePath>> = {
+  report: "reports",
+  account: "accounts",
+  community: "communities",
+  media: "media",
+  // What came from that login, in the directory's own log.
+  directory: "directory/log",
+};
+
+function LogEntry({ action, open }: { action: Action; open: (page: PagePath) => void }) {
+  const page = PAGE_OF[action.action.slice(0, action.action.indexOf("."))];
   return (
     <article class="entry">
       <h3>{ACTION_LABELS[action.action] ?? action.action}</h3>
@@ -122,6 +152,13 @@ function LogEntry({ action }: { action: Action }) {
       {action.note !== undefined && (
         <p class="note">
           {action.action === "config.set" ? L.newValue(action.note) : C.note(action.note)}
+        </p>
+      )}
+      {page !== undefined && (
+        <p class="actions">
+          <button type="button" onClick={() => open(page)}>
+            {S.look}
+          </button>
         </p>
       )}
     </article>

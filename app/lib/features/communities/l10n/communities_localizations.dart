@@ -921,6 +921,36 @@ abstract class CommunitiesLocalizations {
   /// **'建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。'**
   String get communitiesServiceDeviceText;
 
+  /// For a community that the operator of its server is closing: title of what the pages about it say, and a line in the list of communities.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群正在关闭'**
+  String get communitiesClosing;
+
+  /// Above the channels of a community that is being closed. The time is when it is dissolved.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者正在关闭这个社群，{time} 解散，在那之前可能撤销'**
+  String communitiesClosingBanner(String time);
+
+  /// Below communitiesClosing. The time is when the community is dissolved.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者正在关闭它，{time} 解散，在那之前可能撤销。'**
+  String communitiesClosingText(String time);
+
+  /// After communitiesClosingText, for a member.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在谁也不能发言和改设置，以前的内容还能看。'**
+  String get communitiesClosingInside;
+
+  /// After communitiesClosingText, for somebody who wants to join.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在不能加入，也不能申请。'**
+  String get communitiesClosingOutside;
+
   /// Explains communitiesServerDown.
   ///
   /// In zh, this message translates to:
@@ -986,6 +1016,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'群主不能退出，要先把社群转让给别人，或者解散它。'**
   String get communitiesOwnerStays;
+
+  /// In place of communitiesOwnerStays while the operator of the server is closing the community: it cannot be handed over then.
+  ///
+  /// In zh, this message translates to:
+  /// **'群主不能退出，不过现在就可以解散它。'**
+  String get communitiesOwnerStaysClosing;
 
   /// Title of the page of a community whose channels do not exist yet: its server is still setting it up.
   ///
@@ -1268,6 +1304,12 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'已经全员禁言，只有群主和管理员可以上传'**
   String get communitiesFilesMutedAll;
+
+  /// In place of communitiesFilesUpload, while the operator of the server is closing the community.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群正在关闭，不能再上传群文件'**
+  String get communitiesFilesClosing;
 
   /// In place of communitiesFilesUpload.
   ///

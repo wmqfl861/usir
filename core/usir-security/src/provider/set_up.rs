@@ -82,10 +82,13 @@ impl DeviceIdentity {
     /// before them seconds.
     ///
     /// A step that fails does not keep the others from being done; the first
-    /// error is the answer. Fails with `Unavailable`
+    /// error is the answer. On a locked phone, which does not read the seed,
+    /// that is `Unavailable`
+    /// [`LOCKED`](usir_types::secret_store::codes::LOCKED) once a step needs
+    /// it: call it again as soon as the user is back. Fails with `Unavailable`
     /// [`KEY_ROTATION_UNDER_WAY`](matrix_codes::KEY_ROTATION_UNDER_WAY) while
-    /// a key rotation pauses this device, and does nothing when the key of a
-    /// key identity cannot be used here.
+    /// a key rotation pauses this device, and does nothing on a phone that
+    /// does not have the key identity of the account.
     pub async fn set_up(&self) -> Result<SetUp> {
         let _one = self.setting_up.lock().await;
         if self.crypto.paused_for_key_rotation()? {
@@ -170,6 +173,11 @@ impl DeviceIdentity {
         // not be taken back. A rotated key has steps of its own for that.
         if is_new && (is_rotated || self.crypto.recovery_state().await? != RecoveryState::Disabled) {
             return Ok(missing);
+        }
+        if is_new && own.is_some() {
+            // What the seed brings back has to get there right after, so none
+            // is made while nobody can read it.
+            self.own_key().await?;
         }
         if is_new || shown.has_private_keys && !shown.device_signed {
             self.crypto.bootstrap_cross_signing().await?;

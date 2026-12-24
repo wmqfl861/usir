@@ -74,6 +74,7 @@ flutter test --update-goldens test/features/<功能>   # 重新画截图，只�
 (cd ../core && cargo build -p usir-ffi) && flutter test test/host_core   # 对着本机版的核心库
 ../tests/e2e/wp7/app.sh                  # 整个 App 对着本机版的核心库和开发环境的服务器，先跑 ../tools/dev/env.sh up
 flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+flutter build apk --release --target-platform android-arm64 --dart-define=USIR_WEBSITE=true   # 官网版，见下面
 flutter build ios --release --no-codesign
 flutter test integration_test/selfcheck_test.dart -d <模拟器>   # 核心库的自检
 flutter test integration_test/smoke_test.dart -d <模拟器>       # 接 Mock 核心的冒烟测试
@@ -81,5 +82,7 @@ flutter test integration_test/measure_test.dart -d <模拟器>     # 测量 App 
 ```
 
 测试的写法见 [CONTRIBUTING.md](../CONTRIBUTING.md) 的“App 的界面测试”。
+
+安卓有两种版本。命令里写了 `--dart-define=USIR_WEBSITE=true` 的是官网版，App 自己检查和安装更新；不写的是应用商店版，里面没有这段代码，也没有安装应用的权限。页面用 `lib/platform/updates.dart` 的 `isFromWebsite` 分辨。为什么这样分，见 [ADR 0032](../docs/adr/0032-updates-of-the-website-app.md)；`android/check_release.sh` 核对编好的包是哪一种。
 
 Android 的构建必须带 `--target-platform`，只支持 `android-arm64` 和 `android-x64`。iOS 只能在 macOS 上编，模拟器只支持 Apple 芯片。手机上的编译和自检在 CI 的 mobile-build 流水线里跑，可以在 GitHub 上手动触发，只选一个平台。

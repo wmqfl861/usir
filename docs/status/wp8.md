@@ -1,6 +1,6 @@
 # WP8 聊天与社群界面
 
-- 阶段：第一阶段（到 G1）。消息页（#612）、会话页（#640、#650）、长列表的性能自测页（#657）、联系人的身份页（#679）、社群页（#689）、公开社群目录的搜索和建立社群的向导（#696）、社群内部（#722）、当面扫码核对（#734）、社群的管理（审核申请、邀请成员、补发邀请，#774；成员的操作和社群设置，#812）、群文件和额度、群公告的置顶（#800）、会话页里发图片和文件（#824）、录和听语音（#843）、@ 成员和提醒全体（#846）、转发（#867）、打开和保存文件和图片（#878）、举报（交给群主和管理员，#894；交给服务器的运营者，#921）、社群和成员的头像（#926）、私聊里“叫对方上线”（#932）对着 Mock 核心做完，接下来是把这些页面接到真实的核心库上
+- 阶段：第二阶段（到 G2），把页面接到真实的核心库和服务器上。第一阶段的页面都对着 Mock 核心做完了：消息页（#612）、会话页（#640、#650）、长列表的性能自测页（#657）、联系人的身份页（#679）、社群页（#689）、公开社群目录的搜索和建立社群的向导（#696）、社群内部（#722）、当面扫码核对（#734）、社群的管理（审核申请、邀请成员、补发邀请，#774；成员的操作和社群设置，#812）、群文件和额度、群公告的置顶（#800）、会话页里发图片和文件（#824）、录和听语音（#843）、@ 成员和提醒全体（#846）、转发（#867）、打开和保存文件和图片（#878）、举报（交给群主和管理员，#894；交给服务器的运营者，#921）、社群和成员的头像（#926）、私聊里“叫对方上线”（#932）
 - 更新时间：2026-12-24
 
 ## 做到哪一步
@@ -69,6 +69,7 @@
   - 社群的资料（`profile_page.dart`）：身份、加入方式、加密、聊天消息保留多久、新成员看不看得到以前的聊天，免打扰（不加密的社群可以另外选被 @ 时仍然提醒），退出。
   - 社群的二维码和链接（`community_link_page.dart`）：每个成员都可以转给想加入的人，写明拿到以后是直接加入、申请，还是只能看资料。
   - 退出、被移出或者社群解散以后，留在手机上的内容还能翻看。
+  - 正在关闭的社群：服务器的运营者关闭社群时先冻结几天，可以撤销，过了才解散。每个频道的上面写明是谁在关闭、哪天解散、那之前可能撤销，输入栏和上传的地方写明不能再发；社群的资料、社群列表的那一行和管理的每一页也写明（`community_parts.dart` 的 `ClosingNotice`、`community_admin/admin_page.dart`）。不能做的都收起来，只留翻看、退出、举报、删自己的消息和群主的解散。还没有加入的人在预览里看到时间，不能加入也不能申请，已经收到邀请的人照旧。撤销以后恢复原样。
   - 建立社群的向导（`create_page.dart`），三步：名称和简介（写明不加密、谁看得到）；加入方式，不预先选好哪一种，写明哪种加密、哪种能上架，选了加密的两种以后不能再改成自由加入；聊天消息保留多久，从服务器允许的范围里挑。账号建立或加入的社群已经到上限时，一开始就说。建立时没有等到服务器的回答，写明社群也可能已经建好了，什么都不改再试一次，不会多建一个。
 - 社群的管理 `app/lib/features/community_admin/`，对着 Mock 核心，从社群的资料页进去，只有群主和管理员看得到入口，写着有几件事等着处理（`manage_page.dart`）。每一页的标题下面都写着是哪个社群：
   - 审核申请（`applications_page.dart`）：每份申请写明完整的账号 ID、什么时候申请的、对入群问题的回答；最上面写明同意以后会把哪些以前的内容交给对方。拒绝时可以写理由，写明对方和服务器看得到。处理完的留在原来的位置，写着结果，离开这一页才消失，所以按钮不会突然变成别人的。
@@ -104,11 +105,12 @@
 
 ## 下一步
 
-- 把这些页面接到真实的核心库上：登录着的时候，身份、私聊和社群已经一起工作（#887），逐页对着开发服务器走一遍，还答 `Unsupported` 的地方留着 Mock。
-- 正在关闭的社群，见下面的“正在等什么”。
+- 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。还没有接上的是会话里的消息、附件、免打扰、邀请成员要用的链接、换头像、置顶公告、群文件的列表和举报，接上一处走一处。
+- 两个人的场景一直走到频道和私聊里互相发消息：先是文字，再是图片。
 
 ## 已经达到的验收标准
 
+- 用真实的核心库和两台互通的服务器，两个人从注册走到私聊：自由加入的社群、要审核的社群、群内昵称、私聊的请求、撤回和接受：`app/integration_test/two_people_test.dart`，CI 在 integration 流水线里跑（`tests/e2e/wp8/app.sh`），每晚还在安卓模拟器上跑，用的是安装包里的核心库（`tests/e2e/wp8/android_app.sh`）。同一份场景（`app/test/scenarios/communities.dart`、`private_chats.dart`）也对着 Mock 核心跑：`app/test/features/communities/scenario_test.dart`、`app/test/features/messages/scenario_test.dart`。频道和私聊里的消息还没有走。
 - 消息页和会话页的正常、空、加载、出错和只读状态都有截图比对和交互测试：`app/test/features/messages/`、`app/test/features/conversation/`。
 - 一万条消息的会话里，同时存在的消息组件不超过窗口的大小，内存不随滚动的距离增长：`app/test/features/conversation/scroll_test_page_test.dart` 滚完一万条，窗口里最多 300 条，同时存在的消息组件不到 40 个，页面上的组件总数和图片缓存都不再增加。中端真机上超时的帧不超过 1% 还没有量。
 - 频道里可以 @ 成员，群主和管理员可以提醒全体成员：`app/test/features/conversation/mention_test.dart`、`app/test/features/conversation/mentioning_test.dart`、`app/test/features/communities/mention_page_test.dart`。
@@ -134,6 +136,7 @@
 - 每个社群可以用不同的昵称和头像，写明只是显示上的区分：`app/test/features/communities/nickname_page_test.dart`、`app/test/features/communities/own_picture_page_test.dart`；群主更换社群的头像：`app/test/features/community_admin/settings_pages_test.dart`；列表、资料、成员和消息里显示各自的头像，邀请里不去取：`app/test/features/communities/pictures_test.dart`。
 - 普通成员在成员列表里看不到其他成员的账号 ID：`app/test/features/communities/members_page_test.dart`。
 - 读不到加入前历史的聊天频道有标明，还在等管理员交接的群公告和群文件写明在等什么：`app/test/features/communities/channels_page_test.dart`。
+- 正在关闭的社群（WP8 的第 15 条）：社群和每个频道写明是服务器的运营者在关闭、什么时候解散、那之前可能撤销，不能再发言，以前的内容还看得到；没有收到邀请的人打开链接看到时间，不能加入也不能申请；撤销以后一切照旧：`app/test/features/communities/` 的 `channels_page_test.dart`、`profile_page_test.dart`、`preview_page_test.dart`、`communities_page_test.dart`、`group_files_test.dart`，管理的各页 `app/test/features/community_admin/manage_page_test.dart`，收到的举报 `app/test/features/reports/received_reports_test.dart`。
 - 没有管理员起因的成员变动显示“由服务器运营者执行”：频道里的系统提示 `app/test/features/conversation/conversation_pictures_test.dart`，自己被移出或拉黑 `app/test/features/communities/community_page_test.dart`。
 
 ## 没有解决的问题
@@ -143,7 +146,8 @@
 
 ## 正在等什么
 
-- 运营者关闭社群改成先冻结几天、可以撤销（#881，ADR 0002 第 11 条）。等 WP6 在 C1 里给出“正在关闭”的状态以后接上：社群和频道里写明是运营者在关闭它、什么时候解散，可能撤销；收起发送框、邀请、成员的操作、社群设置和审核，留着翻看、退出、删自己的消息、解散和举报；加入之前的预览里也写明，不给加入和申请。
+- WP3 的频道消息（收、发、撤回、已读）和附件的上传，WP5 的私聊消息：接上以后，会话页才能对着真实的核心库收发。
+- 目录收了社群没有（#853）：等 WP6 在 C1 里给出来，加在上架的页面上。
 
 ## 要在真机上看的
 

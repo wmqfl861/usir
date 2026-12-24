@@ -9,9 +9,11 @@
 // hs2 plays the official server: the directory trusts its assertions only, and its
 // backend reaches the directory at directory_console_url (http://127.0.0.1:8092). An
 // operator of hs2 signs in with a one-time link and works through the directory's
-// pages: the communities, the review queue, the reports, refused servers, keywords and
-// categories. A keyword and a refused server made for this run are added in the page and
-// removed again, so nothing else changes. Checks that the browser calls the directory
+// pages: the communities, the review queue, the reports, refused servers, keywords,
+// categories and the log. A keyword and a refused server made for this run are added in the
+// page and removed again, so nothing else changes. The log then has these four changes with
+// the operator's name, which the page finds in hs2's own log, and leads from there to all
+// that came from this login. Checks that the browser calls the directory
 // itself, with the assertion as a bearer token and without cookies or a referrer, that
 // nothing lands in web storage, and that the content security policy allows the
 // directory and is never violated. hs1 has a key too, but the directory answers hs2's
@@ -130,6 +132,11 @@ try {
   check("the communities the directory knows are read", await quiet(page));
   await page.locator("main select").selectOption("removed");
   check("and can be filtered by state", await quiet(page));
+  const word = uniqueWord();
+  await page.locator("form.add input").fill(word);
+  await page.getByRole("button", { name: "查找", exact: true }).click();
+  await page.getByText("目录里没有这样的社群。").waitFor({ timeout: WAIT_MS });
+  check("and looked up, by a word that none of them has", await quiet(page));
 
   await open(page, "待审核");
   check("the review queue is read", await quiet(page));
@@ -142,7 +149,6 @@ try {
   check("the categories are read, with their version", await quiet(page));
 
   // Entries of this run: added in the page, then removed again.
-  const word = uniqueWord();
   for (const [title, entry, what] of [
     ["关键词", word, "a keyword"],
     ["拒收的服务器", `*.${word}.example`, "a refused server"],
@@ -167,6 +173,48 @@ try {
     check("and is gone again once removed", (await quiet(page)) && (await row.count()) === 0);
   }
 
+  // The directory's log has the four changes, the newest first.
+  const made = ["不再拒收服务器", "拒收服务器", "改关键词", "改关键词"];
+  const entries = page.locator("article.entry");
+  /** What the first entries of the log say was done, those that say e2e did it. */
+  const byUs = async (title) => {
+    await page.locator("main h2", { hasText: title }).waitFor({ timeout: WAIT_MS });
+    await entries.first().waitFor({ timeout: WAIT_MS });
+    await idle(page);
+    const first = await entries.evaluateAll((all) =>
+      all.slice(0, 4).map((e) => [".meta", "h3"].map((part) => e.querySelector(part).textContent)),
+    );
+    return first.filter(([meta]) => meta.endsWith(" · e2e")).map(([, what]) => what);
+  };
+  await open(page, "目录的操作记录");
+  check(
+    "the directory's log has these changes, and hs2's log the name of who made them",
+    JSON.stringify(await byUs("目录的操作记录")) === JSON.stringify(made),
+  );
+  await entries.first().getByRole("button", { name: "这次登录做的全部", exact: true }).click();
+  await page.getByText(/^只列出编号 [\w-]{22} 的那次登录做的。$/).waitFor({ timeout: WAIT_MS });
+  check(
+    "it shows all that came from this login",
+    JSON.stringify(await byUs("目录的操作记录")) === JSON.stringify(made) &&
+      (await entries.count()) === 4,
+  );
+  await open(page, "治理日志");
+  await entries
+    .filter({ hasText: "登录后台，可以管理目录" })
+    .first()
+    .getByRole("button", { name: "去看", exact: true })
+    .click();
+  check(
+    "and so does the login in hs2's own log",
+    JSON.stringify(await byUs("目录的操作记录")) === JSON.stringify(made) &&
+      (await entries.count()) === 4,
+  );
+  check(
+    "neither the address nor the browser's history has the number of the login",
+    page.url() === `${SERVERS.hs2}/admin/directory/log` &&
+      (await page.evaluate(() => Object.keys(history.state ?? {}).join())) === "entry",
+  );
+
   await idle(page);
   const toDirectory = requests.filter((r) => r.origin === DIRECTORY && r.method !== "OPTIONS");
   check(
@@ -182,15 +230,16 @@ try {
     toDirectory.every((r) => r.cookie === null && r.referer === null),
   );
   const own = requests.filter((r) => r.origin === SERVERS.hs2 && !r.path.startsWith("/admin/"));
-  // Besides, the overview (the first page) reads six lists and the tunables once.
-  const overview = OVERVIEW_READS.map((path) => `/_usir/admin/v1/${path}`);
+  // Besides, the overview (the first page) reads its lists and the tunables once, and the
+  // logs read who logged in.
+  const reads = [...OVERVIEW_READS, "actions"].map((path) => `/_usir/admin/v1/${path}`);
   check(
-    "from hs2 the page asks for the session, the server's version, the overview's reads and one assertion, which lasts the whole run",
+    "from hs2 the page asks for the session, the server's version, the overview's reads, its log and one assertion, which lasts the whole run",
     own.every(
       (r) =>
         r.path.endsWith("/session") ||
         r.path === ASSERTION ||
-        (r.method === "GET" && [UPDATES, ...overview].includes(r.path)),
+        (r.method === "GET" && [UPDATES, ...reads].includes(r.path)),
     ) && own.filter((r) => r.path === ASSERTION).length === 1,
   );
   check(
@@ -226,7 +275,7 @@ try {
     }
     check(
       `each of the ${names.length} pages fits a phone's screen in ${language}${wider.length ? `, but not ${wider.join(", ")}` : ""}`,
-      names.length === 18 && wider.length === 0,
+      names.length === 19 && wider.length === 0,
     );
   };
   await fitsPhone("Chinese", "菜单");
@@ -235,7 +284,7 @@ try {
   const before = page.url();
   await page.getByRole("button", { name: "English" }).click();
   await page.getByText("Signed in as e2e until").waitFor({ timeout: WAIT_MS });
-  await page.locator("main h2", { hasText: "Categories" }).waitFor({ timeout: WAIT_MS });
+  await page.locator("main h2", { hasText: "The directory's log" }).waitFor({ timeout: WAIT_MS });
   await page
     .locator("nav section h2", { hasText: "Directory" })
     .waitFor({ state: "attached", timeout: WAIT_MS });

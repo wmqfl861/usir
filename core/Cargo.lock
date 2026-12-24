@@ -5006,6 +5006,7 @@ dependencies = [
  "usir-store",
  "usir-testkit",
  "usir-types",
+ "usir-update",
  "zeroize",
 ]
 
@@ -5189,6 +5190,24 @@ dependencies = [
  "usir-async-trait",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "usir-update"
+version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "usir-security",
+ "usir-testkit",
+ "usir-types",
 ]
 
 [[package]]

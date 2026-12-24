@@ -42,6 +42,8 @@ export const {
   COMMUNITY_TEXT,
   CONFIG_GROUPS,
   CONFIG_TEXT,
+  DIRECTORY_ACTION_LABELS,
+  DIRECTORY_LOG_TEXT,
   DIRECTORY_TEXT,
   EVIDENCE_LABELS,
   FAILURE_LABELS,
@@ -51,6 +53,7 @@ export const {
   HANDED_OVER_STATES,
   INVITE_STATES,
   INVITE_TEXT,
+  JOIN_MODES,
   LANG_LABELS,
   LISTED_TEXT,
   LOG_TEXT,
@@ -62,6 +65,7 @@ export const {
   OVERVIEW_TEXT,
   REPORT_TEXT,
   SERVER_TEXT,
+  SUBJECT_TEXT,
   TEXT,
   TUNABLE_LABELS,
   UNIT_LABELS,
@@ -123,6 +127,7 @@ export const DIRECTORY_PAGES = (
     "directory/servers",
     "directory/keywords",
     "directory/categories",
+    "directory/log",
   ] as const
 ).map((path) => ({ path, title: DIRECTORY_TITLES[path] }));
 

@@ -39,6 +39,30 @@ export interface ClosingCommunity {
   dissolves_ts: number;
 }
 
+/** A community as this server knows it; of another server's, what that one says. */
+export interface KnownCommunity {
+  space_id: string;
+  server_name: string;
+  /** Whether it was created on this server, which can close it; others can be blocked. */
+  local: boolean;
+  state: "active" | "closing" | "dissolved";
+  dissolves_ts?: number;
+  listed: boolean;
+  blocked: boolean;
+  name?: string;
+  description?: string;
+  owner?: string;
+  join_mode?: "open" | "approval" | "invite";
+  created_ts?: number;
+  member_count: number;
+  local_member_count: number;
+}
+
+export interface KnownCommunityAnswer {
+  v: 1;
+  community: KnownCommunity;
+}
+
 export interface BlockedServer {
   entry: string;
   note?: string;
@@ -113,6 +137,16 @@ export function validUserId(value: string): boolean {
 
 export function validRoomId(value: string): boolean {
   return value.length <= 255 && ROOM_ID_RE.test(value);
+}
+
+/** The server of an account ID, with its port if it has one. */
+export function serverOf(userId: string): string {
+  return userId.slice(userId.indexOf(":") + 1);
+}
+
+/** What blocks a server, which is without its port. */
+export function withoutPort(serverName: string): string {
+  return serverName.replace(/:[0-9]{1,5}$/, "");
 }
 
 /** The entry as the module and the directory keep it (lower case), or null when it is none. */

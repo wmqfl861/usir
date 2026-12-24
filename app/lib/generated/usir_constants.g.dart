@@ -46,6 +46,10 @@ abstract final class UsirConstants {
     'up.conversations.im',
   ];
 
+  /// Ed25519 public key that the project signs the list of Android versions on the website with (contracts/formats/android-release.md). A placeholder.
+  static const String androidReleaseKey =
+      'TESTV08_p9Hl7CzS1-XAI10ZVftzYG5_IKKSIMk8dlw';
+
   /// Client ID of the project's web client at Google. The app logs in with it on Google's page in the browser, on every server, which has to take the tokens made out to it (install.sh --google-client-ids). A placeholder.
   static const String googleWebClientId = 'dev-web.apps.googleusercontent.com';
 

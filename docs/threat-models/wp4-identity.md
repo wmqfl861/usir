@@ -45,6 +45,7 @@ Google、Apple（第三方登录和二次验证的身份令牌）
 | D | 拿到旧密钥或旧备份的人：更换之前泄露的种子、旧的密钥存储密文、旧的密钥文件 | 以旧密钥签更换声明和声明，在别的服务器上用旧根密钥注册；更换之前已经登录或者正在接管的，手里还有访问令牌 | 拿到更换之后的种子 |
 | E | 其他用户 | 注册账号、发布自己的声明，在别的服务器上开账号；为任何 `@k` 账号要一个二次验证的 `reauth_id` | — |
 | F | 能看到用户屏幕或剪贴板的人 | 看到显示或粘贴的助记词 | — |
+| G | 拿走一台锁着的手机的人：重启之后解锁过一次，没有关机 | 用取证的工具攻破系统，读 App 的文件，和安全存储里平常一级的秘密 | 解开锁屏；让手机的安全硬件交出更严一级的秘密（iOS，Android 15 起，ADR 0018） |
 
 ## 威胁、应对和测试
 
@@ -92,6 +93,7 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 | T38 | 用户重置了加密身份以后，服务器把重置之前的那一套公钥连同当时的密钥存储摆回来：同一个种子打得开它，手机自动用回去，而拿着旧手机的人也有那一套 | A，和拿着旧手机的人 | 本机持有过一套，账号给出的是另一套时，手机不自动取回，停下来问用户；重置之后才登录的手机也一样，它持有的是后来的那一套。没有持有过后来那一套的手机看不出来，见 R17 | `core/usir-security/src/provider/tests/setting_up.rs::an_identity_from_before_a_reset_is_not_taken` |
 | T39 | 注册以后还没来得及备份，断网了或者 App 被关掉了，手机说好了，其实 12 个词取不回全部；或者服务器把密钥存储里的哪一样丢了，到换手机时才发现 | —、A | 几步都做得成才算好，每一步都能重做，断在哪里都接得上；种子打开的密钥存储每天核对一次，缺的补上 | `core/usir-security/src/provider/tests/setting_up.rs` 的 `it_goes_on_wherever_the_connection_broke`、`it_goes_on_wherever_the_app_was_closed`、`what_the_server_lost_comes_back`；真的客户端和服务器上每一种请求各断一次 `core/usir-security/tests/devserver/setting_up.rs` |
 | T40 | 拿到当前密钥或者旧密钥的人发布过自己签的声明，用户却一直不知道：手机把它盖掉了，过后查不出来；服务器在两次自查之间把真的声明换回来，让手机以为没事，接着出示二维码，接着为别人也持有的主公钥发布；换了手机，旧手机知道的没有带过来 | D 加 A | 先记在本机再盖掉，记不下来就不发布；记的是哪把密钥别人也有，不是最近一次看到了什么，所以资料里后来换成什么都不影响，密钥换掉了才不再算数（identity.md“记在本机的”）。当前密钥别人也有：提醒到更换为止，不再往种子打得开的地方放新东西。主公钥别人也有：不为它发布，重置为止。两种都不出示二维码；二维码要先有一次自查说没有问题。随本人的备份文件和面对面迁移走 | `core/usir-security/src/provider/tests/standing.rs` 的 `a_leaked_key_is_said_until_it_is_replaced`、`each_use_of_a_replaced_key_is_said_once`、`nothing_is_covered_up_before_it_is_noted`、`the_qr_code_waits_for_a_check`、`a_backup_takes_along_what_was_noted`；`core/usir-security/src/provider/tests/setting_up.rs` 的 `someone_elses_declaration_is_noted_and_covered_up`、`a_phone_that_lost_the_identity_says_that_the_key_leaked`；替身和真实实现共用的 `a_master_key_that_somebody_else_holds_is_not_declared_again` |
+| T41 | 锁着的手机被拿走，系统又被攻破：读出种子，就能以本人的身份登录、更换密钥，把账号整个拿走，本人的 12 个词也没有用了；或者反过来，手机锁着读不到种子，App 就当作没有，另造一把、说钥匙丢了，或者把消息处理错 | G | 种子单独存在更严的一级，只有手机解锁着才读得到，用时才读，用完清零。锁着时也要用的只有账号 ID、当前公钥和更换链，都不是秘密，另外存。要用种子的操作在锁着时答一个稍后再来的错误，什么也不改；收消息、核对联系人、封装对方记录都不用种子，照常做。读不到不算丢了：确实再也读不出来才告诉用户，原来的助记词、密钥文件和备份文件都补得回来，补不回来的也导得出聊天记录 | `core/usir-security/src/own.rs` 的 `a_locked_phone_keeps_only_the_seed_to_itself`、`what_is_lost_for_good_is_unreadable`；替身和真实实现共用的 `a_locked_phone_waits_only_with_what_needs_the_seed`、`a_locked_phone_takes_no_key_identity`、`a_lost_seed_comes_back_with_its_mnemonic`；`core/usir-security/src/provider/tests.rs::a_phone_started_while_it_is_locked_has_the_record_key_it_kept`；`core/usir-security/src/provider/tests/setting_up.rs::a_locked_phone_leaves_only_what_needs_the_seed`；`core/usir-security/src/provider/tests/standing.rs::a_lost_seed_is_said_until_it_is_back`；`core/usir-security/src/provider/tests/moving.rs` 的 `a_backup_without_the_key_has_everything_else`、`a_lost_seed_comes_back_with_a_file` |
 
 ## 接受的剩余风险
 
@@ -114,6 +116,7 @@ Rust 的测试在 `core/usir-security`（`tests/vectors.rs` 和各模块的单�
 - R17 只从服务器恢复时，服务器可以摆回同一把密钥存储密钥下面更早的内容（和 R8 是同一类，对象换成了自己的交叉签名身份、备份密钥和记录密钥；审核线程对后续修改复核的建议 9）。更换之前的摆不回来，它们从没写在新口令的密钥下面（T12）。常规账号重置加密身份时要换新的恢复密钥或恢复密码，App 不收原来的（`USIR_SECURITY_RECOVERY_SECRET_REUSED`），所以重置之前的也摆不回来。剩下的是密钥身份没有更换密钥、只重置了交叉签名的（比如自查是 `foreign` 之后，或者凭助记词恢复时重建过）：口令由种子推导，没有变，服务器可以把重置之前的私钥、备份密钥和记录密钥整套摆回来，它们互相对得上，只凭助记词恢复的手机会接着用，联系人看到一次变更；那次重置要是因为主密钥的私钥泄露了（`foreign`），摆回来的正是泄露的那一把。有手机还在用时，服务器给账号摆回原来的主公钥，那台手机的自查是 `not_held`，会提醒用户，也不自动用回去（T38）。要彻底挡住，就更换身份密钥，口令随种子换。联系人一侧记下被换掉的主公钥、之后它回来按警告处理的那一层（复核重要 1 末尾的建议）这一版没有做，做的话要把“换掉的主公钥”记得宽一点，不只是更换时换掉的，这两种都一并挡住。
 - R18 用户没有认可过的常规账号和其他账号（只在社群里见过，没有确认过，也没有当面核对过），服务器换掉它的主公钥，App 看不出来，也不提示；私聊登记过的由登记发现。审核人批准一个从没核对过的申请人就是这样：这时只能信任服务器（R09-20 的第一个限制，写进隐私说明）。只是见过的不记，理由见 identity.md“核对的结论”。认可过的也有一种看不出来：对方丢了手机，重置了加密身份，用户还没有认可他新的那一把，服务器又摆出原来的那一把，它就是用户认可过的，App 不再问；这时消息加密给原来那套身份，拿着他旧手机的人和服务器一起读得到。认可过的只记在本机，只从服务器恢复之后就没有了，回到第一次见到（R09-20 的第三个限制，和 R13 同类）。
 - R19 只凭 12 个词恢复的手机不知道原来的手机记过什么（T40）：当前密钥或者主公钥别人也有，资料里的那份声明早就盖掉了，它自查没有问题，就出示二维码，也补齐密钥存储。原来的手机在用的时候提醒过用户，所以剩下的是看过提示没有更换、又丢了手机的，和丢手机之前没来得及自查的。没有放进密钥存储让新手机读到：拿着种子的人也写得了、删得掉那里的东西，正好在要用它的时候靠不住。带着备份文件或者旧手机来的不受影响。
+- R20 锁着的手机被攻破以后，平常一级里的东西攻击者 G 都读得到（T41）：存档里的聊天记录，这台设备的登录令牌，账号的交叉签名私钥、备份密钥和记录密钥。锁屏时来的消息要显示得出来，它们就不能放进更严的一级。他能以这台设备的身份收发消息，直到本人凭 12 个词在别的手机上登录：这台就被登出，本人再重置加密身份，换掉他手里的私钥。账号拿不走，更换密钥和在别处登录都要种子。Android 15 之前，更严的一级只是 App 自己守的规矩，攻破系统的人绕得过去（ADR 0018“剩下的风险”），那里种子也读得到。
 
 ## 第一阶段之内补进来的部分
 

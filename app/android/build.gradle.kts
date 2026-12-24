@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import java.util.Base64
+
+// Whether this is the app that people get from the website, which brings its
+// own updates (app/README.md). The flutter tool hands on what it was given
+// with --dart-define, so one word decides it for Dart, Kotlin and Rust alike.
+extra["fromWebsite"] =
+    (findProperty("dart-defines") as String?)
+        .orEmpty()
+        .split(",")
+        .any { String(Base64.getDecoder().decode(it)) == "USIR_WEBSITE=true" }
+
 allprojects {
     repositories {
         google()

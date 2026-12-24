@@ -3,7 +3,7 @@
 - 负责方：wp10
 - 范围：目录服务（`server/directory`）的公开接口、举报队列和管理接口，它怎样和官方服务器装在一起，还有每台服务器上替用户搜索、替群主上架的那一段（模块的 `directory`）。后台怎样用它的管理接口见 [wp10-console](wp10-console.md) 的 T18、T19，举报的提交和转交见 [wp10-governance](wp10-governance.md)
 - 依据：需求 R03-07、R06-04、R06-07、R06-08、R10-04、R10-07、R10-08；[ADR 0024](../adr/0024-official-directory.md)；`contracts/http/directory.yaml`；做法和各项限额写在 [server/directory/README.md](../../server/directory/README.md)
-- 日期：2026-12-23
+- 日期：2026-12-24
 
 ## 要保护的资产
 
@@ -66,6 +66,7 @@ Rust 的测试相对于 `server/directory/`，Python 的相对于 `server/synaps
 | T19 | 不相干的人从自己的服务器问出一个社群有没有上架、为什么没有被收，或者一个空间在不在这台服务器上 | 自己服务器上的用户 | 目录的回答只告诉这个社群的群主，运营者在后台看；别的人不管问哪个空间，得到的都是同一个 403 | `directory/test_answers.py::test_only_the_owner_may_ask`、`test_operators_see_every_listed_community` |
 | T20 | 目录在回答里塞进别的东西，给群主和运营者看 | P | 原因只认约定的写法（小写字母、数字和下划线，最多 64 个字符），别的当作没有原因；App 和后台显示自己的话；不认识的原因，后台照原样写出这个词 | `directory/test_answers.py::test_the_owner_hears_why_the_directory_refused`；`directory/test_submitter.py::test_only_words_are_kept_as_reasons` |
 | T21 | 转来举报的服务器替自己的用户编证据，再写成是别的服务器、甚至是目录核对过的，让运营者当真 | S | 目录没有消息，什么也核对不了：是谁核对的一律记成转来举报的那台服务器，它写了谁都不算；后台写“某某服务器说核对属实，目录核对不了” | `server/directory/src/reports.rs::every_check_is_the_word_of_the_reporting_server`；`web/admin/test/directory-pages.test.tsx` |
+| T22 | 改了目录又不认账：把一个社群放回来，或者悄悄拒收一台服务器 | 一个有坏心的运营者，或者拿着他的会话的人（[wp10-console](wp10-console.md) 的 O） | 每次改动连同后台会话的编号记下来，一直保留，没有接口能改或删。后台的“目录的操作记录”一页按编号去查官方服务器的治理日志，写出是谁；一次登录做的全部、对一个社群或一条举报做过的，都能单独列出 | `server/directory/tests/admin.rs::the_log_tells_what_a_session_did_and_what_was_done_to_something`、`pages_of_the_log_stay_where_they_are`；`web/admin/test/directory-log.test.tsx`；真浏览器里的 `tests/e2e/wp10/browser/directory.mjs` |
 
 ## 接受的剩余风险
 
@@ -75,11 +76,10 @@ Rust 的测试相对于 `server/directory/`，Python 的相对于 `server/synaps
 - R4 举报队列里的内容没有像每台服务器上那样另外加密。能读到它的只有目录自己和它的数据库，这两个容器别的什么都不做；加密用的密钥也只能放在它们旁边，防不住控制了目录的人（P）。备份是加密的，处理完 90 天以后整条删掉。
 - R5 目录被控制（P）时：举报队列会泄露，搜索的结果会被改，也能往任何公网地址发请求。拿不到官方服务器的数据库和密钥，也冒充不了后台。
 - R6 手里有大量地址的人能绕过按地址的限额，让新的提交和举报排队；每天的复查、已经上架的社群和搜索不受影响。限额都在内存里，重启就从头数。
-- R7 运营者对目录做了什么，记在目录的数据库里，用的是后台会话的编号；对应到人，要拿这个编号去查官方服务器的治理日志。现在没有页面能看。
+- R7 目录的操作记录里只有后台会话的编号，名字在官方服务器的治理日志里，后台把两边对起来。安装脚本把两边的数据库一起备份、一起恢复；只恢复了一边的，有几次登录会对不上名字，页面照实写“不知道是谁”，编号还在。有这台机器 shell 的人能直接改数据库，记录挡不住他。
 - R8 官方服务器停了，目录也停，见 [0024](../adr/0024-official-directory.md) 的“代价和风险”。
 - R9 机器自己的公网地址不算内网，目录会去连。同一台机器上只靠云服务商的防火墙挡住的端口，外面连不到，目录连得到；送得过去的只有一个 GET 请求，答复不给任何人看。装官方服务器的机器上不要放别的服务。
 
 ## 后续工作
 
-- 后台加一页，看目录的操作记录，对应到人（R7）。运营者多起来以前不急。
 - 正式的域名和关键词名单由项目方定。

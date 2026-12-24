@@ -243,6 +243,14 @@ class _CommunityPreviewPageState extends State<CommunityPreviewPage> {
     CommunityPreview preview, {
     required bool readOnly,
   }) {
+    if (preview.dissolvesAtMs case final dissolvesAtMs?) {
+      return [
+        ClosingNotice.outside(
+          key: const Key('preview.closing'),
+          dissolvesAtMs: dissolvesAtMs,
+        ),
+      ];
+    }
     final texts = CommunitiesLocalizations.of(context);
     final question = preview.joinQuestion?.trim() ?? '';
     final max = preview.maxMembers;

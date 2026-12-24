@@ -620,6 +620,7 @@ class _GroupFilesState extends State<_GroupFiles>
     return switch (reason) {
       NoSendReason_AdminsOnly() => texts.communitiesFilesAdminsOnly,
       NoSendReason_MutedAll() => texts.communitiesFilesMutedAll,
+      NoSendReason_CommunityClosing() => texts.communitiesFilesClosing,
       NoSendReason_Muted(:final untilMs) => texts.communitiesFilesMuted(
         fullTime(context, DateTime.fromMillisecondsSinceEpoch(untilMs)),
       ),

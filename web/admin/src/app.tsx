@@ -17,8 +17,9 @@ import { chooseLanguage, LANG_TAG, LANGUAGE, type Language } from "./language.ts
 import { LogPage } from "./log-page.tsx";
 import { MediaPage } from "./media-pages.tsx";
 import { OverviewPage } from "./overview-page.tsx";
+import { type Go, type Place, Places } from "./places.ts";
 import { ReportsPage } from "./report-pages.tsx";
-import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
+import { hrefOf, isDirectoryPage, type PagePath, titleOf } from "./routes.ts";
 import { ServersPage } from "./server-pages.tsx";
 import { currentSession, hasLink, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
 import {
@@ -49,15 +50,19 @@ export interface AppProps {
 
 export function App({ api, directory, window }: AppProps) {
   const [state, setState] = useState<State>({ kind: "checking" });
-  const [page, setPage] = useState<PagePath | null>(pageOf(window.location.pathname));
+  const [places] = useState(() => new Places(window));
+  const [place, setPlace] = useState<Place>(() => places.current());
   /** Whether this backend manages the directory; null while that is being asked. */
   const [hasDirectory, setHasDirectory] = useState<boolean | null>(null);
   /** Whether the list of pages is open where it hides behind a button (styles.css). */
   const [menu, setMenu] = useState(false);
 
-  /** What belongs to the session until now goes: the assertion for the directory. */
+  /** What belongs to the session until now goes: the assertion for the directory, and which
+   * accounts and communities its pages were about. */
   const leave = (next: State) => {
     directory.forget();
+    places.forget();
+    setPlace(places.current());
     setHasDirectory(null);
     setMenu(false);
     setState(next);
@@ -84,7 +89,7 @@ export function App({ api, directory, window }: AppProps) {
       }
     };
     const onPopState = () => {
-      setPage(pageOf(window.location.pathname));
+      setPlace(places.current());
       setMenu(false);
     };
     window.addEventListener("hashchange", onHashChange);
@@ -136,9 +141,8 @@ export function App({ api, directory, window }: AppProps) {
 
   const { updates, readUpdates } = useUpdates(api, signedIn, () => signOut("sessionEnded"));
 
-  const navigate = (to: PagePath) => {
-    window.history.pushState(null, "", hrefOf(to));
-    setPage(to);
+  const navigate: Go = (to, about, here) => {
+    setPlace(places.go(to, about, here));
     setMenu(false);
     window.scrollTo(0, 0);
   };
@@ -162,7 +166,7 @@ export function App({ api, directory, window }: AppProps) {
     <li key={p.path}>
       <a
         href={hrefOf(p.path)}
-        aria-current={p.path === page ? "page" : undefined}
+        aria-current={p.path === place.page ? "page" : undefined}
         onClick={(event) => {
           event.preventDefault();
           navigate(p.path);
@@ -205,7 +209,10 @@ export function App({ api, directory, window }: AppProps) {
       <main>
         <UpdateNotice updates={updates} />
         <Page
-          page={page}
+          // Each entry of the history begins its page anew, about what it is about.
+          key={place.entry}
+          page={place.page}
+          about={place.about}
           api={api}
           updates={updates}
           readUpdates={readUpdates}
@@ -255,6 +262,7 @@ function SignedOut({ notice, window }: { notice: Notice | null; window: Window }
 
 function Page({
   page,
+  about,
   api,
   updates,
   readUpdates,
@@ -265,6 +273,7 @@ function Page({
   onNavigate,
 }: {
   page: PagePath | null;
+  about: string | undefined;
   api: AdminApi;
   updates: Read<Updates>;
   readUpdates: () => void;
@@ -272,32 +281,24 @@ function Page({
   directory: DirectoryApi;
   onSessionEnded: () => void;
   onAllEnded: () => void;
-  onNavigate: (to: PagePath) => void;
+  onNavigate: Go;
 }) {
   const title = titleOf(page);
   if (page === null || title === null) {
     return <p>{TEXT.notFound}</p>;
   }
+  const props = { api, onSessionEnded };
+  const subject = { ...props, about, onNavigate };
   if (isDirectoryPage(page)) {
     return (
       <section>
         <h2>{title}</h2>
         {hasDirectory === null && <p class="state">{DIRECTORY_TEXT.checking}</p>}
         {hasDirectory === false && <p>{DIRECTORY_TEXT.noDirectory}</p>}
-        {hasDirectory === true && (
-          // Some of them share a component: the key keeps each one's state to itself.
-          <DirectoryPage
-            key={page}
-            page={page}
-            directory={directory}
-            api={api}
-            onSessionEnded={onSessionEnded}
-          />
-        )}
+        {hasDirectory === true && <DirectoryPage page={page} directory={directory} {...subject} />}
       </section>
     );
   }
-  const props = { api, onSessionEnded };
   return (
     <section>
       <h2>{title}</h2>
@@ -310,19 +311,19 @@ function Page({
           onNavigate={onNavigate}
         />
       )}
-      {page === "reports" && <ReportsPage {...props} />}
-      {page === "accounts" && <AccountsPage {...props} />}
+      {page === "reports" && <ReportsPage {...subject} />}
+      {page === "accounts" && <AccountsPage {...subject} />}
       {page === "communities" && (
-        <CommunitiesPage {...props} directory={directory} hasDirectory={hasDirectory} />
+        <CommunitiesPage {...subject} directory={directory} hasDirectory={hasDirectory} />
       )}
-      {page === "media" && <MediaPage {...props} />}
-      {page === "servers" && <ServersPage {...props} />}
+      {page === "media" && <MediaPage {...props} about={about} />}
+      {page === "servers" && <ServersPage {...props} about={about} />}
       {page === "announcements" && <AnnouncementsPage {...props} />}
       {page === "invites" && <InvitesPage {...props} />}
       {page === "retention" && <RetentionPage {...props} />}
       {page === "storage" && <StoragePage {...props} />}
       {page === "settings" && <SettingsPage {...props} />}
-      {page === "log" && <LogPage {...props} />}
+      {page === "log" && <LogPage {...subject} />}
     </section>
   );
 }

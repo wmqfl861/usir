@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The reports page against a stand-in admin API: what it shows, what it sends, and that
-// the content of evidence comes only on the operator's explicit request.
+// The reports page against a stand-in admin API: what it shows, what it sends, that the
+// content of evidence comes only on the operator's explicit request, and where it leads.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render } from "preact";
@@ -24,6 +24,7 @@ import {
   OUTCOME_LABELS,
   REPORT_TEXT as R,
   reasonLabel,
+  SUBJECT_TEXT as S,
 } from "../src/strings.ts";
 import { FakeServer } from "./fake.ts";
 
@@ -47,8 +48,15 @@ afterEach(() => {
   root.remove();
 });
 
-function show(server: FakeServer, onSessionEnded: () => void = () => {}) {
-  render(<ReportsPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+/** Where the page led: the page, what it is about, and what this one is about afterwards. */
+const went = vi.fn();
+
+function show(
+  server: FakeServer,
+  { about, onSessionEnded = () => {} }: { about?: string; onSessionEnded?: () => void } = {},
+) {
+  const props = { about, onNavigate: went, onSessionEnded };
+  render(<ReportsPage api={new AdminApi(server.fetch)} {...props} />, root);
 }
 
 function summary(overrides: Partial<ReportSummary> = {}): ReportSummary {
@@ -223,8 +231,84 @@ describe("the list of reports", () => {
     const other = new FakeServer();
     other.answer("GET", `${API}/reports?state=open`, 401, { errcode: "M_UNKNOWN_TOKEN" });
     render(null, root);
-    show(other, ended);
+    show(other, { onSessionEnded: ended });
     await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  });
+});
+
+describe("the page about an account or a community", () => {
+  const MALLORY = "@mallory:hs2.usir.test";
+  const ABOUT = `${API}/reports?about=%40mallory%3Ahs2.usir.test`;
+
+  it("lists all the reports about it, and the open ones once that is taken away", async () => {
+    const server = new FakeServer();
+    const done = summary({ report_id: OTHER_ID, state: "resolved", reason: "scam" });
+    server.answer("GET", ABOUT, 200, page([summary(), done]));
+    server.answer(
+      "GET",
+      `${API}/reports?state=open&about=%40mallory%3Ahs2.usir.test`,
+      200,
+      page([summary()]),
+    );
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    show(server, { about: MALLORY });
+    await shows(reasonLabel("scam"));
+    expect(articles()).toHaveLength(2);
+    expect(root.textContent).toContain(R.onlyAbout(MALLORY));
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("");
+
+    choose(0, "open");
+    await vi.waitFor(() => expect(articles()).toHaveLength(1));
+    click(button(C.showAll));
+    await shows(C.empty);
+    expect(root.textContent).not.toContain(R.onlyAbout(MALLORY));
+    expect(root.querySelectorAll("select")[0]?.value).toBe("open");
+  });
+
+  it("keeps to it while it reads on, and after a report was looked up", async () => {
+    const server = new FakeServer();
+    server.answer("GET", ABOUT, 200, page([summary()], "c1"));
+    const second = summary({ report_id: OTHER_ID, reason: "scam" });
+    server.answer("GET", `${ABOUT}&cursor=c1`, 200, page([second]));
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
+    show(server, { about: MALLORY });
+    await shows(C.more);
+    click(button(C.more));
+    await shows(reasonLabel("scam"));
+    type(root.querySelector("form.add input"), ID);
+    click(button(R.find));
+    await shows(R.id(ID));
+    click(button(R.backToList));
+    await shows(R.onlyAbout(MALLORY));
+    await called(server, "GET", ABOUT, 2);
+  });
+});
+
+describe("the page about one report", () => {
+  it("opens it at once, and asks for the list only when the operator goes back to it", async () => {
+    const server = new FakeServer();
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
+    server.answer("GET", `${API}/reports?state=open`, 200, page([]));
+    show(server, { about: ID });
+    expect(root.textContent).toContain(C.loading);
+    await shows(R.id(ID));
+    expect(root.textContent).not.toContain(C.loading);
+    expect(articles()).toHaveLength(1);
+    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe(ID);
+    expect(server.callsTo("GET", REPORT)).toHaveLength(1);
+    expect(server.callsTo("GET", `${API}/reports?state=open`)).toHaveLength(0);
+    click(button(R.backToList));
+    await shows(C.empty);
+  });
+
+  it("says when it is not there, with the list", async () => {
+    const server = new FakeServer();
+    server.answer("GET", REPORT, 404, { errcode: "USIR_GOVERNANCE_REPORT_NOT_FOUND" });
+    server.answer("GET", `${API}/reports?state=open`, 200, page([summary({ reason: "scam" })]));
+    show(server, { about: ID });
+    await shows(R.unknownId);
+    await shows(reasonLabel("scam"));
+    expect(root.textContent).not.toContain(C.loading);
   });
 });
 
@@ -331,7 +415,7 @@ describe("looking a report up by its number", () => {
     server.answer("GET", `${API}/reports?state=open`, 200, page([]));
     server.answer("GET", REPORT, 401, { errcode: "USIR_ADMIN_SESSION_INVALID" });
     const ended = vi.fn();
-    show(server, ended);
+    show(server, { onSessionEnded: ended });
     await shows(C.empty);
     lookUp(ID);
     await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
@@ -503,7 +587,7 @@ describe("a report's details", () => {
       evidence: [{ ...report().evidence[0], event_type: "m.room.message", content }],
     });
     const ended = vi.fn();
-    show(server, ended);
+    show(server, { onSessionEnded: ended });
     await details(server);
     click(button(R.showContent));
     click(button(R.showNow));
@@ -645,6 +729,113 @@ describe("a report's details", () => {
     await shows('<img src="x" onerror="alert(1)">');
     expect(root.textContent).toContain("<script>alert(2)</script>");
     expect(root.querySelector("img, script, b")).toBeNull();
+  });
+});
+
+describe("what a report is about", () => {
+  const COMMUNITY = `${API}/communities/${encodeURIComponent(SPACE)}`;
+  const MALLORY = "@mallory:hs1.usir.test";
+  const OWNER = "@owner:hs1.usir.test";
+  const [message] = report().evidence;
+
+  /** A report of this server's community, which it knows, with the messages of MALLORY. */
+  function here(server: FakeServer) {
+    const target = {
+      kind: "community" as const,
+      community: { server_name: "hs1.usir.test", space_id: SPACE },
+    };
+    const evidence = [1, 2].map(() => ({ ...(message as EvidenceItem), sender: MALLORY }));
+    server.answer("GET", REPORT, 200, { v: 1, report: report({ target, evidence }) });
+    server.answer("GET", COMMUNITY, 200, {
+      v: 1,
+      community: {
+        space_id: SPACE,
+        server_name: "hs1.usir.test",
+        local: true,
+        state: "active",
+        listed: false,
+        blocked: false,
+        name: "转卖群",
+        owner: OWNER,
+        member_count: 12,
+        local_member_count: 12,
+      },
+    });
+  }
+
+  /** The buttons that lead on, as ID and what it has to do with the report. */
+  const leads = () => {
+    const row = [...root.querySelectorAll(".details > .actions")].find((actions) =>
+      actions.textContent?.startsWith(R.goTo),
+    );
+    return [...(row?.querySelectorAll("button") ?? [])];
+  };
+  const labels = () => leads().map((lead) => lead.textContent);
+
+  it("is a community that it names, with what was reported of it before", async () => {
+    const server = new FakeServer();
+    here(server);
+    const about = new URLSearchParams({ about: SPACE });
+    server.answer("GET", `${API}/reports?${about}`, 200, page([summary(), summary()]));
+    show(server, { about: ID });
+    await shows("转卖群");
+    expect(root.textContent).toContain(S.members(12, 12));
+    expect(root.textContent).toContain(S.owner(OWNER));
+    await shows(S.reports + S.count(2, false));
+    click(button(S.look));
+    expect(went).toHaveBeenLastCalledWith("reports", SPACE, ID);
+  });
+
+  it("leads to the community, its owner and who sent the messages, and back to it", async () => {
+    const server = new FakeServer();
+    here(server);
+    show(server, { about: ID });
+    await shows("转卖群");
+    expect(labels()).toEqual([
+      R.goToCommunity,
+      R.goToAccount(MALLORY) + C.aside(R.hasSent(2)),
+      R.goToAccount(OWNER) + C.aside(R.isOwner),
+    ]);
+    const to = [
+      ["communities", SPACE],
+      ["accounts", MALLORY],
+      ["accounts", OWNER],
+    ];
+    for (const [n, [page, about]] of to.entries()) {
+      click(leads()[n]);
+      expect(went).toHaveBeenLastCalledWith(page, about, ID);
+    }
+  });
+
+  it("leads to the other server, whether or not anybody here knows the community", async () => {
+    const server = new FakeServer();
+    server.answer("GET", REPORT, 200, { v: 1, report: report() });
+    show(server, { about: ID });
+    await shows(S.unknown);
+    expect(labels()).toEqual([R.goToCommunity, R.goToServer("hs2.usir.test")]);
+    click(leads()[1]);
+    expect(went).toHaveBeenLastCalledWith("servers", "hs2.usir.test", ID);
+
+    // It failed: that is no word on whether the community is known.
+    render(null, root);
+    server.answer("GET", COMMUNITY, 500, { errcode: "M_UNKNOWN" });
+    show(server, { about: ID });
+    await shows(R.id(ID));
+    await called(server, "GET", COMMUNITY, 2);
+    await vi.waitFor(() => expect(labels()).toHaveLength(2));
+    expect(root.textContent).not.toContain(S.unknown);
+  });
+
+  it("is an account in a private chat, and asks for no community", async () => {
+    const server = new FakeServer();
+    const target = { kind: "dm" as const, room_id: ROOM, user_id: MALLORY };
+    server.answer("GET", REPORT, 200, { v: 1, report: report({ target, evidence: [] }) });
+    const about = `${API}/reports?about=%40mallory%3Ahs1.usir.test`;
+    server.answer("GET", about, 200, page([summary()]));
+    show(server, { about: ID });
+    await shows(S.reports + S.onlyThis);
+    expect(labels()).toEqual([R.goToAccount(MALLORY) + C.aside(R.isReported)]);
+    expect(server.calls.filter(({ url }) => url.includes("/communities/"))).toEqual([]);
   });
 });
 

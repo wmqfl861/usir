@@ -21,6 +21,7 @@ import 'push.dart';
 import 'reports.dart';
 import 'security.dart';
 import 'settings.dart';
+import 'updates.dart';
 part 'app.freezed.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
@@ -128,6 +129,10 @@ abstract class UsirApp implements RustOpaqueInterface {
 
   /// Profile and settings.
   SettingsApi settings();
+
+  /// Updates of the app `installed`, which the app from the website brings
+  /// itself. Fails with `USIR_CLIENT_UNSUPPORTED` in every other.
+  Future<UpdatesApi> updates({required InstalledApp installed});
 }
 
 /// How the app was built and how it runs.

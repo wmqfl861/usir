@@ -60,6 +60,7 @@ export const DIRECTORY_TITLES = {
   "directory/servers": "Refused servers",
   "directory/keywords": "Keywords",
   "directory/categories": "Categories",
+  "directory/log": "The directory's log",
 } as const;
 
 /** Texts of the calls to this server's admin API (admin-governance.yaml). */
@@ -127,6 +128,48 @@ export const REPORT_TEXT = {
   resolveHint:
     "The outcome stays on this server: neither the reporter nor another server is told. The note is kept for good, so do not write in it who reported.",
   changeResolution: "Change the outcome",
+  onlyAbout: (subject: string) => `Only the reports about ${subject}.`,
+  /** Buttons to the pages of what was reported follow. */
+  goTo: "Deal with: ",
+  goToCommunity: "This community",
+  goToAccount: (user: string) => `Account ${user}`,
+  goToServer: (server: string) => `Server ${server}`,
+  /** What an account has to do with the report. */
+  isReported: "reported",
+  isOwner: "owner of the community",
+  hasSent: (n: number) => `sent ${count(n, "message")} in the evidence`,
+} as const;
+
+/** What an operator sees of a community or an account before they decide (subject.tsx). */
+export const SUBJECT_TEXT = {
+  unnamed: "(no name)",
+  createdHere: "created on this server",
+  members: (all: number, here: number) =>
+    all === here ? count(all, "member") : `${count(all, "member")}, ${here} of them on this server`,
+  created: (time: string) => `created ${time}`,
+  listed: "listed by its owner",
+  owner: (user: string) => `Owner: ${user}`,
+  closing: "Being closed",
+  dissolved: "Dissolved",
+  blocked: "Blocked",
+  unknown: "This server does not know this community: nobody here has joined it, or it is gone.",
+  owned: "Communities it owns: ",
+  reports: "Reports about it: ",
+  actions: "What was done to it before: ",
+  count: (n: number, more: boolean) => (more ? `${n} or more` : String(n)),
+  none: "none",
+  onlyThis: "only this one",
+  unavailable: "cannot be read",
+  look: "Show",
+  ownerAccount: "The owner's account",
+  files: "Its files on this server",
+} as const;
+
+/** How to get into a community, in the words of the app. */
+export const JOIN_MODES = {
+  open: "anyone can join",
+  approval: "by application",
+  invite: "by invitation",
 } as const;
 
 export const ACCOUNT_TEXT = {
@@ -175,6 +218,7 @@ export const ACCOUNT_TEXT = {
   guardRemoved:
     "It is removed. Ask the owner to sign in at once and to set a new passphrase in the app.",
   noGuard: "This account has no login passphrase.",
+  details: "Its communities and its history",
 } as const;
 
 export const ACCOUNT_STATES = {
@@ -719,6 +763,7 @@ export const LOG_TEXT = {
     others === "0"
       ? "Nobody else was signed in"
       : `${others} other ${others === "1" ? "sign-in" : "sign-ins"}`,
+  onlyTarget: (target: string) => `Only what was done to ${target}.`,
 } as const;
 
 /** The kinds of the governance log to choose from: an action's name up to its dot. */
@@ -797,6 +842,7 @@ export const COMMON_TEXT = {
   empty: "None.",
   more: "Load more",
   all: "All",
+  showAll: "Show all",
   state: "State",
   open: "Open",
   resolved: "Resolved",
@@ -870,6 +916,18 @@ export const DIRECTORY_TEXT = {
     "Every category needs a key that no other has, and a name in Chinese and in English, neither empty nor longer than 64 characters.",
   categoriesHint:
     "When you delete a category, the communities that use it stay in the directory. Never change a key that was used: the app and the servers remember a category by its key.",
+  findLabel: "Name, server name or space ID",
+  find: "Find",
+  onlyFound: (text: string) =>
+    `Only those that have “${text}” in their name, or as their server name or space ID.`,
+  noMatch: "The directory has no such community.",
+  history: "What was done to it",
+  communityHistory: "What was done to this community",
+  reportHistory: "What was done to this report",
+  refuse: (server: string) => `Refuse the server ${server}`,
+  onlyReport: (id: string) => `Only the report ${id}.`,
+  reportGone:
+    "The directory does not have this report any more. Resolved ones are deleted after some time.",
   noDirectory:
     "This server's console does not manage the directory. Only that of the official server has these pages.",
   unreachable:
@@ -881,6 +939,36 @@ export const DIRECTORY_TEXT = {
   badRequest: "The directory does not take this. Check what you entered.",
   failed: "Something went wrong in the directory. Try again later.",
 } as const;
+
+/** What operators did in the directory (directory-log.tsx). */
+export const DIRECTORY_LOG_TEXT = {
+  hint: "Every change that an operator makes in the directory is kept here, the newest first. It is kept for good and cannot be changed or deleted here. The directory only knows which sign-in a change came from; this page looks up in this server's governance log who signed in.",
+  asking: "Looking up who…",
+  failed: "Could not look up who it was; reload",
+  /** For a session that this server's governance log does not have. */
+  unknown: (session: string) =>
+    `Nobody knows who: the governance log does not have the sign-in ${session}`,
+  sameSession: "Everything from this sign-in",
+  onlySession: (session: string) => `Only what came from the sign-in ${session}.`,
+  report: (id: string) => `The directory's report ${id}`,
+  keywords: (count: string) => `How many there were then: ${count}`,
+  categories: (version: string) => `Version ${version} of the list`,
+} as const;
+
+/** Every action that directory.yaml names; one it does not is shown by its name. */
+export const DIRECTORY_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "listing.remove": "Took a community off",
+  "listing.restore": "Restored a community",
+  "listing.approve": "Approved a community",
+  "listing.note": "Changed the note on a community",
+  "report.resolve": "Resolved a report",
+  "report.reopen": "Reopened a report",
+  "report.note": "Changed the note on a report",
+  "rejected_server.add": "Refused a server",
+  "rejected_server.remove": "Stopped refusing a server",
+  "keywords.set": "Changed the keywords",
+  "categories.set": "Changed the categories",
+};
 
 /** The states of a community in the directory (``ListingStatus`` in directory.ts). */
 export const STATUS_LABELS = {

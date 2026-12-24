@@ -4,4 +4,7 @@
 <paths>
     <cache-path name="shared" path="shared/"/>
     <cache-path name="opened" path="handed/opened/"/>
+    <!-- An update that the app has brought, for the system to install. Only the
+         app from the website brings any (UpdateChannel.kt). -->
+    <cache-path name="updates" path="updates/"/>
 </paths>

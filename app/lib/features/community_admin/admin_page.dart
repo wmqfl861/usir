@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../account/account_banner.dart';
+import '../communities/community_parts.dart';
 import '../communities/community_texts.dart';
+import '../communities/l10n/communities_localizations.dart';
 import 'l10n/community_admin_localizations.dart';
 
 /// A page about something in [community], such as what the user manages
@@ -17,6 +19,7 @@ class AdminPage extends StatelessWidget {
     required this.community,
     required this.title,
     required List<Widget> this.children,
+    this.whileClosing = false,
   }) : body = null;
 
   /// A page with a [body] of its own, such as a list that loads as it
@@ -26,6 +29,7 @@ class AdminPage extends StatelessWidget {
     required this.community,
     required this.title,
     required Widget this.body,
+    this.whileClosing = false,
   }) : children = null;
 
   /// The community.
@@ -40,6 +44,10 @@ class AdminPage extends StatelessWidget {
   /// The content of [AdminPage.custom].
   final Widget? body;
 
+  /// Whether the page has its content also while the operator of the server
+  /// is closing the community, when nobody manages it any more.
+  final bool whileClosing;
+
   /// As much of the name as is still legible in one line.
   static const _nameLength = 24;
 
@@ -49,6 +57,19 @@ class AdminPage extends StatelessWidget {
       cutTo(_nameLength, communityName(context, community.name)),
     );
     const banner = AccountBanner();
+    if (community.dissolvesAtMs case final dissolvesAtMs? when !whileClosing) {
+      return UsirPage.custom(
+        title: title,
+        subtitle: name,
+        banner: banner,
+        body: PagePlaceholder(
+          key: const Key('admin.closing'),
+          icon: Icons.hourglass_bottom,
+          title: CommunitiesLocalizations.of(context).communitiesClosing,
+          text: closingText(context, dissolvesAtMs),
+        ),
+      );
+    }
     return switch (children) {
       null => UsirPage.custom(
         title: title,

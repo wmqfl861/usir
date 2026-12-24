@@ -12,6 +12,7 @@ use usir_types::archive::{
 };
 use usir_types::crypto::PrivateKeys;
 use usir_types::matrix::{CreateRoom, KeyRule};
+use usir_types::secret_store::codes as store_codes;
 use usir_types::{ConversationId, MessageId};
 use zeroize::Zeroizing;
 
@@ -559,11 +560,13 @@ fn a_backup_has_only_the_keys_of_its_account() {
         let (alice, _) = old_phone(&setup, 745).await;
         let front = alice.identity.backup_front(&alice.user_id()).await.unwrap();
         assert!(front.identity.is_some() && front.secrets.master.is_some() && front.secrets.record_key.is_some());
-        let mallory = UserId::new(regular("mallory"));
-        let front = alice.identity.backup_front(&mallory).await.unwrap();
-        assert_eq!(front.user_id, mallory);
-        assert!(front.identity.is_none());
-        assert_eq!(front.secrets, BackupSecrets::default());
+        let with_a_key = setup.key_account(749).await.user_id();
+        for mallory in [UserId::new(regular("mallory")), with_a_key] {
+            let front = alice.identity.backup_front(&mallory).await.unwrap();
+            assert_eq!(front.user_id, mallory);
+            assert!(front.identity.is_none());
+            assert_eq!(front.secrets, BackupSecrets::default());
+        }
         // Logged out, it still has the seed.
         let phone = setup.phone(748);
         harness.copy_key_identity(&alice.identity, &phone.identity).await;
@@ -901,6 +904,84 @@ fn the_next_declaration_is_later_than_the_one_in_the_backup() {
         phone.identity.restore_from_backup(&front).await.unwrap();
         let kept = phone.identity.archive.record(MODULE, DECLARED_TS_RECORD).await.unwrap();
         assert_eq!(kept, None);
+    });
+}
+
+/// Whoever has lost the key keeps the messages at least: a backup is written
+/// without it, which can later only be read. While the phone is locked, or
+/// needs a newer app, the key is not lost.
+#[test]
+fn a_backup_without_the_key_has_everything_else() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let (alice, _) = old_phone(&setup, 750).await;
+        let (identity, user) = (&alice.identity, alice.user_id());
+        let whole = identity.backup_front(&user).await.unwrap();
+        assert!(whole.identity.is_some() && whole.secrets.record_key.is_some());
+        harness.set_phone_locked(identity, true);
+        let error = identity.backup_front(&user).await.unwrap_err();
+        assert_eq!(error.code, store_codes::LOCKED);
+        harness.set_phone_locked(identity, false);
+
+        harness.lose_seed(identity);
+        let front = identity.backup_front(&user).await.unwrap();
+        assert!(front.identity.is_none());
+        assert_eq!((&front.user_id, &front.secrets), (&user, &whole.secrets));
+        assert_eq!(identity.backup_origin(&front).await.unwrap(), Origin::Unknown);
+        let (_, exported) = written(identity, BackupWriter::to_body(&front)).await;
+        assert_eq!((exported.messages, exported.room_keys), (700, 1));
+        // A backup from before that brings the key back.
+        identity.restore_from_backup(&whole).await.unwrap();
+        assert!(identity.backup_front(&user).await.unwrap().identity.is_some());
+
+        // Whose record key it is, only the key identity can tell.
+        harness.make_key_identity_unreadable(identity, false).await;
+        let front = identity.backup_front(&user).await.unwrap();
+        assert!(front.identity.is_none() && front.secrets.record_key.is_none());
+        assert_eq!(front.secrets.master, whole.secrets.master);
+        identity.discard_unreadable_key_identity().await.unwrap();
+        identity.restore_from_backup(&whole).await.unwrap();
+        harness.make_key_identity_unreadable(identity, true).await;
+        let error = identity.backup_front(&user).await.unwrap_err();
+        assert_eq!(error.code, codes::KEY_IDENTITY_NEWER);
+
+        // The key that waits on the phone of a regular account is not its own.
+        let bob = setup.regular_account("bob", 755).await;
+        let made = bob.identity.create_key_identity(SERVER, MnemonicLanguage::English);
+        made.await.unwrap();
+        for newer in [false, true] {
+            harness.make_key_identity_unreadable(&bob.identity, newer).await;
+            let front = bob.identity.backup_front(&bob.user_id()).await.unwrap();
+            assert!(front.identity.is_none() && front.secrets.master.is_some());
+        }
+    });
+}
+
+/// The seed comes back with a backup or a key file, also that of a key which
+/// replaced another.
+#[test]
+fn a_lost_seed_comes_back_with_a_file() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = setup.key_account(757).await;
+        let identity = &alice.identity;
+        for _ in 0..2 {
+            let own = identity.own_key_identity().await.unwrap().unwrap();
+            let opens = identity.recovery_secret().await.unwrap();
+            for front in [
+                identity.key_file_front().await.unwrap(),
+                identity.backup_front(&own.user_id).await.unwrap(),
+            ] {
+                harness.lose_seed(identity);
+                let error = identity.key_file_front().await.unwrap_err();
+                assert_eq!(error.code, codes::KEY_IDENTITY_UNREADABLE);
+                assert_eq!(identity.restore_from_backup(&front).await.unwrap(), own);
+                assert_eq!(identity.recovery_secret().await.unwrap(), opens);
+            }
+            setup.rotate(&alice).await;
+        }
     });
 }
 
