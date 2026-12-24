@@ -154,6 +154,16 @@ def test_install_is_a_safe_no_op_without_a_real_homeserver() -> None:
     assert wakeups.again == 0
 
 
+def test_install_is_a_safe_no_op_when_the_store_has_no_id_generators() -> None:
+    # Another package's store double (e.g. tests/community/wp2_fakes) carries no id
+    # generators; the whole module, loaded in its tests, must not fail when install()
+    # reaches for them (issue #1163).
+    hs = FakeHs(SimpleNamespace(), FakeNotifier(), FakeSender(), FakeReplication())  # type: ignore[arg-type]
+    wakeups = Wakeups(SimpleNamespace(api=SimpleNamespace(_hs=hs)))  # type: ignore[arg-type]
+    wakeups.install()
+    assert hs._rep.callbacks == []  # install bailed before wrapping anything
+
+
 def test_synapse_still_has_what_the_repair_reaches_into() -> None:
     """If this fails after an upgrade, look at whether common/wakeups.py still fits."""
     from synapse.federation.sender import FederationSender

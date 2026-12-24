@@ -64,7 +64,10 @@ class Wakeups:
         if not hasattr(hs, "get_notifier"):
             return  # a test double of ModuleApi
         store = hs.get_datastores().main
-        self._streams = {key: getattr(store, name) for key, name in STREAM_GENERATORS.items()}
+        streams = {key: getattr(store, name, None) for key, name in STREAM_GENERATORS.items()}
+        if None in streams.values():
+            return  # a store double without the id generators (another package's tests)
+        self._streams = streams
         notifier = hs.get_notifier()
         self._wake = notifier.on_new_event
         notifier.on_new_event = self._on_new_event
