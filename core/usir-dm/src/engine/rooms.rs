@@ -53,7 +53,11 @@ impl Core {
                 matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY | RECALL)
             }
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
-            SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } | SyncItem::OwnDevices => false,
+            // Of the peers' devices the identity tells.
+            SyncItem::Knocked { .. }
+            | SyncItem::RoomAccountData { .. }
+            | SyncItem::OwnDevices
+            | SyncItem::PeerDevices { .. } => false,
         }
     }
 
@@ -87,6 +91,7 @@ impl Core {
             | SyncItem::State(_)
             | SyncItem::RoomAccountData { .. }
             | SyncItem::OwnDevices
+            | SyncItem::PeerDevices { .. }
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
         }
     }

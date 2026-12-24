@@ -44,6 +44,53 @@ pub async fn other_devices_of_the_account_are_noticed(harness: &dyn MatrixHarnes
     sync_until(harness, &phone, "that the second device is gone", noticed).await;
 }
 
+/// A device hears when the peer of a direct chat has another phone, when the
+/// peer's identity vouches for that one, and when it is gone. Nobody hears of
+/// the phones of the people in their communities.
+pub async fn new_phones_of_the_peer_are_noticed(harness: &dyn MatrixHarness) {
+    let (alice, bob, _) = shared_encrypted_room(harness).await;
+    let key = new_recovery_key(&bob);
+    bob.crypto.enable_recovery(&key).await.expect("enable recovery");
+    let news = SyncItem::PeerDevices {
+        user_id: bob.user_id.clone(),
+    };
+    let noticed = |item: &SyncItem| (*item == news).then_some(());
+    let phones = async || {
+        let devices = alice.matrix.devices(&bob.user_id).await.expect("the devices");
+        let vouched_for = devices.iter().filter(|device| device.signed_by.is_some());
+        (devices.len(), vouched_for.count())
+    };
+
+    let second = harness.new_device(&bob).await;
+    second.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    sync_until(harness, &alice, "the second phone", noticed).await;
+    assert_eq!(phones().await, (2, 1));
+    second.crypto.recover(&key).await.expect("recover");
+    sync_until(harness, &alice, "that it is the peer's", noticed).await;
+    assert_eq!(phones().await, (2, 2));
+    second.matrix.log_out().await.expect("log out");
+    sync_until(harness, &alice, "that the second phone is gone", noticed).await;
+    assert_eq!(phones().await, (1, 1));
+
+    let carol = cross_signed_account(harness).await;
+    let community = encrypted_room(harness, &carol, &[&alice]).await;
+    for member in [&alice, &carol] {
+        set_rule(harness, member, &community, its_own_space(&community)).await;
+    }
+    let second = harness.new_device(&carol).await;
+    second.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+    let last = send_text(&carol, &community, "from the first phone").await;
+    let items = items_until(harness, &alice, "the message", |item| {
+        timeline_event(item, &last).is_some()
+    })
+    .await;
+    let of_phones: Vec<_> = items
+        .iter()
+        .filter(|item| matches!(item, SyncItem::PeerDevices { .. }))
+        .collect();
+    assert_eq!(of_phones, Vec::<&SyncItem>::new());
+}
+
 /// The type of the to-device messages in these cases.
 const NOTE: &str = "org.usir.test.note";
 

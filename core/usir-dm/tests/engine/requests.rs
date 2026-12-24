@@ -14,7 +14,9 @@ use usir_dm::view;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
-use usir_types::matrix::{DeviceTarget, KeyRule, KeyRuleAlert, MatrixGateway, Membership, StateEvent, SyncItem};
+use usir_types::matrix::{
+    DeviceTarget, KeyRule, KeyRuleAlert, MatrixGateway, Membership, StateEvent, SyncItem, codes as matrix_codes,
+};
 use usir_types::{Archive, Clock, CommunityRef, ConversationId, ErrorKind, RoomId, UserId};
 
 use crate::network::Call;
@@ -759,6 +761,25 @@ fn chats_that_cannot_be_started() {
     let chat = world.start(&alice, start_with(&bob.user, &note)).unwrap();
     world.sync_all(&[&alice, &bob]);
     assert_eq!(note_of(&bob.view(&chat).unwrap()), Some(note.as_str()));
+}
+
+/// Whether there is such an account nobody can tell as long as its server
+/// does not answer.
+#[test]
+fn a_chat_waits_for_the_other_server() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    world.server.set_server_answers(&bob.user, false);
+    let refused = world.start(&alice, start(&bob.user)).unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.code.as_str()),
+        (ErrorKind::Unavailable, matrix_codes::OTHER_SERVER_UNREACHABLE)
+    );
+    assert!(!alice.network.take_calls().contains(&Call::CreateRoom));
+    assert_eq!(alice.chats(), []);
+
+    world.server.set_server_answers(&bob.user, true);
+    world.start(&alice, start(&bob.user)).unwrap();
 }
 
 #[test]
