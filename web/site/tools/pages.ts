@@ -162,6 +162,7 @@ export function counterpart(language: Language, path: string): string {
  * them in this order, by their titles, then the deletion page and the source code.
  */
 export const TEXT_PAGES = [
+  "help",
   "announcements",
   "rules",
   "privacy",

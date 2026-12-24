@@ -110,7 +110,7 @@ describe("the repository's own file of facts", () => {
 });
 
 describe.each(LANGUAGES.map((language) => [language]))("the pages in %s", (language) => {
-  const WITH_FACTS = ["rules", "privacy", "appeals", "child-safety"];
+  const WITH_FACTS = ["help", "rules", "privacy", "appeals", "child-safety"];
 
   it("are drafts while a fact in them is to be decided, and not once it is there", () => {
     for (const name of TEXT_PAGES) {

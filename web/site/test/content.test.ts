@@ -8,8 +8,8 @@
 // it and the page about appeals give the module's own numbers. The guide calls the pages,
 // buttons and results of the console by the names that they have in its language, and has
 // the sections that the console links to. The privacy policy and the page about child
-// safety have what the two stores look for, and what the privacy policy and the rules say
-// about how long something takes or stays is what the servers do.
+// safety have what the two stores look for, the page with help says how to reach us, and
+// what the pages say about how long something takes or stays is what the servers do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -27,6 +27,7 @@ import {
   sitePages,
   TEXT_PAGES,
 } from "../tools/pages.ts";
+import { FILLED, MAIL } from "./filled.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -258,16 +259,18 @@ describe("the privacy policy", () => {
  * it has to keep it (docs/launch.md, "上线以后", which has a test in
  * server/synapse-modules/tests/deploy/test_official.py).
  */
-const PROMISES = { age: 16, reports: 24, letters: 90, notice: 30, backups: 30 };
+const PROMISES = { age: 16, reports: 24, answers: 7, letters: 90, notice: 30, backups: 30 };
 
 describe("what the official server promises", () => {
-  const { age, reports, letters, notice, backups } = PROMISES;
+  const { age, reports, answers, letters, notice, backups } = PROMISES;
 
   it.each([
     ["rules", `年满 ${age} 岁`, `at least ${age} years old`],
     ["privacy", `不满 ${age} 岁的`, `People under ${age} must not`],
     ["rules", `一般 ${reports} 小时以内处理`, `usually deal with a report within ${reports} hours`],
     ["child-safety", `收到以后 ${reports} 小时以内处理`, `deal with them within ${reports} hours`],
+    ["help", `一般 ${answers} 天以内答复`, `usually answer within ${answers} days`],
+    ["help", `处理完以后再留 ${letters} 天`, `${letters} days after the matter is closed.`],
     ["privacy", `处理完以后 ${letters} 天。`, `${letters} days after the matter is closed, unless`],
     ["appeals", `处理完以后再留 ${letters} 天`, `${letters} days after the matter is closed.`],
     ["rules", `会至少提前 ${notice} 天`, `change at least ${notice} days before`],
@@ -276,6 +279,25 @@ describe("what the official server promises", () => {
   ] as const)("is on the page %s, in both languages: %s", (name, zh, en) => {
     expect(TEXTS.zh[name].body.text).toContain(zh);
     expect(TEXTS.en[name].body.text).toContain(en);
+  });
+});
+
+describe("the page with help", () => {
+  // https://developer.apple.com/app-store/review/guidelines/#1.5
+  it("says how to reach us before all else, and what to write at its end", () => {
+    for (const language of LANGUAGES) {
+      const { body, headings } = readText(language, "help", { facts: FILLED });
+      const [first = ""] = /<p>.*?<\/p>/s.exec(body.text) ?? [];
+      expect(first).toContain(`href="mailto:${MAIL}"`);
+      expect(headings.at(-1)?.id).toBe("contact");
+      expect(body.text.split('<h2 id="contact">')[1]).toContain(`href="mailto:${MAIL}"`);
+    }
+  });
+
+  it("gives the days of private chats that the official server has", () => {
+    const dm = byDefault("retention", "retention.dm_days");
+    expect(TEXTS.zh.help.body.text).toContain(`官方服务器上的私聊只留 ${dm} 天`);
+    expect(TEXTS.en.help.body.text).toContain(`${dm} days of private chats on the official`);
   });
 });
 

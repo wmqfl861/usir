@@ -233,6 +233,7 @@ def test_the_runbook_names_settings_with_the_defaults_they_have() -> None:
         ("收信的邮箱", "在解散以前答复", "appeals", "在解散以前答复"),
         ("收信的邮箱", "14 天内答复", "appeals", "14 天内答复"),
         ("收信的邮箱", "一个月以内答复", "privacy", "一个月以内答复"),
+        ("收信的邮箱", "别的信一般 7 天以内答复", "help", "一般 7 天以内答复"),
         (
             "核实了的伤害未成年人的内容",
             "报给 NCMEC（`report.cybertip.org`）",

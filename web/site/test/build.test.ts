@@ -90,10 +90,12 @@ describe("the files", () => {
       "en/child-safety.html",
       "en/delete-account.html",
       "en/download.html",
+      "en/help.html",
       "en/index.html",
       "en/privacy.html",
       "en/rules.html",
       "en/self-host.html",
+      "help.html",
       "index.html",
       "oidc.html",
       "privacy.html",
@@ -283,10 +285,10 @@ describe("the pages with a script", () => {
 });
 
 describe("a build that is told who runs the official server", () => {
-  const NAMES = ["appeals", "child-safety", "privacy", "rules"];
+  const NAMES = ["appeals", "child-safety", "help", "privacy", "rules"];
   const FILES = [...NAMES, ...NAMES.map((name) => `en/${name}`)].map((name) => `${name}.html`);
 
-  it("has the four pages about it finished, and changes no other", async () => {
+  it("has the five pages about it finished, and changes no other", async () => {
     const other = await mkdtemp(join(tmpdir(), "usir-site-"));
     try {
       expect(await buildSite(other, NO_APP_YET, { ...DEFAULT_CONFIG, facts: FILLED })).toEqual(
