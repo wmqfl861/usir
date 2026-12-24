@@ -673,9 +673,18 @@ impl World {
         self.call(async move { engine.recall(&chat, &message).await })
     }
 
+    /// The user reads a chat to its end.
     pub fn mark_read(&mut self, phone: &Phone, chat: &ConversationId) -> Result<()> {
-        let (engine, chat) = (phone.engine(), chat.clone());
-        self.call(async move { engine.mark_read(&chat).await })
+        match self.archived(phone, chat).pop() {
+            Some(last) => self.mark_read_to(phone, chat, &last.id),
+            None => Ok(()),
+        }
+    }
+
+    /// The user reads a chat up to `last`.
+    pub fn mark_read_to(&mut self, phone: &Phone, chat: &ConversationId, last: &MessageId) -> Result<()> {
+        let (engine, chat, last) = (phone.engine(), chat.clone(), last.clone());
+        self.call(async move { engine.mark_read(&chat, &last).await })
     }
 
     /// The user asks the peer to come online.
@@ -902,6 +911,12 @@ impl World {
     /// The messages of `chat` as `phone` keeps them, in order; none when it
     /// keeps no such chat.
     pub fn archived(&mut self, phone: &Phone, chat: &ConversationId) -> Vec<MessageRecord> {
+        let timeline = self.timeline(phone, chat).into_iter();
+        timeline.filter(|message| !message.is_note()).collect()
+    }
+
+    /// The same with the lines between the messages.
+    pub fn timeline(&mut self, phone: &Phone, chat: &ConversationId) -> Vec<MessageRecord> {
         let (disk, chat) = (phone.disk.clone(), chat.clone());
         self.call(async move {
             if disk.conversation(&chat).await.unwrap().is_none() {

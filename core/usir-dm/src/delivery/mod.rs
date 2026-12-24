@@ -56,6 +56,7 @@
 
 mod outgoing;
 mod seqs;
+mod timeline;
 mod wire;
 
 use std::collections::BTreeSet;
@@ -73,6 +74,7 @@ pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content};
 use crate::events::Note;
 use crate::frame::{Ack, Body, Summary};
 use outgoing::{Message, Numbers, Outgoing, Slot, What, note_copy};
+use timeline::Ends;
 use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, with_fields};
 
 /// The module name of the archive records of direct chats.
@@ -313,6 +315,9 @@ struct State {
     /// behind the note that started the chat.
     #[serde(default)]
     earliest: u64,
+    /// The lines before and behind the messages.
+    #[serde(default)]
+    ends: Ends,
     /// Sending stopped until the user confirms the peer's new identity.
     hold: bool,
     /// The highest cumulative receipt of the peer for the current epoch.
@@ -373,6 +378,7 @@ impl Delivery {
             numbers: Numbers::default(),
             clock: 0,
             earliest: 0,
+            ends: Ends::default(),
             hold: false,
             peer_acked: 0,
             peer_device: None,
@@ -742,9 +748,8 @@ impl Delivery {
         if serde_json::to_vec(&content).map_or(usize::MAX, |json| json.len()) > MAX_CONTENT_LEN {
             return Err(UsirError::invalid_input("the message is too long"));
         }
-        let clock = millis(now).max(self.state.clock + 1);
+        let clock = self.tick(now);
         let id = MessageId::generate(timestamp(clock), rng);
-        self.state.clock = clock;
         let mut step = Step::default();
         step.mutations.push(Mutation::InsertMessage(MessageRecord {
             conversation: self.chat.conversation.clone(),
@@ -1212,7 +1217,15 @@ impl Delivery {
         };
         let place = heard.max(self.state.earliest);
         self.state.clock = self.state.clock.max(place);
+        self.state.ends.make_room(place);
         timestamp(place)
+    }
+
+    /// The time of something that this side does `now`, behind everything
+    /// that this phone knows of.
+    fn tick(&mut self, now: Timestamp) -> u64 {
+        self.state.clock = millis(now).max(self.state.clock + 1);
+        self.state.clock
     }
 
     /// Confirms what came on `path` from the peer's current device.
@@ -1416,6 +1429,7 @@ impl Delivery {
                 step.mutations.push(self.set_status(&id, Some(&status)));
             }
         }
+        self.write_ends(step);
         step.mutations.push(Mutation::SetRecord {
             module: RECORD_MODULE.to_owned(),
             key: Self::record_key(&self.chat.conversation),

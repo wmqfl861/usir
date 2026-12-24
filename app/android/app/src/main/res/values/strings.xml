@@ -3,4 +3,7 @@
 <resources>
     <string name="notice_channel_messages">Messages</string>
     <string name="notice_new_message">New message</string>
+    <string name="notice_channel_connection">Connection</string>
+    <string name="notice_connected">Waiting for new messages</string>
+    <string name="notice_connected_why">With this, notices come while the app is closed</string>
 </resources>

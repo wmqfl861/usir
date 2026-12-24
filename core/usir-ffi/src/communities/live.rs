@@ -128,6 +128,7 @@ fn out_of(view: CommunityView) -> CommunityView {
         invited_by: None,
         since_ms: None,
         reason: None,
+        dissolves_at_ms: None,
         mute: None,
         actions: Vec::new(),
         applications: 0,

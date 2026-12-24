@@ -224,11 +224,8 @@ const UNPROVEN: &str = "org.usir.unproven";
 const OLD_BACKUP: &str = "old_backup";
 /// The field of a message's content that says who took the message back.
 const RECALLED: &str = "org.usir.recalled";
-
-/// The field of the content of a message that is only a line between the
-/// others, such as "somebody joined" ([`MessageRecord::is_note`]). Its value
-/// says which.
-pub const NOTE_FIELD: &str = "org.usir.note";
+/// The field of a message's content that makes it a line between the messages.
+const NOTE: &str = "org.usir.note";
 
 /// Who took a message back ([`MessageRecord::recall`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,25 +251,84 @@ impl RecalledBy {
     }
 }
 
+/// Something that happened in a conversation. The app shows it as a line
+/// between the messages, and the archive has it as one of them
+/// ([`MessageRecord::of_note`]): so it has a place in the timeline, and goes
+/// into the backups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub enum TimelineNote {
+    /// A direct chat: its request was accepted.
+    ChatStarted,
+    /// A direct chat: the peer left it.
+    PeerLeft,
+    /// A direct chat: the server of this account ended it, because its
+    /// operator has blocked the server of the peer.
+    ServerBlocked,
+    /// A direct chat: the user confirmed a new identity of the peer.
+    PeerConfirmed,
+}
+
 impl MessageRecord {
-    /// Takes the marks of this phone out of what a sender wrote: the one of
-    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`], that of a
-    /// line ([`NOTE_FIELD`]), and all of [`Self::marks`]. Every module does
-    /// this with a message that came in, before it goes into the archive.
-    /// Otherwise its sender could have it show as taken back by the operator,
-    /// as one that nobody vouches for and that a later message with the same
-    /// ID replaces, or as a line that says that somebody joined.
-    pub fn remove_marks(&mut self) {
-        if let Some(content) = self.content.as_object_mut() {
-            for mark in [RECALLED, UNPROVEN, NOTE_FIELD, marks::FIELD] {
-                content.remove(mark);
-            }
+    /// The line `note` between the messages of `conversation`. What happened
+    /// makes the `id`, so that it is there once however often this phone hears
+    /// of it. It must not look like the ID of a message. `sender` is the
+    /// account that did it.
+    pub fn of_note(
+        conversation: ConversationId,
+        id: MessageId,
+        sender: UserId,
+        timestamp: Timestamp,
+        note: TimelineNote,
+    ) -> Self {
+        Self {
+            conversation,
+            id,
+            sender,
+            timestamp,
+            event_id: None,
+            content: json!({ NOTE: note }),
         }
     }
 
-    /// Whether it is no message but a line between the others.
+    /// Whether this is a line between the messages ([`Self::of_note`]) and no
+    /// message: nobody can quote it or take it back, and it is not unread.
+    /// Its content is what [`Self::of_note`] writes and nothing else, except
+    /// for [`Self::mark_from_old_backup`] and [`Self::marks`].
     pub fn is_note(&self) -> bool {
-        self.content.get(NOTE_FIELD).is_some()
+        self.only(NOTE).is_some()
+    }
+
+    /// What the line says. `None` for a message, for a line that a later
+    /// version of the app wrote, and for one that nobody vouches for
+    /// ([`Self::is_from_old_backup`]): the app shows neither of these two.
+    pub fn note(&self) -> Option<TimelineNote> {
+        let note = self.only(NOTE).filter(|_| !self.is_from_old_backup())?;
+        TimelineNote::deserialize(note).ok()
+    }
+
+    /// The value of `field` when the content has nothing else, except for
+    /// [`Self::mark_from_old_backup`] and [`Self::marks`].
+    fn only(&self, field: &str) -> Option<&Value> {
+        let content = self.content.as_object()?;
+        let has_marks = content.contains_key(marks::FIELD);
+        let others = content.len() - usize::from(self.is_from_old_backup()) - usize::from(has_marks);
+        content.get(field).filter(|_| others == 1)
+    }
+
+    /// Takes the marks of this phone out of what a sender wrote: the one of
+    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`], that of
+    /// [`Self::of_note`] and all of [`Self::marks`]. Every module does this
+    /// with a message that came in, before it goes into the archive. Otherwise
+    /// its sender could have it show as taken back by the operator, as one
+    /// that nobody vouches for and that a later message with the same ID
+    /// replaces, or as something that happened.
+    pub fn remove_marks(&mut self) {
+        if let Some(content) = self.content.as_object_mut() {
+            for mark in [RECALLED, UNPROVEN, NOTE, marks::FIELD] {
+                content.remove(mark);
+            }
+        }
     }
 
     /// Leaves nothing of what the message says but that `by` took it back.
@@ -298,10 +354,7 @@ impl MessageRecord {
     /// [`Self::mark_from_old_backup`]: a sender who writes the field into a
     /// message of their own takes nothing back.
     pub fn recalled_by(&self) -> Option<RecalledBy> {
-        let content = self.content.as_object()?;
-        let has_marks = content.contains_key(marks::FIELD);
-        let others = content.len() - usize::from(self.is_from_old_backup()) - usize::from(has_marks);
-        let by = content.get(RECALLED).filter(|_| others == 1)?.as_str()?;
+        let by = self.only(RECALLED)?.as_str()?;
         RecalledBy::ALL.into_iter().find(|known| known.as_str() == by)
     }
 
@@ -766,6 +819,54 @@ mod tests {
     }
 
     #[test]
+    fn a_line_between_the_messages_is_no_message() {
+        let line = |content: Value| MessageRecord {
+            conversation: ConversationId::new("c"),
+            id: MessageId::new("started"),
+            sender: UserId::new("@a:s"),
+            timestamp: Timestamp::from_millis(5),
+            event_id: None,
+            content,
+        };
+        for (note, name) in [
+            (TimelineNote::ChatStarted, "chat_started"),
+            (TimelineNote::PeerLeft, "peer_left"),
+            (TimelineNote::ServerBlocked, "server_blocked"),
+            (TimelineNote::PeerConfirmed, "peer_confirmed"),
+        ] {
+            let plain = line(json!({}));
+            let mut noted = MessageRecord::of_note(plain.conversation, plain.id, plain.sender, plain.timestamp, note);
+            assert_eq!(noted, line(json!({ "org.usir.note": { "type": name } })));
+            assert!(noted.is_note() && noted.recalled_by().is_none());
+            assert_eq!(noted.note(), Some(note));
+            let sent_at = Some(Timestamp::from_millis(4));
+            assert!(noted.set_marks(&Marks {
+                sent_at,
+                ..Marks::default()
+            }));
+            assert_eq!((noted.note(), noted.marks().sent_at), (Some(note), sent_at));
+            // Whoever had the old key could have written it into the backup.
+            assert!(noted.mark_from_old_backup());
+            assert!(noted.is_note());
+            assert_eq!(noted.note(), None);
+        }
+        // A later version of the app wrote it.
+        let later = line(json!({ "org.usir.note": { "type": "moved", "to": "c2" } }));
+        assert!(later.is_note());
+        assert_eq!(later.note(), None);
+        for content in [
+            json!({ "msgtype": "m.text", "body": "hello", "org.usir.note": { "type": "peer_left" } }),
+            json!({ "org.usir.recalled": "sender" }),
+            json!({}),
+            json!("org.usir.note"),
+        ] {
+            let said = line(content);
+            assert!(!said.is_note(), "{}", said.content);
+            assert_eq!(said.note(), None);
+        }
+    }
+
+    #[test]
     fn a_sender_cannot_set_the_marks_of_this_phone() {
         let came = |content: Value| {
             let mut record = MessageRecord {
@@ -782,11 +883,12 @@ mod tests {
             record.content
         };
         assert_eq!(came(json!({ "org.usir.recalled": "operator" })), json!({}));
+        assert_eq!(came(json!({ "org.usir.note": { "type": "peer_left" } })), json!({}));
         let said = json!({ "msgtype": "m.text", "body": "hi", "org.usir.dm": { "org.usir.recalled": "sender" } });
         let mut marked = said.clone();
         marked["org.usir.recalled"] = json!("admin");
         marked["org.usir.unproven"] = json!("old_backup");
-        marked["org.usir.note"] = json!({ "joined": "@a:s" });
+        marked["org.usir.note"] = json!({ "type": "server_blocked" });
         marked["org.usir.local"] = json!({ "gap": "g", "of_a_later_version": true });
         assert_eq!(came(marked), said, "nothing else changes");
         assert_eq!(came(json!("org.usir.recalled")), json!("org.usir.recalled"));

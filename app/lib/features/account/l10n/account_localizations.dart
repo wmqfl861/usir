@@ -177,6 +177,12 @@ abstract class AccountLocalizations {
   /// **'上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。'**
   String get accountTakeoverEnded;
 
+  /// Notice on the first page: the server had deleted the account at the wish of the user, who only learns of it now
+  ///
+  /// In zh, this message translates to:
+  /// **'账号已经注销，这台手机上的聊天记录也删掉了。'**
+  String get accountDeletedHere;
+
   /// A way to sign up and log in.
   ///
   /// In zh, this message translates to:

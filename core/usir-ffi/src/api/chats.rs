@@ -50,6 +50,8 @@
 //! its server allows; `retry_after_ms` says when the next one can go. The
 //! core library never sends a request again on its own.
 //! `USIR_DM_NUDGE_LIMIT_EXCEEDED` is the same for [`ChatsApi::nudge`].
+//! `USIR_GOVERNANCE_SERVER_BLOCKED` (`Forbidden`) means that the operator of
+//! the account's server blocked the server of the peer.
 //!
 //! The functions with a stream never fail; what ends each stream is in its
 //! documentation.
@@ -112,6 +114,10 @@ pub struct ChatSummary {
     pub peer_user_id: Option<String>,
     /// Where the chat stands.
     pub state: ChatState,
+    /// Why the chat is over, or the request, when that was not the peer's
+    /// doing. `None` otherwise, and always unless the state is
+    /// [`ChatState::Declined`] or [`ChatState::PeerLeft`].
+    pub ended: Option<ChatEnd>,
     /// The request that started the chat, while it waits or after it was
     /// declined; `None` once the chat is active. Its note is the first
     /// message of the conversation then, on both phones, which can be quoted
@@ -119,7 +125,8 @@ pub struct ChatSummary {
     pub request: Option<ChatRequest>,
     /// The latest message, for the preview.
     pub last_message: Option<ChatPreview>,
-    /// Messages from the peer that this account has not read.
+    /// Messages from the peer that the user has not read. One that the peer
+    /// took back does not count.
     pub unread_count: u32,
     /// Whether notifications of this chat are off.
     pub muted: bool,
@@ -145,6 +152,15 @@ pub enum ChatState {
     Declined,
     /// The peer left the chat after it was active.
     PeerLeft,
+}
+
+/// What besides the peer ends a private chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatEnd {
+    /// The operator of this account's server blocked the server of the peer:
+    /// the two servers exchange nothing any more. A new request to the peer
+    /// fails with `USIR_GOVERNANCE_SERVER_BLOCKED` until that changes.
+    ServerBlocked,
 }
 
 /// The request that started a private chat.

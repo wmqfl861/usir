@@ -98,7 +98,8 @@ pub struct ConversationState {
     /// shows the reason in place of the input bar.
     pub no_send: Option<NoSendReason>,
     /// Messages of others that the user has not read, as far as this phone
-    /// has them: what fills a [`TimelineItem::Gap`] can add to it.
+    /// has them: what fills a [`TimelineItem::Gap`] can add to it. One that
+    /// was taken back does not count, and neither do lines.
     pub unread: u32,
     /// How many of those mention the user, by name or together with
     /// everyone. Always 0 in a private chat.
@@ -142,6 +143,14 @@ pub enum NoSendReason {
     Muted {
         /// Until when, milliseconds since the Unix epoch.
         until_ms: i64,
+    },
+    /// The operator of the community's server is closing the community:
+    /// nobody sends anything there any more, and everybody can still delete
+    /// their own messages.
+    CommunityClosing {
+        /// When the community will be dissolved, milliseconds since the Unix
+        /// epoch (`CommunityView::dissolves_at_ms`).
+        dissolves_at_ms: i64,
     },
     /// The user is not in the channel: not yet, or not any more. The
     /// community's view says why (`CommunityView::state`,
@@ -344,6 +353,9 @@ pub enum TimelineNote {
     ChatStarted,
     /// The peer left the private chat.
     PeerLeft,
+    /// This account's server ended the private chat, because its operator
+    /// blocked the server of the peer.
+    ServerBlocked,
     /// The user confirmed a new identity of the peer: what comes after this
     /// line went to the new one. So did what was still waiting then, although
     /// it stands above the line, where the time it was written puts it.
@@ -687,8 +699,10 @@ pub enum WaitReason {
 /// The file of an image, a voice message or a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentInfo {
-    /// Its name, as the sender gave it, without a path, control characters
-    /// and characters that turn the direction of the text.
+    /// Its name, as the sender gave it, without a path, line breaks and other
+    /// control characters, and characters that turn the direction of the
+    /// text. It has 255 bytes in UTF-8 at most, as file systems want it: the
+    /// middle of a longer one is left out.
     pub name: Option<String>,
     /// Its size in bytes, as the sender gave it.
     pub size: Option<u64>,
@@ -838,7 +852,6 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    #[expect(dead_code, reason = "used once a chat or a channel opens")]
     pub(crate) fn new(core: Arc<Core>, backend: Arc<dyn Backend>) -> Self {
         Self { core, backend }
     }

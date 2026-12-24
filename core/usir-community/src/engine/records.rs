@@ -208,13 +208,18 @@ impl KeptCommunities {
         self.communities.get(space).map(|f| self.show(f, now))
     }
 
+    /// Who sent a message in one of the channels, as [`Engine::sender`] gives
+    /// it, with a handle as in [`Self::members`].
+    pub fn sender(&self, space: &RoomId, user: &UserId) -> Option<view::Sender> {
+        let f = self.communities.get(space)?;
+        Some(view::sender(&f.space, user, view::opaque(user)))
+    }
+
     /// The members of one that the archive has, as [`Engine::members`] gives
     /// them. Their handles tell them apart, and are good for nothing else.
     pub fn members(&self, space: &RoomId, now: Timestamp) -> Option<Vec<MemberEntry>> {
         let f = self.communities.get(space)?;
-        let place = |user: &UserId| f.space.members.keys().position(|member| member == user);
-        let handle = |user: &UserId| place(user).unwrap_or_default().to_string();
-        let mut members = view::members(&f.space, &self.me, &f.community.server_name, now, handle);
+        let mut members = view::members(&f.space, &self.me, &f.community.server_name, now, view::opaque);
         for member in &mut members {
             member.actions.clear();
         }

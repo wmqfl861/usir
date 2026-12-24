@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::{Stream, StreamExt};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
@@ -16,7 +17,7 @@ use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, Phon
 use usir_notify::push::{Gateway, Registration};
 use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
 
-use crate::api::app::{AppConfig, Connection, HostServices, NetworkKind, Notice, SessionState};
+use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
 use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
 use crate::session;
@@ -144,20 +145,15 @@ impl Core {
         self.runtime.spawn(forward(shown, listener));
     }
 
-    /// Sends the current session state, then every change. A sink whose
-    /// listener is gone is dropped.
-    pub(crate) fn subscribe_session(&self, sink: StreamSink<SessionState>) {
-        let listener = move |state| sink.add(state).is_ok();
-        self.runtime
-            .spawn(session::follow(self.account.states(), session::session_state, listener));
-    }
-
-    /// Sends how the connection is now, then every change, like
-    /// [`Self::subscribe_session`].
-    pub(crate) fn subscribe_connection(&self, sink: StreamSink<Connection>) {
-        let listener = move |connection| sink.add(connection).is_ok();
-        self.runtime
-            .spawn(session::follow(self.online.connection(), |now| (*now).into(), listener));
+    /// Gives `sink` what `view` makes of `states`: what it is now, then every
+    /// change. A sink whose listener is gone is dropped.
+    pub(crate) fn watch<S, T>(&self, states: watch::Receiver<S>, view: fn(&S) -> T, sink: StreamSink<T>)
+    where
+        S: Send + Sync + 'static,
+        T: Clone + PartialEq + SseEncode + Send + 'static,
+    {
+        let listener = move |now| sink.add(now).is_ok();
+        self.runtime.spawn(session::follow(states, view, listener));
     }
 
     /// Sends the current notices, then the whole list on every change.

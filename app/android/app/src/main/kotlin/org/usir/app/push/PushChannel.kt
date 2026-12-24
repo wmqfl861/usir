@@ -5,12 +5,16 @@ package org.usir.app.push
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -88,6 +92,11 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 MessageNotice.show(context, call.arguments as String)
                 result.success(null)
             }
+            "worksAsleep" -> result.success(worksAsleep())
+            "askToWorkAsleep" -> {
+                askToWorkAsleep()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }
@@ -129,6 +138,21 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
         activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ALLOW)
     }
 
+    /** Whether the phone's battery optimisation leaves the app alone. */
+    private fun worksAsleep(): Boolean =
+        (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .isIgnoringBatteryOptimizations(context.packageName)
+
+    private fun askToWorkAsleep() {
+        val app = Uri.parse("package:${context.packageName}")
+        try {
+            activity.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app))
+        } catch (e: ActivityNotFoundException) {
+            // Some makers leave out the question, but not the list where the user can change it.
+            activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
     private fun ways(): Map<String, Any?> =
         mapOf(
             "possible" to NoticeWay.entries.filter { it.isHere(context) }.map { it.label },
@@ -139,9 +163,14 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
     private fun register(vapidKey: String) =
         registrar.execute {
             val chosen = NoticeWay.chosen(context)
-            // An address in another way than the one in use would only cost battery.
-            if (chosen == NoticeWay.UNIFIED_PUSH) GooglePush.unregister(context)
-            if (chosen == NoticeWay.GOOGLE) UnifiedPush.unregister(context)
+            // Another way than the one in use would only cost battery.
+            if (chosen != null && chosen != NoticeWay.GOOGLE) GooglePush.unregister(context)
+            if (chosen != null && chosen != NoticeWay.UNIFIED_PUSH) UnifiedPush.unregister(context)
+            if (chosen == NoticeWay.OWN_CONNECTION) {
+                ConnectionService.start(context)
+                return@execute
+            }
+            ConnectionService.stop(context)
 
             val address = if (chosen == NoticeWay.UNIFIED_PUSH) null else GooglePush.register(context, vapidKey)
             if (address != null) {
@@ -155,6 +184,7 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
     private fun unregister() =
         registrar.execute {
+            ConnectionService.stop(context)
             UnifiedPush.unregister(context)
             GooglePush.unregister(context)
         }

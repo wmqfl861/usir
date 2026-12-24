@@ -12,10 +12,11 @@
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
 //! account on this phone ([`account`]); the login ([`login`]) and the second
-//! verification ([`reauth`]); the backup of a new key identity ([`KeyBackup`]); the settings of the phone
-//! ([`PhoneFile`]); and what goes on while somebody is logged in ([`online`]):
-//! the sync loop, which goes by what the app says about the phone ([`Host`]),
-//! the private chats and the communities.
+//! verification ([`reauth`]); the backup of a new key identity
+//! ([`KeyBackup`]); the settings of the phone ([`PhoneFile`]); and what goes
+//! on while somebody is logged in ([`online`]): the sync loop, which goes by
+//! what the app says about the phone ([`Host`]), the private chats and the
+//! communities.
 
 pub mod account;
 pub mod backup_files;

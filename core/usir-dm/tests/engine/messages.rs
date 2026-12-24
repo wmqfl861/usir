@@ -83,7 +83,8 @@ fn only_an_active_chat_takes_messages() {
     let elsewhere = ConversationId::new("dm/!elsewhere:hs1.usir.test");
     let error = world.send(&alice, &elsewhere, "Hello").unwrap_err();
     assert_eq!(error.code, client_codes::NOT_FOUND);
-    assert_eq!(world.mark_read(&alice, &elsewhere).unwrap_err().code, error.code);
+    let read = world.mark_read_to(&alice, &elsewhere, &MessageId::new("a"));
+    assert_eq!(read.unwrap_err().code, error.code);
 
     world.accept(&bob, &chat).unwrap();
     world.sync_all(&[&alice, &bob]);
@@ -419,6 +420,7 @@ fn a_chat_whose_delivery_cannot_be_read_goes_on_with_a_new_one() {
     );
     world.call(async move { disk.commit(vec![damaged]).await }).unwrap();
     world.restart(&mut alice);
+    world.pass(Duration::from_secs(1));
     let id = world.send(&alice, &chat, "two").unwrap();
     world.sync_all(&[&bob, &alice]);
     assert_eq!(

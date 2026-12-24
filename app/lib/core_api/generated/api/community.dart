@@ -1101,6 +1101,12 @@ class CommunityView {
   /// was removed or banned, if any; `None` in every other state.
   final String? reason;
 
+  /// For a member: when the community will be dissolved, milliseconds
+  /// since the Unix epoch, while the operator of its server is closing it.
+  /// The app says so in the community and in its channels; see "While a
+  /// community is being closed" above.
+  final PlatformInt64? dissolvesAtMs;
+
   /// The current user's role.
   final CommunityRole role;
 
@@ -1150,6 +1156,7 @@ class CommunityView {
     this.invitedBy,
     this.sinceMs,
     this.reason,
+    this.dissolvesAtMs,
     required this.role,
     this.nickname,
     this.ownAvatar,
@@ -1175,6 +1182,7 @@ class CommunityView {
       invitedBy.hashCode ^
       sinceMs.hashCode ^
       reason.hashCode ^
+      dissolvesAtMs.hashCode ^
       role.hashCode ^
       nickname.hashCode ^
       ownAvatar.hashCode ^
@@ -1202,6 +1210,7 @@ class CommunityView {
           invitedBy == other.invitedBy &&
           sinceMs == other.sinceMs &&
           reason == other.reason &&
+          dissolvesAtMs == other.dissolvesAtMs &&
           role == other.role &&
           nickname == other.nickname &&
           ownAvatar == other.ownAvatar &&

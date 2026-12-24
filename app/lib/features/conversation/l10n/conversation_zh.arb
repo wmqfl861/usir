@@ -60,6 +60,10 @@
   "@conversationPeerLeft": {
     "description": "A line in a private chat."
   },
+  "conversationServerBlocked": "你的服务器不再和对方的服务器来往，这段私聊结束了",
+  "@conversationServerBlocked": {
+    "description": "A line in a private chat: the operator of the user's server blocked the server of the peer."
+  },
   "conversationPeerConfirmed": "你确认了对方的新身份，之后的消息都发给新的身份",
   "@conversationPeerConfirmed": {
     "description": "A line in a private chat."
@@ -1021,6 +1025,16 @@
   "conversationMuted": "你被禁言了，{time} 之后可以发言",
   "@conversationMuted": {
     "description": "In place of the field for writing.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:30"
+      }
+    }
+  },
+  "conversationCommunityClosing": "社群正在关闭，{time} 解散，不能再发言",
+  "@conversationCommunityClosing": {
+    "description": "In place of the field for writing, while the operator of the server closes the community. The time is when it is dissolved.",
     "placeholders": {
       "time": {
         "type": "String",
