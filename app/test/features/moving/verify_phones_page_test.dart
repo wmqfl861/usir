@@ -14,6 +14,7 @@ import 'package:usir_app/features/moving/l10n/moving_localizations.dart';
 import 'package:usir_app/features/moving/verify_phones_page.dart';
 import 'package:usir_app/shell/languages.dart';
 
+import '../../support/fake_system.dart';
 import '../../support/opened_page.dart';
 import '../../support/page_goldens.dart';
 import '../../support/taps.dart';
@@ -133,6 +134,20 @@ void main() {
       expect(hasKeys(core), isTrue);
       expect(belowPage, findsOneWidget);
       expect(_latest(core).isDisposed, isTrue);
+    });
+
+    testWidgets('keeps the screen on until it is over', (tester) async {
+      final core = await open(tester);
+      final system = systemOf(tester);
+      expect(system.screenStaysOn, isTrue);
+      _latest(core).accept();
+      await settle(tester);
+      expect(system.screenStaysOn, isTrue);
+      await tapOn(tester, key('verify.same'));
+      expect(system.screenStaysOn, isTrue);
+      _latest(core).end();
+      await settle(tester);
+      expect(system.screenStaysOn, isFalse);
     });
 
     testWidgets('ends it on both phones when the user leaves', (tester) async {

@@ -205,6 +205,18 @@ Future<void> findMember(WidgetTester tester, {required String nickname}) async {
   await _backToChannels(tester);
 }
 
+/// Dissolves the community that is open, whose owner is the user, and goes back
+/// to the tabs.
+Future<void> dissolveCommunity(WidgetTester tester) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.manage');
+  await _tapFurtherDown(tester, 'manage.dissolve', on: '收到的举报');
+  await _tap(tester, 'dissolve.know');
+  await _tap(tester, 'setting.dissolve');
+  await pumpUntilFound(tester, find.textContaining('频道都已经关闭'));
+  await _back(tester);
+}
+
 Future<void> _previewByLink(
   WidgetTester tester,
   String name,

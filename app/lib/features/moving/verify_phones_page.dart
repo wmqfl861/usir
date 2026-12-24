@@ -8,6 +8,7 @@ import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/navigation.dart';
+import '../../shell/system_services.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
 import 'emoji_to_compare.dart';
@@ -47,6 +48,15 @@ class _VerifyPhonesPageState extends State<VerifyPhonesPage> {
 
   /// The emoji, which stay until the other phone has answered, too.
   List<VerificationEmoji> _emoji = const [];
+
+  /// Whether the two phones are still at it.
+  bool get _isUnderWay => switch (_state) {
+    null => _start.error == null,
+    VerificationState_Waiting() ||
+    VerificationState_Compare() ||
+    VerificationState_WaitingForOther() => true,
+    VerificationState_Done() || VerificationState_Ended() => false,
+  };
 
   @override
   void initState() {
@@ -114,61 +124,68 @@ class _VerifyPhonesPageState extends State<VerifyPhonesPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([_start, _answer]),
     builder: (context, _) {
-      final texts = MovingLocalizations.of(context);
-      return switch (_state) {
-        null => switch (_start.error) {
-          UsirError(kind: ErrorKind.notFound) => _Over(
-            heading: widget.isNewPhone
-                ? texts.movingNoPhone
-                : texts.movingAskedGone,
-            intro: widget.isNewPhone
-                ? texts.movingNoPhoneText
-                : texts.movingAskedGoneText,
-          ),
-          final error => UsirPage.custom(
-            title: texts.movingVerify,
-            body: error == null
-                ? const PageLoading()
-                : PageError(error: error, onRetry: _begin),
-          ),
-        },
-        VerificationState_Waiting() => StepPage(
-          heading: texts.movingWait,
-          intro: texts.movingWaitText(texts.movingAskedStrip, texts.movingMe),
-          children: [ProgressLine(label: texts.movingWaiting)],
-        ),
-        VerificationState_Compare() => _compare(context),
-        VerificationState_WaitingForOther() => StepPage(
-          heading: texts.movingOther,
-          intro: texts.movingOtherText(texts.movingSame),
-          children: [
-            EmojiToCompare(emoji: _emoji),
-            ProgressLine(
-              label: widget.isNewPhone
-                  ? texts.movingWaiting
-                  : texts.movingWaitingNew,
-            ),
-          ],
-        ),
-        // The new phone goes on by itself.
-        VerificationState_Done() when widget.isNewPhone => UsirPage.custom(
-          title: texts.movingVerify,
-          body: const PageLoading(),
-        ),
-        VerificationState_Done() => _Over(
-          heading: texts.movingGiven,
-          intro: texts.movingGivenText,
-          isDone: true,
-        ),
-        VerificationState_Ended(differed: true) => _differed(context),
-        VerificationState_Ended() => _Over(
-          heading: texts.movingEnded,
-          intro: texts.movingEndedText,
-          onAgain: widget.isNewPhone ? _again : null,
-        ),
-      };
+      final page = _page(context);
+      // The user looks at one phone while the other one waits, and a phone
+      // that has gone to sleep does not answer in time.
+      return _isUnderWay ? KeepScreenOn(child: page) : page;
     },
   );
+
+  Widget _page(BuildContext context) {
+    final texts = MovingLocalizations.of(context);
+    return switch (_state) {
+      null => switch (_start.error) {
+        UsirError(kind: ErrorKind.notFound) => _Over(
+          heading: widget.isNewPhone
+              ? texts.movingNoPhone
+              : texts.movingAskedGone,
+          intro: widget.isNewPhone
+              ? texts.movingNoPhoneText
+              : texts.movingAskedGoneText,
+        ),
+        final error => UsirPage.custom(
+          title: texts.movingVerify,
+          body: error == null
+              ? const PageLoading()
+              : PageError(error: error, onRetry: _begin),
+        ),
+      },
+      VerificationState_Waiting() => StepPage(
+        heading: texts.movingWait,
+        intro: texts.movingWaitText(texts.movingAskedStrip, texts.movingMe),
+        children: [ProgressLine(label: texts.movingWaiting)],
+      ),
+      VerificationState_Compare() => _compare(context),
+      VerificationState_WaitingForOther() => StepPage(
+        heading: texts.movingOther,
+        intro: texts.movingOtherText(texts.movingSame),
+        children: [
+          EmojiToCompare(emoji: _emoji),
+          ProgressLine(
+            label: widget.isNewPhone
+                ? texts.movingWaiting
+                : texts.movingWaitingNew,
+          ),
+        ],
+      ),
+      // The new phone goes on by itself.
+      VerificationState_Done() when widget.isNewPhone => UsirPage.custom(
+        title: texts.movingVerify,
+        body: const PageLoading(),
+      ),
+      VerificationState_Done() => _Over(
+        heading: texts.movingGiven,
+        intro: texts.movingGivenText,
+        isDone: true,
+      ),
+      VerificationState_Ended(differed: true) => _differed(context),
+      VerificationState_Ended() => _Over(
+        heading: texts.movingEnded,
+        intro: texts.movingEndedText,
+        onAgain: widget.isNewPhone ? _again : null,
+      ),
+    };
+  }
 
   Widget _compare(BuildContext context) {
     final texts = MovingLocalizations.of(context);

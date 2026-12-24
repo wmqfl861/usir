@@ -150,13 +150,21 @@
   "@movingRestoreOldText": {
     "description": "Below movingRestoreOld"
   },
-  "movingRestoreContacts": "你确认过哪些联系人",
+  "movingRestoreContacts": "当面核对过谁",
   "@movingRestoreContacts": {
-    "description": "In that list: which contacts the user has confirmed or checked"
+    "description": "In that list: which contacts the user has checked in person"
   },
-  "movingRestoreContactsText": "这台手机不知道。以前的私聊会一个一个再问你，当面核对过的要再核对一次。",
+  "movingRestoreContactsText": "这台手机不知道，要再见面核对一次。以前的私聊里，也可能有几段先请你确认对方是谁。",
   "@movingRestoreContactsText": {
     "description": "Below movingRestoreContacts"
+  },
+  "movingRestoreSettings": "隐私设置和拉黑名单",
+  "@movingRestoreSettings": {
+    "description": "In that list: the settings on the page called mePrivacy, and the accounts the user has blocked"
+  },
+  "movingRestoreSettingsText": "它们只存在手机里，恢复以后要重新设一次。",
+  "@movingRestoreSettingsText": {
+    "description": "Below movingRestoreSettings"
   },
   "movingRestoreLocked": "把服务器还留着的消息取回来：社群里的，和经过服务器的私聊。它们是加密的，选一种办法打开。",
   "@movingRestoreLocked": {
@@ -234,6 +242,18 @@
   "@movingRestoredLockedText": {
     "description": "Below movingRestoredLocked"
   },
+  "movingRestoredSettings": "隐私设置没有跟过来",
+  "@movingRestoredSettings": {
+    "description": "Title of a notice once it is done"
+  },
+  "movingRestoredSettingsText": "以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。",
+  "@movingRestoredSettingsText": {
+    "description": "Below movingRestoredSettings. The words in quotation marks are the names of two switches and the title of the page where they are"
+  },
+  "movingRestoredSettingsGo": "去设置",
+  "@movingRestoredSettingsGo": {
+    "description": "Button below that: opens the page"
+  },
   "movingErrorKeyMalformed": "这不是完整的恢复密钥：少了几个字符，或者有的写错了。",
   "@movingErrorKeyMalformed": {
     "description": "The user has typed something that is no recovery key"
@@ -290,9 +310,9 @@
   "@movingCompare": {
     "description": "Title above seven emoji on both phones"
   },
-  "movingCompareText": "把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。",
+  "movingCompareText": "把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。两台手机都要在一分钟以内点好。",
   "@movingCompareText": {
-    "description": "Below movingCompare"
+    "description": "Below movingCompare. A phone gives up when the other one has not answered for a minute."
   },
   "movingSame": "一样",
   "@movingSame": {
@@ -306,9 +326,9 @@
   "@movingOther": {
     "description": "Title once the user has said on this phone that they are the same"
   },
-  "movingOtherText": "在那台手机上也点“{button}”。",
+  "movingOtherText": "在那台手机上也点“{button}”。两台都点过了就等一会儿，先别离开这一页。",
   "@movingOtherText": {
-    "description": "Below movingOther. button is movingSame.",
+    "description": "Below movingOther. button is movingSame. Once the user has answered on both phones, the encryption keys are on their way for a moment.",
     "placeholders": {
       "button": {
         "type": "String"

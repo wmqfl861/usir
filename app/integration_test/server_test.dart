@@ -4,8 +4,9 @@
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
 // its backup, changes settings, sets up the encryption anew, comes back with a
-// backup file, changes phones, logs out and deletes accounts, the same
-// scenarios as in smoke_test.dart.
+// backup file, changes phones, with the keys from the server or from the phone
+// before, logs out and deletes accounts, the same scenarios as on the mock core
+// in test/shell/.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -20,6 +21,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/main.dart' show openCore;
 
 import '../test/scenarios/back_up.dart';
+import '../test/scenarios/bring_keys_over.dart';
 import '../test/scenarios/change_phones.dart';
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/check_backup.dart';
@@ -96,13 +98,23 @@ void main() {
     tester,
   ) async {
     final person = 'me${DateTime.now().millisecondsSinceEpoch}';
-    await googleSignUp(
-      tester,
-      core,
-      browser: LoginInBrowser((page) => linkFromGoogle(page, person: person)),
-      server: devServer,
-    );
-    await startOver(tester);
+    LoginInBrowser browser() =>
+        LoginInBrowser((page) => linkFromGoogle(page, person: person));
+    await googleSignUp(tester, core, browser: browser(), server: devServer);
+    final password = await startOver(tester);
+    // Left out on the emulator, which takes long enough without it.
+    if (!Platform.isAndroid) {
+      await bringKeysOver(
+        tester,
+        core: core,
+        browser: browser(),
+        other: (await tester.runAsync(_open))!,
+        otherBrowser: browser(),
+        password: password,
+        server: devServer,
+        messages: false,
+      );
+    }
     await deleteGoogleAccount(tester);
   });
 }

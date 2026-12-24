@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../scenarios/back_up.dart';
+import '../scenarios/bring_keys_over.dart';
 import '../scenarios/change_phones.dart';
 import '../scenarios/change_settings.dart';
 import '../scenarios/check_backup.dart';
@@ -121,7 +122,16 @@ void main() {
   ) async {
     final core = MockUsirApp();
     await googleSignUp(tester, core, browser: mockBrowser(core));
-    await startOver(tester);
+    final password = await startOver(tester);
+    final other = secondPhone(core);
+    await bringKeysOver(
+      tester,
+      core: core,
+      browser: mockBrowser(core),
+      other: other,
+      otherBrowser: mockBrowser(other),
+      password: password,
+    );
     await deleteGoogleAccount(tester);
   });
 
