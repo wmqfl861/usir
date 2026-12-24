@@ -51,6 +51,12 @@ jobs:
         working-directory: app
         run: |
           flutter build apk --config-only --release --target-platform android-arm64,android-x64
-          (cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
-            -Ptarget-platform=android-arm64,android-x64) > "$RUNNER_TEMP/gradle-deps.txt"
-          python3 ../tools/ci/app_licenses.py gradle "$RUNNER_TEMP/gradle-deps.txt"
+          dependencies() {
+            (cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath \
+              -Ptarget-platform=android-arm64,android-x64 "$@")
+          }
+          dependencies >"$RUNNER_TEMP/store.txt"
+          python3 ../tools/ci/app_licenses.py gradle --store "$RUNNER_TEMP/store.txt"
+          # The app from the website, which has no closed parts.
+          dependencies -Pdart-defines="$(printf USIR_WEBSITE=true | base64)" >"$RUNNER_TEMP/website.txt"
+          python3 ../tools/ci/app_licenses.py gradle "$RUNNER_TEMP/website.txt"
