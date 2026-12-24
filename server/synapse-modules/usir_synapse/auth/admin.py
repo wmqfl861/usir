@@ -27,7 +27,10 @@ Every change goes into the governance log with the session's actor (``hooks.admi
 ``invite.create`` and ``invite.revoke`` with the first group of the code, never the whole
 code, ``config.set`` with the key of each tunable and its new value,
 ``account.remove_login_guard`` with the account ID and the operator's note, and
-``session.end_all`` with how many sessions it ended besides the caller's own.
+``session.end_all`` with how many sessions it ended besides the caller's own. Who only looks
+around leaves a trace as well: ``session.start`` for each login, before the cookie is given,
+and ``session.end`` for each logout, both with the session's ID, which tells two logins of
+one name apart. A session that runs out by itself has no entry for that.
 """
 
 from __future__ import annotations
@@ -285,6 +288,13 @@ class AdminApi:
             await self._limit("auth.admin_link", call.client_address, LINK_LIMIT)
             raise UsirError(USIR_ADMIN_SESSION_INVALID, reason)
         cookie, session = started
+        try:
+            await self._record(session.actor, "session.start", session.session_id, None)
+        except Exception:
+            # Nobody gets in without an entry. Nobody has the cookie, so the session would
+            # only stand in the list of who is logged in.
+            await self._sessions.delete(cookie)
+            raise
         _set_cookie(call, cookie, SESSION_TTL_MS // 1000)
         logger.info("admin session started for %s", session.actor)
         return 200, {"v": 1, "expires_ts": session.expires_ts}
@@ -308,10 +318,12 @@ class AdminApi:
         return 200, {"v": 1, "actor": own.actor, "expires_ts": own.expires_ts}
 
     async def delete_session(self, call: Call) -> tuple[int, dict[str, Any]]:
+        own = _session(call)
         cookie = call.request.getCookie(ADMIN_SESSION_COOKIE.encode("ascii"))
         if cookie:
             await self._sessions.delete(cookie.decode("ascii", "replace"))
         _set_cookie(call, "", 0)
+        await self._record(own.actor, "session.end", own.session_id, None)
         return 200, {"v": 1}
 
     async def list_sessions(self, call: Call) -> tuple[int, dict[str, Any]]:
