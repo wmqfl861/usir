@@ -4,13 +4,10 @@
 
 use std::slice::from_ref;
 
-use futures::stream::{BoxStream, StreamExt};
 use serde_json::{Map, Value};
-use tokio::sync::watch;
 use usir_dm::codes;
 use usir_dm::engine::NEVER_SERVER;
 use usir_types::archive::{Archive, Mutation};
-use usir_types::clock::timeout;
 use usir_types::{CommunityRef, ConversationId, UserId, UsirError};
 
 use super::*;
@@ -22,37 +19,6 @@ use crate::chats;
 
 const ALICE: &str = "alice@mail.test";
 const BOB: &str = "bob@mail.test";
-
-/// What the app shows of a stream: the latest that came.
-struct Screen<T>(watch::Receiver<Option<T>>);
-
-impl<T: Clone + Send + Sync + 'static> Screen<T> {
-    fn of(mut stream: BoxStream<'static, T>) -> Self {
-        let (shown, screen) = watch::channel(None);
-        tokio::spawn(async move {
-            while let Some(now) = stream.next().await {
-                shown.send_replace(Some(now));
-            }
-        });
-        Self(screen)
-    }
-
-    /// Waits until it shows what is `so`.
-    async fn shows(&mut self, so: impl Fn(&T) -> bool) -> T {
-        let is_so = self.0.wait_for(|shown| shown.as_ref().is_some_and(&so));
-        let shown = timeout(&SystemClock, Duration::from_secs(20), is_so).await;
-        let shown = shown.expect("it does not show").expect("the stream has ended");
-        shown.clone().expect("something shows")
-    }
-
-    /// Waits until nothing can come any more, and gives what came last.
-    async fn ends(mut self) -> Option<T> {
-        let ends = async { while self.0.changed().await.is_ok() {} };
-        let ended = timeout(&SystemClock, Duration::from_secs(20), ends).await;
-        ended.expect("it goes on");
-        self.0.borrow().clone()
-    }
-}
 
 /// The list as the app keeps it.
 fn kept(mut list: Option<Vec<ChatSummary>>, batch: Vec<ChatListDiff>) -> Vec<ChatSummary> {
@@ -71,7 +37,7 @@ fn kept(mut list: Option<Vec<ChatSummary>>, batch: Vec<ChatListDiff>) -> Vec<Cha
 
 impl Phone {
     /// Logs in as the owner of `address`, who can be written to from then on.
-    async fn chats_as(&self, world: &World, address: &str) -> String {
+    pub(crate) async fn chats_as(&self, world: &World, address: &str) -> String {
         let (_, user) = self.log_in(world, address).await;
         let set_up = self
             .core
@@ -81,11 +47,11 @@ impl Phone {
         user.unwrap()
     }
 
-    fn chats(&self) -> ChatsApi {
+    pub(crate) fn chats(&self) -> ChatsApi {
         ChatsApi::new(self.core.clone())
     }
 
-    fn list(&self) -> Screen<Vec<ChatSummary>> {
+    pub(crate) fn list(&self) -> Screen<Vec<ChatSummary>> {
         let lists = chats::list(&self.core).scan(None, |list, batch| {
             *list = Some(kept(list.take(), batch));
             std::future::ready(list.clone())
@@ -158,13 +124,13 @@ fn book_club() -> server_api::NewCommunity {
     }
 }
 
-fn by_id(user: &str) -> ChatTarget {
+pub(crate) fn by_id(user: &str) -> ChatTarget {
     ChatTarget::User {
         user_id: user.to_owned(),
     }
 }
 
-fn request(target: ChatTarget, note: &str) -> NewChat {
+pub(crate) fn request(target: ChatTarget, note: &str) -> NewChat {
     NewChat {
         target,
         note: Some(note.to_owned()),
@@ -253,16 +219,7 @@ async fn a_request_becomes_a_chat_on_both_phones() {
         (Some("How are you?"), true)
     );
     let comes = bobs.shows(|list| list[0].unread_count == 1);
-    let time = async {
-        loop {
-            world.clock.advance(Duration::from_millis(100));
-            SystemClock.sleep(Duration::from_millis(5)).await;
-        }
-    };
-    let there = tokio::select! {
-        there = comes => there,
-        () = time => unreachable!("it goes on for ever"),
-    };
+    let there = world.meanwhile(Duration::from_millis(100), comes).await;
     let preview = there[0].last_message.clone().unwrap();
     assert_eq!(
         (preview.text.as_deref(), preview.outgoing),
@@ -344,16 +301,15 @@ async fn the_settings_of_a_chat_follow_each_other() {
 
     // The server has no relay any more.
     world.server.set_info(|info| info.relay_available = false);
-    let time = async {
-        loop {
-            world.clock.advance(Duration::from_secs(1));
-            SystemClock.sleep(Duration::from_millis(5)).await;
+    let changes = settings.shows(|now| !now.relay_available);
+    let now = world.meanwhile(Duration::from_secs(1), changes).await;
+    assert_eq!(
+        now,
+        ChatSettings {
+            relay_available: false,
+            ..own
         }
-    };
-    tokio::select! {
-        now = settings.shows(|now| !now.relay_available) => assert_eq!(now, ChatSettings { relay_available: false, ..own }),
-        () = time => unreachable!("it goes on for ever"),
-    }
+    );
     let refused = api.set_hide_ip(chat.clone(), Some(true)).await;
     assert_eq!(
         kind_and_code(refused),

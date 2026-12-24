@@ -5,23 +5,17 @@
 
 use std::fs;
 
-use usir_security::mnemonic::{self, Language};
-use usir_security::seed::IdentitySeed;
+use usir_types::secret_store::codes as store_codes;
 use usir_types::{SecretBytes, SecretStore};
 
 use super::*;
 use crate::login::codes;
 use crate::test_phone::{
-    ALICE, KEY, KEY_NAME, NAME, Phone, Then, World, eventually, has_note, key_identity, stands, take_note,
+    ALICE, KEY, KEY_NAME, NAME, Phone, SEED_NAME, Then, World, eventually, from_words, has_note, key_identity, stands,
+    take_note,
 };
 
 const ENGLISH: MnemonicLanguage = MnemonicLanguage::English;
-
-/// The key with the seed `seed`, as its owner has it from their 12 words.
-fn from_words(seed: [u8; 16]) -> StoredKey {
-    let words = mnemonic::to_text(&IdentitySeed::from_bytes(seed), Language::English);
-    StoredKey::from_mnemonic(&words, NAME).unwrap()
-}
 
 /// The server lets the owner of `key` in, and the phone of `account` logs in.
 async fn enter(world: &World, account: &Account, key: StoredKey) -> Result<()> {
@@ -75,12 +69,23 @@ fn in_use() -> (ErrorKind, String) {
     error(ErrorKind::Conflict, identity_codes::KEY_IDENTITY_IN_USE)
 }
 
-/// The secret of a key that has lost its seed.
-const UNREADABLE: [u8; 1] = [1];
+/// Something that is no key, and what a later version of the app may store.
+const DAMAGED: [u8; 1] = [2];
+const NEWER: [u8; 40] = [3; 40];
 
+/// Puts `secret` where all of the key is but its seed.
 async fn put(phone: &Phone, secret: &[u8]) {
     let secret = SecretBytes::new(secret.to_vec());
     phone.edge.secrets.put(KEY_NAME, secret).await.unwrap();
+}
+
+/// Nobody can read the key any more: the storage has lost it, or `all` that
+/// is known of it is damaged.
+async fn lose(phone: &Phone, all: bool) {
+    match all {
+        true => put(phone, &DAMAGED).await,
+        false => phone.edge.secrets.lose(SEED_NAME),
+    }
 }
 
 #[tokio::test]
@@ -141,14 +146,17 @@ async fn no_key_waits_beside_an_account() {
 #[tokio::test]
 async fn a_key_that_is_to_go_does_not_wait() {
     let world = World::new();
-    let (phone, account) = keys_phone(&world).await;
-    phone.fail_at("delete identity.key");
-    account.log_out(false).await.unwrap_err();
-    // Nobody is offered the key of somebody who has logged out.
-    assert_eq!(code(account.waiting_key().await).0, ErrorKind::Internal);
-    assert_eq!(code(account.create_key(NAME, ENGLISH).await).0, ErrorKind::Internal);
-    phone.drop_hook();
-    assert_eq!((waits(&account).await, phone.key().await), (None, None));
+    for stuck in ["delete identity.seed", "delete identity.key"] {
+        let (phone, account) = keys_phone(&world).await;
+        phone.fail_at(stuck);
+        account.log_out(false).await.unwrap_err();
+        // Nobody is offered the key of somebody who has logged out.
+        assert_eq!(code(account.waiting_key().await).0, ErrorKind::Internal);
+        assert_eq!(code(account.create_key(NAME, ENGLISH).await).0, ErrorKind::Internal);
+        phone.drop_hook();
+        assert_eq!((waits(&account).await, phone.key().await), (None, None));
+        assert_eq!(phone.edge.secrets.names(), [""; 0], "{stuck}");
+    }
 
     // Nor does it take the next one along.
     let (phone, account) = keys_phone(&world).await;
@@ -198,7 +206,13 @@ async fn a_key_comes_with_the_login_or_not_at_all() {
     let world = World::new();
     // The steps that can fail on the phone; the last one is the first of
     // the login that a key does not come along with.
-    for step in ["put identity.key", "have put identity.key", "open the stores"] {
+    for step in [
+        "put identity.seed",
+        "have put identity.seed",
+        "put identity.key",
+        "have put identity.key",
+        "open the stores",
+    ] {
         // One that the user has brought along.
         let phone = Phone::new(&world);
         let account = phone.open().await;
@@ -207,13 +221,18 @@ async fn a_key_comes_with_the_login_or_not_at_all() {
         phone.drop_hook();
         assert_eq!((stands(&account), phone.key().await), ((Phase::SignedOut, None), None));
         assert!(phone.written()["forget_key"].is_null(), "{step}");
+        assert_eq!(phone.edge.secrets.names(), [""; 0], "{step}");
         enter(&world, &account, from_words(KEY)).await.unwrap();
         let account = restart(&phone, account).await;
         assert_eq!(phone.key().await, Some(key_identity(KEY)), "{step}");
         assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
         account.log_out(false).await.unwrap();
 
-        // One that this phone has made. Now the server has the account.
+        // One that this phone has made, and which stays where it is. Now the
+        // server has the account.
+        if step.ends_with(SEED_NAME) {
+            continue;
+        }
         let made = account.create_key(NAME, ENGLISH).await.unwrap();
         let user = made.user_id().clone();
         phone.fail_at(step);
@@ -270,11 +289,12 @@ async fn a_power_cut_leaves_no_key_without_its_login() {
             }
             assert_eq!(stands(&account), (Phase::SignedIn, None), "{step}");
             assert_eq!(cut.key().await, Some(user), "{step}");
-            eventually(|| cut.places() == (1, 1, 3)).await;
+            eventually(|| cut.places() == (1, 1, 4)).await;
             steps.push(step);
         }
-        // Those of any login, and before and after the key.
-        assert_eq!(steps.len(), 9, "{steps:?}");
+        // Those of any login, before and after what is known of the key, and
+        // before and after its seed where that comes along.
+        assert_eq!(steps.len(), if is_made_here { 9 } else { 11 }, "{steps:?}");
     }
 }
 
@@ -305,11 +325,12 @@ async fn a_power_cut_beside_a_damaged_account_leaves_a_key_that_the_user_finds()
             if stands(&account) == (Phase::SignedIn, None) {
                 // Only what was here before has still to go.
                 assert_eq!(cut.key().await, Some(key_identity(KEY)), "{step}");
-                eventually(|| cut.places() == (1, 1, 3)).await;
+                eventually(|| cut.places() == (1, 1, 4)).await;
                 continue;
             }
             assert_eq!(stands(&account).0, Phase::ArchiveUnavailable, "{step}");
-            let user = (step != "put identity.key").then(|| key_identity(KEY));
+            let is_known = !step.ends_with(SEED_NAME) && step != "put identity.key";
+            let user = is_known.then(|| key_identity(KEY));
             assert_eq!(cut.key().await, user, "{step}");
             let identity = account.login_identity().await.unwrap();
             assert_eq!(identity, user.as_ref().map(|_| LoginIdentity::Key), "{step}");
@@ -323,12 +344,12 @@ async fn a_power_cut_beside_a_damaged_account_leaves_a_key_that_the_user_finds()
                 let key = again.unwrap_or_else(|| from_words(KEY));
                 enter(&world, &account, key).await.unwrap();
                 assert_eq!(cut.key().await, Some(key_identity(KEY)), "{step}");
-                eventually(|| cut.places() == (1, 1, 3)).await;
+                eventually(|| cut.places() == (1, 1, 4)).await;
             }
         }
-        // Those of any login, and before and after the key. What was here goes
-        // in the background, and may do so after the login.
-        assert!(steps.len() >= 9, "{steps:?}");
+        // Those of any login, and before and after both parts of the key.
+        // What was here goes in the background, and may do so after the login.
+        assert!(steps.len() >= 11, "{steps:?}");
     }
 }
 
@@ -364,9 +385,11 @@ async fn the_key_of_the_account_is_not_dropped() {
     let (phone, account) = keys_phone(&world).await;
     assert_eq!(code(account.discard_key().await), in_use());
     // It is only the storage that has lost it, and the login goes on.
-    put(&phone, &UNREADABLE).await;
-    assert_eq!(code(account.discard_key().await), in_use());
-    put(&phone, &[2; 40]).await;
+    for all in [false, true] {
+        lose(&phone, all).await;
+        assert_eq!(code(account.discard_key().await), in_use());
+    }
+    put(&phone, &NEWER).await;
     let newer = error(ErrorKind::Unsupported, identity_codes::KEY_IDENTITY_NEWER);
     assert_eq!(code(account.discard_key().await), newer);
     phone.put_key(KEY).await;
@@ -387,13 +410,38 @@ async fn the_key_of_the_account_is_not_dropped() {
         assert_eq!(account.state().account.is_none(), damaged);
         assert_eq!(code(account.discard_key().await), in_use());
         // Nobody can use this one any more.
-        put(&phone, &UNREADABLE).await;
-        account.discard_key().await.unwrap();
-        assert!(phone.edge.secrets.get(KEY_NAME).await.unwrap().is_none());
-        phone.put_key(KEY).await;
+        let others = phone.edge.secrets.names().len() - 2;
+        for all in [false, true] {
+            lose(&phone, all).await;
+            account.discard_key().await.unwrap();
+            assert_eq!(phone.edge.secrets.names().len(), others);
+            phone.put_key(KEY).await;
+        }
         phone.close(account).await;
         fs::write(phone.file(), &written).unwrap();
     }
+}
+
+/// The app was started while nobody has unlocked the phone, by a push for
+/// example. The account is there all the same, and only a login needs the key.
+#[tokio::test]
+async fn a_locked_phone_has_the_account_of_its_key() {
+    let world = World::new();
+    let (phone, account) = keys_phone(&world).await;
+    phone.edge.secrets.set_locked(true);
+    let account = restart(&phone, account).await;
+    assert_eq!(stands(&account), (Phase::SignedIn, None));
+    assert_eq!(account.login_identity().await.unwrap(), Some(LoginIdentity::Key));
+    assert!(has_note(&account).await);
+
+    account.log_out(false).await.unwrap();
+    assert_eq!(phone.places(), (0, 0, 0));
+    let locked = error(ErrorKind::Unavailable, store_codes::LOCKED);
+    assert_eq!(code(account.create_key(NAME, ENGLISH).await), locked);
+    assert_eq!(code(enter(&world, &account, from_words(KEY)).await), locked);
+    assert_eq!((stands(&account).0, phone.places()), (Phase::SignedOut, (0, 0, 0)));
+    phone.edge.secrets.set_locked(false);
+    enter(&world, &account, from_words(KEY)).await.unwrap();
 }
 
 /// The phone of `account` hears from the server that its login is over.
@@ -423,19 +471,30 @@ async fn whose_key_is_still_here_may_use_it_again() {
     let account = restart(&phone, account).await;
     let key = account.key_to_log_in_again().await.unwrap().unwrap();
     assert!(key.is_same_as(&from_words(KEY)));
+    // The page is open, and the phone is locked in the user's hand.
+    phone.edge.secrets.set_locked(true);
+    let locked = error(ErrorKind::Unavailable, store_codes::LOCKED);
+    assert_eq!(code(account.key_to_log_in_again().await), locked);
+    phone.edge.secrets.set_locked(false);
+    assert!(may(&account).await);
     // What is in the storage is of somebody else, or of nobody.
     phone.put_key([8; 16]).await;
     assert!(!may(&account).await);
-    put(&phone, &UNREADABLE).await;
+    lose(&phone, true).await;
     let unreadable = error(ErrorKind::Internal, identity_codes::KEY_IDENTITY_UNREADABLE);
     assert_eq!(code(account.key_to_log_in_again().await), unreadable);
     account.discard_key().await.unwrap();
     assert!(!may(&account).await);
+    // Whose key was lost is known, and their words bring it back at once.
+    phone.put_key(KEY).await;
+    lose(&phone, false).await;
+    assert_eq!(code(account.key_to_log_in_again().await), unreadable);
 
     // It does not matter for the messages which way it comes back.
     enter(&world, &account, from_words(KEY)).await.unwrap();
     assert_eq!(stands(&account), (Phase::SignedIn, None));
     assert!(has_note(&account).await);
+    assert!(StoredKey::read(&*phone.edge).await.unwrap().is_some());
 
     // Whoever has logged out needs the backup, and so does the owner of a
     // phone that somebody has removed.
@@ -468,7 +527,7 @@ async fn a_lost_archive_does_not_lose_the_account() {
 
         // The key is gone as well, and the user has their words.
         phone.drop_hook();
-        phone.edge.secrets.delete(KEY_NAME).await.unwrap();
+        stored_key::delete(&*phone.edge, None).await.unwrap();
         assert!(account.key_to_log_in_again().await.unwrap().is_none());
         account.may_enter_with_key(&world.address(), &again).await.unwrap();
         assert!(account.is_open_to_key_of(again.user_id()));
@@ -509,7 +568,7 @@ async fn a_key_that_the_user_brings_does_not_push_another_out() {
     }
     assert_eq!(code(enter(&world, &account, from_words(KEY)).await), exists());
     assert_eq!(waits(&account).await, Some((made.user_id().clone(), true)));
-    assert_eq!(phone.places(), (0, 0, 1));
+    assert_eq!(phone.places(), (0, 0, 2));
     account.discard_key().await.unwrap();
 
     // One is left of an account that the server has.

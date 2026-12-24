@@ -55,11 +55,11 @@ use serde_json::Value;
 
 use crate::crypto::ReauthCredential;
 use crate::identity::{IdentityPublicKey, ReauthPurpose};
-use crate::{CommunityRef, DeviceId, Result, Timestamp, UserId, UsirError};
+use crate::{CommunityRef, DeviceId, Result, RoomId, Timestamp, UserId, UsirError};
 
 pub use communities::{
     CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
-    MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
+    ListingRefusal, ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
 };
 pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
@@ -424,6 +424,18 @@ pub trait ServerApi: Send + Sync {
     async fn search_directory(&self, query: &DirectoryQuery) -> Result<DirectoryPage> {
         let _ = query;
         Err(UsirError::unsupported("search_directory"))
+    }
+
+    /// What the directory made of the community of this server whose space is
+    /// `space_id`, as this server knows it: it does not ask the directory
+    /// for this.
+    ///
+    /// Fails with `M_FORBIDDEN` for everybody but the owner, whatever the
+    /// room is, and with `USIR_DIRECTORY_UNAVAILABLE` when this server has
+    /// no directory ([`ServerInfo::directory`]). Needs a login.
+    async fn listing_status(&self, space_id: &RoomId) -> Result<ListingStatus> {
+        let _ = space_id;
+        Err(UsirError::unsupported("listing_status"))
     }
 
     /// How much the files of the account take on this server, and those in

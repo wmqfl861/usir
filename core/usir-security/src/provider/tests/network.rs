@@ -47,7 +47,7 @@ use crate::account_id;
 use crate::b64;
 use crate::canonical_json::{MAX_SAFE_INTEGER, Object, Value};
 use crate::declaration::{self, DECLARATION_CTX, MASTER_SIG, ROTATION_CTX};
-use crate::own::{self, OwnKey};
+use crate::own;
 use crate::seed::{IdentityKey, IdentitySeed};
 use crate::signed::object_with;
 use crate::signing::{PublicKey, SIG};
@@ -418,22 +418,26 @@ async fn turn() {
 pub(super) struct SeenSecretStore {
     pub(super) store: MemorySecretStore,
     pub(super) network: Arc<Network>,
+    /// How often the seed was asked for.
+    pub(super) seed_reads: AtomicUsize,
 }
 
 #[async_trait]
 impl SecretStore for SeenSecretStore {
     async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
         turn().await;
+        self.seed_reads
+            .fetch_add(usize::from(name == own::SEED_NAME), Ordering::Relaxed);
         self.store.get(name).await
     }
 
     async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
         turn().await;
-        if name == own::SECRET_NAME
-            && let Ok(key) = OwnKey::from_secret(&secret)
+        if name == own::SEED_NAME
+            && let Ok(seed) = own::seed_from_secret(&secret)
         {
-            let public = key.seed.identity_key().public_key();
-            self.network.lock().seeds.insert(public, key.seed);
+            let public = seed.identity_key().public_key();
+            self.network.lock().seeds.insert(public, seed);
         }
         self.store.put_with_access(name, secret, access).await
     }

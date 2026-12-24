@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use usir_dm::codes;
-use usir_dm::engine::{ChatAlert, ChatState, Registered};
+use usir_dm::engine::{ChatAlert, ChatState, OtherAccount, Registered};
 use usir_testkit::identity::FakeDeclaration;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{KeyRule, MatrixGateway};
@@ -48,11 +48,18 @@ fn an_account_that_the_server_adds_shows_as_an_alert() {
     let chat = world.chat(&alice, &bob);
     let room = room_of(&chat);
     let added = mallory.session().unwrap().user_id;
+    // It may well call itself like one of the two.
+    world.server.set_global_name(&added, Some("Bob")).unwrap();
     world.server.force_join(&room, &added).unwrap();
     world.sync_all(&[&alice, &bob]);
     for phone in [&alice, &bob] {
         let view = phone.view(&chat).unwrap();
         assert_eq!(view.alerts, [ChatAlert::ExtraAccount]);
+        let other = OtherAccount {
+            user_id: added.clone(),
+            name: Some("Bob".to_owned()),
+        };
+        assert_eq!(view.others, [other]);
         assert_eq!(view.state, ChatState::Active, "the two go on");
         assert_eq!(
             view.peer,
@@ -63,10 +70,23 @@ fn an_account_that_the_server_adds_shows_as_an_alert() {
             }
         );
     }
-    world.call(async move { mallory.leave(&room).await.unwrap() });
-    world.sync_all(&[&alice, &bob]);
-    // The gateway keeps the events of the third account to itself.
-    world.check_peer(&alice, &chat).unwrap();
+    let others = |phone: &Phone| {
+        let others = phone.view(&chat).unwrap().others;
+        others.into_iter().map(|other| other.user_id).collect::<Vec<_>>()
+    };
+    let trudy = world.device("trudy");
+    let next = trudy.session().unwrap().user_id;
+    world.server.force_join(&room, &next).unwrap();
+    world.sync(&alice);
+    assert_eq!(others(&alice), [added, next.clone()]);
+    for (other, stay) in [(mallory, vec![next]), (trudy, Vec::new())] {
+        let room = room.clone();
+        world.call(async move { other.leave(&room).await.unwrap() });
+        world.sync(&alice);
+        // The gateway keeps the events of the third account to itself.
+        world.check_peer(&alice, &chat).unwrap();
+        assert_eq!(others(&alice), stay);
+    }
     assert_eq!(alice.view(&chat).unwrap().alerts, []);
 }
 

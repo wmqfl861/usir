@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use usir_security::key_reauth;
-use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_testkit::clock::ManualClock;
 use usir_types::error::codes as error_codes;
@@ -18,12 +17,13 @@ use usir_types::error_codes::{
 };
 use usir_types::identity::{MnemonicLanguage, ReauthPurpose};
 use usir_types::server_api::{CodeAddress, ReauthProof, ReauthScope, ReauthSigner};
-use usir_types::{Clock, SecretBytes, SecretStore, Timestamp, UserId};
+use usir_types::{Clock, SecretStore, Timestamp, UserId};
 
 use super::*;
 use crate::account::{Account, LoginIdentity, Phase, Reason};
 use crate::test_phone::{
-    ALICE, KEY, KEY_NAME, NAME, Phone, World, devices_of, eventually, has_note, key_identity, stands, take_note,
+    ALICE, KEY, KEY_NAME, NAME, Phone, SEED_NAME, World, devices_of, eventually, from_words, has_note, key_identity,
+    stands, take_note,
 };
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -38,16 +38,6 @@ async fn new_phone(world: &World) -> (Phone, Account, Logins) {
 
 fn logins(world: &World, phone: &Phone, account: &Account) -> Logins {
     Logins::new(account, phone.edge.clone(), Arc::new(world.clock.clone()))
-}
-
-/// The 12 words of the key with the seed `seed`.
-fn words(seed: [u8; 16]) -> String {
-    let text = mnemonic::to_text(&IdentitySeed::from_bytes(seed), Language::ChineseSimplified);
-    text.to_string()
-}
-
-fn from_words(seed: [u8; 16]) -> StoredKey {
-    StoredKey::from_mnemonic(&words(seed), NAME).unwrap()
 }
 
 /// Makes a key on the phone of `account`, whose user writes it down.
@@ -414,7 +404,7 @@ async fn the_latest_login_counts() {
     first.await.unwrap_err();
     assert_eq!(stands(&account), (Phase::SignedIn, None));
     assert_eq!(phone.key().await, Some(key_identity(KEY)));
-    eventually(|| phone.places() == (1, 1, 3)).await;
+    eventually(|| phone.places() == (1, 1, 4)).await;
 }
 
 #[tokio::test]
@@ -422,14 +412,19 @@ async fn a_key_that_nobody_can_read_is_in_the_way() {
     let world = World::new();
     sign_up(&world);
     let (phone, account, logins) = new_phone(&world).await;
-    let without_seed = SecretBytes::new(vec![1]);
-    phone.edge.secrets.put(KEY_NAME, without_seed).await.unwrap();
-    for refused in [
-        logins.register_key(None).await,
-        logins.log_in_with_key(from_words(KEY)).await,
-    ] {
-        assert_eq!(code(refused), identity_codes::KEY_IDENTITY_UNREADABLE);
+    for only_the_seed in [true, false] {
+        phone.put_key([8; 16]).await;
+        match only_the_seed {
+            true => phone.edge.secrets.lose(SEED_NAME),
+            false => phone.edge.secrets.lose(KEY_NAME),
+        }
+        for refused in [
+            logins.register_key(None).await,
+            logins.log_in_with_key(from_words(KEY)).await,
+        ] {
+            assert_eq!(code(refused), identity_codes::KEY_IDENTITY_UNREADABLE);
+        }
+        account.discard_key().await.unwrap();
     }
-    account.discard_key().await.unwrap();
     logins.log_in_with_key(from_words(KEY)).await.unwrap();
 }

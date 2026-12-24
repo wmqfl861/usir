@@ -329,6 +329,11 @@ paths:
   - pattern: core/usir-ffi/src/conversation/
     owner: wp8
     note: api/conversation.rs 背后：窗口、草稿、存档里的消息怎样变成 C1 的，还有频道的那一半；改动先问 WP3 和 WP5
+  - pattern: core/usir-ffi/src/conversation/chat.rs
+    owner: wp5
+    note: 会话里私聊的那一半
+  - pattern: core/usir-ffi/src/conversation/chat/
+    owner: wp5
   - pattern: core/usir-ffi/src/api/conversation.rs
     owner: wp3
     note: WP3 做通用部分和频道，私聊的部分由 WP5 提供
@@ -526,12 +531,24 @@ paths:
     note: 冲突时在最新的主干上重新生成，不手工合并
   - pattern: app/lib/platform/
     owner: wp9
+  - pattern: app/integration_test/two_people_test.dart
+    owner: wp8
+    note: 两个人在两台服务器上的社群里碰头，再开始私聊；由 tests/e2e/wp8/app.sh 跑
+  - pattern: app/test/scenarios/communities.dart
+    owner: wp8
+    note: 社群的场景，对着 Mock 核心和真实的核心库都跑
+  - pattern: app/test/scenarios/private_chats.dart
+    owner: wp8
+    note: 私聊的场景，对着 Mock 核心和真实的核心库都跑
   - pattern: app/integration_test/https_test.dart
     owner: wp9
     note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/
   - pattern: app/integration_test/measure_test.dart
     owner: wp9
     note: 模拟器上打开测量 App，两种测量各跑一遍
+  - pattern: app/integration_test/notice_app.dart
+    owner: wp9
+    note: 只收提醒的 App，核心库是替身；由 tests/e2e/wp9/ios_notice.sh 在模拟器上用
   - pattern: app/integration_test/system_test.dart
     owner: wp9
     note: 模拟器上点链接、存取文件、验证机主这些手机功能；由 tests/e2e/wp9/android_system.sh 跑

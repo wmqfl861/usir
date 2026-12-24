@@ -29,12 +29,12 @@ use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, LoginGuard, LoginMethod,
-    LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
-    ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
-    ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover, codes,
+    DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
+    LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
+    ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
+    ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover, codes,
 };
-use usir_types::{Clock, CommunityRef, ErrorKind, Result, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{Clock, CommunityRef, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
@@ -498,6 +498,19 @@ impl ServerApi for HttpServer {
             ("cursor", query.cursor.as_deref().and_then(text)),
         ]);
         self.as_account::<communities::Found, _>(Method::POST, "directory/search", Some(body))
+            .await
+    }
+
+    async fn listing_status(&self, space_id: &RoomId) -> Result<ListingStatus> {
+        if !communities::is_space(space_id) {
+            return Err(UsirError::invalid_input("not the ID of a space"));
+        }
+        let step = "directory/communities";
+        let mut url = self.url(step)?;
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push(space_id.as_str());
+        }
+        self.look_up::<communities::Listing, _>(step, url, MAX_ANSWER_BYTES)
             .await
     }
 

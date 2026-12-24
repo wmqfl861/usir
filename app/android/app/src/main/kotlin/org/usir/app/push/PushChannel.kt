@@ -88,8 +88,8 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 result.success(null)
             }
             "refuse" -> result.success(UnifiedPush.refuse(context))
-            "show" -> {
-                MessageNotice.show(context, call.arguments as String)
+            "answer" -> {
+                if (call.argument<Boolean>("show")!!) MessageNotice.show(context, call.argument<String>("room")!!)
                 result.success(null)
             }
             "worksAsleep" -> result.success(worksAsleep())

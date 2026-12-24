@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 use usir_types::archive::Mutation;
 use usir_types::crypto::{CrossSigningKeys, KeyBackupKey, PrivateKeys, RoomKeysImported};
-use usir_types::identity::OwnKeyIdentity;
+use usir_types::identity::{OwnKeyIdentity, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{Result, SecretBytes, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
@@ -48,21 +48,28 @@ impl DeviceIdentity {
     ///
     /// The seed comes along while this device has it, and the other keys
     /// while the account is logged in here and this device holds them.
-    /// Without them the backup can later only be read. Fails with
+    /// Without them the backup can later only be read: that is what is left
+    /// for somebody whose key nobody can read any more. Fails with
     /// `Unavailable`
     /// [`KEY_ROTATION_UNDER_WAY`](matrix_codes::KEY_ROTATION_UNDER_WAY) while
-    /// the key is being replaced.
+    /// the key is being replaced, and for a key identity with
+    /// [`LOCKED`](usir_types::secret_store::codes::LOCKED) while the phone is
+    /// locked.
     pub async fn backup_front(&self, user: &UserId) -> Result<Front> {
         // The private keys first: that fails while the key is being replaced.
         let secrets = match self.session_user() {
             Ok(session) if session == *user => self.secrets_for_backup().await?,
             _ => BackupSecrets::default(),
         };
-        let key = self.read_own_key().await?.filter(|key| key.own.user_id == *user);
+        // For any other account it does not matter what this device stores.
+        let key = match contacts::root_id(user) {
+            Some(_) => unless_unreadable(self.read_own_key().await)?.flatten(),
+            None => None,
+        };
         Ok(Front {
             user_id: user.clone(),
             created: self.clock.now(),
-            identity: match key {
+            identity: match key.filter(|key| key.own.user_id == *user) {
                 Some(key) => Some(self.identity_for_backup(key).await?),
                 None => None,
             },
@@ -102,21 +109,23 @@ impl DeviceIdentity {
             secrets.key_backup = Some(text(&key_backup.key)?);
             secrets.key_backup_version = Some(key_backup.version);
         }
-        secrets.record_key = self.record_key_for_backup().await?;
+        // Which key it goes with is known only with the key identity.
+        secrets.record_key = unless_unreadable(self.record_key_for_backup().await)?.flatten();
         Ok(secrets)
     }
 
     /// Keeps the seed and the chain in a backup or a key file as this
     /// device's key identity, to log in with
     /// (`BackupInfo::can_log_in` in C1). Before anybody is logged in here,
-    /// or with the key identity that is here already. Fails with `NotFound`
+    /// or with the key identity that is here already, whose seed comes back
+    /// when nobody could read it here any more. Fails with `NotFound`
     /// [`NO_KEY`](crate::backup::codes::NO_KEY) when the backup has none, and with
     /// `KEY_IDENTITY_EXISTS` when another one is here.
     pub async fn restore_from_backup(&self, front: &Front) -> Result<OwnKeyIdentity> {
         let StoredKey(key) = StoredKey::from_backup(front)?;
         let mut known = self.own.lock().await;
         match self.own_of(&mut known).await? {
-            Some(own) if *own == key.own => {}
+            Some(own) if *own == key.own => drop(self.keep_seed(&own, &key.seed).await?),
             Some(_) => return Err(key_identity_exists()),
             None => self.keep_own_key(&mut known, &key).await?,
         }
@@ -317,6 +326,15 @@ impl DeviceIdentity {
         let records = self.archive.records(MODULE, &format!("{kind}{start}")).await?;
         let read = |(key, value): (String, Vec<u8>)| Ok((UserId::new(&key[kind.len()..]), read_stored(&value)?));
         records.into_iter().map(read).collect()
+    }
+}
+
+/// `None` when `read` failed because nobody can read this device's key
+/// identity any more.
+fn unless_unreadable<T>(read: Result<T>) -> Result<Option<T>> {
+    match read {
+        Err(error) if error.code == codes::KEY_IDENTITY_UNREADABLE => Ok(None),
+        read => read.map(Some),
     }
 }
 

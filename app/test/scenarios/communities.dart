@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// How people meet in a community, one step of one of them at a time: make it,
+// hand on its link, join or apply with it, let somebody in. Run against the
+// mock core (test/) and by two people on two real servers
+// (integration_test/).
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+
+import '../support/core_harness.dart';
+
+/// Makes a community that people get into by [mode], from the tabs on, and
+/// ends up in it.
+Future<void> makeCommunity(
+  WidgetTester tester, {
+  required String name,
+  required JoinMode mode,
+}) async {
+  await _tap(tester, 'tab.communities');
+  await _tap(tester, 'communities.create');
+  await _type(tester, 'create.name', name);
+  await _tap(tester, 'create.next');
+  await _tap(tester, 'create.mode.${mode.name}');
+  await _tap(tester, 'create.next');
+  await _tapFurtherDown(tester, 'create.now', on: '聊天消息保留多久？');
+  await _isInside(tester, name, mode);
+}
+
+/// Has applicants to the community that is open answer [question].
+Future<void> askApplicants(
+  WidgetTester tester, {
+  required String question,
+}) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.manage');
+  await _tapFurtherDown(tester, 'manage.question', on: '收到的举报');
+  await _type(tester, 'question.field', question);
+  await _tap(tester, 'setting.save');
+  // Its row in the settings.
+  await pumpUntilFound(tester, find.text(question));
+  await _backToChannels(tester);
+}
+
+/// Puts the link of the community that is open on the clipboard.
+Future<void> copyCommunityLink(WidgetTester tester) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.code');
+  await _tapFurtherDown(tester, 'community.copyLink', on: '社群的二维码');
+  await _backToChannels(tester);
+}
+
+/// Joins the community of the link on the clipboard, from the tabs on, and
+/// ends up in it. The app asks before it gets in touch with a server that is
+/// not the one of the account ([asksFirst]).
+Future<void> joinByLink(
+  WidgetTester tester, {
+  required String name,
+  required bool asksFirst,
+}) async {
+  await _previewByLink(tester, name, JoinMode.open, asksFirst: asksFirst);
+  await _tap(tester, 'preview.enter');
+  await _isInside(tester, name, JoinMode.open);
+}
+
+/// Applies with [answer] to the community of the link on the clipboard, which
+/// asks [question], from the tabs on, and goes back to them.
+Future<void> applyByLink(
+  WidgetTester tester, {
+  required String name,
+  required String question,
+  required String answer,
+  required bool asksFirst,
+}) async {
+  await _previewByLink(tester, name, JoinMode.approval, asksFirst: asksFirst);
+  expect(find.text(question), findsOneWidget);
+  await _type(tester, 'preview.answer', answer);
+  await _tap(tester, 'preview.enter');
+  await pumpUntilFound(tester, find.byKey(const Key('outside.withdraw')));
+  expect(find.text('已申请，等管理员审核'), findsOneWidget);
+  await _back(tester);
+}
+
+/// Lets the only applicant, who gave [answer], into the community [name],
+/// from the tabs on.
+Future<void> approveApplicant(
+  WidgetTester tester, {
+  required String name,
+  required String answer,
+}) async {
+  await _open(tester, name);
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.manage');
+  await _tap(tester, 'manage.applications');
+  await pumpUntilFound(tester, find.text(answer));
+  await tapWhenFound(
+    tester,
+    find.byWidgetPredicate(
+      (widget) => switch (widget.key) {
+        ValueKey<String>(:final value) => value.startsWith('approve.'),
+        _ => false,
+      },
+    ),
+  );
+  await pumpUntilFound(tester, find.text('已同意，邀请都发出去了。'));
+}
+
+/// Opens the community [name] from the tabs on: an admin has let the user in.
+Future<void> enterCommunity(
+  WidgetTester tester, {
+  required String name,
+  required JoinMode mode,
+}) async {
+  await _open(tester, name);
+  await _isInside(tester, name, mode);
+}
+
+/// Has the others in the community that is open see [nickname].
+Future<void> takeNickname(
+  WidgetTester tester, {
+  required String nickname,
+}) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'community.nickname');
+  await _type(tester, 'nickname.field', nickname);
+  await _tap(tester, 'nickname.save');
+  await pumpUntilFound(tester, find.text(nickname));
+  await _backToChannels(tester);
+}
+
+/// Finds [nickname] among the members of the community that is open.
+Future<void> findMember(WidgetTester tester, {required String nickname}) async {
+  await _tap(tester, 'channels.profile');
+  await _tap(tester, 'profile.members');
+  await pumpUntilFound(tester, find.text(nickname));
+  await _backToChannels(tester);
+}
+
+Future<void> _previewByLink(
+  WidgetTester tester,
+  String name,
+  JoinMode mode, {
+  required bool asksFirst,
+}) async {
+  await _tap(tester, 'tab.communities');
+  await _tap(tester, 'scan.open');
+  await _tap(tester, 'scan.paste');
+  if (asksFirst) {
+    await pumpUntilFound(tester, find.byKey(const Key('preview.goOn')));
+    expect(find.text(name), findsNothing);
+    await _tap(tester, 'preview.goOn');
+  }
+  await pumpUntilFound(tester, find.byKey(const Key('preview.enter')));
+  expect(find.text(name), findsOneWidget);
+  expect(find.textContaining(_mark(mode)), findsOneWidget);
+}
+
+Future<void> _open(WidgetTester tester, String name) async {
+  await _tap(tester, 'tab.communities');
+  await tapWhenFound(tester, find.text(name));
+}
+
+Future<void> _isInside(WidgetTester tester, String name, JoinMode mode) async {
+  await pumpUntilFound(tester, find.byKey(const Key('channels.profile')));
+  await tester.pumpAndSettle();
+  expect(find.text(name), findsOneWidget);
+  expect(find.textContaining(_mark(mode)), findsOneWidget);
+}
+
+/// How a community that people get into by [mode] is marked everywhere.
+String _mark(JoinMode mode) => mode == JoinMode.open ? '任何人可加入，内容不加密' : '端到端加密';
+
+Future<void> _tap(WidgetTester tester, String key) =>
+    tapWhenFound(tester, find.byKey(Key(key)));
+
+Future<void> _type(WidgetTester tester, String key, String text) =>
+    typeWhenFound(tester, find.byKey(Key(key)), text);
+
+/// Taps what is at the end of a long page, which builds it only once that
+/// comes near; [on] is a text at its beginning.
+Future<void> _tapFurtherDown(
+  WidgetTester tester,
+  String key, {
+  required String on,
+}) async {
+  await pumpUntilFound(tester, find.text(on));
+  await scrollTo(tester, find.byKey(Key(key)));
+  await _tap(tester, key);
+}
+
+Future<void> _back(WidgetTester tester) async {
+  await tapWhenFound(tester, find.byType(BackButton));
+  await tester.pumpAndSettle();
+}
+
+/// Goes back from the pages about a community to its channels.
+Future<void> _backToChannels(WidgetTester tester) async {
+  while (find.byKey(const Key('channels.profile')).evaluate().isEmpty) {
+    await _back(tester);
+  }
+}

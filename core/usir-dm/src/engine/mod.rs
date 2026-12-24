@@ -158,7 +158,7 @@ use channels::{ChannelStep, Happened};
 use jobs::Done;
 use state::Core;
 
-pub use crate::chat::{ChatAlert, ChatRequest, ChatState};
+pub use crate::chat::{ChatAlert, ChatRequest, ChatState, OtherAccount};
 pub use link::LinkConfig;
 pub use progress::{MessageProgress, Progress, WaitsFor};
 pub(crate) use state::BLOCK_PREFIX;

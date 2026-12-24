@@ -18,7 +18,7 @@ import 'task.dart';
 part 'community.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `not_yet`, `open`, `shown`, `space`, `start`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -148,6 +148,22 @@ abstract class Community implements RustOpaqueInterface {
   /// the codes under "Who gets the earlier messages" above. Inviting again
   /// who has not accepted yet sends only what is missing.
   Future<InviteTask> invite({required String userId});
+
+  /// What the directory makes of the community's listing
+  /// ([`CommunitySettings::listing`]). The listing is in effect as soon as
+  /// [`Self::change`] says so, but the directory decides for itself
+  /// whether it takes the community, and in its own time. One that is
+  /// being closed ([`CommunityView::dissolves_at_ms`]) is out of the
+  /// directory meanwhile, whatever its settings say.
+  ///
+  /// Says what the community's server knows, without asking the directory.
+  /// Nothing is pushed: the app asks when it shows the listing, and again
+  /// some seconds after a change or when the owner wants to know.
+  ///
+  /// For the owner; anyone else gets `M_FORBIDDEN`. Fails with
+  /// `USIR_DIRECTORY_UNAVAILABLE` (`Unavailable`) when the server has no
+  /// directory.
+  Future<ListingStatus> listingStatus();
 
   /// The member list as the current user may see it: the whole list
   /// first, then every change. Never fails.
@@ -1494,6 +1510,85 @@ enum JoinMode {
   /// Only people the owner or an admin invites join; the channels are
   /// end-to-end encrypted.
   invite,
+}
+
+/// Why the directory does not take a community.
+enum ListingRefusal {
+  /// The directory's operators removed this community.
+  communityRemoved,
+
+  /// They take no community of its server.
+  serverRefused,
+
+  /// Nobody can ask to join it ([`JoinMode::Invite`]).
+  inviteOnly,
+
+  /// Something that the owner cannot change, such as how the server is set
+  /// up: its operator sees more. Also what this version does not know.
+  other,
+}
+
+@freezed
+sealed class ListingState with _$ListingState {
+  const ListingState._();
+
+  /// It is not listed, and the directory knows.
+  const factory ListingState.notListed() = ListingState_NotListed;
+
+  /// The community's server is about to tell the directory of the last
+  /// change, which takes seconds, or the directory has not fetched it yet.
+  const factory ListingState.waiting() = ListingState_Waiting;
+
+  /// The directory could not be reached. The server tries again by itself.
+  const factory ListingState.noAnswer() = ListingState_NoAnswer;
+
+  /// The directory has the listing. That does not mean that people find
+  /// the community: the directory's operators may look at it first, which
+  /// the directory does not say. The app promises nothing.
+  const factory ListingState.taken() = ListingState_Taken;
+
+  /// The directory could not get the listing from the community's server.
+  /// Both try again by themselves.
+  const factory ListingState.unreachable() = ListingState_Unreachable;
+
+  /// The directory does not take the community. The server submits it again
+  /// every day.
+  const factory ListingState.refused({
+    /// Why.
+    required ListingRefusal reason,
+  }) = ListingState_Refused;
+}
+
+/// What the directory makes of a community that is listed, or was
+/// ([`Community::listing_status`]).
+class ListingStatus {
+  /// Where the listing stands.
+  final ListingState state;
+
+  /// Since when: with [`ListingState::Waiting`] and
+  /// [`ListingState::NoAnswer`] the time of the change that the directory
+  /// has not answered yet, and else that of the first of its answers in a
+  /// row that said so. `None` when the server does not say, as with
+  /// [`ListingState::NotListed`].
+  final PlatformInt64? sinceMs;
+
+  /// When the directory last answered about the community; `None` before
+  /// it did for the first time.
+  final PlatformInt64? answeredAtMs;
+
+  const ListingStatus({required this.state, this.sinceMs, this.answeredAtMs});
+
+  @override
+  int get hashCode => state.hashCode ^ sinceMs.hashCode ^ answeredAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListingStatus &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          sinceMs == other.sinceMs &&
+          answeredAtMs == other.answeredAtMs;
 }
 
 /// Something the viewer of the member list may do to a member.

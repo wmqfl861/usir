@@ -7,6 +7,7 @@
 
 mod invites;
 mod live;
+pub(crate) mod reports;
 mod shown;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use usir_types::{CommunityRef, Timestamp, UserId, UsirError, server_api};
 
 pub(crate) use self::invites::{Batches, Told, start as invites};
 pub(crate) use self::live::{applications, banned, known, list, members, view, waiting, watch_server};
+pub(crate) use self::shown::same_names;
 use crate::api::{communities, community, directory};
 use crate::core::Core;
 
@@ -142,6 +144,40 @@ impl From<server_api::DirectoryPage> for directory::DirectoryPage {
         Self {
             items: page.items.into_iter().map(Into::into).collect(),
             next_cursor: page.next_cursor,
+        }
+    }
+}
+
+impl From<server_api::ListingStatus> for community::ListingStatus {
+    fn from(status: server_api::ListingStatus) -> Self {
+        Self {
+            state: status.state.into(),
+            since_ms: status.since.map(Timestamp::as_millis),
+            answered_at_ms: status.answered.map(Timestamp::as_millis),
+        }
+    }
+}
+
+impl From<server_api::ListingState> for community::ListingState {
+    fn from(state: server_api::ListingState) -> Self {
+        match state {
+            server_api::ListingState::NotListed => Self::NotListed,
+            server_api::ListingState::Waiting => Self::Waiting,
+            server_api::ListingState::NoAnswer => Self::NoAnswer,
+            server_api::ListingState::Taken => Self::Taken,
+            server_api::ListingState::Unreachable => Self::Unreachable,
+            server_api::ListingState::Refused(refusal) => Self::Refused { reason: refusal.into() },
+        }
+    }
+}
+
+impl From<server_api::ListingRefusal> for community::ListingRefusal {
+    fn from(refusal: server_api::ListingRefusal) -> Self {
+        match refusal {
+            server_api::ListingRefusal::Removed => Self::CommunityRemoved,
+            server_api::ListingRefusal::ServerRefused => Self::ServerRefused,
+            server_api::ListingRefusal::InviteOnly => Self::InviteOnly,
+            server_api::ListingRefusal::Other => Self::Other,
         }
     }
 }

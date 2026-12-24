@@ -57,20 +57,22 @@
   - 社群打开着的时候，每分钟问一次自己的服务器连不连得上社群的服务器（R05-13）；关掉了、App 退到后台或者没有网络就不问，两分钟以后提示自己消失。
   - 打开 App 时引擎不等服务器：先给存档里的，再一个一个去读，读不到的一分钟以后再试，哪一个都不挡别的。禁言到了时间自己从视图里消失。服务账号出现过带加密密钥的设备时，视图带提示（`ServiceDevice`），一直到 App 关闭。
   - 同步带来的东西可能再来一遍（App 在处理到一半时关掉），引擎处理两遍和一遍结果一样（`engine/tests/again.rs`）；没有写进存档的，下一次再写。
-  - 还没有接的答 `Unsupported`，流不给值：举报、置顶公告的列表、免打扰、频道的会话、群文件的列表和两种头像。
+  - 还没有接的答 `Unsupported`，流不给值：置顶公告的列表、免打扰、群文件的列表和两种头像。频道的会话由 WP8 接上了（#973）：存档里有什么就显示什么，收消息和发送等 WP3 的频道消息。
   - 测试：引擎的新测试在 `engine/tests/` 的 `start.rs`、`again.rs`、`records.rs`、`tasks.rs`；`usir-core` 的在 `online/tests/communities.rs`；C1 一层的在 `communities/tests/`，用模拟的服务器把列表、页面和每一种操作走一遍。
 - C1 的三个接口对象（`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs`）有签名和 Mock；真实的核心库里，社群预览和目录问账号的服务器（经 `Core::ask_server`：服务器说登录已经结束时，会话跟着变成只读），社群列表和 `Community` 接上了引擎，见上一条。数据类型照 `usir-community` 的 `view` 写成 C1 自己的类型，社群、频道和房间在 C1 里都用不透明的编号。`community_id` 由核心库生成，里面有社群的服务器和空间，C1 里凡是指一个社群的地方都是同一个字符串（列表和视图、预览、目录的卡片、`LinkTarget::Community`、通知的 `subject_id`、经成员列表的私聊请求），App 不拆开它：
   - `CommunitiesApi`：社群列表的流（先给整个列表，之后按批给改动；成员身份的社群在前，各组按名字），加入前的预览（C3 `previewCommunity`），建立社群（C3 `createCommunity`，名字 1 到 64 个字、简介最多 1000 个字、保留天数在服务器允许的范围内：超出时服务器答 `USIR_COMMUNITY_LIMIT_EXCEEDED`，`params` 说得出是哪一项、最多多少），加入（自由加入的社群或者接受邀请，被移出的可以再加入）、申请（带入群问题的答案，答案不加密；还在等的时候再申请一次，只换掉答案；被拒、撤回和被移出之后都可以再申请，被拉黑的不行）、退出（群主先被拒绝，一个频道也不退）、打开一个社群。再做一次不变的写在每个函数的说明里。
   - `Community`：视图的流（`CommunityView`，和引擎算出的一样：状态、角色、加入方式、频道和历史能看到多少、未读、能做的操作、提示），成员列表的流（每人一个不透明的句柄，只有群主和管理员看得到账号 ID，自己那一项标为 `is_me`；被邀请、还没加入的人排在后面，标为 `invited`，因为频道一邀请他们，之后的消息他们就能解开；私聊请求经成员列表时用句柄，即 WP5 的 `ChatTarget::Member`），申请列表的流和批准、拒绝，视图带上什么时候申请、被邀请、退出或被移出（`since_ms`），等待名单的流（不含用户自己）和 `complete_invites`，按频道的键打开频道的会话（没进的频道也能打开，显示手机上有的）。批准和 `complete_invites` 可能要几分钟，马上返回任务对象 `InviteTask`：报进度（空间、各频道、等限速），能停下，结束时给出每个成员发到了哪里；同一时间只跑一个。`complete_invites` 写明只在管理员在界面上确认后、按人调用，App 不会自己调用（项目方 2026-12-19 的决定）；和引擎一样，只有断网、没等完的限速和当天的系统文件额度用完才让后面的人也停下。视图的提示加了一种 `ServiceDevice`：服务账号出现了带加密密钥的设备（引擎交出的密钥规则告警 `CreatorDevice`），从告警起一直到 App 关闭；每次启动重设密钥规则，设备还在就再告警一次。
   - `DirectoryApi`：兴趣分类（C3 `getDirectoryCategories`，每种语言的名字原样给出）和按分类、标签、语言和关键词搜索（C3 `searchDirectory`，经本服务器的 POST 转发，搜索的字不进地址），按 `next_cursor` 翻页。
   - `Community` 的管理操作（第三阶段）：`change` 一个函数带上要改什么（`CommunityChange`；除了头像，引擎的 `Change` 都有），等社群的服务器确认，最长 20 秒，给出“已生效”或“还没确认”；还没确认的，App 提示一句，之后视图带来改动，或者给出 `ChangeRejected` 提示（改的是哪一部分、为什么）。`remove_member`、`ban`、`unban` 和被拉黑的人的列表流 `banned`。视图加上现在的设置（`settings`：保留天数、历史可见、谁能上传、入群问题、上架资料），给群主的设置页用。App 只给出视图和成员列表里列出的操作；失败时的错误码写在模块说明里。Mock 照引擎的规则核对角色、长度和范围，测试可以让服务器拒绝（`changeError`）、一直不回答（`confirmsChanges`），之后再生效或者被拒绝；转让或解散之后，群主和管理员才看得到的列表变空。
+  - `Community` 的 `listing_status`（第三阶段，接 WP10 的 #842）：群主看得到目录收了没有。上架是群主的设置，社群的服务器收下就生效；收不收由目录自己决定，服务器记着它最近一次怎样回答。答案是六种之一：不在目录里、等着告诉目录、目录没有回答、收下了、目录取不到资料、没有收；没有收的说得出三种原因：被目录的运营者拿掉了，目录不收这台服务器的社群，社群改成了仅限邀请，其余的都是“别的原因”，由服务器的运营者去查。收下了不等于搜得到，目录可能还要人看过，所以 App 不写“已经能搜到”。这个函数直接问账号的服务器，不经过引擎；别人问得到 `M_FORBIDDEN`，没有连接目录的服务器答 `USIR_DIRECTORY_UNAVAILABLE`。模拟的服务器和两台真实的开发服务器跑同一个测试：没有上架，上架以后目录收下，撤下以后目录知道。
   - `Community` 的 `invite` 和 `confirm_identity`（第三阶段）：凭用户的链接或二维码邀请，和批准一样返回任务；核对没通过的六种情形各有错误码，App 怎样提示写在模块说明里，“身份变了”和“没有东西可比”由用户确认之后再来一次。Mock 可以让任何一个账号核对不过（`identityProblems`），或者在邀请途中变掉。
   - `Community` 的 `set_nickname`（第三阶段）：1 到 64 个字，不带名字就是去掉，视图的 `nickname` 给出现在的昵称。Mock 照做，去掉以后成员列表显示原来的名字。
   - `Community` 的免打扰（WP8 提出，实现归 WP3）：视图的 `mute` 和 `set_muted`、`set_mention_alerts`，和频道会话里的（#634）是同一个设置，整个社群共用一份，社群资料页不用为了它去打开一个频道。Mock 里从哪一边改，另一边和别的频道都跟着变。
   - 举报（第三阶段，`core/usir-ffi/src/api/reports.rs` 和 `community.rs`）分两条路，收的人不一样，App 在发送之前都先列出谁会收到：
     - 举报社群里的一个成员或一条消息，交给群主和管理员（`Community` 的 `report_recipients`、`report`）。手机对手机、端到端加密，举报里只写是哪一条消息，不带内容；被举报的人不在收件人里，哪怕是群主。`sent_reports` 写明每位收件人到了哪一步：还没发出，发出了，收到了，或者因为他的加密身份变了而没有发给他；用户用 `confirm_recipient` 确认是他以后再发。一周没有人确认，状态变成 `Unanswered`，通知里也有一条（`NoticeKind::ReportUnanswered`），App 提出改向运营者举报这个社群。群主和管理员在 `received_reports` 里看收到的举报，用 `set_report_done` 标为处理好了，只有自己这台手机知道。
     - 举报社群本身或者私聊里的骚扰，交给服务器的运营者（`UsirApp::reports` 的 `recipients` 和 `submit`）：总有自己服务器的运营者，`forward` 开着时还有社群或对方账号所在服务器的运营者，上架了的社群另外还有目录的项目方。用户挑最多 20 条消息作证据，端到端加密的只交这几条各自的密钥（ADR 0003）；回执写明服务器对每一条核对出什么。
-    - Mock 在 `mock_reports.dart`：测试可以让手机断网、让某位收件人确认、让一周过去、发来一份举报，也可以让服务器拒绝，或者说某一条消息和手机上的不一样。测试是 `mock_reports_test.dart`（21 个）。真实的核心库里，交给群主和管理员的一类引擎写好了，还没有接到 App 上，现在答 `Unsupported`。
+    - Mock 在 `mock_reports.dart`：测试可以让手机断网、让某位收件人确认、让一周过去、发来一份举报，也可以让服务器拒绝，或者说某一条消息和手机上的不一样。测试是 `mock_reports_test.dart`（21 个）。
+    - 交给群主和管理员的一类接上了引擎（`core/usir-ffi/src/communities/reports.rs`）：举报里的人换成名字和句柄，账号只给群主和管理员看；`report` 回来的时候，发出过的列表里已经有它。登录结束以后，两张列表给手机上存着的，那时普通成员没有名字，因为存档里只有群主、管理员和自己。测试是 `communities/tests/engine/reports.rs`：举报从一台手机走到另一台，确认再走回来。
     - 交给运营者的一类接上了真实的服务器（`core/usir-ffi/src/reports.rs`）：C2 的 `ServerApi` 多了 `report_operators` 和 `submit_report`，能举报社群，带原因和说明。带上消息的、举报私聊的，要先从手机的存档里取出消息和密钥，现在答 `Unsupported`。有一条消息服务器上的和手机上显示的不一样时整份不交，错误的 `message_id` 说是哪一条。
     - 两个调用的测试有五条，模拟的服务器和两台真实的开发服务器跑同一套（`usir-testkit` 的 `server_api/conformance/reports.rs`）：社群里的消息查得到、已经删掉的和谁也没发过的各是什么结果；关掉“转交”，对方的运营者就不在收件人里，上架了的社群目录照样收到；编出来的对象报不了；加密的私聊里，一条消息的密钥只解得开那一条。
   - 头像（第三阶段）：社群的头像用 `change`（`CommunityChange::Picture`），自己在一个社群里的头像用 `set_avatar`，视图的 `own_avatar` 给出现在的。两样都从一个图片文件来，核心库缩小、去掉拍摄地点之类的信息再上传；不加密，算在社群的文件空间里。Mock 照做；真实的核心库里 `Picture` 和 `set_avatar` 都答 `Unsupported`。
@@ -94,7 +96,7 @@
 
 ## 下一步
 
-- C1 里还没有接的（见“社群接到 App 上”）：先接举报和置顶公告的列表，再接免打扰。
+- C1 里还没有接的（见“社群接到 App 上”）：先接置顶公告的列表，再接免打扰。
 - 成员的名字存进存档：现在只存群主、管理员和自己，没有网络时打开 App、登录结束以后，别的成员没有名字。
 - 申请结束的通知送不到时（尽力送达，见下面），App 显示申请的时间，允许撤回或再申请（WP8 的界面）。
 - 群文件的引擎：列表来自群文件频道的消息，要先把缺的全部补来（WP3 的 `fill_gap`），用量来自 `ServerApi` 的 `media_usage` 和 `community_media`。
@@ -106,7 +108,8 @@
 
 - 验证 05 有结论（通过）：[05-encrypted-history-sharing.md](../verification/05-encrypted-history-sharing.md)，原始数据在 `core/spikes/wp6/history-sharing/results/`（`main.json`、`scale.json`、`keyrule.json`）。
 - 社群视图的数据模型：`core/usir-community/src/view.rs` 及其单元测试（#184）。
-- 举报成员或消息，引擎这一层（第三阶段的验收标准）：全部管理员都收到，内容端到端加密；管理员在确认之前换了手机，重发以后仍然送到；有一位确认之后，举报人的手机停止重发。`core/usir-community/tests/devserver.rs` 的 `a_report_reaches_an_admin_who_changed_phones` 在两台真实的开发服务器上走一遍。还没有接到 App 上。
+- 举报成员或消息，引擎这一层（第三阶段的验收标准）：全部管理员都收到，内容端到端加密；管理员在确认之前换了手机，重发以后仍然送到；有一位确认之后，举报人的手机停止重发。`core/usir-community/tests/devserver.rs` 的 `a_report_reaches_an_admin_who_changed_phones` 在两台真实的开发服务器上走一遍；App 看到的一面由 `core/usir-ffi/src/communities/tests/engine/reports.rs` 的 `a_report_goes_to_the_owner_and_shows_that_it_arrived` 管着，对着模拟的服务器。
+- 被移出或拉黑后不再收到新消息，手机上已有的内容保留（验收标准）：两台真实的开发服务器上，退出、被移出和被拉黑的人同步不到之后的消息，按编号去要也要不到，自由加入的和要审核的社群都是这样（`core/usir-community/tests/devserver.rs` 的 `who_is_out_gets_no_later_message`）。之后的房间密钥由 WP3 的一致性测试 `leaving_the_space_ends_the_room_keys` 管着，手机上已有的消息由 WP8 的 `a_channel_stays_to_be_read` 管着。
 - 运营者关闭社群以后（验收标准第 15 条），引擎、C1 和 Mock 这三层：视图写明解散的时间，别的操作都不可用，没有发完的频道邀请停下，也不能批准申请，撤销以后恢复原样；预览里带解散的时间，不能加入和申请，已经收到邀请的人除外。`engine/tests/frozen.rs`、`communities/tests/engine.rs` 的 `a_community_that_is_being_closed_says_until_when`、Mock 的测试。界面上的文字由 WP8 做，撤回自己的消息等 WP3 的频道消息接上。
 - 举报消息的定义：`contracts/events/report/`（#203），`python3 tools/ci/contracts.py validate` 通过。
 - C1 接口对象的 G2 签名和 Mock：`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs`，Mock 在 `app/lib/core_api/mock/`，测试在 `app/test/mock_core/`。

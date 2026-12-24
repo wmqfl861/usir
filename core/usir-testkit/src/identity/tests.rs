@@ -81,6 +81,19 @@ impl IdentityHarness for FakeIdentityHarness {
         provider.make_key_identity_unreadable(newer);
     }
 
+    fn lose_seed(&self, provider: &FakeIdentity) {
+        provider.lose_seed();
+    }
+
+    fn set_phone_locked(&self, provider: &FakeIdentity, locked: bool) {
+        provider.set_locked(locked);
+    }
+
+    async fn mnemonic(&self, provider: &FakeIdentity) -> String {
+        let seed = provider.lock().own.as_ref().expect("a key identity").seed;
+        mnemonic_of(&seed, MnemonicLanguage::English).expose().to_owned()
+    }
+
     async fn chain(&self, provider: &FakeIdentity) -> Vec<IdentityPublicKey> {
         provider.chain()
     }

@@ -7,6 +7,7 @@
 use futures::poll;
 use usir_types::crypto::RecoveryState;
 use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule};
+use usir_types::secret_store::codes as store_codes;
 use usir_types::{EventId, MatrixGateway as _};
 
 use super::*;
@@ -837,6 +838,62 @@ fn a_phone_that_lost_the_identity_says_that_the_key_leaked() {
     });
 }
 
+/// While the phone is locked nobody can read the seed, which opens secret
+/// storage and signs: that waits, and so does a new identity, which has to get
+/// there. Nothing else does. The error says that it is worth trying again.
+#[test]
+fn a_locked_phone_leaves_only_what_needs_the_seed() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let locked = async |phone: &DeviceIdentity| {
+            harness.network.requests();
+            let error = phone.set_up().await.unwrap_err();
+            assert!(error.is_retryable(), "{error:?}");
+            assert_eq!(error.code, store_codes::LOCKED);
+            harness.network.requests()
+        };
+        // Right after the registration.
+        let alice = registered(&setup, 1330).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        harness.set_phone_locked(&alice.identity, true);
+        locked(&alice.identity).await;
+        assert_eq!(setup.server.shown_identity(&user), None);
+        harness.set_phone_locked(&alice.identity, false);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+
+        // Once a day, on a phone that was started by a push. It publishes the
+        // declaration that it signed before.
+        let declared = harness.network.profile(&user);
+        harness.network.set_declaration(&user, None);
+        harness.clock.advance(DAY);
+        harness.set_phone_locked(&alice.identity, true);
+        let phone = restarted(&alice.identity);
+        let asked = locked(&phone).await;
+        assert_eq!(asked[..3], LOOKS);
+        assert_eq!(asked[3..], PUBLISHES);
+        assert_eq!(harness.network.profile(&user), declared);
+        assert_eq!(locked(&phone).await, LOOKS);
+        harness.set_phone_locked(&phone, false);
+        harness.network.requests();
+        assert_eq!(phone.set_up().await.unwrap(), SetUp::Ready);
+        assert_eq!(harness.network.requests(), DAILY_LOOKS);
+
+        // The next phone gets the messages.
+        let message = write_message(&alice).await;
+        let next = with_the_words_of(&setup, &alice, 1331).await;
+        next.client.sync_once(Duration::ZERO).await.unwrap();
+        harness.set_phone_locked(&next.identity, true);
+        locked(&next.identity).await;
+        assert!(!reads_message(&next, &message).await);
+        harness.set_phone_locked(&next.identity, false);
+        assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert!(reads_message(&next, &message).await);
+        comes_back(&setup, &alice, 1332, "after a time while it was locked").await;
+    });
+}
+
 /// Without a key that it can use the phone of a key identity makes nothing:
 /// it could not be brought back. And a key rotation under way makes all of it
 /// itself.
@@ -872,6 +929,13 @@ fn without_a_usable_key_nothing_is_made() {
             harness.make_key_identity_unreadable(&phone.identity, newer).await;
             nothing(&phone, expected).await;
         }
+        // Only the seed is lost, so whose phone it is is known.
+        let phone = registered(&setup, 1326).await;
+        harness.lose_seed(&phone.identity);
+        let error = phone.identity.set_up().await.unwrap_err();
+        assert_eq!(error.code, codes::KEY_IDENTITY_UNREADABLE);
+        assert_eq!(setup.server.shown_identity(&phone.user_id()), None);
+
         let rotating = registered(&setup, 1325).await;
         rotating.client.pause_for_key_rotation().await.unwrap();
         nothing(&rotating, matrix_codes::KEY_ROTATION_UNDER_WAY).await;

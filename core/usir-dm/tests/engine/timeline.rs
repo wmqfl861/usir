@@ -3,13 +3,15 @@
 //! The lines between the messages that say what happened in a chat, and how
 //! far the user has read it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
-use usir_dm::delivery::MSG;
+use usir_dm::delivery::{Delivery, MSG};
 use usir_dm::engine::{ChatAlert, ChatState, StartChat};
 use usir_dm::events::RECALL;
+use usir_dm::view;
 use usir_types::archive::{MessageRecord, Mutation, TimelineNote};
 use usir_types::error::codes;
 use usir_types::{Archive, Clock, ConversationId, MatrixGateway, MessageId, Timestamp};
@@ -89,6 +91,43 @@ fn both_phones_show_when_the_chat_started() {
             assert_eq!(shown(&mut world, phone, &chat), all);
             assert_eq!(time_of(&mut world, phone, &chat, TimelineNote::ChatStarted), accepted);
         }
+    }
+}
+
+#[test]
+fn the_app_knows_whether_the_beginning_of_a_chat_is_there() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.request(&alice, &bob);
+    let begins_here = |world: &mut World, disk: Arc<dyn Archive>| {
+        let chat = chat.clone();
+        world.call(async move { view::begins_here(&*disk, &chat).await.unwrap() })
+    };
+    for phone in [&alice, &bob] {
+        assert!(begins_here(&mut world, phone.disk.clone()), "there are no messages yet");
+    }
+    world.accept(&bob, &chat).unwrap();
+    assert!(begins_here(&mut world, alice.disk.clone()), "she has not heard of it");
+    world.sync(&alice);
+    world.send(&bob, &chat, "Hello").unwrap();
+    world.sync(&alice);
+    let over = |world: &mut World| world.delete(&bob, &chat).unwrap();
+    for (state, happens) in [(ChatState::Active, None), (ChatState::PeerLeft, Some(over))] {
+        if let Some(happens) = happens {
+            happens(&mut world);
+            world.sync(&alice);
+        }
+        assert_eq!(alice.state(&chat), Some(state));
+        assert!(begins_here(&mut world, alice.disk.clone()));
+        // A phone that found the chat on the server has only what came since.
+        let new: Arc<dyn Archive> = Arc::new(alice.disk.copy());
+        let start = Mutation::DeleteMessage {
+            conversation: chat.clone(),
+            id: Delivery::started_id(),
+        };
+        let writes = new.clone();
+        world.call(async move { writes.commit(vec![start]).await.unwrap() });
+        assert!(!begins_here(&mut world, new));
     }
 }
 

@@ -62,7 +62,7 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesPeerLeft => 'They left';
 
   @override
-  String get messagesEnded => 'Over';
+  String get messagesEnded => 'Ended';
 
   @override
   String get messagesServerBlocked => 'Your server no longer deals with theirs';

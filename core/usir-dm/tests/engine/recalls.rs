@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use usir_dm::delivery::{OutgoingState, Path};
 use usir_dm::engine::{ChatAlert, ChatState, NEVER_SERVER, Progress, WaitsFor};
 use usir_dm::events::{RECALL, RECEIPT};
+use usir_dm::view::ChatView;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{SyncItem, ToDeviceEvent, codes as matrix_codes};
 use usir_types::{Clock, ConversationId, ErrorKind, MatrixGateway, MessageId, UsirError};
@@ -83,7 +84,8 @@ fn what_went_through_the_server_is_gone_there_and_on_both_phones() {
     world.sync(&bob);
     only_the_recall(&mut world, &bob, &chat);
     assert_eq!(world.unread(&bob, &chat), 0, "there is nothing left to read");
-    assert_eq!(bob.view(&chat), shown);
+    let nothing_new = shown.map(|chat| ChatView { unread: 0, ..chat });
+    assert_eq!(bob.view(&chat), nothing_new);
 
     // Once is enough.
     all_is_done(&mut world, &[&alice, &bob]);

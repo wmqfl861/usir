@@ -264,10 +264,10 @@ impl DeviceIdentity {
     /// The record key to use, once this device holds the private keys of the
     /// account's identity: for a key identity the one in the account's
     /// current secret storage, which this device then keeps, and when it
-    /// cannot be read the one kept; for a regular account always the one
-    /// kept, since only what the user types opens its secret storage.
-    /// `other` is the key ID a record names when the one used so far is
-    /// another: secret storage is then read again, once for each.
+    /// cannot be read, or the phone is locked, the one kept; for a regular
+    /// account always the one kept, since only what the user types opens its
+    /// secret storage. `other` is the key ID a record names when the one used
+    /// so far is another: secret storage is then read again, once for each.
     pub(super) async fn record_key(&self, other: Option<[u8; KID_BYTES]>) -> Result<RecordKeyInUse> {
         let mut memory = self.record_key.lock().await;
         let account = self.account().await?;
@@ -308,8 +308,12 @@ impl DeviceIdentity {
             }
             kept => kept,
         };
-        let recovery = self.own_key().await?.recovery()?;
-        let failed = match self.stored_record_key(&recovery).await {
+        let stored = match self.own_key().await.and_then(|key| key.recovery()) {
+            Ok(recovery) => self.stored_record_key(&recovery).await,
+            // The phone is locked, or nobody can read the seed any more.
+            Err(error) => Err(error),
+        };
+        let failed = match stored {
             Ok(Stored::Key(bound)) if bound.master_key == owner.master_key => {
                 let key = bound.key;
                 if self.keep_record_key(memory, &owner, &key).await? {

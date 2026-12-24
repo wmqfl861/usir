@@ -30,6 +30,7 @@
 		9B5D00352EFA100000C1D2E3 /* CameraChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00342EFA100000C1D2E3 /* CameraChannel.swift */; };
 		9B5D00372EFA100000C1D2E3 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00362EFA100000C1D2E3 /* Voice.swift */; };
 		9B5D00392EFA100000C1D2E3 /* VoiceChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00382EFA100000C1D2E3 /* VoiceChannel.swift */; };
+		9B5D00412EFA100000C1D2E3 /* PushChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00402EFA100000C1D2E3 /* PushChannel.swift */; };
 		9B5D002B2EFA100000C1D2E3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D002A2EFA100000C1D2E3 /* InfoPlist.strings */; };
 		9B5D002F2EFA100000C1D2E3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D002E2EFA100000C1D2E3 /* Localizable.strings */; };
 /* End PBXBuildFile section */
@@ -112,6 +113,7 @@
 		9B5D00342EFA100000C1D2E3 /* CameraChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraChannel.swift; sourceTree = "<group>"; };
 		9B5D00362EFA100000C1D2E3 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		9B5D00382EFA100000C1D2E3 /* VoiceChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceChannel.swift; sourceTree = "<group>"; };
+		9B5D00402EFA100000C1D2E3 /* PushChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushChannel.swift; sourceTree = "<group>"; };
 		9B5D002C2EFA100000C1D2E3 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		9B5D002D2EFA100000C1D2E3 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		9B5D00302EFA100000C1D2E3 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -202,6 +204,7 @@
 				9B5D00342EFA100000C1D2E3 /* CameraChannel.swift */,
 				9B5D00362EFA100000C1D2E3 /* Voice.swift */,
 				9B5D00382EFA100000C1D2E3 /* VoiceChannel.swift */,
+				9B5D00402EFA100000C1D2E3 /* PushChannel.swift */,
 				9B5D002A2EFA100000C1D2E3 /* InfoPlist.strings */,
 				9B5D002E2EFA100000C1D2E3 /* Localizable.strings */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -414,6 +417,7 @@
 				9B5D00352EFA100000C1D2E3 /* CameraChannel.swift in Sources */,
 				9B5D00372EFA100000C1D2E3 /* Voice.swift in Sources */,
 				9B5D00392EFA100000C1D2E3 /* VoiceChannel.swift in Sources */,
+				9B5D00412EFA100000C1D2E3 /* PushChannel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

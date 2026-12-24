@@ -2,7 +2,9 @@
 
 //! What a server says about communities, its directory and other servers.
 
-use usir_types::server_api::{CommunityPreview, DirectoryQuery, NewCommunity, Reachability, Usage};
+use usir_types::server_api::{
+    CommunityPreview, DirectoryQuery, ListingRefusal, ListingState, ListingStatus, NewCommunity, Reachability, Usage,
+};
 use usir_types::{CommunityRef, JoinMode, RoomId};
 
 use super::*;
@@ -153,6 +155,7 @@ async fn names_stay_in_their_place() {
     let _ = api.media_usage(None).await;
     let _ = api.community_media(&odd, Some("a&b=c+/ d")).await;
     let _ = api.server_reachability("[::1]:8448").await;
+    let _ = api.listing_status(&RoomId::new("!a/../b:example.org")).await;
     let named = "server_name=%5B%3A%3A1%5D%3A8448&space_id=%21a%26server_name%3Db%23c%2F..%2Fd%3Fe%3Df%2Bg+h";
     assert_eq!(
         paths(&server),
@@ -162,13 +165,18 @@ async fn names_stay_in_their_place() {
             "GET media/usage".to_owned(),
             format!("GET media/list?{named}&cursor=a%26b%3Dc%2B%2F+d"),
             "GET servers/[::1]:8448/reachability".to_owned(),
+            "GET directory/communities/!a%2F..%2Fb:example.org".to_owned(),
         ]
     );
     for name in ["", ".", "..", "../auth", "a/b", "a?b", "a b", "a:port"] {
         let refused = api.server_reachability(name).await.unwrap_err();
         assert_eq!(refused.kind, ErrorKind::InvalidInput, "{name:?}");
     }
-    assert_eq!(server.lines().len(), 5);
+    for id in ["", "!", "..", "books", "!a b", "!a?b", "!a#b"] {
+        let refused = api.listing_status(&RoomId::new(id)).await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::InvalidInput, "{id:?}");
+    }
+    assert_eq!(server.lines().len(), 6);
 }
 
 fn card(name: &str) -> Value {
@@ -359,6 +367,59 @@ async fn reaching_a_server_was_a_while_ago() {
 }
 
 #[tokio::test]
+async fn a_listing_has_a_state_and_the_reason_of_a_refusal() {
+    let space = book_club().space_id;
+    let status = async |answer: Value| {
+        let (_server, api) = answering(answer).await;
+        api.listing_status(&space).await.unwrap()
+    };
+    let refused = json!({
+        "v": 1, "state": "refused", "reason": "removed", "since_ts": DATE_MS - 30_000, "answered_ts": DATE_MS,
+    });
+    let expected = ListingStatus {
+        state: ListingState::Refused(ListingRefusal::Removed),
+        since: Some(Timestamp::from_millis(DATE_MS - 30_000)),
+        answered: Some(Timestamp::from_millis(DATE_MS)),
+    };
+    assert_eq!(status(refused).await, expected);
+
+    let refused = |reason| json!({ "v": 1, "state": "refused", "reason": reason });
+    let cases = [
+        (json!({ "v": 1, "state": "not_listed" }), ListingState::NotListed),
+        (json!({ "v": 1, "state": "waiting" }), ListingState::Waiting),
+        (json!({ "v": 1, "state": "no_answer" }), ListingState::NoAnswer),
+        // A reason belongs to a refusal only.
+        (
+            json!({ "v": 1, "state": "taken", "reason": "removed" }),
+            ListingState::Taken,
+        ),
+        (json!({ "v": 1, "state": "unreachable" }), ListingState::Unreachable),
+        (
+            refused("server_rejected"),
+            ListingState::Refused(ListingRefusal::ServerRefused),
+        ),
+        (
+            refused("invite_only"),
+            ListingState::Refused(ListingRefusal::InviteOnly),
+        ),
+        (refused("listing_invalid"), ListingState::Refused(ListingRefusal::Other)),
+        (
+            json!({ "v": 1, "state": "refused" }),
+            ListingState::Refused(ListingRefusal::Other),
+        ),
+        (json!({ "v": 1, "state": "of_a_newer_server" }), ListingState::Waiting),
+    ];
+    for (answer, state) in cases {
+        let expected = ListingStatus {
+            state,
+            since: None,
+            answered: None,
+        };
+        assert_eq!(status(answer.clone()).await, expected, "{answer}");
+    }
+}
+
+#[tokio::test]
 async fn all_about_communities_needs_a_login() {
     let (server, _) = answering(json!({})).await;
     let new = NewCommunity {
@@ -374,6 +435,7 @@ async fn all_about_communities_needs_a_login() {
             api.create_community(&new, "request").await.unwrap_err(),
             api.directory_categories().await.unwrap_err(),
             api.search_directory(&DirectoryQuery::default()).await.unwrap_err(),
+            api.listing_status(&book_club().space_id).await.unwrap_err(),
             api.media_usage(None).await.unwrap_err(),
             api.community_media(&book_club(), None).await.unwrap_err(),
             api.server_reachability("other.example.org").await.unwrap_err(),
@@ -397,6 +459,6 @@ async fn all_about_communities_needs_a_login() {
     }
     let received = server.received();
     let bearer = Some("Bearer s3cret".to_owned());
-    assert_eq!(received.len(), 7);
+    assert_eq!(received.len(), 8);
     assert!(received.iter().all(|request| request.authorization == bearer));
 }
