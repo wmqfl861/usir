@@ -18,6 +18,13 @@ def after_restore(db: SqliteDatabase, table: str, now_ms: int) -> None:
     db.query(statement.replace("now_ms", str(now_ms)))
 
 
+def forget_the_machine(db: SqliteDatabase) -> None:
+    """What the operator was told of the machine that the backup is from."""
+    script = AFTER_RESTORE.read_text(encoding="utf-8")
+    [statement] = re.findall(r"^ +(DELETE FROM usir_governance_meta [^;]+);$", script, re.M)
+    db.query(statement)
+
+
 def note_a_restore(db: SqliteDatabase, backup_ms: int, now_ms: int) -> None:
     """Of a backup whose last event came at ``backup_ms``."""
     db.query("CREATE TABLE IF NOT EXISTS events (stream_ordering BIGINT, received_ts BIGINT)")

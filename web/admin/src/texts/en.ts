@@ -564,8 +564,12 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
     "The shortest retention that owners can set for their chat channels",
   "governance.appeal_period_days":
     "How long the appeal period is after an account is suspended; only then can it be deactivated. It is fixed at the time, so a change is only for accounts suspended later",
+  "governance.backup_days":
+    "After how many days without a new backup from bin/backup the operator is told; 0, for those who back up in another way: never",
   "governance.closure_days":
     "How many days after an operator closes a community it is dissolved. In between nobody can do anything in it, but you can take that back. It is fixed at the time, so a change is only for communities closed later",
+  "governance.condition_emails":
+    "When the disk is filling up, no backup was made for days or a certificate was not renewed, send an email to the operator (the address given to the installer as --operator-email), and again every week until it is dealt with",
   "governance.dm_requests_per_day": "How many private chat requests an account can send in a day",
   "governance.interoperate_with_all_servers":
     "Deal with every Matrix server; when it is off, only with those that run the U社 modules (a matter of compatibility, not a security boundary)",
@@ -704,6 +708,51 @@ export const OVERVIEW_TEXT = {
   waitingLine: (label: string, now: string, next: string, from: string) =>
     `${label}: changed from ${now} to ${next}, in effect from ${from}`,
   waitingOpen: "See them, or take one back",
+} as const;
+
+/**
+ * The disk, the backups and the certificates (condition.tsx). What to do about them is also
+ * in the letter to the operator (usir_synapse/governance/texts/condition_email.en.txt).
+ */
+export const CONDITION_TEXT = {
+  needs: "This server needs you",
+  title: "Disk, backups and certificates",
+  hint: "When the disk is filling up, no backup was made for days, or a certificate was not renewed in time, the top of this page says so. If the installation has your email address and a mail server, you get an email, too.",
+  how: "What to do",
+  disk: (free: string, total: string) => `The disk has ${free} left of ${total}.`,
+  diskFull: "The disk is almost full.",
+  diskFullWhy:
+    "Once it is full, the database stops and nobody can use the server any more. Deal with it today.",
+  diskLow: "The disk is filling up.",
+  diskLowWhy:
+    "Once it is full, the database stops and nobody can use the server any more. Deal with it before that.",
+  diskRun: "To see what takes up the space, run this on the server:",
+  diskCommand: "sudo du -xh --max-depth=2 /opt/usir | sort -h | tail",
+  diskHint:
+    "The backups are in backups: once they are copied to another machine, you can delete the old ones. The files that users uploaded are in data/synapse, and the messages in data/postgres. If these are what takes up the space, give the server a larger disk; you can also lower the limits on the “Storage limits” page and shorten how long things are kept on the “Retention” page.",
+  certificate: (name: string, time: string) =>
+    `The certificate of ${name} expires ${time}; it renews itself before that.`,
+  notRenewed: (name: string, time: string) =>
+    `The certificate of ${name} expires ${time}; it was not renewed when it should have been.`,
+  certificateLate: "A certificate was not renewed.",
+  certificateWhy:
+    "The ingress proxy should have renewed these long ago, and has not. Once a certificate has expired, neither apps nor other servers can connect to its name:",
+  expires: (name: string, time: string) => `${name}: expires ${time}`,
+  certificateRun:
+    "Often the A record of the domain has changed, or the firewall does not let TCP 80 and 443 through. Run the self-check on the server: it says why it failed this time, and how to try again at once when you have fixed it:",
+  certificateCommand: "sudo /opt/usir/bin/selfcheck",
+  backup: (time: string) => `The last backup was made ${time}.`,
+  backupNever: "No backup was ever made.",
+  backupUnwatched:
+    "The setting governance.backup_days is 0, so nothing is said when one is missing.",
+  backupLate: "No backup was made for days.",
+  backupWhy: "If the server breaks or data is deleted by mistake, only a backup brings it back.",
+  backupRun: "Run this on the server to make one. If it cannot, it says why:",
+  backupCommand: "sudo /opt/usir/bin/backup --keep 7",
+  backupDaily: "To make one every day, create the file /etc/cron.d/usir-backup with this line:",
+  backupCron: "30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log",
+  backupHint:
+    "The backups are in /opt/usir/backups on the server itself, so copy them to another machine, too. If you back up in another way, such as with snapshots of your provider, set governance.backup_days to 0 on the “Settings” page to hear no more about backups.",
 } as const;
 
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */

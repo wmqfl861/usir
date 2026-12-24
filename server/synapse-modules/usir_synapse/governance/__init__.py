@@ -28,6 +28,8 @@ never keeps users' IP addresses. So far:
   servers hand over to this one, checked again against this server's copy.
 - ``letters``: at most once a day, or a few hours after the last one for harm to a minor,
   an email to the operator that new reports are waiting (``hooks.write_to_operator``).
+- ``condition``: whether this server's disk, backups and certificates need the operator, for
+  the back end's overview and for an email, where install.sh set the server up.
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what, also through the admin endpoints of ``auth``
   (``hooks.admin_action``).
@@ -66,7 +68,9 @@ report evidence, without which reports keep only the check results of their evid
 ``directory_assertion_key`` or ``directory_assertion_key_path`` (base64, an Ed25519
 seed of 32 bytes), only on the official server, which needs the ``directory`` section;
 with it ``directory_console_url``, the directory's address as the backend's browser
-reaches it, by default the ``url`` of the ``directory`` section.
+reaches it, by default the ``url`` of the ``directory`` section; ``watch_host``, on a
+server that install.sh set up, the names that the ingress proxy on this machine has
+certificates for: with it, the module watches the machine (``condition``).
 
 Tables start with ``usir_governance_``; upgrade scripts go in ``migrations/`` (see
 ``usir_synapse.common.migrations``). Talks to other sub-packages only through ``common``.
@@ -76,7 +80,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -107,6 +111,8 @@ from usir_synapse.governance.communities import TASK as CLOSURES_TASK
 from usir_synapse.governance.communities import TASK_INTERVAL_MS as CLOSURES_INTERVAL_MS
 from usir_synapse.governance.communities import CommunitiesAdmin
 from usir_synapse.governance.communities import define_tunables as define_community_tunables
+from usir_synapse.governance.condition import Condition, eyes
+from usir_synapse.governance.condition import define_tunables as define_condition_tunables
 from usir_synapse.governance.console import ConsoleResource, register_console
 from usir_synapse.governance.evidence import EvidenceKey
 from usir_synapse.governance.files import Files
@@ -268,6 +274,7 @@ class Governance:
         evidence_key: EvidenceKey | None = None,
         assertion_key: AssertionKey | None = None,
         directory_console_url: str | None = None,
+        watch_host: Sequence[str] = (),
     ) -> None:
         self.ctx = ctx
         self.admin_ui_dir = admin_ui_dir
@@ -286,6 +293,7 @@ class Governance:
         define_community_tunables(ctx.tunables)
         define_report_tunables(ctx.tunables)
         define_letter_tunables(ctx.tunables)
+        define_condition_tunables(ctx.tunables)
         define_kept_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
@@ -473,6 +481,14 @@ class Governance:
             else None,
             ctx.clock_ms,
         )
+        self.condition = Condition(
+            ctx.api.server_name,
+            ctx.hooks.write_to_operator,
+            ctx.tunables,
+            ctx.api,
+            eyes(ctx.api, files, watch_host) if watch_host else None,
+            ctx.clock_ms,
+        )
 
     def _start_sweep(self, _entry: str) -> None:
         self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep)
@@ -516,6 +532,7 @@ class Governance:
         self.media_admin.register(self.ctx.router)
         self.announcements_admin.register(self.ctx.router)
         self.actions_admin.register(self.ctx.router)
+        self.condition.register(self.ctx.router)
         self.ctx.server_info.provide("announcements", self.announcements.published, owner=OWNER)
         self.reports_api.register(self.ctx.router)
         for route, handler in (
@@ -562,6 +579,7 @@ class Governance:
             self.ctx.tasks.every(HANDOVER_TASK, HANDOVER_INTERVAL_MS, self.handovers.run)
             self.ctx.tasks.every(CLOSURES_TASK, CLOSURES_INTERVAL_MS, self.communities_admin.run)
             self.letters.start(self.ctx.tasks)
+            self.condition.start(self.ctx.tasks)
             # Announcements a restart interrupted go on now, with new tokens.
             self.handovers.kick()
 
@@ -577,6 +595,7 @@ OPTIONS = frozenset(
         "directory_assertion_key",
         "directory_assertion_key_path",
         "directory_console_url",
+        "watch_host",
     }
 )
 
@@ -589,11 +608,14 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
             f"usir_synapse.governance has no options {unknown}; it takes:"
             " admin_ui_dir, evidence_key_path (or evidence_key),"
             " directory_assertion_key_path (or directory_assertion_key),"
-            " directory_console_url"
+            " directory_console_url, watch_host"
         )
     admin_ui_dir = config.get("admin_ui_dir")
     if admin_ui_dir is not None and not isinstance(admin_ui_dir, str):
         raise ValueError("governance.admin_ui_dir must be the path of a directory")
+    watch_host = config.get("watch_host", [])
+    if not isinstance(watch_host, list) or not all(n and isinstance(n, str) for n in watch_host):
+        raise ValueError("governance.watch_host must be a list of host names")
     evidence_key = EvidenceKey.from_config(config)
     assertion_key = AssertionKey.from_config(config)
     governance = Governance(
@@ -602,6 +624,7 @@ def setup(ctx: ModuleContext, config: Mapping[str, Any]) -> Governance:
         evidence_key=evidence_key,
         assertion_key=assertion_key,
         directory_console_url=config.get("directory_console_url"),
+        watch_host=watch_host,
     )
     governance.register()
     return governance
