@@ -105,11 +105,13 @@ impl OwnProfile {
     }
 
     /// The account joined the community again. What it wants to show may
-    /// have changed while it was out, and every room shows the global
-    /// profile.
-    pub(super) fn joined_again(&mut self) {
+    /// have changed while it was out, and the rooms that it joins show the
+    /// global profile: all of them, unless it `stayed` in a channel.
+    pub(super) fn joined_again(&mut self, stayed: bool) {
         self.known = false;
-        self.former = RoomProfile::default();
+        if !stayed {
+            self.former = RoomProfile::default();
+        }
     }
 
     /// This device keeps nothing about it.

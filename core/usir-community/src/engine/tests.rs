@@ -296,6 +296,20 @@ impl Community {
             .unwrap();
     }
 
+    /// So many wait that the status names none of those here.
+    async fn write_status_of_too_many(&self) {
+        let mut status = self
+            .service
+            .state(&self.space, events::STATUS, "")
+            .await
+            .unwrap()
+            .unwrap();
+        status["pending_invites"] = json!([]);
+        status["pending_total"] = json!(101);
+        let event = StateEvent::new(events::STATUS, status);
+        self.service.send_state(&self.space, event).await.unwrap();
+    }
+
     /// The server shows these settings from now on.
     async fn show_settings(&self, settings: StateEvent) {
         self.service.send_state(&self.space, settings).await.unwrap();
@@ -2007,11 +2021,7 @@ async fn the_fallback_accepts_invitations_to_channels_it_learns_of() {
 async fn the_fallback_counts_on_a_list_that_shows_everyone() {
     let c = Community::new("approval").await;
     let (dave, ..) = waits_a_day(&c, "dave").await;
-    let mut status = c.service.state(&c.space, events::STATUS, "").await.unwrap().unwrap();
-    status["pending_invites"] = json!([]);
-    status["pending_total"] = json!(101);
-    let event = StateEvent::new(events::STATUS, status);
-    c.service.send_state(&c.space, event).await.unwrap();
+    c.write_status_of_too_many().await;
     dave.engine.tick().await.unwrap();
     assert!(matches!(dave.access(&c, "general"), ChannelAccess::Joined { .. }));
 }

@@ -10,7 +10,7 @@ use super::*;
 /// community, and, while there is something in it, one keyed `device/` and
 /// the same ID, with what this device has at hand. A backup or a new phone
 /// takes only the first along, and those keyed `person/`, of the people
-/// whose messages the device has ([`Engine::keep_people`]).
+/// whose messages the device has ([`Engine::keep_people`]) or who are banned.
 pub const ARCHIVE_MODULE: &str = "community";
 
 pub(super) const RECORD_PREFIX: &str = "space/";
