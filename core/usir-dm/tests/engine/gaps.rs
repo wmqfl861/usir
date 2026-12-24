@@ -208,6 +208,7 @@ fn an_earlier_absence_waits_until_the_later_one_is_made_up_for() {
 fn what_is_missing_is_known_after_the_app_ended() {
     let (mut world, mut alice, bob, chat) = talking();
     world.send(&bob, &chat, "0").unwrap();
+    world.pass(SECOND);
     // Nothing of Bob is in the next sync itself.
     count(&mut world, &alice, &chat, 1, TIMELINE_LIMIT + 1);
     let _gate = alice.network.hold(Call::FillGap);

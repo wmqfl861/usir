@@ -50,6 +50,7 @@ pub enum Call {
     Leave,
     Nudge,
     ReadPushRule,
+    ReadRecord,
     Redact,
     RemovePushRule,
     SendMessage,
@@ -189,6 +190,9 @@ pub struct Network {
     /// The devices of others that the list of this one lacks, and until how
     /// many of its syncs are over.
     unlisted: Arc<Mutex<BTreeMap<DeviceKey, usize>>>,
+    /// The rooms of the account that the server does not tell this phone of,
+    /// with what the syncs would have brought.
+    hidden: Arc<Mutex<BTreeMap<RoomId, Vec<SyncItem>>>>,
     mail: Arc<Mutex<Mail>>,
     rooms: Arc<Mutex<Rooms>>,
     /// What the engine put into rooms and their account data.
@@ -204,6 +208,20 @@ pub struct Network {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap()
+}
+
+/// The room that `item` is about.
+fn room_of(item: &SyncItem) -> Option<&RoomId> {
+    match item {
+        SyncItem::Timeline(event) | SyncItem::State(event) => Some(&event.room_id),
+        SyncItem::Gap { room_id, .. }
+        | SyncItem::Gone { room_id }
+        | SyncItem::Invited { room_id, .. }
+        | SyncItem::Knocked { room_id }
+        | SyncItem::Members { room_id }
+        | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
+        SyncItem::KeyRuleAlert(_) | SyncItem::OwnDevices | SyncItem::ToDevice(_) => None,
+    }
 }
 
 impl Network {
@@ -222,6 +240,7 @@ impl Network {
             other_creator: Mutex::default(),
             logged_out,
             unlisted: Arc::default(),
+            hidden: Arc::default(),
             mail: Arc::default(),
             rooms: Arc::default(),
             in_rooms: Mutex::default(),
@@ -237,6 +256,7 @@ impl Network {
         Self {
             online: AtomicBool::new(before.is_online()),
             unlisted: before.unlisted.clone(),
+            hidden: before.hidden.clone(),
             mail: before.mail.clone(),
             rooms: before.rooms.clone(),
             copies: before.copies.clone(),
@@ -317,6 +337,13 @@ impl Network {
             *syncs -= 1;
             *syncs > 0
         });
+        let mut hidden = lock(&self.hidden);
+        for item in items {
+            if let Some(held_back) = room_of(item).and_then(|room| hidden.get_mut(room)) {
+                held_back.push(item.clone());
+            }
+        }
+        drop(hidden);
         self.learn_rooms(items);
     }
 
@@ -324,6 +351,17 @@ impl Network {
     /// `syncs` of its syncs are over.
     pub fn list_late(&self, device: DeviceKey, syncs: usize) {
         lock(&self.unlisted).insert(device, syncs);
+    }
+
+    /// The server does not tell this phone that the account is in `room`.
+    pub fn hide(&self, room: RoomId) {
+        lock(&self.hidden).entry(room).or_default();
+    }
+
+    /// The next sync brings `room` and what happened there.
+    pub fn show(&self, room: &RoomId) {
+        let held_back = lock(&self.hidden).remove(room).expect("it was hidden");
+        held_back.iter().for_each(|item| self.make_up(item));
     }
 
     /// From now on the server gives the member list of a room also to an
@@ -338,15 +376,17 @@ impl Network {
     }
 
     fn learn_rooms(&self, items: &[SyncItem]) {
-        let mut rooms = lock(&self.rooms);
+        let (mut rooms, hidden) = (lock(&self.rooms), lock(&self.hidden));
         for item in items {
             let room = match item {
                 SyncItem::Timeline(event) | SyncItem::State(event) => &event.room_id,
                 SyncItem::Invited { room_id, .. } => room_id,
                 _ => continue,
             };
-            rooms.known.insert(room.clone());
-            rooms.synced.insert(room.clone());
+            if !hidden.contains_key(room) {
+                rooms.known.insert(room.clone());
+                rooms.synced.insert(room.clone());
+            }
         }
     }
 
@@ -583,6 +623,11 @@ impl MatrixGateway for Network {
         self.pass(Call::CompleteMembers, list).await
     }
 
+    async fn room_account_data(&self, room: &RoomId, event_type: &str) -> Result<Option<Value>> {
+        let read = self.matrix.room_account_data(room, event_type);
+        self.pass(Call::ReadRecord, read).await
+    }
+
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
         lock(&self.in_rooms).push(content.clone());
         let write = self.matrix.set_room_account_data(room, event_type, content);
@@ -598,8 +643,9 @@ impl MatrixGateway for Network {
     fn subscribe(&self) -> BoxStream<'static, SyncItem> {
         let (listener, made_up) = mpsc::unbounded();
         lock(&self.listeners).push(listener);
-        let mail = self.mail.clone();
-        let items = MatrixGateway::subscribe(self.matrix.as_ref());
+        let (mail, hidden) = (self.mail.clone(), self.hidden.clone());
+        let is_shown = move |item: &SyncItem| !room_of(item).is_some_and(|room| lock(&hidden).contains_key(room));
+        let items = MatrixGateway::subscribe(self.matrix.as_ref()).filter(move |item| ready(is_shown(item)));
         let items = items.filter_map(move |item| ready(lock(&mail).on_sync(item)));
         stream::select(items, made_up).boxed()
     }
@@ -686,10 +732,6 @@ impl MatrixGateway for Network {
         unused()
     }
 
-    async fn room_account_data(&self, _: &RoomId, _: &str) -> Result<Option<Value>> {
-        unused()
-    }
-
     async fn profile_field(&self, _: &UserId, _: &str) -> Result<Option<Value>> {
         unused()
     }
@@ -723,6 +765,14 @@ impl IdentityProvider for Network {
 
     async fn seal(&self, ctx: &str, room: &RoomId, record: &Value) -> Result<Value> {
         self.identity.seal(ctx, room, record).await
+    }
+
+    async fn unseal(&self, ctx: &str, room: &RoomId, sealed: &Value) -> Result<Unsealed> {
+        self.identity.unseal(ctx, room, sealed).await
+    }
+
+    async fn remember_peer_record(&self, user: &UserId, record: &RecordedIdentity) -> Result<RecordOutcome> {
+        self.identity.remember_peer_record(user, record).await
     }
 
     async fn last_check(&self, user: &UserId) -> Result<Option<IdentityCheck>> {
@@ -779,10 +829,6 @@ impl IdentityProvider for Network {
         unused()
     }
 
-    async fn remember_peer_record(&self, _: &UserId, _: &RecordedIdentity) -> Result<RecordOutcome> {
-        unused()
-    }
-
     async fn recovery_secret(&self) -> Result<RecoverySecret> {
         unused()
     }
@@ -792,10 +838,6 @@ impl IdentityProvider for Network {
     }
 
     async fn receive_record_key(&self, _: &RecoverySecret) -> Result<()> {
-        unused()
-    }
-
-    async fn unseal(&self, _: &str, _: &RoomId, _: &Value) -> Result<Unsealed> {
         unused()
     }
 }

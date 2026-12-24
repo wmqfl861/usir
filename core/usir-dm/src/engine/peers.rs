@@ -8,13 +8,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use usir_types::identity::{IdentityCheck, IdentityEvent};
 use usir_types::matrix::TimelineGap;
-use usir_types::{ConversationId, UserId};
+use usir_types::{ConversationId, Timestamp, UserId};
 
 use super::Registered;
+use super::found::FoundRoom;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Chat, ChatState, OtherAccount, Registration, Standing, accepted_declaration, is_updating};
 use crate::delivery::Delivery;
+use crate::events::clock_after;
 
 /// How long a check of an identity holds while nothing hints at a change:
 /// each one tells the server that this phone looks at the account.
@@ -89,11 +91,12 @@ impl Core {
     }
 
     /// Whether the user may have had a chat with `user` of which this phone
-    /// has no registration.
+    /// has no registration, or none yet.
     fn may_have_known(&self, user: &UserId) -> bool {
         let is_it = |other: &OtherAccount| other.user_id == *user;
         let can_be = |chat: &Chat| !chat.has_peer() && chat.others.iter().any(is_it);
-        self.known.contains_key(user) || self.chats.values().any(can_be)
+        let was_found = |found: &FoundRoom| found.accounts.iter().flatten().any(|account| account == user);
+        self.known.contains_key(user) || self.chats.values().any(can_be) || self.found.values().any(was_found)
     }
 
     /// The chats with `peer` go by the same identity, and hide the address
@@ -149,34 +152,23 @@ impl Core {
                 declaration_ts,
                 in_person: _,
             } => {
+                // Later than what it takes the place of, whichever phone
+                // registered that and whatever its clock said.
+                let before = self.registered(&user_id).map(|before| before.updated);
                 let registration = Registration {
                     master_key,
                     declared: chain_end.zip(declaration_ts),
                     confirmed: true,
-                    updated: self.now(),
+                    updated: clock_after(before.unwrap_or(Timestamp::UNIX_EPOCH), self.now()),
                 };
                 self.confirmed(&user_id, registration).await;
             }
             IdentityEvent::DevicesChanged { user_id } => self.look_again(&user_id),
-            IdentityEvent::RecordKeyChanged => self.write_records_again(),
+            IdentityEvent::RecordKeyChanged => {
+                self.tasks.schedule(Task::FindRecordKey, self.now());
+            }
             // About this account, not about a peer.
             IdentityEvent::UpdateNeeded => {}
-        }
-    }
-
-    /// This phone seals with another record key from now on, and the peer
-    /// records on the server do not open with it: every one is written again,
-    /// from what this phone registered. One that is on its way may have been
-    /// sealed before.
-    fn write_records_again(&mut self) {
-        let now = self.now();
-        self.record_keys += 1;
-        for (id, chat) in &mut self.chats {
-            if chat.state != ChatState::Incoming {
-                chat.record_due = true;
-                self.unsaved.insert(Kept::Chat(id.clone()));
-                self.tasks.schedule(Task::WriteRecord(id.clone()), now);
-            }
         }
     }
 

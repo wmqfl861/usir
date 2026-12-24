@@ -337,6 +337,19 @@ pub(crate) struct Chat {
     /// The peer record on the server is older than the registration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_due: bool,
+    /// The chat came with a backup, and this phone has not compared it with
+    /// the peer record yet: the user may have confirmed the peer again since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_unread: bool,
+    /// The next record also takes the place of one that another record key
+    /// sealed. Only since this phone has the key that it has: one of another
+    /// phone may be sealed with a later one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reseal: bool,
+    /// This phone found the chat on the server, and lacks what was in it
+    /// before. A backup that comes later brings that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_found: bool,
     /// This chat's own choice for "never through the server"; `None` follows
     /// the default of all chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -413,6 +426,9 @@ impl Chat {
             looked: None,
             accepted: false,
             record_due: false,
+            record_unread: false,
+            reseal: false,
+            is_found: false,
             never_server: None,
             hide_ip: None,
             policy,
@@ -425,6 +441,42 @@ impl Chat {
             gaps: Vec::new(),
             nudged: Vec::new(),
         }
+    }
+
+    /// A chat that the user had before this phone, as the server has it. The
+    /// last thing in it was `at` that time.
+    pub fn found(
+        room_id: RoomId,
+        peer: UserId,
+        state: ChatState,
+        registration: Option<Registration>,
+        at: Timestamp,
+        policy: Policy,
+    ) -> Self {
+        let request = ChatRequest {
+            note: None,
+            source: None,
+            at,
+        };
+        let is_lost = registration.is_none();
+        let mut chat = Self::new(room_id, peer, state, registration, request, policy);
+        chat.stand_at(state);
+        chat.room_checked = true;
+        chat.checked = Timestamp::UNIX_EPOCH;
+        chat.reseal = is_lost;
+        chat.is_found = true;
+        chat
+    }
+
+    /// The members of the room say that a chat from before this phone is in
+    /// `state`. The note of a request that still waits is lost.
+    pub fn stand_at(&mut self, state: ChatState) {
+        self.state = state;
+        self.request = (state == ChatState::Requested).then(|| ChatRequest {
+            note: None,
+            source: None,
+            at: self.last_activity,
+        });
     }
 
     /// The conversation of the direct chat in `room_id`.
@@ -480,6 +532,12 @@ impl Chat {
         Some(PeerRecord::new(self.room_id.clone(), self.peer.clone(), registration))
     }
 
+    /// Whether the peer record on the server may say what this phone does not
+    /// know.
+    pub fn waits_for_record(&self) -> bool {
+        self.state != ChatState::Incoming && (self.registration.is_none() || self.record_unread)
+    }
+
     /// Goes by `registration` from now on. Gives whether that is another
     /// identity than before.
     pub fn go_by(&mut self, registration: Registration) -> bool {
@@ -505,19 +563,28 @@ impl Chat {
     /// Takes in what a backup has of the same chat. What this phone has
     /// stays, but for how far the chat came: a request may still wait here
     /// whose answer the other phone got.
+    ///
+    /// When this phone only found the chat on the server, the backup knows
+    /// better how far it came and what the request said. What changed since,
+    /// the members of the room say again at the next start.
     pub fn take_in(&mut self, theirs: Self) {
         let stage = |state| match state {
             ChatState::Requested | ChatState::Incoming => 0,
             ChatState::Declined => 1,
             ChatState::Active | ChatState::PeerLeft => 2,
         };
-        if stage(self.state) < stage(theirs.state) {
+        let is_new = self.is_found && !theirs.is_found;
+        if is_new || stage(self.state) < stage(theirs.state) {
+            // There is a peer record only of what the user accepted.
+            self.accepted = theirs.state == ChatState::Incoming && self.registration.is_some();
             self.state = theirs.state;
             self.server_blocked = theirs.server_blocked;
             self.request = theirs.request;
             self.requested = theirs.requested;
-            self.accepted = false;
+            self.requested_from = theirs.requested_from;
+            self.looked = theirs.looked;
         }
+        self.is_found &= theirs.is_found;
         self.room_checked |= theirs.room_checked;
         self.record_due |= theirs.record_due;
         if let Some(registration) = theirs.registration {
@@ -539,7 +606,7 @@ impl Chat {
         self.display_name = self.display_name.take().or(theirs.display_name);
         // Without a choice of its own the chat follows the default of this
         // phone, and an old choice against that lifts nothing.
-        let strict = |choice: Option<bool>| choice.filter(|on| *on);
+        let strict = |choice: Option<bool>| choice.filter(|on| is_new || *on);
         self.never_server = self.never_server.or(strict(theirs.never_server));
         self.hide_ip = self.hide_ip.or(strict(theirs.hide_ip));
         if self.policy.clock < theirs.policy.clock {
@@ -634,7 +701,20 @@ fn first_of(mut members: Vec<&Member>) -> Vec<OtherAccount> {
     first.collect()
 }
 
-fn membership(members: &[Member], user: &UserId) -> Option<Membership> {
+/// Where a chat stands whose peer is one of these accounts, by what they are
+/// in its room. `own` when this account started it.
+pub(crate) fn state_by<'a>(peers: impl Iterator<Item = &'a Member> + Clone, own: bool) -> ChatState {
+    let has = |membership| peers.clone().any(|peer| peer.membership == membership);
+    if has(Membership::Join) {
+        ChatState::Active
+    } else if own && has(Membership::Invite) {
+        ChatState::Requested
+    } else {
+        ChatState::PeerLeft
+    }
+}
+
+pub(crate) fn membership(members: &[Member], user: &UserId) -> Option<Membership> {
     members.iter().find(|m| m.user_id == *user).map(|m| m.membership)
 }
 

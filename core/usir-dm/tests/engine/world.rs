@@ -303,12 +303,16 @@ impl World {
         let client = self.second_device(&old.client);
         self.close(&mut old);
         let new = self.phone_with(client, true, Arc::new(backup));
+        self.retire(&old, others);
+        new
+    }
+
+    fn retire(&mut self, old: &Phone, others: &[&Phone]) {
         self.log_out(&old.client);
         for other in others {
             other.identity.devices_changed(&old.user);
         }
         self.run();
-        new
     }
 
     /// The rows that a backup of `phone` has.
@@ -356,6 +360,16 @@ impl World {
     /// next sync.
     pub fn blank_phone(&mut self, old: Phone, others: &[&Phone]) -> Phone {
         self.replace_phone(old, Disk::default(), others)
+    }
+
+    /// The same, while the account's record key has not come to the new phone
+    /// yet: as long as the user has not entered the recovery key there.
+    pub fn locked_phone(&mut self, mut old: Phone, others: &[&Phone]) -> Phone {
+        let client = self.second_device(&old.client);
+        self.close(&mut old);
+        let new = self.phone_without_record_key(client);
+        self.retire(&old, others);
+        new
     }
 
     /// Another phone of the user of `first`, with what that one has in the
@@ -925,11 +939,11 @@ impl World {
     }
 
     /// The master key that `phone` registered the peer of `chat` with, once
-    /// the archive has the chat.
+    /// the archive has the chat; `None` also when the registration is lost.
     pub fn registered(&mut self, phone: &Phone, chat: &ConversationId) -> Option<MasterKey> {
         let (disk, chat) = (phone.disk.clone(), chat.clone());
         let record = self.call(async move { disk.conversation(&chat).await.unwrap() })?;
-        Some(serde_json::from_value(record.data["registration"]["master_key"].clone()).unwrap())
+        serde_json::from_value(record.data["registration"]["master_key"].clone()).ok()
     }
 
     /// The key of the device that `client` is.
@@ -1061,11 +1075,22 @@ impl World {
         self.call(async move { disk.commit(vec![Mutation::SetSetting { key, value }]).await.unwrap() });
     }
 
-    /// The records of the engine in the archive of `phone` under `prefix`.
+    /// The chats that `phone` found on the server, and that it has nothing of
+    /// from before.
+    pub fn found(&mut self, phone: &Phone) -> BTreeSet<ConversationId> {
+        let disk = phone.disk.clone();
+        let chats = self.call(async move { disk.conversations().await.unwrap() });
+        let found = chats.into_iter().filter(|chat| chat.data["is_found"] == true);
+        found.map(|chat| chat.id).collect()
+    }
+
+    /// The records of the engine in the archive of `phone` under `prefix`,
+    /// but for the two about the phone itself.
     pub fn kept(&mut self, phone: &Phone, prefix: &str) -> Vec<String> {
         let (disk, prefix) = (phone.disk.clone(), prefix.to_owned());
         let records = self.call(async move { disk.records("dm", &prefix).await.unwrap() });
-        records.into_iter().map(|(key, _)| key).collect()
+        let keys = records.into_iter().map(|(key, _)| key);
+        keys.filter(|key| key != "device" && key != "record_key").collect()
     }
 }
 

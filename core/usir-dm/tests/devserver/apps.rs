@@ -632,19 +632,22 @@ impl App {
         }
     }
 
-    /// Waits until this side's server has nothing left of what an event says.
+    /// Waits until this side's server has the event, and nothing left of what
+    /// it says.
     async fn deleted(&self, chat: &ConversationId, event: &str) {
         let room = encode(room_of(chat).as_str());
         let path = format!("/_matrix/client/v3/rooms/{room}/event/{}", encode(event));
         let deadline = DevClock.now().saturating_add(STEP);
         loop {
-            let event = self.phone.server.get_json(&path, &self.phone.token()).await;
-            if event.expect("the event is there")["content"] == json!({}) {
-                return;
+            match self.phone.server.get_json(&path, &self.phone.token()).await {
+                Ok(event) if event["content"] == json!({}) => return,
+                Ok(_) => {}
+                // The other server has not passed it on yet.
+                Err(error) => assert_eq!(error.kind, ErrorKind::NotFound, "{path}: {error:?}"),
             }
             assert!(
                 DevClock.now() < deadline,
-                "the server of {} still has {path}",
+                "the server of {} still has {path}, or never got it",
                 self.phone.id
             );
             DevClock.sleep(Duration::from_millis(200)).await;

@@ -5,6 +5,7 @@
 
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use usir_types::archive::TimelineNote;
 use usir_types::matrix::{KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, SyncItem};
 use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError};
@@ -13,7 +14,7 @@ use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Change, Chat, ChatRequest, ChatState, candidates, has_left, others};
-use crate::events::{POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
+use crate::events::{PEER_RECORD, POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
 
 fn is_membership(event: &RoomEvent, membership: &str) -> bool {
     event.content["membership"] == membership
@@ -43,9 +44,19 @@ impl Core {
         match item {
             SyncItem::Timeline(event) | SyncItem::State(event) => {
                 let room = &event.room_id;
-                self.invites.contains_key(room) || self.knows(room)
+                self.invites.contains_key(room) || self.knows(room) || self.is_of_found(event)
             }
-            SyncItem::Gone { room_id: room } => self.knows(room),
+            SyncItem::Gone { room_id: room } => self.knows(room) || self.found.contains_key(room),
+            SyncItem::RoomAccountData {
+                room_id,
+                event_type,
+                content,
+            } => {
+                let chat = self.chats.get(&Chat::id_of(room_id));
+                let is_of_use = chat.is_none_or(Chat::waits_for_record);
+                // It is empty once it was deleted.
+                event_type == PEER_RECORD && *content != json!({}) && is_of_use
+            }
             SyncItem::Gap { room_id, .. } | SyncItem::Members { room_id } => {
                 self.chats.contains_key(&Chat::id_of(room_id))
             }
@@ -53,11 +64,16 @@ impl Core {
                 matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY | RECALL)
             }
             SyncItem::Invited { .. } | SyncItem::KeyRuleAlert(_) => true,
-            SyncItem::Knocked { .. } | SyncItem::RoomAccountData { .. } | SyncItem::OwnDevices => false,
+            SyncItem::Knocked { .. } | SyncItem::OwnDevices => false,
         }
     }
 
     pub async fn on_item(&mut self, item: SyncItem) {
+        match &item {
+            SyncItem::Timeline(event) => self.on_event_of_found(event, true),
+            SyncItem::State(event) => self.on_event_of_found(event, false),
+            _ => {}
+        }
         match item {
             SyncItem::Invited {
                 room_id,
@@ -71,6 +87,7 @@ impl Core {
             SyncItem::Timeline(event) => self.on_message(&event).await,
             SyncItem::Gap { room_id, gap } => self.on_gap(&Chat::id_of(&room_id), gap),
             SyncItem::Gone { room_id } => self.out_of(&room_id),
+            SyncItem::RoomAccountData { room_id, .. } => self.on_peer_record(&room_id),
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
             SyncItem::ToDevice(event) => self.on_note(event).await,
             SyncItem::Members { room_id } | SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
@@ -85,7 +102,6 @@ impl Core {
             SyncItem::Invited { inviter: None, .. }
             | SyncItem::Knocked { .. }
             | SyncItem::State(_)
-            | SyncItem::RoomAccountData { .. }
             | SyncItem::OwnDevices
             | SyncItem::KeyRuleAlert(KeyRuleAlert::CreatorDevice { .. } | KeyRuleAlert::OutsideCommunity { .. }) => {}
         }
@@ -103,6 +119,7 @@ impl Core {
             self.forget_invite(&event.room_id);
             if !is_membership(event, "join") {
                 self.forget_set_aside(&event.room_id);
+                self.forget_found(&event.room_id);
             }
         }
     }
@@ -138,6 +155,7 @@ impl Core {
     /// Takes in a new chat and what follows from it.
     pub async fn add(&mut self, mut chat: Chat) -> ConversationId {
         let (id, peer) = (chat.id(), chat.peer.clone());
+        self.forget_found(&chat.room_id);
         // Whether to hide the address is a choice about the peer.
         let others = self.with_peer(&peer);
         if let Some(choice) = others.iter().find_map(|other| self.chats[other].hide_ip) {
@@ -182,6 +200,7 @@ impl Core {
     /// until the archive has it.
     pub async fn on_synced(&mut self, saved: oneshot::Sender<()>) {
         self.place_rooms().await;
+        self.place_found().await;
         self.look_for_strangers();
         self.synced.push(saved);
     }
@@ -232,6 +251,7 @@ impl Core {
         if has_left(&self.me, &members) {
             self.forget_invite(room);
             self.forget_set_aside(room);
+            self.forget_found(room);
         }
         let id = &Chat::id_of(room);
         let Some(chat) = self.chats.get(id) else {
@@ -287,13 +307,14 @@ impl Core {
         let request = chat.request.take();
         chat.requested.clear();
         chat.last_activity = now;
-        let peer = chat.peer.clone();
+        let (peer, is_found) = (chat.peer.clone(), chat.is_found);
         self.tasks.cancel(&Task::SendRequest(id.clone()));
         self.unsaved.insert(Kept::Chat(id.clone()));
         self.rules_due.insert(id.clone());
         self.answered(&peer);
-        if before != ChatState::Requested {
-            // The request brought those of the account that asked.
+        if before != ChatState::Requested || is_found {
+            // The request brought those of the account that asked, but not
+            // those of a new phone that found it on the server.
             self.tell_settings(id);
         }
         self.open_line(id);
@@ -426,6 +447,7 @@ impl Core {
         for task in [
             Task::SendRequest(id.clone()),
             Task::WriteRecord(id.clone()),
+            Task::ReadRecord(id.clone()),
             Task::Accept(id.clone()),
         ] {
             self.tasks.cancel(&task);

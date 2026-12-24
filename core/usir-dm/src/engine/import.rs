@@ -14,10 +14,12 @@
 //!   phone, face to face, hands over its messages, and they go on by
 //!   themselves.
 //! - A chat that this phone is leaving does not come back, and an account
-//!   that the user blocked on either phone stays blocked.
+//!   that the user blocked on either phone stays blocked. One that the other
+//!   phone was leaving stays only if the user has gone on with it here.
 //! - Of a chat that is new to this phone, all that the server has is missing
 //!   ([`super::gaps`]), also what the syncs of this phone brought before the
-//!   backup came.
+//!   backup came. The same goes for one that this phone found on the server
+//!   ([`super::found`]): the backup brings the keys for what was in it.
 //!
 //! The engine is not running meanwhile. Its next start brings together what
 //! came in several parts, and drops what an import that ended early left
@@ -27,12 +29,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::json;
-use usir_types::archive::{ArchiveRow, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation};
+use usir_types::archive::{
+    ArchiveRow, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation, Window,
+};
 use usir_types::matrix::TimelineGap;
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use super::Block;
+use super::found::{FoundRoom, RecordKey, ThisDevice, is_bare};
 use super::incoming::{Invite, Waiting};
 use super::messages::Later;
 use super::peers::Known;
@@ -40,6 +44,10 @@ use super::rooms::Leaving;
 use super::state::{Core, Entry, keys_where};
 use crate::chat::{Chat, ChatState};
 use crate::delivery::{Delivery, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Saved};
+
+/// How many of the last messages say whether the user has gone on with a chat:
+/// the lines between them do not count.
+const LAST_FEW: usize = 20;
 
 /// Takes in the rows of the direct chats, from a backup file and from the old
 /// phone alike.
@@ -152,20 +160,39 @@ impl Import<'_> {
         if key.starts_with(Known::PREFIX) {
             return self.known(key, &value).await;
         }
+        let is_about_that_phone = entry::<ThisDevice>(&key, &value).is_some()
+            || entry::<RecordKey>(&key, &value).is_some()
+            || entry::<FoundRoom>(&key, &value).is_some();
+        if is_about_that_phone {
+            return Ok(true);
+        }
         let leaving = entry::<Leaving>(&key, &value);
         let fits = leaving.is_some()
             || entry::<Block>(&key, &value).is_some()
             || entry::<Invite>(&key, &value).is_some()
             || entry::<Later>(&key, &value).is_some()
             || entry::<Waiting>(&key, &value).is_some();
-        let has_chat = match leaving {
-            Some(Leaving { room_id, .. }) => self.archive.conversation(&Chat::id_of(&room_id)).await?.is_some(),
-            None => false,
+        let is_over = match leaving {
+            Some(leaving) => !self.goes_on(&leaving).await?,
+            None => true,
         };
-        if fits && !has_chat && self.at(&key).await?.is_none() {
+        if fits && is_over && self.at(&key).await?.is_none() {
             self.records.insert(key, value);
         }
         Ok(fits)
+    }
+
+    /// Whether this phone has the chat that the other one was `leaving`, and
+    /// not only because the server still had it.
+    async fn goes_on(&self, leaving: &Leaving) -> Result<bool> {
+        let id = Chat::id_of(&leaving.room_id);
+        let Some(ours) = self.archive.conversation(&id).await? else {
+            return Ok(false);
+        };
+        let is_found = Chat::from_record(&ours).is_some_and(|chat| chat.is_found);
+        let last = self.archive.messages(&id, Window::Latest { limit: LAST_FEW }).await?;
+        let is_silent = last.iter().all(MessageRecord::is_note);
+        Ok(!is_found || !is_silent || leaving.unanswered.is_some())
     }
 
     /// Whom the user goes by without a chat.
@@ -264,17 +291,14 @@ impl Import<'_> {
         if self.at(&leaving).await?.is_some() {
             return Ok(None);
         }
-        // A backup from before the account replaced its key says nothing
-        // about whose a chat is.
-        let is_bare = |record: &ConversationRecord| record.data == json!({});
         let ours = self.archive.conversation(&theirs.id).await?;
         let ours = ours.filter(|ours| !is_bare(ours));
         let chat = match (ours.map(|ours| Chat::from_record(&ours)), Chat::from_record(&theirs)) {
             (Some(Some(ours)), Some(theirs)) if ours.is_with_another(&theirs) => return Ok(None),
             (Some(Some(mut ours)), Some(theirs)) => {
-                let was_lost = ours.registration.is_none();
+                let lacks_the_past = ours.is_found || ours.registration.is_none();
                 ours.take_in(theirs);
-                if was_lost {
+                if lacks_the_past {
                     ours.gaps = self.missing_of(&ours).await?;
                 }
                 Some(ours)
@@ -282,6 +306,7 @@ impl Import<'_> {
             (Some(Some(ours)), None) if is_bare(&theirs) => Some(ours),
             (None, Some(mut theirs)) => {
                 theirs.gaps = self.missing_of(&theirs).await?;
+                theirs.record_unread = theirs.state != ChatState::Incoming;
                 Some(theirs)
             }
             (None, None) if is_bare(&theirs) => None,
@@ -298,10 +323,10 @@ impl Import<'_> {
         Ok(Some(delivery.map_or(0, |delivery| delivery.waiting_for_user() as u64)))
     }
 
-    /// What the server has of a chat that this phone had not or did not know
-    /// the peer of. It passed over what its syncs brought of the room by now,
-    /// and no other sync brings it again. What a blocked account wrote is not
-    /// heard.
+    /// What the server has of a chat that this phone had not, or not from its
+    /// beginning. It passed over what its syncs brought of the room by now,
+    /// or could not open it, and no other sync brings it again. What a
+    /// blocked account wrote is not heard.
     async fn missing_of(&self, chat: &Chat) -> Result<Vec<TimelineGap>> {
         let block = format!("{}{}", Block::PREFIX, chat.peer);
         Ok(match self.at(&block).await? {
@@ -315,12 +340,15 @@ impl Core {
     /// Brings together what imports added in parts: the chats with the same
     /// peer. A room that is a chat by now, or was left, is no invitation any
     /// more, and an account that the user blocked on the other phone does not
-    /// ask.
+    /// ask. A chat that the user deleted there goes.
     ///
     /// Every start does this: nothing says whether there was an import.
     pub fn fit_together(&mut self) {
         for peer in self.peers() {
             self.fit_together_with(&peer);
+        }
+        for id in keys_where(&self.chats, |chat| self.leaving.contains_key(&chat.room_id)) {
+            self.remove(&id);
         }
         let is_blocked = |user: &UserId| self.blocks.contains_key(user);
         let invites = keys_where(&self.invites, |invite| {

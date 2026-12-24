@@ -22,6 +22,7 @@ use usir_types::{
 };
 
 use super::channels::{Connection, Happened};
+use super::found::{FoundRoom, RecordKey, ThisDevice};
 use super::incoming::{Declined, Invite, Waiting};
 use super::jobs::{Done, Finding, Outcome, Remote, may_have_arrived};
 use super::messages::{Later, Phones, Settings, Stranger};
@@ -40,9 +41,8 @@ const SAVE_AGAIN: Duration = Duration::from_secs(5);
 /// How often a waiting request looks for a new phone of the peer. This phone
 /// shares no room with the peer yet, so nothing tells it.
 const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often a task that was given up is tried once more, such as writing a
-/// peer record, for which the account's record key may not have come to this
-/// phone yet.
+/// How often a task that was given up is tried once more, such as finding out
+/// the account's record key, which may not have come to this phone yet.
 const ONCE_MORE: Duration = Duration::from_secs(60 * 60);
 
 /// Something that the archive keeps as a record of the module.
@@ -131,6 +131,10 @@ pub(super) enum Kept {
     Declined(UserId),
     Known(UserId),
     Later(ConversationId, EventId),
+    Found(RoomId),
+    /// [`ThisDevice`].
+    Device,
+    RecordKey,
 }
 
 /// The answer to a call, given once what it did is saved.
@@ -234,8 +238,16 @@ pub(super) struct Core {
     /// The app is open.
     pub foreground: bool,
     pub network: NetworkState,
-    /// How often the account got another record key while the engine runs.
-    pub record_keys: u64,
+    /// Rooms that may be chats of the user which this phone does not have.
+    pub found: BTreeMap<RoomId, FoundRoom>,
+    /// The first sync of this device is not over, so this phone does not know
+    /// yet which rooms the account is in.
+    pub awaits_first_sync: bool,
+    /// The record key that the peer records are sealed with, as far as this
+    /// phone knows.
+    pub record_key: Option<RecordKey>,
+    /// This phone has the account's record key, or found that there is none.
+    pub reads_records: bool,
 }
 
 impl Core {
@@ -277,7 +289,10 @@ impl Core {
             answers: Vec::new(),
             jobs: Steps::new(),
             followers: Vec::new(),
-            record_keys: 0,
+            found: BTreeMap::new(),
+            awaits_first_sync: true,
+            record_key: None,
+            reads_records: false,
         }
     }
 
@@ -328,6 +343,7 @@ impl Core {
             self.later.insert(later.key(), later);
         }
         self.read_settings().await?;
+        self.load_found(&conversations).await?;
         // Another phone or a backup may have left it otherwise.
         self.tasks.schedule(Task::KeepNudgeRule, self.now());
 
@@ -356,7 +372,7 @@ impl Core {
         Ok(())
     }
 
-    async fn read<T: Entry>(&self) -> Result<Vec<T>> {
+    pub async fn read<T: Entry>(&self) -> Result<Vec<T>> {
         let records = self.deps.archive.records(RECORD_MODULE, T::PREFIX).await?;
         // What a later version of the app wrote is left for that version.
         Ok(records
@@ -401,6 +417,12 @@ impl Core {
                     let name = format!("{id}/{event}");
                     mutations.push(record(&name, self.later.get(&key)));
                 }
+                Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
+                Kept::Device => {
+                    let device = self.device.clone();
+                    mutations.push(record("", Some(&ThisDevice { device })));
+                }
+                Kept::RecordKey => mutations.push(record("", self.record_key.as_ref())),
             }
         }
         // A chat has to be there before its messages.
@@ -546,7 +568,10 @@ impl Core {
         let remote = self.remote();
         Some(match task {
             Task::SendRequest(id) => {
-                let chat = self.chats.get(id).filter(|chat| chat.state == ChatState::Requested)?;
+                // What a request said that this phone only found on the
+                // server, nobody can say again.
+                let is_known = |chat: &&Chat| chat.state == ChatState::Requested && !chat.is_found;
+                let chat = self.chats.get(id).filter(is_known)?;
                 // The user may have withdrawn it on another phone: the first
                 // sync says so.
                 if self.blocks.contains_key(&chat.peer) || self.unknown_rooms.contains(&chat.room_id) {
@@ -585,11 +610,22 @@ impl Core {
             }
             Task::WriteRecord(id) => {
                 let chat = self.chats.get(id).filter(|chat| chat.record_due)?;
-                let record = chat.peer_record()?.to_value();
-                let registration = chat.registration.clone()?;
+                if chat.waits_for_record() {
+                    return None;
+                }
+                let (registration, record) = (chat.registration.clone()?, chat.peer_record()?);
                 remote
-                    .write_record(chat.room_id.clone(), registration, record, self.record_keys)
+                    .write_record(chat.room_id.clone(), registration, record, chat.reseal)
                     .boxed()
+            }
+            Task::ReadRecord(id) => {
+                let chat = self.chats.get(id).filter(|chat| chat.waits_for_record())?;
+                remote.read_record(chat.room_id.clone()).boxed()
+            }
+            Task::FindRecordKey => remote.find_record_key().boxed(),
+            Task::LookInto(room) => {
+                self.found.get(room)?;
+                remote.look_into(room.clone(), self.me.clone()).boxed()
             }
             Task::Leave(room) => {
                 // Before the first sync of a device its gateway takes every
@@ -735,15 +771,13 @@ impl Core {
             (Task::Accept(id), Finding::Joined(_)) => self.joined(id),
             // What the check found is all it was for.
             (Task::CheckPeer(_), Finding::Peer) => {}
-            (Task::WriteRecord(id), Finding::Record(registration, record_keys)) => {
-                if let Some(chat) = self.chats.get_mut(id) {
-                    if chat.registration.as_ref() == Some(&registration) && self.record_keys == record_keys {
-                        chat.record_due = false;
-                        self.unsaved.insert(Kept::Chat(id.clone()));
-                    } else {
-                        self.tasks.schedule(Task::WriteRecord(id.clone()), self.now());
-                    }
-                }
+            (Task::WriteRecord(id), Finding::Record(registration, kid)) => {
+                self.record_written(id, &registration, &kid);
+            }
+            (Task::ReadRecord(id), Finding::OnServer(record)) => self.on_record(id, record).await,
+            (Task::FindRecordKey, Finding::RecordKey(kid)) => self.on_record_key(kid),
+            (Task::LookInto(room), Finding::Chat(chat)) => {
+                self.looked_into(room, chat.map(|chat| *chat)).await;
             }
             (Task::Leave(room), Finding::Left) => {
                 self.leaving.remove(room);
@@ -922,7 +956,13 @@ fn record<T: Entry>(suffix: impl Display, value: Option<&T>) -> Mutation {
 fn stays_owed(task: &Task) -> bool {
     let others = matches!(
         task,
-        Task::Redact(_) | Task::WriteRecord(_) | Task::FindPhones(_) | Task::KeepNudgeRule
+        Task::Redact(_)
+            | Task::WriteRecord(_)
+            | Task::ReadRecord(_)
+            | Task::FindRecordKey
+            | Task::LookInto(_)
+            | Task::FindPhones(_)
+            | Task::KeepNudgeRule
     );
     others || task.sends_in().is_some()
 }

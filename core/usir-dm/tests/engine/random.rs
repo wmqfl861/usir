@@ -164,10 +164,10 @@ enum Op {
     /// It does not give what earlier syncs left out any more.
     RefuseGaps,
     BackUp(usize),
-    /// The user moves to a new phone, with the last backup if there is one
-    /// that has the same chats. The app takes in its rows, or the new phone
-    /// has the whole archive.
-    NewPhone(usize, Option<Import>),
+    /// The user moves to a new phone.
+    NewPhone(usize, Move),
+    /// The user enters the recovery key on a phone where it was missing.
+    Unlock(usize),
     /// The phone takes in its own last backup, under the same condition.
     Import(usize, Option<Index>),
     /// The server shows its own identity and device for the account.
@@ -176,6 +176,18 @@ enum Op {
     Forge(usize),
     /// The user confirms the identity that the phone last found.
     Confirm(usize, usize),
+}
+
+/// What a new phone gets. A backup is the last one, if that has the same chats.
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    /// The whole archive.
+    Archive,
+    /// The app takes in the rows of a backup.
+    Backup(Import),
+    /// Only what the server has. It may take a while until the account's
+    /// record key comes.
+    Server { locked: bool },
 }
 
 /// How a phone takes in a backup.
@@ -220,6 +232,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
         Call::Leave,
         Call::Nudge,
         Call::ReadPushRule,
+        Call::ReadRecord,
         Call::Redact,
         Call::RemovePushRule,
         Call::SendMessage,
@@ -384,13 +397,14 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
     let ended = || prop::option::weighted(0.3, any::<Index>());
     let from = prop_oneof![Just(ImportSource::File), Just(ImportSource::OldPhone)];
     let import = (from, any::<bool>(), ended()).prop_map(|(from, synced, ended)| Import { from, synced, ended });
+    let to = prop_oneof![
+        1 => Just(Move::Archive),
+        4 => import.prop_map(Move::Backup),
+        3 => prop::bool::weighted(0.3).prop_map(|locked| Move::Server { locked }),
+    ];
     ops.push((1, phone().prop_map(Op::BackUp).boxed()));
-    ops.push((
-        2,
-        (phone(), prop::option::weighted(0.8, import))
-            .prop_map(|(i, import)| Op::NewPhone(i, import))
-            .boxed(),
-    ));
+    ops.push((2, (phone(), to).prop_map(|(i, to)| Op::NewPhone(i, to)).boxed()));
+    ops.push((1, phone().prop_map(Op::Unlock).boxed()));
     ops.push((
         1,
         (phone(), ended()).prop_map(|(i, ended)| Op::Import(i, ended)).boxed(),
@@ -470,6 +484,13 @@ struct Run {
     blocked: BTreeSet<(usize, usize)>,
     /// The incoming requests that each phone has shown.
     incoming: [BTreeSet<ConversationId>; 3],
+    /// The chats that each phone found on the server: it has nothing of what
+    /// was in them before.
+    found: [BTreeSet<ConversationId>; 3],
+    /// Whether each user has another phone than at first, and whether the
+    /// record key is still missing on it.
+    moved_on: [bool; 3],
+    locked: [bool; 3],
     /// How many messages were written. Each says which one it is.
     written: usize,
     /// The messages that a phone took from its user, by their text, and the
@@ -553,6 +574,9 @@ impl Run {
             accepted: BTreeSet::new(),
             blocked: BTreeSet::new(),
             incoming: Default::default(),
+            found: Default::default(),
+            moved_on: [false; 3],
+            locked: [false; 3],
             written: 0,
             sent: BTreeMap::new(),
             texts: BTreeMap::new(),
@@ -788,7 +812,8 @@ impl Run {
             // The server says that the account has another identity, and a new
             // phone cannot join that one.
             Op::NewPhone(i, _) if self.impostors.iter().any(|impostor| impostor.user == self.user(i)) => {}
-            Op::NewPhone(i, import) => self.replace(i, import),
+            Op::NewPhone(i, to) => self.replace(i, to),
+            Op::Unlock(i) => self.unlock(i),
             Op::Import(i, _) if self.full[i] => {}
             Op::Import(i, ended) => self.import_again(i, ended),
             Op::Swap(i) => {
@@ -898,10 +923,11 @@ impl Run {
         self.followed[i] = None;
         self.world.restart(&mut self.phones[i]);
         let phone = &self.phones[i];
-        let leaving = self.world.kept(phone, "leaving/");
+        let kept = self.world.kept(phone, "");
         for (id, _) in self.asked.iter().filter(|(_, asker)| **asker == i) {
             let room = room_of(id);
-            let known = phone.view(id).is_some() || leaving.contains(&format!("leaving/{room}"));
+            let mut ways = ["leaving", "found"].iter().map(|kind| format!("{kind}/{room}"));
+            let known = phone.view(id).is_some() || ways.any(|key| kept.contains(&key));
             let [mine, _] = memberships(&mut self.world, phone, &room, None);
             if !known && mine == Some(Membership::Join) && self.lost.insert(id.clone()) {
                 assert!(self.was_full[i], "the restart lost {id}");
@@ -963,37 +989,110 @@ impl Run {
     }
 
     /// The user of phone `i` moves to a new one.
-    fn replace(&mut self, i: usize, import: Option<Import>) {
+    fn replace(&mut self, i: usize, to: Move) {
         // What the phone could not keep does not move along.
         self.restart(i);
         let now = self.back_up(i);
         let backup = self.last_backup(i, &now).unwrap_or(now);
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         let before = self.kept_messages(i, &ids);
+        let recorded = self.recorded(i, &ids);
         // The new phone may be unable to read what the server has from the
         // old one.
         self.miss_copies(i);
         self.old_copies[i] = self.copies_of(i);
         let old = self.phones.remove(i);
         let others: Vec<_> = self.phones.iter().collect();
-        let new = match import {
-            None => self.world.replace_phone(old, backup.disk, &others),
-            Some(_) => self.world.blank_phone(old, &others),
+        let new = match to {
+            Move::Archive => self.world.replace_phone(old, backup.disk, &others),
+            Move::Backup(_) | Move::Server { locked: false } => self.world.blank_phone(old, &others),
+            Move::Server { locked: true } => self.world.locked_phone(old, &others),
         };
         self.world.show_app(&new, self.shown[i]);
         self.phones.insert(i, new);
-        match import {
-            Some(import) => self.take_in(i, &backup.rows, import),
-            None => self.hold(i),
+        self.moved_on[i] = true;
+        self.locked[i] = matches!(to, Move::Server { locked: true });
+        match to {
+            Move::Archive => self.hold(i),
+            Move::Backup(import) => self.take_in(i, &backup.rows, import),
+            Move::Server { locked } => {
+                self.start_from_server(i);
+                self.check_restored(i, if locked { Vec::new() } else { recorded });
+            }
         }
         let after = self.kept_messages(i, &ids);
         self.gone.extend(before.difference(&after).cloned());
         self.come_back(i, &ids);
         self.had[i] = after;
-        self.read[i] = backup.read;
-        self.allowed[i] = backup.allowed;
+        let is_restored = !matches!(to, Move::Server { .. });
+        (self.read[i], self.allowed[i]) = match is_restored {
+            true => (backup.read, backup.allowed),
+            false => Default::default(),
+        };
         self.full[i] = false;
         self.expires[i] = false;
+    }
+
+    /// The chats of phone `i` that the server has a peer record of, with the
+    /// identity that both have for the peer.
+    fn recorded(&mut self, i: usize, chats: &[ConversationId]) -> Vec<(ConversationId, UserId, MasterKey)> {
+        let mut recorded = Vec::new();
+        for id in chats {
+            let phone = &self.phones[i];
+            let (Some(peer), Some(registered)) = (
+                phone.view(id).and_then(|chat| chat.peer),
+                self.world.registered(phone, id),
+            ) else {
+                continue;
+            };
+            let [mine, _] = memberships(&mut self.world, phone, &room_of(id), None);
+            let record = self.world.peer_record(phone, id);
+            let is_same = |record: Value| record["peer_master_key"] == written(&registered);
+            if mine == Some(Membership::Join) && record.is_some_and(is_same) {
+                recorded.push((id.clone(), peer, registered));
+            }
+        }
+        recorded
+    }
+
+    /// Phone `i` has the chats that are `recorded` again, and knows whom each
+    /// one is with.
+    fn check_restored(&mut self, i: usize, recorded: Vec<(ConversationId, UserId, MasterKey)>) {
+        for (id, peer, registered) in recorded {
+            let chat = self.phones[i].view(&id).expect("the server has the chat");
+            assert_eq!(chat.peer, Some(peer), "{id}");
+            assert_eq!(self.world.registered(&self.phones[i], &id), Some(registered), "{id}");
+        }
+    }
+
+    /// The new phone of user `i` has only what the server has.
+    fn start_from_server(&mut self, i: usize) {
+        self.world.sync(&self.phones[i]);
+        self.hold(i);
+        // Of the messages it has none, whether or not the old one still had
+        // the chat.
+        let own = self.sent.values().filter(|sent| sent.by == i);
+        self.gone.extend(own.map(|sent| sent.id.clone()));
+        // Nor does it know the peers of the chats that are gone.
+        let phone = &self.phones[i];
+        let mut peers = BTreeSet::new();
+        for room in self.asked.keys().map(room_of) {
+            for other in self.phones.iter().filter(|other| other.user != phone.user) {
+                let there = memberships(&mut self.world, phone, &room, Some(&other.user));
+                if let [Some(Membership::Join), Some(_)] = there {
+                    peers.insert(other.user.clone());
+                }
+            }
+        }
+        self.trusted
+            .retain(|(phone, user), _| *phone != i || peers.contains(user));
+    }
+
+    /// The account's record key comes to phone `i`.
+    fn unlock(&mut self, i: usize) {
+        if std::mem::take(&mut self.locked[i]) {
+            self.world.give_record_key(&self.phones[i]);
+        }
     }
 
     /// Phone `i` takes in its last backup, although it has gone on since.
@@ -1209,6 +1308,14 @@ impl Run {
 
     /// What holds at any time.
     fn check(&mut self) {
+        for i in 0..PEOPLE.len() {
+            self.found[i] = self.world.found(&self.phones[i]);
+            assert!(
+                self.found[i].is_empty() || self.moved_on[i],
+                "{} had its chats",
+                self.user(i)
+            );
+        }
         self.check_requests();
         for (i, phone) in self.phones.iter().enumerate() {
             self.world.check_list(phone);
@@ -1219,7 +1326,10 @@ impl Run {
                         let asked = *self.asked.entry(chat.id.clone()).or_insert(i);
                         assert_eq!(asked, i, "{} asked and was asked", phone.user);
                         let request = chat.request.as_ref().expect("it waits");
-                        let Note { id, text, .. } = request.note.clone().expect("each has a note");
+                        let Some(Note { id, text, .. }) = request.note.clone() else {
+                            assert!(self.found[i].contains(&chat.id), "each has a note");
+                            continue;
+                        };
                         self.texts.insert(id.clone(), text.clone());
                         self.notes.insert(id.clone());
                         let chat = chat.id.clone();
@@ -1567,9 +1677,13 @@ impl Run {
                 .collect()
         };
         let (started, over) = (places(TimelineNote::ChatStarted), places(TimelineNote::PeerLeft));
+        // A phone that found the chat may have come after that.
+        let is_found = self.found[i].contains(&chat.id);
+        let has_begun = started.len() == 1 || (is_found && started.is_empty());
         let fits = match chat.state {
-            ChatState::Active => started.len() == 1 && over.is_empty(),
-            ChatState::PeerLeft => started.len() == 1 && over == [timeline.len() - 1],
+            ChatState::Active => has_begun && over.is_empty(),
+            ChatState::PeerLeft if is_found && over.is_empty() => has_begun,
+            ChatState::PeerLeft => has_begun && over == [timeline.len() - 1],
             _ => timeline.is_empty(),
         };
         let mut before = timeline.iter().take(started.first().copied().unwrap_or_default());
@@ -1678,6 +1792,15 @@ impl Run {
             self.world.set_online(phone, true);
             // Those that wait for an answer show now.
             self.world.set_default(phone, COMMUNITY_REQUESTS, true);
+            self.unlock(i);
+        }
+        self.rest();
+        for i in 0..PEOPLE.len() {
+            for chat in self.phones[i].chats() {
+                if chat.alerts.contains(&ChatAlert::PeerUnconfirmed) {
+                    self.confirm(i, self.place(peer_of(&chat)));
+                }
+            }
         }
         self.rest();
         for i in 0..PEOPLE.len() {
@@ -1825,7 +1948,8 @@ impl Run {
                 (Some(ChatState::Requested), None) => {
                     let peer = self.phones[asker].view(id).unwrap().peer.unwrap();
                     let peer = self.phones.iter().position(|phone| phone.user == peer).unwrap();
-                    assert!(self.blocked.contains(&(peer, asker)), "the request {id} got lost");
+                    let is_known = self.blocked.contains(&(peer, asker)) || self.found[asker].contains(id);
+                    assert!(is_known, "the request {id} got lost");
                 }
                 other => panic!("{id}: {other:?}"),
             }
@@ -1856,7 +1980,10 @@ impl Run {
                 let id = ConversationId::new(format!("dm/{room}"));
                 let expected = match kind {
                     "delivery" | "in" | "out" => chats.iter().any(|chat| chat.id == id),
-                    "invite" => !self.asked.contains_key(&id) || self.lost.contains(&id),
+                    "invite" => self
+                        .asked
+                        .get(&id)
+                        .is_none_or(|asker| self.lost.contains(&id) || self.found[*asker].contains(&id)),
                     // A copy that came once the request was answered or
                     // withdrawn, or the invitation came while its sender was
                     // blocked.

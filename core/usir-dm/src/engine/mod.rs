@@ -86,6 +86,12 @@
 //!   sync brings those that the account is still in, so once it is over
 //!   ([`Engine::synced`]) the others are over too: a request goes, a chat
 //!   keeps its messages.
+//! - Without a backup the first sync still brings the rooms of the chats.
+//!   The peer record of each, once this phone has the account's record key,
+//!   says who the peer is and which identity it had, and the chat goes on by
+//!   that. When there is none that this phone can read, nothing goes out in
+//!   the chat, and nothing comes in, until the user confirms the peer, or
+//!   says which account it is.
 //! - What a backup has comes in while the engine rests ([`BackupImport`]),
 //!   and what this phone has stays. Of two registrations of a peer the one
 //!   counts that the user confirmed, then the one that was seen first. A
@@ -116,8 +122,8 @@
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
 //!
-//! Still to come: restoring the registration from peer records, files, and
-//! the block list on the server (C2 has no call for it yet).
+//! Still to come: the messages from before a new phone that has no backup,
+//! files, and the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
