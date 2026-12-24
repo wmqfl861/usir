@@ -12,6 +12,10 @@
 # When it has waited $DEVICE_TEST_VM_SERVICE_WAIT seconds (default 180) the
 # test is stopped and started again, at most three attempts in all. The log
 # file keeps every attempt.
+#
+# With DEVICE_TEST_RELEASE=android-arm64 or android-x64, on an Android emulator
+# only, the app is built for this platform as its packages for users are, see
+# in_release.
 
 set -euo pipefail
 
@@ -30,6 +34,48 @@ stop_app() {
       >/dev/null 2>&1 || true
   fi
 }
+
+# In a release build R8 takes out and renames code, Dart is compiled ahead of
+# time, and what is in android/app/src/debug is missing. The flutter tool runs
+# no tests there: it needs the VM service, which such an app does not have. So
+# the app is opened like any other, and the phone's log says how the test goes.
+in_release() {
+  local adb="${ANDROID_HOME:+$ANDROID_HOME/platform-tools/}adb" limit="${DEVICE_TEST_RELEASE_LIMIT:-600}"
+  local package since follow end result=
+  package="$(sed -n "s/.* appId = '\(.*\)';/\1/p" lib/generated/usir_constants.g.dart)"
+  echo '== a release build' >"$log"
+  flutter build apk --release --target-platform "$DEVICE_TEST_RELEASE" --target "$test_file" >>"$log" 2>&1
+  "$adb" -s "$device" uninstall "$package" >/dev/null 2>&1 || true
+  "$adb" -s "$device" install build/app/outputs/flutter-apk/app-release.apk >>"$log" 2>&1
+
+  # Only what the phone says from now on counts.
+  since="$("$adb" -s "$device" shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
+  "$adb" -s "$device" logcat -T "$since" -s flutter AndroidRuntime:E libc:F DEBUG:F >>"$log" 2>&1 &
+  follow=$!
+  "$adb" -s "$device" shell am start -n "$package/org.usir.app.MainActivity" >>"$log" 2>&1
+  end=$((SECONDS + limit))
+  while [ -z "$result" ]; do
+    sleep 5
+    if grep -q ': All tests passed!' "$log"; then
+      result=passed
+    elif grep -q ': Some tests failed\.' "$log"; then
+      result='some tests failed'
+    elif [ -z "$("$adb" -s "$device" shell pidof "$package" </dev/null | tr -d '\r')" ]; then
+      result='the app is not running any more'
+    elif [ "$SECONDS" -ge "$end" ]; then
+      result="the test did not end within ${limit}s"
+    fi
+  done
+  kill "$follow" 2>/dev/null || true
+  "$adb" -s "$device" uninstall "$package" >/dev/null 2>&1 || true
+  echo "== $result" >>"$log"
+  [ "$result" = passed ] || { echo "error: $result, see $log" >&2; return 1; }
+}
+
+if [ -n "${DEVICE_TEST_RELEASE:-}" ]; then
+  in_release
+  exit
+fi
 
 : >"$log"
 for attempt in $(seq "$attempts"); do

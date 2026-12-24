@@ -29,7 +29,8 @@
 # (app/android/app/src/debug).
 #
 # Google Play makes its own packages, out of a bundle. With --bundle this one has
-# to hold the same code as the packages that are looked at here.
+# to hold the same code as the packages that are looked at here, and to give every
+# phone the texts in all languages: the app has a setting for its own.
 #
 # Needs apkanalyzer from the command-line tools of the Android SDK, and
 # readelf.
@@ -214,6 +215,9 @@ code() {
 }
 if [ -n "$bundle" ]; then
   name="$(basename "$bundle")"
+  # split_dimension { value: LANGUAGE negate: true }, of bundletool's config.proto
+  unzip -p "$bundle" BundleConfig.pb | od -An -v -tx1 | tr -d ' \n' >"$work/config"
+  grep -q 0a0408031001 "$work/config" || missing "$name" 'texts in all languages for every phone'
   for apk in "$@"; do unzip -v "$apk"; done | code '' '' >"$work/packages"
   unzip -v "$bundle" | code base/dex/ base/ >"$work/bundle"
   if diff "$work/packages" "$work/bundle" >"$work/differences"; then
