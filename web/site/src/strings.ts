@@ -52,7 +52,7 @@ export const LANDING: Readonly<Record<Language, LandingWords>> = {
     linkTitle: "U社 链接",
     linkText: "这是一个 U社 的链接，要用 U社 App 打开。",
     userTitle: "U社 联系人链接",
-    userText: "这是下面这个账号的链接。装好 U社 以后，用 App 打开它就能加对方为联系人。",
+    userText: "这是下面这个账号的链接。装好 U社 以后，用 App 打开它，就能向对方发起私聊。",
     communityTitle: "U社 社群链接",
     communityText:
       "这是下面这台服务器上的一个社群。装好 U社 以后，用 App 打开它就能查看社群的资料。",
@@ -67,7 +67,7 @@ export const LANDING: Readonly<Record<Language, LandingWords>> = {
     linkText: "This is a U社 link, for the U社 app.",
     userTitle: "U社 contact link",
     userText:
-      "This is a link to the account below. Once U社 is installed, open it in the app to add them as a contact.",
+      "This is a link to the account below. Once U社 is installed, open it in the app to start a private chat with them.",
     communityTitle: "U社 community link",
     communityText:
       "This is a community on the server below. Once U社 is installed, open it in the app to see the community.",
@@ -90,11 +90,11 @@ export const OIDC: Readonly<Record<Language, OidcWords>> = {
   },
   en: {
     title: "Back to U社",
-    text: "Handing the sign-in result back to U社. If the app does not open by itself, tap the button below.",
+    text: "Handing the login result back to U社. If the app does not open by itself, tap the button below.",
     open: "Back to U社",
-    emptyTitle: "No sign-in result",
+    emptyTitle: "No login result",
     emptyText:
-      "This page is only for signing in to U社 with another account. Go back to the app and sign in again.",
+      "This page is only for logging in to U社 with a Google or Apple account. Go back to the app and log in again.",
   },
 };
 
@@ -227,7 +227,7 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
       `接下来会打开 ${provider} 的登录页面。用注册 U社 时的 ${provider} 账号登录，然后会回到这一页。`,
     providerGo: (provider) => `用 ${provider} 验证`,
     keyText: [
-      "用密钥身份（助记词）注册的账号只能在 App 里注销：打开 U社，在“我的”里选“注销账号”，用这台手机上的密钥确认。",
+      "用密钥身份（12 个助记词或者密钥文件）注册的账号只能在 App 里注销：打开 U社，在“我的”里选“注销账号”，用这台手机上的密钥确认。",
       "这个网页不会让你输入助记词或者密钥文件。任何网页要你输入它们，都不要输入。",
     ],
     codeLabel: "验证码",
@@ -240,7 +240,7 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     guardLabel: "登录保护口令",
     guardShow: "显示口令",
     guardForgotten:
-      "忘了口令：如果还有登录着的手机，在那台手机的 U社 设置里用验证码换一个新的。没有的话，联系这台服务器的运营者，核实是你本人以后可以关掉它。",
+      "忘了口令：如果还有登录着的手机，在那台手机上打开 U社，在“我的”里点“账号与备份”，用验证码换一个新的。没有的话，联系这台服务器的运营者，核实是你本人以后可以关掉它。",
     confirmTitle: "确认注销",
     confirmText: "要注销的是这个账号：",
     confirmGo: "注销这个账号",
@@ -305,10 +305,10 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     title: "Delete your account",
     intro: "Deleting your account cannot be undone:",
     effects: [
-      "The account is signed out on every device and leaves every chat and community; its name and picture are cleared.",
+      "The account is logged out on every device and leaves every chat and community; its name and picture are cleared.",
       "People who were in a chat when it sent a message can still see that message; people who join later cannot. Copies on other servers cannot be deleted.",
       "The account ID can never be registered again. The email address, phone number, or Google or Apple account it was registered with can register again and gets a new account, unless the account was suspended when it was deleted.",
-      "An account that still owns communities cannot be deleted: transfer or close them in the app first.",
+      "An account that still owns communities cannot be deleted: hand them over or dissolve them in the app first.",
     ],
     inApp:
       "You can also delete your account in the app: open U社, go to Me and choose Delete account. In the app you can choose whether the chat history on your phone stays or goes.",
@@ -331,8 +331,8 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
       `This opens ${provider} sign-in. Sign in with the ${provider} account you registered U社 with, and you come back to this page.`,
     providerGo: (provider) => `Verify with ${provider}`,
     keyText: [
-      "An account registered with a key identity (a recovery phrase) can only be deleted in the app: open U社, go to Me, choose Delete account and confirm with the key on your phone.",
-      "This website never asks for your recovery phrase or key file. Never enter them on any website.",
+      "An account registered with a key identity (12 words or a key file) can only be deleted in the app: open U社, go to Me, choose Delete account and confirm with the key on your phone.",
+      "This website never asks for your 12 words or your key file. Never enter them on any website.",
     ],
     codeLabel: "Code",
     verify: "Verify",
@@ -341,11 +341,11 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     guardText:
       "The code is right. This account has a login passphrase, and deleting the account needs it too.",
     guardNote:
-      "This is the login passphrase set in the app, not a recovery phrase. Never enter a recovery phrase on any website.",
+      "This is the login passphrase set in the app, not the 12 words of a key identity. Never enter those words on any website.",
     guardLabel: "Login passphrase",
     guardShow: "Show the passphrase",
     guardForgotten:
-      "Forgot it? If a phone is still signed in, set a new one there, in the settings of U社, with a code. If none is, ask the operator of this server, who can remove it after making sure that it is you.",
+      "Forgot it? If a phone is still logged in, open U社 there, go to Me and Account and backup, and set a new one with a code. If none is, ask the operator of this server, who can remove it after making sure that it is you.",
     confirmTitle: "Confirm",
     confirmText: "This is the account that will be deleted:",
     confirmGo: "Delete this account",
@@ -367,7 +367,7 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     returning: "Checking the result from Google or Apple…",
     validUntil: (time) => `This verification is valid until ${time}; after that, verify again.`,
     deleting: "Deleting…",
-    done: (userId) => `${userId} has been deleted and signed out on every device.`,
+    done: (userId) => `${userId} has been deleted and logged out on every device.`,
 
     emailInvalid: "Enter your full email address.",
     phoneInvalid: "Enter your mobile number with its country code, starting with +.",
@@ -397,7 +397,7 @@ export const DELETION: Readonly<Record<Language, DeletionWords>> = {
     alreadyDeleted: "This account has already been deleted.",
     tooFast: (wait) => `Too many requests. Try again in ${wait}.`,
     ownsCommunities: (count, time) =>
-      `This account still owns ${count} ${count === 1 ? "community" : "communities"}: transfer or close ${count === 1 ? "it" : "them"} in the app first. This verification stays valid until ${time}; come back and choose Delete this account again.`,
+      `This account still owns ${count} ${count === 1 ? "community: hand it over or dissolve it" : "communities: hand them over or dissolve them"} in the app first. This verification stays valid until ${time}; come back and choose Delete this account again.`,
     credentialInvalid: "This verification has expired or was already used. Verify again.",
     network: "Cannot reach the server. Check your connection and try again.",
     unexpected: (code) => `Something went wrong (${code}). Try again later.`,

@@ -123,6 +123,16 @@ nav section h2 {
   align-items: center;
 }
 
+/* In a window as narrow as a phone, no wider than the page. */
+.add label {
+  min-width: 0;
+}
+
+.add input {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
 .entries {
   display: grid;
   gap: 0.75rem;
