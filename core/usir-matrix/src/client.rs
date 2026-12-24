@@ -1688,7 +1688,11 @@ impl MatrixGateway for MatrixClient {
             .await
             .map_err(|e| sdk("read event", e))?;
         if convert::is_deleted(&timeline_event) {
-            return Err(not_shown("the message was deleted"));
+            return Err(UsirError::new(
+                ErrorKind::NotFound,
+                matrix_codes::MESSAGE_DELETED,
+                "the message was deleted",
+            ));
         }
         let timeline = [(sdk_room.room_id(), std::slice::from_ref(&timeline_event))];
         self.note_sessions_used(&timeline).await?;

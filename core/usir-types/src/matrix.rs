@@ -108,6 +108,10 @@ pub mod codes {
     /// The server no longer takes a gap ([`super::MatrixGateway::fill_gap`]):
     /// what is missing there stays missing.
     pub const GAP_REFUSED: &str = "USIR_MATRIX_GAP_REFUSED";
+    /// The message was deleted ([`super::MatrixGateway::redact`]), and the
+    /// server has nothing of it any more ([`super::MatrixGateway::event`];
+    /// `NotFound`).
+    pub const MESSAGE_DELETED: &str = "USIR_MATRIX_MESSAGE_DELETED";
     /// There was no connection to the server, so nothing of a message left
     /// this device ([`super::MatrixGateway::send_message`]; `Network`). After
     /// any other failure of the network the server may have the message.
@@ -227,6 +231,7 @@ pub mod codes {
         KEY_ROTATION_UNDER_WAY,
         KEY_ROTATION_NEWER,
         SECRET_NOT_KEPT,
+        MESSAGE_DELETED,
     ];
 }
 
@@ -1395,10 +1400,14 @@ pub trait MatrixGateway: Send + Sync {
     /// key for it. The server shows an event as the room's history
     /// visibility allows: with `shared` (the default) every event to the
     /// current members, with `joined` only those since the account joined.
-    /// Fails with `NotFound` (`M_NOT_FOUND`) when the server does not show
-    /// the event to this account, also when the account is not in the room.
-    /// Events of third accounts in a direct chat are `NotFound` as well, as
-    /// in a sync, and so are deleted messages ([`Self::redact`]).
+    /// Fails with `NotFound`: with [`codes::MESSAGE_DELETED`] for a deleted
+    /// message, else with `M_NOT_FOUND`. That is so when the server does not
+    /// show the event to this account, also when the account is not in the
+    /// room, for events of third accounts in a direct chat, as in a sync, and
+    /// when the server does not know the event. It then may well exist: a
+    /// server knows nothing of what was written before the first of its
+    /// accounts came into the room, until somebody asks it for that
+    /// ([`Self::fill_gap`]).
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let _ = (room, event);
         Err(UsirError::unsupported("event"))
