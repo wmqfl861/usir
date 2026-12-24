@@ -381,6 +381,7 @@ macro_rules! matrix_conformance_tests {
             accounts_learn_of_their_own_bans,
             new_devices_learn_of_removals_and_bans,
             room_state_lists_every_state_event,
+            devices_keep_the_state_events_of_their_rooms,
             everybody_reads_the_name_of_an_account,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
@@ -2489,6 +2490,92 @@ pub async fn room_state_lists_every_state_event(harness: &dyn MatrixHarness) {
         assert_eq!(event.encryption, EventEncryption::Plain);
         assert!(!event.event_id.as_str().is_empty());
     }
+}
+
+/// A device has the state events of a room itself, as its last sync left
+/// them: those that the server has then, with the member events of everybody.
+/// It keeps them when the account goes, and until the sync after coming back.
+pub async fn devices_keep_the_state_events_of_their_rooms(harness: &dyn MatrixHarness) {
+    const CUSTOM: &str = "org.usir.test.state";
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let carol = harness.new_account().await;
+    let custom = |key: &str, value: u32| StateEvent::with_key(CUSTOM, key, json!({ "value": value }));
+    let public = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+    let room = plain_room(&alice, vec![custom("a", 1), custom("b", 1), public]).await;
+    let of = async |device: &TestAccount, event_type: &str| {
+        let events = device.matrix.state_events(&room, event_type).await;
+        let mut events = events.expect("the state events of the room");
+        events.sort_by(|a, b| a.state_key.cmp(&b.state_key));
+        events
+    };
+
+    alice.matrix.invite(&room, &bob.user_id).await.expect("invite");
+    sync_until(harness, &bob, "the invite", |item| invited(item, &room)).await;
+    assert_eq!(of(&bob, "m.room.member").await, [], "only invited");
+    bob.matrix.join(&room).await.expect("join");
+    assert_eq!(of(&bob, "m.room.member").await, [], "no sync since the join");
+    sync_until(harness, &bob, "the join", |item| {
+        membership_event(item, &room, &bob.user_id, "join")
+    })
+    .await;
+    let values = |events: &[RoomEvent]| -> Vec<Value> { events.iter().map(|e| e.content["value"].clone()).collect() };
+    let first = of(&bob, CUSTOM).await;
+    assert_eq!(values(&first), [1, 1]);
+
+    let changed = alice.matrix.send_state(&room, custom("a", 2)).await;
+    changed.expect("send state");
+    alice.matrix.invite(&room, &carol.user_id).await.expect("invite");
+    assert_eq!(of(&bob, CUSTOM).await, first, "as of the last sync");
+    sync_until(harness, &bob, "the invite of carol", |item| {
+        membership_event(item, &room, &carol.user_id, "invite")
+    })
+    .await;
+    assert_eq!(values(&of(&bob, CUSTOM).await), [2, 1]);
+    let second = harness.new_device(&bob).await;
+    first_items_of(harness, &second, &room).await;
+    for device in [&bob, &second] {
+        for (event_type, count) in [
+            (CUSTOM, 2),
+            ("m.room.member", 3),
+            ("m.room.create", 1),
+            ("org.usir.test.none", 0),
+        ] {
+            let mut there = device.matrix.room_state(&room).await.expect("room state");
+            there.retain(|event| event.event_type == event_type);
+            there.sort_by(|a, b| a.state_key.cmp(&b.state_key));
+            for event in &mut there {
+                event.replaces = None;
+            }
+            assert_eq!(there.len(), count, "{event_type}");
+            assert_eq!(of(device, event_type).await, there);
+        }
+    }
+
+    let sees_own = async |membership: &str| {
+        let own = |item: &SyncItem| membership_event(item, &room, &bob.user_id, membership);
+        sync_until(harness, &bob, "the own membership", own).await;
+    };
+    bob.matrix.leave(&room).await.expect("leave");
+    sees_own("leave").await;
+    let members = of(&bob, "m.room.member").await;
+    let of_bob = |e: &&RoomEvent| e.state_key.as_deref() == Some(bob.user_id.as_str());
+    let own = members.iter().find(of_bob).expect("the own event");
+    assert_eq!((members.len(), &own.content["membership"]), (3, &json!("leave")));
+    let changed = alice.matrix.send_state(&room, custom("a", 3)).await;
+    changed.expect("send state");
+    let via = [server_of(&alice.user_id)];
+    bob.matrix.join_via(&room, &via).await.expect("join again");
+    assert_eq!(of(&bob, "m.room.member").await, members);
+    assert_eq!(values(&of(&bob, CUSTOM).await), [2, 1]);
+    let creation = bob.matrix.room_creation(&room).await.expect("proven");
+    assert_eq!(creation.expect("known").creator, alice.user_id);
+    sees_own("join").await;
+    assert_eq!(values(&of(&bob, CUSTOM).await), [3, 1]);
+
+    let elsewhere = plain_room(&alice, Vec::new()).await;
+    let unknown = bob.matrix.state_events(&elsewhere, CUSTOM).await;
+    assert_eq!(unknown.unwrap_err().kind, ErrorKind::NotFound);
 }
 
 /// The member event of `user` in `room` as the server has it now.

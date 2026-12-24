@@ -3,6 +3,9 @@
 //! What the app hears of the communities of the account, and has the engine
 //! do with them.
 
+mod notices;
+mod reports;
+
 use std::future::ready;
 use std::time::Duration;
 
@@ -24,9 +27,10 @@ use crate::api::communities::{CommunityListDiff, NewCommunity};
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, ChangeEffect, ChannelAccess, ChannelKind, Community,
     CommunityAction, CommunityChange, CommunityHint, CommunityRole, CommunityState, CommunityView, FileUploaders,
-    InviteBatch, JoinApplication, JoinMode, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff,
-    WaitingListDiff, WaitingMember,
+    InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState, ListingStatus, MemberAction, MemberEntry,
+    MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
 };
+use crate::api::reports::{ReceivedReport, ReceivedReportListDiff};
 
 const CHANNELS: [&str; 3] = ["announcements", "files", "general"];
 
@@ -86,6 +90,7 @@ diffs! {
     ApplicationListDiff: JoinApplication,
     WaitingListDiff: WaitingMember,
     BannedListDiff: BannedAccount,
+    ReceivedReportListDiff: ReceivedReport,
 }
 
 /// A list as the app shows it.
@@ -580,6 +585,61 @@ async fn announcements_are_pinned_and_files_counted_for_the_owner() {
     removes.await.unwrap();
     let view = bob.is(&id, CommunityState::Removed { by_operator: false }).await;
     assert_eq!(view.reason.as_deref(), Some("再见"));
+}
+
+/// The listing is the owner's; whether the directory takes it is the
+/// directory's.
+#[tokio::test]
+async fn the_owner_asks_what_the_directory_made_of_the_listing() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会", JoinMode::Open).await;
+    bob.api.join_community(id.clone()).await.unwrap();
+    let (hers, his) = (alice.opens(&id).await, bob.opens(&id).await);
+    let never = ListingStatus {
+        state: ListingState::NotListed,
+        since_ms: None,
+        answered_at_ms: None,
+    };
+    assert_eq!(hers.listing_status().await.unwrap(), never);
+
+    use usir_types::server_api::{ListingRefusal as Why, ListingState as There, ListingStatus as Status};
+    let refused = |reason| ListingState::Refused { reason };
+    for (state, shown) in [
+        (There::Waiting, ListingState::Waiting),
+        (There::NoAnswer, ListingState::NoAnswer),
+        (There::Taken, ListingState::Taken),
+        (There::Unreachable, ListingState::Unreachable),
+        (There::Refused(Why::Removed), refused(ListingRefusal::CommunityRemoved)),
+        (
+            There::Refused(Why::ServerRefused),
+            refused(ListingRefusal::ServerRefused),
+        ),
+        (There::Refused(Why::InviteOnly), refused(ListingRefusal::InviteOnly)),
+        (There::Refused(Why::Other), refused(ListingRefusal::Other)),
+    ] {
+        let status = Status {
+            state,
+            since: Some(Timestamp::from_millis(1)),
+            answered: Some(Timestamp::from_millis(2)),
+        };
+        world
+            .server
+            .set_listing_status(&named(&id).unwrap().space_id, Some(status));
+        let expected = ListingStatus {
+            state: shown,
+            since_ms: Some(1),
+            answered_at_ms: Some(2),
+        };
+        assert_eq!(hers.listing_status().await.unwrap(), expected);
+    }
+    assert_eq!(his.listing_status().await.unwrap_err().code, M_FORBIDDEN);
+    world.server.set_info(|info| info.directory = false);
+    let none = hers.listing_status().await.unwrap_err();
+    assert_eq!(
+        (none.kind, none.code.as_str()),
+        (ErrorKind::Unavailable, USIR_DIRECTORY_UNAVAILABLE)
+    );
 }
 
 /// The operator of its server closes it, and then thinks better of it.

@@ -26,6 +26,8 @@ macro_rules! same_names {
     )+};
 }
 
+pub(crate) use same_names;
+
 same_names! {
     JoinMode => c1::JoinMode { Open, Approval, Invite }
     c1::JoinMode => JoinMode { Open, Approval, Invite }

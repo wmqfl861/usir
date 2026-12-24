@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use usir_types::server_api::{
     CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery,
-    MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
+    ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
 };
 use usir_types::{CommunityRef, EventId, JoinMode, RoomId};
 
@@ -42,6 +42,8 @@ pub(super) struct Communities {
     blocked_communities: BTreeSet<RoomId>,
     /// `None` while it does not answer.
     directory: Option<FakeDirectory>,
+    /// What the directory made of communities, where a test says so.
+    listings: BTreeMap<RoomId, ListingStatus>,
     /// The files of each community, by the names of their entries.
     files: BTreeMap<RoomId, BTreeMap<String, CommunityFile>>,
     /// How much the files of an account and of a community may take.
@@ -66,6 +68,7 @@ impl Default for Communities {
                 categories: vec![learning],
                 cards: Vec::new(),
             }),
+            listings: BTreeMap::new(),
             files: BTreeMap::new(),
             file_limits: (2 << 30, 10 << 30),
         }
@@ -134,6 +137,17 @@ impl FakeServer {
     /// At the start it has one category and no community.
     pub fn set_directory(&self, directory: Option<FakeDirectory>) {
         self.lock().communities.directory = directory;
+    }
+
+    /// Test control: what the directory made of the community whose space is
+    /// `space`. With `None`, as at the start, it has taken every community
+    /// that is listed at once, or gives no answer if it never does.
+    pub fn set_listing_status(&self, space: &RoomId, status: Option<ListingStatus>) {
+        let listings = &mut self.lock().communities.listings;
+        match status {
+            Some(status) => listings.insert(space.clone(), status),
+            None => listings.remove(space),
+        };
     }
 
     /// Test control: `file` is one of the files of the community whose space
@@ -362,6 +376,37 @@ impl FakeServerApi {
             Ok(DirectoryPage {
                 items: page.copied().filter(dealt_with).cloned().collect(),
                 next_cursor: (found.len() > next).then(|| next.to_string()),
+            })
+        })
+    }
+
+    pub(super) fn listing(&self, space: &RoomId) -> Result<ListingStatus> {
+        self.as_account(|state, _, user, _| {
+            if !is_room(space) {
+                return Err(UsirError::invalid_input("not the ID of a space"));
+            }
+            if !state.info.directory {
+                return Err(refused(USIR_DIRECTORY_UNAVAILABLE, json!({})));
+            }
+            let known = self.server.matrix.community(space);
+            if known.is_none_or(|known| known.owner != *user) {
+                return Err(answer(403, M_FORBIDDEN, json!({})));
+            }
+            if let Some(told) = state.communities.listings.get(space) {
+                return Ok(*told);
+            }
+            let mut cards = self.server.matrix.listed_communities().into_iter();
+            let card = cards.find(|card| card.community.space_id == *space);
+            let since = card.map(|card| card.updated);
+            let answers = state.communities.directory.is_some();
+            Ok(ListingStatus {
+                state: match since {
+                    None => ListingState::NotListed,
+                    Some(_) if answers => ListingState::Taken,
+                    Some(_) => ListingState::NoAnswer,
+                },
+                since,
+                answered: since.filter(|_| answers),
             })
         })
     }

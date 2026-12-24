@@ -333,6 +333,11 @@ paths:
   - pattern: core/usir-ffi/src/conversation/
     owner: wp8
     note: api/conversation.rs 背后：窗口、草稿、存档里的消息怎样变成 C1 的，还有频道的那一半；改动先问 WP3 和 WP5
+  - pattern: core/usir-ffi/src/conversation/chat.rs
+    owner: wp5
+    note: 会话里私聊的那一半
+  - pattern: core/usir-ffi/src/conversation/chat/
+    owner: wp5
   - pattern: core/usir-ffi/src/api/conversation.rs
     owner: wp3
     note: WP3 做通用部分和频道，私聊的部分由 WP5 提供
@@ -545,6 +550,9 @@ paths:
   - pattern: app/integration_test/measure_test.dart
     owner: wp9
     note: 模拟器上打开测量 App，两种测量各跑一遍
+  - pattern: app/integration_test/notice_app.dart
+    owner: wp9
+    note: 只收提醒的 App，核心库是替身；由 tests/e2e/wp9/ios_notice.sh 在模拟器上用
   - pattern: app/integration_test/system_test.dart
     owner: wp9
     note: 模拟器上点链接、存取文件、验证机主这些手机功能；由 tests/e2e/wp9/android_system.sh 跑

@@ -33,6 +33,8 @@ export interface AndroidRelease {
   file: string | null;
   sha256: string;
   size: number;
+  /** The API level that the package needs, when the list says so. */
+  minSdk: number | null;
   notes: Readonly<Record<keyof typeof NOTES, string>>;
   /** When it was published, in milliseconds. */
   ts: number;
@@ -120,9 +122,6 @@ export function readRelease(text: string, trusted: string): AndroidRelease {
   if (field(list, "min_version_code", isCount, "a version code") > versionCode) {
     throw new ReleaseError("min_version_code asks for a version that is not there yet");
   }
-  if (list.has("min_sdk")) {
-    field(list, "min_sdk", isCount, "an API level");
-  }
   const address = field(list, "url", matches(/^https:\/\/[^\s]+$/), "an https address");
   const url = URL.canParse(address) ? new URL(address) : null;
   if (url === null || url.href !== address || `${url.username}${url.password}${url.hash}` !== "") {
@@ -147,6 +146,7 @@ export function readRelease(text: string, trusted: string): AndroidRelease {
     file,
     sha256: field(list, "sha256", matches(/^[0-9a-f]{64}$/), "a SHA-256 in lower-case hex"),
     size: field(list, "size", isCount, "a number of bytes"),
+    minSdk: list.has("min_sdk") ? field(list, "min_sdk", isCount, "an API level") : null,
     notes: { zh: note(NOTES.zh), en: note(NOTES.en) },
     ts: field(list, "ts", isTime, "a time"),
   };

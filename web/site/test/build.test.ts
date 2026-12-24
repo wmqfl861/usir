@@ -295,6 +295,7 @@ describe("a build with the app in it", () => {
         file,
         sha256: createHash("sha256").update(PACKAGE).digest("hex"),
         size: PACKAGE.length,
+        minSdk: 26,
         notes: { zh: "修好了几个问题", en: "Several fixes" },
         ts: 0,
       },

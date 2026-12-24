@@ -72,10 +72,10 @@ fn each_chat_shows_its_latest_message_and_how_many_are_unread() {
     world.sync_all(&[&alice, &bob]);
     let shown = (false, "Are you there?".to_owned(), vec![Path::Server]);
     assert_eq!(latest(&bob, &chat), Some(shown.clone()));
-    assert_eq!((row(&alice, &chat).unread, row(&bob, &chat).unread), (0, 2));
+    assert_eq!((row(&alice, &chat).chat.unread, row(&bob, &chat).chat.unread), (0, 2));
     world.mark_read(&bob, &chat).unwrap();
     assert_eq!(latest(&bob, &chat), Some(shown));
-    assert_eq!(row(&bob, &chat).unread, 0);
+    assert_eq!(row(&bob, &chat).chat.unread, 0);
 
     // One that waits took no way yet.
     world.set_online(&bob, false);
@@ -218,6 +218,12 @@ fn a_page_follows_its_chat_until_that_is_gone() {
     let other = world.request(&carol, &alice);
     assert_eq!(news(&mut page), []);
 
+    world.send(&bob, &chat, "Hello").unwrap();
+    world.sync(&alice);
+    assert_eq!(news(&mut page).pop().flatten().unwrap().unread, 1);
+    world.mark_read(&alice, &chat).unwrap();
+    assert_eq!(news(&mut page).pop().flatten().unwrap().unread, 0);
+
     world.set_never_server(&alice, &chat, Some(true)).unwrap();
     let never = news(&mut page).pop().flatten().unwrap();
     assert!(never.settings.never_server_on);
@@ -261,6 +267,6 @@ fn what_cannot_be_read_is_read_again() {
     assert_eq!(alice.list(), before);
     alice.disk.set_unreadable(false);
     world.pass(MINUTE);
-    assert_eq!(row(&alice, &chat).unread, 0);
+    assert_eq!(row(&alice, &chat).chat.unread, 0);
     assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
 }

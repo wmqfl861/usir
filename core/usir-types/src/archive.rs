@@ -111,6 +111,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("dm", "request/", true),
     // The communities (WP6).
     record("community", "device/", false),
+    record("community", "person/", true),
     record("community", "report/", true),
     record("community", "space/", true),
     // The messages of the channels (WP3): since when this phone is in them,

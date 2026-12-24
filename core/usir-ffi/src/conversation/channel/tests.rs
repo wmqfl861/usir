@@ -4,12 +4,9 @@
 //! a test puts into the archive.
 
 use serde_json::json;
-use tokio::sync::watch;
 use usir_community::Role;
 use usir_community::view::{SettingsView, SinceJoinedReason};
-use usir_core::SystemClock;
 use usir_types::archive::{ConversationKind, ConversationRecord, Mutation, RecalledBy};
-use usir_types::clock::timeout;
 use usir_types::error::codes::{NO_SESSION, NOT_FOUND};
 use usir_types::{EventId, JoinMode, Timestamp};
 
@@ -17,74 +14,9 @@ use super::*;
 use crate::api::chats::PreviewKind;
 use crate::api::communities::{CommunitiesApi, NewCommunity};
 use crate::api::community::{ChannelAccess as Access, Community, CommunityChange, CommunityView as Page};
-use crate::api::conversation::{QuotedMessage, TimelineDiff};
-use crate::session::tests::{Phone, World};
-
-/// What the app shows of a stream: the latest that came.
-struct Screen<T>(watch::Receiver<Option<T>>);
-
-impl<T: Clone + Send + Sync + 'static> Screen<T> {
-    fn of(mut stream: BoxStream<'static, T>) -> Self {
-        let (shown, screen) = watch::channel(None);
-        tokio::spawn(async move {
-            while let Some(now) = stream.next().await {
-                shown.send_replace(Some(now));
-            }
-        });
-        Self(screen)
-    }
-
-    /// Waits until it shows what is `so`.
-    async fn shows(&mut self, so: impl Fn(&T) -> bool) -> T {
-        let is_so = self.0.wait_for(|shown| shown.as_ref().is_some_and(&so));
-        let shown = timeout(&SystemClock, Duration::from_secs(10), is_so).await;
-        let shown = shown.expect("it does not show").expect("the stream has ended");
-        shown.clone().expect("something shows")
-    }
-}
-
-/// A window that the app has open.
-struct Pane {
-    window: Window,
-    items: Screen<Vec<TimelineItem>>,
-}
-
-impl Pane {
-    async fn of(channel: &Channel, start: WindowStart) -> Self {
-        let window = channel.open_window(start).await.unwrap();
-        let (shown, screen) = watch::channel(None);
-        window.items(move |batch| {
-            shown.send_modify(|items: &mut Option<Vec<TimelineItem>>| {
-                let items = items.get_or_insert_default();
-                for change in batch {
-                    match change {
-                        TimelineDiff::Reset { items: all } => *items = all,
-                        TimelineDiff::Insert { index, item } => items.insert(index as usize, item),
-                        TimelineDiff::Update { index, item } => items[index as usize] = item,
-                        TimelineDiff::Remove { index } => drop(items.remove(index as usize)),
-                    }
-                }
-            });
-            true
-        });
-        Self {
-            window,
-            items: Screen(screen),
-        }
-    }
-
-    /// The message `id` once it is `so`.
-    async fn shows(&mut self, id: &str, so: impl Fn(&MessageView) -> bool) -> MessageView {
-        let find = |items: &[TimelineItem]| {
-            items.iter().find_map(|item| match item {
-                TimelineItem::Message { message } if message.message_id == id => Some(message.clone()),
-                _ => None,
-            })
-        };
-        let items = self.items.shows(|items| find(items).is_some_and(|it| so(&it))).await;
-        find(&items).unwrap()
-    }
-}
+use crate::api::conversation::QuotedMessage;
+use crate::conversation::tests::Pane;
+use crate::session::tests::{Phone, Screen, World};
 
 /// An app with somebody logged in.
 struct App {

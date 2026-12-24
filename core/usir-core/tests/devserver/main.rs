@@ -40,12 +40,12 @@ use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
 use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
-    DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, LoginGuard, LoginMethod, LoginResult,
-    LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope, ReauthSigner,
-    ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget, ServerAddress,
-    ServerInfo, ServiceLogin, ServiceNonce, Takeover,
+    DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard, LoginMethod,
+    LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope,
+    ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
+    ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
 };
-use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, ServerApi, Servers, Timestamp, UserId};
+use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, RoomId, ServerApi, Servers, Timestamp, UserId};
 
 /// A client that waits as long as the server says when that has had enough:
 /// all tests ask from one address, which counts as one phone.
@@ -114,6 +114,7 @@ patient! {
     async fn create_community(&self, new: &NewCommunity, request_id: &str) -> CommunityRef;
     async fn directory_categories(&self) -> Vec<DirectoryCategory>;
     async fn search_directory(&self, query: &DirectoryQuery) -> DirectoryPage;
+    async fn listing_status(&self, space_id: &RoomId) -> ListingStatus;
     async fn media_usage(&self, community: Option<&CommunityRef>) -> MediaUsage;
     async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> CommunityMedia;
     async fn server_reachability(&self, server_name: &str) -> Reachability;

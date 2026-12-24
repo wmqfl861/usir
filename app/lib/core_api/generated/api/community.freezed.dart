@@ -5385,6 +5385,419 @@ as SinceJoinedReason,
 }
 
 /// @nodoc
+mixin _$ListingState {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ListingState()';
+}
+
+
+}
+
+/// @nodoc
+class $ListingStateCopyWith<$Res>  {
+$ListingStateCopyWith(ListingState _, $Res Function(ListingState) __);
+}
+
+
+/// Adds pattern-matching-related methods to [ListingState].
+extension ListingStatePatterns on ListingState {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ListingState_NotListed value)?  notListed,TResult Function( ListingState_Waiting value)?  waiting,TResult Function( ListingState_NoAnswer value)?  noAnswer,TResult Function( ListingState_Taken value)?  taken,TResult Function( ListingState_Unreachable value)?  unreachable,TResult Function( ListingState_Refused value)?  refused,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case ListingState_NotListed() when notListed != null:
+return notListed(_that);case ListingState_Waiting() when waiting != null:
+return waiting(_that);case ListingState_NoAnswer() when noAnswer != null:
+return noAnswer(_that);case ListingState_Taken() when taken != null:
+return taken(_that);case ListingState_Unreachable() when unreachable != null:
+return unreachable(_that);case ListingState_Refused() when refused != null:
+return refused(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ListingState_NotListed value)  notListed,required TResult Function( ListingState_Waiting value)  waiting,required TResult Function( ListingState_NoAnswer value)  noAnswer,required TResult Function( ListingState_Taken value)  taken,required TResult Function( ListingState_Unreachable value)  unreachable,required TResult Function( ListingState_Refused value)  refused,}){
+final _that = this;
+switch (_that) {
+case ListingState_NotListed():
+return notListed(_that);case ListingState_Waiting():
+return waiting(_that);case ListingState_NoAnswer():
+return noAnswer(_that);case ListingState_Taken():
+return taken(_that);case ListingState_Unreachable():
+return unreachable(_that);case ListingState_Refused():
+return refused(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ListingState_NotListed value)?  notListed,TResult? Function( ListingState_Waiting value)?  waiting,TResult? Function( ListingState_NoAnswer value)?  noAnswer,TResult? Function( ListingState_Taken value)?  taken,TResult? Function( ListingState_Unreachable value)?  unreachable,TResult? Function( ListingState_Refused value)?  refused,}){
+final _that = this;
+switch (_that) {
+case ListingState_NotListed() when notListed != null:
+return notListed(_that);case ListingState_Waiting() when waiting != null:
+return waiting(_that);case ListingState_NoAnswer() when noAnswer != null:
+return noAnswer(_that);case ListingState_Taken() when taken != null:
+return taken(_that);case ListingState_Unreachable() when unreachable != null:
+return unreachable(_that);case ListingState_Refused() when refused != null:
+return refused(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  notListed,TResult Function()?  waiting,TResult Function()?  noAnswer,TResult Function()?  taken,TResult Function()?  unreachable,TResult Function( ListingRefusal reason)?  refused,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case ListingState_NotListed() when notListed != null:
+return notListed();case ListingState_Waiting() when waiting != null:
+return waiting();case ListingState_NoAnswer() when noAnswer != null:
+return noAnswer();case ListingState_Taken() when taken != null:
+return taken();case ListingState_Unreachable() when unreachable != null:
+return unreachable();case ListingState_Refused() when refused != null:
+return refused(_that.reason);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  notListed,required TResult Function()  waiting,required TResult Function()  noAnswer,required TResult Function()  taken,required TResult Function()  unreachable,required TResult Function( ListingRefusal reason)  refused,}) {final _that = this;
+switch (_that) {
+case ListingState_NotListed():
+return notListed();case ListingState_Waiting():
+return waiting();case ListingState_NoAnswer():
+return noAnswer();case ListingState_Taken():
+return taken();case ListingState_Unreachable():
+return unreachable();case ListingState_Refused():
+return refused(_that.reason);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  notListed,TResult? Function()?  waiting,TResult? Function()?  noAnswer,TResult? Function()?  taken,TResult? Function()?  unreachable,TResult? Function( ListingRefusal reason)?  refused,}) {final _that = this;
+switch (_that) {
+case ListingState_NotListed() when notListed != null:
+return notListed();case ListingState_Waiting() when waiting != null:
+return waiting();case ListingState_NoAnswer() when noAnswer != null:
+return noAnswer();case ListingState_Taken() when taken != null:
+return taken();case ListingState_Unreachable() when unreachable != null:
+return unreachable();case ListingState_Refused() when refused != null:
+return refused(_that.reason);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class ListingState_NotListed extends ListingState {
+  const ListingState_NotListed(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState_NotListed);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ListingState.notListed()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ListingState_Waiting extends ListingState {
+  const ListingState_Waiting(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState_Waiting);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ListingState.waiting()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ListingState_NoAnswer extends ListingState {
+  const ListingState_NoAnswer(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState_NoAnswer);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ListingState.noAnswer()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ListingState_Taken extends ListingState {
+  const ListingState_Taken(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState_Taken);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ListingState.taken()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ListingState_Unreachable extends ListingState {
+  const ListingState_Unreachable(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState_Unreachable);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ListingState.unreachable()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ListingState_Refused extends ListingState {
+  const ListingState_Refused({required this.reason}): super._();
+  
+
+/// Why.
+ final  ListingRefusal reason;
+
+/// Create a copy of ListingState
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ListingState_RefusedCopyWith<ListingState_Refused> get copyWith => _$ListingState_RefusedCopyWithImpl<ListingState_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ListingState_Refused&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'ListingState.refused(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ListingState_RefusedCopyWith<$Res> implements $ListingStateCopyWith<$Res> {
+  factory $ListingState_RefusedCopyWith(ListingState_Refused value, $Res Function(ListingState_Refused) _then) = _$ListingState_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ ListingRefusal reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$ListingState_RefusedCopyWithImpl<$Res>
+    implements $ListingState_RefusedCopyWith<$Res> {
+  _$ListingState_RefusedCopyWithImpl(this._self, this._then);
+
+  final ListingState_Refused _self;
+  final $Res Function(ListingState_Refused) _then;
+
+/// Create a copy of ListingState
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(ListingState_Refused(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as ListingRefusal,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$MemberListDiff {
 
 

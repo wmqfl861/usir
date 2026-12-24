@@ -166,7 +166,8 @@ fn is_through_community(chat: &ChatView) -> bool {
     request.is_some_and(|request| request.source.is_some())
 }
 
-fn name_of(chat: &ChatView) -> Option<&String> {
+/// The name that the app shows for the peer of a chat.
+pub(crate) fn name_of(chat: &ChatView) -> Option<&String> {
     match is_through_community(chat) {
         true => chat.name.as_ref(),
         false => chat.display_name.as_ref(),
@@ -175,7 +176,7 @@ fn name_of(chat: &ChatView) -> Option<&String> {
 
 impl From<ChatRow> for ChatSummary {
     fn from(row: ChatRow) -> Self {
-        let ChatRow { chat, latest, unread } = row;
+        let ChatRow { chat, latest } = row;
         Self {
             peer_name: name_of(&chat).cloned(),
             peer_user_id: (!is_through_community(&chat)).then(|| chat.peer.to_string()),
@@ -184,7 +185,7 @@ impl From<ChatRow> for ChatSummary {
             ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),
             request: chat.request.map(Into::into),
             last_message: latest.map(Into::into),
-            unread_count: unread,
+            unread_count: chat.unread,
             // Nothing mutes a chat yet.
             muted: false,
             blocked: chat.blocked,
@@ -230,7 +231,7 @@ impl From<LatestMessage> for ChatPreview {
 
 /// How a message that took `paths` is marked: by the one that shows the most
 /// to others. `None` while it took none.
-fn mark(paths: &BTreeSet<Path>) -> Option<MessagePath> {
+pub(crate) fn mark(paths: &BTreeSet<Path>) -> Option<MessagePath> {
     paths.last().map(|path| (*path).into())
 }
 
@@ -289,10 +290,35 @@ impl From<ListChange<ChatSummary>> for ChatListDiff {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use usir_types::Timestamp;
 
     use super::*;
+
+    /// A chat that goes on.
+    pub(crate) fn active_chat() -> ChatView {
+        ChatView {
+            id: ConversationId::new("dm/!room"),
+            peer: UserId::new("@bob:peer.test"),
+            name: None,
+            display_name: None,
+            state: engine::ChatState::Active,
+            server_blocked: false,
+            request: None,
+            blocked: false,
+            alerts: Vec::new(),
+            others: Vec::new(),
+            unread: 0,
+            settings: view::ChatSettings {
+                never_server: None,
+                never_server_on: false,
+                hide_ip: None,
+                hide_ip_on: false,
+                peer_never_server: None,
+            },
+            last_activity: Timestamp::from_millis(1),
+        }
+    }
 
     #[test]
     fn a_message_is_marked_by_the_way_that_shows_the_most() {
@@ -308,32 +334,13 @@ mod tests {
 
     #[test]
     fn the_app_learns_who_ended_a_chat() {
-        let chat = ChatView {
-            id: ConversationId::new("dm/!room"),
-            peer: UserId::new("@bob:peer.test"),
-            name: None,
-            display_name: None,
-            state: engine::ChatState::PeerLeft,
-            server_blocked: false,
-            request: None,
-            blocked: false,
-            alerts: Vec::new(),
-            settings: view::ChatSettings {
-                never_server: None,
-                never_server_on: false,
-                hide_ip: None,
-                hide_ip_on: false,
-                peer_never_server: None,
-            },
-            last_activity: Timestamp::from_millis(1),
-        };
         let ended = |server_blocked| {
             let chat = ChatView {
+                state: engine::ChatState::PeerLeft,
                 server_blocked,
-                ..chat.clone()
+                ..active_chat()
             };
-            let (latest, unread) = (None, 0);
-            ChatSummary::from(ChatRow { chat, latest, unread }).ended
+            ChatSummary::from(ChatRow { chat, latest: None }).ended
         };
         assert_eq!(ended(false), None);
         assert_eq!(ended(true), Some(ChatEnd::ServerBlocked));

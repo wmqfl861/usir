@@ -417,7 +417,9 @@ pub struct MessageView {
     /// Why it is less certain who wrote it; `None` when this phone checked
     /// that.
     pub unproven: Option<UnprovenReason>,
-    /// How far a message of this account is; `None` for those of others.
+    /// How far a message of this account is; `None` for those of others. One
+    /// that was taken back waits for nothing any more: it is
+    /// [`SendState::Sent`] or [`SendState::Delivered`].
     pub sending: Option<SendState>,
     /// Private chats: how it travelled. `None` while it waits on this phone,
     /// and in channels, whose messages all go through the servers.
@@ -661,8 +663,11 @@ pub enum SendState {
     /// period before the peer's phone fetched it. It goes again by itself
     /// once the peer is back.
     NotReceived,
-    /// It did not go, and does not go again before the user says so
-    /// ([`MessageAction::SendNow`]), if that can help at all.
+    /// It did not go. The user can have it go now
+    /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
+    /// does not go again before that; in a private chat it also goes by
+    /// itself once the peer is not blocked any more, and what a server
+    /// refused is tried again every hour.
     Failed {
         /// Why.
         error: UsirError,

@@ -418,6 +418,10 @@ struct Device {
     /// knocked on itself. They stay known after a leave. A key backup restore
     /// covers these.
     known_rooms: BTreeSet<RoomId>,
+    /// The rooms that its syncs showed its account out of, each with how much
+    /// of the timeline the device has: up to the end of the membership. An
+    /// invite or a knock takes the place of that.
+    left_rooms: BTreeMap<RoomId, usize>,
     /// The messages its syncs left out of each room's timeline, until a
     /// history invite goes back through them.
     gaps: BTreeMap<RoomId, Vec<EventId>>,
@@ -1112,10 +1116,11 @@ impl Server {
     }
 
     /// The creation of `room` if the device `me` has the whole event: with
-    /// the room's state, from a sync that shows its account in the room.
+    /// the room's state, from a sync that showed its account in the room.
     fn creation(&self, me: &(UserId, DeviceId), room: &RoomId) -> Result<Option<RoomCreation>> {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
-        if !device.is_some_and(|device| device.stand.followed.contains(room)) {
+        let has = |device: &Device| device.stand.followed.contains(room) || device.left_rooms.contains_key(room);
+        if !device.is_some_and(has) {
             return Ok(None);
         }
         let Some(event) = self.creation_event(room) else {
@@ -1522,6 +1527,15 @@ impl Server {
             left_out.insert(room_id.clone(), ids.collect());
         }
 
+        let left = followed.iter().chain(entered).filter(|room| !joined.contains(*room));
+        let left: Vec<(RoomId, usize)> = left
+            .filter_map(|room_id| {
+                let room = self.rooms.get(room_id)?;
+                let own = room.state.get(&("m.room.member".to_owned(), user.to_string()))?;
+                Some((room_id.clone(), room.positions[&own.event_id] + 1))
+            })
+            .collect();
+
         // An invite or a knock ends an earlier one, or it is over by now.
         let mut open: BTreeSet<RoomId> = self.rooms.keys().cloned().collect();
         for index in (0..inbox.len()).rev() {
@@ -1546,6 +1560,13 @@ impl Server {
         items.extend(messages_again);
         items.append(&mut inbox);
         if let Some(device) = self.device_mut(me) {
+            device.left_rooms.extend(left);
+            device.left_rooms.retain(|room, _| !joined.contains(room));
+            for item in &items {
+                if let SyncItem::Invited { room_id, .. } | SyncItem::Knocked { room_id } = item {
+                    device.left_rooms.remove(room_id);
+                }
+            }
             for (room_id, events) in left_out {
                 device.known_rooms.insert(room_id.clone());
                 device.gaps.entry(room_id).or_default().extend(events);
@@ -1797,6 +1818,35 @@ impl Server {
         let devices = self.accounts.get(user).map(|account| &account.devices);
         let device = devices.and_then(|devices| devices.get(device));
         device.is_some_and(|device| device.known_rooms.contains(room))
+    }
+
+    /// The positions of the state events of `event_type` that the syncs of
+    /// `me` have brought of `room`, for each state key of the last one: what
+    /// waits for the next sync is not among them. None of a room that no sync
+    /// has shown the account in.
+    fn synced_state(&self, me: &(UserId, DeviceId), room: &RoomId, event_type: &str) -> Vec<usize> {
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        let (Some(device), Some(known)) = (device, self.rooms.get(room)) else {
+            return Vec::new();
+        };
+        let waiting = || {
+            device.inbox.iter().find_map(|item| match item {
+                SyncItem::Timeline(event) if event.room_id == *room => Some(known.positions[&event.event_id]),
+                _ => None,
+            })
+        };
+        let brought = if device.stand.followed.contains(room) {
+            waiting().unwrap_or(known.timeline.len())
+        } else {
+            device.left_rooms.get(room).copied().unwrap_or(0)
+        };
+        let brought = &known.timeline[..brought];
+        let mut last: BTreeMap<&str, usize> = BTreeMap::new();
+        for (position, event) in brought.iter().enumerate() {
+            let state_key = event.state_key.as_deref().filter(|_| event.event_type == event_type);
+            last.extend(state_key.map(|state_key| (state_key, position)));
+        }
+        last.into_values().collect()
     }
 
     /// The ID of a new room that `creator` creates with `content`, and the
@@ -3207,6 +3257,25 @@ impl MatrixGateway for FakeMatrixClient {
             only_id(&mut event.replaces);
             event
         });
+        Ok(events.collect())
+    }
+
+    async fn state_events(&self, room: &RoomId, event_type: &str) -> Result<Vec<RoomEvent>> {
+        // The real client reads a database, and others go on meanwhile.
+        tokio::task::yield_now().await;
+        let server = self.server.lock();
+        let me = self.me(&server)?;
+        if !server.knows_room(room, &me.0, &me.1) {
+            return Err(not_found(format!("{room} is not known to {}", me.0)));
+        }
+        let known = server.room(room)?;
+        let events = server
+            .synced_state(&me, room, event_type)
+            .into_iter()
+            .map(|position| RoomEvent {
+                replaces: None,
+                ..known.event_for(room, position, &me)
+            });
         Ok(events.collect())
     }
 

@@ -214,7 +214,9 @@ pub enum NoticeKind {
     OperatorAnnouncement,
 }
 
-/// Something that waits for the user.
+/// Something that waits for the user. A community gives one notice of a
+/// kind, however many people or reports wait there: it stays until the last
+/// of them is dealt with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     /// Opaque, stable identifier.
@@ -223,7 +225,8 @@ pub struct Notice {
     pub kind: NoticeKind,
     /// The account, community or room it concerns; opaque.
     pub subject_id: String,
-    /// When it arrived, milliseconds since the Unix epoch.
+    /// When the last thing arrived that it is about, milliseconds since the
+    /// Unix epoch.
     pub created_at_ms: i64,
 }
 

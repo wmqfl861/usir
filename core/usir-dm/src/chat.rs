@@ -18,6 +18,13 @@ use crate::events::{Note, PeerRecord, Policy};
 /// The version of [`Chat`] in the archive.
 const VERSION: u32 = 1;
 
+/// How many other accounts a chat remembers. A server can add any number.
+const MAX_OTHERS: usize = 20;
+
+/// How many characters of the name of such an account a chat has: as many as
+/// Synapse takes for a display name.
+const MAX_NAME_CHARS: usize = 256;
+
 /// Where a direct chat stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -196,6 +203,16 @@ pub(crate) struct Watch {
     pub at: Timestamp,
 }
 
+/// An account in the room of a chat that does not belong there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OtherAccount {
+    /// The account.
+    pub user_id: UserId,
+    /// The name that it gave itself in the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// The phone of the peer that sent this one a watch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Watcher {
@@ -237,8 +254,10 @@ pub(crate) struct Chat {
     /// Since when this phone sees that the peer is changing its identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updating: Option<Timestamp>,
-    #[serde(default)]
-    pub extra_account: bool,
+    /// The accounts in the room that do not belong there, in the order of
+    /// their IDs and no more than [`MAX_OTHERS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<OtherAccount>,
     /// The server of this account ended the chat, or the request: its
     /// operator has blocked the server of the peer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -327,7 +346,7 @@ impl Chat {
             request: Some(request),
             registration,
             standing: Standing::Proceed,
-            extra_account: false,
+            others: Vec::new(),
             server_blocked: false,
             requested: BTreeSet::new(),
             requested_from: None,
@@ -414,7 +433,7 @@ impl Chat {
             Standing::Updating => Some(ChatAlert::IdentityUpdating),
             Standing::Refuse => Some(ChatAlert::IdentityRefused),
         };
-        let extra = self.extra_account.then_some(ChatAlert::ExtraAccount);
+        let extra = (!self.others.is_empty()).then_some(ChatAlert::ExtraAccount);
         extra.into_iter().chain(identity).collect()
     }
 
@@ -433,11 +452,19 @@ impl Chat {
     }
 }
 
-/// Whether somebody besides `both` is in a room with these members, or
+/// The first of those who are in a room with these members besides `both`, or
 /// invited to it.
-pub(crate) fn has_extra(members: &[Member], both: [&UserId; 2]) -> bool {
-    let mut active = members.iter().filter(|member| member.membership.is_active());
-    active.any(|member| !both.contains(&&member.user_id))
+pub(crate) fn others(members: &[Member], both: [&UserId; 2]) -> Vec<OtherAccount> {
+    let is_other = |member: &&Member| member.membership.is_active() && !both.contains(&&member.user_id);
+    let name = |name: &String| name.chars().take(MAX_NAME_CHARS).collect();
+    let others = members.iter().filter(is_other).map(|member| OtherAccount {
+        user_id: member.user_id.clone(),
+        name: member.display_name.as_ref().map(name),
+    });
+    let mut others: Vec<_> = others.collect();
+    others.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+    others.truncate(MAX_OTHERS);
+    others
 }
 
 fn membership(members: &[Member], user: &UserId) -> Option<Membership> {
@@ -461,6 +488,39 @@ pub(crate) fn wrong_state() -> UsirError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_remembers_some_of_those_who_do_not_belong_there() {
+        let (me, peer) = (UserId::new("@me:hs1.usir.test"), UserId::new("@peer:hs1.usir.test"));
+        let other = |number: usize| UserId::new(format!("@other{number:02}:hs2.usir.test"));
+        let member = |user_id, membership, name: Option<&str>| Member {
+            user_id,
+            membership,
+            display_name: name.map(str::to_owned),
+        };
+        let both = [
+            member(me.clone(), Membership::Join, None),
+            member(peer.clone(), Membership::Invite, None),
+        ];
+        assert_eq!(others(&both, [&me, &peer]), []);
+
+        let mut members = both.to_vec();
+        members.push(member(other(0), Membership::Leave, None));
+        members.push(member(other(1), Membership::Ban, None));
+        members.push(member(other(2), Membership::Knock, None));
+        let long = "长".repeat(MAX_NAME_CHARS + 1);
+        // They come in any order.
+        for number in (3..30).rev() {
+            let membership = [Membership::Join, Membership::Invite][number % 2];
+            let name = (number > 3).then_some(&*long);
+            members.push(member(other(number), membership, name));
+        }
+        let expected = (3..3 + MAX_OTHERS).map(|number| OtherAccount {
+            user_id: other(number),
+            name: (number > 3).then(|| "长".repeat(MAX_NAME_CHARS)),
+        });
+        assert_eq!(others(&members, [&me, &peer]), expected.collect::<Vec<_>>());
+    }
 
     #[test]
     fn what_the_members_of_the_room_mean() {
