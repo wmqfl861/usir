@@ -52,6 +52,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - id: flutter
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
       - name: toolchains
         run: |
           (cd core && rustup toolchain install && rustc -vV)
@@ -132,6 +137,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
+      - id: flutter
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
       - name: toolchains
         run: |
           (cd core && rustup toolchain install && rustc -vV)
@@ -179,6 +189,16 @@ jobs:
             ~/.cargo/registry/cache
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: slim the Flutter SDK
+        if: github.ref == 'refs/heads/main' && steps.flutter.outputs.cache-hit != 'true'
+        # No job here needs the engines for Android and the web, a third of it. The
+        # license check of a changed Android build downloads what it wants of them.
+        run: rm -rf ~/flutter/bin/cache/artifacts/engine/android-* ~/flutter/bin/cache/flutter_web_sdk
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.flutter.outputs.cache-hit != 'true'
+        with:
+          path: ~/flutter
+          key: ${{ steps.flutter.outputs.cache-primary-key }}
 
   licenses:
     name: licenses
@@ -192,6 +212,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r tools/requirements.txt
+      - id: flutter
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
       - name: toolchains
         run: tools/ci/install-flutter.sh
       - name: dependencies
