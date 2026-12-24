@@ -205,7 +205,7 @@ On the official server:
 | Messages in channels, with the pictures, voice messages and files in them | 90 days by default; the owner can choose from 7 days to 1 year |
 | Announcements and group files | Until the owner deletes them |
 | The name, the settings and the member list of a community, and the answers of those who applied | Until the community is dissolved, and 7 more days |
-| Who had a private chat with whom, and since when | For good, also after the chat was deleted. Nothing of what was said is in it |
+| Who had a private chat with whom, and from when until when | 90 more days after nobody on that server has the chat any more, see [Deleting a private chat](#deleted-chats). Nothing of what was said is in it |
 
 - Each server looks after its own copy. The app shows how long your server and your communities keep messages. When the other person is on another server, that server deletes its copy in its own time.
 - What is on your phone stays until you delete it.
@@ -234,6 +234,8 @@ When a community is dissolved, its channels are cleared from the server soon aft
 
 Your phone, and the backup files that you make later, keep the account ID and the identity of the other person, but nothing of what was said. That way the app notices when they come back with another identity. People with whom you never chatted but whom you verified or confirmed are kept in the same way. Requests that you declined are not.
 
+Who had the chat with whom, and from when until when, your server keeps for 90 more days after everybody on it has deleted the chat. Then it deletes all of that, a day later at most. It keeps this to check reports: nobody gets out of being reported by deleting the chat. Requests that were declined or taken back go in the same way. As long as somebody on the server has the chat, or a request has not been answered, all of this stays. When the other person is on another server, that server counts for itself.
+
 ### Deleting your account {#delete-account}
 
 Choose “Delete account” under “Me” in the app, or use the page [Delete your account](/en/delete-account) on this website. If you own communities, hand them over or dissolve them first. A key identity can only be deleted in the app; the page just says how. Never type your recovery words into any website.
@@ -250,6 +252,7 @@ You also leave all communities and private chats. What stays:
 
 - the account ID and its public encryption identity. Nobody can sign up with this ID again;
 - the messages that you sent. They stay on other people's phones, and on servers until they expire, also in communities that anybody can join;
+- with whom you had private chats, which goes as described [above](#deleted-chats);
 - in the records of a community, that this account ID came and left, until the community is dissolved;
 - the account ID in reports and in the moderation log;
 - copies of messages and pictures on other servers, which we cannot delete;
