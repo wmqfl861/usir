@@ -26,7 +26,7 @@ use super::nudges::{Nudge, nudge_rule};
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
 use super::{Registered, Reply, StartChat};
-use crate::chat::{Registration, Standing, Watcher, membership};
+use crate::chat::{Registration, Standing, Watcher};
 use crate::codes;
 use crate::delivery::{MSG, Post};
 use crate::events::{
@@ -391,9 +391,6 @@ impl Remote {
             Err(error) if matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => return Ok(None),
             members => members?,
         };
-        if membership(&members, me) != Some(Membership::Join) {
-            return Ok(None);
-        }
         let creation = match self.matrix.room_creation(room).await {
             // The server made something up about the room.
             Err(error) if error.code == matrix_codes::ROOM_CREATION_UNPROVEN => return Ok(None),

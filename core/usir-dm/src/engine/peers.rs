@@ -118,12 +118,13 @@ impl Core {
             if registration.is_none() && chat.hide_ip == hide_ip {
                 continue;
             }
+            chat.hide_ip = hide_ip;
+            self.unsaved.insert(Kept::Chat(id.clone()));
             if let Some(counts) = registration {
                 chat.go_by(counts);
                 self.rules_due.insert(id.clone());
+                self.resume(&id);
             }
-            chat.hide_ip = hide_ip;
-            self.unsaved.insert(Kept::Chat(id));
         }
     }
 

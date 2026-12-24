@@ -5,7 +5,6 @@
 
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use usir_types::archive::TimelineNote;
 use usir_types::matrix::{KeyRule, KeyRuleAlert, Member, Membership, RoomEvent, SyncItem};
 use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError};
@@ -46,16 +45,12 @@ impl Core {
                 let room = &event.room_id;
                 self.invites.contains_key(room) || self.knows(room) || self.is_of_found(event)
             }
-            SyncItem::Gone { room_id: room } => self.knows(room) || self.found.contains_key(room),
+            SyncItem::Gone { room_id: room } => self.knows(room),
             SyncItem::RoomAccountData {
-                room_id,
-                event_type,
-                content,
+                room_id, event_type, ..
             } => {
                 let chat = self.chats.get(&Chat::id_of(room_id));
-                let is_of_use = chat.is_none_or(Chat::waits_for_record);
-                // It is empty once it was deleted.
-                event_type == PEER_RECORD && *content != json!({}) && is_of_use
+                event_type == PEER_RECORD && chat.is_none_or(Chat::waits_for_record)
             }
             SyncItem::Gap { room_id, .. } | SyncItem::Members { room_id } => {
                 self.chats.contains_key(&Chat::id_of(room_id))
@@ -251,7 +246,6 @@ impl Core {
         if has_left(&self.me, &members) {
             self.forget_invite(room);
             self.forget_set_aside(room);
-            self.forget_found(room);
         }
         let id = &Chat::id_of(room);
         let Some(chat) = self.chats.get(id) else {
@@ -307,14 +301,13 @@ impl Core {
         let request = chat.request.take();
         chat.requested.clear();
         chat.last_activity = now;
-        let (peer, is_found) = (chat.peer.clone(), chat.is_found);
+        let peer = chat.peer.clone();
         self.tasks.cancel(&Task::SendRequest(id.clone()));
         self.unsaved.insert(Kept::Chat(id.clone()));
         self.rules_due.insert(id.clone());
         self.answered(&peer);
-        if before != ChatState::Requested || is_found {
-            // The request brought those of the account that asked, but not
-            // those of a new phone that found it on the server.
+        if before != ChatState::Requested {
+            // The request brought those of the account that asked.
             self.tell_settings(id);
         }
         self.open_line(id);

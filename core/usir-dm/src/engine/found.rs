@@ -262,10 +262,6 @@ impl Core {
         let is_new = self.record_key.as_ref().is_none_or(|known| known.kid != kid);
         self.record_key = Some(RecordKey { kid, found: now });
         self.unsaved.insert(Kept::RecordKey);
-        for task in self.waiting_for_records().iter().filter(|_| is_new) {
-            // It may open now.
-            self.tasks.start_over(task, now);
-        }
         for (id, chat) in &mut self.chats {
             if is_new && chat.state != ChatState::Incoming {
                 (chat.record_due, chat.reseal) = (true, true);
@@ -328,7 +324,7 @@ impl Core {
         let registration = chat.record.as_ref().map(PeerRecord::registration);
         let (at, policy) = (found.at.unwrap_or(now), self.new_policy());
         let mut chat = Chat::found(room.clone(), peer.clone(), state, registration, at, policy);
-        if chat.registration.is_some() && !self.blocks.contains_key(&peer) {
+        if !self.blocks.contains_key(&peer) {
             chat.gaps.push(TimelineGap::whole_timeline());
         }
         let id = self.add(chat).await;
@@ -381,7 +377,6 @@ impl Core {
         if is_other {
             let peer = chat.peer.clone();
             self.fit_together_with(&peer);
-            self.recall(&peer).await;
             self.look_again(&peer);
         }
         self.resume(id);
@@ -457,7 +452,6 @@ impl Core {
             let peers = members.iter().filter(|member| member.user_id == peer);
             chat.stand_at(state_by(peers, is_own));
             chat.peer = peer.clone();
-            chat.others.retain(|other| other.user_id != peer);
         }
         let has_messages = chat.state != ChatState::Requested;
         self.unsaved.insert(Kept::Chat(id.clone()));

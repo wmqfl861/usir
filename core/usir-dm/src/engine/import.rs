@@ -38,7 +38,7 @@ use usir_types::matrix::TimelineGap;
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use super::Block;
-use super::found::{FoundRoom, RecordKey, ThisDevice, is_bare};
+use super::found::is_bare;
 use super::incoming::{Invite, Waiting};
 use super::messages::Later;
 use super::peers::Known;
@@ -161,12 +161,6 @@ impl Import<'_> {
         }
         if key.starts_with(Known::PREFIX) {
             return self.known(key, &value).await;
-        }
-        let is_about_that_phone = entry::<ThisDevice>(&key, &value).is_some()
-            || entry::<RecordKey>(&key, &value).is_some()
-            || entry::<FoundRoom>(&key, &value).is_some();
-        if is_about_that_phone {
-            return Ok(true);
         }
         let leaving = entry::<Leaving>(&key, &value);
         let fits = leaving.is_some()

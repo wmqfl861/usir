@@ -609,10 +609,8 @@ impl Core {
                 remote.check_peer(peer.clone()).boxed()
             }
             Task::WriteRecord(id) => {
-                let chat = self.chats.get(id).filter(|chat| chat.record_due)?;
-                if chat.waits_for_record() {
-                    return None;
-                }
+                let is_due = |chat: &&Chat| chat.record_due && !chat.record_unread;
+                let chat = self.chats.get(id).filter(is_due)?;
                 let (registration, record) = (chat.registration.clone()?, chat.peer_record()?);
                 remote
                     .write_record(chat.room_id.clone(), registration, record, chat.reseal)
