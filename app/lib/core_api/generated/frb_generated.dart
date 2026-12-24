@@ -12916,6 +12916,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 8:
         return CommunityHint_ServiceDevice();
+      case 9:
+        return CommunityHint_Outsiders(userIds: dco_decode_list_String(raw[1]));
       default:
         throw Exception("unreachable");
     }
@@ -18247,6 +18249,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         );
       case 8:
         return CommunityHint_ServiceDevice();
+      case 9:
+        var var_userIds = sse_decode_list_String(deserializer);
+        return CommunityHint_Outsiders(userIds: var_userIds);
       default:
         throw UnimplementedError('');
     }
@@ -24774,6 +24779,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_reject_reason(reason, serializer);
       case CommunityHint_ServiceDevice():
         sse_encode_i_32(8, serializer);
+      case CommunityHint_Outsiders(userIds: final userIds):
+        sse_encode_i_32(9, serializer);
+        sse_encode_list_String(userIds, serializer);
     }
   }
 
