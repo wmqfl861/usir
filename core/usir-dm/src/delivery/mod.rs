@@ -69,7 +69,7 @@ use usir_types::{ConversationId, DeviceId, EventId, MessageId, Result, Rng, Room
 
 pub use seqs::{MAX_GAPS, SeqSet, ack_covers, ack_is_valid};
 pub(crate) use wire::is_uuid_v7;
-pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content};
+pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content, is_copy};
 
 use crate::events::Note;
 use crate::frame::{Ack, Body, Summary};
