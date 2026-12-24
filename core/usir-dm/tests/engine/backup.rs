@@ -12,9 +12,11 @@ use serde_json::{Value, json};
 use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::{Block, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, Progress, Registered, WaitsFor};
 use usir_dm::view::ChatRow;
+use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, ModuleImported, RecalledBy};
 use usir_types::{Archive, ConversationId, CryptoGateway, MatrixGateway, MessageId, RoomId};
 
+use crate::network::Call;
 use crate::world::{Phone, RECALLED, World, room_of, said, start, start_with, talking, through_server, waiting};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -22,6 +24,17 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 const FROM_BACKUP: Progress = Progress::Waits(WaitsFor::FromBackup);
+
+/// The room keys that a phone has, which a backup brings as well.
+fn room_keys(world: &mut World, phone: &Phone) -> Vec<Value> {
+    let client = phone.client();
+    world.call(async move { client.export_room_keys().await.unwrap().collect().await })
+}
+
+fn take_room_keys(world: &mut World, phone: &Phone, keys: Vec<Value>) {
+    let client = phone.client();
+    world.call(async move { client.import_room_keys(keys).await.unwrap() });
+}
 
 /// How many messages wait for the user, when the phone took everything else.
 fn unsent(unsent: u64) -> ModuleImported {
@@ -738,18 +751,16 @@ fn what_the_server_took_while_the_app_wrote_the_backup_goes_on_or_is_taken_back(
         let [copy] = &world.copies(&alice, &chat, &message)[..] else {
             panic!("the server has one copy");
         };
-        let old = alice.client();
-        let keys: Vec<_> = world.call(async move { old.export_room_keys().await.unwrap().collect().await });
+        let keys = room_keys(&mut world, &alice);
         let mut alice = world.blank_phone(alice, &[]);
         world.import(&mut alice, &rows, ImportSource::File);
         assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
-        let client = alice.client();
         if takes_back {
             // The phone cannot read the copy, but the file says which it is.
             world.recall(&alice, &chat, &message).unwrap();
         } else {
             // A sync shows it.
-            world.call(async move { client.import_room_keys(keys).await.unwrap() });
+            take_room_keys(&mut world, &alice, keys);
         }
         world.sync(&alice);
         let sent = if takes_back { vec![] } else { vec![Progress::Sent] };
@@ -975,7 +986,6 @@ fn one_of_each() -> (World, Phone, Vec<Phone>) {
     world.sync(&alice);
     alice.network.hold_keys();
     world.send(carol, &chat, "Where are you?").unwrap();
-    world.set_online(carol, false);
     world.sync(&alice);
     // Requests of both sides, and halves of two others.
     world.start(&alice, start_with(&dave.user, "May I?")).unwrap();
@@ -1039,7 +1049,16 @@ fn an_import_that_ended_early_can_start_again() {
         assert_eq!(imported, unsent(1));
         world.sync(&alice);
         assert_eq!(alice.network.take_posts(), []);
-        let now = (everything_shown(&mut world, &alice), state_of(&mut world, &alice));
+        let (mut shown, mut state) = (everything_shown(&mut world, &alice), state_of(&mut world, &alice));
+        // The phone took from the server what the first import left out: maybe
+        // another copy of a message, and as one that the user has not read.
+        for message in shown.values_mut().flat_map(|(_, messages)| messages) {
+            message.event_id = None;
+        }
+        for row in &mut state.0 {
+            row.chat.unread = 0;
+        }
+        let now = (shown, state);
         let expected = expected.get_or_insert_with(|| now.clone());
         assert_eq!(now, *expected, "ended after {ended_after} rows of {count}");
     }
@@ -1068,6 +1087,91 @@ fn chats_go_on_also_when_the_phone_synced_before_the_import() {
     for phone in [&alice, &bob] {
         assert_eq!(world.messages(phone, &chat), talk);
         assert_eq!(world.progress(phone, &chat), []);
+    }
+}
+
+/// The user logs in on the new phone and picks the backup file only later.
+/// What a sync brought until then the phone passed over.
+#[test]
+fn what_came_before_the_import_comes_from_the_server_again() {
+    let (mut world, alice, bob, chat) = talking();
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync_all(&[&bob, &alice]);
+    let rows = world.backup(&alice);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    world.sync(&bob);
+    for text in ["Hello Alice", "Are you there?"] {
+        world.send(&bob, &chat, text).unwrap();
+    }
+    world.sync(&alice);
+    assert_eq!(alice.chats(), []);
+
+    assert_eq!(world.import(&mut alice, &rows, ImportSource::File), unsent(0));
+    let talk = said(&[("alice", "Hello"), ("bob", "Hello Alice"), ("bob", "Are you there?")]);
+    assert_eq!(world.messages(&alice, &chat), talk);
+    assert_eq!(world.unread(&alice, &chat), 2);
+    world.pass(MINUTE);
+    world.sync(&bob);
+    assert_eq!(world.progress(&bob, &chat), []);
+
+    // That was once, and the next start asks for nothing.
+    alice.network.take_calls();
+    world.restart(&mut alice);
+    world.sync(&alice);
+    assert!(!alice.network.take_calls().contains(&Call::FillGap));
+}
+
+/// The server has it: Bob gets it anyway.
+#[test]
+fn what_the_old_phone_sent_after_the_backup_does_not_wait_for_the_user() {
+    let (mut world, alice, bob, chat) = talking();
+    world.set_online(&alice, false);
+    world.send(&alice, &chat, "Hello").unwrap();
+    let rows = world.backup(&alice);
+    world.set_online(&alice, true);
+    let keys = room_keys(&mut world, &alice);
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    take_room_keys(&mut world, &alice, keys);
+    world.sync(&alice);
+    assert_eq!(world.import(&mut alice, &rows, ImportSource::File), unsent(1));
+    assert_eq!(world.progress(&alice, &chat), [Progress::Sent]);
+}
+
+/// The server is asked once for what a sync brought before the import, which
+/// is also what the old phone still had to ask for, and not at all in a chat
+/// with an account that the user blocked. When the first sync comes after the
+/// import, it says itself what it leaves out.
+#[test]
+fn a_phone_looks_back_once_after_an_import() {
+    let asked = |phone: &Phone| {
+        let calls = phone.network.take_calls().into_iter();
+        calls.filter(|call| *call == Call::FillGap).count()
+    };
+    for (blocked, synced, asks) in [(false, true, 1), (true, true, 0), (false, false, 1)] {
+        let (mut world, alice, bob, chat) = talking();
+        let _answer = alice.network.hold(Call::FillGap);
+        for n in 0..=TIMELINE_LIMIT {
+            world.send(&bob, &chat, &n.to_string()).unwrap();
+        }
+        world.sync(&alice);
+        if blocked {
+            world.block(&alice, &bob.user).unwrap();
+        }
+        let rows = world.backup(&alice);
+        let keys = room_keys(&mut world, &alice);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        take_room_keys(&mut world, &alice, keys);
+        if synced {
+            world.sync(&alice);
+        }
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        world.unblock(&alice, &bob.user).unwrap();
+        let at_first = asked(&alice);
+        world.restart(&mut alice);
+        world.sync(&alice);
+        let later = asked(&alice);
+        assert_eq!((at_first, later), (asks, 0), "blocked: {blocked}, synced: {synced}");
     }
 }
 

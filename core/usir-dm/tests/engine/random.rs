@@ -180,6 +180,8 @@ enum Op {
 #[derive(Clone, Copy, Debug)]
 struct Import {
     from: ImportSource,
+    /// The phone synced before that.
+    synced: bool,
     /// The first go ends after so many of the rows, and the app opens.
     ended: Option<Index>,
 }
@@ -379,7 +381,7 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
     ];
     let ended = || prop::option::weighted(0.3, any::<Index>());
     let from = prop_oneof![Just(ImportSource::File), Just(ImportSource::OldPhone)];
-    let import = (from, ended()).prop_map(|(from, ended)| Import { from, ended });
+    let import = (from, any::<bool>(), ended()).prop_map(|(from, synced, ended)| Import { from, synced, ended });
     ops.push((1, phone().prop_map(Op::BackUp).boxed()));
     ops.push((
         2,
@@ -1000,7 +1002,8 @@ impl Run {
             return;
         };
         let from = ImportSource::File;
-        self.take_in(i, &backup.rows, Import { from, ended });
+        let synced = false;
+        self.take_in(i, &backup.rows, Import { from, synced, ended });
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         for message in self.come_back(i, &ids) {
             if let Some(kept) = backup.allowed.get(&message) {
@@ -1011,7 +1014,14 @@ impl Run {
 
     /// Phone `i` takes in the rows of a backup.
     fn take_in(&mut self, i: usize, rows: &[ArchiveRow], import: Import) {
-        let Import { from, ended } = import;
+        let Import { from, synced, ended } = import;
+        if synced {
+            self.world.sync(&self.phones[i]);
+            // Until the backup is in, the phone does not know whom the user
+            // blocked, nor that they want no requests through communities.
+            let shown = self.phones[i].chats().into_iter();
+            self.incoming[i].extend(shown.map(|chat| chat.id));
+        }
         if let Some(ended) = ended {
             let first = &rows[..ended.index(rows.len() + 1)];
             self.world.import(&mut self.phones[i], first, from);
@@ -1019,7 +1029,12 @@ impl Run {
         let imported = self.world.import(&mut self.phones[i], rows, from);
         assert_eq!(imported.skipped, 0);
         self.hold(i);
-        assert_eq!(imported.unsent, self.held[i].len() as u64, "{}", self.phones[i].user);
+        let (counted, held, user) = (imported.unsent, self.held[i].len() as u64, &self.phones[i].user);
+        // The import counts those of a chat that ended since the backup, too.
+        assert!(
+            if synced { counted >= held } else { counted == held },
+            "{user}: {counted}, not {held}"
+        );
     }
 
     /// Notes which messages of phone `i` wait for the user.

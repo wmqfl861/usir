@@ -134,6 +134,8 @@ def test_python() -> None:
     assert list(advisories.read_pip(text)) == [("pyyaml", "6.0.5"), ("PyJWT", "2.8.0"), ("pyobjc", "11.0.post1")]
     with pytest.raises(UpstreamError, match="'pytest>=8' does not pin a version"):
         list(advisories.read_pip("pytest>=8"))
+    locked = f"--require-hashes\n--only-binary :all:\ncffi==2.1.1 --hash=sha256:{'0a' * 32}\n"
+    assert list(advisories.read_pip(locked)) == [("cffi", "2.1.1")]
 
 
 def test_the_database_knows_a_python_package_by_more_than_one_name() -> None:

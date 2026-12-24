@@ -4,6 +4,7 @@ mod backups;
 mod channels;
 mod communities;
 mod devices;
+mod key_backup;
 mod modules;
 mod profile;
 mod security;

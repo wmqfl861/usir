@@ -86,6 +86,7 @@ mod set_up;
 mod standing;
 mod verification;
 
+pub use backup::KeyInBackup;
 pub(crate) use backup::KeysTaken;
 pub use backup::kept_front;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};

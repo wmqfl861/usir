@@ -318,6 +318,12 @@ abstract class BackupLocalizations {
   /// **'这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。'**
   String get backupOnlyReadNotHeld;
 
+  /// Below backupOnlyRead: the login of an account without a key of its own is over, and only its messages are still on this phone
+  ///
+  /// In zh, this message translates to:
+  /// **'账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。'**
+  String get backupOnlyReadLoggedOut;
+
   /// Below backupOnlyRead: the phone of a key identity that does not have its key any more, or cannot read it
   ///
   /// In zh, this message translates to:

@@ -124,6 +124,33 @@ pub async fn messages_left_out_of_a_sync_can_be_fetched(harness: &dyn MatrixHarn
     assert_eq!(gap_in(&items.await, &room), None, "bob kept up");
 }
 
+/// A device that starts late to keep the messages of a room gets all that the
+/// server has, also what its syncs brought long ago: from the latest event
+/// back to the creation of the room.
+pub async fn the_whole_timeline_can_be_fetched(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let mut sent = Vec::new();
+    for n in 0..8 {
+        sent.push(send_text(&alice, &room, &format!("message {n}")).await);
+    }
+    sees(harness, &bob, &sent[7]).await;
+
+    let whole = TimelineGap::whole_timeline();
+    let page = bob.matrix.fill_gap(&room, &whole, 5).await.expect("the latest events");
+    assert_eq!(ids(&page.events), sent[3..].iter().collect::<Vec<_>>());
+    let events = filled(&bob, &room, whole, 5).await;
+    assert_eq!(events[0].event_type, "m.room.create", "{events:?}");
+    let messages = events.iter().filter(|event| event.state_key.is_none());
+    let bodies: Vec<_> = messages
+        .map(|event| (&event.event_id, event.content["body"].clone()))
+        .collect();
+    let expected = sent
+        .iter()
+        .enumerate()
+        .map(|(n, id)| (id, json!(format!("message {n}"))));
+    assert_eq!(bodies, expected.collect::<Vec<_>>());
+}
+
 /// To a device that is new to a room, after joining it or after logging in,
 /// everything before what its first sync gives is missing, back to the
 /// creation of the room. A room that came whole has no gap.

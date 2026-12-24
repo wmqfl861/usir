@@ -63,6 +63,7 @@ use futures::stream::{self, BoxStream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::crypto::ReauthCredential;
 use crate::ids::string_id;
 use crate::{
     CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, PushRules, Pushers, Result, RoomCreation, RoomId,
@@ -850,6 +851,16 @@ string_id!(
     TimelineGap
 );
 
+impl TimelineGap {
+    /// All that the server has of a room, from its latest event back to the
+    /// beginning. For whoever starts to keep the messages of a room that this
+    /// device has been in for a while: no sync brings the earlier ones again.
+    #[must_use]
+    pub fn whole_timeline() -> Self {
+        Self::new("whole_timeline")
+    }
+}
+
 /// A part of what was missing ([`MatrixGateway::fill_gap`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GapPage {
@@ -1056,6 +1067,23 @@ pub struct LoggedInDevice {
     pub last_seen: Option<Timestamp>,
 }
 
+/// What the server says when it is asked to log out another device
+/// ([`MatrixGateway::remove_device`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceRemoval {
+    /// The device is logged out: the server asked for no second
+    /// verification.
+    Done,
+    /// The server asks for a second verification first, the Matrix UIA
+    /// stage `org.usir.reauth`: start it with this session (C3
+    /// `reauth/start`, purpose `matrix_uia`), then pass both on to
+    /// [`MatrixGateway::finish_device_removal`].
+    NeedsReauth {
+        /// The Matrix UIA session, for `uia_session` of `reauth/start`.
+        uia_session: String,
+    },
+}
+
 /// The outcome of sending a to-device message.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToDeviceReport {
@@ -1149,6 +1177,32 @@ pub trait MatrixGateway: Send + Sync {
     /// encryption keys, and says nothing about whose they are.
     async fn logged_in_devices(&self) -> Result<Vec<LoggedInDevice>> {
         Err(UsirError::unsupported("logged_in_devices"))
+    }
+
+    /// Logs out `device`, another one of the account: the server deletes it,
+    /// and its access token counts no longer. What is on it stays there. A
+    /// U社 server first asks for a second verification, also for a device
+    /// that is not logged in (any more): it does not say so.
+    async fn remove_device(&self, device: &DeviceId) -> Result<DeviceRemoval> {
+        let _ = device;
+        Err(UsirError::unsupported("remove_device"))
+    }
+
+    /// Goes on with [`Self::remove_device`] once the user has passed the
+    /// second verification for the session `uia_session` that it gave for
+    /// `device`, with `credential`. Fails with [`codes::REAUTH_REFUSED`]
+    /// when the server does not take that for this session.
+    ///
+    /// The server takes a credential once, and remembers that the session
+    /// passed. So when its answer got lost, the same call again succeeds.
+    async fn finish_device_removal(
+        &self,
+        device: &DeviceId,
+        uia_session: &str,
+        credential: &ReauthCredential,
+    ) -> Result<()> {
+        let _ = (device, uia_session, credential);
+        Err(UsirError::unsupported("finish_device_removal"))
     }
 
     /// Runs one sync: waits at most `timeout` for news, processes the
@@ -1375,7 +1429,8 @@ pub trait MatrixGateway: Send + Sync {
     /// asked of the server with one request: at most `limit`, which counts as
     /// between 1 and 1000. They are as in a sync, state events included; what
     /// the room's history visibility hides from the account does not come,
-    /// nor do deleted messages ([`Self::redact`]).
+    /// nor do deleted messages ([`Self::redact`]). The gap is one of a sync,
+    /// what was left of one, or [`TimelineGap::whole_timeline`].
     ///
     /// There can be fewer than `limit`, or none, with more still missing
     /// ([`GapPage::left`]). Some may be events that this device already has:
@@ -1393,7 +1448,7 @@ pub trait MatrixGateway: Send + Sync {
     /// One gap in place of two in the same room, `earlier` and `later`, for
     /// whoever has nothing to show between them: it stands for what is
     /// missing at both and for the events between them, which come once
-    /// more. `None` for a text that is no gap.
+    /// more. `None` for a text that is no gap of a sync.
     fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
         let _ = (earlier, later);
         None

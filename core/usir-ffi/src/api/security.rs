@@ -109,7 +109,7 @@ use usir_core::OsRng;
 use usir_core::online::changes_only;
 use usir_security::password::{Password, Weakness};
 use usir_security::stored_key::StoredKey;
-use usir_types::{UserId, UsirError};
+use usir_types::{DeviceId, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::api::auth::{MnemonicLanguage, Reauth};
@@ -855,8 +855,8 @@ impl SecurityApi {
     /// device that is not logged in (any more), and with
     /// `USIR_CLIENT_INVALID_INPUT` for this phone, which `AuthApi` logs out.
     pub async fn remove_device(&self, device_id: String) -> Result<Option<Reauth>, UsirError> {
-        let _ = device_id;
-        Err(self.not_yet())
+        let reauth = self.core.logins.remove_device(&DeviceId::new(device_id)).await?;
+        Ok(reauth.map(Reauth::new))
     }
 
     /// Asks the other phone of this account to verify this one, which is new
@@ -936,32 +936,38 @@ impl SecurityApi {
 
     /// Whether these 12 words are the backup of this key identity, for the
     /// user to see that what they wrote down is right. Works with
-    /// [`SecurityAlert::KeyUnreadable`] too. Fails with the
-    /// `USIR_SECURITY_MNEMONIC_*` codes, and with
-    /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
+    /// [`SecurityAlert::KeyUnreadable`] too, where this phone may have to ask
+    /// the server which key is the present one: then it fails with
+    /// `USIR_CLIENT_NETWORK` or another retryable error when that does not
+    /// answer, and with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE` when nobody
+    /// can say. Also fails with the `USIR_SECURITY_MNEMONIC_*` codes, and
+    /// with `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
     pub async fn check_mnemonic_backup(&self, mnemonic: String) -> Result<KeyBackupCheck, UsirError> {
-        let _ = mnemonic;
-        Err(self.not_yet())
+        let mnemonic = Zeroizing::new(mnemonic);
+        Ok(self.core.online.check_mnemonic(&mnemonic).await?.into())
     }
 
     /// Whether this file is a backup of this key identity: a key file, or a
     /// backup file that holds the key as well. Works with
-    /// [`SecurityAlert::KeyUnreadable`] too. Fails like
+    /// [`SecurityAlert::KeyUnreadable`] too, and fails then as
+    /// [`Self::check_mnemonic_backup`] does. Also fails like
     /// `BackupApi::open_backup` when it cannot be opened, with
     /// `USIR_BACKUP_NO_KEY` when it holds no key, and with
     /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
     pub async fn check_key_file(&self, path: String, password: String) -> Result<KeyBackupCheck, UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        let found = self.core.online.check_key_file(path.into(), &password).await?;
+        Ok(found.into())
     }
 
     /// Writes a key file of this key identity, as [`NewKey::save_key_file`]
     /// does for a new key: another backup, for example when the user no
     /// longer has the 12 words. Fails with `USIR_SECURITY_PASSWORD_WEAK`,
-    /// and with `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
+    /// with `USIR_SECURITY_KEY_IDENTITY_UNREADABLE`, and with
+    /// `USIR_SECURITY_NO_KEY_IDENTITY` for a regular account.
     pub async fn save_key_file(&self, path: String, password: String) -> Result<(), UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = Zeroizing::new(password);
+        self.core.online.save_key_file(path.into(), &password).await
     }
 
     /// Makes a new key for this key identity, to replace the present one
