@@ -520,6 +520,16 @@ impl UsirApp {
         self.core.set_foreground(foreground);
     }
 
+    /// The app is in the background, and the system is going to suspend it
+    /// soon. What is under way goes on for some seconds, and then everything
+    /// rests and nothing is written until the app is in the foreground again.
+    /// Answers once the system may suspend it: iOS ends an app that it
+    /// suspends in the middle of a write. In the foreground it answers at
+    /// once. The other systems need no such call.
+    pub async fn rest_in_background(&self) {
+        self.core.online.rest_in_background().await;
+    }
+
     /// The device's network changed.
     #[frb(sync)]
     pub fn set_network(&self, network: NetworkKind) {

@@ -131,6 +131,8 @@ try {
     ["/en/privacy", "Privacy · U社"],
     ["/appeals", "封号的理由和申诉 · U社"],
     ["/en/appeals", "Suspensions and appeals · U社"],
+    ["/child-safety", "儿童安全标准 · U社"],
+    ["/en/child-safety", "Child safety standards · U社"],
     ["/self-host", "自建 U社 服务器 · U社"],
     ["/en/self-host", "Run your own U社 server · U社"],
     ["/delete-account", "注销账号 · U社"],

@@ -197,6 +197,8 @@ impl Core {
                 // Reading the messages later on makes up for a failure.
                 let _ = self.unread_no_more(id, &recall.id).await;
             }
+            // Nobody vouches for whose message an old backup says it is.
+            let known = known.filter(|message| !message.is_from_old_backup());
             self.deliver(id, |line, now| line.on_recall(recall, path, known.as_ref(), now));
         }
     }

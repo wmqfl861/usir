@@ -14,9 +14,9 @@ const NICKNAME: &str = "书虫";
 
 /// The names of an account in the space and the [`CHANNELS`] of a
 /// community; empty where it has none or is not in.
-type Names = [String; 5];
+pub(super) type Names = [String; 5];
 
-fn everywhere(name: &str) -> Names {
+pub(super) fn everywhere(name: &str) -> Names {
     [const { String::new() }; 5].map(|_| name.to_owned())
 }
 
@@ -49,7 +49,7 @@ impl Community {
     }
 
     /// What the server shows of `user` in the community's rooms.
-    async fn names_of(&self, user: &UserId) -> Names {
+    pub(super) async fn names_of(&self, user: &UserId) -> Names {
         let mut names = everywhere("");
         let rooms = std::iter::once(&self.space).chain(CHANNELS.iter().map(|(key, ..)| self.room(key)));
         for (name, room) in names.iter_mut().zip(rooms) {
@@ -382,6 +382,27 @@ async fn a_nickname_taken_away_leaves_nothing_to_do_after_coming_back() {
     alice.settle().await;
     assert_eq!(alice.engine.next_deadline(), None);
     assert_eq!(knobs.names_set(), 0);
+}
+
+/// Who took the nickname away and was out of the space for a moment, before
+/// every room showed that and anybody took them out of the channels, still
+/// has it there.
+#[tokio::test]
+async fn a_nickname_taken_away_goes_from_the_channels_the_member_stayed_in() {
+    let c = Community::new("open").await;
+    let (alice, _) = c.named_member("alice").await;
+    alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
+    alice.at_the_deadline(&c).await;
+    alice.set_nickname(&c, None).await.unwrap();
+    c.clock.advance(Duration::from_secs(1));
+    alice.client.leave(&c.space).await.unwrap();
+    c.clock.advance(Duration::from_secs(1));
+    alice.client.join_via(&c.space, &[]).await.unwrap();
+    alice.settle().await;
+    assert_eq!(c.names_of(&alice.id).await, names(GLOBAL, NICKNAME));
+    alice.at_the_deadline(&c).await;
+    assert_eq!(c.names_of(&alice.id).await, everywhere(GLOBAL));
+    assert_eq!(alice.engine.next_deadline(), None);
 }
 
 /// A device that cannot read the nickname when it joins asks again.
@@ -995,10 +1016,10 @@ async fn the_rooms_hold_nobody_up() {
     alice.set_nickname(&c, Some("新昵称")).await.unwrap();
     knobs.names_set();
     c.owner.kick(&c.space, &alice.id, None).await.unwrap();
-    let state = c.owner.room_state(&c.space).await.unwrap();
-    let of_alice = |e: &RoomEvent| e.state_key.as_deref() == Some(alice.id.as_str());
-    let removal = SyncItem::State(state.into_iter().find(of_alice).unwrap());
-    let (ticked, handled) = futures::join!(alice.engine.tick(), alice.engine.handle(&removal));
+    let news = alice.client.sync_once(Duration::ZERO).await.unwrap();
+    let is_removal = |item: &&SyncItem| matches!(item, SyncItem::Timeline(e) if e.content["membership"] == "leave");
+    let removal = news.iter().find(is_removal).unwrap();
+    let (ticked, handled) = futures::join!(alice.engine.tick(), alice.engine.handle(removal));
     ticked.and(handled).unwrap();
     assert!(knobs.names_set() <= 1);
 }

@@ -61,7 +61,10 @@ from devenv import (
     community,
     compose,
     confirm_file,
+    directory_rows,
     download,
+    handed_to,
+    in_directory_queue,
     join,
     login,
     logs,
@@ -116,24 +119,7 @@ def preview(target, token, forward=True):
 
 def handed_to_hs2(source_report_id, tries=60):
     """hs2's copy of a report of hs1, waiting for the hand-over; None when none came."""
-    for _ in range(tries):
-        st, res = admin(HS2, "GET", "/reports?origin=inbound")
-        for item in res.get("items", []) if st == 200 else []:
-            st2, res2 = admin(HS2, "GET", f"/reports/{item['report_id']}")
-            if st2 == 200 and res2["report"].get("source_report_id") == source_report_id:
-                return res2["report"]
-        time.sleep(0.5)
-    return None
-
-
-def directory_rows(table):
-    """The rows of a table of the directory's database, one JSON object a line."""
-    return psql(
-        "directory-db",
-        "directory",
-        "directory",
-        f"SELECT row_to_json(t)::text FROM {table} t",  # noqa: S608
-    )
+    return handed_to(HS2, cookies[HS2], source_report_id, tries)
 
 
 def directory_lists(space_id, tries=60):
@@ -143,23 +129,6 @@ def directory_lists(space_id, tries=60):
             return True
         time.sleep(0.5)
     return False
-
-
-def in_directory_queue(source_report_ids, tries=60):
-    """The directory's queued reports of hs1 with these IDs, once all are there."""
-    found = {}
-    for _ in range(tries):
-        found = {}
-        for line in directory_rows("reports").splitlines():
-            line = line.strip()
-            if line.startswith("{"):
-                row = json.loads(line)
-                if row["source_report_id"] in source_report_ids:
-                    found[row["source_report_id"]] = row
-        if len(found) == len(source_report_ids):
-            break
-        time.sleep(0.5)
-    return found
 
 
 def handed_over(report_id, want, tries=30):

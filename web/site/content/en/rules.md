@@ -12,7 +12,7 @@ Which servers, accounts and communities the rules apply to, the community direct
 
 ## What is not allowed {#prohibited}
 
-Content that may not be posted on the official server or in the community directory, and behaviour that is not allowed.
+Content that may not be posted on the official server or in the community directory, and behaviour that is not allowed. For what concerns children, see [Child safety standards](/en/child-safety).
 
 ## Reports {#reports}
 

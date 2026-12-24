@@ -41,7 +41,11 @@
 6. **短信服务商。** 能向中国大陆发验证码的，要报备签名和模板，要营业执照（[报告 13](verification/13-sms-mainland.md) 的“服务商的报备要求”）。另备三家运营商的测试卡，量到达率。
 7. **发信的服务**，给邮箱注册的人发验证码；缺安全更新、有新的举报时，也由它给你们写信。在域名的 DNS 里加上它要的 SPF 和 DKIM，不然验证码会进垃圾箱。
 8. **三篇正文：** 使用规则、隐私说明、封号的理由和申诉，中英文都要，还有一个收申诉的邮箱。隐私说明必须写到的在[要点](privacy/points.md)里。没有隐私说明，两个商店都不收，谷歌的品牌验证也过不了。
-9. **儿童安全标准。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，还要指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。正文由项目方给，放在官网上。
+9. **儿童安全标准。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，还要指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。官网上有写好的草稿（`web/site/content/` 的 `zh/child-safety.md` 和 `en/child-safety.md`），怎样举报、收到以后能做什么都照 App 和后台现在的样子写了，请项目方看过，再定下面几样，最好和法律意见一起问：
+   - 不允许的几条要不要改；
+   - 多快处理；
+   - 核实以后向哪个机构报告。谷歌要求有这样的流程，报给美国的 NCMEC 或者当地的机构（[同一条规定的全文](https://support.google.com/googleplay/android-developer/answer/9878809)），看运营主体在哪里；
+   - 联系人是谁，用哪个邮箱。谷歌有事也找他，他要说得清怎样处理这类内容。
 10. **在法国上架要的加密申报。** U社 用的加密算法不是手机系统自带的，苹果要看法国的申报文件（[苹果的说明](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)）。先不在法国上架，就不用办。
 
 ## 步骤
@@ -111,7 +115,7 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
 
 WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人装上 App 之前做完：** 手机在安装 App 的时候去官网核对关联文件，那时还没有的，链接和网页登录都打不开 App；安卓 14 和更旧的要等下一次更新 App 才再核对（[谷歌的说明](https://developer.android.com/training/app-links/verify-applinks)）。
 
-- 先做安卓的两把密钥，一把签安装包，一把签版本清单：项目方生成，放进 GitHub 的受保护环境，只有发布的流水线（WP9）用得到，另存一份（见最后的表）。
+- 先做安卓的三把密钥，照[发布 App](../app/release/README.md#第一次项目方要做的)：签安装包的和上传到 Google Play 用的，放进 GitHub 的受保护环境，只有发布的流水线用得到；签版本清单的留在项目方自己的电脑上。都另存一份（见最后的表）。
 - 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 在浏览器里打开登录页时用的 `google_web_client_id`（网页的 OAuth 客户端的 ID）和 `apple_services_id`（Services ID）。
 - 安装脚本的 `--directory-url` 以官方目录为默认值（WP1），官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条（WP10）。
 - `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。
@@ -122,14 +126,14 @@ WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人�
 
 项目方给正文，WP10 放上去。
 
-- 三篇正文合并进 `web/site/content/`，去掉 `draft`。不用等服务器的下一版：把仓库取到官方服务器上（`git clone https://github.com/wmqfl861/usir`），运行 `sudo /opt/usir/bin/publish-site --text usir/web/site/content`（[官网](../server/deploy/README.md#官网)）。
+- 三篇正文和儿童安全标准合并进 `web/site/content/`，去掉 `draft`。不用等服务器的下一版：把仓库取到官方服务器上（`git clone https://github.com/wmqfl861/usir`），运行 `sudo /opt/usir/bin/publish-site --text usir/web/site/content`（[官网](../server/deploy/README.md#官网)）。
 - 然后在 Google Cloud 里申请品牌验证，要先在 Search Console 里证明域名是自己的（[谷歌的说明](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)）。没有通过之前，用谷歌账号登录的人看到的是网址，不是 App 的名字。
 
-做完的样子：官网的使用规则、隐私说明和申诉三页上都没有“草稿”。
+做完的样子：官网的使用规则、隐私说明、申诉和儿童安全标准四页上都没有“草稿”。
 
 ### 第 8 步：在真的手机上走一遍
 
-WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有谷歌服务的安卓手机。App 用第 6 步以后编的安装包。
+WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有谷歌服务的安卓手机。App 用第 6 步以后的第一版，照[发布 App](../app/release/README.md#每一版)出，做到放上官网之前为止。
 
 - 五种方式各注册一个账号，退出再登录；
 - 提醒收得到，锁屏时也收得到；
@@ -142,7 +146,7 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 
 ### 第 9 步：提交两个商店
 
-WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`。
+WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
 
 ### 第 10 步：开放注册
 
@@ -178,6 +182,6 @@ WP9 准备材料，项目方提交。两个商店的规定、最可能被退回�
 | 签服务器版本的两把 | 项目方，两把分开放（[发布签名](../tools/release/README.md)） | 两把都丢了，装好的服务器就不再收新的版本 |
 | 备份的密钥 | 项目方，存进密码管理器，不和备份放在一起 | 所有的备份都打不开 |
 | 安卓安装包的签名密钥 | 项目方，另放一份在 GitHub 的受保护环境里 | 装好的 App 不能再更新，只能卸载重装 |
-| 签安卓版本清单的发布密钥 | 同上 | 从官网装的 App 不再认新的版本 |
+| 签安卓版本清单的发布密钥 | 项目方，存两份，不放进 GitHub（[发布签名](../tools/release/README.md)） | 从官网装的 App 不再认新的版本，用户要从官网手动装一次 |
 
 推送网关的密钥和服务器自己的密钥都在备份里，不用另外存。

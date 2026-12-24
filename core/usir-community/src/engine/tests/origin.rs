@@ -394,6 +394,45 @@ async fn a_room_of_someone_else_that_the_app_joined_is_left_again() {
     assert!(left().await);
 }
 
+/// The same when somebody there had invited the member, which the app did not
+/// go by, when the clock of the server is ahead of the phone's, and when the
+/// phone hears of its join before it knows what the room was created as.
+#[tokio::test]
+async fn an_invitation_does_not_keep_the_app_in_a_room_of_someone_else() {
+    let mut c = Community::new("open").await;
+    let stranger = c.server.logged_in_client("stranger").await;
+    let public = StateEvent::new("m.room.join_rules", json!({ "join_rule": "public" }));
+    let new = CreateRoom {
+        encrypted: false,
+        initial_state: vec![public],
+        ..CreateRoom::default()
+    };
+    let public = stranger.create_room(new).await.unwrap();
+    c.show_as_channel("general", &public).await;
+    let (bob, knobs) = c.flaky_member("bob").await;
+    stranger.invite(&public, &bob.id).await.unwrap();
+    bob.settle().await;
+    bob.join_uninvited(&c).await;
+    assert_eq!(membership_in(&stranger, &public, &bob.id).await, Some(Membership::Join));
+
+    knobs.creator_unknown.store(true, Ordering::SeqCst);
+    let items = bob.client.sync_once(Duration::ZERO).await.unwrap();
+    for mut item in items {
+        if let SyncItem::Timeline(event) = &mut item {
+            event.origin_server_ts = event.origin_server_ts.saturating_add(Duration::from_secs(60));
+        }
+        bob.engine.handle(&item).await.unwrap();
+    }
+    assert_eq!(membership_in(&stranger, &public, &bob.id).await, Some(Membership::Join));
+    knobs.creator_unknown.store(false, Ordering::SeqCst);
+    c.write_status(&[]).await;
+    bob.settle().await;
+    assert_eq!(
+        membership_in(&stranger, &public, &bob.id).await,
+        Some(Membership::Leave)
+    );
+}
+
 /// What the reconciler or the user joined is not the app's to leave, nor is
 /// a channel of another community that it follows, or what may be one.
 #[test]
