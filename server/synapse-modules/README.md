@@ -57,6 +57,7 @@ modules:
 | `room_state.py` | 事件回调按需读房间的状态。只要有模块注册了 `check_event_allowed` 或 `on_new_event`，Synapse 就在每个事件前后各读一遍整个房间的状态，5000 人的频道里每条消息要读一万个事件。`build_context` 在 Synapse 的这两个方法前面装上自己的：回调收到的 `state_events` 不是字典，用 `await state_of(state_events, [(类型, 状态键), …])` 读自己要的几条（状态键写 `None` 表示这个类型的全部），直接当字典查会报错。服务器上另有别的模块注册这两个回调时，仍由 Synapse 自己读全部状态，`state_of` 的写法不变。对着 Synapse 1.167.1 写，升级时由 `tests/common/test_room_state.py` 和 `tests/community/test_synapse_community.py` 把关 |
 | `deletion.py` | 删除一个房间，连同还在里面的成员：`await delete_room(api, 房间)`。Synapse 的管理接口先把本服务器的成员一个个移出，几千人的房间要很久；这里直接用 Synapse 内部的清除，再让 Synapse 不再相信它记得的、已经没有共同房间的人的设备名单（清除会跳过这一步，以后开始的私聊就会按旧名单加密）。它不通知任何人，只用于谁也不能再用、成员从别处知道已经结束的房间：解散的社群的频道和副本。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由真实 Synapse 上的 `tests/community/test_synapse_community.py`、`tests/retention/test_synapse_retention.py` 和两台服务器的 `tests/e2e/wp2/test_retention.py` 把关，设备名单那一步只有最后这个查得到 |
 | `devices.py` | 别的服务器的用户有哪些设备，Synapse 记着一份名单。`await recheck_devices(api, 账号们)` 让它不再把记着的当成最新的，下一次有人查就重新问对方的服务器，30 秒内没人查它自己也会去问；没有记着的账号和本服务器的账号不动。`dm` 在私聊开始时调用，`community` 在别的服务器的人进社群时调用，原因见下文“私聊的服务器端规则”。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_devices.py`（用到的两个方法还在不在）和两台服务器的 `tests/e2e/wp1/dm_rules.py`、`tests/e2e/wp2/test_federation.py` 把关 |
+| `lost_rooms.py` | 从备份恢复以后，找回备份之后才进的房间：私聊，和别的服务器上的社群。别的服务器都知道这里的人在里面，照样写来，Synapse 不认识这个房间，收下就丢掉。这里等它处理完一批事件，再向写来的服务器问房间的状态，里面有本服务器的用户在那段时间里签过名的加入，就让他经建房的服务器重新加入；频道回来以后，它的空间也这样找回来，别的频道由 App 自己加入。备份之前就有这里的人在里面的社群，频道由 Synapse 接上，空间没有人写，所以频道里来了消息时，向写来的服务器问一次空间最新的事件，缺的交给 Synapse。不知道的是哪一段时间，由 `after-restore.sql` 写进 `usir_common_restores`；从来没有恢复过的服务器什么也不做。什么样的加入算数，最多问多少，见威胁模型 wp1-login 的 T66。用到 Synapse 的内部对象，对着 1.167.1 写，升级时由 `tests/common/test_lost_rooms.py`（用到的方法还在不在）和两台服务器上的 `tests/e2e/wp2/test_recovery.py` 查 |
 | `hooks.py` | 子包之间的钩子：注销账号前的检查、关闭社群、运营者经 `auth` 的后台接口做的改动（记进治理日志；这三个出错会传给调用方）、社群解散、上架资料变化、账号被封停、治理部分删除了本服务器的文件（这四个只通知，出错只记日志） |
 | `service.py` | 服务账号（服务器管理员，不受 Synapse 的限速：每次启动经管理接口写 Synapse 自己的按账号覆盖 `override_ratelimit`，每秒 0 条，所有限速器都先查它；Synapse 加载完模块才开始监听，所以连不上时重试约两分钟，仍然不行就启动失败）和本机 Synapse 管理接口的客户端：清除历史、查询文件的信息（上传者、类型、大小、上传时间、是否隔离；没有这个文件时为 `None`）、删除、隔离和解除隔离文件、让设备下线、暂停和停用账号、分页列出本服务器知道的房间（建房者、本服务器的成员数）和房间的成员、删除房间、查询其他服务器是否可达、按编号读本服务器保存的事件（`event`：经房间的上下文接口，不带前后的事件、几乎不读房间状态，得到成员看到的客户端格式，撤回的事件是裁掉内容、带 `unsigned.redacted_because` 的那份；本服务器没有这个事件、或者它不在给出的房间里时为 `None`）。访问令牌只在内存里，日志里也没有：每次启动建一台新设备、换一个新令牌，管理接口答得上来以后把以前的设备都登出，所以数据库的旧副本里的令牌过了下一次启动就没有用；运行中被登出时，在另一台新设备上再登录一次 |
 | `http.py` | 向别的服务发 HTTP：`TimedHttpSender(api, timeout_ms=…, max_bytes=…)` 给整个来回一个期限，给应答一个大小上限（`HttpTimeout`、`ResponseTooLarge`）。Synapse 会把每个请求的网址写进日志，所以网址里不能有个人信息。`directory` 用它问官方目录，`auth` 用它取 Google 和 Apple 的公钥 |
@@ -190,7 +191,7 @@ Synapse 自带的 `POST /account/deactivate` 会跳过注销前的检查，模�
 | `auth.sms_country_per_hour` | 60 | 发往同一个国家或地区的短信验证码每小时最多的条数 |
 | `auth.sms_daily_budget` | 200 | 每天（UTC）最多发出的短信验证码条数，0 表示全部停发 |
 
-数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥（换掉的密钥连同引入它的更换声明）、各设备登录时用的是第几把密钥、最近一天的更换、最近一天里结束的设备（留着登出之后才建出来的）、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列）、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
+数据表（`auth/migrations/`）：放行、接管、密钥身份的全部密钥（换掉的密钥连同引入它的更换声明）、各设备登录时用的是第几把密钥、最近一天的更换、最近一天里结束的设备（留着登出之后才建出来的）、一次性的挑战和随机数（只存散列）、邀请码、身份的哈希和验证码会话（只存哈希）、后台会话（只存散列，和签它的链接的是哪一把密钥，密钥只存指纹）、上一次结束全部后台会话的时间、二次验证和它的凭证（编号、凭证和 Matrix 会话编号都只存散列）、进行中的注销、每天发出的短信条数。这些表里没有客户端地址、邮箱和手机号。
 
 配置（`UsirModule` 配置里的 `auth:`）：
 
@@ -220,16 +221,18 @@ auth:
 接口见 `contracts/http/admin-auth.yaml`。后台没有口令：
 
 1. 部署者在服务器上运行 `usir-admin -c /data/homeserver.yaml link --name ak`（也就是 `python -m usir_synapse.auth.admin_cli`，`-c` 和 Synapse 的一样可以写多次，不写时取 `SYNAPSE_CONFIG_PATH`），得到 `<public_baseurl>admin/#link=<令牌>`。令牌由后台链接密钥离线签出，不用连服务器，写明操作人（治理日志记下它），15 分钟内有效（`--minutes` 最多 1440），只能用一次，只对这台服务器有效。令牌在 `#` 后面，服务器和代理的日志都看不到它。
-2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。
+2. 后台网页取出令牌、从地址栏去掉，交给 `POST /_usir/admin/v1/session`，得到会话 Cookie `usir_admin_session`：随机 32 字节，HttpOnly、Secure、SameSite=Strict，只在 `/_usir/admin/` 下发送，8 小时，不续期。数据库里只存它的 SHA-256。`GET /session` 告诉网页谁登录着、到什么时候。`GET /sessions` 列出现在还有效的全部会话：名字、什么时候登录的、什么时候到期、是不是自己。
 3. 之后的请求都带着 Cookie。写操作必须是 JSON，并且不能来自别的网站（`common/router.py`）；交换链接也一样，别的网站不能把浏览器登录进它挑的会话。只有交换失败才限速，正确的链接从不受限，所以限速挡不住部署者。限速按客户端地址计数，但标准的入口代理只在 `/_usir/client/v1/auth/` 和 `/_usir/public/` 下带客户端地址，所以它后面所有失败的交换共用一个限额。
+4. 登录可能落到了别人手里时，`DELETE /sessions`（网页的概况页上是一个按钮，命令行是 `logout-operators`）结束全部会话，自己的也算，因为别人拿到的可能正是它。在那以前签发的链接一起作废：链接里签着签发的时间，数据库记着上一次结束是什么时候（`usir_auth_admin_links`），所以别人手里还没用过的链接也进不来。用户的登录不受影响。
 
-每次发放、撤销邀请码（记邀请码的第一组，不记整个）、修改可调数值（记键和新值）和替人关掉登录保护口令（记账号和备注）都连同操作人记进治理日志（经 `hooks.admin_action`，由 `governance` 写）。
+每次发放、撤销邀请码（记邀请码的第一组，不记整个）、修改可调数值（记键和新值）、替人关掉登录保护口令（记账号和备注）和结束全部会话（记除了自己还有几个）都连同操作人记进治理日志（经 `hooks.admin_action`，由 `governance` 写）。
 
-没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥只让还没用的链接作废，已经登录的会话到期为止。
+没有配置后台链接密钥时，谁都登录不了后台，所有后台接口都答 401。换掉密钥，以前签发的链接就作废了，用它们登录的会话也一起结束：拿到旧密钥的人在换掉以前能给自己签链接、登录进来，换掉以后不该还留在里面。
 
 命令行的其他命令替网页做同样的事，网页后台没做好时用它代替：
 
 ```sh
+usir-admin -c /data/homeserver.yaml logout-operators             # 结束所有人的后台登录，作废以前签发的链接
 usir-admin -c /data/homeserver.yaml invite create --max-uses 5 --days 7 --count 10
 usir-admin -c /data/homeserver.yaml invite list
 usir-admin -c /data/homeserver.yaml invite revoke K7QM-2XRA-9WEH

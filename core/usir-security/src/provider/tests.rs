@@ -32,6 +32,7 @@ mod migrating;
 mod moving;
 mod network;
 mod setting_up;
+mod verifying;
 
 use network::{Keys, Network, Profiles, SeenSecretStore, SlowArchive};
 

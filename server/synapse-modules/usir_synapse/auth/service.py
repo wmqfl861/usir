@@ -296,7 +296,7 @@ class AuthService:
             config.login_token_lifetime_ms,
         )
         self.login_guard = LoginGuard(self)
-        self.admin_sessions = AdminSessionStore(api, ctx.clock_ms)
+        self.admin_sessions = AdminSessionStore(api, ctx.clock_ms, config.admin_link_key)
         self.admin_api = AdminApi(
             router=ctx.router,
             sessions=self.admin_sessions,

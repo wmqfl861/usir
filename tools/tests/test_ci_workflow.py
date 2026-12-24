@@ -158,6 +158,24 @@ def test_a_server_is_installed_in_a_network_of_its_own() -> None:
 DOCKERD = "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock"
 
 
+def test_gradle_asks_the_mirror_of_maven_central_first() -> None:
+    """Maven Central turns GitHub's runners away at times, for longer than Gradle asks again
+    (run 51499428256). Every job that runs Gradle reads the cache of what it downloads."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            steps = job.get("steps", [])
+            reads = [
+                i
+                for i, step in enumerate(steps)
+                if step.get("uses", "").startswith("actions/cache/restore@") and "~/.gradle/" in step["with"]["path"]
+            ]
+            for i in reads:
+                assert "cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/" in steps[i + 1]["run"]
+                found.append((path.name, name))
+    assert found == [("e2e-nightly.yml", "app"), ("licenses.yml", "app"), ("mobile-build.yml", "android")]
+
+
 def _own_network(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, str]:
     """Runs the script on a runner that only writes down what it is asked to do as root."""
     done = tmp_path / "done"

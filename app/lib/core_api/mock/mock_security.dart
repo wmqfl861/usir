@@ -603,8 +603,9 @@ class MockPhone {
       SessionReason.loggedOut ||
       SessionReason.logInAgain ||
       SessionReason.deviceGone ||
-      SessionReason.accountDeleted ||
       SessionReason.accountSuspended => SessionPhase.readOnly,
+      SessionReason.accountDeleted =>
+        keepMessages ? SessionPhase.readOnly : SessionPhase.signedOut,
       SessionReason.takeoverEnded =>
         _hadMessages && keepMessages
             ? SessionPhase.readOnly

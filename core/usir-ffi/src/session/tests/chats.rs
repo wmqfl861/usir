@@ -195,6 +195,7 @@ async fn a_request_becomes_a_chat_on_both_phones() {
         peer_name: None,
         peer_user_id: Some(b.clone()),
         state: ChatState::Requested,
+        ended: None,
         request: Some(ChatRequest {
             note: Some("Hello".to_owned()),
             source_community_id: None,

@@ -62,6 +62,12 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesPeerLeft => 'They left';
 
   @override
+  String get messagesEnded => 'Over';
+
+  @override
+  String get messagesServerBlocked => 'Your server no longer deals with theirs';
+
+  @override
   String get messagesBlocked => 'Blocked';
 
   @override
@@ -347,6 +353,14 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   @override
   String get messagesPeerLeftPanel =>
       'They left this chat and get nothing you send here. The messages stay on this phone.';
+
+  @override
+  String get messagesServerBlockedPanel =>
+      'Your server no longer deals with their server, so this chat is over. The messages stay on this phone.';
+
+  @override
+  String get messagesRequestVoidPanel =>
+      'Your server no longer deals with their server, so this request is void.';
 
   @override
   String get messagesBlockedPanel =>

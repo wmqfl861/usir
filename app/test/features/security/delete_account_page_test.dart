@@ -330,6 +330,39 @@ void main() {
     expect(find.byType(CodeReauthPage), findsOneWidget);
   });
 
+  group('the phone finds out later that it is done', () {
+    Future<MockUsirApp> start(WidgetTester tester, String messages) async {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      await _open(tester, core);
+      await tapOn(tester, key(messages));
+      core.phone.serverError = MockErrors.offline;
+      await tapOn(tester, key('delete.go'));
+      expect(find.textContaining('网络'), findsOneWidget);
+      core.phone.serverError = null;
+      return core;
+    }
+
+    testWidgets('with nothing left here', (tester) async {
+      final core = await start(tester, 'messages.delete');
+      core.phone.endSession(SessionReason.accountDeleted, keepMessages: false);
+      await settle(tester);
+      expect(find.byType(DeleteAccountPage), findsNothing);
+      expect(find.byType(WelcomePage), findsOneWidget);
+      expect(find.textContaining('账号已经注销'), findsOneWidget);
+    });
+
+    testWidgets('and the user tries again', (tester) async {
+      final core = await start(tester, 'messages.keep');
+      core.phone.endSession(SessionReason.accountDeleted);
+      await settle(tester);
+      await tapOn(tester, key('delete.go'));
+      expect(find.byType(AccountDeletedPage), findsOneWidget);
+      await _done(tester);
+      expect(find.byType(HomeTabs), findsOneWidget);
+      expect(core.session.value.reason, SessionReason.accountDeleted);
+    });
+  });
+
   group('tells the end of it', () {
     Future<_SlowAuth> start(
       WidgetTester tester,

@@ -13,6 +13,7 @@
 //! records and for C1.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -653,6 +654,10 @@ pub enum Hint {
         /// Why.
         reason: RejectReason,
     },
+    /// The service account, which never has a device, showed one with
+    /// encryption keys. It gets no keys of the channels
+    /// (`KeyRuleAlert::CreatorDevice`). Shown until the engine starts anew.
+    ServiceDevice,
 }
 
 /// Who invited the user to a community.
@@ -982,6 +987,8 @@ pub struct MemberEntry {
     pub handle: String,
     /// The account ID: only in the lists of the owner and admins.
     pub user_id: Option<UserId>,
+    /// The viewer's own entry.
+    pub is_me: bool,
     /// Invited and not joined yet. In an encrypted community the keys of
     /// new messages go to such an account as well once a channel has
     /// invited it, so every member sees it in the list.
@@ -1011,6 +1018,14 @@ pub struct Sender {
     pub avatar: Option<String>,
     /// The role; `None` for somebody who is not in the community (any more).
     pub role: Option<Role>,
+}
+
+/// A handle that only tells an account apart from others, for a phone on
+/// which nobody can do anything to it.
+pub fn opaque(user: &UserId) -> String {
+    let mut hasher = DefaultHasher::new();
+    user.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// `user` as the sender of a message, whom `handle` stands for.
@@ -1044,6 +1059,7 @@ pub fn members(
         .map(|(user, m)| MemberEntry {
             handle: handle(user),
             user_id: viewer_role.is_admin().then(|| user.clone()),
+            is_me: user == viewer,
             invited: m.membership == Membership::Invite,
             display_name: m.display_name.clone(),
             avatar: m.avatar.clone(),

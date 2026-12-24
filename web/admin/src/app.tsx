@@ -13,17 +13,19 @@ import { RetentionPage, SettingsPage, StoragePage } from "./config-pages.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
 import { InvitesPage } from "./invite-pages.tsx";
+import { chooseLanguage, LANG_TAG, LANGUAGE, type Language } from "./language.ts";
 import { LogPage } from "./log-page.tsx";
 import { MediaPage } from "./media-pages.tsx";
 import { OverviewPage } from "./overview-page.tsx";
 import { ReportsPage } from "./report-pages.tsx";
 import { hrefOf, isDirectoryPage, type PagePath, pageOf, titleOf } from "./routes.ts";
 import { ServersPage } from "./server-pages.tsx";
-import { currentSession, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
+import { currentSession, hasLink, logIn, logOut, type Session, takeLinkToken } from "./session.ts";
 import {
   DIRECTORY_PAGES,
   DIRECTORY_TEXT,
   formatTime,
+  LANG_LABELS,
   NOTICES,
   type Notice,
   noticeFor,
@@ -50,27 +52,49 @@ export function App({ api, directory, window }: AppProps) {
   const [page, setPage] = useState<PagePath | null>(pageOf(window.location.pathname));
   /** Whether this backend manages the directory; null while that is being asked. */
   const [hasDirectory, setHasDirectory] = useState<boolean | null>(null);
+  /** Whether the list of pages is open where it hides behind a button (styles.css). */
+  const [menu, setMenu] = useState(false);
+
+  /** What belongs to the session until now goes: the assertion for the directory. */
+  const leave = (next: State) => {
+    directory.forget();
+    setHasDirectory(null);
+    setMenu(false);
+    setState(next);
+  };
+  const signOut = (notice: Notice) => leave({ kind: "signed-out", notice });
 
   useEffect(() => {
-    let cancelled = false;
-    start(api, window).then((next) => {
-      if (!cancelled) {
+    let latest = 0;
+    const begin = async () => {
+      latest += 1;
+      const mine = latest;
+      const next = await start(api, window);
+      if (mine === latest) {
         setState(next);
       }
-    });
-    const onPopState = () => setPage(pageOf(window.location.pathname));
+    };
+    void begin();
+    // A new link in the tab that the console is open in: only what follows the "#" differs,
+    // so the browser does not load the page again.
+    const onHashChange = () => {
+      if (hasLink(window.location)) {
+        leave({ kind: "checking" });
+        void begin();
+      }
+    };
+    const onPopState = () => {
+      setPage(pageOf(window.location.pathname));
+      setMenu(false);
+    };
+    window.addEventListener("hashchange", onHashChange);
     window.addEventListener("popstate", onPopState);
     return () => {
-      cancelled = true;
+      latest += 1;
+      window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("popstate", onPopState);
     };
   }, [api, window]);
-
-  const signOut = (notice: Notice) => {
-    directory.forget();
-    setHasDirectory(null);
-    setState({ kind: "signed-out", notice });
-  };
 
   useEffect(() => {
     if (state.kind !== "signed-in") {
@@ -115,6 +139,8 @@ export function App({ api, directory, window }: AppProps) {
   const navigate = (to: PagePath) => {
     window.history.pushState(null, "", hrefOf(to));
     setPage(to);
+    setMenu(false);
+    window.scrollTo(0, 0);
   };
 
   const onLogOut = async () => {
@@ -130,7 +156,7 @@ export function App({ api, directory, window }: AppProps) {
     return <p class="status">{TEXT.checking}</p>;
   }
   if (state.kind === "signed-out") {
-    return <SignedOut notice={state.notice} />;
+    return <SignedOut notice={state.notice} window={window} />;
   }
   const link = (p: { path: PagePath; title: string }) => (
     <li key={p.path}>
@@ -150,14 +176,24 @@ export function App({ api, directory, window }: AppProps) {
     <div class="frame">
       <header>
         <h1>{TEXT.title}</h1>
+        <button
+          type="button"
+          class="menu"
+          aria-expanded={menu}
+          aria-controls="pages"
+          onClick={() => setMenu(!menu)}
+        >
+          {TEXT.menu}
+        </button>
         <p class="who">
           {TEXT.signedInAs(state.session.actor, formatTime(state.session.expiresTs))}
         </p>
+        <LanguageButton window={window} />
         <button type="button" onClick={onLogOut}>
           {TEXT.logOut}
         </button>
       </header>
-      <nav>
+      <nav id="pages" class={menu ? "open" : undefined}>
         <ul>{PAGES.map(link)}</ul>
         {hasDirectory === true && (
           <section aria-label={DIRECTORY_TEXT.group}>
@@ -176,6 +212,7 @@ export function App({ api, directory, window }: AppProps) {
           hasDirectory={hasDirectory}
           directory={directory}
           onSessionEnded={() => signOut("sessionEnded")}
+          onAllEnded={() => signOut("allEnded")}
           onNavigate={navigate}
         />
       </main>
@@ -183,7 +220,22 @@ export function App({ api, directory, window }: AppProps) {
   );
 }
 
-function SignedOut({ notice }: { notice: Notice | null }) {
+/** Changes to the other language, which it names in that language's own words. */
+function LanguageButton({ window }: { window: Window }) {
+  const other: Language = LANGUAGE === "zh" ? "en" : "zh";
+  return (
+    <button
+      type="button"
+      class="language"
+      lang={LANG_TAG[other]}
+      onClick={() => chooseLanguage(other, window)}
+    >
+      {LANG_LABELS[other]}
+    </button>
+  );
+}
+
+function SignedOut({ notice, window }: { notice: Notice | null; window: Window }) {
   return (
     <main class="signed-out">
       <h1>{TEXT.title}</h1>
@@ -194,6 +246,9 @@ function SignedOut({ notice }: { notice: Notice | null }) {
       )}
       <h2>{TEXT.signedOutTitle}</h2>
       <p>{TEXT.signedOutBody}</p>
+      <p>
+        <LanguageButton window={window} />
+      </p>
     </main>
   );
 }
@@ -206,6 +261,7 @@ function Page({
   hasDirectory,
   directory,
   onSessionEnded,
+  onAllEnded,
   onNavigate,
 }: {
   page: PagePath | null;
@@ -215,6 +271,7 @@ function Page({
   hasDirectory: boolean | null;
   directory: DirectoryApi;
   onSessionEnded: () => void;
+  onAllEnded: () => void;
   onNavigate: (to: PagePath) => void;
 }) {
   const title = titleOf(page);
@@ -249,6 +306,7 @@ function Page({
           {...props}
           updates={updates}
           readUpdates={readUpdates}
+          onAllEnded={onAllEnded}
           onNavigate={onNavigate}
         />
       )}

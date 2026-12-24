@@ -281,6 +281,13 @@ class _PanelState extends State<_Panel> {
           onPressed: _delete,
         ),
       ),
+      // Another request would not get through either.
+      ChatSummary(ended: ChatEnd.serverBlocked, :final state) => (
+        state == ChatState.declined
+            ? texts.messagesRequestVoidPanel
+            : texts.messagesServerBlockedPanel,
+        null,
+      ),
       ChatSummary(state: ChatState.declined, :final peerUserId) => (
         texts.messagesDeclinedPanel,
         _askAgainButton(peerUserId),

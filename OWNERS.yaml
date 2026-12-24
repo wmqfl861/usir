@@ -54,6 +54,10 @@ paths:
     owner: wp6
     consumers: [wp2]
     note: 群内昵称存在账号数据里，只有自己的 App 读写；对账器看到的是成员资料
+  - pattern: contracts/events/community/field.org.usir.mentions.schema.json
+    owner: wp8
+    consumers: [wp3, wp6]
+    note: 文字里 @ 的人在哪几个字上，由 WP8 的会话层读写；提醒谁只看标准的 m.mentions
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]
@@ -285,7 +289,9 @@ paths:
     note: diagnostics.rs 背后的任务和测量用的存档
   - pattern: core/usir-ffi/src/communities.rs
     owner: wp6
-    note: api/communities.rs 和 api/directory.rs 背后，把服务器的回答换成 C1 的类型
+    note: api/communities.rs、api/community.rs 和 api/directory.rs 背后，把引擎和服务器给的换成 C1 的类型
+  - pattern: core/usir-ffi/src/communities/
+    owner: wp6
   - pattern: core/usir-ffi/src/reports.rs
     owner: wp6
     note: api/reports.rs 背后，交给运营者的举报
@@ -300,6 +306,9 @@ paths:
     note: 列表里改了什么，私聊和社群共用；改动先问 WP6
   - pattern: core/usir-ffi/src/session/tests/chats.rs
     owner: wp5
+  - pattern: core/usir-ffi/src/conversation/
+    owner: wp8
+    note: api/conversation.rs 背后：窗口、草稿、存档里的消息怎样变成 C1 的，还有频道的那一半；改动先问 WP3 和 WP5
   - pattern: core/usir-ffi/src/api/conversation.rs
     owner: wp3
     note: WP3 做通用部分和频道，私聊的部分由 WP5 提供

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the system shows for the app; the app's own texts are in app/lib/features/*/l10n. -->
+<resources>
+    <string name="notice_channel_messages">Messages</string>
+    <string name="notice_new_message">New message</string>
+</resources>

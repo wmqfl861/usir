@@ -408,6 +408,28 @@ void main() {
       expect(find.text('一名成员 退出了社群'), findsOneWidget);
     });
 
+    testWidgets('say what happened in a private chat', (tester) async {
+      await pumpPage(
+        tester,
+        conversationPage(
+          _conversation([
+            happened('1', const TimelineNote.chatStarted()),
+            happened('2', const TimelineNote.peerConfirmed()),
+            happened('3', const TimelineNote.peerLeft()),
+            happened('4', const TimelineNote.serverBlocked()),
+          ]),
+        ),
+      );
+      for (final text in [
+        '私聊已经建立，可以互相发消息了',
+        '你确认了对方的新身份，之后的消息都发给新的身份',
+        '对方退出了这段私聊',
+        '你的服务器不再和对方的服务器来往，这段私聊结束了',
+      ]) {
+        expect(find.text(text), findsOneWidget);
+      }
+    });
+
     testWidgets('that are very long open on a page of their own', (
       tester,
     ) async {

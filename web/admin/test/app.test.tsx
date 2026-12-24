@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApi, type Fetch } from "../src/api.ts";
 import { App } from "../src/app.tsx";
 import { DirectoryApi } from "../src/directory.ts";
-import { COMMON_TEXT, DIRECTORY_TEXT, NOTICES, TEXT, UPDATE_TEXT } from "../src/strings.ts";
+import {
+  COMMON_TEXT,
+  DIRECTORY_TEXT,
+  LOGINS_TEXT,
+  NOTICES,
+  TEXT,
+  UPDATE_TEXT,
+} from "../src/strings.ts";
 import { FakeServer } from "./fake.ts";
 
 const SESSION = "/_usir/admin/v1/session";
@@ -22,7 +29,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  render(null, root);
+  // Within act, or the page would listen for a new link a while into the next test.
+  act(() => render(null, root));
   root.remove();
   window.history.replaceState(null, "", "/admin/");
   vi.useRealTimers();
@@ -110,6 +118,45 @@ describe("logging in with a link", () => {
     expect(server.calls).toHaveLength(1);
   });
 
+  // The address then differs only after the "#", and no browser loads the page again for that.
+  const openedInThisTab = (hash: string) =>
+    act(() => {
+      window.history.replaceState(null, "", `/admin/${hash}`);
+      window.dispatchEvent(new window.Event("hashchange"));
+    });
+
+  it("takes a new link in the tab that it is open in", async () => {
+    const server = new FakeServer();
+    server.answer("GET", SESSION, 401, { errcode: "USIR_ADMIN_SESSION_REQUIRED" });
+    open("/admin/", server);
+    await shows(TEXT.signedOutTitle);
+    openedInThisTab("#top");
+    expect(server.calls).toHaveLength(1);
+
+    server.answer("POST", SESSION, 200, { v: 1, expires_ts: Date.now() + 8 * HOUR });
+    signedIn(server);
+    openedInThisTab("#link=AbC-_9");
+    await shows("ak 已登录");
+    expect(window.location.hash).toBe("");
+    expect(server.callsTo("POST", SESSION)[0]?.body).toEqual({ v: 1, link_token: "AbC-_9" });
+  });
+
+  it("starts over with the new link's session, for the directory too", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    official(server);
+    open("/admin/", server);
+    await shows(DIRECTORY_TEXT.group);
+
+    server.answer("POST", SESSION, 200, { v: 1, expires_ts: Date.now() + 8 * HOUR });
+    signedIn(server, "bea");
+    openedInThisTab("#link=AbC-_9");
+    expect(root.textContent).toContain(TEXT.checking);
+    await shows("bea 已登录");
+    await shows(DIRECTORY_TEXT.group);
+    expect(server.callsTo("POST", ASSERTION)).toHaveLength(2);
+  });
+
   it("says to wait after too many refused links", async () => {
     const server = new FakeServer();
     server.answer("POST", SESSION, 429, { errcode: "M_LIMIT_EXCEEDED" });
@@ -168,6 +215,33 @@ describe("signed in", () => {
     window.dispatchEvent(new window.Event("popstate"));
     await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("概况"));
     pushState.mockRestore();
+  });
+
+  it("closes the list of pages, which a phone opens with a button, once a page is chosen", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    open("/admin/", server);
+    await shows("ak 已登录");
+    const menu = root.querySelector<HTMLButtonElement>("header .menu");
+    const pages = root.querySelector("nav");
+    const state = () => [menu?.getAttribute("aria-expanded"), pages?.className];
+    expect(menu?.textContent).toBe(TEXT.menu);
+    expect(menu?.getAttribute("aria-controls")).toBe(pages?.id);
+    expect(state()).toEqual(["false", ""]);
+
+    menu?.click();
+    await vi.waitFor(() => expect(state()).toEqual(["true", "open"]));
+    root.querySelector<HTMLAnchorElement>("a[href='/admin/accounts']")?.click();
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("账号"));
+    expect(state()).toEqual(["false", ""]);
+
+    // Going back closes it as well.
+    menu?.click();
+    await vi.waitFor(() => expect(state()).toEqual(["true", "open"]));
+    window.history.replaceState(null, "", "/admin/");
+    window.dispatchEvent(new window.Event("popstate"));
+    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("概况"));
+    expect(state()).toEqual(["false", ""]);
   });
 
   const CONFIG = "/_usir/admin/v1/config";
@@ -247,11 +321,32 @@ describe("signed in", () => {
     await shows("ak 已登录");
     await asked(server);
 
-    root.querySelector<HTMLButtonElement>("header button")?.click();
+    [...root.querySelectorAll<HTMLButtonElement>("header button")]
+      .find((button) => button.textContent === TEXT.logOut)
+      ?.click();
 
     await shows(NOTICES.loggedOut);
     expect(server.calls.at(-1)?.method).toBe("DELETE");
     expect(server.calls.at(-1)?.init.body).toBeUndefined();
+  });
+
+  it("ends every login, and asks for a new link", async () => {
+    const server = new FakeServer();
+    signedIn(server);
+    official(server);
+    server.answer("DELETE", "/_usir/admin/v1/sessions", 200, { v: 1, ended: 1 });
+    open("/admin/", server);
+    await shows(DIRECTORY_TEXT.group);
+    const press = (text: string) =>
+      act(() => [...root.querySelectorAll("button")].find((b) => b.textContent === text)?.click());
+
+    press(LOGINS_TEXT.end);
+    press(LOGINS_TEXT.confirm);
+
+    await shows(NOTICES.allEnded);
+    await shows(TEXT.signedOutTitle);
+    expect(root.textContent).not.toContain("ak 已登录");
+    expect(server.calls.at(-1)?.method).toBe("DELETE");
   });
 
   it("shows that the session ended when it expires", async () => {

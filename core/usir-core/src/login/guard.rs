@@ -4,11 +4,13 @@
 //! `AuthApi::set_login_guard`). The first one takes nothing more than this
 //! login; to change it or to take it away, the user verifies once more.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use usir_types::crypto::ReauthCredential;
 use usir_types::error_codes::USIR_AUTH_REAUTH_INVALID;
 use usir_types::server_api::{LoginGuard, ReauthScope};
-use usir_types::{Result, UsirError};
+use usir_types::{DeviceId, Result, ServerApi, UsirError};
 use zeroize::Zeroizing;
 
 use super::Logins;
@@ -58,36 +60,44 @@ impl Logins {
     fn own_server(&self) -> Result<OwnServer> {
         let account = self.account().clone();
         let login = account.state().login.ok_or_else(UsirError::no_session)?;
-        Ok(OwnServer { account, login })
+        let Login { server, device_id, .. } = login;
+        Ok(OwnServer {
+            account,
+            server,
+            device_id,
+        })
     }
 }
 
-/// The server of the account, for the login that this phone has now.
+/// The server of the account, for the login that this phone has now. It does
+/// not hold on to that login, whose databases would stay open for as long as
+/// the app keeps the second verification.
 struct OwnServer {
     account: Account,
-    login: Login,
+    server: Arc<dyn ServerApi>,
+    device_id: DeviceId,
 }
 
 impl OwnServer {
     async fn login_guard(&self) -> Result<LoginGuard> {
-        let answer = self.login.server.login_guard().await;
+        let answer = self.server.login_guard().await;
         self.heard(answer).await
     }
 
     async fn set(&self, passphrase: &str, credential: Option<&ReauthCredential>) -> Result<()> {
-        let answer = self.login.server.set_login_guard(passphrase, credential).await;
+        let answer = self.server.set_login_guard(passphrase, credential).await;
         self.heard(answer).await
     }
 
     async fn remove(&self, credential: &ReauthCredential) -> Result<()> {
-        let answer = self.login.server.remove_login_guard(credential).await;
+        let answer = self.server.remove_login_guard(credential).await;
         self.heard(answer).await
     }
 
     /// When the server says that this login is over, it is here as well.
     async fn heard<T>(&self, answer: Result<T>) -> Result<T> {
         if let Err(refusal) = &answer {
-            self.account.refused(&self.login.device_id, refusal).await;
+            self.account.refused(&self.device_id, refusal).await;
         }
         answer
     }

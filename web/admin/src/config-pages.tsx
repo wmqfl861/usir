@@ -28,6 +28,7 @@ import {
   configNotice,
   formatSize,
   formatTime,
+  ONE_UNIT,
   CONFIG_TEXT as T,
   TUNABLE_LABELS,
   UNIT_LABELS,
@@ -53,7 +54,7 @@ export function formatValue(key: string, value: TunableValue): string {
   if (unit === "bytes") {
     return formatSize(value);
   }
-  return `${value}${unit === null ? "" : UNIT_LABELS[unit]}`;
+  return `${value}${unit === null ? "" : (value === 1 ? ONE_UNIT : UNIT_LABELS)[unit]}`;
 }
 
 export function SettingsPage(props: ConfigPageProps) {

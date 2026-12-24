@@ -7,13 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::watch;
-use usir_core::account::{LoginIdentity, Phase, Reason, State};
+use usir_core::account::{Known, LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
 use usir_core::online;
 use usir_types::{Clock, Timestamp, identity, server_api};
 
 use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
+use crate::api::security::{EncryptionState, KeyReplacement, RecoveryState, SecurityState};
 use crate::api::task::TaskProgress;
 use crate::task::TaskReporter;
 
@@ -70,6 +71,22 @@ pub(crate) fn session_state(state: &State) -> SessionState {
             device_id: phone.device_id.as_str().to_owned(),
             name: phone.name.clone(),
         }),
+    }
+}
+
+/// What the phone knows of the account's security by itself: which kind of
+/// account it is. The rest comes when the identity provider is wired in.
+pub(crate) fn security_state(state: &State) -> SecurityState {
+    let key_identity = state.account.as_ref().is_some_and(Known::is_key_identity);
+    SecurityState {
+        key_identity,
+        encryption: EncryptionState::Unknown,
+        recovery: match key_identity {
+            true => RecoveryState::IdentityBackup,
+            false => RecoveryState::Unknown,
+        },
+        key_replacement: KeyReplacement::None,
+        alerts: Vec::new(),
     }
 }
 
@@ -278,8 +295,8 @@ pub(crate) mod tests {
 
     /// A server and the phones of its accounts.
     pub(crate) struct World {
-        clock: ManualClock,
-        matrix: FakeMatrix,
+        pub(crate) clock: ManualClock,
+        pub(crate) matrix: FakeMatrix,
         pub(crate) server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,

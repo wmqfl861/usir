@@ -41,25 +41,26 @@
 
 ## 威胁、应对和测试
 
-测试分在三处：`core/usir-testkit/src/matrix/conformance/verification.rs` 的共用用例，替身和真的客户端对着真的 Synapse 各跑一遍；`core/usir-matrix/tests/verifying.rs`，两个真的客户端对着一台会说谎、会断线的服务器；`core/usir-matrix/tests/old_phone.rs`，只看 matrix-sdk 自己怎样对待核对过的旧手机。表里写函数名，别处的写全路径。
+旧手机验证的测试分在四处：`core/usir-testkit/src/matrix/conformance/verification.rs` 的共用用例，替身和真的客户端对着真的 Synapse 各跑一遍；`core/usir-matrix/tests/verifying/`，两个真的客户端对着一台会说谎、会断线的服务器（什么时候等、什么时候再发、什么时候停下在 `rules.rs`）；`core/usir-matrix/tests/old_phone.rs`，只看 matrix-sdk 自己怎样对待核对过的旧手机；`core/usir-security/src/provider/tests/verifying.rs`，最后一步交记录密钥。表里写函数名，别处的写全路径。
 
 ### 旧手机验证
 
 | 编号 | 威胁 | 攻击者 | 应对 | 测试 |
 | --- | --- | --- | --- | --- |
-| T1 | 服务器站在中间，对旧手机冒充新手机，对新手机冒充旧手机 | A | 两边各显示七个表情，由双方的临时密钥和设备密钥算出（matrix-sdk 的 `m.sas.v1`）。一方先交出自己公钥的承诺再看对方的，所以插手的人只有一次机会，碰巧对上是 64 的 7 次方分之一，大约四万亿分之一。用户说不一样，两边都停下，答 `differed`，什么也没有给出去。只用表情：对方不会表情的不继续，也不改用十进制数字 | `different_emoji_give_nothing_away`（停下，什么也没给）；表情怎样算是 matrix-sdk 的，这里不另测 |
+| T1 | 服务器站在中间，对旧手机冒充新手机，对新手机冒充旧手机 | A | 两边各显示七个表情，由双方的临时密钥和设备密钥算出（matrix-sdk 的 `m.sas.v1`）。一方先交出自己公钥的承诺再看对方的，所以插手的人只有一次机会，碰巧对上是 64 的 7 次方分之一，大约四万亿分之一。用户说不一样，两边都停下，答 `differed`，什么也没有给出去。只用表情：对方不会表情的不继续，也不改用十进制数字 | `different_emoji_give_nothing_away`（停下，什么也没给）、`a_key_swapped_on_its_way_is_found_out`（公钥在路上换掉，和承诺对不上，比对之前就停下）、`a_request_for_another_way_is_not_listed`（只会扫二维码的请求不列出来）；表情怎样算是 matrix-sdk 的，这里不另测 |
 | T2 | 服务器给新手机看一套自己编的加密身份，让它给旧手机签名，别的照原样传。两边的表情一样，新手机却认了服务器的身份 | A | 比对之后双方各发一份校验值，盖住自己的设备密钥和主公钥，旧手机用的是自己手里的那一把，和新手机看到的对不上，两边都答 `differed`。新手机只有在主公钥经旧手机担保过之后才要私钥 | `an_identity_that_the_server_made_up_is_found_out` |
 | T3 | 服务器给旧手机看另一台设备，编号和新手机一样，骗它签名，再把私钥给它 | A | 校验值也盖住新手机的设备密钥，旧手机那边对不上就停下，不签名，不给私钥，两边都答 `differed` | `another_phone_under_the_same_id_is_found_out` |
 | T4 | 比对完、给私钥之前把新手机换掉：先说它没有了，再用同一个编号放一台别的上来，让它来要私钥 | A | 私钥只加密给用户比对过的那一把设备密钥；编号相同、密钥不同的是没有核对过的设备。旧手机发现核对过的那台没有了，也停下并告诉对方 | `a_phone_swapped_after_the_comparison_gets_nothing` |
-| T5 | 偷到登录的人抢着应答新手机的请求，新手机屏幕上出现他那边的表情；或者一直等着，指望用户把两件事弄混 | K | 只认账号的加密身份签过的设备来应答，别的一应答就停下，答 `differed`。matrix-sdk 本来让账号里随便哪台设备应答。账号里没有一台签过的、别的手机时根本不发出请求 | `a_stolen_login_does_not_answer`、`phones_that_cannot_give_the_keys_are_not_asked` |
+| T5 | 偷到登录的人抢着应答新手机的请求，新手机屏幕上出现他那边的表情；或者一直等着，指望用户把两件事弄混 | K | 只认账号的加密身份签过的设备来应答，别的一应答就停下，答 `differed`。matrix-sdk 本来让账号里随便哪台设备应答。账号里没有一台签过的、别的手机时根本不发出请求 | `a_stolen_login_does_not_answer`、`phones_that_cannot_give_the_keys_are_not_asked`、`a_phone_does_not_ask_itself` |
 | T6 | 偷到登录的人自己向旧手机发起核对，等用户随手点了接受 | K | 旧手机列出请求，不出声也不自己接受；接受之前先过 App 锁（C1 `security.rs` 的“The app lock”），页面写明只有自己正在新手机上做这件事时才接受；接受了也还要两边的表情一样。设备的名字是它自己取的，C2 写明证明不了什么。剩下的是 R1 | 接受之后不比对就什么也不给：`verifications_can_be_ended_at_every_step`；页面随 C1 的实现补 |
 | T7 | 不经过核对，直接向旧手机要私钥 | A、K | matrix-sdk 只给核对过的设备；别人冒充核对过的那台来要，也只加密给那一把密钥 | `a_phone_swapped_after_the_comparison_gets_nothing`（冒名来要）、`without_local_trust_the_old_phone_gets_nothing`（没有核对过的来要） |
-| T8 | 旧手机手里的早就不是账号现在的身份（在别处重置过、更换过密钥），把旧的私钥给了新手机 | A 加 D | 只有持有账号现在那套私钥的手机才列出请求、才能接受，之后每一步再看一次，不再持有就停下。更换密钥的暂停、恢复、导入私钥、重置都先把进行中的核对结束掉，做完之前不开始新的 | `a_pause_ends_a_verification`、`recovering_ends_a_verification`、`phones_that_cannot_give_the_keys_are_not_asked` |
-| T9 | 核对早就停下了，迟到的私钥照样进了新手机；或者上一次没做完的核对留下的请求，让这一次收下别的 | A | 停下时忘掉要过什么，matrix-sdk 不收自己没有在等的；每一次开始之前也先忘掉以前的 | `whoever_gives_up_before_the_keys_come_tells_the_other`、`verifications_can_be_ended_at_every_step` |
-| T10 | 请求一直挂在旧手机上，用户几天以后误点；或者做到一半，两部手机都不收场 | K、— | 十分钟没有人应答就过期，之后一分钟没有对方的消息就停下，两边都告诉对方；又发了一次的请求代替前一次，两部手机同时在要的都作废 | `a_request_does_not_wait_forever`、`another_request_takes_the_place_of_the_first`、`requests_at_the_same_time_end_each_other` |
-| T11 | 新手机说好了，其实私钥没有收全；或者旧手机说好了就被用户收起来，新手机还什么都没有 | —、A | 新手机的签名和三把私钥都到了才说好，备份的密钥另外多等十秒（旧手机可能就没有）；旧手机等新手机说都收到了、自己也看到服务器上的签名才说好。服务器编得出“收到了”，见 R2 | `a_new_phone_gets_the_keys_from_the_old_one`、`a_backup_key_that_nobody_has_is_not_waited_for` |
-| T12 | 断网、App 被系统结束，做到一半的核对留下一部签过名却没有私钥的手机，或者再也做不成 | — | 没有发出去的下一次同步先发，两边都接得上；App 停了核对就没有了，已经应答过的，另一边最晚一分钟以后停下，再来一次就行。停之前已经要过的私钥，重新打开以后到了照样收下 | `it_goes_on_when_requests_do_not_reach_the_server`、`it_goes_on_when_answers_do_not_reach_the_phones`（两部手机的每一种请求都断过，第一次、第二次……直到没有可断的）；`keys_that_come_after_a_restart_are_taken`、`an_app_that_stops_loses_its_verification`、`a_phone_that_was_off_hears_of_the_request` |
+| T8 | 旧手机手里的早就不是账号现在的身份（在别处重置过、更换过密钥），把旧的私钥给了新手机 | A 加 D | 只有持有账号现在那套私钥的手机才列出请求、才能接受，之后每一步再看一次，不再持有就停下。更换密钥的暂停、恢复、导入私钥、重置都先把进行中的核对结束掉，做完之前不开始新的 | `a_pause_ends_a_verification`、`recovering_ends_a_verification`、`a_reset_ends_a_verification`、`a_phone_that_loses_the_keys_gives_up`、`phones_that_cannot_give_the_keys_are_not_asked` |
+| T9 | 核对早就停下了，迟到的私钥照样进了新手机；或者上一次没做完的核对留下的请求，让这一次收下别的 | A | 停下时忘掉要过什么，matrix-sdk 不收自己没有在等的；每一次开始之前也先忘掉以前的 | `whoever_gives_up_before_the_keys_come_tells_the_other`、`verifications_can_be_ended_at_every_step`、`a_new_verification_does_not_take_what_an_earlier_one_asked_for`、`an_earlier_try_does_not_make_it_ask_too_early`（新的身份还没有给它签名就不去要）；App 停在中间，重新打开以后账号的身份已经重置过：`keys_from_before_a_reset_are_not_taken_after_a_restart` |
+| T10 | 请求一直挂在旧手机上，用户几天以后误点；或者做到一半，两部手机都不收场 | K、— | 十分钟没有人应答就过期，之后一分钟没有对方的消息就停下，两边都告诉对方；又发了一次的请求代替前一次，两部手机同时在要的都作废 | `a_request_does_not_wait_forever`、`a_phone_waits_ten_minutes_and_then_one`、`a_request_that_nobody_waits_for_is_dropped`、`a_request_that_is_over_does_not_come_back`；`another_request_takes_the_place_of_the_first`、`requests_at_the_same_time_end_each_other`，还有别的新手机时 `a_new_phone_takes_the_place_of_another_one`、`accepting_another_phone_ends_the_first_verification` |
+| T11 | 新手机说好了，其实私钥没有收全；或者旧手机说好了就被用户收起来，新手机还什么都没有 | —、A | 新手机的签名和三把私钥都到了才说好，备份的密钥另外多等十秒（旧手机可能就没有）；旧手机等新手机说都收到了、自己也看到服务器上的签名才说好。服务器编得出“收到了”，见 R2 | `a_new_phone_gets_the_keys_from_the_old_one`、`a_backup_key_that_nobody_has_is_not_waited_for`、`the_keys_alone_are_not_enough`、`a_server_that_does_not_tell_of_the_signature_is_asked`、`the_old_phone_does_not_take_the_servers_word`（“收到了”是编的，签名还没有到），等不来的不等 `a_phone_does_not_wait_for_what_cannot_come`；别人的、别的核对的消息不算数 `messages_of_others_do_not_count` |
+| T12 | 断网、App 被系统结束，做到一半的核对留下一部签过名却没有私钥的手机，或者再也做不成 | — | 没有发出去的下一次同步先发，两边都接得上；App 停了核对就没有了，已经应答过的，另一边最晚一分钟以后停下，再来一次就行。停之前已经要过的私钥，重新打开以后到了照样收下 | `it_goes_on_when_requests_do_not_reach_the_server`、`it_goes_on_when_answers_do_not_reach_the_phones`（两部手机的每一种请求都断过，第一次、第二次……直到没有可断的）；`a_request_goes_out_again_until_it_is_accepted`、`what_waits_goes_out_before_a_sync`、`a_message_that_the_server_refuses_is_dropped`、`whoever_gives_up_can_begin_again_at_once`；`keys_that_come_after_a_restart_are_taken`、`an_identity_that_came_after_a_restart_is_known`、`an_app_that_stops_loses_its_verification`、`a_phone_that_was_off_hears_of_the_request` |
 | T13 | 重置之后，以前核对过的旧手机还登录着，它来要，就把新的私钥给了它 | D 加 A | 换私钥时清掉以前的信任，见 wp4-identity.md 的 T30 | `matrix_sdk_hands_new_keys_to_a_phone_compared_before_a_reset`（matrix-sdk 自己会给）、`without_local_trust_the_old_phone_gets_nothing`（清掉以后就不给） |
+| T22 | 旧手机说好了就被登出，记录密钥却没有跟过来：新手机打不开旧手机写的对方是谁的登记，私聊都等着用户再输一次恢复密钥；没有设过的，要一个一个重新确认对方 | —、A | 记录密钥在说好了之前交：新手机收全了私钥，旧手机就发给它，发不出去再试，一分钟；新手机收到了才说好了，也最多等一分钟（[sealed-record.md](../../contracts/formats/sealed-record.md)“交给别的设备”）。服务器扣下这条消息，换来的只是用户多输一次恢复密钥 | `a_verified_phone_reads_the_records_of_the_account`、`the_record_key_is_sent_until_it_arrives`、`a_record_key_that_does_not_come_is_waited_for_a_minute`、`a_new_phone_that_cannot_ask_is_not_done` |
 
 ### 恢复密钥、恢复密码和种子
 
@@ -72,9 +73,9 @@
 | T18 | 服务器往密钥备份里放它自己造的房间密钥，再配上自己写的消息，历史里就多出别人没有说过的话：备份的公钥谁都有，谁都写得进去 | A | 凭备份里的密钥读出来的消息，一律标成没有人担保是谁发的（`sender_master_key` 是 `None`），界面照此显示 | `core/usir-testkit/src/matrix/conformance.rs::room_keys_come_back_from_the_key_backup` |
 | T19 | 服务器把身份或者密钥存储藏起来，手机以为没有，重新建一套，把原来的顶掉 | A | 见 wp4-identity.md 的 T37；密钥存储读不出来时再读一次，还是不行就问用户 | `core/usir-security/src/provider/tests/setting_up.rs::a_hidden_identity_is_not_replaced` |
 | T20 | 换了恢复密钥或恢复密码以后，旧的还打得开新的秘密 | D | 新的口令配一把新的密钥，每个秘密最后只留它下面的一份，旧密钥的描述清空，新的秘密只写在它下面（ADR 0010 第 4 条）。服务器自己留着的旧密文是 R5 | `core/usir-testkit/src/matrix/conformance.rs::changing_the_recovery_secret_moves_every_secret`；换过以后用新的恢复、旧的不行：`core/usir-security/tests/devserver/from_server.rs::a_regular_account_comes_back_with_its_new_recovery_password` |
-| T21 | 恢复的手机少了一样，过了很久才发现：身份回来了，备份或者记录密钥没有 | —、A | 三种做法各在真的 Synapse 上走完：别人认得它是账号的设备，服务器上还有的消息读得出来，旧手机写的登记读得出来 | `core/usir-security/tests/devserver/from_server.rs` |
+| T21 | 恢复的手机少了一样，过了很久才发现：身份回来了，备份或者记录密钥没有 | —、A | 几种做法各在真的 Synapse 上走完，旧手机验证也在里面：别人认得它是账号的设备，服务器上还有的消息读得出来，旧手机写的登记读得出来 | `core/usir-security/tests/devserver/from_server.rs` |
 
-记录密钥怎样交给新手机、只收谁给的，见 wp4-identity.md 的 T31、T33。
+记录密钥只发给谁、只收谁给的，见 wp4-identity.md 的 T31、T33；没有核对过的手机拿不到它，见 `core/usir-security/src/provider/tests/verifying.rs::a_phone_that_was_not_verified_gets_no_record_key`。
 
 ## 接受的剩余风险
 

@@ -29,9 +29,9 @@
 # 5. what the operator does when a backup and its key are in other hands:
 #    bin/logout-all gives the service account another token, install.sh
 #    --new-secrets replaces the keys, the signing key and the certificates and
-#    passes its self-check. A back office link and the devices' tokens from
-#    before are refused, the two accounts log in again and write on, and the
-#    old backup key opens the old backups only.
+#    passes its self-check. A back office link, a session in the back office and
+#    the devices' tokens from before are refused, the two accounts log in again
+#    and write on, and the old backup key opens the old backups only.
 #
 # The moved-aside install and the backups are deleted at the end; the restored
 # server is left running (CI's clean-up step takes it down). It prints no
@@ -249,6 +249,20 @@ admin_session() {
       -H 'Content-Type: application/json' http://127.0.0.1:8008/_usir/admin/v1/session
 }
 
+# admin_cookie LINK: the session that a link starts, as the header that a browser sends.
+admin_cookie() {
+  sed -n 's/.*#link=\(.*\)/{"v": 1, "link_token": "\1"}/p' <<<"$1" |
+    compose "$home" exec -T synapse curl -sS -o /dev/null -D - --data-binary @- \
+      -H 'Content-Type: application/json' http://127.0.0.1:8008/_usir/admin/v1/session |
+    sed -n 's/^set-cookie: \([^;]*\).*/Cookie: \1/Ip'
+}
+
+# admin_status COOKIE: how the server answers that session.
+admin_status() {
+  compose "$home" exec -T synapse curl -sS -o /dev/null -w '%{http_code}' -H @- \
+    http://127.0.0.1:8008/_usir/admin/v1/session <<<"$1"
+}
+
 service=$(service_tokens)
 [ "$(wc -l <<<"$service")" = 1 ] || fail "服务账号应该只有一个令牌"
 if echo "not-$(setting USIR_DOMAIN)" | "$home/bin/logout-all" >/dev/null 2>&1; then
@@ -265,6 +279,8 @@ grep -q '^做完了：[1-9][0-9]* 个账号的 [1-9][0-9]* 台设备都要重新
 pass "bin/logout-all 要输入服务器名才做，说明有多少台设备要重新登录，服务账号换了令牌"
 
 link=$("$home/bin/usir-admin" link --name restore-drill 2>/dev/null)
+cookie=$(admin_cookie "$("$home/bin/usir-admin" link --name restore-drill 2>/dev/null)")
+[ "$(admin_status "$cookie")" = 200 ] || fail "后台的登录链接用不了"
 before=$(renewed_hashes)
 signing=$(signing_keys | cut -d' ' -f1)
 # Back to the version of the checkout, so that it is an upgrade too: the backup
@@ -282,6 +298,7 @@ published=$(signing_keys)
 [ "${published%% *}" != "$signing" ] && [[ " ${published#* / } " == *" $signing "* ]] ||
   fail "换了签名密钥之后，服务器给别人看的不是新的那把加上旧的那把"
 [ "$(admin_session "$link")" = 401 ] || fail "以前签发的后台链接还能用"
+[ "$(admin_status "$cookie")" = 401 ] || fail "用以前的链接登录的，还在后台里"
 [ "$(admin_session "$("$home/bin/usir-admin" link --name restore-drill 2>/dev/null)")" = 200 ] ||
   fail "新签发的后台链接用不了"
 old_key=("$home"/secrets/backup_key.old-*)

@@ -38,6 +38,7 @@ from typing import Any
 from synapse.module_api import ModuleApi
 
 from usir_synapse.common.context import ModuleContext, UsirConfig, build_context, parse_config
+from usir_synapse.common.lost_rooms import LostRooms
 from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
@@ -61,6 +62,8 @@ class UsirModule:
             part = sub.setup(self.ctx, config.sections.get(name, {}))
             self._subpackages.append((name, sub, part))
         self.ctx.tunables.set_config_overrides(config.tunables)
+        self._lost_rooms = LostRooms(self.ctx)
+        self._lost_rooms.install()
         self.started = api.run_as_background_process("usir_start", self.start)
 
     @staticmethod
@@ -81,6 +84,7 @@ class UsirModule:
             if ctx.is_main_process:
                 versions = await migrate(ctx.api, package_migrations())
                 logger.info("usir_synapse schema versions: %s", versions)
+                await self._lost_rooms.load()
             await ctx.tunables.load()
             if ctx.is_main_process:
                 await ctx.service.ensure()

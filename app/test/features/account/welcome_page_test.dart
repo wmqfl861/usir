@@ -44,7 +44,7 @@ void main() {
     'welcome_offline',
     opened: false,
     core: () => newPhone()..phone.serverError = MockErrors.offline,
-    page: _page,
+    page: () => _page(reason: SessionReason.accountDeleted),
   );
 
   testWidgets('offers what the server takes', (tester) async {

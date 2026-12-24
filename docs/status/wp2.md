@@ -7,6 +7,22 @@
 
 第一阶段的三项验证都有了结论，都是通过：[验证报告 04（社群级操作的一致性）](../verification/04-community-consistency.md)、[验证报告 06（保留期、文件到期和额度）](../verification/06-retention-and-quota.md)、[验证报告 07（转让群主和解散社群）](../verification/07-transfer-and-dissolve.md)。
 
+第三十批（第四阶段）：第 13 版合并以后的几处小修。
+
+- 恢复的服务器去问一个房间，对方答“你的人不在里面”（403），是正常的：备份之后退出或者被移出的人就是这样。日志里不再为它记警告。
+- 安全评审建议升级 Synapse 时复核的两处，各有一个测试，写在下面“升级 Synapse 时要看的地方”。
+- 约定 `org.usir.cause` 的说明补上私聊：自己的服务器屏蔽了对方的服务器，让用户退出私聊，离开事件里也写着原因。服务器一直这样写，App 照它告诉用户是谁结束了私聊（WP5，#961）。
+
+第二十九批（第四阶段）：从备份恢复以后，备份之后才开始的私聊、才加入的别的服务器上的社群，那边有人一写就回来（验证报告 04 的发现 25）。
+
+- 问题：恢复的服务器不认识这些房间。别的服务器写来的，它答收到、然后丢掉，两边都没有提示；它的用户往里面写，一律被拒绝。
+- `after-restore.sql` 记下它不知道的是哪一段时间。以后有不认识的房间写来，就向写来的服务器问房间的状态，里面有自己的用户在那段时间里签过名的加入，就让他重新加入（`usir_synapse/common/lost_rooms.py`，WP1 同意由 WP2 写）。频道回来以后，它的空间也这样找回来，别的频道由 App 自己加入。
+- 备份之前就有本服务器的人在里面的社群，频道由 Synapse 自己接上，空间没有人写，会一直停在备份时的样子：之后进来的人看不到这个社群，新频道和拉黑也不知道。现在频道里来了消息，就向写来的服务器问一次空间最新的事件，缺的交给 Synapse 去接。
+- 在 5000 人、30 个频道的社群上试过：完全不认识它的，下一条消息以后频道 2.6 秒、空间 9.6 秒回来，Synapse 多用 63 MiB 内存；空间落在后面的，1.4 秒，3 MiB。
+- 不能借这个把人放进没有进过的房间，条件写在威胁模型 wp1-login 的 T66。问得有限；从来没有恢复过的服务器一次也不问。
+- 回不来的写在部署说明的“从备份恢复”里。服务器的版本说明加第 13 版。
+- 测试：`tests/common/test_lost_rooms.py`，用真实的签名和事件；两台服务器上 `tests/e2e/wp2/test_recovery.py` 多两个，三个私聊和一个社群，和一个备份之前就有人在里面的社群，在原来的代码上都失败。
+
 第二十八批（第四阶段）：进频道由社群的服务账号担保（验证报告 04 的发现 21）。
 
 - 频道只让空间的成员加入，每次加入都写明由谁担保。Synapse 在能邀请的人里随便挑一个，挑中的管理员后来卸任的话，别的服务器落后一截又接着说话、或者社群的服务器从备份恢复以后，由他担保进来的人会先掉出频道，再由对账器补回来。现在写的都是服务账号，它的权限谁也收不走（`usir_synapse/community/restricted_joins.py`），本来就不会掉。
@@ -282,6 +298,7 @@
 - `community/matrix.py`：不限速的成员操作、设备间消息、唤醒发往别的服务器的队列、按 `unsigned.replaces_state` 往回找进空间的那一条。`test_synapse_community.py` 跑得到，唤醒队列只有每晚的测试碰得到。
 - `community/merges.py` 和 `community/matrix.py` 里给它用的：写一个接在指定的事件后面、由指定的事件授权的事件（`create_event` 和 `handle_new_client_event`），房间状态的变化记录（`get_current_state_deltas_for_room_txn` 和它的缓存 `_curr_state_delta_stream_cache`），某个事件之后的状态，两边授权链的差（`get_auth_chain_difference`），按到达顺序翻页，`unsigned.replaces_state`。真实 Synapse 上的 `test_synapse_merges.py` 都跑得到，两台服务器上的 `tests/e2e/wp2/test_late_events.py` 每晚跑。怎样推算状态由房间版本定：换新的房间版本时，先看 `merges.py` 开头说的还成不成立。
 - `community/catch_up.py` 和 `community/recovery.py`：用“请给我一个加入的模板”（`make_join`）问出别的服务器上最新的事件，用 `backfill` 成页地取，逐条交给 `on_receive_pdu`，清除房间时用的锁，房间里的服务器按加入的先后排（`get_current_hosts_in_room_ordered`），收到事件时最先问模块的 `check_event_for_spam`。只有每晚的 `tests/e2e/wp2/test_recovery.py` 在真实的 Synapse 上跑。
+- `common/lost_rooms.py`：在联邦服务器处理一批事件的函数（`_handle_pdus_in_txn`）外面加一层；用联邦客户端问房间的状态、加入的模板和单个事件；核对本服务器自己的签名（`prune_event`、`check_event_content_hash`），查一个人在房间里的身份（`get_local_current_membership_for_user_in_room`），经指定的服务器加入（`update_membership` 的 `remote_room_hosts`）；查谁在房间里（`is_host_joined`、`get_local_users_in_room`）、空间最新的事件在不在（`have_events_in_timeline`），缺的照刚收到的那样交给上面那个函数。`tests/common/test_lost_rooms.py` 查这些还在不在，真的走一遍只有每晚的 `tests/e2e/wp2/test_recovery.py`。有两处不只要在，意思也不能变，不然没有加入过的房间也会让人进去：服务器的 `signing_key` 只是现在的这一把，换掉的不在里面（`test_a_server_has_none_of_the_keys_that_were_replaced`）；`prune_event` 留着房间 ID，签名才管得到它（`test_nobody_is_put_into_a_room_that_they_did_not_lose` 里的 `said_to_be_of_this_room`）。
 - `community/removals.py` 换掉“别的服务器问房间的事时，它的人在不在里面”这一道检查，和答它的五个函数（补消息、单个事件、房间状态的两种问法、授权链），还换掉补发时挑事件的函数（`per_destination_queue.py` 里的 `filter_events_for_server`）。单元测试拿 Synapse 自己的补发循环查后一个；其余只由每晚的 `tests/e2e/wp2/test_missed_removals.py` 跑到；里面的 `test_a_server_gets_what_came_before_the_removal_and_nothing_else` 把能问的都问一遍，升级以后多出来的问法要加进去。
 - `community/reminders.py`：绕过发往一台服务器的队列、直接发一批事件（`TransactionManager.send_new_transaction`），按 `unsigned.replaces_state` 往回找移出。也只有上面那个文件跑得到。
 - 建了一半的房间：Synapse 先存头两个事件，再一批存下其余的初始状态，而且是先问完模块（`check_event_allowed`）才存。`community/callbacks.py` 在这时记下社群，`community/reconciler.py` 据此认出没有建成的空间。每晚的 `tests/e2e/wp2/test_restart.py` 在建社群的中途杀掉服务器，查得到。

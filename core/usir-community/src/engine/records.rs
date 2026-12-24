@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the archive has of the communities: the engine begins with it, and a
+//! phone on which nobody is logged in shows it ([`KeptCommunities`]).
+
+use super::*;
+
+/// The archive module of the engine's records. Each community has one keyed
+/// `space/` and the room ID of its space, with what the account knows of the
+/// community, and, while there is something in it, one keyed `device/` and
+/// the same ID, with what this device has at hand. A backup or a new phone
+/// takes only the first along.
+pub const ARCHIVE_MODULE: &str = "community";
+
+pub(super) const RECORD_PREFIX: &str = "space/";
+pub(super) const DEVICE_RECORD_PREFIX: &str = "device/";
+pub(super) const RECORD_VERSION: u32 = 1;
+
+/// What the archive keeps of one community.
+#[derive(Debug, Serialize, Deserialize)]
+struct Record {
+    v: u32,
+    community: CommunityRef,
+    /// Without the ordinary members, which the next read of the space
+    /// brings back.
+    space: SpaceState,
+    channels: BTreeMap<RoomId, ChannelState>,
+    /// How the member's last application ended, as the community's server
+    /// said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<Closed>,
+}
+
+/// What the archive keeps of what this device has at hand in a community.
+/// It stays on the device: the phone that has it goes on with it, and a new
+/// one with an older backup would invite people whose approval was taken
+/// back since.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct DeviceRecord {
+    v: u32,
+    /// Invitations to the space and its channels not accepted yet: room to
+    /// inviter. The server does not send them again after a restart.
+    #[serde(default)]
+    invitations: BTreeMap<RoomId, Option<UserId>>,
+    /// See [`Followed::inviting`].
+    #[serde(default)]
+    inviting: BTreeMap<UserId, Invitee>,
+    /// See [`Followed::left`].
+    #[serde(default)]
+    left: bool,
+    /// See [`Followed::waits`].
+    #[serde(default)]
+    waits: bool,
+    /// See [`Followed::profile`].
+    #[serde(default, skip_serializing_if = "OwnProfile::is_empty")]
+    profile: OwnProfile,
+}
+
+impl DeviceRecord {
+    /// The record as the archive keeps it: none when nothing is at hand.
+    fn bytes(&self) -> Result<Option<Vec<u8>>> {
+        let lists_empty = self.invitations.is_empty() && self.inviting.is_empty() && self.profile.is_empty();
+        let nothing = lists_empty && !self.left && !self.waits;
+        (!nothing).then(|| to_record(self)).transpose()
+    }
+}
+
+pub(super) fn to_record(record: &impl Serialize) -> Result<Vec<u8>> {
+    serde_json::to_vec(record).map_err(|e| UsirError::internal(format!("community record: {e}")))
+}
+
+/// The record in `bytes`; `None` for one of another version, which is left
+/// for that version.
+pub(super) fn from_record<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    #[derive(Deserialize)]
+    struct Version {
+        v: u32,
+    }
+    let version = serde_json::from_slice::<Version>(bytes).ok()?;
+    serde_json::from_slice(bytes)
+        .ok()
+        .filter(|_| version.v == RECORD_VERSION)
+}
+
+/// The space as the archive keeps it: the member, the owner, the admins and
+/// the service account; the other members come back with the next read.
+fn to_keep(space: &SpaceState, me: &UserId) -> SpaceState {
+    let mut space = space.clone();
+    let owner = space.settings.as_ref().map(|s| s.owner.clone());
+    let admins = space.admins.clone();
+    let service = space.service.clone();
+    space.members.retain(|user, _| {
+        user == me || Some(user) == owner.as_ref() || admins.contains(user) || Some(user) == service.as_ref()
+    });
+    space
+}
+
+/// The communities that `archive` has, by space, and the invitations that
+/// this device has not accepted yet ([`Inner::invitations`]).
+pub(super) async fn read_records(
+    archive: &dyn Archive,
+) -> Result<(BTreeMap<RoomId, Followed>, BTreeMap<RoomId, Option<UserId>>)> {
+    let records = archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await?;
+    let at_hand = archive.records(ARCHIVE_MODULE, DEVICE_RECORD_PREFIX).await?;
+    let mut communities = BTreeMap::new();
+    for (_, bytes) in records {
+        let Some(record) = from_record::<Record>(&bytes) else {
+            continue;
+        };
+        let space = record.community.space_id.clone();
+        let mut followed = Followed::new(record.community);
+        followed.space = record.space;
+        followed.channels = record.channels;
+        followed.closed = record.closed;
+        communities.insert(space, followed);
+    }
+    let mut invitations = BTreeMap::new();
+    for (key, bytes) in at_hand {
+        let space = key.strip_prefix(DEVICE_RECORD_PREFIX).map(RoomId::new);
+        let Some(record) = from_record::<DeviceRecord>(&bytes) else {
+            continue;
+        };
+        if let Some(followed) = space.and_then(|space| communities.get_mut(&space)) {
+            followed.inviting = record.inviting;
+            followed.left = record.left;
+            followed.waits = record.waits;
+            followed.profile = record.profile;
+            invitations.extend(record.invitations);
+        }
+    }
+    Ok((communities, invitations))
+}
+
+impl Engine {
+    pub(super) async fn persist(&self, space: &RoomId) -> Result<()> {
+        let (record, at_hand) = {
+            let inner = self.lock();
+            let Some(f) = inner.followed.get(space) else {
+                return Ok(());
+            };
+            let invitations = inner
+                .invitations
+                .iter()
+                .filter(|(room, _)| *room == space || inner.channel_of.get(*room) == Some(space))
+                .map(|(room, inviter)| (room.clone(), inviter.clone()))
+                .collect();
+            let record = Record {
+                v: RECORD_VERSION,
+                community: f.community.clone(),
+                space: to_keep(&f.space, &self.me),
+                channels: f.channels.clone(),
+                closed: f.closed.clone(),
+            };
+            let own = f.space.membership_of(&self.me);
+            let at_hand = DeviceRecord {
+                v: RECORD_VERSION,
+                invitations,
+                inviting: f.inviting.clone(),
+                left: f.left,
+                waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
+                profile: f.profile.clone(),
+            };
+            (to_record(&record)?, at_hand.bytes()?)
+        };
+        let records = vec![
+            Self::set_record(RECORD_PREFIX, space, Some(record)),
+            Self::set_record(DEVICE_RECORD_PREFIX, space, at_hand),
+        ];
+        if let Err(e) = self.archive.commit(records).await {
+            self.lock().unsaved.insert(space.clone());
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_record(prefix: &str, space: &RoomId, value: Option<Vec<u8>>) -> Mutation {
+        Mutation::SetRecord {
+            module: ARCHIVE_MODULE.to_owned(),
+            key: format!("{prefix}{space}"),
+            value,
+        }
+    }
+}
+
+/// The communities of an account as its archive has them, for a phone that
+/// is not logged in to it: as the phone last knew them, with nothing that the
+/// user could do. Of the members the archive has only the owner, the admins
+/// and the account itself.
+pub struct KeptCommunities {
+    me: UserId,
+    communities: BTreeMap<RoomId, Followed>,
+}
+
+impl KeptCommunities {
+    /// Reads those of the account `me`.
+    pub async fn read(archive: &dyn Archive, me: UserId) -> Result<Self> {
+        let (communities, _) = read_records(archive).await?;
+        Ok(Self { me, communities })
+    }
+
+    /// The views of all of them, as [`Engine::communities`] gives them.
+    pub fn communities(&self, now: Timestamp) -> Vec<CommunityView> {
+        self.communities.values().map(|f| self.show(f, now)).collect()
+    }
+
+    /// The view of one, as [`Engine::view`] gives it.
+    pub fn view(&self, space: &RoomId, now: Timestamp) -> Option<CommunityView> {
+        self.communities.get(space).map(|f| self.show(f, now))
+    }
+
+    /// Who sent a message in one of the channels, as [`Engine::sender`] gives
+    /// it, with a handle as in [`Self::members`].
+    pub fn sender(&self, space: &RoomId, user: &UserId) -> Option<view::Sender> {
+        let f = self.communities.get(space)?;
+        Some(view::sender(&f.space, user, view::opaque(user)))
+    }
+
+    /// The members of one that the archive has, as [`Engine::members`] gives
+    /// them. Their handles tell them apart, and are good for nothing else.
+    pub fn members(&self, space: &RoomId, now: Timestamp) -> Option<Vec<MemberEntry>> {
+        let f = self.communities.get(space)?;
+        let mut members = view::members(&f.space, &self.me, &f.community.server_name, now, view::opaque);
+        for member in &mut members {
+            member.actions.clear();
+        }
+        Some(members)
+    }
+
+    fn show(&self, f: &Followed, now: Timestamp) -> CommunityView {
+        let context = Context {
+            now,
+            server_reachable: true,
+        };
+        let mut view = f.view(&self.me, &context);
+        view.actions.clear();
+        view
+    }
+}

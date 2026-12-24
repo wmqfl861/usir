@@ -92,6 +92,8 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 在 CI 里起开发环境或装服务器的任务（server 的 devserver 和 install、integration、e2e-nightly），拉镜像之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录（运行器的用户和 root 都退出，因为安装脚本经 sudo 用 Docker）、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
+Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many Requests`，缓存里还没有的库就下载不到，安卓编不过。所以运行 Gradle 的任务（mobile-build 的 android、licenses、e2e-nightly 的 app）先放好 `tools/ci/maven-mirror.init.gradle`：Gradle 先向谷歌的镜像要，镜像没有的照旧向 Maven Central 要。它只用在流水线里，不写进 App 的 Gradle 文件，因为国内连不上谷歌的地址。新加这样的任务也照做。
+
 编 Rust 的任务从缓存里最新的一份开始，里面只有第三方的库（`tools/ci/prune_cargo_target.py`）。只有主干写缓存，而且只在编了缓存里没有的库时才存下一份：全部缓存一共只能放 10 GB，存得勤了，会把别的挤掉。
 
 编社群目录的镜像要一分半钟，所以 integration 和 server 的 devserver 把编好的存进缓存（`USIR_DEV_DIRECTORY_IMAGE`，见 `tools/dev/env.sh`）。缓存的名字由编它用到的每一个文件算出来，改了哪一个都重新编；只有主干写这份缓存，每晚的测试照旧从源码编。以后编这个镜像要多用一个文件，`server/directory/Dockerfile.dockerignore` 和两个工作流里的名单一起改，漏了 `tools/tests/test_ci_workflow.py` 会报。

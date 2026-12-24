@@ -3,7 +3,12 @@ import { render } from "preact";
 import { AdminApi } from "./api.ts";
 import { App } from "./app.tsx";
 import { DirectoryApi } from "./directory.ts";
+import { LANG_TAG, LANGUAGE } from "./language.ts";
+import { TEXT } from "./strings.ts";
 import "./styles.css";
+
+document.documentElement.lang = LANG_TAG[LANGUAGE];
+document.title = TEXT.title;
 
 const root = document.getElementById("app");
 if (root !== null) {

@@ -907,7 +907,10 @@ class FakeHomeServer:
         )
         self.federation = FakeFederationHandler(server)
         self.federation_server = SimpleNamespace(
-            on_state_ids_request=None, on_room_state_request=None, on_event_auth=None
+            on_state_ids_request=None,
+            on_room_state_request=None,
+            on_event_auth=None,
+            _handle_pdus_in_txn=None,
         )
         #: Nobody is there unless a test says so (``FakeOtherServers.up``).
         self.others = FakeOtherServers(server)
