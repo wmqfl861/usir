@@ -31,6 +31,16 @@ struct Record {
     closed: Option<Closed>,
 }
 
+impl From<Record> for Followed {
+    fn from(record: Record) -> Self {
+        let mut followed = Self::new(record.community);
+        followed.space = record.space;
+        followed.channels = record.channels;
+        followed.closed = record.closed;
+        followed
+    }
+}
+
 /// What the archive keeps of what this device has at hand in a community.
 /// It stays on the device: the phone that has it goes on with it, and a new
 /// one with an older backup would invite people whose approval was taken
@@ -103,17 +113,12 @@ pub(super) async fn read_records(
 ) -> Result<(BTreeMap<RoomId, Followed>, BTreeMap<RoomId, Option<UserId>>)> {
     let records = archive.records(ARCHIVE_MODULE, RECORD_PREFIX).await?;
     let at_hand = archive.records(ARCHIVE_MODULE, DEVICE_RECORD_PREFIX).await?;
-    let mut communities = BTreeMap::new();
+    let mut communities = BTreeMap::<_, Followed>::new();
     for (_, bytes) in records {
         let Some(record) = from_record::<Record>(&bytes) else {
             continue;
         };
-        let space = record.community.space_id.clone();
-        let mut followed = Followed::new(record.community);
-        followed.space = record.space;
-        followed.channels = record.channels;
-        followed.closed = record.closed;
-        communities.insert(space, followed);
+        communities.insert(record.community.space_id.clone(), record.into());
     }
     let mut invitations = BTreeMap::new();
     for (key, bytes) in at_hand {
@@ -266,5 +271,51 @@ impl KeptCommunities {
         let mut view = f.view(&self.me, &context);
         view.actions.clear();
         view
+    }
+}
+
+/// One community as the archive has it, for whoever tells the user of one of
+/// its messages while the app is not open. It reads no more than that takes:
+/// the notification extension of iOS has little memory, and a community can
+/// have thousands of people.
+pub struct KeptCommunity(Followed);
+
+impl KeptCommunity {
+    /// Reads the one of `space`. `None` when the archive has no such
+    /// community, or a newer version of the app wrote it.
+    pub async fn read(archive: &dyn Archive, space: &RoomId) -> Result<Option<Self>> {
+        let key = format!("{RECORD_PREFIX}{space}");
+        let record = archive.record(ARCHIVE_MODULE, &key).await?;
+        let record = record.and_then(|bytes| from_record::<Record>(&bytes));
+        Ok(record.map(|record| Self(record.into())))
+    }
+
+    /// Its name.
+    pub fn name(&self) -> Option<&str> {
+        self.0.space.name.as_deref()
+    }
+
+    /// The name of its channel in `room`.
+    pub fn channel_name(&self, room: &RoomId) -> Option<&str> {
+        let key = self.0.space.status.as_ref()?.channel_key(room)?;
+        let channel = self.0.space.channels.iter().find(|channel| channel.key == key)?;
+        Some(&channel.name)
+    }
+
+    /// Whether its channels are known not to be encrypted
+    /// ([`SpaceState::unencrypted`]).
+    pub fn is_unencrypted(&self) -> bool {
+        self.0.space.unencrypted()
+    }
+
+    /// The name of `user` in it, as [`KeptCommunities::sender`] gives it.
+    /// `None` also for somebody whom this phone does not know.
+    pub async fn name_of(&self, archive: &dyn Archive, user: &UserId) -> Result<Option<String>> {
+        let member = view::sender(&self.0.space, user, String::new());
+        if member.role.is_some() {
+            return Ok(member.display_name);
+        }
+        let person = read_person(archive, &self.0.community.space_id, user).await?;
+        Ok(person.and_then(|person| person.name))
     }
 }

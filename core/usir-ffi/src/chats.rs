@@ -97,7 +97,7 @@ pub(crate) async fn block(modules: Modules, target: ChatTarget) -> Result<(), Us
 /// Blocks the peer of a chat.
 pub(crate) async fn block_peer(modules: Modules, chat_id: String) -> Result<(), UsirError> {
     let chat = read(&modules, chat_id).await?;
-    let (name, shows_account) = (name_of(&chat).cloned(), !is_through_community(&chat));
+    let (name, shows_account) = (chat.peer_name().cloned(), !chat.is_through_community());
     modules.chats.block(chat.peer, name, shows_account).await
 }
 
@@ -160,27 +160,12 @@ pub(crate) async fn find(modules: &Modules, target: ChatTarget) -> Result<Found,
     })
 }
 
-/// Whether all that this account knows of the peer is from a community's
-/// member list: the request came through that, and nobody has accepted it.
-pub(crate) fn is_through_community(chat: &ChatView) -> bool {
-    let request = chat.request.as_ref();
-    request.is_some_and(|request| request.source.is_some())
-}
-
-/// The name that the app shows for the peer of a chat.
-pub(crate) fn name_of(chat: &ChatView) -> Option<&String> {
-    match is_through_community(chat) {
-        true => chat.name.as_ref(),
-        false => chat.display_name.as_ref(),
-    }
-}
-
 impl From<ChatRow> for ChatSummary {
     fn from(row: ChatRow) -> Self {
         let ChatRow { chat, latest } = row;
         Self {
-            peer_name: name_of(&chat).cloned(),
-            peer_user_id: (!is_through_community(&chat)).then(|| chat.peer.to_string()),
+            peer_name: chat.peer_name().cloned(),
+            peer_user_id: (!chat.is_through_community()).then(|| chat.peer.to_string()),
             chat_id: chat.id.into_string(),
             state: chat.state.into(),
             ended: chat.server_blocked.then_some(ChatEnd::ServerBlocked),

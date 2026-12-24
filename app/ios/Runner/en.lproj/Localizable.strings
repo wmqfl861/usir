@@ -5,3 +5,12 @@
 
 /* The notification about a message, as the server asks for it: contracts/events/push. */
 "NOTICE_NEW_MESSAGE" = "New message";
+
+/* What the notification extension puts there instead, below the name of the conversation. */
+"NOTICE_NUDGE" = "Asks you to come online";
+"NOTICE_IMAGE" = "[Image]";
+"NOTICE_VOICE" = "[Voice message]";
+"NOTICE_VIDEO" = "[Video]";
+"NOTICE_FILE" = "[File] %@";
+/* Who wrote it, and one of those above or how a message begins. */
+"NOTICE_FROM" = "%1$@: %2$@";
