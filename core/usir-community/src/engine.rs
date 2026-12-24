@@ -1581,7 +1581,7 @@ impl Engine {
     /// same: the view shows the invitation, for the member to accept once
     /// they can ([`Engine::join`]).
     async fn accept_space(&self, space: &RoomId) -> Result<Vec<Update>> {
-        if !self.accept(space).await {
+        if !self.accept(space, space).await {
             let waits = self.lock().invitations.contains_key(space);
             if !waits {
                 self.set_own_space_membership(space, Membership::Invite);
@@ -1680,10 +1680,25 @@ impl Engine {
         Ok(vec![Update::Changed(space.clone())])
     }
 
-    /// Accepts an invitation; false if it did not work.
-    async fn accept(&self, room: &RoomId) -> bool {
+    /// Accepts an invitation to `space` or one of its channels; false if it
+    /// did not work.
+    ///
+    /// Names the servers to ask: the one of whoever sent the invitation has
+    /// it for sure. While the member's own server still loads the room for
+    /// somebody else who has just joined, it may not find the invitation, and
+    /// without a name it would refuse.
+    async fn accept(&self, space: &RoomId, room: &RoomId) -> bool {
+        let via = {
+            let inner = self.lock();
+            let inviter = inner.invitations.get(room).and_then(Option::as_ref);
+            let community = inner.followed.get(space).map(|f| f.community.server_name.as_str());
+            let servers = inviter.and_then(UserId::server_name).into_iter().chain(community);
+            let mut servers: Vec<String> = servers.map(str::to_owned).collect();
+            servers.dedup();
+            servers
+        };
         let joined = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.join(room)
+            self.matrix.join_via(room, &via)
         })
         .await;
         let now = self.clock.now();
@@ -2262,7 +2277,7 @@ impl Engine {
                 continue;
             }
             self.lock().doubtful.remove(&room);
-            if self.accept(&room).await {
+            if self.accept(space, &room).await {
                 let via = if inviter.is_some() && inviter == service {
                     JoinedVia::Reconciler
                 } else {

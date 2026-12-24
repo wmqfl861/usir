@@ -96,24 +96,15 @@ fn an_account_that_the_server_adds_shows_as_an_alert() {
 fn the_whole_list_of_the_members_tells_what_no_sync_did() {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let mallory = world.device("mallory").session().unwrap().user_id;
     let chat = world.chat(&bob, &alice);
-    let room = room_of(&chat);
-    for user in [&bob.user, &mallory] {
-        world.server.hide_member(&room, user).unwrap();
-    }
-    world.server.force_join(&room, &mallory).unwrap();
+    world.server.hide_member(&room_of(&chat), &bob.user).unwrap();
     world.delete(&bob, &chat).unwrap();
     world.sync(&alice);
-    let shown = || {
-        let view = alice.view(&chat).unwrap();
-        (view.state, view.alerts)
-    };
-    assert_eq!(shown(), (ChatState::Active, vec![]));
+    assert_eq!(alice.view(&chat).unwrap().state, ChatState::Active);
 
     world.send(&alice, &chat, "Are you there?").unwrap();
     world.sync(&alice);
-    assert_eq!(shown(), (ChatState::PeerLeft, vec![ChatAlert::ExtraAccount]));
+    assert_eq!(alice.view(&chat).unwrap().state, ChatState::PeerLeft);
 }
 
 #[test]

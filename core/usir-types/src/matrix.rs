@@ -1271,18 +1271,26 @@ pub trait MatrixGateway: Send + Sync {
     }
 
     /// Joins `room`, which the account was invited to.
+    ///
+    /// Only for a room that nobody else on the account's server has just
+    /// joined: while the server still loads it for them it may not find the
+    /// invite, and refuses with `NotFound`. [`Self::join_via`] does not need
+    /// it to.
     async fn join(&self, room: &RoomId) -> Result<()>;
 
     /// Leaves `room`, declines its invite, or takes back the account's knock
     /// on it. Succeeds also when the server has deleted the room meanwhile.
     async fn leave(&self, room: &RoomId) -> Result<()>;
 
-    /// Joins `room` without an invite, as its join rule allows: a public
-    /// room, or a restricted one (`restricted`, `knock_restricted`) while
-    /// the account is in one of the rooms the rule names. `via` names
-    /// servers in the room to ask when this account's server is not in it
-    /// yet. Fails with [`codes::RESTRICTED_JOIN_DENIED`] when the account is
-    /// in none of those rooms as far as the server knows.
+    /// Joins `room` with the account's invite, or without one as its join
+    /// rule allows: a public room, or a restricted one (`restricted`,
+    /// `knock_restricted`) while the account is in one of the rooms the rule
+    /// names. `via` names servers in the room to ask when this account's
+    /// server is not in it yet or still loads it, the one of whoever sent the
+    /// invite first: the next one is only asked when one does not answer or
+    /// cannot decide. Fails with [`codes::RESTRICTED_JOIN_DENIED`] when the
+    /// account has no invite and is in none of those rooms as far as the
+    /// server knows.
     async fn join_via(&self, room: &RoomId, via: &[String]) -> Result<()>;
 
     /// Asks to join `room`, whose join rule is `knock` or
