@@ -233,6 +233,8 @@ pipelines:
     - docs/trace/
     # ... and the tool for the releases of the app.
     - app/release/
+    # ... and that what builds the core library into it takes no packages but the locked ones.
+    - app/rust_builder/cargokit/
     # ... and that the dev homeservers keep the configuration baseline.
     - server/deploy/dev/compose.yaml
     - server/deploy/dev/synapse/
