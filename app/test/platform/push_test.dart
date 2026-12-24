@@ -25,8 +25,11 @@ void main() {
   );
 
   /// What the native side was asked, with what; without the question for the
-  /// ways, which comes before all others.
+  /// ways, which comes before all others, and without [badges].
   final asked = <(String, Object?)>[];
+
+  /// The numbers that it was to put on the icon.
+  final badges = <Object?>[];
   late bool allowed;
   late bool worksAsleep;
   late List<String> possible;
@@ -37,6 +40,7 @@ void main() {
 
   setUp(() {
     asked.clear();
+    badges.clear();
     allowed = true;
     worksAsleep = false;
     possible = ['google'];
@@ -46,6 +50,10 @@ void main() {
     messenger.setMockMethodCallHandler(system, (call) async {
       if (call.method == 'ways') {
         return {'possible': possible, 'chosen': chosen, 'maker': maker};
+      }
+      if (call.method == 'badge') {
+        badges.add(call.arguments);
+        return null;
       }
       asked.add((
         call.method,
@@ -381,6 +389,15 @@ void main() {
     asked.clear();
     await say('signal', {'room': '!a:usir.test', 'event': r'$1'});
     expect(asked, [('answer', ('!a:usir.test', r'$1', show: true))]);
+  });
+
+  test('the number of unread messages is on the icon', () async {
+    final core = MockUsirApp(session: signedOut);
+    await start(core);
+    expect(badges, [0]);
+    core.pushApi.unread.value = 3;
+    await settle();
+    expect(badges, [0, 3]);
   });
 
   test('a tap waits until somebody listens', () async {

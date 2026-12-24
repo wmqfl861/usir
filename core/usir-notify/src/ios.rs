@@ -65,7 +65,7 @@ mod tests {
         // SAFETY: the texts end with a zero byte, and the answer is given back once.
         unsafe {
             let answer = usir_notice(dir.as_ptr(), c"!room:a.usir.test".as_ptr(), c"$event".as_ptr(), 1_000);
-            let expected = cr#"{"outcome":"not_set_up","is_news":true,"kind":"message"}"#;
+            let expected = cr#"{"outcome":"not_set_up","is_news":true,"mentions_me":false,"kind":"message"}"#;
             assert_eq!(CStr::from_ptr(answer), expected);
             usir_notice_free(answer);
         }

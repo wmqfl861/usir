@@ -35,8 +35,9 @@
 //! [`key_rotation`], the transition secret of a key rotation, which the
 //! implementations of [`CryptoGateway`] share. The implementations of
 //! [`MatrixGateway`] share [`room_creation`], what the ID of a room proves;
-//! [`community`] has what names a community, and [`report`] why something is
-//! reported.
+//! [`community`] has what names a community, [`report`] why something is
+//! reported, and [`media`] what [`MatrixGateway`] and [`ServerApi`] say about
+//! files.
 
 pub mod archive;
 pub mod canonical_json;
@@ -53,6 +54,7 @@ pub mod ids;
 pub mod key_rotation;
 pub mod lifecycle;
 pub mod matrix;
+pub mod media;
 pub mod push;
 pub mod report;
 pub mod rng;
@@ -75,9 +77,10 @@ pub use conversation::ConversationBackend;
 pub use crypto::{CryptoGateway, DeviceKey, MasterKey};
 pub use error::{ErrorKind, ErrorParams, Result, UsirError};
 pub use identity::IdentityProvider;
-pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, RoomKeyId, UserId};
+pub use ids::{ConversationId, DeviceId, EventId, FileId, MessageId, RoomId, RoomKeyId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
 pub use matrix::{Devices, MatrixGateway};
+pub use media::MediaUri;
 pub use push::{PushRules, Pushers};
 pub use report::ReportReason;
 pub use rng::Rng;

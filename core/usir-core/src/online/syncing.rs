@@ -10,9 +10,10 @@ use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
 use usir_types::{DeviceId, ErrorKind, Result, Rng, Timestamp, UsirError};
 
+use super::announced::Told;
 use super::modules::AtWork;
 use super::new_phone::Lookout;
-use super::signals::Stand;
+use super::signals::{Session, Stand};
 use super::unstored::Unstored;
 use super::{Connection, Work};
 use crate::account::Login;
@@ -52,17 +53,21 @@ pub(super) struct Course {
     lookout: Lookout,
     /// What they have brought and the modules have not stored yet.
     pub(super) unstored: Arc<Unstored>,
+    /// What notifications told of before the app got it.
+    told: Told,
     /// How many times in a row the direct chats could not be read.
     pub(super) unread: u32,
 }
 
 impl Course {
-    pub(super) fn new(login: &Login, now: Timestamp) -> Self {
+    pub(super) fn new(session: &Session, told: Told, now: Timestamp) -> Self {
+        let matrix = session.login.device.matrix.clone();
         Self {
             up_to_date: false,
             failures: 0,
             lookout: Lookout::new(now),
-            unstored: Arc::new(Unstored::new(login.device.matrix.clone())),
+            unstored: Arc::new(Unstored::new(matrix, told.clone())),
+            told,
             unread: 0,
         }
     }
@@ -78,6 +83,8 @@ impl Work {
             up_to_date,
             failures,
             lookout,
+            unstored,
+            told,
             ..
         } = course;
         loop {
@@ -86,6 +93,11 @@ impl Work {
             }
             let changed = self.signals.take_change();
             if changed {
+                if *up_to_date {
+                    // Also what a notification told of just now, while the app
+                    // got it by itself.
+                    unstored.have_brought(told.now().await).await;
+                }
                 (*up_to_date, *failures) = (false, 0);
             }
             match self.signals.stand(device) {
@@ -108,6 +120,8 @@ impl Work {
                 self.show(Connection::Connecting);
             }
 
+            // The server has these already. More may come while it answers.
+            let told_before = told.now().await;
             let started = self.clock.now();
             let news_within = if *up_to_date { NEWS_WITHIN } else { Duration::ZERO };
             let synced = self.sync(login, news_within).await;
@@ -128,6 +142,7 @@ impl Work {
                         }
                         *up_to_date = true;
                         self.show(Connection::Connected);
+                        unstored.have_brought(told_before).await;
                         self.look_for_new_phone(login, lookout).await;
                         at_work.connected();
                     }

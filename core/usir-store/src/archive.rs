@@ -67,7 +67,7 @@ pub struct SqlArchive {
     writer: Option<Workers>,
     subscribers: Subscribers,
     /// Given up once both are closed.
-    _claim: Claim,
+    claim: Claim,
 }
 
 type Subscribers = Arc<Mutex<Vec<UnboundedSender<Vec<ArchiveChange>>>>>;
@@ -118,7 +118,7 @@ impl SqlArchive {
             readers,
             writer: Some(writer),
             subscribers: Subscribers::default(),
-            _claim: claim,
+            claim,
         })
     }
 
@@ -162,8 +162,14 @@ impl SqlArchive {
             readers,
             writer: None,
             subscribers: Subscribers::default(),
-            _claim: claim,
+            claim,
         }))
+    }
+
+    /// Where it is. For small files beside it that go with it, and that others
+    /// write than whoever has it open to write.
+    pub fn dir(&self) -> &Path {
+        self.claim.dir()
     }
 
     fn writer(&self) -> Result<&Workers> {
@@ -496,6 +502,11 @@ fn apply(tx: &Transaction<'_>, mutation: Mutation, changes: &mut Vec<ArchiveChan
         Mutation::SetRecord { module, key, value } => set_record(tx, &module, &key, value.as_deref())
             .map_err(failed)?
             .then_some(ArchiveChange::RecordChanged { module, key }),
+        Mutation::PutFile { .. }
+        | Mutation::SetFileNote { .. }
+        | Mutation::DeleteFile { .. }
+        | Mutation::ClearFiles { .. }
+        | Mutation::TrimCopies { .. } => return Err(UsirError::unsupported("files")),
     };
     changes.extend(change);
     Ok(())

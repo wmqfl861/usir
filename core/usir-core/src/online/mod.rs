@@ -13,6 +13,7 @@
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod announced;
 mod backups;
 mod channels;
 mod communities;
@@ -41,8 +42,11 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, watch};
 use usir_security::migration::Rest;
+use usir_store::SqlArchive;
 use usir_types::{Clock, Rng};
 
+use self::announced::Told;
+pub use self::announced::{Announced, Announcement};
 pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
 pub use self::devices::AccountDevice;
@@ -86,6 +90,7 @@ pub struct Online {
     host: Host,
     modules: watch::Receiver<Option<Modules>>,
     found: watch::Receiver<Found>,
+    forgotten: watch::Receiver<u64>,
     resting: Arc<Resting>,
     /// Held by whoever writes down what the user has seen.
     marking: Mutex<()>,
@@ -105,6 +110,7 @@ impl Online {
         let (shown, connection) = watch::channel(now);
         let (at_work, modules) = watch::channel(None);
         let (says, found) = watch::channel(None);
+        let (forgets, forgotten) = watch::channel(0);
         let (resting, at_rest) = Resting::new();
         let open = watch::Sender::new(true);
         let work = Work {
@@ -116,6 +122,7 @@ impl Online {
             shown,
             modules: at_work,
             found: says,
+            forgotten: forgets,
             at_rest,
         };
         Handle::current().spawn(work.run());
@@ -125,6 +132,7 @@ impl Online {
             host: host.clone(),
             modules,
             found,
+            forgotten,
             resting: Arc::new(resting),
             marking: Mutex::default(),
             clock,
@@ -162,6 +170,8 @@ struct Work {
     modules: watch::Sender<Option<Modules>>,
     /// How safe the account is.
     found: watch::Sender<Found>,
+    /// How many times what notifications told of was forgotten.
+    forgotten: watch::Sender<u64>,
     /// Why nothing of this is going on, when that is so.
     at_rest: watch::Sender<Option<Stand>>,
 }
@@ -172,6 +182,11 @@ impl Work {
     async fn run(mut self) {
         while let Some(session) = self.signals.login().await {
             self.work_for(&session).await;
+            // What it does not have by now it does not get any more.
+            if !self.account.state().is_logged_in_as(&session.login.device_id) {
+                let told = self.told(&session.archive);
+                told.forget(told.now().await).await;
+            }
             self.show(Connection::Idle);
         }
     }
@@ -180,7 +195,7 @@ impl Work {
     /// everything may rest, or be made anew.
     async fn work_for(&mut self, session: &Session) {
         let device = &session.login.device_id;
-        let mut course = Course::new(&session.login, self.clock.now());
+        let mut course = Course::new(session, self.told(&session.archive), self.clock.now());
         loop {
             // Whoever wants everything to rest says so first and then looks
             // at this; here it is the other way round.
@@ -217,6 +232,11 @@ impl Work {
                 Err(_) => self.signals.over(device).await,
             }
         }
+    }
+
+    /// What notifications told of beside `archive`.
+    fn told(&self, archive: &SqlArchive) -> Told {
+        Told::beside(archive.dir(), &self.forgotten)
     }
 
     fn show(&self, connection: Connection) {

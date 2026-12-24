@@ -93,6 +93,12 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 if (call.argument<Boolean>("show")!!) Arrival.show(context, signal)
                 result.success(null)
             }
+            "badge" -> {
+                val number = (call.arguments as Number).toInt()
+                Badge.set(context, number)
+                if (number == 0) MessageNotice.remove(context)
+                result.success(null)
+            }
             "worksAsleep" -> result.success(worksAsleep())
             "askToWorkAsleep" -> {
                 askToWorkAsleep()
