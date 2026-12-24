@@ -32,12 +32,21 @@ pub(super) struct Creation {
     request_id: String,
 }
 
-/// How often this device asked in vain what has become of a community.
+/// How often this device asked in vain about a community that is over, or may
+/// be.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Asked {
     failed: u32,
     /// When to ask again; `None`: right away.
     pub(super) again_at: Option<Timestamp>,
+}
+
+impl Asked {
+    /// Nobody answered at `now`.
+    pub(super) fn put_off(&mut self, now: Timestamp) {
+        self.failed = self.failed.saturating_add(1);
+        self.again_at = Some(now.saturating_add(backoff(self.failed)));
+    }
 }
 
 /// How much space the files of an account take in a community.
@@ -198,23 +207,15 @@ impl Engine {
             return Ok(Vec::new());
         };
         let space = &community.space_id;
-        let ended = match self.server.preview_community(&community).await {
-            Ok(_) => Some(Ended::Left),
-            Err(error) if error.kind.is_retryable() => {
+        let ended = match self.what_became_of(&community).await {
+            Ok(ended) => ended,
+            Err(error) if error.is_login_over() => return Err(error),
+            Err(_) => {
                 if let Some(f) = self.lock().followed.get_mut(space) {
-                    f.asked.failed += 1;
-                    f.asked.again_at = Some(self.clock.now().saturating_add(backoff(f.asked.failed)));
+                    f.asked.put_off(self.clock.now());
                 }
                 return Ok(Vec::new());
             }
-            // That says nothing about the community.
-            Err(error) if error.is_login_over() => return Err(error),
-            Err(error) => match error.code.as_str() {
-                USIR_COMMUNITY_DISSOLVED => Some(Ended::Dissolved),
-                USIR_GOVERNANCE_SERVER_BLOCKED => Some(Ended::Blocked(Blocked::Server)),
-                USIR_GOVERNANCE_COMMUNITY_BLOCKED => Some(Ended::Blocked(Blocked::Community)),
-                _ => None,
-            },
         };
         let _op = self.ops.lock().await;
         if let Some(f) = self.lock().followed.get_mut(space) {
@@ -223,5 +224,25 @@ impl Engine {
         }
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    /// What has become of `community`, for an account that is not in it:
+    /// [`Ended::Left`] when it is still there, `None` when nobody knows it.
+    /// Fails when nobody answers, or the login is over, which says nothing
+    /// about the community.
+    pub(super) async fn what_became_of(&self, community: &CommunityRef) -> Result<Option<Ended>> {
+        let error = match self.server.preview_community(community).await {
+            Ok(_) => return Ok(Some(Ended::Left)),
+            Err(error) => error,
+        };
+        if error.kind.is_retryable() || error.is_login_over() {
+            return Err(error);
+        }
+        Ok(match error.code.as_str() {
+            USIR_COMMUNITY_DISSOLVED => Some(Ended::Dissolved),
+            USIR_GOVERNANCE_SERVER_BLOCKED => Some(Ended::Blocked(Blocked::Server)),
+            USIR_GOVERNANCE_COMMUNITY_BLOCKED => Some(Ended::Blocked(Blocked::Community)),
+            _ => None,
+        })
     }
 }

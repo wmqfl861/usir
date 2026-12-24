@@ -3,8 +3,9 @@
 // The app on the real core library and a real server, one of the
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
-// its backup, changes settings, sets up the encryption anew, logs out and
-// deletes accounts, the same scenarios as in smoke_test.dart.
+// its backup, changes settings, sets up the encryption anew, comes back with a
+// backup file, logs out and deletes accounts, the same scenarios as in
+// smoke_test.dart.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -18,6 +19,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/main.dart' show openCore;
 
+import '../test/scenarios/back_up.dart';
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
@@ -63,9 +65,18 @@ void main() {
   });
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
-    final words = await keySignUp(tester, core, server: devServer);
+    final files = FilesOnPhone(await _newDirectory());
+    final words = await keySignUp(
+      tester,
+      core,
+      server: devServer,
+      system: files,
+    );
     await seeOwnCode(tester);
     await checkWords(tester, words);
+    await backUp(tester);
+    await logOutAndDelete(tester);
+    await logInWithBackup(tester);
     await deleteKeyIdentity(tester);
   });
 
@@ -87,8 +98,7 @@ void main() {
 /// Opens the core library built for this machine, on a directory of its own.
 Future<UsirApp> _openHere() async {
   await loadHostCore();
-  final dir = await Directory.systemTemp.createTemp('usir-server-test-');
-  addTearDown(() => dir.delete(recursive: true));
+  final dir = await _newDirectory();
   return UsirApp.open(
     config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
     host: HostServices(
@@ -98,4 +108,11 @@ Future<UsirApp> _openHere() async {
       network: NetworkKind.unknown,
     ),
   );
+}
+
+/// A directory that goes away with the test.
+Future<Directory> _newDirectory() async {
+  final dir = await Directory.systemTemp.createTemp('usir-server-test-');
+  addTearDown(() => dir.delete(recursive: true));
+  return dir;
 }

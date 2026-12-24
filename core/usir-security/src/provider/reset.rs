@@ -293,8 +293,10 @@ impl DeviceIdentity {
             // The old private keys go last: they tell what the user must not
             // take again (`check_not_replaced`). So they stay while nobody
             // has `secret`, which then lacks the new ones and does not count
-            // as a way back.
-            self.crypto.enable_recovery(&key).await?;
+            // as a way back. Another app of the user may have removed the key
+            // from above by now: this then makes one that has to open with
+            // `secret` as well.
+            self.crypto.enable_recovery(&secret).await?;
         }
 
         self.write_record(RESET_RECORD.to_owned(), None).await?;

@@ -32,6 +32,7 @@ use usir_types::{
 
 use super::content::{content, quoted, text_to_send, unvouched};
 use super::mentions::{self, Target};
+use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
 use super::window::Window;
 use super::{Backend, draft};
@@ -100,15 +101,18 @@ impl Phone {
     }
 }
 
-/// A channel that the app has open.
+/// A channel of a community.
 pub(crate) struct Channel {
     core: Arc<Core>,
     place: Place,
+    /// For as long as the app shows it.
+    _page: Option<Page>,
 }
 
 impl Channel {
-    /// The channel `key` of `community`, once it has a room.
-    pub(crate) async fn open(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
+    /// The channel `key` of `community`, once it has a room, for whoever does
+    /// something there that the app does not show.
+    pub(crate) async fn find(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
         let view = communities::known(&core, &community).await;
         let mut channels = view.map(|view| view.channels).unwrap_or_default().into_iter();
         let room = channels
@@ -116,7 +120,16 @@ impl Channel {
             .and_then(|channel| channel.room_id);
         let room = RoomId::new(room.ok_or_else(|| UsirError::not_found("no such channel"))?);
         let place = Place::new(community, key, room);
-        Ok(Self { core, place })
+        let _page = None;
+        Ok(Self { core, place, _page })
+    }
+
+    /// The channel `key` of `community`, once it has a room, for the page that
+    /// shows it.
+    pub(crate) async fn open(core: Arc<Core>, community: CommunityRef, key: String) -> Result<Self, UsirError> {
+        let channel = Self::find(core, community, key).await?;
+        let _page = Some(channel.core.on_screen.open(&channel.place.id));
+        Ok(Self { _page, ..channel })
     }
 
     /// The messages by what there is of the account right now.

@@ -187,7 +187,8 @@ shows_notification() {
   grep -q "NotificationRecord(.*pkg=$package .*id=$1 " <<<"$(shell 'dumpsys notification')"
 }
 
+# tap_notice <regular expression>: taps the notification that says this.
 tap_notice() {
   shell 'cmd statusbar expand-notifications'
-  tap 'New message|有新消息'
+  tap "$1"
 }

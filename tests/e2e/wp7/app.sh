@@ -7,8 +7,8 @@
 #
 # Runs app/integration_test/server_test.dart on the device that Flutter has
 # for tests, which needs no screen: signs up on hs1 of the development
-# environment with an email address, a key identity and a Google account, and
-# goes through the three tabs.
+# environment with an email address, a key identity and a Google account, goes
+# through the three tabs, and logs in again with a backup file.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).

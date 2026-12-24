@@ -4,10 +4,12 @@
 
 use usir_community::KeptCommunities;
 use usir_types::archive::Window;
+use usir_types::matrix::{KeyRule, RoomEvent};
 use usir_types::{Archive, ConversationId, JoinMode, RoomId};
 
 use super::modules::in_time;
 use super::*;
+use crate::channels::KeptChannel;
 use crate::channels::tests::in_words;
 use crate::test_phone::BOB;
 
@@ -125,4 +127,68 @@ async fn whoever_has_written_keeps_a_name() {
         sender.role.is_none().then_some(sender.display_name)?
     };
     in_time(&world, async || name().await.as_deref() == Some("Bob")).await;
+}
+
+/// Whoever tells the user of a message while the app is not open goes by the
+/// archive.
+#[tokio::test]
+async fn the_archive_has_what_a_notification_needs() {
+    for join_mode in [JoinMode::Open, JoinMode::Approval] {
+        let world = World::new();
+        let alice = App::set_up(&world, ALICE).await;
+        let bob = App::set_up(&world, BOB).await;
+        let space = alice.create_community_for(join_mode).await.space_id;
+        let room = alice.general(&world, &space).await;
+        for room in [&space, &room] {
+            world.server.matrix().force_join(room, &bob.user()).unwrap();
+        }
+        alice.writes(&world, &room, "one").await;
+        // Where nothing is encrypted he can look at what was there before.
+        let there: &[_] = match join_mode {
+            JoinMode::Open => &["…", "one"],
+            _ => &["one"],
+        };
+        bob.has(&world, &room, there, 1).await;
+
+        let Modules { archive, channels, .. } = bob.modules().await;
+        let matrix = bob.login().device.matrix;
+        let kept = async |room: &RoomId| KeptChannel::read(&*archive, room).await.unwrap();
+        // What the communities write comes in its own time.
+        in_time(&world, async || {
+            matrix.key_rule(&room).is_some() && kept(&room).await.is_some()
+        })
+        .await;
+        let elsewhere = RoomId::new("!elsewhere");
+        assert!(kept(&elsewhere).await.is_none());
+        let kept = kept(&room).await.unwrap();
+        let rule = match join_mode {
+            JoinMode::Open => KeyRule::Unencrypted,
+            _ => KeyRule::Community { space },
+        };
+        assert_eq!(kept.rule, rule);
+        assert_eq!(matrix.key_rule(&room), Some(rule));
+        assert_eq!(kept.community.name(), Some("Book club"));
+
+        let is_news = async |me: UserId, event: &RoomEvent| KeptChannel::is_news(&*archive, &me, event).await.unwrap();
+        let latest = Window::Latest { limit: 1 };
+        let there = archive
+            .messages(&ConversationId::of_channel(&room), latest)
+            .await
+            .unwrap();
+        let [message] = there.as_slice() else {
+            panic!("a message")
+        };
+        let mut event = matrix.event(&room, message.event_id.as_ref().unwrap()).await.unwrap();
+        // Bob has not looked yet, and alice need not hear what she wrote.
+        assert!(is_news(bob.user(), &event).await);
+        assert!(!is_news(alice.user(), &event).await);
+        channels.mark_read(&room, &message.id).await.unwrap();
+        assert!(!is_news(bob.user(), &event).await);
+
+        // One that the app has not heard of yet.
+        event.event_id = "$new".into();
+        assert!(is_news(bob.user(), &event).await);
+        event.event_type = "m.reaction".to_owned();
+        assert!(!is_news(bob.user(), &event).await);
+    }
 }

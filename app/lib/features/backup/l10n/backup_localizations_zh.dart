@@ -127,6 +127,9 @@ class BackupLocalizationsZh extends BackupLocalizations {
       '这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。';
 
   @override
+  String get backupOnlyReadNotReady => '还在为这个账号准备加密，连上服务器就好。最好等好了再导出。';
+
+  @override
   String get backupOnlyReadLoggedOut =>
       '账号在这台手机上已经没有登录，它的加密密钥跟着登录一起没有了。能重新登录的话，最好先登录再导出。';
 

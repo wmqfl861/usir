@@ -205,11 +205,7 @@ impl Engine {
         let nickname = nickname.map(|name| text(name, events::MAX_NAME)).transpose()?;
         let _op = self.ops.lock().await;
         self.may(space, &Permission::Community(Action::SetCommunityProfile))?;
-        let kept = self.matrix.room_account_data(space, events::PROFILE).await?;
-        let content = events::with_nickname(kept, nickname);
-        self.matrix
-            .set_room_account_data(space, events::PROFILE, content.clone())
-            .await?;
+        let content = self.keep(space, nickname).await?;
         {
             let rooms = self.shown_rooms(space);
             let mut inner = self.lock();
@@ -223,6 +219,27 @@ impl Engine {
         let _ = self.show_in(space, space).await;
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    /// Has the account keep `nickname` for the community. Gives what it keeps
+    /// from now on.
+    async fn keep(&self, space: &RoomId, nickname: Option<&str>) -> Result<Value> {
+        let kept = self.matrix.room_account_data(space, events::PROFILE).await?;
+        let content = events::with_nickname(kept, nickname);
+        self.matrix
+            .set_room_account_data(space, events::PROFILE, content.clone())
+            .await?;
+        Ok(content)
+    }
+
+    /// Has the account keep the nickname that this device knows once more:
+    /// its server has lost that with the community.
+    pub(super) async fn keep_nickname(&self, space: &RoomId) -> Result<()> {
+        let wanted = self.profile_in(space).map(|profile| profile.wanted);
+        if let Some(nickname) = wanted.and_then(|wanted| wanted.displayname) {
+            self.keep(space, Some(&nickname)).await?;
+        }
+        Ok(())
     }
 
     /// The account data of a room changed, on this device or another.

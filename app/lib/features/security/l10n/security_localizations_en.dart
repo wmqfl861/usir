@@ -147,6 +147,17 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
   String get securityGuardIsOff => 'Login passphrase turned off';
 
   @override
+  String get securitySettingUp => 'Encryption is still being set up';
+
+  @override
+  String get securitySettingUpText =>
+      'This needs the server, and then finishes by itself. There is nothing for you to do.';
+
+  @override
+  String get securitySettingUpAgainText =>
+      'Setting up encryption anew is not finished yet. It needs the server, and then carries on by itself. Until it is done, your old recovery key or password may still work.';
+
+  @override
   String get securityLostPhone => 'If you lose this phone';
 
   @override

@@ -6,64 +6,126 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.usir.app.MainActivity
 import org.usir.app.R
+import org.usir.core.Notice
+import java.util.Locale
 
-/** The notification that says that there are new messages. */
+/** The notifications that say that there are new messages, one for each conversation. */
 internal object MessageNotice {
     private const val CHANNEL = "messages"
     private const val NEW_MESSAGE = 1
-    private const val ROOM = "org.usir.app.NOTICE_ROOM"
 
-    /** Shows it, in place of the one before. A tap opens the conversation in [room]. */
+    /** What the address of an intent begins with that names a room. */
+    private const val ROOM = "room"
+
+    /**
+     * Shows what [notice] says of a message in [room], in place of what was there about the same
+     * conversation. A tap opens that.
+     */
     fun show(
         context: Context,
         room: String,
+        notice: Notice,
     ) {
-        val manager = NotificationManagerCompat.from(context)
-        manager.createNotificationChannel(
-            NotificationChannelCompat
-                .Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
-                .setName(context.getString(R.string.notice_channel_messages))
-                .build(),
-        )
-        val tap =
-            Intent(context, MainActivity::class.java)
-                .putExtra(ROOM, room)
-                .addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                )
+        createChannel(context)
+        val words = inLanguage(context, notice.language)
+        val says = says(words, notice)
+        val general = builder(context).setContentTitle(words.getString(R.string.notice_new_message))
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val notice =
-            NotificationCompat
-                .Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.notice)
-                .setContentTitle(context.getString(R.string.notice_new_message))
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                // Before Android 8, which has the channel for it.
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+        val shown =
+            builder(context)
+                .setContentTitle(notice.title ?: says)
+                .setSubText(notice.community)
+                // Where the user hides on the lock screen what is private.
+                .setPublicVersion(general.build())
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setContentIntent(PendingIntent.getActivity(context, NEW_MESSAGE, tap, flags))
+                .setContentIntent(PendingIntent.getActivity(context, NEW_MESSAGE, tap(context, room), flags))
                 .setAutoCancel(true)
-                .build()
+        if (notice.title != null) {
+            shown.setContentText(says).setStyle(NotificationCompat.BigTextStyle().bigText(says))
+        }
         // The system drops it if the user does not want any.
-        notifications(context).notify(NEW_MESSAGE, notice)
+        notifications(context).notify(room, NEW_MESSAGE, shown.build())
     }
 
-    /** Takes it away: the app is in front and shows what is new itself. */
-    fun remove(context: Context) = notifications(context).cancel(NEW_MESSAGE)
+    /** Takes them away: the app is in front and shows what is new itself. */
+    fun remove(context: Context) {
+        val notifications = notifications(context)
+        for (shown in notifications.activeNotifications) {
+            if (shown.id == NEW_MESSAGE) notifications.cancel(shown.tag, shown.id)
+        }
+    }
 
     /** The room of the notification that the user has tapped, if [intent] comes from one. */
     fun tappedRoom(intent: Intent): String? {
         // Someone who comes back through the list of recent apps has not tapped it again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-        return intent.getStringExtra(ROOM)
+        return intent.data?.takeIf { it.scheme == ROOM }?.schemeSpecificPart
     }
+
+    /** What [notice] says of the message itself, in the language of [words]. */
+    private fun says(
+        words: Context,
+        notice: Notice,
+    ): String {
+        val what =
+            when (notice.kind) {
+                "nudge" -> words.getString(R.string.notice_nudge)
+                "text" -> notice.text
+                "image" -> words.getString(R.string.notice_image)
+                "voice" -> words.getString(R.string.notice_voice)
+                "video" -> words.getString(R.string.notice_video)
+                "file" -> words.getString(R.string.notice_file, notice.text.orEmpty()).trim()
+                else -> null
+            } ?: words.getString(R.string.notice_new_message)
+        return notice.sender?.let { words.getString(R.string.notice_from, it, what) } ?: what
+    }
+
+    /** Has the texts in [language], the user's choice for the app; without one, in the phone's. */
+    private fun inLanguage(
+        context: Context,
+        language: String?,
+    ): Context {
+        if (language == null) return context
+        val configuration = Configuration(context.resources.configuration)
+        configuration.setLocale(Locale.forLanguageTag(language))
+        return context.createConfigurationContext(configuration)
+    }
+
+    private fun builder(context: Context): NotificationCompat.Builder =
+        NotificationCompat
+            .Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.notice)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            // Before Android 8, which has the channel for it.
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+    private fun createChannel(context: Context) =
+        NotificationManagerCompat.from(context).createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
+                .setName(context.getString(R.string.notice_channel_messages))
+                .build(),
+        )
+
+    /** Opens the conversation in [room]. For another room it is another one to the system. */
+    private fun tap(
+        context: Context,
+        room: String,
+    ): Intent =
+        Intent(context, MainActivity::class.java)
+            .setData(Uri.fromParts(ROOM, room, null))
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
 
     private fun notifications(context: Context): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
