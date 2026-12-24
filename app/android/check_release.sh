@@ -12,6 +12,8 @@
 #   - the Kotlin code that the library finds by name; R8 renames and removes
 #     what app/rust_builder/android/consumer-rules.pro does not keep
 #   - the functions of the library that the Kotlin code finds by name
+#   - for every processor that the package has a library for, all of the app:
+#     otherwise it installs on phones where it cannot start
 #
 # And that only the app from the website brings its own updates, which no store
 # takes (docs/adr/0032): what that needs is in the packages with --website, and
@@ -82,7 +84,7 @@ for_updates() {
   local found=no
   if grep -qaF -- "$4" "$3"; then found=yes; fi
   case "$website$found" in
-    yesno) missing "$1" "$2" ;;
+    yesno) missing "$1" "${2#the }" ;;
     noyes)
       echo "error: $1 has $2, and no store takes it" >&2
       failed=1
@@ -100,6 +102,14 @@ for apk in "$@"; do
   "$apkanalyzer" dex packages --defined-only "$apk" | sed 's/.*\t//' >"$work/dex"
   for member in "${members[@]}"; do
     grep -qxF -- "$member" "$work/dex" || missing "$name" "$member"
+  done
+
+  # A phone takes the package if it has any library for its processor.
+  unzip -Z1 "$apk" 'lib/*' >"$work/libraries"
+  for processor in $(cut -d / -f 2 "$work/libraries" | sort -u); do
+    for part in libapp.so libflutter.so libusir_ffi.so; do
+      grep -qxF "lib/$processor/$part" "$work/libraries" || missing "$name" "$part for $processor"
+    done
   done
 
   rm -rf "${work:?}/lib"
