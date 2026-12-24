@@ -69,7 +69,7 @@ use serde_json::{Map, Value, json};
 use usir_types::clock::timeout;
 use usir_types::crypto::{
     CrossSigningKeys, KeyBackupKey, OwnCrossSigning, PrivateKeys, RecoveryKey, RecoveryOutcome, RecoverySecret,
-    RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name,
+    RecoveryState, SECRET_NAMES_EVENT_TYPE, Tried, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
@@ -453,7 +453,7 @@ impl Vault {
 
     /// The description of the key, as it is stored.
     pub(crate) fn description(&self) -> Result<Value> {
-        serde_json::to_value(self.key.event_content()).map_err(|e| store_error("describe the key", e))
+        as_stored(self.key.event_content())
     }
 
     pub(crate) fn encrypt(&self, name: &str, value: &[u8]) -> Result<Value> {
@@ -483,6 +483,11 @@ impl Vault {
     }
 }
 
+/// The description `content` of a key, as it is stored.
+fn as_stored(content: &SecretStorageKeyEventContent) -> Result<Value> {
+    serde_json::to_value(content).map_err(|e| store_error("describe the key", e))
+}
+
 fn decode_error(err: &DecodeError, typed_key: bool) -> UsirError {
     match err {
         DecodeError::Mac(_) => wrong(),
@@ -499,23 +504,41 @@ fn decode_error(err: &DecodeError, typed_key: bool) -> UsirError {
 
 /// Opens the key of the checked `content` with `secret`.
 async fn open_key(content: SecretStorageKeyEventContent, secret: &RecoverySecret) -> Result<Vault> {
-    let (input, content, typed_key) = match secret {
-        RecoverySecret::Passphrase(passphrase) => {
-            if content.passphrase.is_none() {
-                return Err(wrong());
-            }
-            (Zeroizing::new(passphrase.expose().to_owned()), content, false)
-        }
-        RecoverySecret::Key(key) => {
-            // Straight to the key: nothing is derived from a recovery key.
-            let mut content = content;
-            content.passphrase = None;
-            (Zeroizing::new(key.expose().to_owned()), content, true)
-        }
+    let passphrase = match secret {
+        RecoverySecret::Passphrase(passphrase) => passphrase,
+        RecoverySecret::Key(key) => return open_with_key(content, key),
     };
-    let key = blocking(move || SecretStorageKey::from_account_data(&input, content))
-        .await?
-        .map_err(|e| decode_error(&e, typed_key))?;
+    if content.passphrase.is_none() {
+        return Err(wrong());
+    }
+    let tried_on = as_stored(&content)?.to_string();
+    match passphrase.tried(&tried_on) {
+        Some(Tried::Opens(key)) => return open_with_key(content, &key),
+        Some(Tried::Wrong) => return Err(wrong()),
+        None => {}
+    }
+    let input = Zeroizing::new(passphrase.expose().to_owned());
+    let opened = blocking(move || SecretStorageKey::from_account_data(&input, content)).await?;
+    match opened.map_err(|e| decode_error(&e, false)) {
+        Ok(key) => {
+            let vault = Vault { key };
+            passphrase.remember(tried_on, Tried::Opens(vault.recovery_key()));
+            Ok(vault)
+        }
+        Err(error) => {
+            if error.code == codes::RECOVERY_SECRET_WRONG {
+                passphrase.remember(tried_on, Tried::Wrong);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Opens the key of the checked `content` with `key`, which is it: nothing is
+/// derived.
+fn open_with_key(mut content: SecretStorageKeyEventContent, key: &RecoveryKey) -> Result<Vault> {
+    content.passphrase = None;
+    let key = SecretStorageKey::from_account_data(key.expose(), content).map_err(|e| decode_error(&e, true))?;
     Ok(Vault { key })
 }
 
@@ -565,7 +588,11 @@ pub(crate) async fn create_key(client: &Client, secret: &RecoverySecret) -> Resu
         RecoverySecret::Key(key) => key_from_recovery_key(key.expose())?,
     };
     let vault = Vault { key };
-    put(client, &format!("{KEY_PREFIX}{}", vault.id()), &vault.description()?).await?;
+    let description = vault.description()?;
+    if let RecoverySecret::Passphrase(passphrase) = secret {
+        passphrase.remember(description.to_string(), Tried::Opens(vault.recovery_key()));
+    }
+    put(client, &format!("{KEY_PREFIX}{}", vault.id()), &description).await?;
     Ok(vault)
 }
 

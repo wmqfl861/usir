@@ -131,6 +131,7 @@ pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
 use std::pin::pin;
@@ -344,6 +345,8 @@ struct Server {
     suspended: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::set_server_answers`].
     unanswered: BTreeSet<UserId>,
+    /// Test control: see [`FakeMatrix::derivations`].
+    derivations: Cell<usize>,
 }
 
 #[derive(Default)]
@@ -2423,6 +2426,7 @@ impl FakeMatrix {
                 names_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
                 suspended: BTreeSet::new(),
+                derivations: Cell::new(0),
             })),
             changed: Arc::default(),
         }
@@ -2568,6 +2572,12 @@ impl FakeMatrix {
     /// change it (Synapse's `enable_set_displayname: false`).
     pub fn fix_names(&self) {
         self.lock().names_are_fixed = true;
+    }
+
+    /// Test control: how often the devices made a secret storage key from a
+    /// passphrase so far, which takes a real phone a second or so each time.
+    pub fn derivations(&self) -> usize {
+        self.lock().derivations.get()
     }
 
     /// Test control: the server does not take the gaps that it gave out so
