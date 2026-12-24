@@ -365,10 +365,10 @@ def test_the_ingress_proxy_gets_the_name_and_the_site() -> None:
     [
         "{$USIR_DIRECTORY_DOMAIN} {",
         "import tls_{$USIR_TLS}",
+        "import admin_from",
         "@api path /v1/* /admin/v1/*",
         "max_size 1MiB",
         "reverse_proxy 127.0.0.1:8090 {",
-        'respond `{"errcode":"M_UNRECOGNIZED","error":"Unrecognized request"}` 404',
     ],
 )
 def test_the_site_has_the_two_apis_and_nothing_else(line: str) -> None:
@@ -376,6 +376,16 @@ def test_the_site_has_the_two_apis_and_nothing_else(line: str) -> None:
     lines = [one.strip() for one in text.splitlines() if not one.strip().startswith("#")]
     assert lines.count(line) == 1
     assert text.count("reverse_proxy") == 1 and "log" not in " ".join(lines)
+    # Only the first that fits is taken. What has a way out in its path, and who may not
+    # open the backend, is refused before anything is passed on, as at the server itself.
+    order = [lines.index(rule) for rule in ("handle @dots {", "import admin_from", "handle @api {")]
+    assert order == sorted(order)
+    server = (DEPLOY / "ingress/Caddyfile").read_text(encoding="utf-8").splitlines()
+    (dots,) = [line for line in lines if line.startswith("@dots ")]
+    assert f"\t{dots}" in server
+    refused = [one.strip() for one in server if one.strip().startswith('respond `{"errcode"')]
+    answers = [line for line in lines if line.startswith("respond")]
+    assert len(answers) == 2 and {*answers} == {*refused}
     # The caller's address is the one the proxy sees. What the client says of it goes
     # nowhere: Caddy puts its own X-Forwarded-For in the place of the client's.
     removed = {one.removeprefix("header_up -") for one in lines if one.startswith("header_up")}

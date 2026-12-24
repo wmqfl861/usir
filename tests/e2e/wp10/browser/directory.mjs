@@ -200,7 +200,7 @@ try {
   );
   await open(page, "治理日志");
   await entries
-    .filter({ hasText: "登录后台，可以管理目录" })
+    .filter({ hasText: "取得目录的管理凭据" })
     .first()
     .getByRole("button", { name: "去看", exact: true })
     .click();

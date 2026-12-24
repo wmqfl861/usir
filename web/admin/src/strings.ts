@@ -356,6 +356,9 @@ export function actionTarget({ action, target }: Action): string {
   if (action === "directory.session") {
     return LOG_TEXT.directorySession(target);
   }
+  if (action === "session.start" || action === "session.end") {
+    return LOG_TEXT.login(target);
+  }
   if (action === "session.end_all") {
     return LOG_TEXT.sessions(target);
   }

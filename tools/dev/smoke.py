@@ -25,7 +25,8 @@ ingress checks need. Against the running environment it checks:
    proxy, the client address only on ``/_usir/client/v1/auth/`` and
    ``/_usir/public/``, and never a forwarding header; every federation request,
    however its path is spelt, only after the module was asked, and refused as the
-   module says; no path with ``..`` in it at all;
+   module says; no path with ``..`` in it at all; and, where the back end is for
+   some addresses only, none of it for the others, however its path is spelt;
 7. coturn of both servers: an allocation with TURN REST credentials, refused
    with a wrong password; then the relay credentials of each server's module,
    with that server's addresses, on its own coturn (so both use one secret), and
@@ -576,7 +577,6 @@ def check_ingress(tls: ssl.SSLContext) -> None:
         "/_matrix/federation/v1/version",
         "/_usir/client/v1/community/x",
         "/_usir/client/v1/authx",
-        "/_usir/admin/v1/x",
     ):
         check("x-usir-client-address" not in echoed(path), f"{path}: carries the client address")
     print("ok   ingress: client address only on /auth/ and /_usir/public/, no forwarding headers")
@@ -615,6 +615,20 @@ def check_ingress(tls: ssl.SSLContext) -> None:
         f"the signing keys must be there for every server: {status} {body}",
     )
     print("ok   ingress: federation only after the module was asked, its refusal passed back")
+
+    # The echo proxy has the back end for one address only (compose.yaml), and this is not
+    # it. hs1 and hs2 have it for everybody, as check_admin_pages sees.
+    for path in (
+        *("/admin", "/admin/", "/%61dmin/", "/_usir/admin", "/_usir/admin/"),
+        *spellings("/admin/assets/x"),
+        *spellings(ADMIN_SESSION),
+    ):
+        status, body = echo(path, {})
+        check(
+            status == 404 and isinstance(body, dict) and body.get("errcode") == "M_UNRECOGNIZED",
+            f"{path} is there for an address that may not open the back end: {status} {body}",
+        )
+    print("ok   ingress: no back end for other addresses than those that may open it")
 
     # The proxy answers the well-known itself, so that it does not fail while
     # Synapse restarts: the echo proxy's upstream would answer with the request.
