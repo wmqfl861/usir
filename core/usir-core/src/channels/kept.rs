@@ -211,6 +211,13 @@ impl Waiting {
     }
 }
 
+/// What takes the records about the channel `room` out of the archive.
+pub(super) async fn without(archive: &dyn Archive, room: &RoomId) -> Result<Vec<Mutation>> {
+    let waiting = archive.records(MODULE, &format!("{}{room}/", Waiting::ALL)).await?;
+    let keys = waiting.into_iter().map(|(key, _)| key).chain([Here::key(room)]);
+    keys.map(|key| write(key, None::<&()>)).collect()
+}
+
 async fn read<T: DeserializeOwned>(archive: &dyn Archive, key: &str) -> Result<Option<T>> {
     let record = archive.record(MODULE, key).await?;
     Ok(record.and_then(|record| serde_json::from_slice(&record).ok()))

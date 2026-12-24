@@ -429,6 +429,7 @@ BACKUP_FUNCTIONS = (
     "check_parts",
     "archive",
     "write_archive",
+    "backups_in",
     "prune",
     "note_backup",
     "backup",
@@ -1406,13 +1407,78 @@ def test_keep_leaves_the_newest_backups_of_this_server(tmp_path: Path) -> None:
     (dest / "before-upgrade").mkdir()
     done = bash(
         "backup.sh",
-        ("prune",),
+        ("backups_in", "prune"),
         "prune",
-        env={"DEST": str(dest), "KEEP": "2", "DOMAIN": DOMAIN},
+        env={"HOME_DIR": str(tmp_path / "usir"), "DEST": str(dest), "KEEP": "2", "DOMAIN": DOMAIN},
     )
     assert done.returncode == 0, done.stderr
     assert sorted(p.name for p in dest.iterdir()) == sorted([*ours[-2:], *others, "before-upgrade"])
     assert done.stdout.count("删掉较早的备份") == 3
+
+
+# -- backups made before upgrades ------------------------------------------------------------
+
+
+def aged(days: float, domain: str = DOMAIN) -> str:
+    """The name of a backup made so many days ago."""
+    made = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)
+    return f"usir-backup-{domain}-{made:%Y%m%dT%H%M%SZ}.tar.age"
+
+
+def before_upgrades(home: Path, *names: str) -> Path:
+    directory = home / "backups" / "before-upgrade"
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (directory / name).write_text("x")
+    return directory
+
+
+def left_in(directory: Path) -> set[str]:
+    return {path.name for path in directory.iterdir()}
+
+
+@pytest.mark.parametrize("dest", ["", "elsewhere", "before-upgrade"])
+def test_a_backup_before_an_upgrade_goes_after_a_month(
+    tmp_path: Path, fake_age: Path, dest: str
+) -> None:
+    """With the next backup, wherever that goes: nobody goes back to the version before any
+    more, and what people have deleted since is still in it."""
+    home = tmp_path / "usir"
+    make_install(home)
+    others = {aged(400, "hs2.example.org"), "notes.txt", f".{aged(400)}.partial"}
+    directory = before_upgrades(home, aged(400), aged(29.01), *others)
+    done, _ = run_backup(
+        tmp_path,
+        fake_age,
+        dest={"": "", "elsewhere": str(tmp_path / "disk")}.get(dest, str(directory)),
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.count("删掉升级前的备份") == 2
+    new = left_in(directory) - others
+    assert len(new) == (dest == "before-upgrade") and others <= left_in(directory)
+    assert len(made(home / "backups")) == (2 if dest == "" else 1)  # the others stay
+
+
+def test_a_backup_before_a_recent_upgrade_stays(tmp_path: Path, fake_age: Path) -> None:
+    make_install(tmp_path / "usir")
+    directory = before_upgrades(tmp_path / "usir", aged(28.9), aged(0.5))
+    before = left_in(directory)
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0, done.stderr
+    assert left_in(directory) == before
+
+
+def test_no_backup_goes_when_none_was_made_or_others_can_change_its_directory(
+    tmp_path: Path, fake_age: Path
+) -> None:
+    make_install(tmp_path / "usir")
+    directory = before_upgrades(tmp_path / "usir", aged(400))
+    failed, _ = run_backup(tmp_path, fake_age, dump=False)
+    assert failed.returncode == 1 and len(left_in(directory)) == 1
+    directory.chmod(0o777)
+    done, _ = run_backup(tmp_path, fake_age)
+    assert done.returncode == 0 and len(left_in(directory)) == 1
+    assert f"没有清理 {directory} 里升级前的旧备份：{directory} 的属主是 " in done.stderr
 
 
 def test_one_backup_at_a_time(tmp_path: Path) -> None:

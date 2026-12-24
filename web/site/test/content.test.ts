@@ -214,10 +214,8 @@ describe("the privacy policy", () => {
     const copies = found(baseline, /^ {2}remote_media_lifetime: (\d+)d$/m);
     const left = found(sourceOf("retention"), /^LEFT_DAYS = (\d+)$/m);
     expect(found(baseline, /^user_ips_max_age: (\d+)d$/m)).toBe("1");
-    // How long the original of what was redacted stays: 7 days, as Synapse has it by default.
-    for (const config of [baseline, read("server/deploy/install.sh")]) {
-      expect(config).not.toContain("redaction_retention_period");
-    }
+    // How long the original of what was redacted stays.
+    expect(found(baseline, /^redaction_retention_period: (\d+)d$/m)).toBe("1");
     const { closure, dissolved } = PERIODS;
     for (const [zh, en] of [
       [`私聊的留 ${dm} 天，频道的默认留 ${channel} 天`, `private chats stay for ${dm} days`],
@@ -235,8 +233,8 @@ describe("the privacy policy", () => {
       [`${copies} 天没有人打开就删掉`, `when nobody has opened them for ${copies} days`],
       [`留着这段私聊以后，再留 ${left} 天`, `<td>${left} more days after nobody on that server`],
       [`都删掉它以后，再留 ${left} 天`, `keeps for ${left} more days after everybody`],
-      ["服务器的数据库里，还留 7 天", "in the database of the server for 7 more days"],
-      ["服务器的数据库里，原文还留 7 天", "keeps the original for 7 more days"],
+      ["服务器的数据库里，还留一天", "in the database of the server for one more day"],
+      ["服务器的数据库里，原文还留一天", "keeps the original for one more day"],
     ] as const) {
       expect(texts[0]).toContain(zh);
       expect(texts[1]).toContain(en);
@@ -443,6 +441,14 @@ describe("the self-hosting guide", () => {
     expect(amounts.length).toBeGreaterThan(2);
     expect([...zh.matchAll(/约[占 ]*([\d.]+ GB)/g)].map((m) => m[1])).toEqual(amounts);
     expect([...en.matchAll(/about ([\d.]+ GB)/gi)].map((m) => m[1])).toEqual(amounts);
+  });
+
+  it("says how long the answers of settled requests to join are in the database", () => {
+    const baseline = read("server/deploy/dev/synapse/baseline.yaml");
+    expect(found(baseline, /^redaction_retention_period: (\d+)d$/m)).toBe("1");
+    const [zh, en] = pages.map((page) => page.body.text);
+    expect(zh).toContain("加入申请的答案（有了结果的，一天以后就没有了）");
+    expect(en).toContain("(gone a day after a request is settled)");
   });
 
   it("gives the room for the files of reports that the module has by default", () => {

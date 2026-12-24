@@ -5,6 +5,12 @@ Rows go to ``usir_governance_actions``; the Synapse log gets one line per action
 without the note. ``actor`` is the name from the admin session's login link
 (admin-auth.yaml). Targets are server names, room IDs, account IDs, the first group of
 an invite code or the key of a tunable, never message content or addresses.
+
+Nothing that this sub-package does for an operator is missing here, not even on the day on
+which the database cannot take a row: a change of its own tables is one transaction with the
+row (``ActionLog.along``), and what Synapse has to do is logged before it is asked to
+(``record``). The operator gets an error then, nothing has been done, and doing it again is
+safe. What Synapse fails at after that leaves a row too many, which does no harm.
 """
 
 from __future__ import annotations
@@ -13,7 +19,7 @@ import itertools
 import logging
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +39,9 @@ ACTION_ID_RE = re.compile(r"[0-9]{15}\.[0-9]{6}\.[0-9a-f]{12}")
 PAGE_SIZE = 50
 #: Longer than any: the longest is an mxc:// URI, whose two parts may have 255 characters.
 TARGET_MAX = 600
+
+#: What a change is called, what it was done to, and the operator's note.
+Entry = tuple[str, str, str | None]
 
 
 @dataclass(frozen=True)
@@ -64,16 +73,24 @@ class ActionLog:
         self._clock_ms = clock_ms
         self._seq = itertools.count()
 
-    async def record(self, actor: str, action: str, target: str, note: str | None) -> Action:
+    def _row(self, actor: str, action: str, target: str, note: str | None) -> Action:
         if ACTION_RE.fullmatch(action) is None:
             raise ValueError(f"bad action name {action}")
         ts = self._clock_ms()
         # Sorts in the order the actions happened, also within one millisecond.
         action_id = f"{ts:015d}.{next(self._seq) % 10**6:06d}.{secrets.token_hex(6)}"
-        row = Action(action_id, ts, actor, action, target, note)
+        return Action(action_id, ts, actor, action, target, note)
+
+    async def record(self, actor: str, action: str, target: str, note: str | None) -> Action:
+        row = self._row(actor, action, target, note)
         await self._db.run_db_interaction("usir_governance_action_record", _insert_txn, row)
-        logger.info("admin %s: %s %s", actor, action, target)
+        _say(row)
         return row
+
+    def along(self, actor: str, entries: Callable[[Any], Iterable[Entry]]) -> DatabaseRunner:
+        """Runs a change of the database as a transaction that also logs it: ``entries``
+        gets what the change returned and says what there is to log."""
+        return _Along(self._db, actor, entries, self._row)
 
     async def record_from(self, actor: str, action: str, target: str, note: str | None) -> None:
         """The handler of ``hooks.admin_action``: what other sub-packages' endpoints did."""
@@ -90,6 +107,40 @@ class ActionLog:
         return await self._db.run_db_interaction(
             "usir_governance_action_page", _page_txn, kind, target, before, limit
         )
+
+
+class _Along:
+    def __init__(
+        self,
+        db: DatabaseRunner,
+        actor: str,
+        entries: Callable[[Any], Iterable[Entry]],
+        make_row: Callable[[str, str, str, str | None], Action],
+    ) -> None:
+        self._db = db
+        self._actor = actor
+        self._entries = entries
+        self._make_row = make_row
+
+    async def run_db_interaction(self, desc: str, func: Any, *args: Any) -> Any:
+        rows: list[Action] = []
+
+        def change_and_log(txn: Any) -> Any:
+            result = func(txn, *args)
+            # Anew each time: Synapse repeats a transaction that another one got in the way of.
+            rows[:] = [self._make_row(self._actor, *entry) for entry in self._entries(result)]
+            for row in rows:
+                _insert_txn(txn, row)
+            return result
+
+        result = await self._db.run_db_interaction(desc, change_and_log)
+        for row in rows:
+            _say(row)
+        return result
+
+
+def _say(row: Action) -> None:
+    logger.info("admin %s: %s %s", row.actor, row.action, row.target)
 
 
 def _insert_txn(txn: Any, row: Action) -> None:

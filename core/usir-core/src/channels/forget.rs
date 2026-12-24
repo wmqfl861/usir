@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The channels of a community that the user deletes from this phone.
+
+use usir_types::archive::{ConversationKind, Mutation};
+use usir_types::{ConversationId, Result, RoomId};
+
+use super::kept::{self, About};
+use super::{Channels, Inner};
+
+impl Channels {
+    /// Has `delete` take everything about the channels of the community
+    /// `space` out of the archive, with the changes that it gets for that,
+    /// and the community along with them. Nobody else changes the messages of
+    /// any channel meanwhile.
+    pub(crate) async fn forget<T, F>(&self, space: &RoomId, delete: impl FnOnce(Vec<Mutation>) -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
+        let _writing = self.inner.writing.lock().await;
+        let mut changes = Vec::new();
+        for conversation in self.inner.archive.conversations().await? {
+            let is_channel = conversation.kind == ConversationKind::Channel;
+            let is_of_it = is_channel && About::of(&conversation).space.as_ref() == Some(space);
+            if let Some(room) = conversation.room_id.filter(|_| is_of_it) {
+                changes.append(&mut self.inner.without(&room).await?);
+            }
+        }
+        delete(changes).await
+    }
+}
+
+impl Inner {
+    /// What takes everything about the channel `room` out of the archive.
+    pub(super) async fn without(&self, room: &RoomId) -> Result<Vec<Mutation>> {
+        let mut changes = vec![Mutation::DeleteConversation(ConversationId::of_channel(room))];
+        changes.append(&mut kept::without(&*self.archive, room).await?);
+        Ok(changes)
+    }
+}

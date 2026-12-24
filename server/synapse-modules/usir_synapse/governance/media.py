@@ -30,8 +30,8 @@ repository (``files``), never through its tables.
   reports along, but no other file with the same content. ``hooks.media_deleted`` then
   tells WP2's media package, which releases its claim and gives the quota back.
 
-Every change, and every look, goes to the governance log, with the file's ``mxc://`` URI
-as the target.
+Every change, and every look, goes to the governance log first, with the file's ``mxc://``
+URI as the target.
 """
 
 from __future__ import annotations
@@ -182,8 +182,8 @@ class MediaAdmin:
         note = note_of(call)
         info = await self._held(server_name, media_id)
         if not info.quarantined:
-            await self._admin.quarantine_media(server_name, media_id)
             await self._log.record(who, "media.quarantine", mxc(server_name, media_id), note)
+            await self._admin.quarantine_media(server_name, media_id)
         return 200, {"v": 1}
 
     async def unquarantine(self, call: Call) -> tuple[int, dict[str, Any]]:
@@ -191,8 +191,8 @@ class MediaAdmin:
         server_name, media_id = self._target(call)
         info = await self._held(server_name, media_id)
         if info.quarantined:
-            await self._admin.unquarantine_media(server_name, media_id)
             await self._log.record(who, "media.unquarantine", mxc(server_name, media_id), None)
+            await self._admin.unquarantine_media(server_name, media_id)
         return 200, {"v": 1}
 
     async def delete(self, call: Call) -> tuple[int, dict[str, Any]]:
@@ -201,11 +201,11 @@ class MediaAdmin:
         if server_name != self._server_name:
             raise UsirError(USIR_GOVERNANCE_NOT_LOCAL)
         info = await self._admin.media_info(server_name, media_id)
+        if info is None and not await self._kept.has(server_name, media_id):
+            raise no_such_file()
+        await self._log.record(who, "media.delete", mxc(server_name, media_id), None)
         if info is not None:
             await self._admin.delete_media(server_name, media_id)
             await self._hooks.media_deleted(server_name, media_id)
-        kept = await self._kept.delete(server_name, media_id)
-        if info is None and not kept:
-            raise no_such_file()
-        await self._log.record(who, "media.delete", mxc(server_name, media_id), None)
+        await self._kept.delete(server_name, media_id)
         return 200, {"v": 1}

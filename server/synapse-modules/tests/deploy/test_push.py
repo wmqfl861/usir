@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 
-from tests.deploy.scripts import DEPLOY, ROOT, bash, configure, constants
+from tests.deploy.scripts import DEPLOY, ROOT, ROOT_CERTIFICATES, bash, configure, constants
 from usir_synapse.common.constants import (
     APP_ID,
     PUSH_GATEWAY_URL,
@@ -156,6 +156,27 @@ def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
     assert not (tmp_path / VAPID).exists()
 
 
+def test_the_gateway_trusts_the_certificates_that_synapse_trusts(tmp_path: Path) -> None:
+    """Those in its own image are as old as the image, and some of them are not to be trusted
+    any more (issue #828). compose.yaml puts these in their place."""
+    trusted = tmp_path / "config/push-certs/ca-certificates.crt"
+    assert configure(tmp_path).returncode == 0 and not trusted.parent.exists()
+    assert configure(tmp_path, "--push-domain", PUSH).returncode == 0
+    assert trusted.read_text(encoding="utf-8") == ROOT_CERTIFICATES
+    # The gateway's user is not the owner.
+    assert [path.stat().st_mode & 0o777 for path in (trusted.parent, trusted)] == [0o755, 0o644]
+
+    later = ROOT_CERTIFICATES.replace("AAAA", "BBBB")  # with the next version of Synapse
+    assert configure(tmp_path, roots=later).returncode == 0
+    assert trusted.read_text(encoding="utf-8") == later
+    none = configure(tmp_path, roots="")
+    assert none.returncode == 1 and "没有取到根证书" in none.stderr
+    assert trusted.read_text(encoding="utf-8") == later
+
+    assert configure(tmp_path, "--push-domain", "").returncode == 0
+    assert not trusted.parent.exists()
+
+
 def test_the_closing_notes_compare_the_gateway_with_what_the_app_has(tmp_path: Path) -> None:
     """The app asks every homeserver to push to the gateway that is built into it, and its
     Android phones bind their addresses to that gateway's key."""
@@ -224,9 +245,8 @@ def test_the_android_apps_are_web_push_and_apple_needs_a_key(
     # The Apple key is a file of its own, as it came, not in what everyone can read.
     assert (home / APNS).read_bytes() == keys["apns"].read_bytes()
     assert {(home / name).stat().st_mode & 0o777 for name in (APNS, VAPID)} == {0o400}
-    readable = "".join(
-        path.read_text(encoding="utf-8") for path in (home / ".env", *(home / "config").iterdir())
-    )
+    everything = (home / ".env", *(home / "config").rglob("*"))
+    readable = "".join(path.read_text(encoding="utf-8") for path in everything if path.is_file())
     assert "PRIVATE KEY" not in readable + done.stdout + done.stderr
     assert env(home)["USIR_PUSH_APNS_KEY_ID"] == "ABCDE12345"
 
@@ -341,6 +361,8 @@ def test_the_gateway_runs_apart_from_the_other_services() -> None:
     assert all(volume.endswith(":ro") for volume in service["volumes"])
     assert mounts["./secrets/push"] == "/run/usir"
     assert mounts["./config/push.yaml"] == service["environment"]["SYGNAL_CONF"]
+    # Over all root certificates of its image, not beside them.
+    assert mounts["./config/push-certs"] == "/etc/ssl/certs"
     # The high-urgency pushkin module is loaded from the config dir.
     assert "./config/usir_push_urgency.py:/config/usir_push_urgency.py:ro" in service["volumes"]
     assert service["environment"]["PYTHONPATH"] == "/config"

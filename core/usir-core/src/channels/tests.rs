@@ -4,6 +4,7 @@
 //! and the fake does not, the tests show a phone themselves
 //! ([`Community::event`]).
 
+mod forget;
 mod gaps;
 mod joins;
 mod keys;
@@ -119,11 +120,22 @@ impl Community {
         }
     }
 
+    /// What the engine of the communities has about it in the archive of a
+    /// phone; `None` takes that out.
+    fn record(&self, value: Option<&str>) -> Mutation {
+        Mutation::SetRecord {
+            module: "community".to_owned(),
+            key: format!("space/{}", self.space),
+            value: value.map(Into::into),
+        }
+    }
+
     /// Another phone of `name`, which has not synced yet.
     async fn phone(&self, name: &str) -> Phone {
         let matrix = self.server.logged_in_client(name).await;
         let device = matrix.session().unwrap().device_id;
         let archive = Arc::new(MemoryArchive::new());
+        archive.commit(vec![self.record(Some("{}"))]).await.unwrap();
         let told = Arc::new(Told::default());
         let parts = Parts {
             matrix: Arc::new(matrix.clone()),

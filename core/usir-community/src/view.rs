@@ -660,6 +660,22 @@ pub enum CommunityState {
     },
 }
 
+impl CommunityState {
+    /// The account is not in the community, and waits for nothing there.
+    pub fn is_out(&self) -> bool {
+        match self {
+            Self::Member | Self::Invited | Self::Applied => false,
+            Self::Rejected
+            | Self::Left
+            | Self::JoinUndone { .. }
+            | Self::Removed { .. }
+            | Self::Banned { .. }
+            | Self::Blocked { .. }
+            | Self::Dissolved { .. } => true,
+        }
+    }
+}
+
 /// What else the view says about the community.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]

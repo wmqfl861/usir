@@ -230,7 +230,7 @@ On the official server:
 Once you take back a message, or the owner or an admin deletes one, neither phones nor servers show it to anybody. It can still be in these places:
 
 - on other people's phones, until they hear of it: a phone may be offline, or a server may not pass it on. What somebody has seen, captured from the screen or saved with a modified app cannot be called back;
-- in the database of the server for 7 more days, or until the message expires if that comes first. If it was end-to-end encrypted, only ciphertext is there; in a community that anybody can join, the operator could still read it during these days;
+- in the database of the server for one more day, or until the message expires if that comes first. If it was end-to-end encrypted, only ciphertext is there; in a community that anybody can join, the operator could still read it during that day;
 - pictures, voice messages and files are usually deleted from the server at once, sometimes after a day, and in private chats no later than when the message expires. Copies on other U社 servers go when nobody has opened them for 3 days;
 - in backup files that were made before, no matter by whom. Restoring one brings the message back;
 - in reports that were sent before;
@@ -244,10 +244,10 @@ What you answer when you apply to join a community is not encrypted. Until the a
 
 Once the application is over, the server of the community erases your answer within seconds, your server erases its own copy, and people who join later cannot see it. It is over when it is approved or turned down, when you are banned, when you withdraw it, and when the community is dissolved. If you apply again with another answer, the earlier one is erased. That you applied stays until the community is dissolved.
 
-In these places the answer cannot be erased, or only some days later:
+In these places the answer cannot be erased, or only a day later:
 
 - on phones that already have it, and on servers that somebody has modified;
-- in the database of a server, which keeps the original for 7 more days;
+- in the database of a server, which keeps the original for one more day;
 - in backup files that were made before.
 
 As long as nobody decides, your answer stays. You can withdraw your application in the app.

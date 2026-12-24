@@ -27,7 +27,7 @@ use usir_types::matrix::{DeviceTarget, SyncItem};
 use usir_types::server_api::ServerInfo;
 use usir_types::signaling::{Signaling, SignalingConfig};
 use usir_types::transport::Connector;
-use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
+use usir_types::{Clock, DeviceId, Result, RoomId, Timestamp, UserId};
 
 use super::channels;
 use super::communities::{self, Communities};
@@ -122,6 +122,20 @@ impl Modules {
     /// for it.
     pub(super) fn user_is_at_keys(&self) -> AtKeys {
         AtKeys::new(&self.contact)
+    }
+
+    /// Deletes a community that the account is out of from this phone, with
+    /// the messages of its channels: all of it at once or, when that fails,
+    /// nothing. It fails as
+    /// [`Engine::forget_community`](usir_community::Engine::forget_community)
+    /// does.
+    pub async fn forget_community(&self, space: &RoomId) -> Result<()> {
+        let engine = self.communities.engine().await;
+        let community = engine.forget_community(space).await?;
+        let forget = |changes| community.with(changes);
+        let updates = self.channels.forget(space, forget).await?;
+        self.communities.show(updates).await;
+        Ok(())
     }
 }
 

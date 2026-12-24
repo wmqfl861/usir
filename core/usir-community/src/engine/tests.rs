@@ -45,6 +45,7 @@ use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
 mod again;
 mod comeback;
+mod forget;
 mod frozen;
 mod gone;
 mod identity;

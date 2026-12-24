@@ -284,6 +284,23 @@ def test_copies_of_other_servers_files_expire_and_this_servers_files_do_not(
     assert media.media_retention_local_media_lifetime_ms is None
 
 
+def test_what_was_deleted_is_out_of_the_database_after_a_day(tmp_path: Path) -> None:
+    """Synapse keeps the original of a deleted message for a week by itself (issue #863)."""
+    assert "redaction_retention_period" not in load("synapse/production.yaml")  # loaded after it
+    assert baseline_config(tmp_path).server.redaction_retention_period == 24 * 3600 * 1000
+
+
+def test_synapse_purges_no_room_by_itself(tmp_path: Path) -> None:
+    """The module does, which knows what kind of room it is. Synapse has a job for every room
+    when none is written down, so there is one, and it is for none."""
+    assert "retention" not in load("synapse/production.yaml")  # loaded after it
+    retention = baseline_config(tmp_path).retention
+    assert retention.retention_enabled and retention.retention_purge_jobs
+    for job in retention.retention_purge_jobs:
+        # A job is for rooms that keep messages for longer than the one and up to the other.
+        assert None is not job.shortest_max_lifetime == job.longest_max_lifetime
+
+
 def test_an_account_can_fetch_all_files_of_a_full_community(tmp_path: Path) -> None:
     """Whoever joins one on another server looks through what is there (issue #1205)."""
     settings = load("synapse/production.yaml")  # loaded after it

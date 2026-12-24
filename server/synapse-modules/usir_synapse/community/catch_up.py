@@ -26,12 +26,16 @@ from typing import Any
 from urllib.parse import quote
 
 from canonicaljson import encode_canonical_json
+from synapse.api.errors import HttpResponseException, RequestSendFailed
 from synapse.handlers.worker_lock import NEW_EVENT_DURING_PURGE_LOCK_NAME
+from synapse.http.client import BodyExceededMaxSize
 from synapse.logging.context import make_deferred_yieldable
 from synapse.types import UserID, create_requester
 from synapse.types.state import StateFilter
 from synapse.util.async_helpers import concurrently_execute, stop_cancellation, timeout_deferred
 from synapse.util.iterutils import sorted_topologically
+from synapse.util.retryutils import NotRetryingDestination
+from twisted.internet import defer
 
 from usir_synapse.community.answers import SmallObject
 from usir_synapse.community.remote import server_of
@@ -66,6 +70,9 @@ class Gained:
 
     #: The servers that answered, to the end.
     answered: list[str] = field(default_factory=list)
+    #: Those that did not, and may another time (``_may_later``). Any other has nothing to say
+    #: about the room.
+    silent: list[str] = field(default_factory=list)
     #: How many events were not here.
     events: int = 0
 
@@ -88,8 +95,8 @@ class CatchUp:
         each all of it, if there is no more left to ask for after ``most`` events. ``insist``:
         ask these also when Synapse leaves them alone for a while, because they did not answer
         before."""
-        latest = await self._latest(room_id, user_id, servers, insist)
-        gained = Gained()
+        latest, failed = await self._latest(room_id, user_id, servers, insist)
+        gained = Gained(silent=[server for server, e in failed.items() if _may_later(e)])
         found: _Found = {}
         ends: _Found = {}
         token = catching_up.set(True)
@@ -100,6 +107,8 @@ class CatchUp:
                     events, complete = await self._missing(server, room_id, new, most, found)
                 except Exception as e:  # it stopped to answer
                     logger.warning("could not get what was missing: %s", type(e).__name__)
+                    if _may_later(e):
+                        gained.silent.append(server)
                     continue
                 gained.answered.append(server)
                 ends |= {event_id: events[event_id] for event_id in new & events.keys()}
@@ -111,10 +120,13 @@ class CatchUp:
             catching_up.reset(token)
         return gained
 
-    async def rejoin(self, room_id: str, user_id: str, servers: Iterable[str]) -> bool:
+    async def rejoin(self, room_id: str, user_id: str, servers: Iterable[str]) -> bool | None:
         """Get a room back of which nothing is here any more, though ``user_id`` of this server
-        is in there: they join once more, through one of these servers. Whether that worked."""
-        for server in await self._latest(room_id, user_id, servers):
+        is in there: they join once more, through one of these servers. Whether that worked;
+        None if it did not and may another time, False if none of the servers has the room."""
+        servers = list(servers)
+        latest, failed = await self._latest(room_id, user_id, servers, insist=servers)
+        for server in latest:
             try:
                 await self._hs.get_room_member_handler().update_membership(
                     requester=create_requester(user_id),
@@ -132,18 +144,22 @@ class CatchUp:
                 logger.warning("could not join a room again that was lost: %s", type(e).__name__)
             else:
                 return True
-        return False
+        # One that has trouble with the room (500) is in there.
+        may_have_it = any(_may_later(e) or _sent_back(e) == 500 for e in failed.values())
+        return None if latest or may_have_it else False
 
     async def _latest(
         self, room_id: str, user_id: str, servers: Iterable[str], insist: Container[str] = ()
-    ) -> dict[str, set[str]]:
-        """The latest events of a room as other servers have it, by the server, of those that
-        answered. A server names them to whoever wants to join, so it is asked for the join of
-        somebody who is in the room already and does not join again. (Synapse has a question for
-        just that, MSC4370, but does not answer it by default.)"""
+    ) -> tuple[dict[str, set[str]], dict[str, Exception]]:
+        """The latest events of a room as other servers have it, by the server, and what became
+        of the question where there was no answer. A server names them to whoever wants to join,
+        so it is asked for the join of somebody who is in the room already and does not join
+        again. (Synapse has a question for just that, MSC4370, but does not answer it by
+        default.)"""
         servers = list(servers)
         room, user = quote(room_id, safe=""), quote(user_id, safe="")
         latest: dict[str, set[str]] = {}
+        failed: dict[str, Exception] = {}
 
         async def ask(server: str) -> None:
             try:
@@ -159,12 +175,16 @@ class CatchUp:
                 events = answer["event"]["prev_events"]
             except Exception as e:  # down, or not in the room
                 logger.info("a server could not be asked about a room: %s", type(e).__name__)
+                failed[server] = e
                 return
             if isinstance(events, list) and len(events) <= MAX_LATEST:
                 latest[server] = {event_id for event_id in events if isinstance(event_id, str)}
 
         await concurrently_execute(ask, servers, max(1, len(servers)))
-        return {server: latest[server] for server in servers if server in latest}
+        return (
+            {server: latest[server] for server in servers if server in latest},
+            {server: failed[server] for server in servers if server in failed},
+        )
 
     async def _here(self, event_ids: Iterable[str]) -> set[str]:
         """Which of these this server has, not only as part of a room's state."""
@@ -217,11 +237,22 @@ class CatchUp:
     async def _within(self, ask: Callable[..., Awaitable[Any]], *args: Any) -> Any:
         """For the requests that Synapse has no time limit for, and tries again and again: one
         that takes too long goes on by itself, and nobody waits for it."""
-        asked = self._hs.run_as_background_process("usir_community_catch_up", ask, *args)
+        failures: list[Exception] = []
+
+        async def asking() -> Any:
+            try:
+                return await ask(*args)
+            except Exception as e:  # Synapse would only write it down
+                failures.append(e)
+
+        asked = self._hs.run_as_background_process("usir_community_catch_up", asking)
         clock = self._hs.get_clock()
-        return await make_deferred_yieldable(
+        answer = await make_deferred_yieldable(
             timeout_deferred(deferred=stop_cancellation(asked), timeout=ANSWER_S, clock=clock)
         )
+        if failures:
+            raise failures[0]
+        return answer
 
     # -- having Synapse take it ------------------------------------------------
 
@@ -272,6 +303,24 @@ class CatchUp:
                     wanted += before[event_id]
             in_order |= dict.fromkeys(sorted(followed, key=place.__getitem__))
         return list(in_order)
+
+
+def _sent_back(e: Exception) -> int | None:
+    """The HTTP status that a server sent back instead of an answer."""
+    cause: BaseException = e.inner_exception if isinstance(e, RequestSendFailed) else e
+    return cause.code if isinstance(cause, HttpResponseException) else None
+
+
+def _may_later(e: Exception) -> bool:
+    """Whether a server that did not answer a question about a room may do so another time: it
+    could not be reached, was too busy, or could not get this server's keys (401), which has
+    just started. One that is not in the room says so. One that fails at the question (500) has
+    trouble with that room, and would again, every time that it is asked."""
+    if (code := _sent_back(e)) is not None:
+        return code in (401, 429) or code > 500
+    if isinstance(e, RequestSendFailed):  # it answered, if with something else or too much
+        return not isinstance(e.inner_exception, (ValueError, BodyExceededMaxSize))
+    return isinstance(e, (NotRetryingDestination, defer.TimeoutError))
 
 
 def _memory(event: Any) -> int:

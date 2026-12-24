@@ -4,6 +4,7 @@
 //! do with them.
 
 mod files;
+mod forget;
 mod notices;
 mod operators;
 mod pinned;

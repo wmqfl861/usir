@@ -29,6 +29,7 @@ fn every_call_runs_in_a_task(
     task(async move { engine.join(community.clone()).await });
     task(async move { engine.apply(community.clone(), None).await });
     task(async move { engine.leave(space).await });
+    task(async move { engine.forget_community(space).await?.with(Vec::new()).await });
     task(async move { engine.come_back(space).await });
     task(async move { engine.approve(space, user, reporter).await });
     task(async move { engine.reject(space, user, None).await });

@@ -19,8 +19,9 @@
 //! The invite comes from that side's own client: the same event the server
 //! can make up in the side's name. The development environment gives tests
 //! no admin account, and the admin API would only add another account. What
-//! the conversations say then is in [`apps`]; the restores of item 18 come
-//! with the reading of peer records.
+//! the conversations say then is in [`apps`]. The second group, about a phone
+//! that has nothing but what the server gives it, needs the whole app:
+//! `usir-core/tests/devserver/operator.rs`.
 //!
 //! Another test sends the longest message of a direct chat from one server
 //! to the other, and those in [`apps`] run the whole engine on two phones.

@@ -11,29 +11,14 @@ use usir_core::account::Phase;
 use usir_core::backup_files::BackupFile;
 use usir_core::login::Logins;
 use usir_security::stored_key::StoredKey;
-use usir_testkit::block_on;
-use usir_types::IdentityProvider;
 use usir_types::error_codes::USIR_AUTH_KEY_SUPERSEDED;
 use usir_types::identity::MnemonicLanguage;
 
 use super::account::{Phone, stands};
-use super::apps::eventually;
+use super::apps::{eventually, run};
 use super::keys::{PASSWORD, back_up, logins, new_key};
 use super::online::App;
 use super::*;
-
-impl App {
-    /// The user has seen what this phone shows of the identity of `user`, and
-    /// goes on with it.
-    async fn confirms(&self, user: &UserId) {
-        let confirmed = self.online.with(|modules| async move {
-            let checked = modules.identity.check_contact(user).await?;
-            let shown = checked.shown().expect("an identity");
-            modules.identity.confirm_contact(user, &shown).await
-        });
-        confirmed.await.unwrap();
-    }
-}
 
 /// The user logs in with the key in `file`.
 async fn log_in(logins: &Logins, file: PathBuf) -> Result<()> {
@@ -44,7 +29,7 @@ async fn log_in(logins: &Logins, file: PathBuf) -> Result<()> {
 
 #[test]
 fn a_new_key_takes_the_place_of_the_old_one() {
-    block_on(async {
+    run(async {
         let server = Arc::new(SynapseHarness::new().await);
         let name = server.address.name.clone();
         let (phone, others, next) = (Phone::new(&server), Phone::new(&server), Phone::new(&server));

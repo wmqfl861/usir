@@ -7,6 +7,7 @@
 
 use futures::StreamExt;
 use futures::stream::pending;
+use tokio::runtime::Handle;
 use usir_community::Role;
 use usir_core::online::{Connection, Place};
 use usir_dm::engine::{ChatState, StartChat};
@@ -15,7 +16,7 @@ use usir_security::provider::SetUp;
 use usir_testkit::block_on;
 use usir_types::archive::Window;
 use usir_types::clock::timeout;
-use usir_types::{Archive, ConversationId};
+use usir_types::{Archive, ConversationId, IdentityProvider};
 
 use super::account::Phone;
 use super::online::App;
@@ -23,6 +24,19 @@ use super::*;
 
 /// How long a step may take. Between two servers it can be many seconds.
 pub(super) const STEP: Duration = Duration::from_secs(90);
+
+/// Runs a scenario with direct chats, and waits until nothing of its apps goes
+/// on. In the background they close what they had open, which gives the relays
+/// their ports back: those have few, and keep the ones of a phone that just
+/// goes away for ten minutes.
+pub(super) fn run(scenario: impl Future<Output = ()>) {
+    block_on(async {
+        scenario.await;
+        let runtime = Handle::current().metrics();
+        let is_over = async || runtime.num_alive_tasks() == 0;
+        eventually("something of the closed apps goes on", is_over).await;
+    });
+}
 
 /// Waits until `so`.
 pub(super) async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
@@ -71,7 +85,7 @@ impl App {
     }
 
     /// Waits until the list of chats has `chat` as `so`, as a page would.
-    async fn shows_chat(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) {
+    pub(super) async fn shows_chat(&self, chat: &ConversationId, so: impl Fn(&ChatView) -> bool) {
         let mut lists = self.online.follow(|present| match present.archive() {
             Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
             None => pending().boxed(),
@@ -89,11 +103,16 @@ impl App {
 
     /// Asks `peer` for a chat with the note "It is me", and they accept that.
     pub(super) async fn start_chat(&self, peer: &Self) -> ConversationId {
+        self.start_chat_with(peer, Some("It is me")).await
+    }
+
+    /// Asks `peer` for a chat, and they accept that.
+    pub(super) async fn start_chat_with(&self, peer: &Self, note: Option<&str>) -> ConversationId {
         let request = StartChat {
             peer: peer.user(),
             name: None,
             source: None,
-            note: Some("It is me".to_owned()),
+            note: note.map(str::to_owned),
             note_via_server_confirmed: false,
         };
         let asked = self
@@ -118,6 +137,17 @@ impl App {
             .online
             .with(|modules| async move { modules.chats.accept(chat, false).await });
         accepted.await.unwrap();
+    }
+
+    /// The user has asked `peer` in some other way, and confirms the identity
+    /// that their account shows.
+    pub(super) async fn confirms(&self, peer: &UserId) {
+        let confirmed = self.online.with(|modules| async move {
+            let seen = modules.identity.check_contact(peer).await?;
+            let shown = seen.shown().expect("the account has an identity");
+            modules.identity.confirm_contact(peer, &shown).await
+        });
+        confirmed.await.unwrap();
     }
 
     pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
@@ -223,7 +253,7 @@ impl App {
 
 #[test]
 fn two_apps_chat_and_share_a_community() {
-    block_on(async {
+    run(async {
         let first = Arc::new(SynapseHarness::new().await);
         let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
         let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
