@@ -177,6 +177,11 @@ lead_here_no_more() {
   shell 'umount /system/etc/hosts; rm -f /data/local/tmp/usir-hosts' >/dev/null 2>&1
 }
 
+# How often the app has crashed since the phone started, also where nobody sees it: in the
+# background a crash is not on the screen, and the system may start the app again.
+crashes() { grep -cE "Process: $package(,|$)|>>> $package <<<" <<<"$(crash_log)" || true; }
+crash_log() { shell 'logcat -d -b crash'; }
+
 # push <room> <event without its $>: has a push about it arrive.
 push() {
   shell "am broadcast -n $package/.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null

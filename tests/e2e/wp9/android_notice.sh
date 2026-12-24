@@ -14,10 +14,10 @@
 #   2. The phone tells a homeserver on this computer (homeserver.py) where
 #      pushes find it, and that they find it elsewhere, while the app is
 #      closed. Once a day it sees to it that the homeserver still knows.
-#   3. The app keeps a connection of its own to that homeserver. Messages come
-#      while the phone is awake and while it sleeps, after it was without a
-#      network, after the system has ended the app, and after the phone was
-#      started anew.
+#   3. The app keeps a connection of its own to that homeserver, also after one
+#      that was over before it had begun. Messages come while the phone is
+#      awake and while it sleeps, after it was without a network, after the
+#      system has ended the app, and after the phone was started anew.
 #   4. Each conversation has one notification with its name, and another one
 #      when somebody mentions the user. They say for how many messages they
 #      stand. Who wrote what is there only if the user wants that. A lock
@@ -26,6 +26,7 @@
 #   5. When the homeserver ends the login, so does the app the connection. All
 #      notifications go when the app opens: without a login nothing is unread.
 #
+# The app may not crash on the way, which nobody would see in the background.
 # At the end the app is gone again.
 
 set -euo pipefail
@@ -58,6 +59,8 @@ wake_up() {
     su 0 sh -c 'echo usir-test >/sys/power/wake_unlock' 2>/dev/null" >/dev/null
 }
 outcome() { shell 'logcat -d -v raw -s usir-push:I' | grep -v '^-' || true; }
+# All but the list of crashes, which the end of this test looks at.
+forget_log() { shell 'logcat -b main -c' || true; }
 has_outcome() { [ -n "$(outcome)" ]; }
 is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
@@ -111,8 +114,9 @@ shell "run-as $package sh -c 'mkdir -p ${arrived%/*} && : >$arrived'"
 # is_noted <event without its $>
 is_noted() { grep -qE "^[$]$1 [0-9]{13}$" <<<"$(shell "run-as $package cat $arrived")"; }
 
+crashed_before="$(crashes)"
 echo '== a push'
-shell 'logcat -c' || true
+forget_log
 push '!room:a.usir.test' event
 until_true 20 has_outcome || fail 'nothing has read the push'
 echo "the outcome: $(outcome)"
@@ -149,7 +153,7 @@ leave
 # While it runs without a login, the app takes away what belongs to one.
 until_true 20 has_ended || fail 'the app does not end'
 until_true 60 has_network || fail 'the phone has no network'
-shell 'logcat -c' || true
+forget_log
 
 registered() { to_homeserver "http://127.0.0.1:$port/test/registered"; }
 is_registered_at() { [ "$(registered)" = "[\"https://ntfy.sh/$1\"]" ]; }
@@ -203,7 +207,7 @@ log_in false
 echo "== the app's own connection"
 expected='a message: read'
 until_true 20 has_ended || fail 'the app does not end'
-shell 'logcat -c' || true
+forget_log
 
 asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
 asks_again() { [ "$(asked)" -gt "$asked" ]; }
@@ -230,12 +234,21 @@ reconnects() {
   echo "after $why the phone asks again within $(($(date +%s%3N) - start)) ms"
 }
 
-turn_on() {
-  # As the app asks the user to: the phone lets it work while it sleeps.
-  shell "dumpsys deviceidle whitelist +$package" >/dev/null
-  stand_in '--ez connect true'
+# As the app asks the user to: the phone lets it work while it sleeps, and begin while nobody
+# looks at it.
+shell "dumpsys deviceidle whitelist +$package" >/dev/null
+
+# Over before it has begun: the user changes their mind, or the login is over. The service has
+# to come all the same and to go by itself, or Android ends the app.
+is_over() { grep -q '^the connection has ended' <<<"$(outcome)"; }
+stand_in '--ez connect_not true'
+until_true 20 is_over || {
+  crash_log | tail -n 30 >&2
+  fail 'the connection does not come and go'
 }
-reconnects 'turning it on' turn_on
+until_true 20 has_ended || fail 'the app does not end'
+
+reconnects 'turning it on' stand_in '--ez connect true'
 until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
 message 'while the phone is awake'
 until_true 20 say private "Garden|Birds|New message|$(number 1)" ||
@@ -309,3 +322,8 @@ echo 'the notifications are gone'
 for number in $(seq "$messages"); do
   is_noted "message-$number" || fail "the time of message $number is not written down"
 done
+
+[ "$(crashes)" = "$crashed_before" ] || {
+  crash_log | tail -n 60 >&2
+  fail 'the app has crashed, and nobody saw it'
+}

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import org.usir.app.push.Arrival
+import org.usir.app.push.ConnectionService
 import org.usir.app.push.NoticeWay
 import org.usir.app.push.Registrar
 import org.usir.core.CoreLibrary
@@ -24,6 +25,7 @@ import kotlin.concurrent.thread
  * - `address`: a UnifiedPush distributor finds the phone there from now on ([DistributorStandIn]).
  * - `withdraw`: no pushes are to come any more.
  * - `connect`: the user turns on the app's own connection.
+ * - `connect_not`: the same, but it is over at once, for example because the login is.
  */
 class PushStandIn : BroadcastReceiver() {
     override fun onReceive(
@@ -31,6 +33,12 @@ class PushStandIn : BroadcastReceiver() {
         intent: Intent,
     ) {
         val app = context.applicationContext
+        if (intent.getBooleanExtra("connect_not", false)) {
+            // On this thread, so that the service cannot begin in between.
+            ConnectionService.start(app)
+            ConnectionService.stop(app)
+            return
+        }
         val room = intent.getStringExtra("room_id")
         val server = intent.getStringExtra("server")
         val address = intent.getStringExtra("address")
