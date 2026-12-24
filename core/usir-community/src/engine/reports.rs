@@ -505,6 +505,62 @@ fn signed_devices(devices: &[DeviceInfo], master_key: &MasterKey) -> Vec<DeviceT
 }
 
 impl Reports {
+    /// Those that the archive has.
+    pub(super) async fn read(archive: &dyn Archive) -> Result<Self> {
+        let sent = archive.records(ARCHIVE_MODULE, SENT_PREFIX).await?;
+        let received = archive.records(ARCHIVE_MODULE, RECEIVED_PREFIX).await?;
+        let sent = sent.iter().filter_map(|(_, bytes)| from_record::<Outgoing>(bytes));
+        let sent = sent.map(|out| {
+            let key = (out.report.community.space_id.clone(), out.report.report_id.clone());
+            (key, out)
+        });
+        let received = received.iter().filter_map(|(_, bytes)| from_record::<Incoming>(bytes));
+        let received = received.map(|report| {
+            let space = report.report.community.space_id.clone();
+            let key = (space, report.reporter.clone(), report.report.report_id.clone());
+            (key, report)
+        });
+        Ok(Self {
+            sent: sent.collect(),
+            received: received.collect(),
+        })
+    }
+
+    /// See [`Engine::sent_reports`], for the community of `f`.
+    pub(super) fn sent_in(&self, f: &Followed, me: &UserId) -> Vec<SentReport> {
+        let space = &f.community.space_id;
+        let sent = self.sent.iter();
+        let sent = sent.filter(|((of, _), out)| of == space && !out.dismissed);
+        let mut sent: Vec<SentReport> = sent.map(|(_, out)| out.shown(f, me)).collect();
+        sent.sort_by(|a, b| (b.report.sent, &b.report.report_id).cmp(&(a.report.sent, &a.report.report_id)));
+        sent
+    }
+
+    /// See [`Engine::received_reports`], for the community of `f`.
+    pub(super) fn received_in(&self, f: &Followed, me: &UserId) -> Vec<ReceivedReport> {
+        if !runs(f, me) {
+            return Vec::new();
+        }
+        let space = &f.community.space_id;
+        let received = self.received.iter().filter(|((of, _, _), _)| of == space);
+        let mut received: Vec<ReceivedReport> = received
+            .filter_map(|((_, reporter, id), report)| {
+                let taken = report.taken.as_ref()?;
+                Some(ReceivedReport {
+                    id: format!("{reporter}/{id}"),
+                    reporter: reporter.clone(),
+                    report: report.report.clone(),
+                    reported: taken.reported.clone(),
+                    unconfirmed: taken.unconfirmed,
+                    received: report.received,
+                    done: taken.done.is_some(),
+                })
+            })
+            .collect();
+        received.sort_by(|a, b| (b.received, &b.id).cmp(&(a.received, &a.id)));
+        received
+    }
+
     /// The bytes of a record; `None` when there is none any more.
     fn bytes(&self, key: &Key) -> Result<Option<Vec<u8>>> {
         match key {
@@ -711,17 +767,8 @@ impl Engine {
     /// with an [`Update::Changed`] as well.
     pub fn sent_reports(&self, space: &RoomId) -> Vec<SentReport> {
         let inner = self.lock();
-        let Some(f) = inner.followed.get(space) else {
-            return Vec::new();
-        };
-        let sent = inner
-            .reports
-            .sent
-            .iter()
-            .filter(|((of, _), out)| of == space && !out.dismissed);
-        let mut sent: Vec<SentReport> = sent.map(|(_, out)| out.shown(f, &self.me)).collect();
-        sent.sort_by(|a, b| (b.report.sent, &b.report.report_id).cmp(&(a.report.sent, &a.report.report_id)));
-        sent
+        let followed = inner.followed.get(space);
+        followed.map_or_else(Vec::new, |f| inner.reports.sent_in(f, &self.me))
     }
 
     /// Takes a report off [`Self::sent_reports`]. This device sends it no
@@ -740,26 +787,8 @@ impl Engine {
     /// was dealt with. Changes with an [`Update::Reports`].
     pub fn received_reports(&self, space: &RoomId) -> Vec<ReceivedReport> {
         let inner = self.lock();
-        if !inner.followed.get(space).is_some_and(|f| runs(f, &self.me)) {
-            return Vec::new();
-        }
-        let received = inner.reports.received.iter().filter(|((of, _, _), _)| of == space);
-        let mut received: Vec<ReceivedReport> = received
-            .filter_map(|((_, reporter, id), report)| {
-                let taken = report.taken.as_ref()?;
-                Some(ReceivedReport {
-                    id: format!("{reporter}/{id}"),
-                    reporter: reporter.clone(),
-                    report: report.report.clone(),
-                    reported: taken.reported.clone(),
-                    unconfirmed: taken.unconfirmed,
-                    received: report.received,
-                    done: taken.done.is_some(),
-                })
-            })
-            .collect();
-        received.sort_by(|a, b| (b.received, &b.id).cmp(&(a.received, &a.id)));
-        received
+        let followed = inner.followed.get(space);
+        followed.map_or_else(Vec::new, |f| inner.reports.received_in(f, &self.me))
     }
 
     /// Notes that the user has dealt with a report that came in, or has not
@@ -1207,21 +1236,8 @@ impl Engine {
 
     /// Reads the reports back from the archive.
     pub(super) async fn read_reports(&self) -> Result<()> {
-        let sent = self.archive.records(ARCHIVE_MODULE, SENT_PREFIX).await?;
-        let received = self.archive.records(ARCHIVE_MODULE, RECEIVED_PREFIX).await?;
-        let sent = sent.iter().filter_map(|(_, bytes)| from_record::<Outgoing>(bytes));
-        let sent = sent.map(|out| {
-            let key = (out.report.community.space_id.clone(), out.report.report_id.clone());
-            (key, out)
-        });
-        let received = received.iter().filter_map(|(_, bytes)| from_record::<Incoming>(bytes));
-        let received = received.map(|report| {
-            let space = report.report.community.space_id.clone();
-            let key = (space, report.reporter.clone(), report.report.report_id.clone());
-            (key, report)
-        });
-        let (sent, received) = (sent.collect(), received.collect());
-        self.lock().reports = Reports { sent, received };
+        let reports = Reports::read(&*self.archive).await?;
+        self.lock().reports = reports;
         Ok(())
     }
 

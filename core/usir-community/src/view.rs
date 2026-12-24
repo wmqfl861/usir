@@ -1025,7 +1025,7 @@ pub struct MemberEntry {
 }
 
 /// Who sent a message in a channel.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sender {
     /// An opaque handle of the account, as in [`MemberEntry::handle`].
     pub handle: String,

@@ -142,6 +142,7 @@ macro_rules! server_conformance_tests {
             communities_can_be_on_other_servers,
             servers_know_whom_they_reach,
             the_directory_finds_listed_communities,
+            the_owner_learns_what_the_directory_made_of_a_listing,
             files_take_space,
             communities_need_a_login,
             a_community_is_reported_with_its_messages,

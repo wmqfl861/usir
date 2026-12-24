@@ -19,6 +19,7 @@ use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, CommunityState, CommunityView, JoinApplication, MemberEntry,
     MemberListDiff, WaitingListDiff, WaitingMember,
 };
+use crate::api::reports::{ReceivedReport, ReceivedReportListDiff};
 use crate::core::Core;
 use crate::lists::{ListChange, batches};
 
@@ -44,6 +45,7 @@ list_diffs! {
     ApplicationListDiff: JoinApplication,
     WaitingListDiff: WaitingMember,
     BannedListDiff: BannedAccount,
+    ReceivedReportListDiff: ReceivedReport,
 }
 
 /// How long until an archive is read again that could not be.
@@ -145,16 +147,9 @@ pub(crate) async fn known(core: &Core, community: &CommunityRef) -> Option<Commu
 pub(super) fn one(core: &Core, community: &CommunityRef) -> BoxStream<'static, Option<CommunityView>> {
     let (space, clock) = (community.space_id.clone(), core.clock.clone());
     core.online.follow(move |present| {
-        let space = space.clone();
-        match present {
-            Present::Nothing => once(ready(None)).boxed(),
-            Present::Kept(kept) => from_archive(kept, &clock, move |communities, now| {
-                communities.view(&space, now).map(Into::into)
-            }),
-            Present::AtWork(modules) => of_one(modules.communities, space, |engine, space| {
-                engine.view(space).map(Into::into)
-            }),
-        }
+        let engine = |engine: &Engine, space: &RoomId| engine.view(space).map(Into::into);
+        let kept = |kept: &KeptCommunities, space: &RoomId, now| kept.view(space, now).map(Into::into);
+        in_one(present, &space, &clock, changed_one, engine, kept)
     })
 }
 
@@ -232,30 +227,32 @@ where
     let (space, clock) = (community.space_id.clone(), core.clock.clone());
     let shown = |people: Option<Vec<P>>| people.into_iter().flatten().map(T::from).collect::<Vec<T>>();
     core.online.follow(move |present| {
-        let space = space.clone();
-        let states = match present {
-            Present::Nothing => once(ready(Vec::new())).boxed(),
-            Present::Kept(archive) => from_archive(archive, &clock, move |communities, now| {
-                shown(kept(communities, &space, now))
-            }),
-            Present::AtWork(modules) => of_one(modules.communities, space, move |engine, space| {
-                shown(of(engine, space))
-            }),
-        };
-        batches(states, key).boxed()
+        let engine = move |engine: &Engine, space: &RoomId| shown(of(engine, space));
+        let kept = move |communities: &KeptCommunities, space: &RoomId, now| shown(kept(communities, space, now));
+        batches(in_one(present, &space, &clock, changed_one, engine, kept), key).boxed()
     })
 }
 
-/// What `read` finds of one community, now and whenever that has changed.
-fn of_one<T: Send + 'static>(
-    communities: Communities,
-    space: RoomId,
-    read: impl Fn(&Engine, &RoomId) -> T + Send + 'static,
+/// What there is of one community, now and whenever it changes by `changed`,
+/// which gives the community that an update is about: what `engine` finds of
+/// it, or `kept` once nobody is logged in any more.
+pub(super) fn in_one<T: Default + Send + 'static>(
+    present: Present,
+    space: &RoomId,
+    clock: &Arc<dyn Clock>,
+    changed: fn(&Update) -> Option<&RoomId>,
+    engine: impl Fn(&Engine, &RoomId) -> T + Send + 'static,
+    kept: impl FnOnce(&KeptCommunities, &RoomId, Timestamp) -> T + Send + 'static,
 ) -> BoxStream<'static, T> {
-    at_work(communities, move |engine, news| {
-        let concerns = |updates: &[Update]| updates.iter().filter_map(changed_one).any(|changed| *changed == space);
-        news.is_none_or(concerns).then(|| read(engine, &space))
-    })
+    let space = space.clone();
+    match present {
+        Present::Nothing => once(ready(T::default())).boxed(),
+        Present::Kept(archive) => from_archive(archive, clock, move |communities, now| kept(communities, &space, now)),
+        Present::AtWork(modules) => at_work(modules.communities, move |at_work, news| {
+            let concerns = |updates: &[Update]| updates.iter().filter_map(changed).any(|changed| *changed == space);
+            news.is_none_or(concerns).then(|| engine(at_work, &space))
+        }),
+    }
 }
 
 /// The community that `update` says has changed.
@@ -263,6 +260,15 @@ fn changed_one(update: &Update) -> Option<&RoomId> {
     match update {
         Update::Changed(space) => Some(space),
         Update::Pinned(_) | Update::Reports(_) | Update::Alert { .. } => None,
+    }
+}
+
+/// The community whose reports, or the people in them, `update` says have
+/// changed.
+pub(super) fn changed_reports(update: &Update) -> Option<&RoomId> {
+    match update {
+        Update::Changed(space) | Update::Reports(space) => Some(space),
+        Update::Pinned(_) | Update::Alert { .. } => None,
     }
 }
 

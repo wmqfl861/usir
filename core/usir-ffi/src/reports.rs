@@ -7,7 +7,7 @@ use usir_types::server_api::reports::{MAX_COMMENT, MAX_EVIDENCE};
 use usir_types::{UsirError, server_api};
 
 use crate::api::reports;
-use crate::communities::named;
+use crate::communities::{named, same_names};
 
 /// What a report is about. The messages in it are no part of that.
 pub(crate) fn target(target: &reports::OperatorReportTarget) -> Result<server_api::ReportTarget, UsirError> {
@@ -71,20 +71,12 @@ pub(crate) fn recipients(operators: Vec<server_api::ReportOperator>) -> Vec<repo
     operators.into_iter().map(shown).collect()
 }
 
-impl From<reports::ReportReason> for usir_types::ReportReason {
-    fn from(reason: reports::ReportReason) -> Self {
-        match reason {
-            reports::ReportReason::Spam => Self::Spam,
-            reports::ReportReason::Scam => Self::Scam,
-            reports::ReportReason::Harassment => Self::Harassment,
-            reports::ReportReason::Hate => Self::Hate,
-            reports::ReportReason::Violence => Self::Violence,
-            reports::ReportReason::Sexual => Self::Sexual,
-            reports::ReportReason::Minors => Self::Minors,
-            reports::ReportReason::Illegal => Self::Illegal,
-            reports::ReportReason::Impersonation => Self::Impersonation,
-            reports::ReportReason::Other => Self::Other,
-        }
+same_names! {
+    reports::ReportReason => usir_types::ReportReason {
+        Spam, Scam, Harassment, Hate, Violence, Sexual, Minors, Illegal, Impersonation, Other,
+    }
+    usir_types::ReportReason => reports::ReportReason {
+        Spam, Scam, Harassment, Hate, Violence, Sexual, Minors, Illegal, Impersonation, Other,
     }
 }
 
