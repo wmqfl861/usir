@@ -37,7 +37,11 @@ pub(super) enum Keeper {
     Identity,
     Chats,
     Communities,
+    Channels,
 }
+
+/// How many they are.
+const KEEPERS: usize = 4;
 
 /// What one sync has brought.
 #[derive(Clone)]
@@ -58,7 +62,7 @@ struct State {
     /// The oldest first.
     batches: VecDeque<Batch>,
     /// Up to where each has stored them.
-    stored: [SyncPosition; 3],
+    stored: [SyncPosition; KEEPERS],
     /// There were too many, and the oldest are not here any more. So nothing
     /// counts as stored from now on, and the next start of the app brings all
     /// of them again.
@@ -314,7 +318,7 @@ mod tests {
         numbers.collect()
     }
 
-    const KEEPERS: [Keeper; 3] = [Keeper::Identity, Keeper::Chats, Keeper::Communities];
+    const ALL: [Keeper; KEEPERS] = [Keeper::Identity, Keeper::Chats, Keeper::Communities, Keeper::Channels];
 
     #[tokio::test]
     async fn it_is_stored_once_everybody_has_stored_it() {
@@ -325,11 +329,12 @@ mod tests {
             device.store(Keeper::Identity).await;
         }
         device.store(Keeper::Communities).await;
+        device.store(Keeper::Channels).await;
         device.send();
         assert_eq!(device.sync().await, [2]);
         assert_eq!(
-            KEEPERS.map(|keeper| device.left(keeper)),
-            [vec![2], vec![0, 1, 2], vec![2]]
+            ALL.map(|keeper| device.left(keeper)),
+            [vec![2], vec![0, 1, 2], vec![2], vec![2]]
         );
         // One of them has none of it.
         device = device.restart().await;
@@ -337,12 +342,13 @@ mod tests {
         device.store(Keeper::Chats).await;
         device.send();
         assert_eq!(device.sync().await, [3]);
-        device.store(Keeper::Identity).await;
-        device.store(Keeper::Communities).await;
-        assert_eq!(KEEPERS.map(|keeper| device.left(keeper)), [vec![], vec![3], vec![]]);
+        for keeper in [Keeper::Identity, Keeper::Communities, Keeper::Channels] {
+            device.store(keeper).await;
+        }
+        assert_eq!(ALL.map(|keeper| device.left(keeper)), [vec![], vec![3], vec![], vec![]]);
         device = device.restart().await;
         assert_eq!(device.sync().await, [3]);
-        for keeper in KEEPERS {
+        for keeper in ALL {
             device.store(keeper).await;
         }
         device.send();
@@ -361,7 +367,7 @@ mod tests {
             device.sync().await;
         }
         assert_eq!(device.left(Keeper::Chats), (1..=most).collect::<Vec<_>>());
-        for keeper in KEEPERS {
+        for keeper in ALL {
             device.store(keeper).await;
             assert_eq!(device.left(keeper), [0; 0]);
         }

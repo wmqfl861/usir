@@ -210,6 +210,7 @@ mod tests {
         EventEncryption::Decrypted {
             sender_device: Some("PHONE".into()),
             sender_master_key: master_key,
+            room_key: "session".into(),
         }
     }
 

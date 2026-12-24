@@ -107,6 +107,8 @@ struct Community {
     encrypted: bool,
     /// Whether they are created in an encrypted community.
     created_encrypted: bool,
+    /// How often the reconciler has written its status.
+    statuses: AtomicU32,
 }
 
 /// The settings of a community of [`Community::new`] with this join mode.
@@ -212,6 +214,7 @@ impl Community {
             rooms: BTreeMap::new(),
             encrypted,
             created_encrypted,
+            statuses: AtomicU32::new(0),
         };
         for (key, ..) in CHANNELS {
             community.create_channel(key).await;
@@ -268,7 +271,8 @@ impl Community {
     }
 
     /// The reconciler's status: the channel rooms and who waits for
-    /// invitations (account, since, channel keys).
+    /// invitations (account, since, channel keys). Each time it has seen to
+    /// something else, which is none of what the members have asked for.
     async fn write_status(&self, waiting: &[(&UserId, Timestamp, &[&str])]) {
         let pending: Vec<_> = waiting
             .iter()
@@ -276,13 +280,14 @@ impl Community {
             .collect();
         let channels: serde_json::Map<String, serde_json::Value> =
             self.rooms.iter().map(|(k, r)| (k.clone(), json!(r))).collect();
+        let processed = format!("$processed {}", self.statuses.fetch_add(1, Ordering::SeqCst));
         self.service
             .send_state(
                 &self.space,
                 StateEvent::new(
                     events::STATUS,
                     json!({
-                        "v": 1, "processed_event_id": "$processed", "channels": channels, "rejected": [],
+                        "v": 1, "processed_event_id": processed, "channels": channels, "rejected": [],
                         "pending_invites": pending, "pending_total": pending.len(),
                     }),
                 ),

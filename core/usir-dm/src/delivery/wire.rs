@@ -452,7 +452,7 @@ pub fn ack_from_content(room_id: &RoomId, content: &Value) -> Result<Ack> {
 mod tests {
     use super::*;
 
-    use usir_types::{Timestamp, UserId};
+    use usir_types::{RoomKeyId, Timestamp, UserId};
 
     const ID: &str = "019b2a4e-7c1d-7a3b-9f2e-5d4c3b2a1f0e";
 
@@ -469,6 +469,7 @@ mod tests {
             encryption: EventEncryption::Decrypted {
                 sender_device: Some(DeviceId::new("ALICEPHONE")),
                 sender_master_key: None,
+                room_key: RoomKeyId::new("session"),
             },
             replaces: None,
         }

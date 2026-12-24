@@ -28,6 +28,10 @@ use serde_json::{Value, json};
 
 use crate::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UserId, UsirError};
 
+mod marks;
+
+pub use marks::{Doubt, Marks, Unreadable};
+
 /// Error codes of the SQLCipher archive. Client codes, never sent by a
 /// server.
 pub mod codes {
@@ -111,6 +115,11 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "person/", true),
     record("community", "report/", true),
     record("community", "space/", true),
+    // The messages of the channels (WP3): since when this phone is in them,
+    // and which ones wait for a key.
+    record("channel", "device", false),
+    record("channel", "here/", false),
+    record("channel", "waits/", true),
     // What the user has begun to write in a conversation (WP8).
     record("conversation", "draft/", false),
     // The account's server (WP3), and how the account shows there (WP7).
@@ -288,7 +297,7 @@ impl MessageRecord {
     /// Whether this is a line between the messages ([`Self::of_note`]) and no
     /// message: nobody can quote it or take it back, and it is not unread.
     /// Its content is what [`Self::of_note`] writes and nothing else, except
-    /// for [`Self::mark_from_old_backup`].
+    /// for [`Self::mark_from_old_backup`] and [`Self::marks`].
     pub fn is_note(&self) -> bool {
         self.only(NOTE).is_some()
     }
@@ -302,32 +311,45 @@ impl MessageRecord {
     }
 
     /// The value of `field` when the content has nothing else, except for
-    /// [`Self::mark_from_old_backup`].
+    /// [`Self::mark_from_old_backup`] and [`Self::marks`].
     fn only(&self, field: &str) -> Option<&Value> {
         let content = self.content.as_object()?;
-        let others = content.len() - usize::from(self.is_from_old_backup());
+        let has_marks = content.contains_key(marks::FIELD);
+        let others = content.len() - usize::from(self.is_from_old_backup()) - usize::from(has_marks);
         content.get(field).filter(|_| others == 1)
     }
 
     /// Takes the marks of this phone out of what a sender wrote: the one of
-    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`] and the one
-    /// of [`Self::of_note`]. Every module does this with a message that came
-    /// in, before it goes into the archive. Otherwise its sender could have it
-    /// show as taken back by the operator, as one that nobody vouches for and
-    /// that a later message with the same ID replaces, or as something that
-    /// happened.
+    /// [`Self::recall`], the one of [`Self::mark_from_old_backup`], that of
+    /// [`Self::of_note`] and all of [`Self::marks`]. Every module does this
+    /// with a message that came in, before it goes into the archive. Otherwise
+    /// its sender could have it show as taken back by the operator, as one
+    /// that nobody vouches for and that a later message with the same ID
+    /// replaces, or as something that happened.
     pub fn remove_marks(&mut self) {
         if let Some(content) = self.content.as_object_mut() {
-            for mark in [RECALLED, UNPROVEN, NOTE] {
+            for mark in [RECALLED, UNPROVEN, NOTE, marks::FIELD] {
                 content.remove(mark);
             }
         }
     }
 
     /// Leaves nothing of what the message says but that `by` took it back.
-    /// It keeps its place in the timeline.
+    /// It keeps its place in the timeline, and of [`Self::marks`] when it was
+    /// sent, its stamp, and the doubt about who wrote it.
     pub fn recall(&mut self, by: RecalledBy) {
+        let Marks {
+            sent_at, stamp, doubt, ..
+        } = self.marks();
+        let kept = Marks {
+            sent_at,
+            stamp,
+            doubt,
+            ..Marks::default()
+        };
         self.content = json!({ RECALLED: by.as_str() });
+        // There is room for them.
+        let _ = self.set_marks(&kept);
     }
 
     /// Who took the message back; `None` when it stands. The content is what
@@ -381,6 +403,15 @@ pub enum Window {
     After {
         /// A message of the conversation.
         anchor: MessageId,
+        /// At most this many messages.
+        limit: usize,
+    },
+    /// The first messages that come later in the timeline than `position`, up
+    /// to `limit`.
+    Since {
+        /// A place in the timeline ([`MessageRecord::timestamp`]), whether or
+        /// not there is a message.
+        position: Timestamp,
         /// At most this many messages.
         limit: usize,
     },
@@ -650,6 +681,21 @@ pub trait Archive: Send + Sync {
     /// One message.
     async fn message(&self, conversation: &ConversationId, id: &MessageId) -> Result<Option<MessageRecord>>;
 
+    /// The message that is the event `event`, whatever its ID is: one that
+    /// this account sent keeps the ID that it got before the server gave it
+    /// the one of the event ([`MessageId::of_event`]).
+    async fn message_of_event(&self, conversation: &ConversationId, event: &EventId) -> Result<Option<MessageRecord>> {
+        let _ = (conversation, event);
+        Err(UsirError::unsupported("message_of_event"))
+    }
+
+    /// The messages with this [`Marks::stamp`]: more than one only when they
+    /// say different things. In the order of the timeline.
+    async fn messages_stamped(&self, conversation: &ConversationId, stamp: &str) -> Result<Vec<MessageRecord>> {
+        let _ = (conversation, stamp);
+        Err(UsirError::unsupported("messages_stamped"))
+    }
+
     /// A window of the timeline of `conversation`, oldest first. Fails with
     /// `NotFound` when the conversation or the anchor does not exist.
     async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>>;
@@ -692,6 +738,13 @@ pub trait Archive: Send + Sync {
     /// backup twice is like taking it once. An unread count only goes to a
     /// conversation without messages, as one from a backup is before its
     /// messages come. Subscribers get the changes as after a commit.
+    ///
+    /// Messages go by their IDs. The archive also has one of a channel that is
+    /// there as the same event with another ID ([`Self::message_of_event`]):
+    /// what one phone sent, and the other one got from the server. Not so in a
+    /// direct chat, where a message has the same ID on all phones. There the
+    /// server, which says what the events are, could make the messages of a
+    /// backup disappear with that.
     ///
     /// The caller has found out who wrote the backup, and leaves out what is
     /// for the modules to take in (C7 `backup.md`, "导入").
@@ -794,6 +847,12 @@ mod tests {
             assert_eq!(noted, line(json!({ "org.usir.note": { "type": name } })));
             assert!(noted.is_note() && noted.recalled_by().is_none());
             assert_eq!(noted.note(), Some(note));
+            let sent_at = Some(Timestamp::from_millis(4));
+            assert!(noted.set_marks(&Marks {
+                sent_at,
+                ..Marks::default()
+            }));
+            assert_eq!((noted.note(), noted.marks().sent_at), (Some(note), sent_at));
             // Whoever had the old key could have written it into the backup.
             assert!(noted.mark_from_old_backup());
             assert!(noted.is_note());
@@ -828,7 +887,7 @@ mod tests {
             };
             record.remove_marks();
             assert_eq!((record.recalled_by(), record.is_from_old_backup()), (None, false));
-            assert!(!record.is_note());
+            assert_eq!((record.marks(), record.is_note()), (Marks::default(), false));
             record.content
         };
         assert_eq!(came(json!({ "org.usir.recalled": "operator" })), json!({}));
@@ -838,6 +897,7 @@ mod tests {
         marked["org.usir.recalled"] = json!("admin");
         marked["org.usir.unproven"] = json!("old_backup");
         marked["org.usir.note"] = json!({ "type": "server_blocked" });
+        marked["org.usir.local"] = json!({ "gap": "g", "of_a_later_version": true });
         assert_eq!(came(marked), said, "nothing else changes");
         assert_eq!(came(json!("org.usir.recalled")), json!("org.usir.recalled"));
     }

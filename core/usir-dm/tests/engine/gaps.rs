@@ -50,7 +50,8 @@ fn counted(world: &mut World, phone: &Phone, chat: &ConversationId) -> Vec<usize
     messages.map(|(_, body)| body.parse().unwrap()).collect()
 }
 
-/// How often `phone` asked for what a sync left out, since the last time.
+/// How often `phone` asked for what a sync left out, since the last time. The
+/// server says with an empty page that there is no more.
 fn pages(phone: &Phone) -> usize {
     let calls = phone.network.take_calls().into_iter();
     calls.filter(|call| *call == Call::FillGap).count()
@@ -89,7 +90,7 @@ fn what_a_sync_leaves_out_comes_before_the_receipt_goes() {
     }
     assert!(alice.network.take_posts().is_empty());
     world.pass(DAY);
-    assert_eq!(pages(&bob), 1);
+    assert_eq!(pages(&bob), 2);
 }
 
 #[test]
@@ -165,7 +166,7 @@ fn a_long_absence_is_made_up_for_page_by_page() {
     world.run();
     let everything: Vec<_> = (0..all).collect();
     assert_eq!(counted(&mut world, &bob, &chat), everything);
-    assert_eq!(pages(&bob), 2, "the first one not again");
+    assert_eq!(pages(&bob), 3, "the first one not again");
 }
 
 #[test]
@@ -200,7 +201,7 @@ fn an_earlier_absence_waits_until_the_later_one_is_made_up_for() {
     world.run();
     let everything: Vec<_> = (0..2 * part).collect();
     assert_eq!(counted(&mut world, &bob, &chat), everything);
-    assert_eq!(pages(&bob), 3);
+    assert_eq!(pages(&bob), 5);
 }
 
 #[test]
@@ -226,7 +227,7 @@ fn nothing_that_the_user_wrote_is_missing() {
     alice.network.hold_keys();
     world.sync(&alice);
     world.pass(DAY);
-    assert_eq!(pages(&alice), 1);
+    assert_eq!(pages(&alice), 2);
     assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
     world.restart(&mut alice);
     world.pass(DAY);
@@ -324,7 +325,7 @@ fn a_page_comes_again_until_its_keys_are_here() {
     world.pass(SECOND * 8);
     let everything: Vec<_> = (0..all).collect();
     assert_eq!(counted(&mut world, &bob, &chat), everything);
-    assert_eq!(pages(&bob), 2, "the first page once more, and the second one");
+    assert_eq!(pages(&bob), 3, "the first page once more, the second one, and no more");
     world.sync(&alice);
     for id in &ids {
         let status = world.outgoing(&alice, &chat, id);
@@ -342,7 +343,7 @@ fn what_this_phone_never_opens_the_peer_sends_again() {
     world.sync(&bob);
     world.pass(5 * MINUTE);
     bob.network.lose_keys();
-    assert_eq!(pages(&bob), 10, "five times each of two pages");
+    assert_eq!(pages(&bob), 11, "five times each of two pages, and no more");
     assert_eq!(counted(&mut world, &bob, &chat), Vec::<usize>::new());
     let last = world.send(&alice, &chat, &all.to_string()).unwrap();
     world.sync_all(&[&bob, &alice]);

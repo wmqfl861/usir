@@ -73,8 +73,8 @@ use usir_types::matrix::{
 };
 use usir_types::push::PushRuleKind;
 use usir_types::{
-    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, PushRules, Pushers, RoomId, SecretBytes,
-    Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, PushRules, Pushers, RoomId, RoomKeyId,
+    SecretBytes, Timestamp, UserId, UsirError,
 };
 
 mod backup_file;
@@ -234,6 +234,10 @@ pub trait MatrixHarness: Send + Sync {
         content: Value,
     ) -> EventId;
 
+    /// The homeserver shows `event`, an encrypted message of `sender` in
+    /// `room`, once more as another event, of which it returns the ID.
+    async fn replay_message(&self, sender: &TestAccount, room: &RoomId, event: &EventId) -> EventId;
+
     /// The ID of the Megolm session that encrypted `event` in `room`, as the
     /// server's copy of it names the session; `account` can fetch it.
     async fn session_of(&self, account: &TestAccount, room: &RoomId, event: &EventId) -> String;
@@ -329,6 +333,7 @@ macro_rules! matrix_conformance_tests {
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
             an_unstored_first_sync_comes_again,
+            the_state_of_rooms_outlives_an_unstored_sync,
             syncs_can_be_given_out_once_more,
             cross_signing_is_set_up_once,
             devices_sign_with_their_own_keys,
@@ -339,6 +344,7 @@ macro_rules! matrix_conformance_tests {
             to_device_messages_need_the_identitys_signature,
             only_listed_to_device_types_come_unencrypted,
             made_up_devices_are_told_from_real_ones,
+            a_message_shown_again_has_the_same_room_key,
             strangers_are_known_by_their_device_key,
             new_members_are_known_from_their_first_message,
             own_messages_name_the_own_master_key,
@@ -347,11 +353,13 @@ macro_rules! matrix_conformance_tests {
             the_end_of_an_invite_is_seen_by_the_invited,
             leaving_and_a_new_invite_come_in_order,
             state_changes_left_out_of_the_timeline_come_as_state,
+            a_state_that_is_there_already_makes_no_new_event,
             new_rooms_bring_their_state_without_the_members,
             messages_left_out_of_a_sync_can_be_fetched,
             new_rooms_have_a_gap_back_to_their_beginning,
             gaps_keep_to_the_history_visibility,
             gaps_of_direct_chats_leave_third_accounts_out,
+            two_gaps_can_be_taken_as_one,
             refused_gaps_have_their_own_code,
             deleted_rooms_are_gone,
             deleted_messages_are_gone,
@@ -411,6 +419,7 @@ macro_rules! matrix_conformance_tests {
             recovery_refuses_keys_of_another_identity,
             the_master_key_comes_from_secret_storage,
             room_keys_come_back_from_the_key_backup,
+            messages_open_once_their_key_has_come,
             key_backup_restores_need_the_current_key,
             restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             restores_take_earlier_message_indexes,
@@ -654,7 +663,16 @@ fn sender_of(event: RoomEvent) -> (Option<DeviceId>, Option<MasterKey>) {
         EventEncryption::Decrypted {
             sender_device,
             sender_master_key,
+            ..
         } => (sender_device, sender_master_key),
+        other => panic!("{} is not decrypted: {other:?}", event.event_id),
+    }
+}
+
+/// The room key that `event`, a decrypted message, was encrypted with.
+fn room_key_of(event: &RoomEvent) -> RoomKeyId {
+    match &event.encryption {
+        EventEncryption::Decrypted { room_key, .. } => room_key.clone(),
         other => panic!("{} is not decrypted: {other:?}", event.event_id),
     }
 }
@@ -1275,6 +1293,41 @@ pub async fn made_up_devices_are_told_from_real_ones(harness: &dyn MatrixHarness
     assert_eq!(forged.sender_master_key, None);
 }
 
+/// A server can show an encrypted message once more as another event. This
+/// device decrypts that as well, and only the room key and what the sender
+/// wrote into the message tell that it is the same.
+pub async fn a_message_shown_again_has_the_same_room_key(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let first = send_text(&bob, &room, "hello").await;
+    let said = sees(harness, &alice, &first).await;
+    let key = room_key_of(&said);
+    assert_eq!(key.as_str(), harness.session_of(&alice, &room, &first).await);
+
+    let again = harness.replay_message(&bob, &room, &first).await;
+    assert_ne!(again, first);
+    let copy = sees(harness, &alice, &again).await;
+    let fetched = alice.matrix.event(&room, &again).await.expect("fetch the copy");
+    for copy in [copy, fetched] {
+        assert_eq!((&copy.sender, &copy.event_type), (&said.sender, &said.event_type));
+        assert_eq!(copy.content, said.content);
+        assert_eq!(copy.encryption, said.encryption, "nothing gives it away");
+    }
+
+    // Bob's next message has that key, too, and Alice's another one.
+    let next = send_text(&bob, &room, "and more").await;
+    assert_eq!(room_key_of(&sees(harness, &alice, &next).await), key);
+    let answer = send_text(&alice, &room, "hello Bob").await;
+    let answer = sees(harness, &bob, &answer).await;
+    assert_ne!(room_key_of(&answer), key);
+
+    // Of a message that cannot be read, the content names the key.
+    let carol = harness.new_account().await;
+    invite_and_join(harness, &bob, &carol, &room).await;
+    let sealed = carol.matrix.event(&room, &first).await.expect("fetch the message");
+    assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(sealed.content["session_id"], key.as_str());
+}
+
 /// Who is behind the first message of an account that this device knows
 /// nothing of shows once it asks for the account's identity: the key of the
 /// sending device is among the devices that the identity vouches for. Later
@@ -1332,11 +1385,13 @@ pub async fn new_members_are_known_from_their_first_message(harness: &dyn Matrix
     let event = send_text(&carol, &room, "hello").await;
     let carols = carol.crypto.own_cross_signing().await.expect("carol's own");
     assert!(carols.master_key.is_some());
+    let got = sees(harness, &bob, &event).await;
     let sent_by_carol = EventEncryption::Decrypted {
         sender_device: Some(carol.device_id()),
         sender_master_key: carols.master_key,
+        room_key: room_key_of(&got),
     };
-    assert_eq!(sees(harness, &bob, &event).await.encryption, sent_by_carol);
+    assert_eq!(got.encryption, sent_by_carol);
     let again = bob.matrix.event(&room, &event).await.expect("fetch the message");
     assert_eq!(again.encryption, sent_by_carol);
 }
@@ -1351,17 +1406,14 @@ pub async fn own_messages_name_the_own_master_key(harness: &dyn MatrixHarness) {
     alice.crypto.enable_recovery(&key).await.expect("enable recovery");
     alice.crypto.reset_key_backup(&key).await.expect("a key backup");
     let second = recovered_device(harness, &alice, &key).await;
-    let expected = EventEncryption::Decrypted {
-        sender_device: Some(alice.device_id()),
-        sender_master_key: Some(own_key.clone()),
-    };
+    let expected = (Some(alice.device_id()), Some(own_key.clone()));
 
     // The first device hears of the second one in a sync.
     alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
     let event = send_text(&alice, &room, "from the first device").await;
     for device in [&alice, &second] {
         let got = sees(harness, device, &event).await;
-        assert_eq!(got.encryption, expected, "on {}", device.device_id());
+        assert_eq!(sender_of(got), expected, "on {}", device.device_id());
     }
 
     let target = DeviceTarget {
@@ -1583,6 +1635,22 @@ pub async fn state_changes_left_out_of_the_timeline_come_as_state(harness: &dyn 
         .position(|item| matches!(item, SyncItem::Timeline(event) if event.room_id == room));
     let last_state = items.iter().rposition(|item| matches!(item, SyncItem::State(_)));
     assert!(last_state < first_event, "state comes ahead of the timeline: {items:?}");
+}
+
+/// Whoever sets what they have set last gets the event that is there. Setting
+/// it back to what it was before is a change.
+pub async fn a_state_that_is_there_already_makes_no_new_event(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    let set = async |topic: &str| {
+        let event = StateEvent::new("m.room.topic", json!({ "topic": topic }));
+        alice.matrix.send_state(&room, event).await.expect("send state")
+    };
+    let one = set("one").await;
+    assert_eq!(set("one").await, one);
+    let two = set("two").await;
+    let again = set("one").await;
+    assert!(two != one && again != one, "{one}, {two}, {again}");
 }
 
 /// A room that is new to a device, after joining it or after logging in,
@@ -2897,11 +2965,8 @@ pub async fn invites_hand_over_history_only_when_asked(harness: &dyn MatrixHarne
     join_after_invite(harness, &dave, &room).await;
     let got = dave.matrix.event(&room, &earlier).await.expect("dave fetches it");
     assert_eq!(
-        got.encryption,
-        EventEncryption::Decrypted {
-            sender_device: None,
-            sender_master_key: None,
-        },
+        sender_of(got.clone()),
+        (None, None),
         "dave got the history, and only the inviter's word for who wrote it"
     );
     assert_eq!(got.content["body"], "before the invites");
@@ -4192,13 +4257,7 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
     // A backup is no proof of who wrote what: whoever holds its key could
     // have put a session there.
     let restored = second.matrix.event(&room, &from_bob).await.expect("fetch the message");
-    assert_eq!(
-        restored.encryption,
-        EventEncryption::Decrypted {
-            sender_device: None,
-            sender_master_key: None,
-        }
-    );
+    assert_eq!(sender_of(restored), (None, None));
     assert_eq!(
         second
             .crypto
@@ -4206,6 +4265,58 @@ pub async fn room_keys_come_back_from_the_key_backup(harness: &dyn MatrixHarness
             .await
             .expect("restore again"),
         0
+    );
+}
+
+/// A message that a device cannot read opens once its key has come, here from
+/// the key backup: the device hears of the key, and the message it has is
+/// enough. Without the key, and when it has been read before, it stays as it
+/// is.
+pub async fn messages_open_once_their_key_has_come(harness: &dyn MatrixHarness) {
+    let (alice, bob, room) = shared_encrypted_room(harness).await;
+    let secret = new_recovery_key(&alice);
+    alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    alice.crypto.reset_key_backup(&secret).await.expect("a key backup");
+    let sent = send_text(&bob, &room, "from bob").await;
+    let read = sees(harness, &alice, &sent).await;
+    assert_eq!(alice.matrix.look_again(&read).await, Ok(read.clone()));
+    backed_up(harness, &alice, 1).await;
+
+    let second = recovered_device(harness, &alice, &secret).await;
+    let mut keys = second.matrix.room_keys();
+    let sealed = second.matrix.event(&room, &sent).await.expect("fetch the message");
+    assert_eq!(sealed.encryption, EventEncryption::UnableToDecrypt);
+    assert_eq!(second.matrix.look_again(&sealed).await, Ok(sealed.clone()));
+
+    let restored = second.crypto.restore_room_keys_from_backup().await;
+    restored.expect("restore the room keys");
+    let mut come = Vec::new();
+    while let Some(Some(some)) = keys.next().now_or_never() {
+        come.extend(some);
+    }
+    let room_key = room_key_of(&read);
+    assert!(come.contains(&(room.clone(), room_key.clone())), "{come:?}");
+    let opened = second.matrix.look_again(&sealed).await.expect("look again");
+    assert_eq!(opened.content, read.content);
+    // A backup says nothing about who wrote what.
+    let from_a_backup = EventEncryption::Decrypted {
+        sender_device: None,
+        sender_master_key: None,
+        room_key,
+    };
+    assert_eq!(opened.encryption, from_a_backup);
+    assert_eq!(second.matrix.event(&room, &sent).await, Ok(opened.clone()));
+    assert_eq!(second.matrix.look_again(&opened).await, Ok(opened));
+
+    let elsewhere = RoomEvent {
+        room_id: RoomId::new("!elsewhere:hs1.usir.test"),
+        ..sealed
+    };
+    assert_refused(
+        second.matrix.look_again(&elsewhere).await,
+        ErrorKind::NotFound,
+        M_NOT_FOUND,
+        "a room that this device does not know",
     );
 }
 

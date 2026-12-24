@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // How two people come to a private chat, one step of one of them at a time:
-// hand on the account ID, ask with it, take the request back, accept one. Run
-// against the mock core (test/) and by two people on two real servers
-// (integration_test/).
+// hand on the account ID, ask with it, take the request back, accept one, and
+// then decide how the messages travel. Run against the mock core (test/) and
+// by two people on two real servers (integration_test/). What they write there
+// is in messages.dart.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -94,6 +95,22 @@ Future<void> enterChat(WidgetTester tester) async {
   await pumpUntilFound(tester, find.byType(TextField));
 }
 
+/// Hides the address of this phone from the peer of the chat that is open, so
+/// that their messages go through a relay.
+Future<void> hideAddress(WidgetTester tester) async {
+  await _tap(tester, 'chat.info');
+  await tester.pumpAndSettle();
+  final setting = find.byKey(const Key('info.hideIp'));
+  await scrollTo(tester, setting);
+  await tapWhenFound(tester, setting);
+  await tapWhenFound(tester, find.text('开'));
+  await pumpUntilFound(
+    tester,
+    find.descendant(of: setting, matching: find.text('开')),
+  );
+  await _back(tester);
+}
+
 Future<void> _openChat(WidgetTester tester) async {
   await _tap(tester, 'tab.messages');
   await tapWhenFound(tester, _starting('chat.'));
@@ -119,8 +136,13 @@ Finder _starting(String text) => find.byWidgetPredicate(
 Future<void> _tap(WidgetTester tester, String key) =>
     tapWhenFound(tester, find.byKey(Key(key)));
 
-Future<void> _type(WidgetTester tester, String key, String text) =>
-    typeWhenFound(tester, find.byKey(Key(key)), text);
+/// Types [text] and closes the keyboard: that of a slow phone may come up any
+/// time later, and takes away the room for what is at the end of the page.
+Future<void> _type(WidgetTester tester, String key, String text) async {
+  await typeWhenFound(tester, find.byKey(Key(key)), text);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+}
 
 Future<void> _back(WidgetTester tester) async {
   await tapWhenFound(tester, find.byType(BackButton));

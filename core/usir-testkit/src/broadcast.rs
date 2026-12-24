@@ -11,9 +11,15 @@ pub(crate) struct Subscribers<T> {
     senders: Vec<UnboundedSender<T>>,
 }
 
+impl<T> Default for Subscribers<T> {
+    fn default() -> Self {
+        Self { senders: Vec::new() }
+    }
+}
+
 impl<T: Clone + Send + 'static> Subscribers<T> {
     pub(crate) fn new() -> Self {
-        Self { senders: Vec::new() }
+        Self::default()
     }
 
     /// A new subscription that first yields `initial`, in order.

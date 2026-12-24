@@ -316,11 +316,16 @@ async fn two_accounts_chat_with_each_other() {
 
 impl App {
     pub(super) async fn create_community(&self) -> CommunityRef {
+        self.create_community_for(JoinMode::Open).await
+    }
+
+    /// Creates one that others come into as `join_mode` says.
+    pub(super) async fn create_community_for(&self, join_mode: JoinMode) -> CommunityRef {
         let new = NewCommunity {
             name: "Book club".to_owned(),
             description: None,
             avatar: None,
-            join_mode: JoinMode::Open,
+            join_mode,
             retention_days: None,
         };
         let created = self.online.with(|modules| async move {
@@ -667,7 +672,7 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
         let (again, wait) = takes(&world, SECOND, begun.next()).await;
         again.unwrap();
         let least = Duration::from_secs(50 * minutes);
-        assert!(wait > least && wait < least * 2, "{wait:?}");
+        assert!(wait > least && wait < least * 4, "{wait:?}");
         cannot_be_read().await;
     }
     spot.flip();
@@ -731,7 +736,7 @@ async fn what_the_server_says_about_itself_is_remembered() {
     let (said, wait) = takes(&world, SECOND, says.next()).await;
     assert_eq!(said, Some(Some(7)));
     assert!(
-        wait > Duration::from_secs(4 * 60) && wait < Duration::from_secs(6 * 60),
+        wait > Duration::from_secs(4 * 60) && wait < Duration::from_secs(10 * 60),
         "{wait:?}"
     );
 

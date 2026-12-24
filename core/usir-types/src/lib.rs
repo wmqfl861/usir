@@ -75,7 +75,7 @@ pub use conversation::ConversationBackend;
 pub use crypto::{CryptoGateway, DeviceKey, MasterKey};
 pub use error::{ErrorKind, ErrorParams, Result, UsirError};
 pub use identity::IdentityProvider;
-pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, UserId};
+pub use ids::{ConversationId, DeviceId, EventId, MessageId, RoomId, RoomKeyId, UserId};
 pub use lifecycle::{AppLifecycle, LifecycleState};
 pub use matrix::{Devices, MatrixGateway};
 pub use push::{PushRules, Pushers};
