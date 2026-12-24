@@ -473,10 +473,7 @@ impl Core {
                 }
             }
         }
-        let rule = KeyRule::Direct {
-            peer: chat.peer.clone(),
-            master_key: chat.registration.master_key.clone(),
-        };
+        let rule = chat.key_rule();
         // Setting the same rule again would repeat its alerts.
         if self.deps.matrix.key_rule(&chat.room_id).as_ref() != Some(&rule)
             && self.deps.matrix.set_key_rule(&chat.room_id, rule).await.is_err()

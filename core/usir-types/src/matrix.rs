@@ -1796,6 +1796,10 @@ pub trait EventReader: Send + Sync {
     /// the caller to compare with the rule. Fails with `Unauthorized` when
     /// the server does not take the session any more.
     async fn event(&self, room: &RoomId, event: &EventId, rule: &KeyRule) -> Result<RoomEvent>;
+
+    /// The name of `user` in `room` as the server has it now, for somebody
+    /// whom the app does not know yet. `None` when they have none there.
+    async fn member_name(&self, room: &RoomId, user: &UserId) -> Result<Option<String>>;
 }
 
 #[cfg(test)]

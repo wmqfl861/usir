@@ -3425,7 +3425,7 @@ pub async fn recovery_restores_cross_signing_on_a_new_device(harness: &dyn Matri
     assert_eq!(recovery_state(&alice).await, RecoveryState::Disabled);
     assert!(!takes_passphrase(&alice).await, "nothing recovers it yet");
     let secret = passphrase("correct horse battery staple");
-    alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
+    let key = alice.crypto.enable_recovery(&secret).await.expect("enable recovery");
     assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
     assert!(takes_passphrase(&alice).await);
     let master_key = alice.crypto.own_cross_signing().await.expect("own state").master_key;
@@ -3457,6 +3457,15 @@ pub async fn recovery_restores_cross_signing_on_a_new_device(harness: &dyn Matri
     assert!(after.has_private_keys);
     assert!(after.device_signed);
     assert_eq!(held_master_key(&second).await, master_key);
+
+    // So does the key that the passphrase was made into.
+    let third = harness.new_device(&alice).await;
+    let outcome = third.crypto.recover(&RecoverySecret::Key(key)).await;
+    assert_eq!(
+        outcome.expect("recover with the key"),
+        RecoveryOutcome::WithoutKeyBackup
+    );
+    assert_eq!(held_master_key(&third).await, master_key);
 }
 
 /// A generated recovery key, in Matrix's format, opens secret storage with

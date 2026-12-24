@@ -82,7 +82,8 @@ pub(crate) fn sync_items(
 
     for (room_id, joined) in &response.rooms.joined {
         let all_members = followed.contains(room_id);
-        items.extend(gap_item(room_id, &joined.timeline, since.filter(|_| all_members)));
+        let to = since.filter(|_| all_members);
+        items.extend(gap_item(room_id, &joined.timeline, to, &response.next_batch));
         let timeline = &joined.timeline.events;
         let (before, after) = state_items(own_user, room_id, &joined.state, timeline, all_members);
         items.extend(before);
@@ -105,7 +106,8 @@ pub(crate) fn sync_items(
 
     for (room_id, left) in &response.rooms.left {
         let all_members = followed.contains(room_id);
-        items.extend(gap_item(room_id, &left.timeline, since.filter(|_| all_members)));
+        let to = since.filter(|_| all_members);
+        items.extend(gap_item(room_id, &left.timeline, to, &response.next_batch));
         let timeline = &left.timeline.events;
         let (before, after) = state_items(own_user, room_id, &left.state, timeline, all_members);
         items.extend(before);
@@ -143,22 +145,19 @@ pub(crate) fn sync_items(
     items
 }
 
-/// What the sync left out of a room before `timeline`, up to the token `to`,
-/// or without one to the beginning of the room.
+/// What a sync that ended at the token `end` left out of a room before
+/// `timeline`, up to the token `to`, or without one to the beginning of the
+/// room.
 ///
 /// Synapse calls the timeline of a room that is new to the account limited
 /// also when it has everything.
-fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>) -> Option<SyncItem> {
-    let from = timeline.prev_batch.clone().filter(|_| timeline.limited)?;
+fn gap_item(room_id: &OwnedRoomId, timeline: &Timeline, to: Option<&str>, end: &str) -> Option<SyncItem> {
+    let gap = Gap::left_by(timeline, to, end)?;
     let first = timeline.events.first().map(TimelineEvent::raw);
     let first_type = first.and_then(|event| event.get_field::<String>("type").ok()?);
     if first_type.as_deref() == Some("m.room.create") {
         return None;
     }
-    let gap = Gap {
-        from,
-        to: to.map(ToOwned::to_owned),
-    };
     Some(SyncItem::Gap {
         room_id: RoomId::new(room_id.as_str()),
         gap: gap.to_text(),
@@ -601,7 +600,10 @@ mod tests {
     fn a_limited_timeline_leaves_a_gap_before_it() {
         let room = owned_room_id!("!a:hs1.usir.test");
         let of_sync = |timeline: Timeline, joined: bool, followed: bool| {
-            let mut response = SyncResponse::default();
+            let mut response = SyncResponse {
+                next_batch: "s2".to_owned(),
+                ..Default::default()
+            };
             let state = state(vec![sent("$1", "m.room.topic", Some(""))]);
             if joined {
                 let update = JoinedRoomUpdate {
@@ -634,7 +636,10 @@ mod tests {
             assert_eq!(up_to_the_last_sync[0], r#"gap {"from":"p1","to":"s1"}"#);
             assert_eq!(up_to_the_last_sync[1..], rest);
             let up_to_the_beginning = of_sync(limited(message()), joined, false);
-            assert_eq!(up_to_the_beginning[0], r#"gap {"from":"p1","to":null}"#);
+            assert_eq!(
+                up_to_the_beginning[0],
+                r#"gap {"from":"s2","known":["$2","$3"],"to":null}"#
+            );
             assert_eq!(up_to_the_beginning[1..], rest);
         }
         let complete = Timeline {

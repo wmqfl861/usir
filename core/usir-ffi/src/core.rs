@@ -15,11 +15,12 @@ use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock, backup_files};
 use usir_notify::push::{Gateway, Registration};
-use usir_types::{Clock, LifecycleState, NetworkState, Rng, SecretStore, ServerApi, UsirError};
+use usir_types::{AppLifecycle, Clock, LifecycleState, NetworkState, Rng, RoomId, SecretStore, ServerApi, UsirError};
 use usir_update::{Installed, Updates};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
 use crate::communities::notices::notices;
+use crate::conversation::OnScreen;
 use crate::frb_generated::{SseEncode, StreamSink};
 use crate::measure::Measurements;
 use crate::session;
@@ -44,6 +45,8 @@ pub(crate) struct Core {
     /// `online.with` for a call, `online.follow` for a stream, which
     /// [`Self::forward`] hands to the app.
     pub(crate) online: Online,
+    /// The conversations whose pages are open.
+    pub(crate) on_screen: OnScreen,
     /// The settings that belong to the phone.
     pub(crate) phone_file: PhoneFile,
     pub(crate) clock: Arc<dyn Clock>,
@@ -104,6 +107,7 @@ impl Core {
             updates: OnceCell::new(),
             phone,
             online,
+            on_screen: OnScreen::default(),
             phone_file,
             clock,
             rng,
@@ -175,9 +179,16 @@ impl Core {
         self.phone.set_network(network.into());
     }
 
+    /// Whether the user is in the private chat or the channel in `room` right
+    /// now: the app is in front, and has its page open.
+    #[cfg_attr(not(test), expect(dead_code, reason = "WP9 asks before it shows a notification"))]
+    pub(crate) fn is_on_screen(&self, room: &RoomId) -> bool {
+        self.phone.current() == LifecycleState::Foreground && self.on_screen.has(room)
+    }
+
     #[cfg(test)]
     pub(crate) fn host_state(&self) -> (LifecycleState, NetworkState) {
-        use usir_types::{AppLifecycle, Connectivity};
+        use usir_types::Connectivity;
         (AppLifecycle::current(&self.phone), Connectivity::current(&self.phone))
     }
 }

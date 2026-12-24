@@ -7,7 +7,9 @@ import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
 import 'package:usir_app/shell/system_services.dart';
@@ -274,6 +276,50 @@ void main() {
       answer = (_) => page.name;
       expect(await services().openLoginPage('https://a.example'), page);
     }
+    expect(calls.last.arguments, {
+      'url': 'https://a.example',
+      'website': UsirConstants.websiteDomain,
+    });
+  });
+
+  group('the dialog of a service', () {
+    Future<ServiceAnswer> logIn(LoginService service) =>
+        services().logInToService(service, nonce: 'n-1');
+
+    test('gives a token that is made out to the servers', () async {
+      answer = (_) => {'token': 'e30.e30.AA'};
+      for (final service in LoginService.values) {
+        expect(
+          await logIn(service),
+          isA<ServiceToken>().having((it) => it.idToken, 'it', 'e30.e30.AA'),
+        );
+      }
+      final [google, apple] = calls;
+      expect(google.method, 'logInToGoogle');
+      expect(google.arguments, {
+        'clientId': UsirConstants.googleWebClientId,
+        'nonce': 'n-1',
+      });
+      expect(apple.method, 'logInToApple');
+      expect(apple.arguments, 'n-1');
+    });
+
+    test('was closed by the user', () async {
+      answer = (_) => 'closed';
+      expect(await logIn(LoginService.google), isA<ServiceClosed>());
+    });
+
+    test('does not work here, for whatever reason', () async {
+      for (final failing in <Object? Function(MethodCall)>[
+        (_) => 'none',
+        (_) => null,
+        (_) => throw PlatformException(code: 'error'),
+        (_) => throw MissingPluginException(),
+      ]) {
+        answer = failing;
+        expect(await logIn(LoginService.apple), isA<NoServiceComponent>());
+      }
+    });
   });
 
   test('a link that opened the app waits until somebody listens', () async {

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use usir_security::b64;
+use usir_store::ArchiveConfig;
 use usir_types::matrix::{Device, Session};
 use usir_types::server_api::ServerAddress;
 use usir_types::{Result, Rng, SecretBytes, SecretStore, UsirError};
@@ -65,6 +66,9 @@ pub struct KeptLogin {
     pub store_dir: PathBuf,
     /// What they are encrypted with.
     pub store_key: Zeroizing<[u8; 32]>,
+    /// Where the account's messages are, for whoever looks something up
+    /// there ([`SqlArchive::open_to_read`](usir_store::SqlArchive::open_to_read)).
+    pub archive: ArchiveConfig,
 }
 
 /// Reads what this phone is logged in with, for whoever looks at a message
@@ -92,6 +96,7 @@ pub async fn kept_login(data_dir: &Path, secrets: &Arc<dyn SecretStore>) -> Resu
         session,
         store_dir: places.dir(&stores),
         store_key,
+        archive: places.archive(&Place::new(Kind::Archive, &entry.archive)),
     }))
 }
 

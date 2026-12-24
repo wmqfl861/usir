@@ -7,8 +7,9 @@
 //! leaves in the clear because the server hides that a room is encrypted, a
 //! sync can be given up as long as nothing of the answer is there, rooms
 //! that the server's list no longer has are gone, a sync brings no more than
-//! this device needs, members whom only the whole list of a room names are
-//! known, and a list that comes late or not at all does no harm.
+//! this device needs, what it leaves out of a new room can be had in full,
+//! members whom only the whole list of a room names are known, and a list
+//! that comes late or not at all does no harm.
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -25,7 +26,8 @@ use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
 use usir_types::matrix::{
-    CreateRoom, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, codes,
+    CreateRoom, GapPage, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, TimelineGap,
+    codes,
 };
 use usir_types::room_creation::created_room_id;
 use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError};
@@ -978,13 +980,16 @@ impl Question {
     }
 }
 
-/// A homeserver with one room, for a client that asks who is in it.
+/// A homeserver with one room, for a client that asks who is in it, or what
+/// was there before.
 struct Members {
     sync: Arc<Question>,
     /// For all members.
     list: Arc<Question>,
     /// For a single one.
     one: Arc<Question>,
+    /// For what was there before.
+    page: Arc<Question>,
     clock: Arc<ManualClock>,
     client: MatrixClient,
     _server: TestServer,
@@ -993,13 +998,15 @@ struct Members {
 
 impl Members {
     async fn new() -> Self {
-        let [sync, list, one] = [(); 3].map(|()| Arc::new(Question::new()));
-        let (to_sync, to_list, to_one) = (sync.clone(), list.clone(), one.clone());
+        let [sync, list, one, page] = [(); 4].map(|()| Arc::new(Question::new()));
+        let (to_sync, to_list, to_one, to_page) = (sync.clone(), list.clone(), one.clone(), page.clone());
         let writes = move |request: &str, stream: &mut TcpStream| {
             let (status, body) = if request.contains("/members") {
                 to_list.answers(request)
             } else if request.contains("/state/m.room.member/") {
                 to_one.answers(request)
+            } else if request.contains("/messages") {
+                to_page.answers(request)
             } else if request.contains("/sync") {
                 to_sync.answers(request)
             } else if request.contains("/join") {
@@ -1020,6 +1027,7 @@ impl Members {
             sync,
             list,
             one,
+            page,
             clock,
             client,
             _server: server,
@@ -1426,6 +1434,67 @@ fn nobody_is_a_stranger_before_the_list_of_the_space_is_there() {
         assert_eq!(test.list.times(), 1);
         assert_eq!(strangers(no_news("s4")).await, [MALLORY]);
         assert_eq!(test.list.times(), 3, "both once more, before anybody hears of it");
+    });
+}
+
+/// Of a room that is new to this device a sync gives the latest events by
+/// their place in the room, and the token before them goes by when the server
+/// got them: what it fetched from another server can be on either side
+/// (#1135). So the client asks from the end of the sync on, and gives what the
+/// sync did not. Between two syncs the token is right.
+#[test]
+fn what_a_new_room_lacks_is_all_that_its_sync_did_not_give() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let message = |id: &str| {
+            json!({
+                "type": "m.room.message", "sender": BOB, "event_id": id, "room_id": "!room:example.org",
+                "origin_server_ts": 1, "content": { "msgtype": "m.text", "body": "Hi" },
+            })
+        };
+        let limited = |token: &str, events: &[Value]| {
+            let timeline = json!({ "events": events, "limited": true, "prev_batch": format!("before {token}") });
+            sync_with(token, json!({ "timeline": timeline }))
+        };
+        let gap_of = async |answer: String| match test.takes(answer).await.into_iter().next() {
+            Some(SyncItem::Gap { gap, .. }) => gap,
+            other => panic!("no gap ahead of everything: {other:?}"),
+        };
+        // The next page, from the latest event back: the places it is asked
+        // between, what comes of it, and what is left.
+        let fill = async |gap: &TimelineGap, end: Option<&str>, events: &[Value]| {
+            let answer = json!({ "start": "s", "end": end, "chunk": events });
+            test.page.gets(200, answer.to_string());
+            let page = test.client.fill_gap(&Members::room(), gap, 100).await;
+            let GapPage { events, left } = page.expect("fill the gap");
+            let asked = test.page.asked.lock().expect("the pages");
+            let url = asked.last().expect("a page");
+            let of_url = |name: &str| {
+                let mut pairs = url.query_pairs().filter(|(this, _)| this == name);
+                pairs.next().map(|(_, value)| value.into_owned())
+            };
+            let events: Vec<String> = events.iter().map(|event| event.event_id.to_string()).collect();
+            ((of_url("from"), of_url("to")), events, left)
+        };
+        let from = |token: &str, to: Option<&str>| (Some(token.to_owned()), to.map(ToOwned::to_owned));
+
+        let came = member(ALICE, "$5", "join");
+        let gap = gap_of(limited("s1", &[message("$3"), came.clone()])).await;
+        // The server has fetched one more in the meantime.
+        let (places, events, left) = fill(&gap, Some("e1"), &[came, message("$4")]).await;
+        assert_eq!((places, events), (from("s1", None), vec!["$4".to_owned()]));
+        let left = left.expect("there is more");
+        let (places, events, left) = fill(&left, Some("e2"), &[message("$3")]).await;
+        assert_eq!((places, events), (from("e1", None), Vec::new()));
+        let left = left.expect("there is more");
+        let (places, events, left) = fill(&left, None, &[message("$2"), message("$1")]).await;
+        assert_eq!(places, from("e2", None));
+        assert_eq!((events, left), (vec!["$1".to_owned(), "$2".to_owned()], None));
+
+        let gap = gap_of(limited("s2", &[message("$8")])).await;
+        let (places, events, _) = fill(&gap, None, &[message("$7"), message("$6")]).await;
+        assert_eq!(places, from("before s2", Some("s1")));
+        assert_eq!(events, ["$6", "$7"]);
     });
 }
 

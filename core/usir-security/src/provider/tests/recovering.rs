@@ -144,6 +144,27 @@ fn what_was_set_last_brings_everything_back() {
     });
 }
 
+/// Making a key from a password is slow by design, and the user waits for
+/// it: it happens once to look whether the password opens an identity from
+/// before a reset, and once to set it.
+#[test]
+fn a_password_is_made_into_a_key_twice() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = alices_phone(&setup, 1405).await;
+        // The first starts the key backup too.
+        for password in [OTHER_PASSWORD, PASSWORD, PASSWORD] {
+            alice.identity.set_recovery(password).await.unwrap();
+            assert_eq!(
+                harness.network.derivations(),
+                ["cross_signing_master_secret", "enable_recovery"]
+            );
+        }
+        brings_back(&setup, &alice, PASSWORD, &[], "with the key").await;
+    });
+}
+
 /// A connection that breaks at any request, whether or not the server still
 /// heard of it, leaves the user with something that brings everything back:
 /// once it is set, again with the same or with another one.

@@ -604,7 +604,7 @@ impl CryptoGateway for Seen {
         self.home.default_recovery_key_id().await
     }
 
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         self.home.enable_recovery(secret).await
     }
 

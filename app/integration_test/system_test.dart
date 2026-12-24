@@ -83,14 +83,26 @@ void main() {
     expect(await system.openInBrowser('intent://example.org'), isFalse);
     expect(await system.openInBrowser('https://example.org/'), isTrue);
     await user('see-browser');
-    expect(
-      await system.openLoginPage('https://example.org/'),
-      LoginPage.opened,
-    );
-    // The answer closes the page.
+    final login = system.openLoginPage('https://example.org/');
+    // The script's link closes the page. A browser with Auth Tab tells only
+    // then that there is no answer.
     await user('log-in');
+    expect(await login, isNot(LoginPage.noBrowser));
     expect(await system.openAppSettings(), isTrue);
     await user('see-settings');
+  });
+
+  phoneTest('a browser that hands the answer of a login over', (tester) async {
+    await user('change-browser');
+    Future<LoginPage> open(String page) =>
+        system.openLoginPage('https://login.example/$page');
+    expect(await open('closed'), LoginPage.closed);
+    expect(await open('done'), LoginPage.opened);
+    expect(await nextLink(), 'https://usir.example/oidc#state=auth-tab');
+    // When it cannot tell that the website is this app's, a tab is the way.
+    expect(await open('not-ours'), LoginPage.opened);
+    expect(await nextLink(), 'usir://oidc#state=tab');
+    await user('change-browser-back');
   });
 
   phoneTest('what screenshots and recent apps show', (tester) async {

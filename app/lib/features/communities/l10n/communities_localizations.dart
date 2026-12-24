@@ -171,7 +171,7 @@ abstract class CommunitiesLocalizations {
   /// **'没有名字的社群'**
   String get communitiesNameless;
 
-  /// What screen readers say for the number of unread messages of a community.
+  /// What screen readers say for the number of unread messages of a community, and at the Communities tab for how much waits there.
   ///
   /// In zh, this message translates to:
   /// **'{count} 条未读'**

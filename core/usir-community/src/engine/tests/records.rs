@@ -81,3 +81,27 @@ async fn communities_of_the_past_can_be_seen_too() {
     let kept = kept_by(&bob).await;
     assert_eq!(kept.communities(c.clock.now()), [view]);
 }
+
+/// Whoever tells the user of one message reads only the one community, and
+/// finds the same names there.
+#[tokio::test]
+async fn one_community_can_be_read_by_itself() {
+    for mode in ["open", "approval"] {
+        let c = Community::new(mode).await;
+        let bob = c.joined("bob").await;
+        let kept = KeptCommunity::read(&*bob.archive, &c.space).await.unwrap().unwrap();
+        let view = bob.view(&c);
+        assert_eq!(kept.name(), Some(&*view.name));
+        assert_eq!(view.channels.len(), c.rooms.len());
+        for channel in view.channels {
+            let room = channel.room.unwrap();
+            assert_eq!(kept.channel_name(&room), Some(&*channel.name));
+        }
+        assert_eq!(kept.is_unencrypted(), mode == "open");
+
+        let elsewhere = RoomId::new("!elsewhere");
+        assert_eq!(kept.channel_name(&elsewhere), None);
+        let there = KeptCommunity::read(&*bob.archive, &elsewhere).await.unwrap();
+        assert!(there.is_none());
+    }
+}

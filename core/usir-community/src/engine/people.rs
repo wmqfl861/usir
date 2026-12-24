@@ -27,7 +27,7 @@ const KEPT_AVATAR: usize = 512;
 pub(super) struct Person {
     v: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
+    pub(super) name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     avatar: Option<String>,
 }
@@ -48,13 +48,23 @@ impl Person {
     }
 }
 
+fn person_key(space: &RoomId, user: &UserId) -> String {
+    format!("{PERSON_PREFIX}{space}/{user}")
+}
+
 /// Puts `value` into the archive for `user`, or takes them out of it.
 pub(super) fn set_person(space: &RoomId, user: &UserId, value: Option<Vec<u8>>) -> Mutation {
     Mutation::SetRecord {
         module: ARCHIVE_MODULE.to_owned(),
-        key: format!("{PERSON_PREFIX}{space}/{user}"),
+        key: person_key(space, user),
         value,
     }
+}
+
+/// What `archive` has of one of them.
+pub(super) async fn read_person(archive: &dyn Archive, space: &RoomId, user: &UserId) -> Result<Option<Person>> {
+    let person = archive.record(ARCHIVE_MODULE, &person_key(space, user)).await?;
+    Ok(person.and_then(|bytes| from_record(&bytes)))
 }
 
 /// Puts the people that `archive` has into their `communities`.

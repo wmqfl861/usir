@@ -82,6 +82,8 @@ struct Inner {
     lost_message: Option<Result<ToDeviceReport>>,
     /// The requests of the devices, by the name of the call.
     requests: Vec<&'static str>,
+    /// Those that got a password, and so make a key from it.
+    derivations: Vec<&'static str>,
     /// How many requests get their answer before one does not, and whether
     /// the server does what that one asks for.
     breaks: Option<(usize, bool)>,
@@ -199,6 +201,11 @@ impl Network {
     /// The requests since the last call.
     pub(super) fn requests(&self) -> Vec<&'static str> {
         std::mem::take(&mut self.lock().requests)
+    }
+
+    /// Those that made a key from a password since the last call.
+    pub(super) fn derivations(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.lock().derivations)
     }
 
     /// The connection breaks after `answered` more requests: the next one
@@ -514,6 +521,13 @@ impl Keys {
         self.fails.lock().unwrap().clone().map_or(Ok(()), Err)
     }
 
+    /// `request` opens secret storage with `secret`.
+    fn derives(&self, request: &'static str, secret: &RecoverySecret) {
+        if matches!(secret, RecoverySecret::Passphrase(_)) {
+            self.network.lock().derivations.push(request);
+        }
+    }
+
     fn peer(&self, peer: PeerCrossSigning) -> PeerCrossSigning {
         PeerCrossSigning {
             master_key: peer.master_key.map(|name| self.network.master_key(&name)),
@@ -586,16 +600,19 @@ impl CryptoGateway for Keys {
     }
 
     async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        self.derives("opens_recovery_key", secret);
         let opens = self.device.opens_recovery_key(secret);
         self.network.request("opens_recovery_key", opens).await
     }
 
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
+        self.derives("enable_recovery", secret);
         let enabled = self.device.enable_recovery(secret);
         self.network.request("enable_recovery", enabled).await
     }
 
     async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
+        self.derives("recover", secret);
         let recovered = async {
             self.opened("recover").await?;
             self.device.recover(secret).await
@@ -604,6 +621,7 @@ impl CryptoGateway for Keys {
     }
 
     async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        self.derives("reset_key_backup", recovery);
         let reset = self.device.reset_key_backup(recovery);
         self.network.request("reset_key_backup", reset).await
     }
@@ -618,6 +636,7 @@ impl CryptoGateway for Keys {
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
+        self.derives("secret", recovery);
         let secret = async {
             self.reads.fetch_add(1, Ordering::Relaxed);
             self.opened("secret").await?;
@@ -627,6 +646,7 @@ impl CryptoGateway for Keys {
     }
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
+        self.derives("set_secret", recovery);
         let stored = async {
             self.opened("set_secret").await?;
             if self.refuses_secrets.load(Ordering::Relaxed) {
@@ -642,6 +662,7 @@ impl CryptoGateway for Keys {
     }
 
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
+        self.derives("cross_signing_master_secret", recovery);
         let secret = async {
             self.opened("cross_signing_master_secret").await?;
             if self.device.cross_signing_master_secret(recovery).await?.is_none() {
@@ -709,7 +730,8 @@ impl CryptoGateway for Keys {
         self.device.accept_verification(id).await
     }
 
-    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
+        self.derives("create_default_recovery_key", secret);
         let created = self.device.create_default_recovery_key(secret);
         self.network.request("create_default_recovery_key", created).await
     }
@@ -731,6 +753,7 @@ impl CryptoGateway for Keys {
     }
 
     async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        self.derives("store_cross_signing_keys", recovery);
         let name = self.network.name(master_key);
         let stored = self.device.store_cross_signing_keys(recovery, &name);
         self.network.request("store_cross_signing_keys", stored).await
