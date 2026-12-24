@@ -11,6 +11,13 @@ export type ReportOutcome = "no_action" | "action_taken" | "invalid";
 
 export const REPORT_OUTCOMES: readonly ReportOutcome[] = ["no_action", "action_taken", "invalid"];
 
+/** public-governance.yaml ReportId: the number that the app shows to who reported. */
+const REPORT_ID_RE = /^r_[A-Za-z0-9_-]{22}$/;
+
+export function validReportId(value: string): boolean {
+  return REPORT_ID_RE.test(value);
+}
+
 /** ReportedTarget; a private chat's room goes when the content is deleted. */
 export type ReportTarget =
   | { kind: "community"; community: { server_name: string; space_id: string } }

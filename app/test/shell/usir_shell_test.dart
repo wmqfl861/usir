@@ -14,6 +14,7 @@ import 'package:usir_app/shell/usir_shell.dart';
 import '../scenarios/email_sign_up.dart';
 import '../scenarios/first_start.dart';
 import '../scenarios/key_sign_up.dart';
+import '../scenarios/log_out.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 
@@ -28,13 +29,28 @@ void main() {
     await threeTabs(tester, MockUsirApp(phone: MockPhone.regular()));
   });
 
-  testWidgets('signs up and goes through the three tabs', (tester) async {
+  testWidgets('signs up, goes through the three tabs and logs out', (
+    tester,
+  ) async {
     await emailSignUp(
       tester,
       MockUsirApp(),
       address: 'me@example.org',
       code: () async => MockCodeCheck.code,
     );
+    await logOutAndDelete(tester);
+  });
+
+  testWidgets('signs up on a self-hosted server', (tester) async {
+    await emailSignUp(
+      tester,
+      MockUsirApp(),
+      server: 'usir.test',
+      address: 'me@example.org',
+      code: () async => MockCodeCheck.code,
+    );
+    await tapWhenFound(tester, find.byKey(const Key('tab.me')));
+    await pumpUntilFound(tester, find.text('账号在 usir.test'));
   });
 
   testWidgets('signs up with a key identity and goes through the three tabs', (
