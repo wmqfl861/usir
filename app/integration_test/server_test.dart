@@ -4,8 +4,8 @@
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
 // its backup, changes settings, sets up the encryption anew, comes back with a
-// backup file, logs out and deletes accounts, the same scenarios as in
-// smoke_test.dart.
+// backup file, changes phones, logs out and deletes accounts, the same
+// scenarios as in smoke_test.dart.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -20,6 +20,7 @@ import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/main.dart' show openCore;
 
 import '../test/scenarios/back_up.dart';
+import '../test/scenarios/change_phones.dart';
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
@@ -77,6 +78,17 @@ void main() {
     await backUp(tester);
     await logOutAndDelete(tester);
     await logInWithBackup(tester);
+    // The app keeps the key of the account where the phone has only one place
+    // for it. A computer has one for each app.
+    if (!Platform.isAndroid) {
+      await changePhones(
+        tester,
+        core: core,
+        other: (await tester.runAsync(_open))!,
+        words: words,
+        server: devServer,
+      );
+    }
     await deleteKeyIdentity(tester);
   });
 
@@ -95,9 +107,14 @@ void main() {
   });
 }
 
-/// Opens the core library built for this machine, on a directory of its own.
+/// Loads the core library built for this machine and opens it.
 Future<UsirApp> _openHere() async {
   await loadHostCore();
+  return _open();
+}
+
+/// Opens the core library on a directory of its own, as on a phone of its own.
+Future<UsirApp> _open() async {
   final dir = await _newDirectory();
   return UsirApp.open(
     config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),

@@ -29,7 +29,8 @@ fn app_group() -> String {
 /// it is installed again.
 const SERVICE: &str = "org.usir.core";
 
-/// `errSecItemNotFound`.
+/// `errSecItemNotFound`. iOS also says this of an item that is damaged, and
+/// lets a new one take its place; so nothing here is [`codes::LOST`].
 const NOT_FOUND: i32 = -25300;
 
 /// `errSecInteractionNotAllowed`: the phone is locked.

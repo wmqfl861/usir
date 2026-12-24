@@ -336,6 +336,7 @@ fn what_came_before_an_import_comes_from_the_server_again() {
             .await
             .expect("the identity of the account");
         old.matrix.log_out().await.expect("log the old phone out");
+        bob.knows(&new).await;
         let id = bob.send(&chat, "to the new phone").await;
         bob.until_progress(&chat, &[Progress::Sent]).await;
         let event = bob.outgoing(&chat, &id).await.events.remove(0);
@@ -532,6 +533,26 @@ impl App {
         }
     }
 
+    /// Waits until this phone knows `device`, and that the identity of its
+    /// account vouches for it. Nothing that is sent before can be read there.
+    async fn knows(&self, device: &Phone) {
+        let device_id = device.matrix.session().expect("logged in").device_id;
+        let deadline = DevClock.now().saturating_add(STEP);
+        loop {
+            let known = self.phone.matrix.devices(&device.id).await.expect("the devices");
+            let mut known = known.iter().filter(|known| known.device_id == device_id);
+            if known.any(|known| known.signed_by.is_some()) {
+                return;
+            }
+            assert!(
+                DevClock.now() < deadline,
+                "{} waited {STEP:?} for {device_id}",
+                self.phone.id
+            );
+            DevClock.sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn send(&self, chat: &ConversationId, body: &str) -> MessageId {
         let sent = self.engine.send(chat, text(body), None).await;
         sent.expect("the engine takes the message")
@@ -634,19 +655,22 @@ impl App {
         }
     }
 
-    /// Waits until this side's server has nothing left of what an event says.
+    /// Waits until this side's server has the event, and nothing left of what
+    /// it says.
     async fn deleted(&self, chat: &ConversationId, event: &str) {
         let room = encode(room_of(chat).as_str());
         let path = format!("/_matrix/client/v3/rooms/{room}/event/{}", encode(event));
         let deadline = DevClock.now().saturating_add(STEP);
         loop {
-            let event = self.phone.server.get_json(&path, &self.phone.token()).await;
-            if event.expect("the event is there")["content"] == json!({}) {
-                return;
+            match self.phone.server.get_json(&path, &self.phone.token()).await {
+                Ok(event) if event["content"] == json!({}) => return,
+                Ok(_) => {}
+                // The other server has not passed it on yet.
+                Err(error) => assert_eq!(error.kind, ErrorKind::NotFound, "{path}: {error:?}"),
             }
             assert!(
                 DevClock.now() < deadline,
-                "the server of {} still has {path}",
+                "the server of {} still has {path}, or never got it",
                 self.phone.id
             );
             DevClock.sleep(Duration::from_millis(200)).await;

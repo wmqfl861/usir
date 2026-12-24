@@ -54,6 +54,18 @@ PY
 # other formats.
 photos() { find "$(xcrun simctl getenv "$simulator" SIMULATOR_SHARED_RESOURCES_DIRECTORY)/Media/DCIM" -iname '*.png' | wc -l; }
 
+# The app's process, nothing when it has none.
+process() {
+  xcrun simctl spawn "$simulator" launchctl list |
+    awk -v job="UIKitApplication:$app" 'index($3, job) == 1 && $1 > 0 { print $1 }'
+}
+
+# As if the user had allowed the app what it asks for.
+allow() {
+  xcrun simctl privacy "$simulator" grant microphone "$app"
+  xcrun simctl privacy "$simulator" grant photos-add "$app"
+}
+
 do_step() {
   local red green blue
   case "$1" in
@@ -66,6 +78,15 @@ do_step() {
     stay-away)
       xcrun simctl launch "$simulator" com.apple.Preferences
       sleep 45
+      if [ -z "$(process)" ]; then
+        [ -z "$(find ~/Library/Logs/DiagnosticReports -name 'Runner-*' -mmin -3)" ] || fail 'the app has crashed'
+        ended=yes
+        echo 'the system has ended the app:'
+        xcrun simctl spawn "$simulator" log show --last 2m --style compact \
+          --predicate "process == 'runningboardd' AND eventMessage CONTAINS '$app'" |
+          grep -i -E 'terminat|timeout|permitted|expir' | tail -n 20 || true
+        return
+      fi
       xcrun simctl launch "$simulator" "$app"
       ;;
     see-photo)
@@ -84,31 +105,45 @@ do_step() {
   esac
 }
 
-xcrun simctl privacy "$simulator" grant microphone "$app"
-xcrun simctl privacy "$simulator" grant photos-add "$app"
 # As if the user had answered "Open in U社?" for links from simctl before.
 xcrun simctl spawn "$simulator" defaults write com.apple.launchservices.schemeapproval \
   'com.apple.CoreSimulator.CoreSimulatorBridge-->usir' "$app"
 photos="$(photos)"
-# No steps from an earlier run.
-: >"$log"
-(cd "$root/app" && exec ../tools/ci/device-test.sh "$simulator" integration_test/system_ios_test.dart "$log") &
-test=$!
-done=0
-while kill -0 "$test" 2>/dev/null; do
-  step="$(grep -o "USIR_STEP $((done + 1)) [a-z-]*" "$log" 2>/dev/null | head -n 1 | cut -d ' ' -f 3 || true)"
-  if [ -z "$step" ]; then
-    sleep 0.5
-    continue
-  fi
-  done=$((done + 1))
-  echo "step $done: $step"
-  do_step "$step"
-  touch "$(xcrun simctl get_app_container "$simulator" "$app" data)/tmp/usir-step-$done"
+# Also the simulator ends an app that has the system wait and does not say within
+# half a minute that it is done. When the computer is too busy for the app to do
+# anything, that is not the app's fault: then all of it once more.
+for _ in 1 2; do
+  ended=
+  # No steps from an earlier run.
+  : >"$log"
+  (cd "$root/app" && exec ../tools/ci/device-test.sh "$simulator" integration_test/system_ios_test.dart "$log") &
+  test=$!
+  done=0
+  while kill -0 "$test" 2>/dev/null; do
+    # The test before this one took its app off the simulator, and what the user
+    # had allowed that app goes too, now and then only a while later. So until
+    # this app is there, again and again; afterwards it could end the app.
+    if ! grep -q 'simctl install' "$log"; then
+      allow
+      sleep 5
+      continue
+    fi
+    step="$(grep -o "USIR_STEP $((done + 1)) [a-z-]*" "$log" 2>/dev/null | head -n 1 | cut -d ' ' -f 3 || true)"
+    if [ -z "$step" ]; then
+      sleep 0.5
+      continue
+    fi
+    done=$((done + 1))
+    echo "step $done: $step"
+    do_step "$step"
+    [ -z "$ended" ] || continue
+    touch "$(xcrun simctl get_app_container "$simulator" "$app" data)/tmp/usir-step-$done"
+  done
+  status=0
+  wait "$test" || status=$?
+  test=
+  [ -n "$ended" ] || break
 done
-status=0
-wait "$test" || status=$?
-test=
 if [ "$status" -ne 0 ]; then
   echo "error: the test failed, see $log" >&2
   exit "$status"
