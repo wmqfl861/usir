@@ -28186,6 +28186,13 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   /// already, and once the old phone has verified this one
   /// (`SecurityApi::start_verification`).
   ///
+  /// Once this returns, this phone holds the encryption identity, whatever
+  /// becomes of the task, which only fetches the message keys. When that
+  /// fails or the user stops it, the app can call this again without
+  /// `secret`; if it does not, this phone fetches them by itself once it
+  /// has the account. What the server does not have of the account, such as
+  /// a backup of the message keys, is set up anew under the same `secret`.
+  ///
   /// The app says before that this phone will not know whom the user had
   /// confirmed or verified in person: private chats ask again, one by one.
   /// Only a backup file and the old phone bring that along.
@@ -29215,7 +29222,8 @@ class DeviceVerificationImpl extends RustOpaque implements DeviceVerification {
       .crateApiSecurityDeviceVerificationConfirm(that: this, same: same);
 
   /// Where it stands: the current state first, then every change. Ends
-  /// after [`VerificationState::Done`] or [`VerificationState::Ended`].
+  /// after [`VerificationState::Done`] or [`VerificationState::Ended`]. The
+  /// app listens from the start: the phones do not get to the end without.
   Stream<VerificationState> states() =>
       RustLib.instance.api.crateApiSecurityDeviceVerificationStates(that: this);
 }
@@ -30520,8 +30528,8 @@ class TransferTaskImpl extends RustOpaque implements TransferTask {
 
   /// How far it is: the latest progress first, then every update until
   /// the task ends, when the stream closes. `done` and `total` count
-  /// bytes of the file, and when restoring from the server message keys.
-  /// `stage` is
+  /// bytes of the file; restoring from the server counts nothing, and
+  /// `done` stays 0. `stage` is
   ///
   /// - `check`: reading the file through once, before anything of it is
   ///   imported;

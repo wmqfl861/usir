@@ -40,7 +40,7 @@ impl App {
 }
 
 /// `person`, who has an account at Google, logs in with it.
-async fn log_in(server: &SynapseHarness, logins: &Logins, person: &str) {
+pub(super) async fn log_in(server: &SynapseHarness, logins: &Logins, person: &str) {
     let service = LoginService::Google;
     let prompt = logins.start_service_login(&server.address.name, service).await;
     let token = server.dev.id_token(service, person, &prompt.unwrap().nonce).await;

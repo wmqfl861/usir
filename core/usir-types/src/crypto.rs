@@ -190,17 +190,26 @@ pub enum RecoverySecret {
 }
 
 /// Whether the account's secret storage can restore its keys, from what is
-/// stored where; the stored secrets are not decrypted for it.
+/// stored where and what this device holds; the stored secrets are not
+/// decrypted for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryState {
     /// No secret storage this app can use: no default key, or its
     /// description is missing, emptied, or has parameters the app does not
     /// open ([`RecoverySecret`]).
     Disabled,
-    /// The default key holds the three private cross-signing keys, and the
-    /// key of the server's current key backup when there is a key backup.
+    /// The default key holds the three private cross-signing keys and the key
+    /// of the server's current key backup.
     Enabled,
-    /// There is a default key, but it lacks some of them.
+    /// It holds the three private cross-signing keys, but a new device would
+    /// not get back what it needs to read earlier messages: the account has
+    /// no key backup, the default key does not hold the key of that, or this
+    /// device, which holds the account's identity, does not hold it, and so
+    /// backs up its room keys nowhere (another device or the server has
+    /// replaced the one it backed up to).
+    WithoutKeyBackup,
+    /// There is a default key, but it lacks some of the private cross-signing
+    /// keys, so [`CryptoGateway::recover`] restores nothing.
     Incomplete,
 }
 
@@ -834,9 +843,10 @@ pub trait CryptoGateway: Send + Sync {
     /// The app's secret `name`, decrypted with the first key that
     /// `recovery` opens of those the secret has copies under, the default
     /// first, and `None` when it opens only the default key and there is no
-    /// copy under it; errors as [`Self::recover`]. Names are `org.usir.` and
-    /// up to 64 lower-case letters, digits, `.` and `_`, for example
-    /// `org.usir.record_key` (C7 `sealed-record.md`); other names, and
+    /// copy under it; errors as [`Self::recover`], of which
+    /// [`codes::RECOVERY_INCOMPLETE`] says that the copy is damaged. Names are
+    /// `org.usir.` and up to 64 lower-case letters, digits, `.` and `_`, for
+    /// example `org.usir.record_key` (C7 `sealed-record.md`); other names, and
     /// `org.usir.key_rotation` ([`Self::key_rotation_chain`]), fail with
     /// `InvalidInput`.
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {

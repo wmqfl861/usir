@@ -140,6 +140,9 @@ void main() {
       security.dismissAlert(alert: SecurityAlert.recoveryMissing),
       nobody,
     );
+    await expectLater(security.startVerification(), nobody);
+    await expectLater(security.acceptVerification(requestId: 'r'), nobody);
+    await expectLater(security.declineVerification(requestId: 'r'), nobody);
     await expectLater(security.resetIdentity(secret: _password), nobody);
     await expectLater(
       security.contactIdentity(

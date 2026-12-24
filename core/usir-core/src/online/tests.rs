@@ -10,8 +10,10 @@ mod modules;
 mod notices;
 mod profile;
 mod reset;
+mod restoring;
 mod security;
 mod settings;
+mod verifying;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

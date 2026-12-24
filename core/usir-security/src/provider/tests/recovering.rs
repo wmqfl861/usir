@@ -64,17 +64,17 @@ pub(super) async fn brings_back(
     let message = write_message(phone).await;
 
     let new = new_phone(setup, phone, 1999).await;
-    let secret = typed(secret, &new);
-    let recovered = new.client.recover(&secret).await.expect(what);
-    assert_eq!(recovered, RecoveryOutcome::Complete, "{what}");
-    new.identity.receive_record_key(&secret).await.expect(what);
-    assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
+    let restored = new.identity.restore_keys(Some(secret)).await.expect(what);
+    assert_eq!(restored, RecoveryOutcome::Complete, "{what}");
+    let room_keys = new.identity.restore_room_keys().await.expect(what);
+    assert!(room_keys > Some(earlier.len() as u64), "{what}: {room_keys:?}");
     assert_eq!(new.master_key().await, phone.master_key().await, "{what}");
     let opened = new.identity.unseal(CTX, &room, &sealed).await.unwrap();
     assert_eq!(opened, Unsealed::Record(record), "{what}");
     for message in [&[&message], earlier].concat() {
         assert!(reads_message(&new, message).await, "{what}");
     }
+    assert_eq!(new.identity.set_up().await.expect(what), SetUp::Ready, "{what}");
 }
 
 /// `secret` opens nothing of the account of `phone`.
@@ -421,6 +421,9 @@ fn a_newer_record_key_stays() {
             .await
             .unwrap();
         alice.identity.set_recovery(PASSWORD).await.unwrap();
+        let new = new_phone(&setup, &alice, 1461).await;
+        let restored = new.identity.restore_keys(Some(PASSWORD)).await.unwrap();
+        assert_eq!(restored, RecoveryOutcome::Complete);
         let there = alice.client.secret(&secret, RECORD_KEY_SECRET).await.unwrap();
         assert_eq!(there.unwrap().expose(), newer().expose());
     });

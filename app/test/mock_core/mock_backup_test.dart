@@ -496,7 +496,7 @@ void main() {
     );
     final task = await restored.backup().restoreFromServer(secret: _password);
     final report = await task.wait();
-    expect(report.messages, 0);
+    expect((report.conversations, report.messages), (0, 0));
     expect(report.messageKeys, greaterThan(0));
     expect(report.noMessageKeys, isFalse);
     expect(restored.phone.security.value.encryption, EncryptionState.ready);

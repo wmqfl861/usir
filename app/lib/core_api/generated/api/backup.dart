@@ -109,6 +109,13 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// already, and once the old phone has verified this one
   /// (`SecurityApi::start_verification`).
   ///
+  /// Once this returns, this phone holds the encryption identity, whatever
+  /// becomes of the task, which only fetches the message keys. When that
+  /// fails or the user stops it, the app can call this again without
+  /// `secret`; if it does not, this phone fetches them by itself once it
+  /// has the account. What the server does not have of the account, such as
+  /// a backup of the message keys, is set up anew under the same `secret`.
+  ///
   /// The app says before that this phone will not know whom the user had
   /// confirmed or verified in person: private chats ask again, one by one.
   /// Only a backup file and the old phone bring that along.
@@ -252,8 +259,8 @@ abstract class TransferTask implements RustOpaqueInterface {
 
   /// How far it is: the latest progress first, then every update until
   /// the task ends, when the stream closes. `done` and `total` count
-  /// bytes of the file, and when restoring from the server message keys.
-  /// `stage` is
+  /// bytes of the file; restoring from the server counts nothing, and
+  /// `done` stays 0. `stage` is
   ///
   /// - `check`: reading the file through once, before anything of it is
   ///   imported;
@@ -567,14 +574,17 @@ class MissingParts {
 /// The app shows it when it is done, and says so where something is
 /// missing.
 class TransferReport {
-  /// The chats and channels with messages in it.
+  /// The chats and channels with messages in it. When restoring from the
+  /// server the messages come later, as the app opens the conversations;
+  /// this is 0 then, and so is `messages`.
   final int conversations;
 
-  /// The messages. When restoring from the server they come later, as the
-  /// app opens the conversations; this is 0 then.
+  /// The messages.
   final int messages;
 
-  /// The keys that open earlier messages on the server.
+  /// The keys that open earlier messages on the server. When restoring
+  /// from there, only those that this phone did not have yet: once the
+  /// user has verified it with the old phone, that sends some by itself.
   final int messageKeys;
 
   /// Entries that could not be read, or on exporting could not be

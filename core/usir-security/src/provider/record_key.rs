@@ -131,6 +131,8 @@ enum Stored {
     Key(BoundRecordKey),
     /// A newer version of the app wrote it.
     Newer,
+    /// Nobody can read it, although the key that it is under is there.
+    Damaged,
     None,
 }
 
@@ -331,6 +333,8 @@ impl DeviceIdentity {
             }
             Ok(Stored::Key(_) | Stored::None) => return Err(no_record_key()),
             Ok(Stored::Newer) => self.update_needed(memory),
+            // Until this device writes it anew.
+            Ok(Stored::Damaged) => pending(),
             Err(error) if error.code == matrix_codes::RECOVERY_DISABLED => return Err(no_record_key()),
             Err(error) if is_not_readable(&error) => pending(),
             Err(error) => error,
@@ -505,7 +509,10 @@ impl DeviceIdentity {
 
     /// The record key in secret storage under the key that `recovery` opens.
     async fn stored_record_key(&self, recovery: &RecoverySecret) -> Result<Stored> {
-        let secret = self.crypto.secret(recovery, RECORD_KEY_SECRET).await?;
+        let secret = match self.crypto.secret(recovery, RECORD_KEY_SECRET).await {
+            Err(error) if error.code == matrix_codes::RECOVERY_INCOMPLETE => return Ok(Stored::Damaged),
+            secret => secret?,
+        };
         let secret = secret.as_ref().map(|secret| std::str::from_utf8(secret.expose()));
         let Some(Ok(secret)) = secret else {
             return Ok(Stored::None);
@@ -527,9 +534,10 @@ impl DeviceIdentity {
     }
 
     /// Keeps the record key of `account` that secret storage holds under the
-    /// key that `recovery` opens. `false` when it holds none, or one from
-    /// before the account reset its identity: whoever took a phone away has
-    /// that one as well, and the storage and its key may be the same as then.
+    /// key that `recovery` opens. `false` when it holds none, a damaged one,
+    /// or one from before the account reset its identity: whoever took a phone
+    /// away has that one as well, and the storage and its key may be the same
+    /// as then.
     async fn take_stored(
         &self,
         memory: &mut RecordKeyMemory,
@@ -539,7 +547,7 @@ impl DeviceIdentity {
         let bound = match self.stored_record_key(recovery).await? {
             Stored::Key(bound) => bound,
             Stored::Newer => return Err(self.update_needed(memory)),
-            Stored::None => return Ok(false),
+            Stored::Damaged | Stored::None => return Ok(false),
         };
         let owner = account.owner().ok_or_else(not_held)?;
         if bound.master_key != owner.master_key {

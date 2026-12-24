@@ -183,7 +183,9 @@ impl DeviceIdentity {
             // This device has finished it by itself, and may not have known
             // what the user gave.
             return match &new.recovery {
-                Some(Opens::Users(secret)) if self.lacks_recovery().await? => self.replace_recovery(secret).await,
+                Some(Opens::Users(secret)) if self.lacks_recovery().await? => {
+                    self.replace_recovery(secret).await.map(drop)
+                }
                 _ => Ok(()),
             };
         }

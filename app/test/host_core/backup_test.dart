@@ -144,27 +144,26 @@ void main() {
       backup.openBackup(path: path, password: _password),
       _fails('USIR_CLIENT_NOT_FOUND', ErrorKind.notFound),
     );
-    await expectLater(
-      backup.exportBackup(path: path, password: _password),
-      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
-    );
-    await expectLater(
-      backup.backupHasKeys(),
-      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
-    );
-    await expectLater(
-      backup.exportContacts(
+    // One after the other: an error that nobody waits for yet ends the test.
+    for (final needsAccount in <Future<Object?> Function()>[
+      () => backup.exportBackup(path: path, password: _password),
+      backup.backupHasKeys,
+      () => backup.exportContacts(
         path: path,
         words: const ContactsWords(title: '', contacts: '', communities: ''),
       ),
-      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
-    );
+      () => backup.restoreFromServer(secret: _password),
+    ]) {
+      await expectLater(
+        needsAccount(),
+        _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
+      );
+    }
     await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
     await expectLater(
       backup.sendToNewPhone(link: 'usir://m#'),
       _throwsUnsupported,
     );
-    await expectLater(backup.restoreFromServer(), _throwsUnsupported);
     expect(File(path).existsSync(), isFalse);
   });
 }

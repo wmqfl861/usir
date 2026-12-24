@@ -1550,7 +1550,9 @@ class VerificationState_Ended extends VerificationState {
   const VerificationState_Ended({required this.differed}): super._();
   
 
-/// The user said that the emoji differ.
+/// The user said on one of the phones that the emoji differ, or the
+/// keys that came are not those that the emoji stand for. The app
+/// warns: somebody may be in between.
  final  bool differed;
 
 /// Create a copy of VerificationState
