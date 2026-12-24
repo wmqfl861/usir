@@ -183,7 +183,9 @@ abstract class MessageWindow implements RustOpaqueInterface {
   /// on their way and at the end.
   Future<void> loadOlder();
 
-  /// Where the user starts to read; does not change.
+  /// Where the user starts to read. When messages come in that were missing
+  /// there, it changes together with [`Self::items`]: the app asks again
+  /// after every change of those.
   WindowPlace place();
 }
 
@@ -1261,13 +1263,18 @@ class WindowEdges {
 }
 
 /// Where the user starts to read in a [`MessageWindow`].
+///
+/// Both are the ID of a message, or of a gap ([`TimelineItem::Gap`]) where
+/// the first messages are missing that the user has not read; no gap has the
+/// ID of a message. Once these are here, the first of them takes the place of
+/// what was there before.
 class WindowPlace {
-  /// The message to show first: the one that the window was opened at.
-  /// `None`: the end of the conversation.
+  /// What to show first: where the window opened. `None`: the end of the
+  /// conversation.
   final String? messageId;
 
-  /// The first message that was unread when the window opened, above which
-  /// the app draws the line "new messages". It may lie outside the window.
+  /// Where that begins which was unread when the window opened: the app
+  /// draws the line "new messages" above it. It may lie outside the window.
   final String? firstUnread;
 
   const WindowPlace({this.messageId, this.firstUnread});
@@ -1291,8 +1298,8 @@ sealed class WindowStart with _$WindowStart {
   /// At the latest messages.
   const factory WindowStart.latest() = WindowStart_Latest;
 
-  /// At the first message the user has not read; at the latest ones when
-  /// there is none.
+  /// At the first message the user has not read, or at the gap where it is
+  /// missing; at the latest ones when there is none.
   const factory WindowStart.firstUnread() = WindowStart_FirstUnread;
 
   /// At the first unread message that mentions the user; as

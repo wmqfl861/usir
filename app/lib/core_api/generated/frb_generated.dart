@@ -29415,7 +29415,9 @@ class MessageWindowImpl extends RustOpaque implements MessageWindow {
   Future<void> loadOlder() => RustLib.instance.api
       .crateApiConversationMessageWindowLoadOlder(that: this);
 
-  /// Where the user starts to read; does not change.
+  /// Where the user starts to read. When messages come in that were missing
+  /// there, it changes together with [`Self::items`]: the app asks again
+  /// after every change of those.
   WindowPlace place() =>
       RustLib.instance.api.crateApiConversationMessageWindowPlace(that: this);
 }

@@ -712,10 +712,11 @@ class _OpenedState extends State<_Opened>
   Widget _timeline(BuildContext context, LoadedWindow window) => AnchoredList(
     key: _list,
     ids: window.ids,
-    start: switch (window.place.messageId) {
+    start: switch (window.start) {
       null => const ListPlace.end(),
-      final id => ListPlace.item(messageRowId(id)),
+      final id => ListPlace.item(id),
     },
+    startWaits: window.startWaits,
     follow: window.complete,
     above: _older(context, window),
     below: _newer(context, window),
