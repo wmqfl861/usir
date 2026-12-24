@@ -147,6 +147,21 @@ def bash(
     )
 
 
+def summary(**settings: str) -> str:
+    """What install.sh says at the end of an installation with these settings."""
+    env = {
+        **NO_OFFICIAL_SETTINGS,
+        **{"HOME_DIR": "/opt/usir", "DOMAIN": "hs1.example.org", "TLS": "acme"},
+        **{"PUBLIC_IP": "192.0.2.10", "SMTP_HOST": "", "RESTORED": ""},
+        **{"NEW_BACKUP_KEY": "0", "NEW_SECRETS": "0", "LOGOUT_ALL": "0"},
+        **{"FIRST_INVITES": "", "FIRST_LINK": ""},
+        **settings,
+    }
+    done = bash("install.sh", ("summary",), "summary", env=env)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
 #: The options of the official server, and what install.sh writes for them.
 SETTINGS = (
     "parse_args",

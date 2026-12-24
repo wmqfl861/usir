@@ -24,7 +24,9 @@ A Matrix login whose device is to be called ``SLOW_LOGIN`` stops between the log
 until the test lets it go on.
 
 With ``ask_for_updates_every_ms`` the module looks for a newer version that often, not once
-a day, and with ``release_keys`` it goes by these keys, not by the project's.
+a day, and with ``release_keys`` it goes by these keys, not by the project's. With
+``write_letters_every_ms`` it looks that often whether to write to the operator about new
+reports, not once an hour, and writes more than once a day.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ from usir_synapse.common.service import (
     SynapseHttpSender,
 )
 from usir_synapse.common.state import MemoryStateStore
+from usir_synapse.governance import letters
 
 CALLBACK_VECTORS = (
     Path(__file__).resolve().parents[4] / "contracts" / "testvectors" / "errors" / "callback.json"
@@ -245,6 +248,9 @@ class ProbeModule:
             updates.CHECK_EVERY_MS = updates.RETRY_MS = 0
         if "release_keys" in config:
             updates.trusted_release_keys = lambda: tuple(config["release_keys"])
+        if "write_letters_every_ms" in config:
+            letters.TICK_MS = config["write_letters_every_ms"]
+            letters.EVERY_MS = 0
         return config
 
     async def _hold_login(

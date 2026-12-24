@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""How a server learns of a newer version (docs/adr/0019-newer-versions.md): the options of
-install.sh, and that release.json, RELEASES.md and the pinned images say the same.
+"""How a server learns of a newer version (docs/adr/0019-newer-versions.md) and whom it writes
+to: the options of install.sh, and that release.json, RELEASES.md and the pinned images say
+the same.
 
 What install.sh writes is read here by the module's own parser, as in test_official.py.
 """
@@ -10,11 +11,13 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
-from tests.deploy.scripts import DEPLOY, YAML_CONSTANTS, bash, configure, constants
+from tests.deploy.scripts import DEPLOY, YAML_CONSTANTS, bash, configure, constants, summary
+from usir_synapse.auth.mail import parse_operator_email
 from usir_synapse.auth.updates import UpdatesConfig, installed_release, parse_updates_config
 
 REPO = DEPLOY.parents[1]
@@ -31,17 +34,27 @@ RAW = f"https://raw.githubusercontent.com/{REPOSITORY}/{BRANCH}/"
 PAGE = f"https://github.com/{REPOSITORY}/blob/{BRANCH}/"
 
 
-def written(home: Path) -> UpdatesConfig | None:
+def settings(home: Path, *options: str, smtp_host: str = "") -> dict[str, Any]:
+    """The ``auth`` section that install.sh writes with these options."""
+    done = configure(home, *options, smtp_host=smtp_host)
+    assert done.returncode == 0, done.stderr
     config = yaml.safe_load((home / "config" / "server.yaml").read_text(encoding="utf-8"))
     (module,) = config["modules"]
-    updates = module["config"]["auth"].get("updates")
-    return None if updates is None else parse_updates_config(updates)
+    return dict(module["config"]["auth"])
 
 
 def configured(home: Path, *options: str, smtp_host: str = "") -> UpdatesConfig | None:
-    done = configure(home, *options, smtp_host=smtp_host)
-    assert done.returncode == 0, done.stderr
-    return written(home)
+    updates = settings(home, *options, smtp_host=smtp_host).get("updates")
+    return None if updates is None else parse_updates_config(updates)
+
+
+def operator(home: Path, *options: str, smtp_host: str = "") -> str | None:
+    """Whom the server writes to."""
+    auth = settings(home, *options, smtp_host=smtp_host)
+    if "operator_email" not in auth:
+        return None
+    assert "email" in auth  # the module does not start without a mail server, then
+    return parse_operator_email(auth["operator_email"])
 
 
 def address() -> str:
@@ -78,25 +91,47 @@ def test_the_update_address_follows_the_release_keys() -> None:
 
 
 def test_the_operator_is_written_to_when_there_is_a_mail_server(tmp_path: Path) -> None:
-    told = UpdatesConfig(address(), OPERATOR)
-    assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) == told
-    assert configured(tmp_path, smtp_host=SMTP) == told
+    assert operator(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) == OPERATOR
+    assert operator(tmp_path, smtp_host=SMTP) == OPERATOR
     # An empty value takes the address away.
-    silent = UpdatesConfig(address())
-    assert configured(tmp_path, "--operator-email", "", smtp_host=SMTP) == silent
-    assert configured(tmp_path, smtp_host=SMTP) == silent
+    assert operator(tmp_path, "--operator-email", "", smtp_host=SMTP) is None
+    assert operator(tmp_path, smtp_host=SMTP) is None
 
 
-def test_the_address_goes_with_what_it_needs(tmp_path: Path) -> None:
+def test_the_address_goes_with_the_mail_server(tmp_path: Path) -> None:
     """The module does not start with an address and no mail server: --no-smtp takes both."""
-    silent = UpdatesConfig(address())
-    assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) != silent
-    assert configured(tmp_path) == silent
-    assert configured(tmp_path, smtp_host=SMTP) == silent
-
-    assert configured(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) != silent
-    assert configured(tmp_path, "--update-check", "no", smtp_host=SMTP) is None
+    assert operator(tmp_path, "--operator-email", OPERATOR, smtp_host=SMTP) == OPERATOR
+    assert operator(tmp_path) is None
     assert OPERATOR not in (tmp_path / ".env").read_text(encoding="utf-8")
+    assert operator(tmp_path, smtp_host=SMTP) is None
+
+
+def test_the_address_and_the_look_for_newer_versions_are_apart(tmp_path: Path) -> None:
+    """The server writes about new reports, too."""
+    options = ("--operator-email", OPERATOR, "--update-check", "no")
+    auth = settings(tmp_path, *options, smtp_host=SMTP)
+    assert auth["operator_email"] == OPERATOR and "updates" not in auth
+    auth = settings(tmp_path, "--update-check", "yes", smtp_host=SMTP)
+    assert auth["operator_email"] == OPERATOR and set(auth["updates"]) == {"url"}
+    auth = settings(tmp_path, "--operator-email", "", smtp_host=SMTP)
+    assert "operator_email" not in auth and set(auth["updates"]) == {"url"}
+
+
+@pytest.mark.parametrize(
+    ("said", "smtp", "address", "looks"),
+    [
+        ("缺安全更新、有新的举报时，发到 operator@example.org", SMTP, OPERATOR, "yes"),
+        ("有新的举报时，发到 operator@example.org", SMTP, OPERATOR, "no"),
+        ("不发。缺安全更新、有新的举报时想收到，加上 --operator-email", SMTP, "", "yes"),
+        ("没有设置邮件服务器，发不了。有没有新的举报，请自己到网页后台看", "", "", "yes"),
+    ],
+)
+def test_the_summary_says_what_the_operator_hears_of(
+    said: str, smtp: str, address: str, looks: str
+) -> None:
+    """Whoever installs a server learns there that nobody writes to them, and what to do."""
+    text = summary(SMTP_HOST=smtp, OPERATOR_EMAIL=address, UPDATE_CHECK=looks)
+    assert f"  给你的邮件：{said}\n" in text
 
 
 @pytest.mark.parametrize(
@@ -105,7 +140,6 @@ def test_the_address_goes_with_what_it_needs(tmp_path: Path) -> None:
         (("--update-check", "maybe"), "", "--update-check"),
         (("--update-check", ""), "", "--update-check"),
         (("--operator-email", OPERATOR), "", "--smtp-host"),
-        (("--operator-email", OPERATOR, "--update-check", "no"), SMTP, "--update-check"),
         (("--operator-email", "operator"), SMTP, "--operator-email"),
         (("--operator-email", f"Operator <{OPERATOR}>"), SMTP, "--operator-email"),
         (("--operator-email", f'{OPERATOR}"'), SMTP, "--operator-email"),
@@ -131,7 +165,7 @@ def test_the_module_takes_every_address_that_the_script_takes(address: str) -> N
     )
     assert pattern is not None
     assert re.search(pattern.group(1), address)
-    assert parse_updates_config({"url": RAW, "email": address}).email == address
+    assert parse_operator_email(address) == address
 
 
 # -- the release -------------------------------------------------------------------------
