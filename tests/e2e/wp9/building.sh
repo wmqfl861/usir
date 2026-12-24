@@ -9,7 +9,9 @@
 #
 # Needs git, Python and Docker, and as much disk and time as the document says. The source
 # is the last commit of this checkout, which git on that machine finds under the address
-# that the document gives.
+# that the document gives. Only the Java libraries come from a mirror first, as in the
+# other pipelines: GitHub's machines share their addresses, and Maven Central turns away
+# those that ask for much.
 
 set -euo pipefail
 
@@ -37,6 +39,7 @@ print("ls -l ~/usir/app/build/app/outputs/flutter-apk/app-release.apk")
 PY
 
 git clone --quiet --bare --no-hardlinks "$root" "$work/source"
+cp "$root/tools/ci/maven-mirror.init.gradle" "$work/"
 cat >"$work/machine.sh" <<'SH'
 set -eu
 apt-get update -qq
@@ -49,6 +52,9 @@ cat >/home/builder/.gitconfig <<'CONFIG'
 [safe]
 	directory = *
 CONFIG
+mkdir -p /home/builder/.gradle/init.d
+cp /work/maven-mirror.init.gradle /home/builder/.gradle/init.d/
+chown -R builder: /home/builder/.gradle
 exec sudo --user=builder --login bash /work/steps.sh
 SH
 

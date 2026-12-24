@@ -32,13 +32,15 @@ jobs:
   report:
     name: report
     needs: android
-    if: failure() && github.event_name == 'schedule'
+    # A job that ran into its time limit ends as cancelled, not failed.
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.android.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
-      - name: open an issue for WP9
+      # Whoever is on duty looks at the issues with the label wp0 every day.
+      - name: open an issue for WP0 and WP9
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -46,4 +48,4 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="照编译文档编不出 App：$(date -u +%Y-%m-%d)" \
             -f body="每月在一台全新的机器上照 docs/building.md 编一次安卓的 App，这次没有编成。多半是文档里下载的东西换了地方，或者新版本不一样了。运行记录：$RUN_URL" \
-            -f "labels[]=wp9"
+            -f "labels[]=wp0" -f "labels[]=wp9"

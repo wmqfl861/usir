@@ -64,10 +64,11 @@ Apple 芯片的 Mac 上也能编，命令一样，只有两处不同：第一步
 
 ## 签名、装到手机上
 
-安卓只装签过名的安装包。编译时用的是这台电脑自己的调试密钥（`~/.android/debug.keystore`，第一次编译时自动生成），自己试用够了：在手机的开发者选项里打开“USB 调试”，连上电脑，
+安卓只装签过名的安装包。编译时用的是这台电脑自己的调试密钥（`~/.android/debug.keystore`，第一次编译时自动生成），自己试用够了：在手机的开发者选项里打开“USB 调试”，连上电脑，在手机上点“允许”，再从源码的目录里装：
 
 ```sh
-adb install app/build/app/outputs/flutter-apk/app-release.apk
+cd ~/usir
+"$ANDROID_HOME/platform-tools/adb" install app/build/app/outputs/flutter-apk/app-release.apk
 ```
 
 电脑连不到手机时（例如在 WSL 里），把这个 `.apk` 传到手机上点开也行，手机会先问准不准装别处来的应用。
@@ -75,8 +76,8 @@ adb install app/build/app/outputs/flutter-apk/app-release.apk
 要给别人用，做一把自己的密钥，用它重新签：
 
 ```sh
-keytool -genkeypair -keystore my-app.p12 -storetype PKCS12 -alias my-app -keyalg RSA -keysize 4096 -validity 10000 -dname CN=my-app
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks my-app.p12 --out my-app.apk app/build/app/outputs/flutter-apk/app-release.apk
+keytool -genkeypair -keystore ~/my-app.p12 -storetype PKCS12 -alias my-app -keyalg RSA -keysize 4096 -validity 10000 -dname CN=my-app
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks ~/my-app.p12 --out ~/my-app.apk app/build/app/outputs/flutter-apk/app-release.apk
 ```
 
 这把密钥要备份好。以后的每一版都要用它签，换了密钥，手机就不让更新，只能删掉 App 重装。
@@ -85,9 +86,9 @@ keytool -genkeypair -keystore my-app.p12 -storetype PKCS12 -alias my-app -keyalg
 
 ## iPhone
 
-苹果只让在苹果电脑上编：Apple 芯片的 Mac，Xcode 16.4 或更新的，[CocoaPods](https://cocoapods.org)（`brew install cocoapods`）。Xcode 装好以后先打开一次，同意它的许可。Rust 和 Flutter 的装法和安卓的一样，两条命令在 Mac 上也能用，`~/flutter/bin` 也要放进 `PATH`。
+苹果只让在苹果电脑上编：Apple 芯片的 Mac，Xcode 16.4 或更新的，[CocoaPods](https://cocoapods.org)（`brew install cocoapods`）。Xcode 装好以后先打开一次，同意它的许可。取源码、装 Rust、装 Flutter 都和“安卓”一节的一样，那三段命令在 Mac 上也能用。
 
-先在模拟器上看看。打开一个模拟器（`open -a Simulator`），然后：
+先在模拟器上看看。打开一个模拟器（`open -a Simulator`），然后在源码的目录里：
 
 ```sh
 cd app
@@ -114,7 +115,7 @@ python3 tools/gen_constants.py
 | --- | --- |
 | `app_id` | 包名。装到 iPhone 上一定要改；安卓上改了，就能和官方的 App 装在同一台手机上 |
 | `official_server_name` | 注册和登录时排在第一位的服务器 |
-| `push_gateway_url`、`push_vapid_public_key` | 装了自己的推送网关时。改了 `app_id`，项目的推送网关就不再替它转发提醒，要[装自己的](../server/deploy/README.md#推送网关)，装完会打印这两项该写什么 |
+| `push_gateway_url`、`push_vapid_public_key` | 装了自己的推送网关时。改了 `app_id`，项目的推送网关就不再替它转发提醒，要[装自己的](../server/deploy/README.md#推送网关)，装的时候加上 `--push-app-id <自己的包名>`，不加它只收官方的包名；装完会打印这两项该写什么 |
 | `website_domain` | 有自己的官网时。App 里做出来的链接和二维码都指向它，官方的 App 就打不开这些链接了；更新也从它那里找 |
 | `android_release_key` | 有自己的官网，又想让官网版自己更新时：换成自己的公钥，私钥用来签版本清单，格式见 [android-release.md](../contracts/formats/android-release.md) |
 | `google_web_client_id`、`apple_services_id` | 自己的服务器开放了用 Google 或 Apple 账号注册时 |

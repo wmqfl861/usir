@@ -129,6 +129,9 @@ pipelines:
     - app/test/support/dev_server.dart
     - tests/e2e/wp7/
     - tests/e2e/wp8/
+    # What the two people's scenario runs at its end (WP10).
+    - tests/e2e/wp10/app_report.py
+    - tests/e2e/wp10/devenv.py
     - tools/ci/install-flutter.sh
     - .github/workflows/integration.yml
   app:
