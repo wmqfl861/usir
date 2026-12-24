@@ -243,9 +243,9 @@ def test_two_registrations_of_one_account_at_the_same_moment(server: Server, cla
     creating: defer.Deferred[None] = defer.Deferred()
     creates = server.api.register_user
 
-    async def register_user(localpart: str) -> str:
+    async def register_user(localpart: str, **kwargs: Any) -> str:
         await creating
-        return await creates(localpart)
+        return await creates(localpart, **kwargs)
 
     server.api.register_user = register_user  # type: ignore[assignment, method-assign]
     waiting = [server.under_way("POST", "/auth/oidc/google", body) for body in bodies]
