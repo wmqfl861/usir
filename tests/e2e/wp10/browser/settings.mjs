@@ -195,7 +195,7 @@ const browser = await chromium.launch({
   ...(process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {}),
 });
 try {
-  const context = await browser.newContext({ timezoneId: TIME_ZONE });
+  const context = await browser.newContext({ locale: "zh-CN", timezoneId: TIME_ZONE });
   await context.addInitScript(() => {
     window.__csp = [];
     document.addEventListener("securitypolicyviolation", (e) =>

@@ -321,7 +321,9 @@ describe("signed in", () => {
     await shows("ak 已登录");
     await asked(server);
 
-    root.querySelector<HTMLButtonElement>("header button:not(.menu)")?.click();
+    [...root.querySelectorAll<HTMLButtonElement>("header button")]
+      .find((button) => button.textContent === TEXT.logOut)
+      ?.click();
 
     await shows(NOTICES.loggedOut);
     expect(server.calls.at(-1)?.method).toBe("DELETE");

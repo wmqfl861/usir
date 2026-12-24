@@ -11,14 +11,20 @@ import {
   OVERVIEW_TEXT as O,
   UPDATE_TEXT as U,
 } from "../src/strings.ts";
+import * as en from "../src/texts/en.ts";
+import * as zh from "../src/texts/zh.ts";
 import { ServerVersion, STALE_MS, UpdateNotice } from "../src/update-notice.tsx";
 import type { Updates } from "../src/updates.ts";
 
 /** What the server writes to its operator about a missing security update (WP1). */
-const LETTER = resolve(
-  import.meta.dirname,
-  "../../../server/synapse-modules/usir_synapse/auth/texts/update_email.zh.txt",
-);
+const letter = (language: string) =>
+  readFileSync(
+    resolve(
+      import.meta.dirname,
+      `../../../server/synapse-modules/usir_synapse/auth/texts/update_email.${language}.txt`,
+    ),
+    "utf8",
+  );
 
 let root: HTMLElement;
 
@@ -50,11 +56,16 @@ describe("the notice", () => {
     expect(link?.rel).toBe("noreferrer");
   });
 
-  it("gives the command and the address of the server's letter to its operator", () => {
-    const letter = readFileSync(LETTER, "utf8");
-    expect(letter).toContain(`\n${U.command}\n`);
-    expect(letter).toContain(`\n${U.releasesUrl}\n`);
-  });
+  it.each([
+    ["zh", zh],
+    ["en", en],
+  ] as const)(
+    "gives the command and the address of the server's letter to its operator, in %s",
+    (language, { UPDATE_TEXT }) => {
+      expect(letter(language)).toContain(`\n${UPDATE_TEXT.command}\n`);
+      expect(letter(language)).toContain(`\n${UPDATE_TEXT.releasesUrl}\n`);
+    },
+  );
 
   it.each([
     ["while the answer is on its way", null],

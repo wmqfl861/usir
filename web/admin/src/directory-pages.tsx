@@ -311,7 +311,7 @@ function ListingSummary({ entry }: { entry: ListingEntry }) {
           {card.category} ·{" "}
           {card.tags.map((tag, index) => (
             <Fragment key={tag}>
-              {index > 0 && "、"}
+              {index > 0 && D.listGap}
               <Foreign text={tag} />
             </Fragment>
           ))}{" "}

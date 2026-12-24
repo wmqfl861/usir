@@ -13,6 +13,7 @@ import { RetentionPage, SettingsPage, StoragePage } from "./config-pages.tsx";
 import type { DirectoryApi } from "./directory.ts";
 import { DirectoryPage } from "./directory-pages.tsx";
 import { InvitesPage } from "./invite-pages.tsx";
+import { chooseLanguage, LANG_TAG, LANGUAGE, type Language } from "./language.ts";
 import { LogPage } from "./log-page.tsx";
 import { MediaPage } from "./media-pages.tsx";
 import { OverviewPage } from "./overview-page.tsx";
@@ -24,6 +25,7 @@ import {
   DIRECTORY_PAGES,
   DIRECTORY_TEXT,
   formatTime,
+  LANG_LABELS,
   NOTICES,
   type Notice,
   noticeFor,
@@ -154,7 +156,7 @@ export function App({ api, directory, window }: AppProps) {
     return <p class="status">{TEXT.checking}</p>;
   }
   if (state.kind === "signed-out") {
-    return <SignedOut notice={state.notice} />;
+    return <SignedOut notice={state.notice} window={window} />;
   }
   const link = (p: { path: PagePath; title: string }) => (
     <li key={p.path}>
@@ -186,6 +188,7 @@ export function App({ api, directory, window }: AppProps) {
         <p class="who">
           {TEXT.signedInAs(state.session.actor, formatTime(state.session.expiresTs))}
         </p>
+        <LanguageButton window={window} />
         <button type="button" onClick={onLogOut}>
           {TEXT.logOut}
         </button>
@@ -217,7 +220,22 @@ export function App({ api, directory, window }: AppProps) {
   );
 }
 
-function SignedOut({ notice }: { notice: Notice | null }) {
+/** Changes to the other language, which it names in that language's own words. */
+function LanguageButton({ window }: { window: Window }) {
+  const other: Language = LANGUAGE === "zh" ? "en" : "zh";
+  return (
+    <button
+      type="button"
+      class="language"
+      lang={LANG_TAG[other]}
+      onClick={() => chooseLanguage(other, window)}
+    >
+      {LANG_LABELS[other]}
+    </button>
+  );
+}
+
+function SignedOut({ notice, window }: { notice: Notice | null; window: Window }) {
   return (
     <main class="signed-out">
       <h1>{TEXT.title}</h1>
@@ -228,6 +246,9 @@ function SignedOut({ notice }: { notice: Notice | null }) {
       )}
       <h2>{TEXT.signedOutTitle}</h2>
       <p>{TEXT.signedOutBody}</p>
+      <p>
+        <LanguageButton window={window} />
+      </p>
     </main>
   );
 }

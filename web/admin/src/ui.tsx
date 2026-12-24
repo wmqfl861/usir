@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Pieces several pages share: the notice of a failed call, the note form and the step
-// that has to be confirmed.
+// Pieces several pages share: the notice of a failed call, the link to the guide, the note
+// form and the step that has to be confirmed.
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { ApiError } from "./api.ts";
-import { COMMON_TEXT as C } from "./strings.ts";
+import { type GuideSection, guideUrl } from "./guide.ts";
+import { LANGUAGE } from "./language.ts";
+import { COMMON_TEXT as C, GUIDE_SECTIONS } from "./strings.ts";
 
 /** What a page reads for one of its parts; null while it is being read. */
 export type Read<T> = { value: T } | { failed: true } | null;
@@ -34,6 +36,15 @@ export function Failure({ text }: { text: string | null }) {
     <p class="notice" role="alert">
       {text}
     </p>
+  );
+}
+
+/** A section of the guide to running a server, which opens beside the console. */
+export function GuideLink({ section }: { section: GuideSection }) {
+  return (
+    <a href={guideUrl(LANGUAGE, section)} target="_blank" rel="noreferrer">
+      {C.guide(GUIDE_SECTIONS[section])}
+    </a>
   );
 }
 
