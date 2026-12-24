@@ -13,17 +13,26 @@ public enum SharedStorage {
   /// the app. No backup of the phone holds it, neither in iCloud nor on a
   /// computer: the keys stay in the keychain of this phone, and moving to a
   /// new one is a function of the app.
+  ///
+  /// When only the directory is missing, iOS has lost the group's container:
+  /// some users of iOS 26 have seen that after the update of an app
+  /// (https://developer.apple.com/forums/thread/821222). The messages are gone
+  /// then, but not the secrets: with the key identity, which may be among
+  /// them, the user can go on with the account.
   public static func dataDirectory() throws -> URL {
+    let files = FileManager.default
     var directory = try location()
-    if try make(directory) {
-      do {
-        try forgetSecrets()
-      } catch {
-        // The next start is to try again.
-        try? FileManager.default.removeItem(at: directory)
-        throw error
-      }
+    let mark = try markOfInstallation()
+    if try !isThere(mark) {
+      // The app is new on this phone. A few iPhones have kept the group's container
+      // of an app that was deleted (https://developer.apple.com/forums/thread/720458).
+      if try isThere(directory) { try files.removeItem(at: directory) }
+      try forgetSecrets()
+      // Last: when any of this fails, the next start does all of it again.
+      try files.createDirectory(at: mark, withIntermediateDirectories: true)
     }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try directory.setResourceValues(values)
@@ -47,15 +56,25 @@ public enum SharedStorage {
     return container.appendingPathComponent("core", isDirectory: true)
   }
 
-  /// Makes the directory; false if it is there. Does not look first whether it
-  /// is: a wrong "no" would cost the keys of an archive.
-  private static func make(_ directory: URL) throws -> Bool {
-    do {
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-      return true
-    } catch CocoaError.fileWriteFileExists {
-      return false
+  /// What is there as long as the app is installed: a directory in the app's
+  /// own container, which goes with the app. Backups of the phone have it. After
+  /// one is restored on the same phone, its keychain has the secrets again, and
+  /// the user can go on with their key identity as well.
+  private static func markOfInstallation() throws -> URL {
+    try FileManager.default
+      .url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      .appendingPathComponent("installed", isDirectory: true)
+  }
+
+  /// Fails unless the file system says yes or no: a wrong "no" would cost the
+  /// user the account.
+  private static func isThere(_ directory: URL) throws -> Bool {
+    var status = stat()
+    if lstat(directory.path, &status) == 0 { return true }
+    guard errno == ENOENT else {
+      throw StorageError(description: "whether \(directory.lastPathComponent) is there: \(errno)")
     }
+    return false
   }
 
   /// Deletes the core library's secrets (`core/usir-platform/src/ios.rs`) that
