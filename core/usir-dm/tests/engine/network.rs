@@ -34,6 +34,8 @@ use usir_types::{
     MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, UserId, UsirError,
 };
 
+use crate::world::Lets;
+
 /// The calls of the engine that ask the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Call {
@@ -800,8 +802,13 @@ pub struct Disk {
     slow: Mutex<Option<Gate>>,
     /// The settings cannot be read.
     settings_lost: AtomicBool,
+    /// The chats cannot be read.
+    unreadable: AtomicBool,
     /// Everything that was written.
     commits: Mutex<Vec<Vec<Mutation>>>,
+    /// The most that each chat let through the server at some time since
+    /// [`Self::take_let_through`].
+    let_through: Mutex<BTreeMap<ConversationId, Lets>>,
 }
 
 impl Disk {
@@ -812,7 +819,17 @@ impl Disk {
             let written = copy.commit(commit.clone()).now_or_never();
             written.expect("nothing to wait for").expect("it was written before");
         }
+        copy.take_let_through();
         copy
+    }
+
+    /// The most that each chat let through the server at some time since the
+    /// last call.
+    pub fn take_let_through(&self) -> BTreeMap<ConversationId, Lets> {
+        let chats = self.archive.conversations().now_or_never();
+        let chats = chats.expect("nothing to wait for").unwrap().into_iter();
+        let now = chats.map(|chat| (chat.id.clone(), Lets::of(&chat))).collect();
+        std::mem::replace(&mut lock(&self.let_through), now)
     }
 
     /// From now on nothing can be written, or it can again.
@@ -831,6 +848,18 @@ impl Disk {
     pub fn lose_settings(&self, lost: bool) {
         self.settings_lost.store(lost, Ordering::Relaxed);
     }
+
+    /// Whether the chats and their messages cannot be read.
+    pub fn set_unreadable(&self, unreadable: bool) {
+        self.unreadable.store(unreadable, Ordering::Relaxed);
+    }
+
+    fn check_readable(&self) -> Result<()> {
+        match self.unreadable.load(Ordering::Relaxed) {
+            true => Err(UsirError::internal("the archive cannot be read")),
+            false => Ok(()),
+        }
+    }
 }
 
 #[async_trait]
@@ -844,15 +873,24 @@ impl Archive for Disk {
             gate.pass().await;
         }
         let changes = self.archive.commit(mutations.clone()).await?;
+        for mutation in &mutations {
+            if let Mutation::PutConversation(chat) = mutation {
+                let mut let_through = lock(&self.let_through);
+                let most = let_through.entry(chat.id.clone()).or_default();
+                *most = Lets::of(chat).max(*most);
+            }
+        }
         lock(&self.commits).push(mutations);
         Ok(changes)
     }
 
     async fn conversation(&self, id: &ConversationId) -> Result<Option<ConversationRecord>> {
+        self.check_readable()?;
         self.archive.conversation(id).await
     }
 
     async fn conversations(&self) -> Result<Vec<ConversationRecord>> {
+        self.check_readable()?;
         self.archive.conversations().await
     }
 
@@ -861,6 +899,7 @@ impl Archive for Disk {
     }
 
     async fn messages(&self, conversation: &ConversationId, window: Window) -> Result<Vec<MessageRecord>> {
+        self.check_readable()?;
         self.archive.messages(conversation, window).await
     }
 

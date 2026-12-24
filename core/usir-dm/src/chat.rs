@@ -13,7 +13,7 @@ use usir_types::{
     CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError,
 };
 
-use crate::events::{PeerRecord, Policy};
+use crate::events::{Note, PeerRecord, Policy};
 
 /// The version of [`Chat`] in the archive.
 const VERSION: u32 = 1;
@@ -51,9 +51,10 @@ impl ChatState {
 /// declined.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatRequest {
-    /// The note, plain text.
+    /// The note, if there is one. It becomes the first message of the chat
+    /// once the request is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    pub note: Option<Note>,
     /// The community through whose member list the requester found the
     /// other account. On an incoming request only when this phone made sure
     /// that both are in it.
@@ -217,7 +218,9 @@ pub(crate) struct Chat {
     /// This phone saw that the account that started the chat created the
     /// room. From then on the room is this chat's, whatever the server says.
     pub room_checked: bool,
-    /// The name the app knew the peer by when it sent the request.
+    /// The name this phone knew the peer by before the chat: the app gave it
+    /// with the request, or the sender of the request has it in the community
+    /// that the request names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The peer's name in the room.

@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the app shows of the direct chats, read from the archive.
+//!
+//! The engine saves what it does before it tells anybody, so the archive has
+//! all of it, and showing it takes no engine: the list is there on a phone
+//! that is not logged in any more, and while another phone still has the
+//! account.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::{pending, ready};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::stream::{BoxStream, ReadyChunks, unfold};
+use futures::{FutureExt, StreamExt, select_biased};
+use usir_types::archive::{Archive, ArchiveChange, ConversationRecord, MessageRecord, Window};
+use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
+
+use crate::chat::Chat;
+use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
+use crate::engine::{BLOCK_PREFIX, Block, ChatAlert, ChatRequest, ChatState};
+
+/// How many commits are looked at together when there are many.
+const AT_ONCE: usize = 64;
+/// How long after a failure to read the archive it is read again.
+const READ_AGAIN: Duration = Duration::from_secs(5);
+
+/// A direct chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatView {
+    /// The conversation in the archive.
+    pub id: ConversationId,
+    /// The peer.
+    pub peer: UserId,
+    /// The name that the app gave when it sent the request, or the one that
+    /// the sender of the request has in the community which that names.
+    pub name: Option<String>,
+    /// The peer's display name in the room.
+    pub display_name: Option<String>,
+    /// Where the chat stands.
+    pub state: ChatState,
+    /// The request, while it waits or after it was declined.
+    pub request: Option<ChatRequest>,
+    /// The user blocked the peer.
+    pub blocked: bool,
+    /// What the user should know, in the order of [`ChatAlert`].
+    pub alerts: Vec<ChatAlert>,
+    /// How its messages go.
+    pub settings: ChatSettings,
+    /// The time of the last activity.
+    pub last_activity: Timestamp,
+}
+
+/// The delivery settings of a chat. Either side alone can keep its messages
+/// off the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatSettings {
+    /// The chat's own choice for "never through the server"; `None` follows
+    /// the default.
+    pub never_server: Option<bool>,
+    /// Whether it is on, by that choice or by the default.
+    pub never_server_on: bool,
+    /// The choice for "hide IP" from this peer, the same in every chat with
+    /// it; `None` follows the default.
+    pub hide_ip: Option<bool>,
+    /// Whether it is on, by that choice or by the default. It can be on
+    /// without a relay, when the default is or when the relay went away. The
+    /// chat has no channel then.
+    pub hide_ip_on: bool,
+    /// Whether the peer has "never through the server" on; `None` until its
+    /// phone told, and nothing goes through the server before.
+    pub peer_never_server: Option<bool>,
+}
+
+impl ChatView {
+    fn of(chat: &Chat, blocked: bool) -> Self {
+        Self {
+            id: chat.id(),
+            peer: chat.peer.clone(),
+            name: chat.name.clone(),
+            display_name: chat.display_name.clone(),
+            state: chat.state,
+            request: chat.request.clone(),
+            blocked,
+            alerts: chat.alerts(),
+            settings: ChatSettings {
+                never_server: chat.never_server,
+                never_server_on: chat.policy.never_server,
+                hide_ip: chat.hide_ip,
+                hide_ip_on: chat.policy.hide_ip,
+                peer_never_server: chat.peer_policy.as_ref().map(|policy| policy.never_server),
+            },
+            last_activity: chat.last_activity,
+        }
+    }
+}
+
+/// A direct chat with what the list shows beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatRow {
+    /// The chat.
+    pub chat: ChatView,
+    /// Its latest message.
+    pub latest: Option<LatestMessage>,
+    /// How many messages of the peer the user has not read.
+    pub unread: u32,
+}
+
+/// The latest message of a chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LatestMessage {
+    /// The message.
+    pub message: MessageRecord,
+    /// This account sent it.
+    pub is_own: bool,
+    /// The paths that it took, in order of exposure; none while a message of
+    /// this account waits on this phone.
+    pub paths: BTreeSet<Path>,
+}
+
+/// The direct chats, the one with the latest activity first: all of them, and
+/// all of them again whenever something in the list changes.
+pub fn chats(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>) -> BoxStream<'static, Vec<ChatRow>> {
+    follow(archive, clock, List::default())
+}
+
+/// One direct chat, and again whenever something of it changes. Ends when the
+/// chat is gone, and at once for one that is not there.
+pub fn chat(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>, id: ConversationId) -> BoxStream<'static, ChatView> {
+    let states = follow(archive, clock, One { id });
+    states
+        .take_while(|chat| ready(chat.is_some()))
+        .filter_map(ready)
+        .boxed()
+}
+
+/// The accounts that the user blocked, and all of them again after every
+/// change.
+pub fn blocks(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>) -> BoxStream<'static, Vec<Block>> {
+    follow(archive, clock, Blocks)
+}
+
+/// One direct chat as it is now; `None` when it is not there.
+pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Option<ChatView>> {
+    let record = archive.conversation(id).await?;
+    let Some(chat) = record.as_ref().and_then(Chat::from_record) else {
+        return Ok(None);
+    };
+    let key = format!("{BLOCK_PREFIX}{}", chat.peer);
+    let block = archive.record(RECORD_MODULE, &key).await?;
+    let is_blocked = block.and_then(|block| parse_block(&block)).is_some();
+    Ok(Some(ChatView::of(&chat, is_blocked)))
+}
+
+/// The accounts that the user has blocked now.
+pub async fn read_blocks(archive: &dyn Archive) -> Result<Vec<Block>> {
+    let records = archive.records(RECORD_MODULE, BLOCK_PREFIX).await?;
+    Ok(records.iter().filter_map(|(_, block)| parse_block(block)).collect())
+}
+
+/// `None` for what a later version of the app wrote: the engine leaves it for
+/// that version.
+fn parse_block(record: &[u8]) -> Option<Block> {
+    serde_json::from_slice(record).ok()
+}
+
+/// Something that the archive has, as the app shows it.
+trait Shown: Send + 'static {
+    type Value: Clone + PartialEq + Send + Sync + 'static;
+
+    /// Takes note of a change in the archive, and says whether the value can
+    /// be another one now.
+    fn note(&mut self, change: &ArchiveChange) -> bool;
+
+    /// The value now.
+    fn read(&mut self, archive: &dyn Archive) -> impl Future<Output = Result<Self::Value>> + Send;
+}
+
+/// The value of `shown`, and again whenever it is another one.
+fn follow<S: Shown>(archive: Arc<dyn Archive>, clock: Arc<dyn Clock>, shown: S) -> BoxStream<'static, S::Value> {
+    let following = Following {
+        // From before the first look, which so misses nothing.
+        changes: archive.changes().ready_chunks(AT_ONCE),
+        archive,
+        clock,
+        shown,
+        is_due: true,
+        last: None,
+    };
+    let next = |mut following: Following<S>| async {
+        let value = following.next().await?;
+        Some((value, following))
+    };
+    unfold(following, next).boxed()
+}
+
+struct Following<S: Shown> {
+    changes: ReadyChunks<BoxStream<'static, Vec<ArchiveChange>>>,
+    archive: Arc<dyn Archive>,
+    clock: Arc<dyn Clock>,
+    shown: S,
+    /// It has to be read.
+    is_due: bool,
+    last: Option<S::Value>,
+}
+
+impl<S: Shown> Following<S> {
+    async fn next(&mut self) -> Option<S::Value> {
+        loop {
+            if self.is_due
+                && let Ok(now) = self.shown.read(&*self.archive).await
+            {
+                self.is_due = false;
+                if self.last.as_ref() != Some(&now) {
+                    self.last = Some(now.clone());
+                    return Some(now);
+                }
+            }
+            let again = async {
+                match self.is_due {
+                    true => self.clock.sleep(READ_AGAIN).await,
+                    false => pending().await,
+                }
+            };
+            select_biased! {
+                commits = self.changes.next().fuse() => {
+                    for change in commits?.iter().flatten() {
+                        self.is_due |= self.shown.note(change);
+                    }
+                }
+                () = again.fuse() => {}
+            }
+        }
+    }
+}
+
+fn is_block(change: &ArchiveChange) -> bool {
+    matches!(change, ArchiveChange::RecordChanged { module, key }
+        if module == RECORD_MODULE && key.starts_with(BLOCK_PREFIX))
+}
+
+struct Blocks;
+
+impl Shown for Blocks {
+    type Value = Vec<Block>;
+
+    fn note(&mut self, change: &ArchiveChange) -> bool {
+        is_block(change)
+    }
+
+    async fn read(&mut self, archive: &dyn Archive) -> Result<Vec<Block>> {
+        read_blocks(archive).await
+    }
+}
+
+struct One {
+    id: ConversationId,
+}
+
+impl Shown for One {
+    type Value = Option<ChatView>;
+
+    fn note(&mut self, change: &ArchiveChange) -> bool {
+        match change {
+            ArchiveChange::ConversationPut { id } | ArchiveChange::ConversationDeleted { id } => *id == self.id,
+            change => is_block(change),
+        }
+    }
+
+    async fn read(&mut self, archive: &dyn Archive) -> Result<Option<ChatView>> {
+        read_chat(archive, &self.id).await
+    }
+}
+
+/// The list. It keeps what does not change.
+struct List {
+    rows: BTreeMap<ConversationId, ChatRow>,
+    blocked: BTreeSet<UserId>,
+    /// Nothing was read yet.
+    is_new: bool,
+    /// The chats to be read again.
+    due: BTreeSet<ConversationId>,
+    /// The blocked accounts have to be read.
+    blocks_due: bool,
+}
+
+impl Default for List {
+    fn default() -> Self {
+        Self {
+            rows: BTreeMap::new(),
+            blocked: BTreeSet::new(),
+            is_new: true,
+            due: BTreeSet::new(),
+            blocks_due: true,
+        }
+    }
+}
+
+impl Shown for List {
+    type Value = Vec<ChatRow>;
+
+    fn note(&mut self, change: &ArchiveChange) -> bool {
+        let chat = match change {
+            // It may be a new chat, or something else than a direct chat.
+            ArchiveChange::ConversationPut { id } => Some(id.clone()),
+            ArchiveChange::ConversationDeleted { id }
+            | ArchiveChange::MessageAdded { conversation: id, .. }
+            | ArchiveChange::MessageUpdated { conversation: id, .. }
+            | ArchiveChange::MessageDeleted { conversation: id, .. }
+            | ArchiveChange::UnreadChanged { conversation: id, .. } => self.rows.contains_key(id).then(|| id.clone()),
+            change if is_block(change) => {
+                self.blocks_due = true;
+                return true;
+            }
+            ArchiveChange::RecordChanged { module, key } if module == RECORD_MODULE => {
+                let of = Delivery::message_of(key);
+                of.map(|(chat, _)| chat).filter(|chat| self.rows.contains_key(chat))
+            }
+            ArchiveChange::RecordChanged { .. } | ArchiveChange::SettingChanged { .. } => None,
+        };
+        let is_due = chat.is_some();
+        self.due.extend(chat);
+        is_due
+    }
+
+    async fn read(&mut self, archive: &dyn Archive) -> Result<Vec<ChatRow>> {
+        if self.blocks_due {
+            let blocks = read_blocks(archive).await?;
+            self.blocked = blocks.into_iter().map(|block| block.user).collect();
+            for row in self.rows.values_mut() {
+                row.chat.blocked = self.blocked.contains(&row.chat.peer);
+            }
+            self.blocks_due = false;
+        }
+        if self.is_new {
+            for record in archive.conversations().await? {
+                if let Some(row) = self.row(archive, &record).await? {
+                    self.rows.insert(record.id, row);
+                }
+            }
+            self.is_new = false;
+        }
+        while let Some(id) = self.due.first().cloned() {
+            let row = match archive.conversation(&id).await? {
+                Some(record) => self.row(archive, &record).await?,
+                None => None,
+            };
+            match row {
+                Some(row) => drop(self.rows.insert(id.clone(), row)),
+                None => drop(self.rows.remove(&id)),
+            }
+            self.due.remove(&id);
+        }
+        let mut rows: Vec<_> = self.rows.values().cloned().collect();
+        // Those of the same time stay in the order of their IDs.
+        rows.sort_by_key(|row| Reverse(row.chat.last_activity));
+        Ok(rows)
+    }
+}
+
+impl List {
+    /// What the list shows of a conversation; `None` for one that is no direct
+    /// chat.
+    async fn row(&self, archive: &dyn Archive, record: &ConversationRecord) -> Result<Option<ChatRow>> {
+        let Some(chat) = Chat::from_record(record) else {
+            return Ok(None);
+        };
+        let mut messages = archive.messages(&record.id, Window::Latest { limit: 1 }).await?;
+        let latest = match messages.pop() {
+            Some(message) => {
+                let is_own = message.sender != chat.peer;
+                Some(LatestMessage {
+                    paths: read_paths(archive, &record.id, &message.id, is_own).await?,
+                    message,
+                    is_own,
+                })
+            }
+            None => None,
+        };
+        Ok(Some(ChatRow {
+            chat: ChatView::of(&chat, self.blocked.contains(&chat.peer)),
+            latest,
+            unread: archive.unread(&record.id).await?,
+        }))
+    }
+}
+
+/// The paths that a message took.
+async fn read_paths(
+    archive: &dyn Archive,
+    chat: &ConversationId,
+    message: &MessageId,
+    is_own: bool,
+) -> Result<BTreeSet<Path>> {
+    if is_own {
+        let key = Delivery::outgoing_key(chat, message);
+        let status = archive.record(RECORD_MODULE, &key).await?;
+        let status = status.and_then(|status| serde_json::from_slice::<OutgoingStatus>(&status).ok());
+        return Ok(status.map(|status| status.paths).unwrap_or_default());
+    }
+    let prefix = Delivery::incoming_prefix(chat, message);
+    let came = archive.records(RECORD_MODULE, &prefix).await?;
+    let paths = came
+        .iter()
+        .filter_map(|(key, _)| Path::named(key.strip_prefix(&prefix)?));
+    Ok(paths.collect())
+}

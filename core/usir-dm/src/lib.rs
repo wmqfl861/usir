@@ -18,6 +18,7 @@ pub mod delivery;
 pub mod engine;
 pub mod events;
 pub mod frame;
+pub mod view;
 
 pub use engine::{Engine, Runner};
 

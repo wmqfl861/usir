@@ -72,10 +72,11 @@ use proptest::strategy::Union;
 use serde_json::{Value, json};
 use usir_dm::delivery::{MSG, OutgoingState, OutgoingStatus};
 use usir_dm::engine::{
-    ACCEPT_NUDGES, COMMUNITY_REQUESTS, ChatAlert, ChatState, ChatView, HIDE_IP, NEVER_SERVER, OpenChat, Progress,
-    StartChat, WaitsFor,
+    ACCEPT_NUDGES, COMMUNITY_REQUESTS, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, OpenChat, Progress, StartChat,
+    WaitsFor,
 };
-use usir_dm::events::{POLICY, RECALL, RECEIPT};
+use usir_dm::events::{Note, POLICY, RECALL, RECEIPT};
+use usir_dm::view::ChatView;
 use usir_dm::{Engine, codes};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
@@ -444,10 +445,14 @@ struct Run {
     incoming: [BTreeSet<ConversationId>; 3],
     /// How many messages were written. Each says which one it is.
     written: usize,
-    /// The messages that a phone took from its user, by their text.
+    /// The messages that a phone took from its user, by their text, and the
+    /// notes of the requests.
     sent: BTreeMap<String, Sent>,
     /// The same the other way round.
     texts: BTreeMap<MessageId, String>,
+    /// Those that are notes. They are messages once the chat is active, and
+    /// the peer has read them by then.
+    notes: BTreeSet<MessageId>,
     /// What impostors wrote: which one it was.
     forged: BTreeMap<String, usize>,
     /// The messages of others that impostors said were taken back.
@@ -523,6 +528,7 @@ impl Run {
             written: 0,
             sent: BTreeMap::new(),
             texts: BTreeMap::new(),
+            notes: BTreeSet::new(),
             forged: BTreeMap::new(),
             forged_recalls: BTreeSet::new(),
             read: Default::default(),
@@ -587,10 +593,11 @@ impl Run {
     fn step(&mut self, op: Op) {
         match op {
             Op::Start(i, j, through) => {
+                self.written += 1;
                 let start = StartChat {
                     source: through.then(|| self.community.clone()),
                     note_via_server_confirmed: true,
-                    ..start_with(&self.user(j), "Hello")
+                    ..start_with(&self.user(j), &format!("Hello {}", self.written))
                 };
                 self.call(i, async move |engine| engine.start_chat(start).await.map(drop));
             }
@@ -616,10 +623,16 @@ impl Run {
             Op::Open(i, index) => {
                 if let Some(chat) = self.pick(i, index) {
                     let (engine, id) = (self.phones[i].engine(), chat.id.clone());
-                    let opened = self.world.call(async move { engine.open(&id).await });
-                    self.open[i] = Some(opened.unwrap());
-                    let followed = self.world.follow(&self.phones[i], &chat.id);
-                    self.followed[i] = Some((chat.id, followed));
+                    match self.world.call(async move { engine.open(&id).await }) {
+                        Ok(open) => {
+                            self.open[i] = Some(open);
+                            let followed = self.world.follow(&self.phones[i], &chat.id);
+                            self.followed[i] = Some((chat.id, followed));
+                        }
+                        // The list still has a chat that is gone when there is
+                        // no room to write that down.
+                        Err(error) => assert!(self.was_full[i], "{error}"),
+                    }
                 }
             }
             Op::Leave(i) => {
@@ -932,6 +945,7 @@ impl Run {
     fn of_peer(&mut self, i: usize, chat: &ChatView) -> usize {
         let messages = self.world.archived(&self.phones[i], &chat.id);
         let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
+        let of_peer = of_peer.filter(|message| !self.notes.contains(&message.id));
         of_peer.count() - self.never_unread[i].get(&chat.id).copied().unwrap_or_default()
     }
 
@@ -1057,12 +1071,19 @@ impl Run {
     fn check(&mut self) {
         self.check_requests();
         for (i, phone) in self.phones.iter().enumerate() {
+            self.world.check_list(phone);
             let chats = phone.chats();
             for chat in &chats {
                 match chat.state {
                     ChatState::Requested => {
                         let asked = *self.asked.entry(chat.id.clone()).or_insert(i);
                         assert_eq!(asked, i, "{} asked and was asked", phone.user);
+                        let request = chat.request.as_ref().expect("it waits");
+                        let Note { id, text, .. } = request.note.clone().expect("each has a note");
+                        self.texts.insert(id.clone(), text.clone());
+                        self.notes.insert(id.clone());
+                        let chat = chat.id.clone();
+                        self.sent.insert(text, Sent { by: i, chat, id });
                     }
                     ChatState::Active => assert!(self.accepted.contains(&chat.id), "nobody accepted {}", chat.id),
                     ChatState::Incoming => {
@@ -1135,7 +1156,7 @@ impl Run {
     /// it.
     fn check_posts(&self, i: usize) {
         let phone = &self.phones[i];
-        let let_through = phone.take_let_through();
+        let let_through = phone.disk.take_let_through();
         for (room, message) in phone.network.take_posts() {
             let id = ConversationId::new(format!("dm/{room}"));
             let may = match let_through.get(&id) {
@@ -1310,7 +1331,10 @@ impl Run {
         }
         self.had[i].extend(messages.iter().map(|message| message.id.clone()));
         let there = self.kept_messages(peer, std::slice::from_ref(&chat.id));
-        let there_at_all = self.phones[peer].view(&chat.id).is_some();
+        let shown_there = self.phones[peer].view(&chat.id);
+        let there_at_all = shown_there.is_some();
+        let request_there = shown_there.and_then(|chat| chat.request);
+        let note_there = request_there.and_then(|request| request.note).map(|note| note.id);
         let phone = &self.phones[i];
         let trusted = self.trusted.get(&(i, chat.peer.clone()));
         let trusts = |which: &Impostor| trusted.is_some_and(|trusted| trusted.contains(&which.master_key));
@@ -1349,7 +1373,9 @@ impl Run {
                 if status.state != OutgoingState::Delivered {
                     on_their_way.push((message.id.clone(), status.clone()));
                 }
-                let kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
+                let mut kept = there.contains(&message.id) || !there_at_all || self.gone.contains(&message.id);
+                // The peer's phone may not know yet that it joined the room.
+                kept |= note_there.as_ref() == Some(&message.id);
                 assert!(
                     status.state != OutgoingState::Delivered || kept || self.impostors.iter().any(trusts),
                     "{} takes {text:?} for delivered",
@@ -1357,7 +1383,12 @@ impl Run {
                 );
             }
         }
+        let has_begun = matches!(chat.state, ChatState::Active | ChatState::PeerLeft);
         for sent in self.sent.values().filter(|sent| sent.by == i && sent.chat == chat.id) {
+            if !has_begun {
+                assert!(self.notes.contains(&sent.id) && messages.is_empty());
+                continue;
+            }
             let lost = [&self.gone, &self.traceless].iter().any(|lost| lost.contains(&sent.id));
             assert!(
                 own.contains(&sent.id) || lost,

@@ -26617,8 +26617,9 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   );
 
   /// Accepts an incoming request. With `hide_ip` the chat's own "hide
-  /// IP" is turned on first, as the app offers when it tells the user
-  /// that a direct connection shows each phone's address to the other;
+  /// IP" is turned on first ([`ChatSettings::hide_ip`]), as the app offers
+  /// when it tells the user that a direct connection shows each phone's
+  /// address to the other;
   /// `USIR_CHAT_NO_RELAY` then leaves the request unanswered, and so do
   /// `USIR_CHAT_PEER_BLOCKED`, `USIR_CHAT_PEER_UNAVAILABLE`,
   /// `USIR_CHAT_IDENTITY_UNCONFIRMED`, `USIR_CHAT_IDENTITY_UPDATING` and
@@ -26633,7 +26634,9 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
 
   /// Blocks an account that there may be no chat with, such as a member
   /// of a community, as [`ChatsApi::block_peer`] does. Fails with
-  /// `USIR_CLIENT_INVALID_INPUT` for this account itself.
+  /// `USIR_CLIENT_NOT_FOUND` for a member that the list of the community
+  /// does not have, and with `USIR_CLIENT_INVALID_INPUT` for this account
+  /// itself and for what is not the ID of an account or a community.
   Future<void> blockAccount({required ChatTarget target}) => RustLib
       .instance
       .api
@@ -26717,10 +26720,10 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
       .api
       .crateApiChatsChatsApiOpenConversation(that: this, chatId: chatId);
 
-  /// Sets the chat's own "hide IP", or with `None` makes it follow the
-  /// default. Turning it on fails with `USIR_CHAT_NO_RELAY` when the
-  /// account's server has no relay. The peer's app learns the change as
-  /// with [`ChatsApi::set_never_server`].
+  /// Sets the chat's own "hide IP" ([`ChatSettings::hide_ip`]), or with
+  /// `None` makes it follow the default. Turning it on fails with
+  /// `USIR_CHAT_NO_RELAY` when the account's server has no relay. The
+  /// peer's app learns the change as with [`ChatsApi::set_never_server`].
   Future<void> setHideIp({required String chatId, bool? value}) => RustLib
       .instance
       .api
@@ -26741,9 +26744,11 @@ class ChatsApiImpl extends RustOpaque implements ChatsApi {
   /// new chat's ID, or that of the chat with this peer that is already
   /// waiting or active, in which case nothing is sent. Fails with
   /// `USIR_CHAT_NOTE_UNCONFIRMED` for a note that needs the user's
-  /// confirmation, and with `USIR_CLIENT_INVALID_INPUT` for a note longer
-  /// than 500 characters or a request to this account itself. Also fails,
-  /// with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
+  /// confirmation, with `USIR_CLIENT_NOT_FOUND` for a member that the list
+  /// of the community does not have, and with `USIR_CLIENT_INVALID_INPUT`
+  /// for a note longer than 500 characters, a request to this account
+  /// itself, and what is not the ID of an account or a community. Also
+  /// fails, with nothing sent, with `USIR_CHAT_PEER_BLOCKED`,
   /// `USIR_CHAT_PEER_UNAVAILABLE`, `USIR_CHAT_IDENTITY_UNCONFIRMED`,
   /// `USIR_CHAT_IDENTITY_UPDATING` and `USIR_CHAT_IDENTITY_REFUSED`.
   Future<String> startChat({required NewChat chat}) => RustLib.instance.api

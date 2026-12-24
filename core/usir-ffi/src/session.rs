@@ -247,6 +247,7 @@ pub(crate) mod tests {
     use crate::api::push::{NoticePlace, PushApi, PushTarget};
     use crate::core::Core;
 
+    mod chats;
     mod keys;
 
     const SERVER: &str = "fake.usir.test";

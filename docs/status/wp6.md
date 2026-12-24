@@ -86,7 +86,7 @@
 - 群文件的引擎：列表来自群文件频道的消息，要先把缺的全部补来（WP3 的 `fill_gap`），用量来自 `ServerApi` 的 `media_usage` 和 `community_media`。
 - 举报交给运营者的一类，还差带上消息和举报私聊：密钥用 WP3 的 `message_keys`，交之前和存档里、界面上显示的那条比对；私聊的房间和设备间消息由 WP5 的引擎和存档给出。
 - 社群头像和成员在社群里的头像的上传，和 WP3 的附件一起做；成员的头像怎样向服务器认领，还要和 WP2 定。频道的未读数和免打扰接 WP3 的频道会话。
-- `usir-core` 组装时，`DirectContacts` 接上 WP5 的引擎：`registered` 用 `Engine::registered`，`blocked` 看 `Engine::blocks` 的第一项（整个名单）。
+- `usir-core` 组装时，`DirectContacts` 接上 WP5 的引擎：`registered` 用 `Engine::registered`，`blocked` 用 `usir_dm::view::read_blocks`（整个名单）。
 - `usir-core` 组装时，把 WP4 的 `DeviceIdentity`（#521）交给 `Engine::new`，同步来的每一项也要交给它的 `handle`；真服务器上的测试已经这样用。
 - 视图的“服务器连得上”：C1 一层在社群打开着的时候调用引擎的 `check_server`，大约每分钟一次；上架资料的分类用目录给出的分类键（WP2 的 #187）。
 

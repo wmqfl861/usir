@@ -6,6 +6,7 @@
 //! up no channels.
 
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,10 +21,9 @@ use futures::task::LocalSpawnExt;
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 use usir_dm::delivery::{Delivery, DeliveryConfig, OutgoingState, OutgoingStatus, Path};
-use usir_dm::engine::{
-    Block, ChatChange, ChatState, ChatView, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat,
-};
-use usir_dm::events::{self, Request};
+use usir_dm::engine::{Block, ChatState, Deps, LinkConfig, MessageProgress, OpenChat, Progress, StartChat};
+use usir_dm::events::{self, Note, Request};
+use usir_dm::view::{self, ChatRow, ChatView};
 use usir_dm::{Engine, Runner};
 use usir_p2p::MatrixSignaling;
 use usir_testkit::clock::ManualClock;
@@ -31,7 +31,7 @@ use usir_testkit::identity::{FakeIdentity, FakeIdentityNetwork};
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, SeededRng};
 use usir_testkit::transport::{FAKE_SDP, FakeP2p, LinkConditions, LoopbackLink};
-use usir_types::archive::{MessageRecord, Mutation, RecalledBy, Window};
+use usir_types::archive::{ConversationRecord, MessageRecord, Mutation, RecalledBy, Window};
 use usir_types::crypto::{CrossSigningReset, RecoverySecret};
 use usir_types::identity::{IdentityProvider, ScannedIdentity, Unsealed};
 use usir_types::lifecycle::LifecycleState;
@@ -39,7 +39,7 @@ use usir_types::matrix::{DeviceTarget, KeyRule, MatrixGateway, Session};
 use usir_types::signaling::{HandshakeNonce, SessionDescription, SessionId, SignalBody, SignalingConfig};
 use usir_types::{
     Archive, Clock, Connectivity, ConversationId, CryptoGateway, DeviceKey, ErrorKind, EventId, MasterKey, MessageId,
-    NetworkState, Result, RoomId, Signaling, UserId,
+    NetworkState, Result, RoomId, Signaling, Timestamp, UserId,
 };
 
 use crate::network::{Disk, LoggedOut, Network};
@@ -83,42 +83,16 @@ struct App {
     /// Dropped, it takes the engine with it wherever it is. `None` until it
     /// runs.
     runner: Option<RemoteHandle<Result<()>>>,
-    chats: RefCell<Shown>,
+    list: RefCell<List>,
 }
 
-/// The list of chats as the app builds it from the changes.
-struct Shown {
-    changes: BoxStream<'static, ChatChange>,
-    chats: BTreeMap<ConversationId, ChatView>,
-    /// The most that each chat let through the server at some time.
-    let_through: BTreeMap<ConversationId, Lets>,
+/// The list of chats as the app shows it.
+struct List {
+    lists: BoxStream<'static, Vec<ChatRow>>,
+    now: Option<Vec<ChatRow>>,
 }
 
-impl Shown {
-    fn take_in(&mut self, change: ChatChange) {
-        match change {
-            ChatChange::Reset(chats) => {
-                self.chats.clear();
-                chats.into_iter().for_each(|chat| drop(self.put(chat)));
-            }
-            ChatChange::Put(chat) => {
-                let before = self.put(chat.clone());
-                assert_ne!(before, Some(chat), "a change that changes nothing");
-            }
-            ChatChange::Removed(id) => {
-                assert!(self.chats.remove(&id).is_some(), "{id} was not there");
-            }
-        }
-    }
-
-    fn put(&mut self, chat: ChatView) -> Option<ChatView> {
-        let most = self.let_through.entry(chat.id.clone()).or_default();
-        *most = Lets::of(&chat).max(*most);
-        self.chats.insert(chat.id.clone(), chat)
-    }
-}
-
-/// What of a chat may go through the server, as far as the app shows.
+/// What of a chat may go through the server, by what the archive has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Lets {
     #[default]
@@ -130,12 +104,12 @@ pub enum Lets {
 }
 
 impl Lets {
-    pub fn of(chat: &ChatView) -> Self {
-        let settings = &chat.settings;
-        match (settings.never_server_on, settings.peer_never_server) {
+    pub fn of(chat: &ConversationRecord) -> Self {
+        let never_server = |side: &str| chat.data[side]["never_server"].as_bool();
+        match (never_server("policy"), never_server("peer_policy")) {
             (_, None | Some(true)) => Self::Nothing,
-            (true, Some(false)) => Self::Exceptions,
-            (false, Some(false)) => Self::Everything,
+            (Some(false), Some(false)) => Self::Everything,
+            (_, Some(false)) => Self::Exceptions,
         }
     }
 }
@@ -421,7 +395,7 @@ impl World {
             push_rules: phone.network.clone(),
             identity: phone.network.clone(),
             archive: phone.disk.clone(),
-            clock,
+            clock: clock.clone(),
             rng: phone.rng.clone(),
             connectivity: phone.connectivity.clone(),
             lifecycle: phone.lifecycle.clone(),
@@ -435,15 +409,14 @@ impl World {
             link: LinkConfig::default(),
         })
         .unwrap();
-        let chats = RefCell::new(Shown {
-            changes: engine.chats(),
-            chats: BTreeMap::new(),
-            let_through: BTreeMap::new(),
+        let list = RefCell::new(List {
+            lists: view::chats(phone.disk.clone(), clock),
+            now: None,
         });
         phone.app = Some(App {
             engine,
             runner: None,
-            chats,
+            list,
         });
         runner
     }
@@ -473,8 +446,8 @@ impl World {
 
     /// The app quits: its engine ends as it wants to.
     pub fn quit(&mut self, phone: &mut Phone) {
-        let App { engine, runner, chats } = phone.app.take().expect("the app is open");
-        drop((engine, chats));
+        let App { engine, runner, .. } = phone.app.take().expect("the app is open");
+        drop(engine);
         self.pass(Duration::from_secs(2));
         let ended = runner.expect("the engine runs").now_or_never();
         assert!(ended.is_some(), "the engine is over");
@@ -713,9 +686,19 @@ impl World {
         self.call(async move { engine.unblock(user).await })
     }
 
+    /// The list of chats that the app follows is the one that it would get
+    /// now, in order.
+    pub fn check_list(&self, phone: &Phone) {
+        let (list, clock) = (phone.list(), Arc::new(self.clock.clone()));
+        let anew = view::chats(phone.disk.clone(), clock).next().now_or_never();
+        assert_eq!(Some(Some(&list)), anew.as_ref().map(Option::as_ref), "{}", phone.user);
+        let place = |row: &ChatRow| (Reverse(row.chat.last_activity), row.chat.id.clone());
+        assert!(list.is_sorted_by_key(place), "{}", phone.user);
+    }
+
     pub fn blocks(&mut self, phone: &Phone) -> Vec<Block> {
-        let mut blocks = phone.engine().blocks();
-        self.call(async move { blocks.next().await.unwrap() })
+        let disk = phone.disk.clone();
+        self.call(async move { view::read_blocks(&*disk).await.unwrap() })
     }
 
     /// The user confirms the identity that the last check of `user` found.
@@ -779,7 +762,7 @@ impl World {
     pub fn send_request(&mut self, from: &Arc<FakeMatrixClient>, to: &UserId, room: &RoomId, note: &str) {
         let request = Request {
             room_id: room.clone(),
-            note: Some(note.to_owned()),
+            note: Some(note_at(self.clock.now(), note)),
             source: None,
             policy: None,
         };
@@ -1017,22 +1000,21 @@ impl Phone {
         async move { engine.send(&chat, content, None).await }
     }
 
-    /// The chats as the app shows them.
-    pub fn chats(&self) -> Vec<ChatView> {
-        let mut shown = self.app.as_ref().expect("the app is open").chats.borrow_mut();
-        while let Some(Some(change)) = shown.changes.next().now_or_never() {
-            shown.take_in(change);
+    /// The list of chats as the app shows it.
+    pub fn list(&self) -> Vec<ChatRow> {
+        let mut list = self.app.as_ref().expect("the app is open").list.borrow_mut();
+        while let Some(Some(now)) = list.lists.next().now_or_never() {
+            assert_ne!(list.now.as_ref(), Some(&now), "a change that changes nothing");
+            list.now = Some(now);
         }
-        shown.chats.values().cloned().collect()
+        list.now.clone().expect("the archive can be read")
     }
 
-    /// The most that each chat let through the server at some time since the
-    /// last call.
-    pub fn take_let_through(&self) -> BTreeMap<ConversationId, Lets> {
-        let chats = self.chats();
-        let now = chats.iter().map(|chat| (chat.id.clone(), Lets::of(chat)));
-        let mut shown = self.app.as_ref().expect("the app is open").chats.borrow_mut();
-        std::mem::replace(&mut shown.let_through, now.collect())
+    /// The chats in it, by ID.
+    pub fn chats(&self) -> Vec<ChatView> {
+        let mut chats: Vec<_> = self.list().into_iter().map(|row| row.chat).collect();
+        chats.sort_by(|one, other| one.id.cmp(&other.id));
+        chats
     }
 
     /// Whether the account's server has a relay.
@@ -1093,6 +1075,21 @@ pub fn start_with(peer: &UserId, note: &str) -> StartChat {
         note: Some(note.to_owned()),
         ..start(peer)
     }
+}
+
+/// A note as a phone writes it whose clock says `now`.
+pub fn note_at(now: Timestamp, text: &str) -> Note {
+    Note {
+        id: MessageId::generate(now, &SeededRng::new(1)),
+        clock: now,
+        text: text.to_owned(),
+    }
+}
+
+/// The text of the note that a request came with.
+pub fn note_of(chat: &ChatView) -> Option<&str> {
+    let note = chat.request.as_ref()?.note.as_ref()?;
+    Some(&note.text)
 }
 
 /// The content of a text message.

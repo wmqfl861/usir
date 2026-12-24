@@ -8,15 +8,16 @@ use std::time::Duration;
 
 use serde_json::json;
 use usir_dm::delivery::OutgoingState;
-use usir_dm::engine::{ChatSettings, HIDE_IP, NEVER_SERVER};
+use usir_dm::engine::{HIDE_IP, NEVER_SERVER};
 use usir_dm::events::{POLICY, Policy, REQUEST, Request};
+use usir_dm::view::ChatSettings;
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{SyncItem, ToDeviceEvent};
 use usir_types::{Archive, Clock, ConversationId, ErrorKind, UsirError};
 
 use crate::network::{Call, Fault, Gate};
-use crate::world::{Phone, World, room_of, said, start, talking, text, through_server, waiting};
+use crate::world::{Phone, World, note_at, room_of, said, start, talking, text, through_server, waiting};
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -361,7 +362,7 @@ fn a_request_that_comes_again_brings_the_settings_of_now() {
         // backup is from before his answer.
         let again = Request {
             room_id: room_of(&chat),
-            note: Some("Hello again".to_owned()),
+            note: Some(note_at(world.clock.now(), "Hello again")),
             source: None,
             policy: Some(Policy {
                 never_server: true,

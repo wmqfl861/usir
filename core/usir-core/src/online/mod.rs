@@ -35,7 +35,7 @@ pub use self::communities::{Communities, InUse};
 use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
-pub use self::present::{Kept, Present};
+pub use self::present::{Kept, Present, changes_only};
 use self::rest::Resting;
 use self::signals::{Session, Signals, Stand};
 use self::syncing::Course;

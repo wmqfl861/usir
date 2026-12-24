@@ -2,14 +2,13 @@
 
 //! What works for whoever is logged in.
 
-use std::collections::BTreeMap;
-
 use futures::future::{pending, ready};
 use futures::stream::{self, once};
 use serde_json::Value;
 use usir_community::Role;
 use usir_dm::delivery::Path;
-use usir_dm::engine::{ChatChange, ChatState, ChatView, MessageProgress, StartChat};
+use usir_dm::engine::{ChatState, MessageProgress, StartChat};
+use usir_dm::view::{self, ChatRow};
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
@@ -59,17 +58,15 @@ impl App {
 
     /// Follows the direct chats.
     async fn chats(&self) -> Chats {
-        let shown = Arc::new(Mutex::new(BTreeMap::new()));
-        let mut changes = self.modules().await.chats.chats();
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let mut lists = self.online.follow(|present| match present.archive() {
+            Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
+            None => stream::pending().boxed(),
+        });
         let chats = Arc::clone(&shown);
         tokio::spawn(async move {
-            while let Some(change) = changes.next().await {
-                let mut chats = chats.lock().unwrap();
-                match change {
-                    ChatChange::Reset(all) => *chats = all.into_iter().map(|chat| (chat.id.clone(), chat)).collect(),
-                    ChatChange::Put(chat) => drop(chats.insert(chat.id.clone(), chat)),
-                    ChatChange::Removed(id) => drop(chats.remove(&id)),
-                }
+            while let Some(list) = lists.next().await {
+                *chats.lock().unwrap() = list;
             }
         });
         Chats { shown }
@@ -102,14 +99,15 @@ impl App {
 }
 
 struct Chats {
-    shown: Arc<Mutex<BTreeMap<ConversationId, ChatView>>>,
+    shown: Arc<Mutex<Vec<ChatRow>>>,
 }
 
 impl Chats {
     #[track_caller]
     fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
         let (shown, chat) = (Arc::clone(&self.shown), chat.clone());
-        eventually(move || shown.lock().unwrap().get(&chat).is_some_and(|chat| chat.state == state))
+        let is_so = move |row: &ChatRow| row.chat.id == chat && row.chat.state == state;
+        eventually(move || shown.lock().unwrap().iter().any(&is_so))
     }
 }
 
@@ -158,7 +156,7 @@ fn request_to_user(peer: UserId) -> StartChat {
         peer,
         name: None,
         source: None,
-        note: Some("It is me".to_owned()),
+        note: None,
         note_via_server_confirmed: false,
     }
 }
