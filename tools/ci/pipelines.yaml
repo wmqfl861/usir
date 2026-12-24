@@ -186,6 +186,9 @@ pipelines:
     # The website's tests and its check in a browser read the link vectors (WP10).
     - contracts/testvectors/links/
     - tests/e2e/wp10/browser/
+    # web/site/test/build.test.ts compares the picture of the website's previews with
+    # the banner of the app in Google Play (WP10).
+    - docs/stores/google/banner.png
     # web/site/test/content.test.ts checks the self-hosting guide against the
     # options in the parse_args of install.sh and backup.sh, usir-admin's commands
     # and options, the source of the sub-package that declares each setting the
