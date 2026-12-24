@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A new phone gets back from the real server what the old one had: with what
-//! the user typed there, or with the old phone beside it. What each of the
-//! parts does is tested with fakes (`src/online/tests/{restoring,verifying}.rs`);
-//! here is that the messages of the account open.
+//! A new phone gets back what the old one had: from the real server, with what
+//! the user typed there or with the old phone beside it, or from a backup
+//! file. What each of the parts does is tested with fakes
+//! (`src/online/tests/{restoring,verifying,importing}.rs`); here is that the
+//! messages of the account open.
 
 use futures::StreamExt;
 use futures::future::join;
 use usir_community::Role;
 use usir_core::account::Phase;
+use usir_core::backup_files::BackupFile;
 use usir_core::online::{Connection, Encryption};
+use usir_security::backup::origin::Origin;
+use usir_security::password::Password;
 use usir_testkit::block_on;
 use usir_types::clock::timeout;
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
@@ -71,6 +75,17 @@ async fn says_the_same(phone: Arc<dyn DeviceVerification>) -> Emoji {
     shown.expect("the phone has shown them")
 }
 
+/// The user logs out on `old`, and the server has heard of it.
+async fn log_out(old: &App) {
+    let login = old.account.state().login.unwrap();
+    old.account.log_out(true).await.unwrap();
+    eventually("the server still has the old phone", async || {
+        let asked = login.server.takeover().await;
+        asked.is_err_and(|refusal| refusal.is_login_over())
+    })
+    .await;
+}
+
 /// The user has logged out on the old phone, so the new one has the account at
 /// once, and all of its messages before it has their keys.
 #[test]
@@ -81,13 +96,7 @@ fn what_the_user_typed_opens_the_messages() {
         let (old_phone, new_phone) = (Phone::new(&server), Phone::new(&server));
         let old = app_of(&old_phone, &server, &person).await;
         let (community, room) = has_written(&old, &server).await;
-        let login = old.account.state().login.unwrap();
-        old.account.log_out(true).await.unwrap();
-        eventually("the server still has the old phone", async || {
-            let asked = login.server.takeover().await;
-            asked.is_err_and(|refusal| refusal.is_login_over())
-        })
-        .await;
+        log_out(&old).await;
 
         let new = app_of(&new_phone, &server, &person).await;
         assert_eq!(stands(&new.account.state()).0, Phase::SignedIn);
@@ -142,5 +151,46 @@ fn the_old_phone_opens_the_messages() {
         new.has_community(&community, Role::Owner).await;
         new.comes_to(&room, &RESTORED, 0).await;
         new.has_set_up().await;
+    });
+}
+
+/// The old phone is gone with all of its keys, and the user has typed nothing
+/// there. The file has the keys, so messages open that the new phone had seen
+/// before.
+#[test]
+fn a_backup_file_opens_the_messages() {
+    block_on(async {
+        let server = Arc::new(SynapseHarness::new().await);
+        let person = server.new_person();
+        let (old_phone, new_phone) = (Phone::new(&server), Phone::new(&server));
+        let old = app_of(&old_phone, &server, &person).await;
+        let (community, room) = has_written(&old, &server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.usir");
+        let backup = old.online.for_backup().await.unwrap();
+        let password = Password::new(PASSWORD);
+        let exported = backup
+            .write(path.clone(), password, Arc::new(OsRng), |_| Ok(()))
+            .await
+            .unwrap();
+        log_out(&old).await;
+
+        let new = app_of(&new_phone, &server, &person).await;
+        new.has_community(&community, Role::Owner).await;
+        new.comes_to(&room, &["…", "KeyMissing", "KeyMissing"], 0).await;
+        let file = BackupFile::open(path, PASSWORD).await.unwrap();
+        let agreed = new.online.backup_origin(file.front()).await.unwrap();
+        assert_eq!(agreed.1, Origin::Own);
+        let import = new.online.for_import(Arc::new(file), Some(agreed), false).unwrap();
+        let imported = import.run(|_| Ok(())).await.unwrap();
+        assert_eq!(
+            (imported.messages, imported.room_keys),
+            (exported.messages, exported.room_keys)
+        );
+        new.has_community(&community, Role::Owner).await;
+        new.comes_to(&room, &RESTORED, 0).await;
+        // The keys of the account came along.
+        new.has_set_up().await;
+        new.writes(&room, numbered("three", 3)).await;
     });
 }
