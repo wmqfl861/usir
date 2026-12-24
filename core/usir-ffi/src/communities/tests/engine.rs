@@ -221,9 +221,16 @@ impl App {
         modules.await.unwrap()
     }
 
-    /// Sends a message to a channel, whose event this gives.
+    /// Sends a message to a channel, whose event this gives. The channel shows
+    /// as joined a moment before it is settled who gets its keys.
     async fn sends(&self, room: &RoomId, content: Value) -> EventId {
         let matrix = self.modules().await.login.device.matrix;
+        for _ in 0..2000 {
+            if matrix.key_rule(room).is_some() {
+                break;
+            }
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
         matrix.send_message(room, "m.room.message", content).await.unwrap()
     }
 
