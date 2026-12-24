@@ -559,7 +559,8 @@ pub struct RoomEvent {
     pub event_type: String,
     /// The state key of a state event; `None` for other events.
     pub state_key: Option<String>,
-    /// When the sender's server received it.
+    /// When the sender's server received it, as that says: any time that has
+    /// a date ([`Timestamp::said_by_server`]).
     pub origin_server_ts: Timestamp,
     /// The content after decryption.
     pub content: Value,

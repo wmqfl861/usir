@@ -900,16 +900,23 @@ pub async fn imports_skip_what_does_not_belong(harness: &dyn ArchiveHarness) {
     assert_eq!(archive.records("identity", "").await.unwrap(), []);
 }
 
-/// A message that the archive has under another ID is not taken in once more:
-/// this account sent it, and one of the two phones had it from the server.
+/// A message of a channel that the archive has under another ID is not taken
+/// in once more: this account sent it, and one of the two phones had it from
+/// the server.
 pub async fn imports_know_a_message_by_its_event(harness: &dyn ArchiveHarness) {
+    let direct = ConversationRecord {
+        kind: ConversationKind::Direct,
+        ..conversation("direct", 1)
+    };
     for (there, comes) in [("$1", "own"), ("own", "$1")] {
         let archive = harness.open().await;
         archive
             .commit(vec![
                 Mutation::PutConversation(conversation("a", 1)),
                 Mutation::PutConversation(conversation("b", 1)),
+                Mutation::PutConversation(direct.clone()),
                 Mutation::InsertMessage(event_message("a", there, 1, "$1")),
+                Mutation::InsertMessage(event_message("direct", there, 1, "$1")),
             ])
             .await
             .unwrap();
@@ -917,9 +924,10 @@ pub async fn imports_know_a_message_by_its_event(harness: &dyn ArchiveHarness) {
             ArchiveRow::Message(event_message("a", comes, 2, "$1")),
             ArchiveRow::Message(event_message("a", "another", 2, "$2")),
             ArchiveRow::Message(event_message("b", comes, 2, "$1")),
+            ArchiveRow::Message(event_message("direct", comes, 2, "$1")),
         ];
         let done = archive.import(rows).await.unwrap();
-        assert_eq!(done, Imported { added: 2, skipped: 0 });
+        assert_eq!(done, Imported { added: 3, skipped: 0 });
         let of = async |conversation: &str| {
             let latest = Window::Latest { limit: 9 };
             archive
@@ -929,5 +937,8 @@ pub async fn imports_know_a_message_by_its_event(harness: &dyn ArchiveHarness) {
         };
         assert_eq!(ids(&of("a").await), [there, "another"]);
         assert_eq!(ids(&of("b").await), [comes]);
+        // There the IDs are the same on both, and the server, which says what
+        // the events are, takes nothing away.
+        assert_eq!(ids(&of("direct").await), [there, comes]);
     }
 }

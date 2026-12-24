@@ -17,6 +17,10 @@ impl Timestamp {
     /// 1970-01-01T00:00:00Z.
     pub const UNIX_EPOCH: Self = Self(0);
 
+    /// The last time that has a date in Dart and JavaScript. The first one is
+    /// as far from the epoch.
+    pub const LAST_DATE: Self = Self(8_640_000_000_000_000);
+
     /// The time `millis` milliseconds after the Unix epoch.
     pub const fn from_millis(millis: i64) -> Self {
         Self(millis)
@@ -25,6 +29,19 @@ impl Timestamp {
     /// Milliseconds after the Unix epoch.
     pub const fn as_millis(self) -> i64 {
         self.0
+    }
+
+    /// The time `millis` that a server gives for something. It can say any
+    /// number, also one without a date, which no page could show. What is
+    /// before 1970 becomes the epoch, and what is after
+    /// [`Self::LAST_DATE`] becomes that.
+    pub fn said_by_server(millis: i64) -> Self {
+        Self(millis).clamp(Self::UNIX_EPOCH, Self::LAST_DATE)
+    }
+
+    /// Whether it has a date, see [`Self::LAST_DATE`].
+    pub const fn has_date(self) -> bool {
+        -Self::LAST_DATE.0 <= self.0 && self.0 <= Self::LAST_DATE.0
     }
 
     /// This time plus `duration`, saturating at the largest timestamp.
@@ -82,6 +99,19 @@ mod tests {
             Timestamp::from_millis(i64::MAX) + Duration::MAX,
             Timestamp::from_millis(i64::MAX)
         );
+    }
+
+    /// JSON goes up to 2^53, which is later than the last date.
+    #[test]
+    fn whatever_a_server_says_has_a_date() {
+        let (last, most) = (Timestamp::LAST_DATE.as_millis(), (1 << 53) - 1);
+        let said = [i64::MIN, -most, -1, 0, 1, last, last + 1, most, i64::MAX];
+        let times = said.map(|millis| Timestamp::said_by_server(millis).as_millis());
+        assert_eq!(times, [0, 0, 0, 0, 1, last, last, last, last]);
+
+        let has_date = |millis| Timestamp::from_millis(millis).has_date();
+        assert!([-last, -1, 0, last].into_iter().all(has_date));
+        assert!(![i64::MIN, -last - 1, last + 1, most].into_iter().any(has_date));
     }
 
     #[test]

@@ -26,7 +26,7 @@ const GAP: &str = "gap";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     /// When the message was sent, if that is not its place in the timeline.
-    /// See [`MessageRecord::sent_at`].
+    /// Always a time that has a date. See [`MessageRecord::sent_at`].
     pub sent_at: Option<Timestamp>,
     /// Which message of its sender's phone it is. A second one with the same
     /// stamp and the same content is a copy that a server made: only who has
@@ -102,8 +102,9 @@ impl MessageRecord {
             return Marks::default();
         };
         let text = |name| marks.get(name).and_then(Value::as_str);
+        let sent_at = marks.get(SENT_AT).and_then(Value::as_i64);
         Marks {
-            sent_at: marks.get(SENT_AT).and_then(Value::as_i64).map(Timestamp::from_millis),
+            sent_at: sent_at.map(Timestamp::from_millis).filter(|time| time.has_date()),
             stamp: text(STAMP).map(str::to_owned),
             // What this version does not know is no reason to trust it.
             doubt: marks.get(DOUBT).map(|name| {
@@ -163,6 +164,8 @@ impl MessageRecord {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::super::RecalledBy;
     use super::*;
     use crate::{ConversationId, EventId, MessageId, UserId};
@@ -239,6 +242,11 @@ mod tests {
         }
         let odd = message(json!({ "org.usir.local": { "sent_at": "3", "stamp": 1, "gap": 2 } }));
         assert_eq!(odd.marks(), Marks::default());
+        let last = Timestamp::LAST_DATE;
+        for (sent_at, shown) in [(last, last), (last + Duration::from_millis(1), odd.timestamp)] {
+            let message = message(json!({ "org.usir.local": { "sent_at": sent_at } }));
+            assert_eq!(message.sent_at(), shown, "a page can show every date, and nothing else");
+        }
         assert_eq!(message(json!({ "org.usir.local": "doubt" })).marks(), Marks::default());
     }
 

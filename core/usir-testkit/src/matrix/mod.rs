@@ -756,7 +756,7 @@ impl Room {
             sender: stored.sender.clone(),
             event_type,
             state_key: stored.state_key.clone(),
-            origin_server_ts: stored.origin_server_ts,
+            origin_server_ts: Timestamp::said_by_server(stored.origin_server_ts.as_millis()),
             content,
             encryption,
             replaces: stored.replaces.map(|position| {

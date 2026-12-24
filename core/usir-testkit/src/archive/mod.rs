@@ -12,7 +12,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window, draft_record,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window,
+    draft_record,
 };
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Timestamp, UsirError};
 
@@ -154,10 +155,11 @@ impl Data {
             }
             ArchiveRow::Message(message) => {
                 let there = self.conversations.get(&message.conversation);
+                let channel = there.filter(|there| there.record.kind == ConversationKind::Channel);
                 let event = message.event_id.as_ref();
-                let is_there = there
+                let is_there = channel
                     .zip(event)
-                    .is_some_and(|(there, event)| there.of_event(event).is_some());
+                    .is_some_and(|(channel, event)| channel.of_event(event).is_some());
                 (!is_there).then_some(Mutation::InsertMessage(message))
             }
         }
