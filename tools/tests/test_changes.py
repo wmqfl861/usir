@@ -51,7 +51,7 @@ def test_a_change_of_a_script_runs_the_pipelines_that_use_it() -> None:
     for name in config.pipelines:
         lines = (WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8").splitlines()
         steps = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
-        for path in set(re.findall(r"\btools/[\w./-]+\.(?:mjs|py|sh|txt)\b", steps)):
+        for path in set(re.findall(r"\btools/[\w./-]+\.(?:gradle|mjs|py|sh|txt)\b", steps)):
             assert name in select(config, [path]), f"{name}.yml uses {path}"
 
 

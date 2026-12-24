@@ -36,7 +36,7 @@ import {
   reasonLabel,
   reportLookupNotice,
 } from "./strings.ts";
-import { Failure, NoteForm, useFailure } from "./ui.tsx";
+import { Failure, GuideLink, NoteForm, useFailure } from "./ui.tsx";
 
 export interface ReportsPageProps {
   api: AdminApi;
@@ -54,6 +54,11 @@ export function ReportsPage({ api, onSessionEnded }: ReportsPageProps) {
   const [found, setFound] = useState<Report | null>(null);
   return (
     <>
+      <p class="hint">
+        {R.guide}
+        {C.sentenceGap}
+        <GuideLink section="reports" />
+      </p>
       <ReportLookup api={api} onSessionEnded={onSessionEnded} onFound={setFound} />
       {found === null ? (
         <ReportList

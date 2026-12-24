@@ -16,6 +16,7 @@ import {
   failureLabel,
   formatSize,
   formatTime,
+  sentences,
 } from "./strings.ts";
 
 /** public-governance.yaml EvidenceResult, as far as the pages show it. */
@@ -108,9 +109,11 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
         <div class="attachments">
           <p>{F.inMessage(files.length)}</p>
           <p class="hint">
-            {F.inMessageHint}
-            {props.reportId !== null && F.keptHint}
-            {files.some((file) => file.part === "thumbnail") && F.thumbnailHint}
+            {sentences(
+              F.inMessageHint,
+              props.reportId !== null && F.keptHint,
+              files.some((file) => file.part === "thumbnail") && F.thumbnailHint,
+            )}
           </p>
           <ul>
             {files.map((file, index) => (
@@ -147,13 +150,13 @@ function Result({
   directory: boolean;
 }) {
   const label = EVIDENCE_LABELS[item.status];
-  const why = item.failure === undefined ? "" : `：${failureLabel(item.failure)}`;
+  const why = item.failure === undefined ? "" : C.because(failureLabel(item.failure));
   if (item.type === "direct") {
     return <strong>{label}</strong>;
   }
   if (from !== null && (directory || item.verified_by === undefined || item.verified_by === from)) {
     const unchecked = directory ? C.directoryCannotCheck : C.notCheckedHere;
-    return <>{`${C.said(from, `${label}${why}`)}（${unchecked}）`}</>;
+    return <>{`${C.said(from, `${label}${why}`)}${C.aside(unchecked)}`}</>;
   }
   return (
     <>

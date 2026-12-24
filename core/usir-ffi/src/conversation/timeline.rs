@@ -110,6 +110,7 @@ pub(crate) enum Anew {
     /// None.
     Nothing,
     /// That of this message, and those that quote it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used once messages are sent"))]
     Message(MessageId),
     /// All, for example because somebody has another name.
     All,

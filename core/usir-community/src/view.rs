@@ -13,6 +13,7 @@
 //! records and for C1.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1017,6 +1018,14 @@ pub struct Sender {
     pub avatar: Option<String>,
     /// The role; `None` for somebody who is not in the community (any more).
     pub role: Option<Role>,
+}
+
+/// A handle that only tells an account apart from others, for a phone on
+/// which nobody can do anything to it.
+pub fn opaque(user: &UserId) -> String {
+    let mut hasher = DefaultHasher::new();
+    user.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// `user` as the sender of a message, whom `handle` stands for.

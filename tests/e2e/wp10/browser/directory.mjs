@@ -16,9 +16,11 @@
 // nothing lands in web storage, and that the content security policy allows the
 // directory and is never violated. hs1 has a key too, but the directory answers hs2's
 // backend only: the browser stops hs1's calls, its backend says it cannot reach the
-// directory, and the directory's log shows that none of hs1's assertions arrived.
-// Neither links nor assertions are printed. USIR_E2E_CHROMIUM names a Chromium to use
-// instead of Playwright's own. Prints PASS or FAIL per check and ALL PASS at the end.
+// directory, and the directory's log shows that none of hs1's assertions arrived. Each
+// page of the backend, the directory's and the others, fits the screen of a phone, in
+// Chinese and, after a press on the button for it, in English. Neither links nor assertions
+// are printed. USIR_E2E_CHROMIUM names a Chromium to use instead of Playwright's own.
+// Prints PASS or FAIL per check and ALL PASS at the end.
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -44,6 +46,8 @@ const OVERVIEW_READS = [
   "sessions",
 ];
 const WAIT_MS = 15_000;
+/** The narrowest screen in use, and the width that WCAG 1.4.10 asks every page to fit. */
+const PHONE = { width: 320, height: 640 };
 
 const results = [];
 function check(name, ok) {
@@ -103,7 +107,7 @@ const browser = await chromium.launch(
   process.env.USIR_E2E_CHROMIUM ? { executablePath: process.env.USIR_E2E_CHROMIUM } : {},
 );
 try {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ locale: "zh-CN" });
   await context.addInitScript(() => {
     window.__csp = [];
     document.addEventListener("securitypolicyviolation", (e) =>
@@ -204,6 +208,49 @@ try {
   const violations = await page.evaluate(() => window.__csp);
   check(`no content security policy violations (${violations.length})`, violations.length === 0);
   check(`no errors in the console (${errors.length})`, errors.length === 0);
+
+  // On a phone: the list of pages hides behind a button, and no page is wider than the
+  // screen, or the browser would show all of it too small to read.
+  await page.setViewportSize(PHONE);
+  const fitsPhone = async (language, menu) => {
+    const names = await page.locator("nav a").allTextContents();
+    const wider = [];
+    for (const name of names) {
+      await page.getByRole("button", { name: menu }).click();
+      await open(page, name);
+      await idle(page);
+      const width = await page.evaluate(() => document.scrollingElement.scrollWidth);
+      if (width > PHONE.width || (await page.locator("nav").isVisible())) {
+        wider.push(`${name} ${width}`);
+      }
+    }
+    check(
+      `each of the ${names.length} pages fits a phone's screen in ${language}${wider.length ? `, but not ${wider.join(", ")}` : ""}`,
+      names.length === 18 && wider.length === 0,
+    );
+  };
+  await fitsPhone("Chinese", "菜单");
+
+  // The other language: the button loads the page again, which stays where it is.
+  const before = page.url();
+  await page.getByRole("button", { name: "English" }).click();
+  await page.getByText("Signed in as e2e until").waitFor({ timeout: WAIT_MS });
+  await page.locator("main h2", { hasText: "Categories" }).waitFor({ timeout: WAIT_MS });
+  await page
+    .locator("nav section h2", { hasText: "Directory" })
+    .waitFor({ state: "attached", timeout: WAIT_MS });
+  check(
+    "a button changes the page to English, and it stays where it is",
+    page.url() === before && (await page.evaluate(() => document.documentElement.lang)) === "en",
+  );
+  const kept = await page.evaluate(() => [Object.entries(localStorage), sessionStorage.length]);
+  check(
+    "the browser keeps that choice and nothing else",
+    JSON.stringify(kept) === '[[["usir_admin_language","en"]],0]',
+  );
+  await fitsPhone("English", "Menu");
+  const late = [...errors, ...(await page.evaluate(() => window.__csp))];
+  check(`without errors or violations in either language (${late.length})`, late.length === 0);
 
   // hs1 has an assertion key too, but the directory answers hs2's backend only: the
   // preflight from hs1's origin gets no permission, so the browser stops the call and
