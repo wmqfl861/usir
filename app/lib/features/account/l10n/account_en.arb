@@ -13,6 +13,7 @@
   "accountRules": "Rules of use",
   "accountPrivacy": "Privacy notice",
   "accountTakeoverEnded": "Your last login was not completed and has been cancelled. Your account is still on the other phone, and nothing changed there.",
+  "accountDeletedHere": "Your account has been deleted. Its messages were removed from this phone.",
   "accountMethodEmail": "Email",
   "accountMethodPhone": "Phone number",
   "accountMethodGoogle": "Google account",

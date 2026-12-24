@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use usir_types::archive::Mutation;
+use usir_types::archive::{MessageRecord, Mutation, Window};
 use usir_types::matrix::{DeviceTarget, EventEncryption, RoomEvent, ToDeviceEvent, check_encryptable};
 use usir_types::signaling::IncomingSignal;
 use usir_types::{
@@ -50,6 +50,8 @@ const NOTES_KEPT: usize = 5;
 /// When a watch goes to the peer's phone again while messages still wait. It
 /// is valid for a day.
 const WATCH_AGAIN: Duration = Duration::from_secs(23 * 60 * 60);
+/// How many messages are read at once to count the unread ones.
+const COUNTED_AT_ONCE: usize = 100;
 
 /// The settings of the user that the engine goes by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -636,13 +638,46 @@ impl Core {
         Ok(())
     }
 
-    /// The user has seen the messages of a chat.
-    pub async fn mark_read(&mut self, id: &ConversationId) -> Result<()> {
-        self.chat(id)?;
-        if self.unread(id).await? > 0 {
-            self.set_unread(id, 0);
+    /// The user has seen the messages of a chat up to `last`. What is behind
+    /// it stays unread.
+    pub async fn mark_read(&mut self, id: &ConversationId, last: &MessageId) -> Result<()> {
+        let unread = self.unread(id).await?;
+        let behind = self.count_behind(id, last, unread).await?;
+        if behind < unread {
+            self.set_unread(id, behind);
         }
         Ok(())
+    }
+
+    /// The peer takes `message` back. When the user has not read it, there is
+    /// nothing left to read.
+    pub async fn unread_no_more(&mut self, id: &ConversationId, message: &MessageId) -> Result<()> {
+        let unread = self.unread(id).await?;
+        if unread > 0 && self.count_behind(id, message, unread).await? < unread {
+            self.set_unread(id, unread - 1);
+        }
+        Ok(())
+    }
+
+    /// How many messages are behind `anchor` that count as unread until the
+    /// user has seen them: those of the peer that it did not take back.
+    /// `most` are enough.
+    async fn count_behind(&mut self, id: &ConversationId, anchor: &MessageId, most: u32) -> Result<u32> {
+        let peer = self.chat(id)?.peer.clone();
+        // The archive has to have them.
+        self.save().await?;
+        let counts =
+            |message: &MessageRecord| message.sender == peer && !message.is_note() && message.recalled_by().is_none();
+        let (mut count, mut anchor) = (0, anchor.clone());
+        loop {
+            let limit = COUNTED_AT_ONCE;
+            let messages = self.deps.archive.messages(id, Window::After { anchor, limit }).await?;
+            count += messages.iter().map(|message| u32::from(counts(message))).sum::<u32>();
+            match messages.last() {
+                Some(last) if messages.len() == limit && count < most => anchor = last.id.clone(),
+                _ => return Ok(count),
+            }
+        }
     }
 
     /// The unread messages of a chat, those that wait to be saved included.
@@ -721,14 +756,19 @@ impl Core {
 
     /// The peer's phone sent something that it sends only in a chat. So the
     /// peer accepted the request, also when the server did not say so yet.
-    /// When the request counts as declined, it left since.
+    /// When the request counts as declined, the chat is over since.
     pub fn take_as_accepted(&mut self, id: &ConversationId) {
-        let state = self.chats.get(id).map(|chat| chat.state);
-        if matches!(state, Some(ChatState::Requested | ChatState::Declined)) {
-            self.activate(id);
+        let Some((state, server_blocked)) = self.chats.get(id).map(|chat| (chat.state, chat.server_blocked)) else {
+            return;
+        };
+        if matches!(state, ChatState::Requested | ChatState::Declined) {
+            self.activate(id, self.now());
         }
-        if state == Some(ChatState::Declined) {
-            self.over(id, ChatState::PeerLeft);
+        if state == ChatState::Declined {
+            self.over(id, ChatState::PeerLeft, self.now());
+            if server_blocked {
+                self.ended_by_server(id, self.now());
+            }
         }
     }
 

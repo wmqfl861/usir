@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The login passphrase and the second verification, from what the app calls
-//! to what the server has then.
+//! The login passphrase, deleting the account and the second verification,
+//! from what the app calls to what the server has then.
 
 use super::*;
 use crate::api::auth::{LoginGuard, Reauth};
+
+impl Phone {
+    /// What the app hears of the account's security.
+    fn security(&self) -> SecurityState {
+        security_state(&self.core.account.state())
+    }
+}
 
 /// The user gets a code and verifies with it.
 async fn verify(world: &World, reauth: &Reauth) {
@@ -69,4 +76,57 @@ async fn the_app_sets_changes_and_removes_the_login_passphrase() {
     verify(&world, &reauth).await;
     assert_eq!(auth.login_guard().await.unwrap(), none);
     assert!(auth.remove_login_guard().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_app_deletes_an_account_after_the_second_verification() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let (_, user) = phone.log_in(&world, "alice@mail.test").await;
+    phone.hears(state(SessionPhase::SignedIn, user.as_deref(), None)).await;
+    let reauth = phone.auth.delete_account(true).await.unwrap().unwrap();
+    verify(&world, &reauth).await;
+    let deleted = Some(SessionReason::AccountDeleted);
+    phone
+        .hears(state(SessionPhase::ReadOnly, user.as_deref(), deleted))
+        .await;
+
+    // The server has nobody any more who logs in with that address.
+    let (outcome, somebody_new) = world.phone().await.log_in(&world, "alice@mail.test").await;
+    assert_eq!(outcome, auth::LoginOutcome::NewAccount);
+    assert_ne!(somebody_new, user);
+}
+
+#[tokio::test]
+async fn the_app_knows_a_key_identity_before_it_deletes_one() {
+    let world = World::new();
+    let phone = world.phone().await;
+    let nobody = SecurityState {
+        key_identity: false,
+        encryption: EncryptionState::Unknown,
+        recovery: RecoveryState::Unknown,
+        key_replacement: KeyReplacement::None,
+        alerts: Vec::new(),
+    };
+    assert_eq!(phone.security(), nobody);
+    phone.sign_up().await;
+    let key_identity = SecurityState {
+        key_identity: true,
+        recovery: RecoveryState::IdentityBackup,
+        ..nobody.clone()
+    };
+    assert_eq!(phone.security(), key_identity);
+    // It stays one when the user has only its messages left.
+    phone.auth.log_out(true).await.unwrap();
+    assert_eq!(phone.security(), key_identity);
+
+    // Nothing stands between the user and the end of the account.
+    let phone = world.phone().await;
+    phone.sign_up().await;
+    assert!(phone.auth.delete_account(false).await.unwrap().is_none());
+    phone.hears(state(SessionPhase::SignedOut, None, None)).await;
+    assert_eq!(phone.security(), nobody);
+
+    phone.log_in(&world, "alice@mail.test").await;
+    assert_eq!(phone.security(), nobody);
 }

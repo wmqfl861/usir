@@ -394,7 +394,12 @@ class MockAuthApi with MockOpaque implements AuthApi {
     if (now.phase == SessionPhase.takeoverPending) {
       phone.endSession(SessionReason.takeoverEnded, keepMessages: keepMessages);
     } else if (keepMessages && now.userId != null) {
-      phone.endSession(SessionReason.loggedOut);
+      phone.endSession(
+        // Logging out does not bring it back.
+        now.reason == SessionReason.accountDeleted
+            ? SessionReason.accountDeleted
+            : SessionReason.loggedOut,
+      );
     } else {
       phone.removeAccount();
     }
@@ -402,6 +407,11 @@ class MockAuthApi with MockOpaque implements AuthApi {
 
   @override
   Future<Reauth?> deleteAccount({required bool keepMessages}) async {
+    if (phone.session.value.reason == SessionReason.accountDeleted) {
+      // The answer to an earlier one got lost, and the phone has found out.
+      await logOut(keepMessages: keepMessages);
+      return null;
+    }
     phone
       ..requireSession()
       ..throwServerError();

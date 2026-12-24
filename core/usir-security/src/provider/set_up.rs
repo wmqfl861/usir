@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use usir_types::crypto::{RecoveryOutcome, RecoverySecret, RecoveryState};
-use usir_types::identity::{IdentityProvider as _, OwnDeclaration};
+use usir_types::identity::{IdentityProvider as _, OwnDeclaration, codes};
 use usir_types::matrix::codes as matrix_codes;
 use usir_types::{ErrorKind, Result, Timestamp, UsirError};
 
@@ -31,8 +31,9 @@ pub enum SetUp {
     /// the user can say what comes next: they bring the keys, or start over.
     NotHeld,
     /// This key identity replaced its key before, and secret storage does not
-    /// show an identity made since then: the replacement goes on from step 4
-    /// (`identity.md`, "更换密钥的做法"), without asking.
+    /// show an identity made since then, or somebody with a replaced key holds
+    /// the private keys of the present one: the replacement goes on from step
+    /// 4 (`identity.md`, "更换密钥的做法"), without asking.
     NotReset,
 }
 
@@ -101,34 +102,60 @@ impl DeviceIdentity {
         let recovered = match self.hold_identity(own.as_deref()).await? {
             Holding::Before => None,
             Holding::Recovered(outcome) => Some(outcome),
-            Holding::Not(set_up) => return Ok(set_up),
+            Holding::Not(set_up) => {
+                if own.is_some() {
+                    // What somebody else signed is noted all the same. What
+                    // cannot be asked now is asked the next time.
+                    let _ = self.check_own_declaration().await;
+                }
+                return Ok(set_up);
+            }
         };
         // The server may have shown another identity by now.
         let Some(owner) = self.account().await?.owner() else {
             return Ok(SetUp::NotHeld);
         };
         let mut done = self.done(&owner).await?;
-        let mut result = Ok(());
+        let mut set_up = Ok(SetUp::Ready);
         if let Some(own) = &own {
-            match self.check_own_declaration().await {
+            set_up = match self.check_own_declaration().await {
                 Ok(OwnDeclaration::NotReset) => return Ok(SetUp::NotReset),
                 Ok(OwnDeclaration::NotHeld | OwnDeclaration::NoCrossSigning) => return Ok(SetUp::NotHeld),
-                // Somebody else signed it, and publishing would cover that up
-                // before the user hears of it. They hold this seed as well, or
-                // did, so nothing new goes where it leads.
-                Ok(OwnDeclaration::Leaked | OwnDeclaration::Foreign { .. }) => {}
-                Ok(found @ (OwnDeclaration::Published | OwnDeclaration::Outdated)) => {
-                    result = self.fill_secret_storage(own, recovered, &mut done).await;
-                    if found == OwnDeclaration::Outdated {
-                        result = result.and(self.publish_declaration().await);
-                    }
-                }
+                Ok(OwnDeclaration::Foreign { names_master_key: true }) => Ok(SetUp::NotReset),
+                Ok(found) => self.declare(own, found, recovered, &mut done).await,
                 // Nobody knows whose it is, so nothing is written.
-                Err(error) => result = Err(error),
+                Err(error) => Err(error),
+            };
+        }
+        let fetched = self.fetch_room_keys(&mut done).await;
+        set_up.and_then(|set_up| fetched.map(|()| set_up))
+    }
+
+    /// Makes sure that the backup of the key identity `own` brings back
+    /// everything, and that contacts see its declaration, of which the check
+    /// has just found `found`.
+    async fn declare(
+        &self,
+        own: &Own,
+        found: OwnDeclaration,
+        recovered: Option<RecoveryOutcome>,
+        done: &mut Done,
+    ) -> Result<SetUp> {
+        // Whoever rotated the current key holds the seed too, so nothing new
+        // goes where that leads.
+        let filled = match self.notes().await?.is_leaked(&own.chain.current_key()) {
+            true => Ok(()),
+            false => self.fill_secret_storage(own, recovered, done).await,
+        };
+        if found != OwnDeclaration::Published {
+            match self.publish_declaration().await {
+                // What somebody else signed was said first.
+                Err(error) if error.code == codes::CROSS_SIGNING_NOT_RESET => return Ok(SetUp::NotReset),
+                Err(error) if error.code == codes::CROSS_SIGNING_NOT_HELD => return Ok(SetUp::NotHeld),
+                published => published?,
             }
         }
-        result.and(self.fetch_room_keys(&mut done).await)?;
-        Ok(SetUp::Ready)
+        filled.map(|()| SetUp::Ready)
     }
 
     /// Makes sure that this device holds the account's cross-signing identity,

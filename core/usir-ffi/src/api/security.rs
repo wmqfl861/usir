@@ -114,6 +114,7 @@ use crate::api::auth::{MnemonicLanguage, Reauth};
 use crate::api::task::TaskHandle;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
+use crate::session;
 
 /// What the user should know about the safety of this account, and what
 /// they still have to do for it.
@@ -729,15 +730,8 @@ impl SecurityApi {
     /// setting up recovery after signing up, so the app needs nothing else
     /// to take it up again after it was closed.
     pub fn security_state(&self, sink: StreamSink<SecurityState>) -> Result<(), UsirError> {
-        // Until the identity provider is wired in there is no account whose
-        // state could change: the stream ends when the sink is dropped.
-        let _ = sink.add(SecurityState {
-            key_identity: false,
-            encryption: EncryptionState::Unknown,
-            recovery: RecoveryState::Unknown,
-            key_replacement: KeyReplacement::None,
-            alerts: Vec::new(),
-        });
+        self.core
+            .watch(self.core.account.states(), session::security_state, sink);
         Ok(())
     }
 
@@ -754,7 +748,8 @@ impl SecurityApi {
     /// This account's own user link: the current one first, then every
     /// change.
     pub fn own_link(&self, sink: StreamSink<OwnLink>) -> Result<(), UsirError> {
-        // As for `security_state` until the identity provider is wired in.
+        // Until the identity provider is wired in there is none: the stream
+        // ends when the sink is dropped.
         let _ = sink.add(OwnLink {
             link: None,
             show_qr_code: false,
@@ -867,7 +862,8 @@ impl SecurityApi {
     /// here: the whole list first and on every change. One that was
     /// answered, withdrawn or waited for ten minutes is gone.
     pub fn verification_requests(&self, sink: StreamSink<Vec<VerificationRequest>>) -> Result<(), UsirError> {
-        // As for `security_state` until the identity provider is wired in.
+        // Until the identity provider is wired in there is none: the stream
+        // ends when the sink is dropped.
         let _ = sink.add(Vec::new());
         Ok(())
     }

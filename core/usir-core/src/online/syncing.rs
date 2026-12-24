@@ -104,8 +104,9 @@ impl Work {
             let started = self.clock.now();
             let news_within = if *up_to_date { NEWS_WITHIN } else { Duration::ZERO };
             let synced = self.sync(login, news_within).await;
-            if let Err(e) = &synced {
-                self.account.refused(device, e).await;
+            match &synced {
+                Ok(_) => self.account.is_served(device, started).await,
+                Err(e) => self.account.refused(device, e).await,
             }
             let disturbed = self.signals.has_changed() || self.signals.stand(device) == Stand::Over;
             match synced {

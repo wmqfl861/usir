@@ -92,7 +92,7 @@ impl<'a> Is<'a> {
 
 /// The state of a space that shows what the community is, but for its
 /// members.
-const SPACE_STATE: [&str; 11] = [
+const SPACE_STATE: [&str; 12] = [
     "m.room.name",
     "m.room.avatar",
     "m.room.topic",
@@ -102,6 +102,7 @@ const SPACE_STATE: [&str; 11] = [
     events::STATUS,
     events::MUTE_ALL,
     events::DISSOLVED,
+    events::FROZEN,
     events::LISTING,
     events::JOIN_QUESTION,
 ];

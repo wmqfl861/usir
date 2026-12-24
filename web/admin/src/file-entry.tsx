@@ -28,6 +28,7 @@ import {
   formatSize,
   MEDIA_TEXT as M,
   mediaNotice,
+  sentences,
 } from "./strings.ts";
 import { Confirm, Failure, NoteForm, useFailure } from "./ui.tsx";
 
@@ -73,15 +74,10 @@ function noteOn(
     return { text: F.kept, doubtful: false };
   }
   const doubtful = !checked && (fetched || reportId !== undefined);
-  let text = "";
-  if (keptFor !== null) {
-    text = F.keptForOther(keptFor);
-  } else if (typeof reportId === "string") {
-    text = F.notKept;
-  }
-  if (doubtful) {
-    text += F.unchecked;
-  }
+  const text = sentences(
+    keptFor !== null ? F.keptForOther(keptFor) : typeof reportId === "string" && F.notKept,
+    doubtful && F.unchecked,
+  );
   return text === "" ? null : { text, doubtful };
 }
 

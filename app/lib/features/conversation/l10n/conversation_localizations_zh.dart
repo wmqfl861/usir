@@ -57,6 +57,9 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   String get conversationPeerLeft => '对方退出了这段私聊';
 
   @override
+  String get conversationServerBlocked => '你的服务器不再和对方的服务器来往，这段私聊结束了';
+
+  @override
   String get conversationPeerConfirmed => '你确认了对方的新身份，之后的消息都发给新的身份';
 
   @override
@@ -731,6 +734,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   @override
   String conversationMuted(String time) {
     return '你被禁言了，$time 之后可以发言';
+  }
+
+  @override
+  String conversationCommunityClosing(String time) {
+    return '社群正在关闭，$time 解散，不能再发言';
   }
 
   @override

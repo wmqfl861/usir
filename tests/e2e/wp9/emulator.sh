@@ -152,9 +152,15 @@ push() {
   shell "am broadcast -n $package/.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null
 }
 
-# Whether the system shows a notification of the app.
-has_notice() { grep -q "NotificationRecord(.*pkg=$package " <<<"$(shell 'dumpsys notification')"; }
+# Whether the system shows the app's notification that there are new messages, or the one of its
+# own connection.
+has_notice() { shows_notification 1; }
 has_no_notice() { ! has_notice; }
+has_connection_notice() { shows_notification 2; }
+has_no_connection_notice() { ! has_connection_notice; }
+shows_notification() {
+  grep -q "NotificationRecord(.*pkg=$package .*id=$1 " <<<"$(shell 'dumpsys notification')"
+}
 
 tap_notice() {
   shell 'cmd statusbar expand-notifications'

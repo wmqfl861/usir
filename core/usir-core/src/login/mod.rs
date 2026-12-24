@@ -14,6 +14,7 @@
 //! `key` has the logins with a key identity, which need no code.
 
 mod address;
+mod deletion;
 mod guard;
 mod human_check;
 mod key;

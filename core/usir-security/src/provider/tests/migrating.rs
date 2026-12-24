@@ -141,6 +141,15 @@ impl Nearby {
         (old, new, held)
     }
 
+    /// Waits until the old phone, which the user stops while the new one
+    /// stands still, has noticed: it gives that one two seconds to hear it.
+    async fn old_phone_stops(&self) {
+        let limit = self.clock.now().saturating_add(Duration::from_secs(2));
+        while self.clock.next_deadline() != Some(limit) {
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// Somebody else connects with `code`.
     async fn stranger(&self, code: &MigrationCode) -> Stranger {
         let (phone, invite) = code.to_invite();
@@ -907,22 +916,34 @@ fn stopping_on_either_phone_stops_both() {
         is_nothing_there(&nearby).await;
         assert!(nearby.others.told().is_empty());
 
-        // In the middle: the old phone goes on as before.
+        // In the middle: the old phone goes on as before. The new one takes
+        // in nothing more until the phone that is stopped has noticed, or
+        // both could be done before.
         let nearby = of_key_identity(&harness, &setup, 960).await;
         for on_the_new_phone in [true, false] {
             let (mut old, mut new, held) = nearby.halfway().await;
-            let stops = if on_the_new_phone { &new } else { &old };
-            stops.migration.cancel();
-            held.let_go();
+            if on_the_new_phone {
+                new.migration.cancel();
+            } else {
+                old.migration.cancel();
+                nearby.old_phone_stops().await;
+                held.let_go();
+            }
             assert_eq!((old.end().await, new.end().await), (stopped(), stopped()));
             assert_eq!(std::mem::take(&mut *lock(&nearby.others.told)), ["stop", "go on"]);
         }
         // Leaving the page is the same.
         for on_the_new_phone in [true, false] {
             let (old, new, held) = nearby.halfway().await;
-            let (leaves, mut stays) = if on_the_new_phone { (new, old) } else { (old, new) };
-            drop(leaves);
-            held.let_go();
+            let mut stays = if on_the_new_phone {
+                drop(new);
+                old
+            } else {
+                drop(old);
+                nearby.old_phone_stops().await;
+                held.let_go();
+                new
+            };
             assert_eq!(stays.end().await, stopped());
         }
 

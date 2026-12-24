@@ -14,7 +14,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'chats.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `call`, `new`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ChatsApi>>
 abstract class ChatsApi implements RustOpaqueInterface {
@@ -203,6 +203,14 @@ enum ChatAlert {
   /// room's members, and the user has not confirmed it on this phone.
   /// Nothing is sent until the user confirms the peer.
   peerUnconfirmed,
+}
+
+/// What besides the peer ends a private chat.
+enum ChatEnd {
+  /// The operator of this account's server blocked the server of the peer:
+  /// the two servers exchange nothing any more. A new request to the peer
+  /// fails with `USIR_GOVERNANCE_SERVER_BLOCKED` until that changes.
+  serverBlocked,
 }
 
 @freezed
@@ -419,6 +427,11 @@ class ChatSummary {
   /// Where the chat stands.
   final ChatState state;
 
+  /// Why the chat is over, or the request, when that was not the peer's
+  /// doing. `None` otherwise, and always unless the state is
+  /// [`ChatState::Declined`] or [`ChatState::PeerLeft`].
+  final ChatEnd? ended;
+
   /// The request that started the chat, while it waits or after it was
   /// declined; `None` once the chat is active. Its note is the first
   /// message of the conversation then, on both phones, which can be quoted
@@ -428,7 +441,8 @@ class ChatSummary {
   /// The latest message, for the preview.
   final ChatPreview? lastMessage;
 
-  /// Messages from the peer that this account has not read.
+  /// Messages from the peer that the user has not read. One that the peer
+  /// took back does not count.
   final int unreadCount;
 
   /// Whether notifications of this chat are off.
@@ -447,6 +461,7 @@ class ChatSummary {
     this.peerName,
     this.peerUserId,
     required this.state,
+    this.ended,
     this.request,
     this.lastMessage,
     required this.unreadCount,
@@ -461,6 +476,7 @@ class ChatSummary {
       peerName.hashCode ^
       peerUserId.hashCode ^
       state.hashCode ^
+      ended.hashCode ^
       request.hashCode ^
       lastMessage.hashCode ^
       unreadCount.hashCode ^
@@ -477,6 +493,7 @@ class ChatSummary {
           peerName == other.peerName &&
           peerUserId == other.peerUserId &&
           state == other.state &&
+          ended == other.ended &&
           request == other.request &&
           lastMessage == other.lastMessage &&
           unreadCount == other.unreadCount &&

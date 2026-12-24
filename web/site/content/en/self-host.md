@@ -123,25 +123,25 @@ If you ask someone for help, you can show them what the script printed: there ar
 
 ### The web console {#console}
 
-The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
+The web console is at `https://<server name>/admin/`. The first time, sign in with the link that the installer prints at the end; later, run `usir-admin link --name <your name>` on the server to get a new one. A link works once within 15 minutes: open it in a browser, on a computer or a phone, and you are signed in for 8 hours. Every change made with that link goes into the governance log under this name; when several people run the server, issue each a link under a name of their own.
 
-If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The overview page of the console also lists who is signed in to it, and since when. If one of those sign-ins belongs to none of you, or a computer that is signed in to the console was lost, use the button below the list, or run this on the server:
+If the console says that a link is invalid or already used, although it is less than 15 minutes old and you have not opened it, somebody else opened it first. The console's page Overview also lists who is signed in to it, and since when. If one of those sign-ins belongs to none of you, or a computer that is signed in to the console was lost, choose “End every sign-in” below the list, or run this on the server:
 
 ```sh
 usir-admin logout-operators
 ```
 
-It ends every sign-in to the console at once and voids every sign-in link issued before, while users stay signed in. Then issue a new link, sign in, and look in the governance log for changes that none of you made.
+It ends every sign-in to the console at once and voids every sign-in link issued before, while users stay signed in. Then issue a new link, sign in, and look on the page Governance log for changes that none of you made.
 
-In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read in the governance log who did what and when. The console is in Chinese for now.
+In the console you can handle reports, suspend and deactivate accounts, close communities, quarantine files, block other servers, publish announcements, issue invite codes, set retention, storage limits and the other settings, and read on the page Governance log who did what and when. The console is in English or in Chinese, whichever your browser asks for; a button at the top of the page changes it.
 
-Most settings take effect at once, and you can change them back at any time. Keeping messages and files for less time is the exception: it deletes what is older for good, so it takes effect only after 7 days. Until then the overview shows it, and you can take it back if it was a mistake or if it was not you.
+Most settings take effect at once, and you can change them back at any time. Keeping messages and files for less time is the exception: it deletes what is older for good, so it takes effect only after 7 days. Until then the page Overview shows it, and you can take it back if it was a mistake or if it was not you.
 
 A browser that has opened the console uses only HTTPS for this server name for a year, on every port. If the machine also has pages that work over plain HTTP only, open those under another domain name or by the IP address.
 
 ### Sign-ups and invite codes {#invites}
 
-A self-hosted server is not open for sign-up by default: new users need an invite code. Invite codes are issued and revoked on the console's invite code page, or on the command line:
+A self-hosted server is not open for sign-up by default: new users need an invite code. Invite codes are issued and revoked on the console's page Invite codes, or on the command line:
 
 ```sh
 usir-admin invite create --count 10 --max-uses 1 --days 30
@@ -156,7 +156,7 @@ The last line opens sign-up without invite codes, at once. `usir-admin --help` l
 
 People who registered with an email address or a phone number can set a login passphrase in the app. From then on, signing in on a new phone or deleting the account with a code also needs the passphrase, so nobody gets in with the number or the address alone.
 
-Whoever forgets it but is still signed in on an old phone can set a new one in the app with a code. Without an old phone only you can remove it: look the account up by its ID on the console's page of accounts and use the button that removes the login passphrase, or use the command line:
+Whoever forgets it but is still signed in on an old phone can set a new one in the app with a code. Without an old phone only you can remove it: look the account up by its ID on the console's page Accounts and choose “Remove the login passphrase”, or use the command line:
 
 ```sh
 usir-admin login-guard remove @someone:chat.example.org --note "checked in person"
@@ -173,14 +173,14 @@ Afterwards the owner should sign in at once and set a new passphrase.
 
 ### Handling reports and suspending accounts {#reports}
 
-When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page of reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: those say which server that is, but not who reported. With a private chat you can still tell, because only two people are in it; do not let the reported account learn it from you. A report about one member or one message in a community does not come here; it goes to that community's owner and admins.
+When somebody reports a community in the app, or harassment in a direct message, the report appears on the console's page Reports. Some come from your own users. Others are about a community or an account on your server and come from people on other servers, whose server hands them over: those say which server that is, but not who reported. With a private chat you can still tell, because only two people are in it; do not let the reported account learn it from you. A report about one member or one message in a community does not come here; it goes to that community's owner and admins.
 
 Every piece of evidence shows what checking it found:
 
-- Confirmed: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
-- The check failed: the reason follows, for example that the message had been deleted before the report. Or it is not on the server: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
-- Another server says that it is confirmed, and yours has not checked it: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
-- Not verified: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
+- “Confirmed”: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
+- “The check failed”: the reason follows, for example that the message was deleted before the report. “Not on the server”: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
+- “other.example says: Confirmed (not checked by this server)”: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
+- “Not verified (sent from phone to phone)”: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
 
 This is what you can do:
 
@@ -192,7 +192,7 @@ This is what you can do:
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
-The overview page of the console lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page of communities, then look up in the governance log who closed it. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page of files.
+The console's page Overview lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page Communities, then look up on the page Governance log who closed it. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page Files.
 
 Suspending an account that harasses somebody does not stop it in the private chats it already has: those messages go straight from phone to phone, past your server, and a modified app can ignore the suspension. Ask the person to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
 
@@ -200,15 +200,15 @@ Only its own server can suspend an account on another server. Unless the reporte
 
 When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. With a report about a private chat, which chat it was goes too, because that would tell who reported; so do not name the reporter in your note either. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
 
-The app tells people who want to know what became of their report to ask you, with the number of the report. It starts with `r_`, and they see it only once, right after they send the report. Enter it at the top of the page of reports, and you have that report, even if you resolved it long ago. When somebody did not write the number down, all you can do is look through the list, by the time and by what the report is about.
+The app tells people who want to know what became of their report to ask you, with the number of the report. It starts with `r_`, and they see it only once, right after they send the report. Enter it at the top of the page Reports, and you have that report, even if you resolved it long ago. When somebody did not write the number down, all you can do is look through the list, by the time and by what the report is about.
 
-The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
+The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement on the console's page Announcements that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page Accounts.
 
 What you must act on, how quickly, and whether you must report it to somebody depends on the law where your server is.
 
 ### Blocking servers, and other Matrix servers {#blocking}
 
-Enter a server name on the console's page of blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
+Enter a server name on the console's page Blocked servers, or `*.` followed by a domain (every server below it). It takes effect at once:
 
 - The ingress proxy refuses the federation requests it sends. Your users do not see what its users write and get no invites from them.
 - Its users are removed from the communities created on your server. They get no new messages from there and cannot join again.
@@ -286,7 +286,7 @@ The signature and the package are checked all the same, and nothing is installed
 
 Nobody knows that you run a server, so nobody can write to you about it. The server looks for itself instead: once a day it reads the number of the newest version from GitHub and compares it with its own. The request says nothing about your server; GitHub sees only its IP address. The server never upgrades by itself, it only tells you:
 
-- The console's overview shows which version is installed and whether there is a newer one. While a security update is missing, every page of the console says so, and how to upgrade.
+- The console's page Overview shows which version is installed and whether there is a newer one. While a security update is missing, every page of the console says so, and how to upgrade.
 - If you left an address with `--operator-email`, you get one email for each security update.
 - The check of the server has a line about it, and while a security update is missing, the log has a warning every day.
 
@@ -329,7 +329,7 @@ The server name and the settings come from the backup, and the server name canno
 
 What you get is the server as it was when the backup was made; everything after that is gone. Later messages, files and new accounts are missing; devices that signed in later have to sign in again, and devices that signed out later count as signed in again; later changes of an identity key, deleted accounts and suspensions are back to what they were. So use the newest backup, and afterwards ask your users to check which devices are signed in. If someone lost a phone after the backup, or you cannot tell, add `--logout-all` to the command, and every device has to sign in again.
 
-Afterwards, look at the overview page of the console. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
+Afterwards, look at the console's page Overview. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
 
 Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
 

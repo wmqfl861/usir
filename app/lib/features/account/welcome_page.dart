@@ -154,6 +154,17 @@ class _WelcomePageState extends State<WelcomePage> {
     await _waitingKey?.look();
   }
 
+  /// What to say about how the account that was here went. Nothing where the
+  /// user knows: they have done it on a page that was open until then.
+  String? _noticeOf(SessionReason? reason) {
+    final texts = AccountLocalizations.of(context);
+    return switch (reason) {
+      SessionReason.takeoverEnded => texts.accountTakeoverEnded,
+      SessionReason.accountDeleted => texts.accountDeletedHere,
+      _ => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final server = _server;
@@ -172,11 +183,8 @@ class _WelcomePageState extends State<WelcomePage> {
                       const _Name(),
                       const Spacer(),
                       const SizedBox(height: Gaps.xl),
-                      if (widget.reason == SessionReason.takeoverEnded) ...[
-                        NoticeCard(
-                          text: AccountLocalizations.of(context)
-                              .accountTakeoverEnded,
-                        ),
+                      if (_noticeOf(widget.reason) case final notice?) ...[
+                        NoticeCard(text: notice),
                         const SizedBox(height: Gaps.l),
                       ],
                       ValueListenableBuilder(

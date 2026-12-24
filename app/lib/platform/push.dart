@@ -12,13 +12,19 @@ import '../core_api/generated/api/push.dart';
 import '../generated/usir_constants.g.dart';
 
 /// A way for this phone to hear of new messages while the app is closed.
-/// [PushApi.state] says which one is in use.
+/// [PushApi.state] says which one is in use, but for [ownConnection].
 enum NoticeWay {
   /// Google's push service, on phones with Google Play services.
   google,
 
   /// A UnifiedPush distributor: another app that the user has installed.
   unifiedPush,
+
+  /// The app stays connected to the account's server. Every phone can do
+  /// that, but it takes more of the battery, and the phone shows a
+  /// notification all the time. So it is in use only when the user has chosen
+  /// it.
+  ownConnection,
 }
 
 /// The ways of this phone.
@@ -26,7 +32,7 @@ enum NoticeWay {
 class NoticeWays {
   const NoticeWays({this.possible = const [], this.chosen});
 
-  /// Those that it has. There is nothing to choose among fewer than two.
+  /// Those that it has.
   final List<NoticeWay> possible;
 
   /// What the user has chosen; null leaves it to the app, which takes the
@@ -35,18 +41,24 @@ class NoticeWays {
   final NoticeWay? chosen;
 }
 
-/// Why no notices come to this phone while the app is closed.
+/// Why no notices come to this phone while the app is closed, or not in time.
 enum NoticeProblem {
   /// The user has not allowed the app to show any.
   notAllowed,
 
-  /// The way that the user has chosen, or without a choice every way, is not
-  /// on this phone or does not answer.
+  /// The way that the user has chosen, or without a choice every way of
+  /// others, is not on this phone or does not answer. The user can choose
+  /// [NoticeWay.ownConnection].
   noService,
 
   /// The project's gateway does not send to the push service of the user's
   /// distributor.
   serviceNotSupported,
+
+  /// The phone does not let the app work while it sleeps, to save battery:
+  /// with [NoticeWay.ownConnection] notices can come late.
+  /// [PhonePush.askToWorkAsleep] asks the user to change that.
+  heldBack,
 }
 
 /// Has the phone's push service tell this phone of new messages, and hands
@@ -112,6 +124,11 @@ class PhonePush {
     _update();
   }
 
+  /// The phone asks the user whether the app may work while the phone sleeps;
+  /// see [NoticeProblem.heldBack]. [problem] tells what comes of it.
+  Future<void> askToWorkAsleep() =>
+      _system.invokeMethod<void>('askToWorkAsleep');
+
   /// Stops listening. The registrations stay.
   void dispose() {
     _heard.cancel();
@@ -158,6 +175,10 @@ class PhonePush {
     if (allowed != true) {
       _problem.value = NoticeProblem.notAllowed;
       return _withdraw();
+    }
+    if (_ways.value.chosen == NoticeWay.ownConnection) {
+      final worksAsleep = await _system.invokeMethod<bool>('worksAsleep');
+      _problem.value = worksAsleep! ? null : NoticeProblem.heldBack;
     }
     if (_registered) return;
     _registered = true;

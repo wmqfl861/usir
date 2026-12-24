@@ -45,6 +45,12 @@
   - 单元测试 48 条（`engine/tests/reports.rs`），故意改坏的 178 处都能被测出来。两台开发服务器上一条（`a_report_reaches_an_admin_who_changed_phones`）：hs1 的成员举报 hs2 的人发的一条消息，管理员没有看到就换了手机，一小时后重发的那一份到了他的新手机；他确认以后不再重发，群主后来打开手机，几份算一份。
 - 发言的人是谁（WP8 提出）：引擎的 `sender` 给频道里一条消息的发言人一个句柄、昵称和角色，离开了的、App 打开之前就离开的也有，会话（WP3）用它填 `MessageSender`；`member` 把句柄换回账号，人离开以后照样认得，所以发完广告就走的人也拉黑得了（WP5 的 `block_account`）。
 - 社群引擎对着两台真实的开发服务器（`core/usir-community/tests/devserver.rs`，CI 的 core / devserver 一项跑）：hs1 上建自由加入的社群，本服务器的成员由对账器加入频道，hs2 上的成员经联邦加入空间，频道靠服务账号的邀请进，没等到的自己加入；普通成员的成员列表不带账号 ID；重启后读回存档；退出时先退频道再退空间，hs1 上看到的先后也是这样。申请后审核的社群：hs2 上的申请人带着入群问题的答案敲门，群主的 App 列出申请和原样的答案，批准后申请人的 App 接受全部邀请，读到每个频道加入前的消息；本服务器和 hs2 上的申请被拒绝后都能再申请，本服务器的申请人看到“被拒绝”；hs2 上后加入的管理员没有翻看过加入前的消息，照对账器的等待名单给 hs1 上只进了空间的新成员补交，新成员读到加入前的消息，他的 App 不会自己补；计划的验收标准“审核人只发了一部分邀请就离线”：hs1 的群主批准 hs2 的申请人，发完群公告就断网，对账器的等待名单列出还缺的群文件和聊天频道，群主的手机重启后不用同步就重设密钥规则，马上接着发，新成员读到每个频道加入前的消息；成员离开时群主改了一次简介、又改了 15 次名字，同步的时间线里装不下，他回来以后两样都是新的（#423）；hs2 上的密钥身份申请加入，核对用 WP4 的真实实现：没有声明时批准不了，服务器拿别人的声明顶替时给出警告，换成他自己的声明才通过。连同管理操作、“每台手机都列出来”、单独昵称、“手机关着时社群解散了”和举报的各一条，12 条测试在本地开发环境约 93 秒跑完。故意改坏的都会失败：以前的 4 处，加上换成不带历史的邀请（新成员读不到）、去掉“被拒绝”、客户端不配时钟（后加入的管理员交不出历史）、不接着发、接着发时不带历史。
+- 正在关闭的社群（第三阶段，#891；服务器那一半是 WP10 的 #881）：运营者关闭一个社群时先冻结几天，可以撤销，过了才解散。
+  - 引擎读空间里的 `org.usir.community.frozen`（只认服务账号写的），视图的 `dissolves` 给成员看哪天解散。冻结时权限表（`roles.rs`）只留下退出、举报和群主的解散，对谁都没有操作；待审批、等候和封禁的名单是空的，也不提示有人在等。撤销之后一切照旧。
+  - 没有发完的频道邀请停在原处：每发一个频道之前都看一次，冻结当中不再试，撤销以后接着发。
+  - 还没有进来的人在预览里看到解散的时间，加入和申请由服务器拒绝；已经收到邀请的照样能进来。
+  - C1：`CommunityView` 和 `CommunityPreview` 的 `dissolves_at_ms`，频道不能发言的原因 `NoSendReason::CommunityClosing`。频道的会话（WP8 的 `core/usir-ffi/src/conversation/channel.rs`）照着说：谁也不能发言，群主和管理员不能再删别人的消息，没有被禁言的人还能撤回自己的。Mock 用 `MockCommunity.close` 进入和离开这个状态。
+  - 测试：引擎 `engine/tests/frozen.rs`，模拟的服务器 `usir-testkit` 的 `server_api/tests.rs`，C1 一层 `communities/tests/engine.rs`，频道的会话 `conversation/channel/tests.rs`，Mock `mock_community_manage_test.dart` 和 `mock_communities_test.dart`。两台开发服务器上由运营者的接口关闭、撤销、再关闭过一遍：群主和 hs2 上的成员都马上看到日期，撤销以后恢复原样，群主可以马上解散。关闭和撤销以后的一两秒里，服务器的权限还没有跟上：刚关闭时申请和消息可能还发得出去，刚撤销时批准会答 `M_FORBIDDEN`，再点一次就行；手机自己接着发的邀请一分钟后再试。
 - 社群接到 App 上（第三阶段，`core/usir-ffi/src/communities/` 和 `core/usir-core/src/online/communities.rs`）：
   - App 看到的：社群列表、一个社群、成员、申请、等待名单和被拉黑的人。先给现在的样子，之后引擎说哪个社群变了，就只重读那一个；长列表只给改动（`core/usir-ffi/src/lists.rs`，别的接口也用得上）。谁登录、谁退出，同一个流都接着给。登录结束以后给手机上存着的，没有可以做的操作（引擎的 `KeptCommunities`）。从列表里消失的社群，打开着的页面显示“已退出”，之后不再有。
   - App 让引擎做的：建立、加入、申请、退出和设昵称，回来的时候列表里已经是新的样子。批准、邀请和补交是任务，报进度，可以取消。群主退出先被拒绝，一个频道也不退。
@@ -101,6 +107,7 @@
 - 验证 05 有结论（通过）：[05-encrypted-history-sharing.md](../verification/05-encrypted-history-sharing.md)，原始数据在 `core/spikes/wp6/history-sharing/results/`（`main.json`、`scale.json`、`keyrule.json`）。
 - 社群视图的数据模型：`core/usir-community/src/view.rs` 及其单元测试（#184）。
 - 举报成员或消息，引擎这一层（第三阶段的验收标准）：全部管理员都收到，内容端到端加密；管理员在确认之前换了手机，重发以后仍然送到；有一位确认之后，举报人的手机停止重发。`core/usir-community/tests/devserver.rs` 的 `a_report_reaches_an_admin_who_changed_phones` 在两台真实的开发服务器上走一遍。还没有接到 App 上。
+- 运营者关闭社群以后（验收标准第 15 条），引擎、C1 和 Mock 这三层：视图写明解散的时间，别的操作都不可用，没有发完的频道邀请停下，也不能批准申请，撤销以后恢复原样；预览里带解散的时间，不能加入和申请，已经收到邀请的人除外。`engine/tests/frozen.rs`、`communities/tests/engine.rs` 的 `a_community_that_is_being_closed_says_until_when`、Mock 的测试。界面上的文字由 WP8 做，撤回自己的消息等 WP3 的频道消息接上。
 - 举报消息的定义：`contracts/events/report/`（#203），`python3 tools/ci/contracts.py validate` 通过。
 - C1 接口对象的 G2 签名和 Mock：`core/usir-ffi/src/api/` 的 `communities.rs`、`community.rs`、`directory.rs`，Mock 在 `app/lib/core_api/mock/`，测试在 `app/test/mock_core/`。
 

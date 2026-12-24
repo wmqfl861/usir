@@ -33,6 +33,10 @@ pub struct CommunityPreview {
     /// What it asks those who apply, at most 500 characters. Only with
     /// [`JoinMode::Approval`], and only if it asks something.
     pub join_question: Option<String>,
+    /// When it will be dissolved, while the operator of its server is
+    /// closing it: until then nobody can join or apply, whatever
+    /// `join_mode` says, but for those whom it has invited already.
+    pub dissolves: Option<Timestamp>,
 }
 
 /// A community to create.

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use usir_types::server_api::ServerAddress;
-use usir_types::{DeviceId, UserId};
+use usir_types::{DeviceId, Timestamp, UserId};
 
 use super::Reason;
 use super::places::Slot;
@@ -68,6 +68,9 @@ pub(super) struct DeviceEntry {
     /// It is taking the account over from another phone, which has it until
     /// that is completed.
     pub(super) takeover: Option<PendingTakeover>,
+    /// The user has asked the server to delete the account, and nobody knows
+    /// yet whether it has.
+    pub(super) deletion: Option<PendingDeletion>,
 }
 
 /// A takeover that is under way.
@@ -76,6 +79,15 @@ pub(super) struct PendingTakeover {
     /// Whether messages of the account were here before the login. They stay
     /// when the takeover comes to nothing.
     pub(super) had_messages: bool,
+}
+
+/// A deletion of the account whose outcome is not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct PendingDeletion {
+    /// Whether the messages are to stay here when the account is gone.
+    pub(super) keep_messages: bool,
+    /// When the user last asked for it.
+    pub(super) asked_at: Timestamp,
 }
 
 /// What the file of a data directory says; `None` when it cannot be read.
@@ -144,6 +156,11 @@ impl AccountFile {
     pub(super) fn takeover(&self) -> Option<PendingTakeover> {
         self.account.as_ref()?.device.as_ref()?.takeover
     }
+
+    /// The deletion of the account that the server may have done.
+    pub(super) fn deletion(&self) -> Option<PendingDeletion> {
+        self.account.as_ref()?.device.as_ref()?.deletion
+    }
 }
 
 #[cfg(test)]
@@ -165,6 +182,10 @@ mod tests {
                     id: DeviceId::new("ABCDEFGH"),
                     stores: Slot::parse("8899aabbccddeeff").unwrap(),
                     takeover: Some(PendingTakeover { had_messages: true }),
+                    deletion: Some(PendingDeletion {
+                        keep_messages: true,
+                        asked_at: Timestamp::from_millis(1_766_545_200_000),
+                    }),
                 }),
             }),
             ended: None,
@@ -182,7 +203,12 @@ mod tests {
                 "server": { "name": "chat.example.org", "url": "https://matrix.example.org" },
                 "user_id": "@alice:chat.example.org",
                 "archive": "00112233445566ff",
-                "device": { "id": "ABCDEFGH", "stores": "8899aabbccddeeff", "takeover": { "had_messages": true } },
+                "device": {
+                    "id": "ABCDEFGH",
+                    "stores": "8899aabbccddeeff",
+                    "takeover": { "had_messages": true },
+                    "deletion": { "keep_messages": true, "asked_at": 1_766_545_200_000_i64 },
+                },
             },
             "ended": null,
             "devices": ["ABCDEFGH"],
@@ -242,6 +268,16 @@ mod tests {
         );
         assert_eq!(AccountFile::from_json(b"{\"v\": 1"), Err(Reason::ArchiveDamaged));
         assert_eq!(AccountFile::from_json(b""), Err(Reason::ArchiveDamaged));
+    }
+
+    /// The app from before did not know of deletions.
+    #[test]
+    fn an_older_file_is_read() {
+        let mut value: Value = serde_json::from_slice(&file().to_json()).unwrap();
+        let device = value["account"]["device"].as_object_mut().unwrap();
+        assert!(device.remove("deletion").is_some());
+        let read = AccountFile::from_json(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!((read.deletion(), read.takeover()), (None, file().takeover()));
     }
 
     #[test]

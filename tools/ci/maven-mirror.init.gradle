@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Has Gradle ask Google's mirror of Maven Central before Maven Central itself. For
+// GitHub's runners: the workflows copy it into ~/.gradle/init.d/.
+//
+// Maven Central turns away addresses that ask for much ("429 Too Many Requests"), and
+// runners share theirs. A library that the cache does not have yet then fails the build:
+// in run 51499428256 seven tries in a minute were not enough.
+//
+// The mirror (https://maven-central.storage.googleapis.com/index.html) is a few hours
+// behind. What it does not have comes from Maven Central, as does everything when this file
+// is not there. It is not in the app's own Gradle files because people in mainland China
+// cannot reach it.
+
+def central = ArtifactRepositoryContainer.MAVEN_CENTRAL_URL
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+// Only where a build asks Maven Central anyway: Flutter's own build takes no repositories
+// for its projects, not even from here.
+def mirrorFirst = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repository ->
+        // Flutter's plugins each name it for every project. Gradle then numbers our name for it.
+        if (repository.url.toString() == central && !repository.name.startsWith('MavenCentralItself')) {
+            repository.url = mirror
+            repositories.maven {
+                name = 'MavenCentralItself'
+                url = central
+            }
+        }
+    }
+}
+
+beforeSettings { settings ->
+    mirrorFirst(settings.pluginManagement.repositories)
+    mirrorFirst(settings.dependencyResolutionManagement.repositories)
+}
+allprojects { project ->
+    mirrorFirst(project.buildscript.repositories)
+    mirrorFirst(project.repositories)
+}

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The way in from Kotlin: `org.usir.core.Notices` in `app/rust_builder/`.
+//! The way in from Kotlin: `org.usir.core.Notices` in `app/rust_builder/`,
+//! and for the app's own connection `connection.rs`.
+
+mod connection;
 
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JByteArray, JClass, JString};
+#[cfg(debug_assertions)]
+use jni::sys::jboolean;
 use jni::sys::jint;
 use jni::{EnvUnowned, jni_mangle};
 
@@ -43,6 +48,26 @@ pub fn seal<'caller>(
             Ok(push) => env.byte_array_from_slice(&push),
             Err(_) => Ok(JByteArray::null()),
         }
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `PushStandIn.logIn(String, String, String)` of the debug app: from now on
+/// this phone looks as if somebody had logged in with `token` at `server`.
+/// Whether that went well.
+#[cfg(debug_assertions)]
+#[jni_mangle("org.usir.app.PushStandIn")]
+pub fn log_in<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    server: JString<'caller>,
+    token: JString<'caller>,
+) -> jboolean {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let data_dir = data_dir.try_to_string(env)?;
+        let (server, token) = (server.try_to_string(env)?, token.try_to_string(env)?);
+        Ok(crate::entry::log_in(&data_dir, &*usir_platform::secret_store(), &server, &token).is_ok())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

@@ -65,6 +65,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationPeerLeft => 'They left the chat';
 
   @override
+  String get conversationServerBlocked =>
+      'Your server no longer deals with their server, so this chat is over';
+
+  @override
   String get conversationPeerConfirmed =>
       'You confirmed their new identity. From here on messages go to it';
 
@@ -795,6 +799,11 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   @override
   String conversationMuted(String time) {
     return 'You are muted until $time';
+  }
+
+  @override
+  String conversationCommunityClosing(String time) {
+    return 'This community is being closed and will be dissolved at $time. Nobody can write in it any more.';
   }
 
   @override

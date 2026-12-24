@@ -5,8 +5,9 @@
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application>
-        <!-- For tests/e2e/wp9/android_notice.sh. Of the apps on a phone only
-             the shell that adb runs has this permission. -->
+        <!-- For tests/e2e/wp9/android_notice.sh and android_connection.sh. Of
+             the apps on a phone only the shell that adb runs has this
+             permission. -->
         <receiver
             android:name=".PushStandIn"
             android:exported="true"

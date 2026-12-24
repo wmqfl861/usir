@@ -434,12 +434,19 @@ jobs:
       - name: the one-step script on fresh machines (WP1)
         run: tests/e2e/wp1/two_servers.sh --systems "${{ matrix.systems }}"
 
-  # WP7: the whole app with the real core library, on an emulator, against hs1
-  # (tests/e2e/wp7/android_app.sh): signs up by email and with a new key, the 12 words
-  # and their check included, goes through the three tabs, logs out and has what is on the
-  # phone deleted. The scenarios are those of the app's tests on the mock core
-  # (app/test/scenarios/). About 14 minutes; on a runner of its own, as an emulator needs
-  # its processors.
+  # The whole app with the real core library, on an emulator, against the development
+  # environment. The scenarios are those of the app's tests on the mock core
+  # (app/test/scenarios/).
+  #
+  # WP7, with hs1 (tests/e2e/wp7/android_app.sh): signs up by email and with a new key, the
+  # 12 words and their check included, goes through the three tabs, logs out and has what is
+  # on the phone deleted.
+  #
+  # WP8, with hs1 and hs2 (tests/e2e/wp8/android_app.sh): two people, each with an app of
+  # their own on this one emulator, sign up on the two servers, meet in communities and come
+  # to a private chat.
+  #
+  # About 18 minutes; on a runner of its own, as an emulator needs its processors.
   app:
     name: the app on a real server
     runs-on: ubuntu-24.04
@@ -473,6 +480,8 @@ jobs:
             ~/.gradle/wrapper/dists
           key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - name: Google's mirror of Maven Central for Gradle
+        run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
       - name: dependencies
         working-directory: app
         run: flutter pub get
@@ -483,14 +492,20 @@ jobs:
       - name: start the dev environment
         run: tools/dev/env.sh up
       - name: start the emulator
+        id: emulator
         timeout-minutes: 20
         run: tools/ci/android-emulator.sh start
       - name: the app on the emulator with a real server (WP7)
         timeout-minutes: 30
         run: tests/e2e/wp7/android_app.sh emulator-5554 "$RUNNER_TEMP/app.log"
-      - name: test log
+      # Also when the one before failed, which does not hide this result.
+      - name: two people with the app on the emulator (WP8)
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 30
+        run: tests/e2e/wp8/android_app.sh emulator-5554 "$RUNNER_TEMP/two-people.log"
+      - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/app.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/app.log" "$RUNNER_TEMP/two-people.log"
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml logs --no-color
