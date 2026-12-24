@@ -213,6 +213,22 @@ class TestCommunity extends MockCommunity {
     return super.setAvatar(path: path);
   }
 
+  /// How often the app asked what the directory makes of the listing.
+  int listingAsked = 0;
+
+  /// What the answer to that waits for, if anything, as on a slow network.
+  /// It is the one from when the app asked.
+  Completer<void>? listingWaits;
+
+  @override
+  Future<ListingStatus> listingStatus() async {
+    listingAsked++;
+    final wait = listingWaits;
+    final status = await super.listingStatus();
+    await wait?.future;
+    return status;
+  }
+
   /// The accounts whose applications were rejected, and for what reasons.
   final List<(String, String?)> rejected = [];
 

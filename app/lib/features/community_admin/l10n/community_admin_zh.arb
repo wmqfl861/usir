@@ -911,6 +911,88 @@
   "@adminListingLang": {
     "description": "Row on the page adminListing: which language the community speaks."
   },
+  "adminAnswerWait": "等目录回答",
+  "@adminAnswerWait": {
+    "description": "Title of the notice about a listed community that the public directory has not answered yet."
+  },
+  "adminAnswerWaitText": "一般几秒钟就有，这里会自己更新。",
+  "@adminAnswerWaitText": {
+    "description": "Below adminAnswerWait."
+  },
+  "adminAnswerTaken": "目录收下了",
+  "@adminAnswerTaken": {
+    "description": "Title of the notice about a listed community that the public directory has. It must not say that people find it there now."
+  },
+  "adminAnswerTakenText": "有的社群要先由目录的运营者审核，审核以后才搜得到。",
+  "@adminAnswerTakenText": {
+    "description": "Below adminAnswerTaken. The directory does not say whether it is so for this community."
+  },
+  "adminAnswerNone": "连不上目录",
+  "@adminAnswerNone": {
+    "description": "Title of the notice while the server of the community does not get through to the public directory."
+  },
+  "adminAnswerNoneText": "服务器会自己再试，不用重新上架。",
+  "@adminAnswerNoneText": {
+    "description": "Below adminAnswerNone."
+  },
+  "adminAnswerUnreachable": "目录取不到社群的资料",
+  "@adminAnswerUnreachable": {
+    "description": "Title of the notice while the public directory does not get through to the server of the community."
+  },
+  "adminAnswerUnreachableText": "服务器会自己再试，不用重新上架。一直这样的话，请告诉服务器的运营者。",
+  "@adminAnswerUnreachableText": {
+    "description": "Below adminAnswerUnreachable."
+  },
+  "adminAnswerRefused": "目录不收这个社群",
+  "@adminAnswerRefused": {
+    "description": "Title of the notice about a community that the public directory refused. The reason follows."
+  },
+  "adminAnswerRemoved": "目录的运营者把它去掉了，在目录里搜不到它。要问原因，请找服务器的运营者。",
+  "@adminAnswerRemoved": {
+    "description": "Below adminAnswerRefused."
+  },
+  "adminAnswerServer": "目录不收这台服务器上的社群，在目录里搜不到它。要问原因，请找服务器的运营者。",
+  "@adminAnswerServer": {
+    "description": "Below adminAnswerRefused."
+  },
+  "adminAnswerInvite": "目录只收可以自己加入或者申请加入的社群。",
+  "@adminAnswerInvite": {
+    "description": "Below adminAnswerRefused."
+  },
+  "adminAnswerOther": "改资料解决不了。要问原因，请找服务器的运营者。",
+  "@adminAnswerOther": {
+    "description": "Below adminAnswerRefused, where the reason is something that the owner cannot change."
+  },
+  "adminAnswerSince": "从 {time} 起就是这样。",
+  "@adminAnswerSince": {
+    "description": "The last line of a notice about a problem with the public directory.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月1日 14:30"
+      }
+    }
+  },
+  "adminAnswerStill": "目录里可能还有它",
+  "@adminAnswerStill": {
+    "description": "Title of the notice about a community that its owner has taken out of the public directory, while the directory does not know that yet."
+  },
+  "adminAnswerStillText": "目录还不知道已经下架，知道以前别人还可能搜到。服务器会自己接着告诉它。",
+  "@adminAnswerStillText": {
+    "description": "Below adminAnswerStill."
+  },
+  "adminAnswerNoDirectory": "这台服务器没有连接社群目录",
+  "@adminAnswerNoDirectory": {
+    "description": "Title of the notice where a community cannot get into the public directory at all."
+  },
+  "adminAnswerNoDirectoryText": "上架了别人也搜不到。想用目录，请告诉服务器的运营者。",
+  "@adminAnswerNoDirectoryText": {
+    "description": "Below adminAnswerNoDirectory."
+  },
+  "adminAnswerUnknown": "还没有问到目录收了没有。连上网以后，这里会自己出现。",
+  "@adminAnswerUnknown": {
+    "description": "Shown while the app cannot ask the server what the public directory makes of a listed community."
+  },
   "adminLanguage": "{tag, select, zhHans{中文（简体）} zhHant{中文（繁体）} en{英语} ja{日语} ko{韩语} es{西班牙语} fr{法语} de{德语} pt{葡萄牙语} ru{俄语} ar{阿拉伯语} vi{越南语} th{泰语} id{印尼语} other{{tag}}}",
   "@adminLanguage": {
     "description": "A language of a community in the directory. Of one that is not among these the tag shows.",
@@ -925,9 +1007,9 @@
   "@adminList": {
     "description": "Button on the page adminListing: puts the community into the directory."
   },
-  "adminListed": "已上架，过一会儿就搜得到",
+  "adminListed": "已上架",
   "@adminListed": {
-    "description": "Shown for a moment after the community was put into the directory."
+    "description": "Shown for a moment after the community was put into the directory. What the directory makes of it stands on the page."
   },
   "adminUnlist": "下架",
   "@adminUnlist": {
@@ -937,7 +1019,7 @@
   "@adminUnlistSure": {
     "description": "Asks the owner before the community leaves the directory."
   },
-  "adminUnlistText": "别人搜不到了。有链接或者二维码的人还能找到它。",
+  "adminUnlistText": "目录更新以后，别人就搜不到它了。有链接或者二维码的人还能找到它。",
   "@adminUnlistText": {
     "description": "Below adminUnlistSure."
   },

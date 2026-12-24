@@ -537,13 +537,16 @@ paths:
     owner: wp9
   - pattern: app/integration_test/two_people_test.dart
     owner: wp8
-    note: 两个人在两台服务器上的社群里碰头，再开始私聊；由 tests/e2e/wp8/app.sh 跑
+    note: 两个人在两台服务器上的社群里碰头，再私聊；由 tests/e2e/wp8/app.sh 跑
   - pattern: app/test/scenarios/communities.dart
     owner: wp8
     note: 社群的场景，对着 Mock 核心和真实的核心库都跑
   - pattern: app/test/scenarios/private_chats.dart
     owner: wp8
     note: 私聊的场景，对着 Mock 核心和真实的核心库都跑
+  - pattern: app/test/scenarios/messages.dart
+    owner: wp8
+    note: 会话里收发消息的场景，对着 Mock 核心和真实的核心库都跑
   - pattern: app/integration_test/https_test.dart
     owner: wp9
     note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/
