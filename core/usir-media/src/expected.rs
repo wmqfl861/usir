@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use futures::future::{AbortHandle, AbortRegistration};
 use tokio::sync::watch;
-use usir_types::{ConversationId, MessageId, Timestamp, UsirError};
+use usir_types::{ConversationId, ErrorKind, MessageId, Timestamp, UsirError};
+
+use crate::codes::NOT_AS_SENT;
 
 /// How often a file is asked for until it counts as failed.
 const TRIES: u32 = 5;
@@ -55,11 +57,15 @@ pub enum State {
 }
 
 impl State {
-    /// Whether it is no use to ask for the file again.
+    /// Whether it is no use to ask for the file again: what is wrong lies in
+    /// the file or in what the server says about it, and not on this phone.
     pub(crate) fn is_final(&self) -> bool {
         match self {
             Self::Coming => false,
-            Self::Failed(error) => !error.is_retryable(),
+            Self::Failed(error) => match error.kind {
+                ErrorKind::Forbidden | ErrorKind::NotFound | ErrorKind::InvalidInput => true,
+                _ => error.code == NOT_AS_SENT,
+            },
             Self::Gone => true,
         }
     }

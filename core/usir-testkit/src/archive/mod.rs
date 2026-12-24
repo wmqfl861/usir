@@ -98,6 +98,11 @@ impl MemoryArchive {
         self.lock().is_full = true;
     }
 
+    /// Test control: there is space again.
+    pub fn make_room(&self) {
+        self.lock().is_full = false;
+    }
+
     /// Test control: how many files there are that belong to nothing.
     pub fn files_of_nobody(&self) -> usize {
         self.lock().data.files.of_nobody()

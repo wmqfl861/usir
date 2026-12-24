@@ -970,6 +970,23 @@ fn a_small_version_is_asked_for_again() {
     }
 }
 
+/// What went wrong was the phone, and not the image.
+#[test]
+fn a_small_version_comes_once_the_phone_can_keep_it() {
+    let mut phone = Phone::new();
+    let image = phone.hears_of_image("north");
+    phone.archive.fail_next_commit();
+    assert!(phone.small(&image).now().unwrap().is_err());
+    assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
+
+    let image = phone.hears_of_image("south");
+    phone.archive.fill_up();
+    let refused = phone.small(&image).now().unwrap().unwrap_err();
+    assert_eq!(refused.code, archive_codes::STORAGE_FULL);
+    phone.archive.make_room();
+    assert_eq!(phone.small(&image).now(), Some(Ok(SMALL_JPEG.to_vec())));
+}
+
 #[test]
 fn a_large_small_version_stays_where_it_is() {
     let mut phone = Phone::new();
