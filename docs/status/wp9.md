@@ -216,7 +216,6 @@ App 的页面要用的手机功能，接口是 `app/lib/shell/system_services.da
 ## 没有解决的问题
 
 - 要在真机上才能核对的，等有了测试用的手机一起走查：Android 上那把密钥确实在安全硬件里；各厂商手机的换机工具不带走 App 的数据；用电脑备份一次 iPhone，备份里没有 App 的数据；iPhone 卸载再装，原来的密钥不在了；Android 7 的手机连得上用 Let's Encrypt 证书的服务器。
-- 插件要用 NDK 28.2，每次手机编译都另外从 dl.google.com 下载（#399）。安装包没有问题，不急。
 - 编 iOS 的 App 时 Flutter 提醒：`usir_rust_builder` 只支持 CocoaPods，不支持 Swift Package Manager，以后的 Flutter 会当作错误。升级 Flutter 之前要改。
 
 ## 正在等什么

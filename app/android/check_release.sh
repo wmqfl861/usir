@@ -15,6 +15,8 @@
 #   - the functions of the library that the Kotlin code finds by name
 #   - for every processor that the package has a library for, all of the app:
 #     otherwise it installs on phones where it cannot start
+#   - libraries that also load on phones with memory pages of 16 KB, which there
+#     are since Android 15: Google Play takes no others
 #   - the licences of what the library is made of, for the page of the app that
 #     shows them (app/rust_builder/NOTICES)
 #
@@ -182,7 +184,14 @@ for apk in "$@"; do
   done
 
   rm -rf "${work:?}/lib"
-  unzip -q "$apk" 'lib/*/libusir_ffi.so' -d "$work"
+  unzip -q "$apk" 'lib/*' -d "$work"
+  for library in "$work"/lib/*/*.so; do
+    # How far apart its parts begin at least.
+    distances="$(readelf --program-headers --wide "$library" | awk '$1 == "LOAD" { print $NF }' | sort -u)"
+    for distance in ${distances:-0}; do
+      [ $((distance)) -ge 16384 ] || missing "$name" "${library#"$work/"} for memory pages of 16 KB, only of $((distance))"
+    done
+  done
   for library in "$work"/lib/*/libusir_ffi.so; do
     readelf --dyn-syms --wide "$library" >"$work/symbols"
     for function in "${functions[@]}"; do
