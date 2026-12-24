@@ -38,7 +38,7 @@
 ## 影响
 
 - **WP7**：不用改。`SystemServices.logInToService` 和 `openLoginPage` 的意思没有变，原来总是答“没有”的，现在答得出令牌。
-- **WP1**：令牌的受众有四种：谷歌的网页客户端（窗口和网页都是它），苹果的 Bundle ID（窗口）和 Services ID（网页）。安装时都要写进 `--google-client-ids` 和 `--apple-client-ids`。
+- **WP1**：令牌的受众有四种：谷歌的网页客户端（窗口和网页都是它），苹果的 Bundle ID（窗口）和 Services ID（网页）。安装时都要写进 `--google-client-ids` 和 `--apple-client-ids`。用户用官方 App 的自建服务器，两个都写 `app` 就行（2026-12-25 加）：安装脚本换成 App 里写好的编号，不用自己去两家登记。
 - **WP10**：官网的 `assetlinks.json` 除了让链接打开 App，也让 Auth Tab 肯把回调交给它，写法不变。
 - **WP0**：CI 按两种构建各核对一次许可。
 - **项目方**：谷歌那边除了网页客户端，还要[为安卓 App 另登记一个](https://codelabs.developers.google.com/sign-in-with-google-android)，写上包名和安装包签名证书的 SHA-1，不然窗口打不开；它的编号不用写进 App。苹果要在 App ID 上打开“通过 Apple 登录”。换了安装包的签名密钥，谷歌那边也要跟着改。

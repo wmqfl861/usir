@@ -96,6 +96,51 @@ def test_the_module_takes_what_the_options_write(tmp_path: Path) -> None:
     assert (secrets / "directory_assertion_key").exists()
 
 
+def app_with(tmp_path: Path, google: str, apple: str, doc: str = "") -> Path:
+    """The source of a version whose app has these IDs in it."""
+    constants = tmp_path / "source/web/shared/constants.ts"
+    constants.parent.mkdir(parents=True, exist_ok=True)
+    values = {"APP_ID": "org.usir.app", "GOOGLE_WEB_CLIENT_ID": google, "APPLE_SERVICES_ID": apple}
+    lines = [f'/** What it is.{doc} */\nexport const {name} = "{values[name]}";' for name in values]
+    constants.write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+    return tmp_path / "source"
+
+
+def test_a_server_can_take_the_logins_of_the_app_as_it_is(tmp_path: Path) -> None:
+    """Nobody has to register anything with Google and Apple for that."""
+
+    def ids() -> list[list[str]]:
+        auth = module(tmp_path)["auth"]
+        return [auth[name]["client_ids"] for name in ("google", "apple")]
+
+    options = ("--google-client-ids", "app", "--apple-client-ids", "app")
+    source = app_with(tmp_path, "1-web.apps.googleusercontent.com", "org.usir.login")
+    done = configure(tmp_path, *options, source=source)
+    assert done.returncode == 0, done.stderr
+    assert ids() == [["1-web.apps.googleusercontent.com"], ["org.usir.app", "org.usir.login"]]
+    # An upgrade follows the app.
+    source = app_with(tmp_path, "2-web.apps.googleusercontent.com", "org.usir.login2")
+    assert configure(tmp_path, source=source).returncode == 0
+    assert ids() == [["2-web.apps.googleusercontent.com"], ["org.usir.app", "org.usir.login2"]]
+
+
+@pytest.mark.parametrize("option", ["--google-client-ids", "--apple-client-ids"])
+def test_not_before_the_app_has_real_ids(tmp_path: Path, option: str) -> None:
+    source = app_with(tmp_path, "dev-web", "org.usir.dev.web", " A placeholder.")
+    done = configure(tmp_path, option, "app", source=source)
+    assert done.returncode == 2 and f"{option} app" in done.stderr
+    assert not (tmp_path / "config/server.yaml").exists()
+
+
+def test_the_script_knows_which_values_are_decided() -> None:
+    constants = yaml.safe_load((ROOT / "contracts/constants.yaml").read_text(encoding="utf-8"))
+    decided = {entry["name"] for entry in constants["constants"] if not entry.get("placeholder")}
+    names = [entry["name"].upper() for entry in constants["constants"]]
+    script = f"root={ROOT}\nfor n in {' '.join(names)}; do ! decided $n || echo $n; done"
+    done = bash("install.sh", ("decided",), script)
+    assert set(done.stdout.split()) == {name.upper() for name in decided}
+
+
 def test_another_sms_gateway_never_gets_the_token_of_the_last(tmp_path: Path) -> None:
     token = tmp_path / "token"
     token.write_text("not-a-real-token\n", encoding="utf-8")
