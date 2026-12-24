@@ -10,8 +10,8 @@ use std::sync::Arc;
 use usir_types::archive::Mutation;
 use usir_types::crypto::{RecoverySecret, RecoveryState};
 use usir_types::identity::{IdentityEvent, codes};
-use usir_types::matrix::{DeviceTarget, ToDeviceEvent, codes as matrix_codes};
-use usir_types::{ErrorKind, MasterKey, Result, SecretBytes, UserId, UsirError};
+use usir_types::matrix::{DeviceTarget, ToDeviceEvent, ToDeviceReport, codes as matrix_codes};
+use usir_types::{DeviceId, ErrorKind, MasterKey, Result, SecretBytes, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use super::{DeviceIdentity, MODULE, is_not_readable, master_key_bytes, not_reset};
@@ -202,13 +202,47 @@ impl DeviceIdentity {
     /// The record key this device keeps, for a backup, as secret storage
     /// holds it. Asks no server.
     pub(super) async fn record_key_for_backup(&self) -> Result<Option<Zeroizing<String>>> {
+        Ok(self.bound_record_key().await?.map(|bound| bound.to_secret()))
+    }
+
+    /// The record key this device keeps, with the master key whose private
+    /// keys it holds. Asks no server.
+    async fn bound_record_key(&self) -> Result<Option<BoundRecordKey>> {
         let mut memory = self.record_key.lock().await;
         let Some(owner) = self.account().await?.owner() else {
             return Ok(None);
         };
         let kept = self.own_record_key(&mut memory, &owner).await?;
         let master_key = owner.master_key;
-        Ok(kept.map(|key| BoundRecordKey { key, master_key }.to_secret()))
+        Ok(kept.map(|key| BoundRecordKey { key, master_key }))
+    }
+
+    /// Whether the account has a record key that only another device can give
+    /// this one: it holds the account's identity and cannot open its secret
+    /// storage. The device of a key identity can.
+    pub(super) async fn waits_for_record_key(&self) -> Result<bool> {
+        if self.account().await?.own.is_some() {
+            return Ok(false);
+        }
+        match self.record_key(None).await {
+            Err(error) if error.code == codes::RECORD_KEY_PENDING => Ok(true),
+            in_use => in_use.map(|_| false),
+        }
+    }
+
+    /// Sends the record key that this device keeps, if it keeps one, to
+    /// `device` of the same account, which the identity has signed. `false`
+    /// when that device cannot get it now.
+    pub(super) async fn give_record_key(&self, device: &DeviceId) -> Result<bool> {
+        let Some(bound) = self.bound_record_key().await? else {
+            return Ok(true);
+        };
+        let target = DeviceTarget {
+            user_id: self.session_user()?,
+            device_id: device.clone(),
+        };
+        let sent = self.send_record_key(&[target], &bound).await?;
+        Ok(sent.failed.is_empty())
     }
 
     /// Keeps the record key of the user's own backup, when it belongs to the
@@ -538,10 +572,17 @@ impl DeviceIdentity {
         if targets.is_empty() {
             return Ok(());
         }
+        self.send_record_key(&targets, bound).await.map(drop)
+    }
+
+    /// Sends the record key to `targets`, devices of the account. Those that
+    /// the identity it goes with has not signed do not get it.
+    async fn send_record_key(&self, targets: &[DeviceTarget], bound: &BoundRecordKey) -> Result<ToDeviceReport> {
+        let master_key = MasterKey::new(encode_master_key(&bound.master_key));
+        let content = bound.to_content();
         self.matrix
-            .send_to_device(RECORD_KEY_MESSAGE, &targets, &master_key, bound.to_content())
+            .send_to_device(RECORD_KEY_MESSAGE, targets, &master_key, content)
             .await
-            .map(drop)
     }
 }
 
