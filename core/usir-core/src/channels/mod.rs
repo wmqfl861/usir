@@ -37,8 +37,8 @@ use serde_json::Value;
 use tokio::sync::watch;
 use usir_community::events::{ChannelKind, parse_origin};
 use usir_community::view::SinceJoinedReason;
-use usir_types::archive::{MessageRecord, Window};
-use usir_types::matrix::codes;
+use usir_types::archive::{Marks, MessageRecord, Window};
+use usir_types::matrix::{EventEncryption, RoomEvent, codes};
 use usir_types::room_creation::RoomCreation;
 use usir_types::server_api::ServerInfo;
 use usir_types::{
@@ -48,6 +48,7 @@ use usir_types::{
 
 pub(crate) use self::arrivals::News;
 use self::kept::{About, Waiting};
+use self::stamp::Suspect;
 use self::work::Work;
 
 /// The messages of the channels that the account is in. A clone is the same.
@@ -390,6 +391,41 @@ async fn messages(archive: &dyn Archive, conversation: &ConversationId, window: 
     match archive.messages(conversation, window).await {
         Err(e) if e.kind == ErrorKind::NotFound => Ok(Vec::new()),
         messages => messages,
+    }
+}
+
+/// Whether `event`, a message in a channel, is a copy of one that `archive`
+/// has as another event, or that was taken back there. A server that has seen
+/// an encrypted message can send it around again, and it opens again. For
+/// whoever reads an event by themselves, such as for a notification: what goes
+/// into the archive has been through this.
+///
+/// `false` also when nobody can tell, as for a message without a number, or of
+/// which this phone never had the first one.
+pub async fn is_copy(archive: &dyn Archive, event: &RoomEvent) -> Result<bool> {
+    let EventEncryption::Decrypted { room_key, .. } = &event.encryption else {
+        return Ok(false);
+    };
+    let Some(stamp) = stamp::stamp(room_key, &event.content) else {
+        return Ok(false);
+    };
+    let mut message = MessageRecord {
+        conversation: ConversationId::of_channel(&event.room_id),
+        id: MessageId::of_event(&event.event_id),
+        sender: event.sender.clone(),
+        timestamp: event.origin_server_ts,
+        event_id: Some(event.event_id.clone()),
+        content: event.content.clone(),
+    };
+    message.remove_marks();
+    let marked = message.set_marks(&Marks {
+        stamp: Some(stamp),
+        ..Marks::default()
+    });
+    debug_assert!(marked, "what has a number is an object");
+    match Suspect::of(&message) {
+        Some(suspect) => suspect.is_copy_in(archive).await,
+        None => Ok(false),
     }
 }
 

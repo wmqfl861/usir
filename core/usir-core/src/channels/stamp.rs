@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Which message of its sender's phone a message is.
+//! Which message of its sender's phone a message is, and whether it is a copy
+//! of another one.
 //!
 //! The app numbers its messages in the channels
 //! (`field.org.usir.number.schema.json`). In an encrypted one that number is
@@ -14,7 +15,8 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use usir_security::b64;
-use usir_types::RoomKeyId;
+use usir_types::archive::MessageRecord;
+use usir_types::{Archive, Result, RoomKeyId};
 
 /// The field with the number.
 const NUMBER: &str = "org.usir.number";
@@ -38,6 +40,52 @@ pub(super) fn stamp(key: &RoomKeyId, content: &Value) -> Option<String> {
         .chain_update(key.as_str())
         .finalize();
     Some(b64::encode(&hash[..LENGTH]))
+}
+
+/// A message that may be a copy of another one: only who has the room key can
+/// write one, but a server that has seen it can send it around again.
+pub(super) struct Suspect<'a> {
+    message: &'a MessageRecord,
+    stamp: String,
+    says: Value,
+}
+
+impl<'a> Suspect<'a> {
+    /// `None` for a message without a stamp, of which nobody can tell.
+    pub(super) fn of(message: &'a MessageRecord) -> Option<Self> {
+        Some(Self {
+            message,
+            stamp: message.marks().stamp?,
+            says: said(message),
+        })
+    }
+
+    /// Whether it is a copy of `other`, or of what was taken back there.
+    pub(super) fn is_copy_of(&self, other: &MessageRecord) -> bool {
+        other.event_id != self.message.event_id
+            && other.marks().stamp.as_ref() == Some(&self.stamp)
+            && is_proven(other)
+            && (other.recalled_by().is_some() || said(other) == self.says)
+    }
+
+    /// Whether `archive` has what it is a copy of.
+    pub(super) async fn is_copy_in(&self, archive: &dyn Archive) -> Result<bool> {
+        let others = archive.messages_stamped(&self.message.conversation, &self.stamp);
+        Ok(others.await?.iter().any(|other| self.is_copy_of(other)))
+    }
+}
+
+/// What the sender wrote, without the marks of this phone.
+fn said(message: &MessageRecord) -> Value {
+    let mut message = message.clone();
+    message.remove_marks();
+    message.content
+}
+
+/// Whether this phone has `message` from a server itself, or from a backup
+/// that nobody else can have written.
+pub(super) fn is_proven(message: &MessageRecord) -> bool {
+    !message.is_from_old_backup()
 }
 
 #[cfg(test)]

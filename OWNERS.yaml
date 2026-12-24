@@ -58,6 +58,10 @@ paths:
     owner: wp8
     consumers: [wp3, wp6]
     note: 文字里 @ 的人在哪几个字上，由 WP8 的会话层读写；提醒谁只看标准的 m.mentions
+  - pattern: contracts/events/community/field.org.usir.number.schema.json
+    owner: wp3
+    consumers: [wp6, wp9]
+    note: 频道的消息是发送的手机的第几条，WP3 的 usir_core::channels 写，也由它认出服务器抄来的那份
   - pattern: contracts/events/dm/
     owner: wp5
     consumers: [wp1, wp3, wp8]

@@ -13,7 +13,7 @@ use usir_types::matrix::{EventEncryption, RoomEvent, TimelineGap};
 use usir_types::{ConversationId, MessageId, Result, RoomId, RoomKeyId, Timestamp, UserId};
 
 use super::kept::{About, Here, Waiting};
-use super::stamp::stamp;
+use super::stamp::{Suspect, is_proven, stamp};
 use super::{Channel, Inner, counts_as_unread, messages, places};
 
 /// How many messages are read at a time to count them.
@@ -398,22 +398,13 @@ impl<'a> Work<'a> {
     }
 
     /// Whether `message` is one that this phone has as another event already,
-    /// or that was taken back there: only who has the room key can write a
-    /// message, but a server that has seen it can send it around again.
+    /// or that was taken back there.
     pub(super) async fn is_copy(&self, message: &MessageRecord) -> Result<bool> {
-        let Some(stamp) = message.marks().stamp else {
+        let Some(suspect) = Suspect::of(message) else {
             return Ok(false);
         };
-        let is_original = |other: &MessageRecord| {
-            let is_same = other.recalled_by().is_some() || said(other) == said(message);
-            other.id != message.id && is_proven(other) && is_same
-        };
-        let has_stamp = |other: &&MessageRecord| other.marks().stamp.as_ref() == Some(&stamp);
-        if self.added.iter().chain(&self.opened).filter(has_stamp).any(is_original) {
-            return Ok(true);
-        }
-        let others = self.inner.archive.messages_stamped(&self.id, &stamp).await?;
-        Ok(others.iter().any(is_original))
+        let mut new = self.added.iter().chain(&self.opened);
+        Ok(new.any(|other| suspect.is_copy_of(other)) || suspect.is_copy_in(&*self.inner.archive).await?)
     }
 
     /// Takes back what `event`, an `m.room.redaction`, deletes. Of what is
@@ -545,19 +536,6 @@ impl<'a> Work<'a> {
         }
         Ok(())
     }
-}
-
-/// What the sender wrote, without the marks of this phone.
-fn said(message: &MessageRecord) -> Value {
-    let mut message = message.clone();
-    message.remove_marks();
-    message.content
-}
-
-/// Whether this phone has `message` from a server itself, or from a backup
-/// that nobody else can have written.
-pub(super) fn is_proven(message: &MessageRecord) -> bool {
-    !message.is_from_old_backup()
 }
 
 /// Whether `event` is one that the archive keeps as a message.

@@ -46,9 +46,10 @@ async fn what_a_sync_leaves_out_is_missing_in_its_place() {
     alice.fills(&gap).await;
     let shown = [&["…", "0", "1", "2", "3", "4", "5"], &LATEST[..]].concat();
     assert_eq!(alice.stands().await, stand(&shown, 16, None));
-    // It is not there any more.
+    // It is not there any more, as the server said with its second answer.
     alice.fills(&gap).await;
-    assert_eq!(alice.asked(&community).len(), 1);
+    let sizes: Vec<_> = alice.asked(&community).iter().map(Vec::len).collect();
+    assert_eq!(sizes, [5, 0]);
     let times = alice.messages().await;
     assert!(times.is_sorted_by(|one, other| one.timestamp < other.timestamp));
     // Every one is where it was sent.
@@ -93,6 +94,26 @@ async fn a_request_ends_with_the_first_that_there_is_to_see() {
         assert_eq!(alice.stands().await, (shown, 0, start));
     }
     assert_eq!(alice.asked(&community).len(), 3);
+}
+
+/// Fewer messages than were asked for need not be the last ones.
+#[tokio::test]
+async fn deleted_messages_say_nothing_about_the_others() {
+    let community = Community::new(false).await;
+    let bob = community.member("bob").await;
+    community.let_in("alice");
+    for body in 1..=230 {
+        let event = bob.says(&body.to_string()).await;
+        if body == 200 {
+            bob.matrix.redact(&community.room, &event).await.unwrap();
+        }
+    }
+    let alice = community.phone("alice").await;
+    alice.sync().await;
+    alice.asks_for_older().await;
+    let (shown, ..) = alice.stands().await;
+    assert_eq!((shown.len(), &shown[0][..], &shown[1][..]), (199, "…", "32"));
+    assert_eq!(alice.asked(&community).len(), 2);
 }
 
 /// What nobody can see leaves no line in the timeline.

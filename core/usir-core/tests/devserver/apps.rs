@@ -22,7 +22,7 @@ use super::online::App;
 use super::*;
 
 /// How long a step may take. Between two servers it can be many seconds.
-const STEP: Duration = Duration::from_secs(90);
+pub(super) const STEP: Duration = Duration::from_secs(90);
 
 /// Waits until `so`.
 async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
@@ -36,10 +36,9 @@ async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
 }
 
 impl App {
-    /// The app of a new account on `server`, once it has set itself up.
-    async fn of_new_account(phone: &Phone, server: &SynapseHarness) -> Self {
+    /// The app of an account that logs in with `login`.
+    pub(super) async fn of(phone: &Phone, login: DevLogin) -> Self {
         let app = Self::open(phone).await;
-        let login = server.dev.login().await.unwrap();
         let granted = LoginResult {
             login_token: login.login_token,
             user_id: login.user_id,
@@ -49,6 +48,12 @@ impl App {
             valid_for: Duration::from_secs(120),
         };
         phone.enter(&app.account, &granted).await;
+        app
+    }
+
+    /// The app of a new account on `server`, once it has set itself up.
+    pub(super) async fn of_new_account(phone: &Phone, server: &SynapseHarness) -> Self {
+        let app = Self::of(phone, server.dev.login().await.unwrap()).await;
         let set_up = app.online.with(|modules| async move { Ok(modules.set_up) });
         let set_up = set_up.await.unwrap();
         let is_ready = async || *set_up.borrow() == Some(SetUp::Ready);
@@ -56,7 +61,7 @@ impl App {
         app
     }
 
-    fn user(&self) -> UserId {
+    pub(super) fn user(&self) -> UserId {
         self.account.state().account.unwrap().user_id
     }
 
@@ -106,9 +111,26 @@ impl App {
         .await;
     }
 
+    pub(super) async fn create_community(&self, join_mode: JoinMode) -> CommunityRef {
+        let new = NewCommunity {
+            name: "Book club".to_owned(),
+            description: None,
+            avatar: None,
+            join_mode,
+            retention_days: None,
+        };
+        let created = self.online.with(|modules| async move {
+            let communities = modules.communities;
+            let (community, updates) = communities.engine().await.create(new).await?;
+            communities.tell(updates);
+            Ok(community)
+        });
+        created.await.unwrap()
+    }
+
     /// Waits until `community` is here with its three channels. Each is where
     /// the notices of its room lead.
-    async fn has_community(&self, community: &CommunityRef, role: Role) {
+    pub(super) async fn has_community(&self, community: &CommunityRef, role: Role) {
         let channels = async || {
             let channels = self.online.with(|modules| async move {
                 let view = modules.communities.engine().await.view(&community.space_id);
@@ -128,7 +150,7 @@ impl App {
         }
     }
 
-    async fn join(&self, community: &CommunityRef) {
+    pub(super) async fn join(&self, community: &CommunityRef) {
         let community = community.clone();
         let joined = self.online.with(|modules| async move {
             let communities = modules.communities;
@@ -137,6 +159,34 @@ impl App {
             Ok(())
         });
         joined.await.unwrap();
+    }
+
+    /// Asks to be let into `community`.
+    pub(super) async fn apply(&self, community: &CommunityRef) {
+        let community = community.clone();
+        let applied = self.online.with(|modules| async move {
+            let communities = modules.communities;
+            let updates = communities.engine().await.apply(community, None).await?;
+            communities.tell(updates);
+            Ok(())
+        });
+        applied.await.unwrap();
+    }
+
+    /// Lets `applicant` into `community` and all of its channels, once they
+    /// have asked for that.
+    pub(super) async fn approve(&self, community: &CommunityRef, applicant: &UserId) {
+        let engine = self
+            .online
+            .with(|modules| async move { Ok(modules.communities.engine().await) });
+        let (engine, space) = (engine.await.unwrap(), &community.space_id);
+        let has_asked = async || {
+            let applications = engine.applications(space).unwrap_or_default();
+            applications.iter().any(|application| application.user_id == *applicant)
+        };
+        eventually("nobody has asked to be let in", has_asked).await;
+        let sent = engine.approve(space, applicant, &()).await.unwrap();
+        assert_eq!((sent.invited.len(), sent.stopped), (3, None));
     }
 }
 
@@ -171,20 +221,7 @@ fn two_apps_chat_and_share_a_community() {
         bob.says(&chat, &["It is me", "one"]).await;
         assert_eq!(bob.online.unread().next().await, Some(1), "the note is read");
 
-        let new = NewCommunity {
-            name: "Book club".to_owned(),
-            description: None,
-            avatar: None,
-            join_mode: JoinMode::Open,
-            retention_days: None,
-        };
-        let created = alice.online.with(|modules| async move {
-            let communities = modules.communities;
-            let (community, updates) = communities.engine().await.create(new).await?;
-            communities.tell(updates);
-            Ok(community)
-        });
-        let community = created.await.unwrap();
+        let community = alice.create_community(JoinMode::Open).await;
         alice.has_community(&community, Role::Owner).await;
         bob.join(&community).await;
         bob.has_community(&community, Role::Member).await;

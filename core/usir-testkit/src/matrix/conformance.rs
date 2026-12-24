@@ -352,6 +352,7 @@ macro_rules! matrix_conformance_tests {
             the_end_of_an_invite_is_seen_by_the_invited,
             leaving_and_a_new_invite_come_in_order,
             state_changes_left_out_of_the_timeline_come_as_state,
+            a_state_that_is_there_already_makes_no_new_event,
             new_rooms_bring_their_state_without_the_members,
             messages_left_out_of_a_sync_can_be_fetched,
             new_rooms_have_a_gap_back_to_their_beginning,
@@ -1631,6 +1632,22 @@ pub async fn state_changes_left_out_of_the_timeline_come_as_state(harness: &dyn 
         .position(|item| matches!(item, SyncItem::Timeline(event) if event.room_id == room));
     let last_state = items.iter().rposition(|item| matches!(item, SyncItem::State(_)));
     assert!(last_state < first_event, "state comes ahead of the timeline: {items:?}");
+}
+
+/// Whoever sets what they have set last gets the event that is there. Setting
+/// it back to what it was before is a change.
+pub async fn a_state_that_is_there_already_makes_no_new_event(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    let set = async |topic: &str| {
+        let event = StateEvent::new("m.room.topic", json!({ "topic": topic }));
+        alice.matrix.send_state(&room, event).await.expect("send state")
+    };
+    let one = set("one").await;
+    assert_eq!(set("one").await, one);
+    let two = set("two").await;
+    let again = set("one").await;
+    assert!(two != one && again != one, "{one}, {two}, {again}");
 }
 
 /// A room that is new to a device, after joining it or after logging in,

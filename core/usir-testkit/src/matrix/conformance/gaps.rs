@@ -66,7 +66,9 @@ fn ids(events: &[RoomEvent]) -> Vec<&EventId> {
     events.iter().map(|event| &event.event_id).collect()
 }
 
-/// `alice` sets the topic of `room` `count` times; returns the events.
+/// `alice` sets the topic of `room` `count` times; returns the events. They
+/// begin with the same one each time, which makes no new event when that is
+/// the topic already.
 async fn topics(alice: &TestAccount, room: &RoomId, count: usize) -> Vec<EventId> {
     let mut sent = Vec::new();
     for n in 0..count {
@@ -207,8 +209,8 @@ pub async fn two_gaps_can_be_taken_as_one(harness: &dyn MatrixHarness) {
     let bob = harness.new_account().await;
     let room = plain_room(&alice, Vec::new()).await;
     invite_and_join(harness, &alice, &bob, &room).await;
-    let mut set = topics(&alice, &room, 1).await;
-    sees(harness, &bob, &set[0]).await;
+    let mut set = topics(&alice, &room, 2).await;
+    sees(harness, &bob, &set[1]).await;
 
     // Bob is offline, comes back for one sync, and is offline again.
     let (mut gaps, mut latest) = (Vec::new(), Vec::new());
@@ -222,7 +224,7 @@ pub async fn two_gaps_can_be_taken_as_one(harness: &dyn MatrixHarness) {
     let both = bob.matrix.join_gaps(&gaps[0], &gaps[1]).expect("they are gaps");
     let mut events = filled(&bob, &room, both, 7).await;
     events.extend(latest);
-    assert_eq!(topics_in(&events), set[1..].iter().collect::<Vec<_>>());
+    assert_eq!(topics_in(&events), set[2..].iter().collect::<Vec<_>>());
 
     let text = TimelineGap::new("gap");
     for (earlier, later) in [(&text, &gaps[1]), (&gaps[0], &text)] {

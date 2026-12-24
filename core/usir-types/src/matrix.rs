@@ -856,7 +856,8 @@ pub struct GapPage {
     /// device had after the gap.
     pub events: Vec<RoomEvent>,
     /// What is still missing before `events`, in the place of the gap that
-    /// was asked for; `None` when nothing is.
+    /// was asked for; `None` when nothing is. Servers often say that only
+    /// with one more page, which has no events then.
     pub left: Option<TimelineGap>,
 }
 
@@ -1469,7 +1470,9 @@ pub trait MatrixGateway: Send + Sync {
     /// The key rule of `room`; `None` if it has none.
     fn key_rule(&self, room: &RoomId) -> Option<KeyRule>;
 
-    /// Sends a state event.
+    /// Sends a state event. When what is there already comes from this account
+    /// and says the same, the server makes no new event, and the ID is that of
+    /// the one that is there.
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId>;
 
     /// Sends a message event, encrypted unless the room's [`KeyRule`] is

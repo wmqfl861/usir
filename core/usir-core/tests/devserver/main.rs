@@ -7,7 +7,8 @@
 //! Apple, Matrix devices that log in with the result, and communities on this
 //! server and on the second one. And the account on a phone ([`account`]) and
 //! its sync loop ([`online`]), and signing up and in with a key identity
-//! ([`keys`]), with that server, and whole apps ([`apps`]) with both.
+//! ([`keys`]), with that server, and whole apps ([`apps`], [`channels`]) with
+//! both.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -17,6 +18,7 @@
 
 mod account;
 mod apps;
+mod channels;
 mod keys;
 mod online;
 
@@ -30,7 +32,7 @@ use usir_core::{HttpServers, OsRng, SystemClock, puzzle};
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_security::seed::{IdentityKey, IdentitySeed};
 use usir_security::{account_id, b64, declaration, key_login, key_reauth, oidc_nonce, rotation_proof};
-use usir_testkit::devlogin::DevServer;
+use usir_testkit::devlogin::{DevLogin, DevServer};
 use usir_testkit::server_api::conformance::{ServerHarness, TestKey, TokenNonce};
 use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::M_LIMIT_EXCEEDED;

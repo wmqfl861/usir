@@ -3180,7 +3180,10 @@ impl MatrixGateway for FakeMatrixClient {
         if let Some(KeyRule::Direct { peer, .. }) = rule {
             events.retain(|event| event.sender == me.0 || event.sender == peer);
         }
-        let left = (gap.first < first).then(|| Gap { end: first, ..gap }.to_text());
+        // As Synapse, which says that there is no more only once nothing
+        // comes. Before the creation of the room there is nothing.
+        let is_all = first == gap.end || seen.first() == Some(&0);
+        let left = (!is_all).then(|| Gap { end: first, ..gap }.to_text());
         Ok(GapPage { events, left })
     }
 
@@ -3333,6 +3336,12 @@ impl MatrixGateway for FakeMatrixClient {
             return Err(UsirError::invalid_input(
                 "change membership with invite, join and leave",
             ));
+        }
+        // A state that is there already makes no new event, as on Synapse.
+        let key = (event.event_type.clone(), event.state_key.clone());
+        let same = server.room(room)?.state.get(&key);
+        if let Some(same) = same.filter(|same| same.sender == me && same.content == event.content) {
+            return Ok(same.event_id.clone());
         }
         if event.event_type == "m.room.encryption" {
             server.room_mut(room)?.encrypted = true;

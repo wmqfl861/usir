@@ -9,9 +9,9 @@ use usir_types::matrix::{KeyRule, RoomEvent, SyncItem, TimelineGap};
 use usir_types::{ConversationId, MessageId, Result, RoomId, Timestamp, UserId};
 
 use super::kept::{About, Here};
+use super::stamp::is_proven;
 use super::work::{
-    Entry, Next, Work, is_creation, is_join_of, is_member_event, is_message, is_proven, says_encrypted,
-    turns_encryption_on,
+    Entry, Next, Work, is_creation, is_join_of, is_member_event, is_message, says_encrypted, turns_encryption_on,
 };
 use super::{Inner, Start, messages};
 

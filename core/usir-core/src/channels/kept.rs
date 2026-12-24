@@ -167,3 +167,86 @@ fn write<T: Serialize>(key: String, value: Option<&T>) -> Result<Mutation> {
 fn not_written(e: serde_json::Error) -> UsirError {
     UsirError::internal(format!("write what the archive has about a channel: {e}"))
 }
+
+/// What is written here is in the archives and backup files of the users
+/// (`contracts/formats/backup.md`).
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use usir_community::view::SinceJoinedReason;
+    use usir_testkit::archive::MemoryArchive;
+
+    use super::*;
+
+    const ROOM: &str = "!room:hs1.usir.test";
+
+    #[test]
+    fn the_conversation_says_what_is_known_of_the_channel() {
+        let (room, last_activity) = (RoomId::new(ROOM), Timestamp::from_millis(9));
+        let about = About {
+            space: Some(RoomId::new("!space:hs1.usir.test")),
+            read: Some(Timestamp::from_millis(5)),
+            start: Some(Start::Beginning),
+            encrypted_from: Some(Timestamp::from_millis(3)),
+        };
+        let mut record = about.clone().into_record(&room, last_activity).unwrap();
+        let written = json!({ "space": "!space:hs1.usir.test", "read": 5, "start": "beginning", "encrypted_from": 3 });
+        assert_eq!((&record.data, record.last_activity), (&written, last_activity));
+        assert_eq!(About::of(&record), about);
+
+        for (start, written) in [
+            (Start::Deleted, json!("deleted")),
+            (
+                Start::Joined(SinceJoinedReason::HistoryOff),
+                json!({ "joined": "history_off" }),
+            ),
+            (
+                Start::Joined(SinceJoinedReason::WithoutHistoryKeys),
+                json!({ "joined": "without_history_keys" }),
+            ),
+        ] {
+            let about = About {
+                start: Some(start),
+                ..About::default()
+            };
+            let record = about.clone().into_record(&room, last_activity).unwrap();
+            assert_eq!(record.data, json!({ "start": written }));
+            assert_eq!(About::of(&record), about);
+        }
+
+        // One that a later version has written.
+        record.data["start"] = json!("another");
+        let start = None;
+        assert_eq!(About::of(&record), About { start, ..about });
+    }
+
+    #[tokio::test]
+    async fn a_message_waits_by_its_key() {
+        let archive = MemoryArchive::new();
+        let waiting = |key: &str, message: &str| Waiting {
+            room: RoomId::new(ROOM),
+            key: RoomKeyId::new(key),
+            message: MessageId::new(message),
+        };
+        let one = waiting("a/b", "$one");
+        let begins = one.begins().unwrap();
+        let Mutation::SetRecord { module, key, value } = &begins else {
+            panic!("a record");
+        };
+        assert_eq!(
+            (module.as_str(), key.as_str()),
+            ("channel", "waits/!room:hs1.usir.test/a/b/$one")
+        );
+        let written: Value = serde_json::from_slice(value.as_ref().unwrap()).unwrap();
+        assert_eq!(written, json!({ "room": ROOM, "key": "a/b", "message": "$one" }));
+
+        let (two, other) = (waiting("a/b", "$two"), waiting("a", "$three"));
+        let all = vec![begins, two.begins().unwrap(), other.begins().unwrap()];
+        archive.commit(all).await.unwrap();
+        let of = async |waiting: &Waiting| Waiting::for_key(&archive, &waiting.room, &waiting.key).await.unwrap();
+        assert_eq!(of(&one).await, [one.clone(), two.clone()]);
+        assert_eq!(of(&other).await, std::slice::from_ref(&other));
+        archive.commit(vec![one.ends().unwrap()]).await.unwrap();
+        assert_eq!(Waiting::all(&archive).await.unwrap(), [other, two]);
+    }
+}

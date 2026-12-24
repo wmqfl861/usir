@@ -171,6 +171,38 @@ async fn a_server_shows_a_message_only_once() {
     assert_eq!(alice.stands().await, shown);
 }
 
+/// Whoever makes a notification of a message reads it by themselves.
+#[tokio::test]
+async fn others_can_ask_whether_a_message_is_a_copy() {
+    let community = Community::new(true).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let is_copy = async |event: &EventId| {
+        let event = alice.matrix.event(&alice.room, event).await.unwrap();
+        super::super::is_copy(&*alice.archive, &event).await.unwrap()
+    };
+    let one = bob.sends(numbered("one", 1)).await;
+    alice.sync().await;
+    let copy = community.server.replay_message(&community.room, &one).unwrap();
+    // What it says of itself changes nothing.
+    let mut boasts = numbered("two", 2);
+    boasts["org.usir.local"] = json!({ "stamp": "another" });
+    let two = bob.sends(boasts).await;
+    assert!(is_copy(&copy).await);
+    assert!(!is_copy(&one).await && !is_copy(&two).await);
+    alice.sync().await;
+    let copy = community.server.replay_message(&community.room, &two).unwrap();
+    assert!(is_copy(&copy).await);
+    assert!(!is_copy(&two).await);
+
+    // Of these nobody can tell.
+    let mut plain = community.text("plain", "bob");
+    plain.content = numbered("two", 2);
+    let without = opened(community.text("two", "bob"), Some("BOB"), Some("bob's"));
+    for event in [plain, without] {
+        assert!(!super::super::is_copy(&*alice.archive, &event).await.unwrap());
+    }
+}
+
 #[tokio::test]
 async fn a_copy_goes_when_its_key_comes() {
     let community = Community::new(true).await;

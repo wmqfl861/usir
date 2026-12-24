@@ -11,9 +11,8 @@ use usir_types::matrix::{GapPage, RoomEvent, TimelineGap, codes};
 use usir_types::{ConversationId, ErrorKind, EventId, MessageId, Result, RoomId, Timestamp, UsirError};
 
 use super::arrivals::{begins_with_nothing, just_before};
-use super::work::{
-    Entry, Next, Work, is_creation, is_join_of, is_message, is_proven, says_encrypted, turns_encryption_on,
-};
+use super::stamp::is_proven;
+use super::work::{Entry, Next, Work, is_creation, is_join_of, is_message, says_encrypted, turns_encryption_on};
 use super::{Channel, Inner, Start, messages};
 
 /// How many events the first request asks for. Each further one asks for twice
@@ -43,8 +42,9 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 pub(super) enum Page {
     /// Nothing is missing there any more, or somebody else is at it.
     Done,
-    /// There is something new to see.
-    News,
+    /// There is something new to see. A page that is not full may have been
+    /// the last.
+    News { is_full: bool },
     /// There is nothing to see among what came.
     Unseen,
     /// Nothing came at all.
@@ -58,12 +58,17 @@ pub(super) fn page_sizes() -> impl Iterator<Item = usize> {
 
 impl Inner {
     /// Asks for the latest of what is missing at `gap`, until there is
-    /// something to see.
+    /// something to see. When that may have been all, asks once more: servers
+    /// say so only when nothing comes.
     pub(super) async fn fill(&self, room: &RoomId, gap: &MessageId) -> Result<()> {
         let mut is_empty = true;
         for size in page_sizes().take(PAGES) {
             match self.fill_page(room, gap, size).await? {
-                Page::Done | Page::News => return Ok(()),
+                Page::Done | Page::News { is_full: true } => return Ok(()),
+                Page::News { is_full: false } => {
+                    self.fill_page(room, gap, FIRST_PAGE).await?;
+                    return Ok(());
+                }
                 Page::Unseen => is_empty = false,
                 Page::Empty => {}
             }
@@ -105,7 +110,7 @@ impl Inner {
             return Ok(Page::Done);
         };
         let mut work = Work::on(self, room, Some(channel)).await?;
-        let came = work.fill(&record, page, kept_from).await?;
+        let came = work.fill(&record, page, size, kept_from).await?;
         work.finish().await?;
         Ok(came)
     }
@@ -206,10 +211,17 @@ impl Inner {
 }
 
 impl Work<'_> {
-    /// Takes in what came of what is missing at `gap`.
-    async fn fill(&mut self, gap: &MessageRecord, page: GapPage, kept_from: Option<Timestamp>) -> Result<Page> {
+    /// Takes in what came of what is missing at `gap`, when `size` events were
+    /// asked for.
+    async fn fill(
+        &mut self,
+        gap: &MessageRecord,
+        page: GapPage,
+        size: usize,
+        kept_from: Option<Timestamp>,
+    ) -> Result<Page> {
         let GapPage { events, mut left } = page;
-        let is_empty = events.is_empty();
+        let (is_empty, is_full) = (events.is_empty(), events.len() >= size);
         let mut events: Vec<&RoomEvent> = events.iter().collect();
         let mut start = None;
         let ahead = self.ahead_of(&gap.id).await?;
@@ -295,7 +307,7 @@ impl Work<'_> {
         let has_news = self.take_in(&events, known, of_events).await?;
         Ok(match (left, has_news) {
             (None, _) => Page::Done,
-            (Some(_), true) => Page::News,
+            (Some(_), true) => Page::News { is_full },
             (Some(_), false) if is_empty => Page::Empty,
             (Some(_), false) => Page::Unseen,
         })

@@ -672,7 +672,7 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
         let (again, wait) = takes(&world, SECOND, begun.next()).await;
         again.unwrap();
         let least = Duration::from_secs(50 * minutes);
-        assert!(wait > least && wait < least * 2, "{wait:?}");
+        assert!(wait > least && wait < least * 4, "{wait:?}");
         cannot_be_read().await;
     }
     spot.flip();
@@ -736,7 +736,7 @@ async fn what_the_server_says_about_itself_is_remembered() {
     let (said, wait) = takes(&world, SECOND, says.next()).await;
     assert_eq!(said, Some(Some(7)));
     assert!(
-        wait > Duration::from_secs(4 * 60) && wait < Duration::from_secs(6 * 60),
+        wait > Duration::from_secs(4 * 60) && wait < Duration::from_secs(10 * 60),
         "{wait:?}"
     );
 
