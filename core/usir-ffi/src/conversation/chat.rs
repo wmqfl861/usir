@@ -180,6 +180,12 @@ impl Backend for Chat {
         let answers = async |engine: Engine, chat| engine.answer_server_question(&chat, &message, allow).await;
         self.call(answers).await
     }
+
+    async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
+        let peer = UserId::new(user_id);
+        self.call(async |engine, chat| engine.choose_peer(&chat, &peer).await)
+            .await
+    }
 }
 
 /// What the engine sends for `content`.

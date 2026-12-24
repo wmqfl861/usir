@@ -1037,9 +1037,14 @@ impl Conversation {
     /// [`ConversationState::other_accounts`] the peer is, for
     /// [`ChatAlert::PeerChoiceNeeded`]. The chat then goes on with that
     /// account alone. Only what the server shows speaks for it, so the app
-    /// advises to verify the peer in person first. Fails with
-    /// `USIR_CLIENT_NOT_FOUND` for an account that is not in the room (any
-    /// more), and with `USIR_CHAT_WRONG_STATE` without that alert.
+    /// advises to verify the peer in person first. One that has left the room
+    /// is among them too, and choosing it ends the chat
+    /// (`ChatState::PeerLeft`).
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not among
+    /// them, with `USIR_CHAT_WRONG_STATE` without that alert, and with
+    /// `USIR_CHAT_PEER_UNAVAILABLE` for one that has no identity. Asks a
+    /// server for that identity, so it also fails without a network.
     pub async fn choose_peer(&self, user_id: String) -> Result<(), UsirError> {
         self.backend.choose_peer(user_id).await
     }

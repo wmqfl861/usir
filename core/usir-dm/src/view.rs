@@ -32,8 +32,9 @@ const READ_AGAIN: Duration = Duration::from_secs(5);
 pub struct ChatView {
     /// The conversation in the archive.
     pub id: ConversationId,
-    /// The peer.
-    pub peer: UserId,
+    /// The peer; `None` while the user has to say which of the
+    /// [`ChatView::others`] it is ([`ChatAlert::PeerChoiceNeeded`]).
+    pub peer: Option<UserId>,
     /// The name that the app gave when it sent the request, or the one that
     /// the sender of the request has in the community which that names.
     pub name: Option<String>,
@@ -52,7 +53,7 @@ pub struct ChatView {
     /// What the user should know, in the order of [`ChatAlert`].
     pub alerts: Vec<ChatAlert>,
     /// The accounts in the room that do not belong there, up to twenty of
-    /// them.
+    /// them; or, without a [`ChatView::peer`], those that can be the peer.
     pub others: Vec<OtherAccount>,
     /// How many messages of the peer the user has not read.
     pub unread: u32,
@@ -87,7 +88,7 @@ impl ChatView {
     fn of(chat: &Chat, blocked: bool, unread: u32) -> Self {
         Self {
             id: chat.id(),
-            peer: chat.peer.clone(),
+            peer: chat.has_peer().then(|| chat.peer.clone()),
             name: chat.name.clone(),
             display_name: chat.display_name.clone(),
             state: chat.state,
@@ -114,7 +115,7 @@ impl ChatView {
 pub struct ChatRow {
     /// The chat.
     pub chat: ChatView,
-    /// Its latest message.
+    /// Its latest message; `None` as long as nobody knows who the peer is.
     pub latest: Option<LatestMessage>,
 }
 
@@ -336,8 +337,8 @@ impl Shown for List {
         if self.blocks_due {
             let blocks = read_blocks(archive).await?;
             self.blocked = blocks.into_iter().map(|block| block.user).collect();
-            for row in self.rows.values_mut() {
-                row.chat.blocked = self.blocked.contains(&row.chat.peer);
+            for ChatRow { chat, .. } in self.rows.values_mut() {
+                chat.blocked = chat.peer.as_ref().is_some_and(|peer| self.blocked.contains(peer));
             }
             self.blocks_due = false;
         }
@@ -374,7 +375,8 @@ impl List {
         let Some(chat) = Chat::from_record(record) else {
             return Ok(None);
         };
-        let latest = match latest_message(archive, &record.id).await? {
+        let latest = latest_message(archive, &record.id).await?;
+        let latest = match latest.filter(|_| chat.has_peer()) {
             Some(message) => {
                 let is_own = message.sender != chat.peer;
                 Some(LatestMessage {

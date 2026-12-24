@@ -1236,6 +1236,11 @@ pub fn room_of(chat: &ConversationId) -> RoomId {
     RoomId::new(chat.as_str().strip_prefix("dm/").expect("a direct chat"))
 }
 
+/// The peer of a chat in which the user has none to choose.
+pub fn peer_of(chat: &ChatView) -> &UserId {
+    chat.peer.as_ref().expect("a chat with a peer")
+}
+
 // --- Messages ---------------------------------------------------------------
 
 /// Alice and Bob in a chat.

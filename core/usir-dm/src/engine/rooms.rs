@@ -12,7 +12,7 @@ use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError
 use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatRequest, ChatState, has_left, others};
+use crate::chat::{Change, Chat, ChatRequest, ChatState, candidates, has_left, others};
 use crate::events::{POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
 
 fn is_membership(event: &RoomEvent, membership: &str) -> bool {
@@ -146,6 +146,7 @@ impl Core {
         }
         self.chats.insert(id.clone(), chat);
         self.unsaved.insert(Kept::Chat(id.clone()));
+        self.fit_together_with(&peer);
         self.recall(&peer).await;
         self.rules_due.insert(id.clone());
         self.request_from_here(&id);
@@ -237,7 +238,10 @@ impl Core {
             return;
         };
         let change = chat.change(&self.me, &members);
-        let others = others(&members, [&self.me, &chat.peer]);
+        let others = match chat.has_peer() {
+            true => others(&members, [&self.me, &chat.peer]),
+            false => candidates(&members, &self.me),
+        };
         let membership = if change == Change::Joined { "join" } else { "leave" };
         let says_when = |event: &&RoomEvent| {
             event.state_key.as_deref() == Some(chat.peer.as_str()) && is_membership(event, membership)
@@ -452,6 +456,10 @@ impl Core {
         let Some(chat) = self.chats.get(id).filter(|chat| chat.state != ChatState::Incoming) else {
             return;
         };
+        // The gateway gives nobody the keys of a room without a rule.
+        let Some(master_key) = chat.master_key().cloned() else {
+            return;
+        };
         if !chat.room_checked {
             // This account started the chat, and the server named the room.
             match self.is_room_of(&chat.room_id, &self.me).await {
@@ -470,7 +478,7 @@ impl Core {
         }
         let rule = KeyRule::Direct {
             peer: chat.peer.clone(),
-            master_key: chat.registration.master_key.clone(),
+            master_key,
         };
         // Setting the same rule again would repeat its alerts.
         if self.deps.matrix.key_rule(&chat.room_id).as_ref() != Some(&rule)

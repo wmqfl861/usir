@@ -19,6 +19,7 @@ use usir_types::identity::IdentityCheck;
 use usir_types::matrix::{Member, ToDeviceEvent};
 use usir_types::{DeviceKey, MasterKey, RoomId, Timestamp, UserId};
 
+use super::Registered;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
 use crate::chat::{Chat, ChatRequest, ChatState, Registration, Standing};
@@ -365,11 +366,16 @@ impl Core {
             return;
         }
         // The identity the user already knows this account by, if any: when
-        // it is another one now, the request shows that.
+        // it is another one now, the request shows that. It also shows when
+        // the user knew the account, and nobody can tell any more by which.
+        let (known, overdue) = (self.goes_by(&sender), self.is_overdue(&sender));
+        let standing = Standing::of(check, known.as_registration(), overdue);
         let registered = self.registered(&sender);
         let Some(registration) = registered.or_else(|| Registration::from_check(check, self.now())) else {
             return;
         };
+        let is_lost = known == Registered::Lost && standing != Standing::Proceed;
+        let registration = (!is_lost).then_some(registration);
         self.forget_invite(&room);
         self.forget_request(&room, &sender);
         // Only the last request of an account shows, whichever of them was
@@ -392,8 +398,7 @@ impl Core {
         chat.name = member.and_then(|member| member.display_name);
         chat.peer_policy = checked.policy;
         chat.requested.insert(checked.device);
-        let overdue = self.is_overdue(&check.user_id);
-        chat.standing = Standing::of(check, Some(&chat.registration.master_key), overdue);
+        chat.standing = standing;
         chat.checked = self.now();
         self.add(chat).await;
     }

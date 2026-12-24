@@ -59,7 +59,7 @@ fn a_request_is_accepted() {
         at: sent_at,
     };
     assert_eq!(sent.state, ChatState::Requested);
-    assert_eq!(sent.peer, bob.user);
+    assert_eq!(sent.peer, Some(bob.user.clone()));
     assert_eq!(sent.name.as_deref(), Some("Bob from the club"));
     assert_eq!(sent.request.as_ref(), Some(&request));
     assert_eq!(sent.alerts, []);
@@ -70,7 +70,7 @@ fn a_request_is_accepted() {
     world.sync_all(&[&alice, &bob]);
     let received = bob.view(&chat).unwrap();
     assert_eq!(received.state, ChatState::Incoming);
-    assert_eq!(received.peer, alice.user);
+    assert_eq!(received.peer, Some(alice.user.clone()));
     assert_eq!(received.name, None);
     let request = ChatRequest {
         source: None,

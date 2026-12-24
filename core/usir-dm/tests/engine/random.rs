@@ -92,7 +92,9 @@ use usir_types::{
 
 use crate::communities::Service;
 use crate::network::{Call, Disk, Fault, Gate};
-use crate::world::{Begun, Following, Lets, Phone, World, body_of, raw_offer, room_of, start_with, status_of, written};
+use crate::world::{
+    Begun, Following, Lets, Phone, World, body_of, peer_of, raw_offer, room_of, start_with, status_of, written,
+};
 
 const PEOPLE: [&str; 3] = ["alice", "bob", "carol"];
 /// How many of them, from the first on, are in the community.
@@ -1042,9 +1044,9 @@ impl Run {
         self.held[i].clear();
         let copied: BTreeSet<_> = self.copies_of(i).into_iter().map(|copy| copy.message).collect();
         for chat in self.phones[i].chats() {
-            let peer = self.place(&chat.peer);
+            let peer = self.place(peer_of(&chat));
             for message in self.world.archived(&self.phones[i], &chat.id) {
-                if message.sender == chat.peer || message.recalled_by().is_some() {
+                if message.sender == *peer_of(&chat) || message.recalled_by().is_some() {
                     continue;
                 }
                 let status = self.world.outgoing(&self.phones[i], &chat.id, &message.id);
@@ -1121,13 +1123,17 @@ impl Run {
             let last = of_user.map(|sent| sent.id.clone()).max();
             self.forged_recalls.extend(last.iter().map(|id| (id.clone(), which)));
             let copies = self.phones[i].network.copies_in(&room_of(&chat.id));
-            let (to, number) = (&self.phones[self.place(&chat.peer)], self.written);
+            let (to, number) = (&self.phones[self.place(peer_of(&chat))], self.written);
             let (offer, clock) = (
                 raw_offer(&self.world, number as u64),
                 Arc::new(self.world.clock.clone()),
             );
-            let (master_key, phone) = (self.world.master_key(&chat.peer), to.target());
-            let (device, room, peer) = (self.impostors[which].device.clone(), room_of(&chat.id), chat.peer);
+            let (master_key, phone) = (self.world.master_key(peer_of(&chat)), to.target());
+            let (device, room, peer) = (
+                self.impostors[which].device.clone(),
+                room_of(&chat.id),
+                peer_of(&chat).clone(),
+            );
             self.world.call(async move {
                 let rule = KeyRule::Direct {
                     peer,
@@ -1222,7 +1228,7 @@ impl Run {
                     ChatState::Active => assert!(self.accepted.contains(&chat.id), "nobody accepted {}", chat.id),
                     ChatState::Incoming => {
                         let new = !self.incoming[i].contains(&chat.id);
-                        assert!(!(new && chat.blocked), "{} asked although blocked", chat.peer);
+                        assert!(!(new && chat.blocked), "{} asked although blocked", peer_of(&chat));
                     }
                     ChatState::Declined | ChatState::PeerLeft => {}
                 }
@@ -1255,7 +1261,7 @@ impl Run {
         for i in 0..PEOPLE.len() {
             let wanted = self.setting(i, COMMUNITY_REQUESTS).unwrap_or(true);
             for chat in self.phones[i].chats() {
-                let peer = self.place(&chat.peer);
+                let peer = self.place(peer_of(&chat));
                 let through = self.through.contains(&chat.id);
                 let are_members = i.max(peer) < MEMBERS;
                 match chat.state {
@@ -1407,7 +1413,7 @@ impl Run {
             let chats = phone.chats().into_iter();
             // Who hides the address does so in every chat with that person.
             for chat in chats.filter(|chat| chat.state == ChatState::Active && chat.settings.hide_ip_on) {
-                let peer = &self.phones[self.place(&chat.peer)];
+                let peer = &self.phones[self.place(peer_of(&chat))];
                 for channel in self.world.channels_between(phone, peer) {
                     let kind = channel.connection_kind();
                     assert_eq!(kind, ConnectionKind::Relayed, "{} shows its address", phone.user);
@@ -1450,13 +1456,13 @@ impl Run {
 
     /// What holds of the messages of a chat at any time.
     fn check_messages(&mut self, i: usize, chat: &ChatView) {
-        let peer = self.place(&chat.peer);
+        let peer = self.place(peer_of(&chat));
         let phone = &self.phones[i];
         let messages = self.world.archived(phone, &chat.id);
         let read = self.read[i].get(&chat.id).cloned();
         if let Some(read) = read.unwrap_or(Some(BTreeSet::new())) {
             // What the peer took back does not count.
-            let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
+            let of_peer = messages.iter().filter(|message| message.sender == *peer_of(&chat));
             let (recalled, stand): (Vec<_>, Vec<_>) = of_peer.partition(|message| message.recalled_by().is_some());
             let is_new = |message: &&&MessageRecord| !read.contains(&message.id) && !self.notes.contains(&message.id);
             let new = stand.iter().filter(is_new).count();
@@ -1480,7 +1486,7 @@ impl Run {
         let request_there = shown_there.and_then(|chat| chat.request);
         let note_there = request_there.and_then(|request| request.note).map(|note| note.id);
         let phone = &self.phones[i];
-        let trusted = self.trusted.get(&(i, chat.peer.clone()));
+        let trusted = self.trusted.get(&(i, peer_of(&chat).clone()));
         let trusts = |which: &Impostor| trusted.is_some_and(|trusted| trusted.contains(&which.master_key));
         let mut own = BTreeSet::new();
         let mut on_their_way = Vec::new();
@@ -1611,7 +1617,7 @@ impl Run {
                     continue;
                 };
                 let first = || [registered.clone()].into();
-                let trusted = self.trusted.entry((i, chat.peer.clone())).or_insert_with(first);
+                let trusted = self.trusted.entry((i, peer_of(&chat).clone())).or_insert_with(first);
                 assert!(trusted.contains(&registered), "{} belongs to an impostor", chat.id);
                 if let Some(KeyRule::Direct { master_key, .. }) = phone.network.key_rule(&room_of(&chat.id)) {
                     assert!(
@@ -1764,7 +1770,7 @@ impl Run {
     fn check_settings(&self) {
         for phone in &self.phones {
             for chat in phone.chats() {
-                let of_peer = self.phones[self.place(&chat.peer)].view(&chat.id);
+                let of_peer = self.phones[self.place(peer_of(&chat))].view(&chat.id);
                 if let Some(of_peer) = of_peer.filter(|of_peer| of_peer.state == ChatState::Active) {
                     let on = of_peer.settings.never_server_on;
                     assert_eq!(
@@ -1817,7 +1823,7 @@ impl Run {
                 | (Some(ChatState::Declined | ChatState::PeerLeft), None)
                 | (None, Some(ChatState::PeerLeft)) => {}
                 (Some(ChatState::Requested), None) => {
-                    let peer = self.phones[asker].view(id).unwrap().peer;
+                    let peer = self.phones[asker].view(id).unwrap().peer.unwrap();
                     let peer = self.phones.iter().position(|phone| phone.user == peer).unwrap();
                     assert!(self.blocked.contains(&(peer, asker)), "the request {id} got lost");
                 }
@@ -1870,7 +1876,7 @@ impl Run {
     /// Both sides of an active chat have all its messages, except those that
     /// went with a phone.
     fn check_talk(&mut self, i: usize, chat: &ChatView) {
-        let sides = [i, self.place(&chat.peer)].map(|i| {
+        let sides = [i, self.place(peer_of(&chat))].map(|i| {
             let mut messages = self.world.archived(&self.phones[i], &chat.id);
             messages.retain(|message| !self.gone.contains(&message.id) && !self.revived.contains(&message.id));
             messages.iter().map(body_of).collect::<Vec<_>>()
@@ -1896,7 +1902,7 @@ impl Run {
     /// Phone `i` has nothing in a chat that the peer took back, even if the
     /// peer deleted the chat right after.
     fn check_recalls(&mut self, i: usize, chat: &ChatView) {
-        let peer = self.place(&chat.peer);
+        let peer = self.place(peer_of(&chat));
         let is_over = self.phones[peer].state(&chat.id) != Some(ChatState::Active);
         for message in self.world.archived(&self.phones[i], &chat.id) {
             if message.recalled_by().is_some() || !self.taken_back.contains(&message.id) {
@@ -1944,7 +1950,7 @@ impl Run {
         let phone = &self.phones[i];
         assert_eq!(chat.alerts, [], "{}", chat.id);
         let (invite, join, leave) = (Membership::Invite, Membership::Join, Membership::Leave);
-        let members = memberships(&mut self.world, phone, &room_of(&chat.id), Some(&chat.peer));
+        let members = memberships(&mut self.world, phone, &room_of(&chat.id), Some(peer_of(&chat)));
         let expected: &[_] = match chat.state {
             ChatState::Requested => &[[join, invite]],
             ChatState::Incoming => &[[invite, join]],
@@ -1961,12 +1967,12 @@ impl Run {
             chat.state
         );
         if matches!(chat.state, ChatState::Requested | ChatState::Active) {
-            let master_key = self.world.master_key(&chat.peer);
+            let master_key = self.world.master_key(peer_of(&chat));
             let record = self.world.peer_record(phone, &chat.id).expect("a peer record");
-            assert_eq!(record["peer"], chat.peer.as_str());
+            assert_eq!(record["peer"], peer_of(&chat).as_str());
             assert_eq!(record["peer_master_key"], written(&master_key));
             let rule = KeyRule::Direct {
-                peer: chat.peer.clone(),
+                peer: peer_of(&chat).clone(),
                 master_key,
             };
             assert_eq!(phone.network.key_rule(&room_of(&chat.id)), Some(rule));

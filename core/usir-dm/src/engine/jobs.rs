@@ -8,24 +8,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
-use usir_types::identity::IdentityCheck;
+use usir_types::identity::{self, IdentityCheck};
 use usir_types::matrix::{
     DeviceInfo, DeviceTarget, GapPage, MatrixGateway, Member, Membership, RoomEvent, TimelineGap, ToDeviceReport,
     codes as matrix_codes,
 };
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
-    CommunityRef, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules, Result, RoomId,
-    Timestamp, UserId, UsirError,
+    CommunityRef, ConversationId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules,
+    Result, RoomId, Timestamp, UserId, UsirError,
 };
 
-use super::StartChat;
 use super::gaps::PAGE;
 use super::incoming::Waiting;
 use super::messages::Phones;
 use super::nudges::{Nudge, nudge_rule};
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
+use super::{Registered, Reply, StartChat};
 use crate::chat::{Registration, Standing, Watcher};
 use crate::codes;
 use crate::delivery::{MSG, Post};
@@ -39,6 +39,9 @@ pub(super) enum Done {
     Task(Run, Outcome<Finding>),
     /// The server took a nudge, or not.
     Nudged(Nudge, Result<()>),
+    /// The account that the user chose as the peer of a chat was checked, or
+    /// not.
+    Chosen(ConversationId, UserId, Outcome<Finding>, Reply<()>),
 }
 
 /// How a step ended.
@@ -130,9 +133,9 @@ impl Remote {
 
     /// Creates the room of a new chat with `peer`, unless its identity
     /// stands against it.
-    pub async fn open(self, peer: UserId, registered: Option<MasterKey>, overdue: bool) -> Outcome<RoomId> {
+    pub async fn open(self, peer: UserId, registered: Registered, overdue: bool) -> Outcome<RoomId> {
         self.checked(&peer, async |check| {
-            may_go_on(Standing::of(check, registered.as_ref(), overdue), check)?;
+            may_go_on(Standing::of(check, registered.as_registration(), overdue), check)?;
             self.matrix.create_room(events::chat_room(&peer)).await
         })
         .await
@@ -140,9 +143,9 @@ impl Remote {
 
     /// Joins the room of the request of `peer`, unless its identity stands
     /// against it.
-    pub async fn accept(self, room: RoomId, peer: UserId, registered: MasterKey, overdue: bool) -> Outcome<Finding> {
+    pub async fn accept(self, room: RoomId, peer: UserId, registered: Registered, overdue: bool) -> Outcome<Finding> {
         self.checked(&peer, async |check| {
-            may_go_on(Standing::of(check, Some(&registered), overdue), check)?;
+            may_go_on(Standing::of(check, registered.as_registration(), overdue), check)?;
             self.matrix.join(&room).await?;
             Ok(Finding::Joined(room.clone()))
         })
@@ -164,7 +167,7 @@ impl Remote {
         let policy = request.policy.as_ref().map(|policy| policy.clock);
         let to = |sent: BTreeSet<DeviceKey>| Finding::Request { sent, policy };
         self.checked(&peer, async |check| {
-            if Standing::of(check, Some(&registered), false) != Standing::Proceed {
+            if Standing::of(check, identity::Registration::Key(&registered), false) != Standing::Proceed {
                 return Ok(to(BTreeSet::new()));
             }
             let mut devices = self.devices_of(&peer, &registered).await?;
@@ -505,7 +508,7 @@ pub(super) fn in_good_standing(standing: Standing) -> Result<()> {
     }
 }
 
-fn unavailable() -> UsirError {
+pub(super) fn unavailable() -> UsirError {
     UsirError::new(
         ErrorKind::NotFound,
         codes::PEER_UNAVAILABLE,

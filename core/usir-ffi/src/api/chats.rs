@@ -112,6 +112,8 @@ pub struct ChatSummary {
     /// that came through a community's member list waits or was declined:
     /// the app shows no account IDs of community members, so that the
     /// member list does not hand out what a request by account ID needs.
+    /// `None` as well, without a name, for as long as the user has to choose
+    /// the peer ([`ChatAlert::PeerChoiceNeeded`]).
     pub peer_user_id: Option<String>,
     /// Where the chat stands.
     pub state: ChatState,
@@ -261,11 +263,13 @@ pub enum ChatAlert {
     IdentityRefused,
     /// Restored from the server only, this phone has more than one account
     /// besides itself in the room and none on record as the peer. Nothing
-    /// is sent until the user chooses the peer.
+    /// is sent, and no message of the others shows, until the user chooses
+    /// the peer. No other alert comes with this one.
     PeerChoiceNeeded,
     /// Restored from the server only, this phone took the peer from the
     /// room's members, and the user has not confirmed it on this phone.
-    /// Nothing is sent until the user confirms the peer.
+    /// Nothing is sent, and no message of the peer shows, until the user
+    /// confirms it.
     PeerUnconfirmed,
 }
 
@@ -436,7 +440,9 @@ impl ChatsApi {
     /// requests, and the server no longer delivers what it sends, in
     /// communities too. A block is per account: it holds in every chat with
     /// the peer, and after they all left the list. The peer is not told.
-    /// Doing it again does nothing.
+    /// Doing it again does nothing. Fails with
+    /// `USIR_CHAT_IDENTITY_UNCONFIRMED` for a chat in which the user has to
+    /// choose the peer first ([`ChatAlert::PeerChoiceNeeded`]).
     pub async fn block_peer(&self, chat_id: String) -> Result<(), UsirError> {
         let online = &self.core.online;
         online.with(|modules| chats::block_peer(modules, chat_id)).await

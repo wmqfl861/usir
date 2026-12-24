@@ -33,8 +33,10 @@ use crate::delivery::{Delivery, IncomingMsg, IncomingRecall, OutgoingStatus, Pat
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TakenBack {
     pub peer: UserId,
-    /// The identity of the peer that the chat went by.
-    pub registered: MasterKey,
+    /// The identity of the peer that the chat went by. Without one there is
+    /// nobody to tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered: Option<MasterKey>,
     #[serde(flatten)]
     pub rest: Unfinished,
 }
@@ -44,9 +46,9 @@ impl TakenBack {
     /// phone comes first: the server lets an account delete only a few
     /// messages a minute.
     pub fn step(&self, remote: Remote, room: &RoomId) -> Option<BoxFuture<'static, Outcome<Finding>>> {
-        if let Some(recall) = self.rest.recalls.first().cloned() {
-            let (peer, registered) = (self.peer.clone(), self.registered.clone());
-            return Some(remote.send_last_recall(peer, registered, recall).boxed());
+        if let (Some(recall), Some(registered)) = (self.rest.recalls.first(), &self.registered) {
+            let (peer, registered) = (self.peer.clone(), registered.clone());
+            return Some(remote.send_last_recall(peer, registered, recall.clone()).boxed());
         }
         let copy = self.rest.redactions.first().cloned()?;
         Some(remote.redact(room.clone(), copy).boxed())
@@ -161,12 +163,12 @@ impl Core {
         self.part(id);
         let mut rest = self.lines.remove(id)?.end();
         let chat = self.chats.get(id)?;
-        if chat.state != ChatState::Active {
+        if chat.state != ChatState::Active || chat.registration.is_none() {
             rest.recalls.clear();
         }
         (rest != Unfinished::default()).then(|| TakenBack {
             peer: chat.peer.clone(),
-            registered: chat.registration.master_key.clone(),
+            registered: chat.master_key().cloned(),
             rest,
         })
     }

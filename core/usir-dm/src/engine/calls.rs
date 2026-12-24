@@ -100,6 +100,7 @@ impl Core {
                 // Nobody waits any more when the caller gave up.
                 let _ = reply.send(Ok(self.goes_by(&user)));
             }
+            Command::ChoosePeer(id, peer, reply) => self.choose_peer(id, peer, reply),
             Command::Follow(id, watcher) => self.follow(id, watcher),
         }
     }
@@ -119,7 +120,7 @@ impl Core {
                 let waiting = self.opening.entry(peer.clone()).or_default();
                 waiting.push(reply);
                 if waiting.len() == 1 {
-                    let registered = self.registered(&peer).map(|r| r.master_key);
+                    let registered = self.goes_by(&peer);
                     let overdue = self.is_overdue(&peer);
                     let open = self.remote().open(peer, registered, overdue);
                     self.jobs.push(open.map(|outcome| Done::Opened(start, outcome)));
@@ -187,7 +188,7 @@ impl Core {
             (Ok(room), Some(check)) if !self.blocks.contains_key(&peer) => {
                 let registration = self.registered(&peer).or_else(|| Registration::from_check(check, now));
                 match registration {
-                    Some(registration) => {
+                    Some(_) => {
                         let note = start.note.filter(|note| !note.trim().is_empty());
                         let clock = clock_after(Timestamp::UNIX_EPOCH, now);
                         let note = note.map(|text| Note {

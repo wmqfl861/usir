@@ -29,7 +29,7 @@ use super::peers::Known;
 use super::progress::Follower;
 use super::rooms::Leaving;
 use super::tasks::{Failed, Run, Task, Tasks};
-use super::{Block, Deps, Job, Reply};
+use super::{Block, Deps, Job, Registered, Reply};
 use crate::chat::{Chat, ChatState, Watch};
 use crate::codes;
 use crate::delivery::{Delivery, RECORD_MODULE, ServerUse};
@@ -340,8 +340,7 @@ impl Core {
             self.resume(&id);
         }
         // The app may have ended before the engine heard of a check.
-        let peers: BTreeSet<_> = self.chats.values().map(|chat| chat.peer.clone()).collect();
-        for peer in peers {
+        for peer in self.peers() {
             self.recall(&peer).await;
         }
         self.drop_old_later();
@@ -560,7 +559,7 @@ impl Core {
                     source: sent.source.clone(),
                     policy: Some(chat.policy.clone()),
                 };
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 remote
                     .send_request(request, chat.peer.clone(), registered, chat.requested.clone())
                     .boxed()
@@ -571,7 +570,7 @@ impl Core {
             }
             Task::Accept(id) => {
                 let chat = self.chats.get(id).filter(|chat| chat.accepted)?;
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key().cloned().map_or(Registered::Lost, Registered::Key);
                 let overdue = self.is_overdue(&chat.peer);
                 remote
                     .accept(chat.room_id.clone(), chat.peer.clone(), registered, overdue)
@@ -586,14 +585,10 @@ impl Core {
             }
             Task::WriteRecord(id) => {
                 let chat = self.chats.get(id).filter(|chat| chat.record_due)?;
-                let record = chat.peer_record().to_value();
+                let record = chat.peer_record()?.to_value();
+                let registration = chat.registration.clone()?;
                 remote
-                    .write_record(
-                        chat.room_id.clone(),
-                        chat.registration.clone(),
-                        record,
-                        self.record_keys,
-                    )
+                    .write_record(chat.room_id.clone(), registration, record, self.record_keys)
                     .boxed()
             }
             Task::Leave(room) => {
@@ -629,7 +624,7 @@ impl Core {
                 let may = self.server_use(id) >= ServerUse::Recalls;
                 let chat = self.chats.get(id).filter(|_| may)?;
                 let (_, phone) = self.phone(id)?;
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 remote.send_recall(phone.clone(), registered, recall.content).boxed()
             }
             Task::Redact(id) => {
@@ -646,7 +641,7 @@ impl Core {
                 let receipt = self.due_receipt(id)?;
                 let chat = self.chats.get(id)?;
                 let (_, phone) = self.phone(id)?;
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 remote.send_receipt(phone.clone(), registered, receipt).boxed()
             }
             Task::SendPolicy(id) => {
@@ -661,14 +656,14 @@ impl Core {
                     policy: chat.policy.clone(),
                     have: chat.peer_policy.as_ref().map(|policy| policy.clock),
                 };
-                let registered = chat.registration.master_key.clone();
+                let registered = chat.master_key()?.clone();
                 let phone = (key.clone(), phone.clone());
                 remote.send_policy(phone, registered, message).boxed()
             }
             Task::SendWatch(id) => {
                 let (key, phone) = self.sends_watch(id)?;
                 let chat = &self.chats[id];
-                let (registered, room) = (chat.registration.master_key.clone(), chat.room_id.clone());
+                let (registered, room) = (chat.master_key()?.clone(), chat.room_id.clone());
                 remote
                     .send_watch((key.clone(), phone.clone()), registered, room)
                     .boxed()
@@ -676,7 +671,7 @@ impl Core {
             Task::SendOnline(id) => {
                 let (watcher, phone) = self.answers_watch(id)?;
                 let chat = &self.chats[id];
-                let (registered, room) = (chat.registration.master_key.clone(), chat.room_id.clone());
+                let (registered, room) = (chat.master_key()?.clone(), chat.room_id.clone());
                 remote
                     .send_online(watcher.clone(), phone.clone(), registered, room)
                     .boxed()
@@ -697,7 +692,7 @@ impl Core {
     pub async fn on_done(&mut self, done: Done) {
         let check = match &done {
             Done::Opened(_, outcome) => &outcome.check,
-            Done::Task(_, outcome) => &outcome.check,
+            Done::Task(_, outcome) | Done::Chosen(_, _, outcome, _) => &outcome.check,
             Done::Nudged(..) => &None,
         };
         if let Some(check) = check {
@@ -706,6 +701,7 @@ impl Core {
         match done {
             Done::Opened(start, outcome) => self.opened(start, outcome).await,
             Done::Nudged(nudge, result) => self.nudged(nudge, result),
+            Done::Chosen(id, peer, outcome, reply) => self.chosen(id, peer, outcome, reply).await,
             Done::Task(run, Outcome { check, result }) => match result {
                 Ok(Finding::Page(page)) => self.on_page(&run, page).await,
                 Ok(Finding::Message(event)) if self.is_sealed(&event).await => {
@@ -741,7 +737,7 @@ impl Core {
             (Task::CheckPeer(_), Finding::Peer) => {}
             (Task::WriteRecord(id), Finding::Record(registration, record_keys)) => {
                 if let Some(chat) = self.chats.get_mut(id) {
-                    if chat.registration == registration && self.record_keys == record_keys {
+                    if chat.registration.as_ref() == Some(&registration) && self.record_keys == record_keys {
                         chat.record_due = false;
                         self.unsaved.insert(Kept::Chat(id.clone()));
                     } else {

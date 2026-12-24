@@ -37,8 +37,8 @@ use super::incoming::{Invite, Waiting};
 use super::messages::Later;
 use super::peers::Known;
 use super::rooms::Leaving;
-use super::state::{Core, Entry, Kept, keys_where};
-use crate::chat::{Chat, ChatState, Registration};
+use super::state::{Core, Entry, keys_where};
+use crate::chat::{Chat, ChatState};
 use crate::delivery::{Delivery, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Saved};
 
 /// Takes in the rows of the direct chats, from a backup file and from the old
@@ -178,7 +178,10 @@ impl Import<'_> {
                 // From a later version of the app.
                 return Ok(true);
             };
-            known.registration = Registration::or(ours.registration, known.registration);
+            known.registration = match (ours.registration, known.registration) {
+                (Some(ours), Some(theirs)) => Some(ours.or(theirs)),
+                (ours, theirs) => ours.or(theirs),
+            };
         }
         self.records.insert(key, known.to_bytes());
         Ok(true)
@@ -267,21 +270,18 @@ impl Import<'_> {
         let ours = self.archive.conversation(&theirs.id).await?;
         let ours = ours.filter(|ours| !is_bare(ours));
         let chat = match (ours.map(|ours| Chat::from_record(&ours)), Chat::from_record(&theirs)) {
-            (Some(Some(ours)), Some(theirs)) if ours.peer != theirs.peer => return Ok(None),
+            (Some(Some(ours)), Some(theirs)) if ours.is_with_another(&theirs) => return Ok(None),
             (Some(Some(mut ours)), Some(theirs)) => {
+                let was_lost = ours.registration.is_none();
                 ours.take_in(theirs);
+                if was_lost {
+                    ours.gaps = self.missing_of(&ours).await?;
+                }
                 Some(ours)
             }
             (Some(Some(ours)), None) if is_bare(&theirs) => Some(ours),
             (None, Some(mut theirs)) => {
-                let block = format!("{}{}", Block::PREFIX, theirs.peer);
-                // What the syncs of this phone brought of the room by now, it
-                // passed over, and no other sync brings it again. What a
-                // blocked account wrote is not heard.
-                theirs.gaps = match self.at(&block).await? {
-                    None => vec![TimelineGap::whole_timeline()],
-                    Some(_) => Vec::new(),
-                };
+                theirs.gaps = self.missing_of(&theirs).await?;
                 Some(theirs)
             }
             (None, None) if is_bare(&theirs) => None,
@@ -297,39 +297,30 @@ impl Import<'_> {
         let delivery = self.delivery_of(&theirs.id).await?.as_ref().filter(|_| is_active);
         Ok(Some(delivery.map_or(0, |delivery| delivery.waiting_for_user() as u64)))
     }
+
+    /// What the server has of a chat that this phone had not or did not know
+    /// the peer of. It passed over what its syncs brought of the room by now,
+    /// and no other sync brings it again. What a blocked account wrote is not
+    /// heard.
+    async fn missing_of(&self, chat: &Chat) -> Result<Vec<TimelineGap>> {
+        let block = format!("{}{}", Block::PREFIX, chat.peer);
+        Ok(match self.at(&block).await? {
+            None => vec![TimelineGap::whole_timeline()],
+            Some(_) => Vec::new(),
+        })
+    }
 }
 
 impl Core {
-    /// Brings together what imports added in parts. The chats with a peer go
-    /// by the same identity, and hide the address from it or not. A room that
-    /// is a chat by now, or was left, is no invitation any more, and an
-    /// account that the user blocked on the other phone does not ask.
+    /// Brings together what imports added in parts: the chats with the same
+    /// peer. A room that is a chat by now, or was left, is no invitation any
+    /// more, and an account that the user blocked on the other phone does not
+    /// ask.
     ///
     /// Every start does this: nothing says whether there was an import.
     pub fn fit_together(&mut self) {
-        let peers: BTreeSet<_> = self.chats.values().map(|chat| chat.peer.clone()).collect();
-        for peer in peers {
-            let registration = self.registered(&peer);
-            let ids = self.with_peer(&peer);
-            // The strictest choice counts, and a chat without one follows the
-            // default.
-            let choices: Vec<_> = ids.iter().map(|id| self.chats[id].hide_ip).collect();
-            let mut strictest_first = [Some(true), None, Some(false)].into_iter();
-            let hide_ip = strictest_first.find(|choice| choices.contains(choice)).flatten();
-            for id in ids {
-                let Some(chat) = self.chats.get_mut(&id) else {
-                    continue;
-                };
-                let registration = registration.clone().filter(|counts| *counts != chat.registration);
-                if registration.is_none() && chat.hide_ip == hide_ip {
-                    continue;
-                }
-                if let Some(counts) = registration {
-                    chat.go_by(counts);
-                }
-                chat.hide_ip = hide_ip;
-                self.unsaved.insert(Kept::Chat(id));
-            }
+        for peer in self.peers() {
+            self.fit_together_with(&peer);
         }
         let is_blocked = |user: &UserId| self.blocks.contains_key(user);
         let invites = keys_where(&self.invites, |invite| {

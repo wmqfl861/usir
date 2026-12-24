@@ -121,6 +121,7 @@
 
 mod calls;
 mod channels;
+mod found;
 mod gaps;
 mod import;
 mod incoming;
@@ -148,7 +149,7 @@ use serde_json::{Map, Value};
 use usir_types::archive::ArchiveChange;
 #[cfg(doc)]
 use usir_types::archive::MessageRecord;
-use usir_types::identity::IdentityEvent;
+use usir_types::identity::{self, IdentityEvent};
 use usir_types::lifecycle::LifecycleState;
 use usir_types::matrix::SyncItem;
 use usir_types::signaling::IncomingSignal;
@@ -278,6 +279,17 @@ pub enum Registered {
     Lost,
 }
 
+impl Registered {
+    /// The same for a check of the account's identity.
+    fn as_registration(&self) -> identity::Registration<'_> {
+        match self {
+            Self::Nothing => identity::Registration::None,
+            Self::Asked(master_key) | Self::Key(master_key) => identity::Registration::Key(master_key),
+            Self::Lost => identity::Registration::Lost,
+        }
+    }
+}
+
 type Reply<T> = oneshot::Sender<Result<T>>;
 
 enum Command {
@@ -314,6 +326,7 @@ enum Command {
     },
     Unblock(UserId, Reply<()>),
     Registered(UserId, Reply<Registered>),
+    ChoosePeer(ConversationId, UserId, Reply<()>),
     Follow(ConversationId, mpsc::UnboundedSender<Vec<MessageProgress>>),
 }
 
@@ -579,6 +592,21 @@ impl Engine {
     /// [`codes::NO_RELAY`] when the account's server has no relay.
     pub async fn set_hide_ip(&self, chat: &ConversationId, choice: Option<bool>) -> Result<()> {
         self.call(|reply| Command::SetHideIp(chat.clone(), choice, reply)).await
+    }
+
+    /// The user says which of [`ChatView::others`] the peer of a chat is, as
+    /// [`ChatAlert::PeerChoiceNeeded`] asks. The chat goes on with that
+    /// account: by what this phone knows of it from another chat, or else by
+    /// the identity that its server shows. When that fails its check, or is
+    /// not the one that this phone knows, the chat has the alert for that.
+    ///
+    /// Fails with `USIR_CLIENT_NOT_FOUND` for an account that is not one of
+    /// them, with [`codes::WRONG_STATE`] when there is nothing to choose, and
+    /// with [`codes::PEER_UNAVAILABLE`] when nobody can say which identity the
+    /// account has.
+    pub async fn choose_peer(&self, chat: &ConversationId, peer: &UserId) -> Result<()> {
+        self.call(|reply| Command::ChoosePeer(chat.clone(), peer.clone(), reply))
+            .await
     }
 
     /// Blocks an account; does nothing when it is blocked. `name` and

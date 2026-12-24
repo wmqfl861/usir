@@ -61,14 +61,8 @@ fn an_account_that_the_server_adds_shows_as_an_alert() {
         };
         assert_eq!(view.others, [other]);
         assert_eq!(view.state, ChatState::Active, "the two go on");
-        assert_eq!(
-            view.peer,
-            if phone.user == alice.user {
-                bob.user.clone()
-            } else {
-                alice.user.clone()
-            }
-        );
+        let peer = if phone.user == alice.user { &bob } else { &alice };
+        assert_eq!(view.peer.as_ref(), Some(&peer.user));
     }
     let others = |phone: &Phone| {
         let others = phone.view(&chat).unwrap().others;

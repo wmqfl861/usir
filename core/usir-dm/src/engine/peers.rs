@@ -2,16 +2,18 @@
 
 //! The registered peers and what is found about their identities.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use usir_types::identity::{IdentityCheck, IdentityEvent};
+use usir_types::matrix::TimelineGap;
 use usir_types::{ConversationId, UserId};
 
 use super::Registered;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Chat, ChatState, Registration, Standing, accepted_declaration, is_updating};
+use crate::chat::{Chat, ChatState, OtherAccount, Registration, Standing, accepted_declaration, is_updating};
 use crate::delivery::Delivery;
 
 /// How long a check of an identity holds while nothing hints at a change:
@@ -29,13 +31,23 @@ pub(super) const UPDATE_TIME: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Known {
     pub user: UserId,
-    pub registration: Registration,
+    /// `None` when the user had a chat with it, and what was registered then
+    /// is lost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration: Option<Registration>,
 }
 
 impl Core {
-    /// The chats with `user`.
+    /// The peers of all chats.
+    pub fn peers(&self) -> BTreeSet<UserId> {
+        let known = self.chats.values().filter(|chat| chat.has_peer());
+        known.map(|chat| chat.peer.clone()).collect()
+    }
+
+    /// The chats with `user`. Those whose peer nobody knows have nothing in
+    /// common.
     pub fn with_peer(&self, user: &UserId) -> Vec<ConversationId> {
-        keys_where(&self.chats, |chat| chat.peer == *user)
+        keys_where(&self.chats, |chat| chat.peer == *user && chat.has_peer())
     }
 
     /// Whether the user wants to hear from `peer`: has a chat with it, or
@@ -44,34 +56,79 @@ impl Core {
     /// does not ask for its identity or its devices, which its server may
     /// notice; only a request is checked before it shows.
     pub fn listens_to(&self, peer: &UserId) -> bool {
-        let mut chats = self.chats.values().filter(|chat| chat.peer == *peer);
-        !self.blocks.contains_key(peer) && chats.any(|chat| chat.state.is_wanted())
+        let mut chats = self.with_peer(peer).into_iter();
+        !self.blocks.contains_key(peer) && chats.any(|id| self.chats[&id].state.is_wanted())
     }
 
     /// The identity that the chats with `user` go by, or went by. When there
     /// was none, it is the one that the user confirmed, if any.
     pub fn registered(&self, user: &UserId) -> Option<Registration> {
         let chats = self.chats.values().filter(|chat| chat.peer == *user);
-        let known = self.known.get(user).map(|known| &known.registration);
-        let all = chats.map(|chat| &chat.registration).chain(known);
+        let known = self.known.get(user).and_then(|known| known.registration.as_ref());
+        let all = chats.filter_map(|chat| chat.registration.as_ref()).chain(known);
         all.cloned().reduce(Registration::or)
     }
 
-    /// The same for other modules of the app.
+    /// What the chats go by for a check of `user`, here and in the other
+    /// modules of the app. As long as the user has not said who the peer of a
+    /// chat is, the account that it seems to be counts as lost, whatever is
+    /// registered for it elsewhere: that is what the user is asked.
     pub fn goes_by(&self, user: &UserId) -> Registered {
-        let mut chats = self.chats.values().filter(|chat| chat.peer == *user);
-        let by_the_user = self.known.contains_key(user) || chats.any(|chat| chat.state != ChatState::Incoming);
+        let chats = self.with_peer(user).into_iter().map(|id| &self.chats[&id]);
+        let chats: Vec<_> = chats.collect();
+        if chats.iter().any(|chat| chat.registration.is_none()) {
+            return Registered::Lost;
+        }
+        let by_the_user = self.known.contains_key(user) || chats.iter().any(|chat| chat.state != ChatState::Incoming);
         match self.registered(user).map(|r| r.master_key) {
-            None => Registered::Nothing,
             Some(key) if by_the_user => Registered::Key(key),
             Some(key) => Registered::Asked(key),
+            None if self.may_have_known(user) => Registered::Lost,
+            None => Registered::Nothing,
+        }
+    }
+
+    /// Whether the user may have had a chat with `user` of which this phone
+    /// has no registration.
+    fn may_have_known(&self, user: &UserId) -> bool {
+        let is_it = |other: &OtherAccount| other.user_id == *user;
+        let can_be = |chat: &Chat| !chat.has_peer() && chat.others.iter().any(is_it);
+        self.known.contains_key(user) || self.chats.values().any(can_be)
+    }
+
+    /// The chats with `peer` go by the same identity, and hide the address
+    /// from it or not: the strictest choice counts, and a chat without one
+    /// follows the default. A chat without a registration has the user say
+    /// first who the peer is.
+    pub fn fit_together_with(&mut self, peer: &UserId) {
+        let registration = self.registered(peer);
+        let ids = self.with_peer(peer);
+        let choices: Vec<_> = ids.iter().map(|id| self.chats[id].hide_ip).collect();
+        let mut strictest_first = [Some(true), None, Some(false)].into_iter();
+        let hide_ip = strictest_first.find(|choice| choices.contains(choice)).flatten();
+        for id in ids {
+            let Some(chat) = self.chats.get_mut(&id) else {
+                continue;
+            };
+            let differs = |counts: &Registration| chat.registration.as_ref().is_some_and(|ours| ours != counts);
+            let registration = registration.clone().filter(differs);
+            if registration.is_none() && chat.hide_ip == hide_ip {
+                continue;
+            }
+            if let Some(counts) = registration {
+                chat.go_by(counts);
+                self.rules_due.insert(id.clone());
+            }
+            chat.hide_ip = hide_ip;
+            self.unsaved.insert(Kept::Chat(id));
         }
     }
 
     /// Keeps the identity of the peer of `chat`, which is gone. An account
     /// that only asked stays unknown.
     pub fn remember(&mut self, chat: &Chat) {
-        if chat.state == ChatState::Incoming {
+        let is_better = chat.registration.is_some() || !self.known.contains_key(&chat.peer);
+        if chat.state == ChatState::Incoming || !chat.has_peer() || !is_better {
             return;
         }
         let known = Known {
@@ -206,7 +263,7 @@ impl Core {
             // The declaration may have come since a check that was too early.
             // What was a warning stays one.
             let overdue = time_is_up.is_some_and(|up| up <= chat.checked) || chat.standing == Standing::Refuse;
-            let standing = Standing::of(check, Some(&chat.registration.master_key), overdue);
+            let standing = Standing::of(check, chat.registered(), overdue);
             if let (Standing::Updating, Some(up)) = (standing, time_is_up) {
                 // This phone looks at an account that only asked once more,
                 // and not again at every start.
@@ -216,15 +273,26 @@ impl Core {
                 }
             }
             let proceeds = standing == Standing::Proceed;
+            let Some(registration) = &mut chat.registration else {
+                match Registration::from_check(check, now) {
+                    // The user verified the identity that the account has.
+                    Some(registration) if proceeds => self.identified(&id, registration),
+                    _ => {
+                        chat.standing = standing;
+                        self.unsaved.insert(Kept::Chat(id));
+                    }
+                }
+                continue;
+            };
             // A key identity registered before it declared itself: the first
             // declaration counts, as at the first contact.
-            let declared = accepted_declaration(check).filter(|_| proceeds && chat.registration.declared.is_none());
+            let declared = accepted_declaration(check).filter(|_| proceeds && registration.declared.is_none());
             let changed = chat.standing != standing || declared.is_some();
             if !changed {
                 continue;
             }
             if declared.is_some() {
-                chat.registration.declared = declared;
+                registration.declared = declared;
                 chat.record_due = chat.state != ChatState::Incoming;
             }
             chat.standing = standing;
@@ -248,6 +316,11 @@ impl Core {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;
             };
+            if chat.registration.is_none() {
+                self.identified(&id, registration.clone());
+                self.set_rule(&id).await;
+                continue;
+            }
             let is_active = chat.state == ChatState::Active;
             let is_new = chat.go_by(registration.clone());
             chat.standing = Standing::Proceed;
@@ -260,9 +333,26 @@ impl Core {
         }
         let known = Known {
             user: user.clone(),
-            registration,
+            registration: Some(registration),
         };
         self.known.insert(user.clone(), known);
         self.unsaved.insert(Kept::Known(user.clone()));
+    }
+
+    /// The user said who the peer of a chat is that had no registration. All
+    /// that the server has of the chat comes in from now on: what the syncs
+    /// brought of it, this phone passed over.
+    pub fn identified(&mut self, id: &ConversationId, registration: Registration) {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        chat.go_by(registration);
+        chat.standing = Standing::Proceed;
+        let is_heard = chat.state != ChatState::Incoming && !self.blocks.contains_key(&chat.peer);
+        chat.gaps = is_heard.then(TimelineGap::whole_timeline).into_iter().collect();
+        self.unsaved.insert(Kept::Chat(id.clone()));
+        self.rules_due.insert(id.clone());
+        self.tell_settings(id);
+        self.resume(id);
     }
 }
