@@ -345,6 +345,7 @@ impl Core {
             }
             self.set_rule(&id).await;
             self.resume(&id);
+            self.take_up_later(&id);
         }
         let known = Known {
             user: user.clone(),

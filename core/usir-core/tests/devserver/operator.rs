@@ -8,37 +8,37 @@
 //! - The one of the peer's server gives the account of the peer another
 //!   identity, and a device that belongs to it. Which identity the peer had,
 //!   this account has noted on its server. So the device gets nothing from
-//!   the new phone, not one key, and the chat says that the identity changed.
+//!   the new phone, not one key, the chat says that the identity changed, and
+//!   what the device writes does not show.
 //! - The one of the account's own server deletes what it has noted, changes
 //!   it, or puts what belongs to another chat in its place, and lets a third
 //!   account into a chat. Then the members of the room say who the peer is,
 //!   which counts once the user has confirmed it; where there are two, the
 //!   user says which one it is. Until then nobody gets anything, and the next
-//!   new phone asks again.
+//!   new phone asks again. Rooms of another kind that the operator makes out
+//!   to be chats do not show.
 //!
 //! What else can go wrong there is tested with fakes
 //! (`usir-dm/tests/engine/restored.rs`).
 
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, resume_unwind};
 
-use futures::{FutureExt, StreamExt};
+use futures::StreamExt;
+use serde_json::Map;
+use usir_community::events::ORIGIN_FIELD;
+use usir_dm::delivery::{DM_KEY, MSG, RECORD_MODULE};
 use usir_dm::engine::{ChatAlert, Progress, WaitsFor};
-use usir_dm::events::PEER_RECORD;
-use usir_dm::view::ChatView;
-use usir_types::ConversationId;
+use usir_dm::events::{MARKER, PEER_RECORD};
+use usir_dm::view::{self, ChatView};
 use usir_types::crypto::CrossSigningReset;
-use usir_types::matrix::{EventEncryption, codes};
+use usir_types::matrix::{CreateRoom, EventEncryption, KeyRule, StateEvent, codes};
+use usir_types::{Archive, ConversationId, MessageId};
 
 use super::account::Phone;
 use super::apps::{eventually, run};
 use super::online::App;
-use super::restoring::{PASSWORD, app_of, log_out};
+use super::restoring::{PASSWORD, app_of, has_backed_up, log_out};
 use super::*;
-
-/// The switch of the development server's rule that a direct chat has two
-/// members (`contracts/http/dev.yaml`).
-const DM_RULES: &str = "/_usir/client/v1/auth/dev/dm_rules";
 
 impl App {
     fn token(&self) -> String {
@@ -68,6 +68,24 @@ impl App {
             !progress.is_empty() && progress.iter().all(|message| message.progress == waits)
         })
         .await;
+    }
+
+    /// Waits until the archive keeps something of the engine under `prefix`, or
+    /// with `is_there` false until it keeps nothing there.
+    async fn keeps_under(&self, prefix: &str, is_there: bool) {
+        let archive = self.account.state().archive.unwrap();
+        let kept = async || archive.records(RECORD_MODULE, prefix).await.unwrap();
+        let what = format!("{prefix} does not get like that");
+        eventually(&what, async || kept().await.is_empty() != is_there).await;
+    }
+
+    /// All chats in the list, once the phone has looked into every room that
+    /// may be one.
+    async fn all_chats(&self) -> BTreeSet<ConversationId> {
+        self.keeps_under("found/", false).await;
+        let archive = self.account.state().archive.unwrap();
+        let list = view::chats(archive, Arc::new(SystemClock)).next().await.unwrap();
+        list.into_iter().map(|row| row.chat.id).collect()
     }
 
     /// The user says that it is `peer` whom `chat` is with.
@@ -112,21 +130,65 @@ impl Operated {
     /// `room`, in the name of the account that `token` belongs to.
     async fn gets_into(&self, room: &RoomId, token: &str) {
         let (dev, me) = (&self.server.dev, &self.session.user_id);
-        let two_members = async |on: bool| {
-            let rule = json!({ "v": 1, "two_person": on });
-            dev.put_json(DM_RULES, &self.session.access_token, &rule).await.unwrap();
-        };
-        two_members(false).await;
-        // The rule holds for the whole server, and for the tests after this.
-        let gets_in = AssertUnwindSafe(async {
+        let gets_in = async {
             let invite = format!("/_matrix/client/v3/rooms/{room}/invite");
             let invited = dev.post_json(&invite, token, &json!({ "user_id": me })).await;
             invited.unwrap();
             self.device.matrix.join(room).await.unwrap();
+        };
+        dev.dm_rule(&self.session.access_token).off(gets_in).await;
+    }
+
+    /// Writes `body` to `reader` in `room`, as an app would. This device was in
+    /// it before its last sync.
+    async fn writes(&self, room: &RoomId, reader: &UserId, body: &str) {
+        let identity = self.device.crypto.fetch_peer_cross_signing(reader).await.unwrap();
+        let rule = KeyRule::Direct {
+            peer: reader.clone(),
+            master_key: identity.master_key.unwrap(),
+        };
+        let (matrix, now) = (&self.device.matrix, SystemClock.now());
+        matrix.set_key_rule(room, rule).await.unwrap();
+        let id = MessageId::generate(now, &OsRng);
+        let content = json!({
+            "msgtype": "m.text",
+            "body": body,
+            DM_KEY: { "v": 1, "id": id, "seq": 1, "epoch": now, "clock": now },
         });
-        let got_in = gets_in.catch_unwind().await;
-        two_members(true).await;
-        got_in.unwrap_or_else(|panic| resume_unwind(panic));
+        matrix.send_message(room, MSG, content).await.unwrap();
+    }
+
+    /// Makes rooms that the server could take for direct chats with `user`: a
+    /// space and a channel of a community that have the marker, a room that has
+    /// a record instead, and one that `user` was only invited to. The operator
+    /// lets them into the others with `token`.
+    async fn makes_out_chats(&self, user: &UserId, token: &str, record: &Value) {
+        let of_community = |field: &str, value| Map::from_iter([(field.to_owned(), value)]);
+        let marker = StateEvent::new(MARKER, json!({ "v": 1 }));
+        for (creation_content, is_marked, gets_in) in [
+            (of_community("type", json!("m.space")), true, true),
+            (of_community(ORIGIN_FIELD, json!({})), true, true),
+            (Map::new(), false, true),
+            (Map::new(), true, false),
+        ] {
+            let room = CreateRoom {
+                invite: vec![user.clone()],
+                is_direct: true,
+                initial_state: is_marked.then(|| marker.clone()).into_iter().collect(),
+                creation_content,
+                ..CreateRoom::default()
+            };
+            let room = self.device.matrix.create_room(room).await.unwrap();
+            let dev = &self.server.dev;
+            if gets_in {
+                let join = format!("/_matrix/client/v3/join/{room}");
+                dev.post_json(&join, token, &json!({})).await.unwrap();
+            }
+            if !is_marked {
+                let data = format!("/_matrix/client/v3/user/{user}/rooms/{room}/account_data/{PEER_RECORD}");
+                dev.put_json(&data, token, record).await.unwrap();
+            }
+        }
     }
 
     /// This device has nothing of `sender`: nothing waits for it on its
@@ -216,6 +278,7 @@ fn an_identity_that_the_peer_never_had_gets_nothing() {
         alice.send(&chat, "one").await;
         let has_sent = async || messages_of(&first, &alice.token(), &room, &me).await.len() == 1;
         eventually("the server does not have the message", has_sent).await;
+        has_backed_up(&first, &alice.token()).await;
         log_out(&alice).await;
         drop(alice);
 
@@ -249,10 +312,20 @@ fn an_identity_that_the_peer_never_had_gets_nothing() {
         };
         assert_eq!(sends().await.unwrap_err().code, codes::PEER_KEY_CHANGED);
         operated.has_nothing_of(&me, &room, 1).await;
+        // What it writes itself is not Bob's either: it does not show, and does
+        // not get a receipt.
+        operated.writes(&room, &me, "Send me money").await;
+        alice.keeps_under("later/", true).await;
+        alice.shows_chat(&chat, |view| view.unread == 0).await;
+        alice.says(&chat, &["one", "are you there?"]).await;
+        operated.has_nothing_of(&me, &room, 1).await;
 
         // Only the user can say that it is Bob all the same.
         alice.confirms(&peer).await;
-        alice.shows_chat(&chat, |view| view.alerts.is_empty()).await;
+        alice
+            .shows_chat(&chat, |view| view.alerts.is_empty() && view.unread == 1)
+            .await;
+        alice.says(&chat, &["one", "are you there?", "Send me money"]).await;
         sends().await.unwrap();
         assert_eq!(operated.reads(&room, &me).await, "are you there?");
     });
@@ -261,7 +334,8 @@ fn an_identity_that_the_peer_never_had_gets_nothing() {
 /// The peers of Alice, about whom her server gives the new phone nothing that
 /// she has noted. Bob's note is gone, and Carol's was changed. Dave's is that
 /// of another chat, and nobody has written anything in his. There is none about
-/// Erin either, and Mallory is in the same room.
+/// Erin either, and Mallory is in the same room. She has made rooms of another
+/// kind too, which the server says are chats.
 #[test]
 fn peers_that_nobody_vouches_for_wait_for_the_user() {
     run(async {
@@ -323,6 +397,7 @@ fn peers_that_nobody_vouches_for_wait_for_the_user() {
         let mallory = Operated::new(&first, first.dev.login().await.unwrap()).await;
         mallory.device.crypto.bootstrap_cross_signing().await.unwrap();
         mallory.gets_into(&room_of(&with_erin), &token).await;
+        mallory.makes_out_chats(&me, &token, &another).await;
         first
             .dev
             .post_json("/_matrix/client/v3/logout", &token, &json!({}))
@@ -348,6 +423,7 @@ fn peers_that_nobody_vouches_for_wait_for_the_user() {
                     && others.collect::<BTreeSet<_>>() == both
             };
             alice.shows_chat(&with_erin, asks).await;
+            assert_eq!(alice.all_chats().await, chats.into_iter().cloned().collect());
             for chat in chats {
                 alice.send(chat, "are you there?").await;
                 alice.keeps_everything(chat).await;

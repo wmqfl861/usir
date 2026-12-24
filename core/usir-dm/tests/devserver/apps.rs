@@ -274,7 +274,6 @@ fn a_nudge_wakes_only_who_wants_it() {
 
 #[test]
 fn both_conversations_tell_of_a_third_account() {
-    let _turn = OPERATOR.lock().unwrap_or_else(PoisonError::into_inner);
     run(async {
         let world = World::new();
         let alice = App::new(&world, &world.first).await;
@@ -285,19 +284,13 @@ fn both_conversations_tell_of_a_third_account() {
 
         // The operator of Alice's server has Carol join in Alice's name.
         let operator = carol.token();
-        set_two_person(&world.first, &operator, false).await;
-        let operated = AssertUnwindSafe(async {
+        let operated = async {
             let invited_by_alice = alice.phone.matrix.invite(&room, &carol.id).await;
             invited_by_alice.expect("the operator's invite in Alice's name");
             carol.until("the invite", |item| invited(item, &room)).await;
             carol.matrix.join(&room).await.expect("Carol joins");
-        })
-        .catch_unwind()
-        .await;
-        set_two_person(&world.first, &operator, true).await;
-        if let Err(panic) = operated {
-            resume_unwind(panic);
-        }
+        };
+        world.first.dm_rule(&operator).off(operated).await;
         for app in [&alice, &bob] {
             let alerted = |view: &ChatView| view.alerts.contains(&ChatAlert::ExtraAccount);
             app.until(&chat, "the alert about the third account", alerted).await;

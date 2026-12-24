@@ -37,6 +37,9 @@ DHLEN = 32
 TAGLEN = 16
 MAX_MESSAGE_LEN = 65535
 HANDSHAKE_MESSAGE_LEN = DHLEN + TAGLEN
+# The nonce of the first message of a direction on the data channel for files. The
+# keys are those of the other channel, whose nonces stay below.
+FILES_NONCE = 2**63
 
 
 class HandshakeFailed(Exception):

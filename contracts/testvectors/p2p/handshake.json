@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "name": "p2p/handshake",
   "spec": "docs/protocol/wp5-session.md",
-  "description": "The handshake on every direct-connection channel and the encryption of the frames after it. sessions: both sides with the same binding, with fixed ephemeral private keys (and on the face-to-face channel the listening phone's static private key); an implementation that uses them must produce the prologue, the pre-shared key, both handshake messages, the handshake hash and every transport message, and read them back. Nonces count the messages of one direction from 0. mismatches: the two sides' bindings differ in one part; the responder must reject message 1. rejections: changed, malformed or replayed messages that the receiving side must reject.",
+  "description": "The handshake on every direct-connection channel and the encryption of the frames after it. sessions: both sides with the same binding, with fixed ephemeral private keys (and on the face-to-face channel the listening phone's static private key); an implementation that uses them must produce the prologue, the pre-shared key, both handshake messages, the handshake hash and every transport message, and read them back. transport: the messages after the handshake on the channel that it ran on; their nonces count the messages of one direction from 0. files: those on the data channel for files, which only a WebRTC channel has; their nonces count from 2^63 and are decimal strings, since not every JSON reader keeps such numbers exact. mismatches: the two sides' bindings differ in one part; the responder must reject message 1. rejections: changed, malformed, replayed or misplaced messages that the receiving side must reject; the stage names the channel.",
   "protocol_version": 1,
   "sessions": [
     {
@@ -68,6 +68,26 @@
           "nonce": 1,
           "frame_hex": "5a020807",
           "message_hex": "83c498e7db981e81a5e0fff859948ef3b90d6155"
+        }
+      ],
+      "files": [
+        {
+          "from": "initiator",
+          "nonce": "9223372036854775808",
+          "frame_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "message_hex": "17895d9df605cfc00b0d0fbd06b34b803c0e96d09dc40c23e011255c7c3614df1ccc6b0bd277836c685a48436928e6c343eb7855c4734f38994b1a5bc16c6f1f9fcce36a4fdc8ac1d8e0cc238111c9c5e610544ec31284bdc3278533a9b4f98dba84e11f27d1de87650a91aa9ab68f668d5cb24ce574279a2250e80316c352aa745458649098c69a08e9b339180c561464d3946838c5c65b7ba57d5e87508fe12317f0e28c099c387ae1f45463966533cffeea617b50d83dcf3723ad5fd7622c942755ec16aad465958d84927e13420e3b8c0173b9527570ad1b3cfac1cfc14d73400e1384f9383b5e63f1905397305f3ef6a45aca3c5fe7010d68577c7d01736ce6c038f3e5c7bc942be48e8628159363e092e1a6dfbc87287b6c615b66e1bad644afc93dcf01b7243b65a349e8cb93d70549735257f1f9145a9877bb61e26b3c85c2b75fe3f2b4ce6a834805e371ce9ede95684269a8ebfc48b2b6b4ea1afa5d3a5746c1dc28c63502fb0a3021a6cd32b4fd351618e771b7519e0ef843e39a641c0476b0e7dc5af8d122ac2a8f3a17a6eddf2606007e9285d9facc3de18f7bedfdae00372fdc61d5f223aa80a3c81dc161e9f8fb32502d3cff068dbb3b66c6ab3f0d2346bddd6d2b15ba55656074f041d83144f22497b083778a572a7ab17bbe0e1d30c6b156eb82510760591ffb5e4bc318ef96b630deadae61bd9f897a4ea10ed1ad042e7884f012a79f90c6bef04767901f216cdde02ba352a849a83a7e0b5fbced7e72d2b74e1501c5a4a1657d5352f16b85b07805146c1dd784522c0f5354885e638b589534262eeaa946941a0528944644b3e3c5ef88749b6056c76fa1fbaf10d3c5259b48d0ab97e05f06786bada6d8cecd65a86bb43c4255e11b33fccad4999af69a1b74335dfe5677b181dc3f668d705bb3bfb6b7371af12466b1c033c3ded711f8b14b9ec182bbedae40529b8cb3ad1c517f591fce3152a14ddb130639043d1c88f641e931b2f5c1ccbd1607673370f278cba3692282eaab50b2829e815ccaef1a8d923c993b1001387440763dccb4d42819257450e14d1d5d982761778434b63271af191b5743f6ea059195605300b58f05b6404d94809b673710cfad2a774a15cf3b4dfc38258cc68001ff8e2543f7d597afa0f71d577ac38a75eb68c4d3bf065a770bc0b318c0860b89ae1313b44cd8f8613ce87c6238275f97a74924a98c2a5cabc33e449164db3a052b3710ba80cd30033fb89e845b4bff839846dc30751e2247dd58042726f43a6d38bf05d5dbaa9c85313018752462eeff0f912199c50a6ead82c8de238efc94aaa9578e59bb85054a841eef958743721d0246275ee546e13eb01b6f360009ef2c5d4f754e250d25befb44d21a9b0d0cc1a5a07fa325c9edc6cb63d779130d587adeb88d29d3f3a315e1fc2e85cd63db8777b8718c415a0e4d6cfe42bfb17d69"
+        },
+        {
+          "from": "responder",
+          "nonce": "9223372036854775808",
+          "frame_hex": "",
+          "message_hex": "4f426fd309a3fbec0dd218cf29d24a06"
+        },
+        {
+          "from": "initiator",
+          "nonce": "9223372036854775809",
+          "frame_hex": "83a1ef53eb6e534feb5fd1fcf7ccf8fbc7787dd7502ed870c6f500b361a65b12",
+          "message_hex": "a5b6af8b0a49a7a3ead8c55bfd3bcb6e4e914a4de74173c56dab3f24b03be08f82e053aa4b6b9bc3ab5da4a5883eeaf0"
         }
       ]
     },
@@ -1007,6 +1027,26 @@
       "nonce": 0,
       "message_hex": "c89e737fd61558e9c14d441753492d",
       "note": "shorter than a tag",
+      "result": "rejected"
+    },
+    {
+      "id": "webrtc-transport-from-the-files-channel",
+      "session": "webrtc",
+      "to": "responder",
+      "stage": "transport",
+      "nonce": 0,
+      "message_hex": "17895d9df605cfc00b0d0fbd06b34b803c0e96d09dc40c23e011255c7c3614df1ccc6b0bd277836c685a48436928e6c343eb7855c4734f38994b1a5bc16c6f1f9fcce36a4fdc8ac1d8e0cc238111c9c5e610544ec31284bdc3278533a9b4f98dba84e11f27d1de87650a91aa9ab68f668d5cb24ce574279a2250e80316c352aa745458649098c69a08e9b339180c561464d3946838c5c65b7ba57d5e87508fe12317f0e28c099c387ae1f45463966533cffeea617b50d83dcf3723ad5fd7622c942755ec16aad465958d84927e13420e3b8c0173b9527570ad1b3cfac1cfc14d73400e1384f9383b5e63f1905397305f3ef6a45aca3c5fe7010d68577c7d01736ce6c038f3e5c7bc942be48e8628159363e092e1a6dfbc87287b6c615b66e1bad644afc93dcf01b7243b65a349e8cb93d70549735257f1f9145a9877bb61e26b3c85c2b75fe3f2b4ce6a834805e371ce9ede95684269a8ebfc48b2b6b4ea1afa5d3a5746c1dc28c63502fb0a3021a6cd32b4fd351618e771b7519e0ef843e39a641c0476b0e7dc5af8d122ac2a8f3a17a6eddf2606007e9285d9facc3de18f7bedfdae00372fdc61d5f223aa80a3c81dc161e9f8fb32502d3cff068dbb3b66c6ab3f0d2346bddd6d2b15ba55656074f041d83144f22497b083778a572a7ab17bbe0e1d30c6b156eb82510760591ffb5e4bc318ef96b630deadae61bd9f897a4ea10ed1ad042e7884f012a79f90c6bef04767901f216cdde02ba352a849a83a7e0b5fbced7e72d2b74e1501c5a4a1657d5352f16b85b07805146c1dd784522c0f5354885e638b589534262eeaa946941a0528944644b3e3c5ef88749b6056c76fa1fbaf10d3c5259b48d0ab97e05f06786bada6d8cecd65a86bb43c4255e11b33fccad4999af69a1b74335dfe5677b181dc3f668d705bb3bfb6b7371af12466b1c033c3ded711f8b14b9ec182bbedae40529b8cb3ad1c517f591fce3152a14ddb130639043d1c88f641e931b2f5c1ccbd1607673370f278cba3692282eaab50b2829e815ccaef1a8d923c993b1001387440763dccb4d42819257450e14d1d5d982761778434b63271af191b5743f6ea059195605300b58f05b6404d94809b673710cfad2a774a15cf3b4dfc38258cc68001ff8e2543f7d597afa0f71d577ac38a75eb68c4d3bf065a770bc0b318c0860b89ae1313b44cd8f8613ce87c6238275f97a74924a98c2a5cabc33e449164db3a052b3710ba80cd30033fb89e845b4bff839846dc30751e2247dd58042726f43a6d38bf05d5dbaa9c85313018752462eeff0f912199c50a6ead82c8de238efc94aaa9578e59bb85054a841eef958743721d0246275ee546e13eb01b6f360009ef2c5d4f754e250d25befb44d21a9b0d0cc1a5a07fa325c9edc6cb63d779130d587adeb88d29d3f3a315e1fc2e85cd63db8777b8718c415a0e4d6cfe42bfb17d69",
+      "note": "the first message of the channel for files, moved to the other",
+      "result": "rejected"
+    },
+    {
+      "id": "webrtc-files-from-the-other-channel",
+      "session": "webrtc",
+      "to": "responder",
+      "stage": "files",
+      "nonce": "9223372036854775808",
+      "message_hex": "c89e737fd61558e9c14d441753492df6b1f5ea3cf493f45fb0f94766dfed21e6c76d9a69c55eadefa6e29ee821845251233290188749eeb54668a8c41b945573a67c0925e2bbd08e86bc8ee2b7f9e9d572a0ccccde095dc7",
+      "note": "the first message of the other channel, moved to the one for files",
       "result": "rejected"
     },
     {

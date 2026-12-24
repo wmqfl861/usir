@@ -54,12 +54,18 @@ async fn has_written(app: &App, server: &SynapseHarness) -> (CommunityRef, RoomI
     app.comes_to(&room, &["one", "two"], 0).await;
     let login = app.account.state().login.unwrap();
     let token = login.device.matrix.session().unwrap().access_token;
+    has_backed_up(server, &token).await;
+    (community, room)
+}
+
+/// Waits until the key backup of the account that `token` belongs to has the
+/// key of its messages, all of which are in one room.
+pub(super) async fn has_backed_up(server: &SynapseHarness, token: &str) {
     eventually("the key of the messages is not in the key backup", async || {
-        let backup = server.dev.get_json("/_matrix/client/v3/room_keys/version", &token);
+        let backup = server.dev.get_json("/_matrix/client/v3/room_keys/version", token);
         backup.await.unwrap()["count"] == 1
     })
     .await;
-    (community, room)
 }
 
 /// Gives the emoji that a phone shows, once it is done.
