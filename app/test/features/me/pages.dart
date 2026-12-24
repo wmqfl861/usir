@@ -10,6 +10,7 @@ import 'package:usir_app/core_api/mock/mock_auth.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/platform/push.dart';
+import 'package:usir_app/platform/updates.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../../support/fake_system.dart';
@@ -19,16 +20,18 @@ export '../../support/clipboard.dart';
 
 /// Starts the app in Chinese with [page] as its first page, on [phone], at
 /// [pictureTime]. [auth] is there in place of the usual mock; [push] is what
-/// the phone does about notices of new messages.
+/// the phone does about notices of new messages, [updates] those of the app
+/// from the website.
 Future<MockUsirApp> showOn(
   WidgetTester tester,
   MockPhone phone,
   Widget page, {
   MockAuthApi? auth,
   PhonePush? push,
+  AppUpdates? updates,
 }) async {
   final core = MockUsirApp(phone: phone, auth: auth);
-  await showCore(tester, core, page, push: push);
+  await showCore(tester, core, page, push: push, updates: updates);
   return core;
 }
 
@@ -38,6 +41,7 @@ Future<void> showCore(
   MockUsirApp core,
   Widget page, {
   PhonePush? push,
+  AppUpdates? updates,
 }) => withClock(Clock.fixed(pictureTime), () async {
   await tester.pumpWidget(
     UsirShell(
@@ -46,6 +50,7 @@ Future<void> showCore(
       core: core,
       system: FakeSystem(core),
       push: push,
+      updates: updates,
       locale: const Locale('zh'),
       home: page,
     ),

@@ -7,9 +7,11 @@ import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../platform/push.dart';
+import '../../platform/updates.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/phone_notices.dart';
+import '../../shell/updates_scope.dart';
 import '../../shell/website.dart';
 import '../account/account_banner.dart';
 import '../account/l10n/account_localizations.dart';
@@ -24,6 +26,8 @@ import '../security/devices_page.dart';
 import '../security/l10n/security_localizations.dart';
 import '../security/log_out_page.dart';
 import '../security/remove_account_page.dart';
+import '../updates/l10n/updates_localizations.dart';
+import '../updates/update_page.dart';
 import 'about_page.dart';
 import 'l10n/me_localizations.dart';
 import 'language_page.dart';
@@ -145,6 +149,8 @@ class MePage extends StatelessWidget {
                 title: accountTexts.accountPrivacy,
                 onTap: () => openWebsite(context, WebsitePage.privacy),
               ),
+              if (UpdatesScope.of(context) case final updates?)
+                _UpdatesRow(updates: updates),
               SectionRow(
                 key: const Key('me.about'),
                 leading: const Icon(Icons.info_outline),
@@ -275,6 +281,28 @@ class _NotificationsRow extends StatelessWidget {
       onTap: () => openPage<void>(context, const NotificationsPage()),
     );
   }
+}
+
+/// Whether there is a newer version of the app.
+class _UpdatesRow extends StatelessWidget {
+  const _UpdatesRow({required this.updates});
+
+  final AppUpdates updates;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: updates.newest,
+    builder: (context, newest, _) {
+      final texts = UpdatesLocalizations.of(context);
+      return SectionRow(
+        key: const Key('me.updates'),
+        leading: const Icon(Icons.system_update_outlined),
+        title: texts.updatesTitle,
+        value: newest == null ? null : texts.updatesNewShort,
+        onTap: () => openPage<void>(context, const UpdatePage()),
+      );
+    },
+  );
 }
 
 /// The account, which opens its profile.

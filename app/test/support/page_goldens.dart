@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/platform/push.dart';
+import 'package:usir_app/platform/updates.dart';
 import 'package:usir_app/shell/languages.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -85,8 +86,9 @@ void setUpGoldens() {
 /// still at [pictureTime].
 ///
 /// The page runs on a [FakeSystem], which [act] gets with [systemOf]. [push]
-/// makes what the phone does about notices of new messages, for the pages that
-/// speak of it; without it they do not.
+/// makes what the phone does about notices of new messages, and [updates]
+/// those of the app from the website, for the pages that speak of them; without
+/// it they do not.
 ///
 /// The test also checks what holds for every page:
 ///
@@ -101,6 +103,7 @@ void pageGolden(
   required Widget Function() page,
   UsirApp Function()? core,
   PhonePush Function()? push,
+  AppUpdates Function()? updates,
   Future<void> Function(WidgetTester tester)? act,
   bool opened = true,
   Size size = phone,
@@ -118,6 +121,7 @@ void pageGolden(
             core: app,
             system: FakeSystem(app is MockUsirApp ? app : null),
             push: push?.call(),
+            updates: updates?.call(),
             locale: locale,
             themeMode: mode,
             home: opened ? const SizedBox.shrink() : page(),

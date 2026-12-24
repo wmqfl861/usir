@@ -4,17 +4,21 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/security.dart';
+import '../../core_api/generated/api/updates.dart';
 import '../../design/design.dart';
 import '../../platform/push.dart';
 import '../../shell/connection_watch.dart';
 import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/phone_notices.dart';
+import '../../shell/updates_scope.dart';
 import '../keys/replace_key_page.dart';
 import '../me/notifications_page.dart';
 import '../moving/bring_over_page.dart';
 import '../security/alert_page.dart';
 import '../security/security_alerts.dart';
+import '../updates/l10n/updates_localizations.dart';
+import '../updates/update_page.dart';
 import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
 
@@ -22,8 +26,9 @@ import 'read_only_page.dart';
 /// matters, for the one thing that counts most now: that this phone can only
 /// read, that its key is only half replaced, what has happened to the
 /// security of the account, that this phone lacks the encryption keys, that
-/// messages do not go through, or that nothing tells the user of them. A tap
-/// leads to what helps. Nothing while all is well.
+/// messages do not go through, that there is a newer version of the app, or
+/// that nothing tells the user of new messages. A tap leads to what helps.
+/// Nothing while all is well.
 class AccountBanner extends StatelessWidget {
   const AccountBanner({
     super.key,
@@ -35,8 +40,9 @@ class AccountBanner extends StatelessWidget {
   /// lists all of them says no.
   final bool withAlerts;
 
-  /// Whether this is on the first tab, where the user also learns that they do
-  /// not hear of new messages while the app is closed: once is enough.
+  /// Whether this is on the first tab, where the user also learns of a newer
+  /// version, and that they do not hear of new messages while the app is
+  /// closed: once is enough.
   final bool onFirstTab;
 
   @override
@@ -105,7 +111,7 @@ class AccountBanner extends StatelessWidget {
       ),
       _ => switch (alerts.firstOrNull) {
         final alert? => _alert(context, alert),
-        null when onFirstTab => const _NoNotices(),
+        null when onFirstTab => const _NewerVersion(orElse: _NoNotices()),
         null => const SizedBox.shrink(),
       },
     };
@@ -117,6 +123,46 @@ class AccountBanner extends StatelessWidget {
         tone: alertTone(alert),
         text: alertTitle(context, alert),
         onTap: () => openPage<void>(context, AlertPage(alert: alert)),
+      );
+}
+
+/// That there is a newer version of the app, unless the phone cannot have it
+/// and the user can go on with this one.
+class _NewerVersion extends StatelessWidget {
+  const _NewerVersion({required this.orElse});
+
+  final Widget orElse;
+
+  @override
+  Widget build(BuildContext context) => switch (UpdatesScope.of(context)) {
+    null => orElse,
+    final updates => ValueListenableBuilder(
+      valueListenable: updates.newest,
+      builder: (context, newest, _) {
+        final texts = UpdatesLocalizations.of(context);
+        return switch (newest) {
+          null || AppUpdate(mandatory: false, needsSdk: _?) => orElse,
+          AppUpdate(mandatory: true) => _strip(
+            context,
+            Tone.warning,
+            texts.updatesStripTooOld,
+          ),
+          AppUpdate(:final versionName) => _strip(
+            context,
+            Tone.info,
+            texts.updatesStrip(versionName),
+          ),
+        };
+      },
+    ),
+  };
+
+  static Widget _strip(BuildContext context, Tone tone, String text) =>
+      StatusBanner(
+        key: const Key('banner.update'),
+        tone: tone,
+        text: text,
+        onTap: () => openPage<void>(context, const UpdatePage()),
       );
 }
 

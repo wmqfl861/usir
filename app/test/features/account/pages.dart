@@ -11,6 +11,7 @@ import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/platform/push.dart';
+import 'package:usir_app/platform/updates.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -31,12 +32,14 @@ MockUsirApp newPhone({List<MockServer>? servers}) =>
     MockUsirApp(phone: MockPhone(servers: servers ?? [MockServer()]));
 
 /// Starts the app in Chinese on [core], at [pictureTime]. [push] is what the
-/// phone does about notices of new messages.
+/// phone does about notices of new messages, [updates] those of the app from
+/// the website.
 Future<void> startApp(
   WidgetTester tester,
   MockUsirApp core, {
   SystemServices? system,
   PhonePush? push,
+  AppUpdates? updates,
 }) => withClock(Clock.fixed(pictureTime), () async {
   await tester.pumpWidget(
     UsirShell(
@@ -45,6 +48,7 @@ Future<void> startApp(
       core: core,
       system: system ?? FakeSystem(core),
       push: push,
+      updates: updates,
       locale: const Locale('zh'),
     ),
   );

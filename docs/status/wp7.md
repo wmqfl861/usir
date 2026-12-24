@@ -40,6 +40,10 @@
   - 私聊和隐私：“绝不使用服务器”和“隐藏 IP”的默认值，旁边写明哪些事仍然经过服务器；允许别人叫我上线；同社群的人可以找我私聊；拉黑名单。
   - 通知（`notifications_page.dart`、`notice_ways.dart`）：通知里显示什么。安卓上还写明新消息的提醒现在走哪一条路：Google 的推送，UnifiedPush（写出是哪一家推送服务），或者由 App 自己保持连接；用户可以换，这台手机上用不了的写明原因。收不到的时候最上面写明是哪一种、怎么办：手机没有允许通知，两种推送都用不了，分发应用的推送服务不在名单上（列出支持的几家）。手机没有允许通知的，一步打开这个 App 的通知设置。由 App 自己保持连接的，分两步带着用户设置：先让手机在休眠时也让 App 运行，再打开手机厂商自己的设置页，写明在上面打开什么（华为和荣耀的“应用启动管理”，小米、OPPO、vivo 的自启动，三星的从不休眠的应用）；不知道牌子的，打开这个 App 在系统设置里的那一页。用另外两条路时，这几家的手机上也有厂商的那一步，写在“提醒来得晚，或者没有来的时候”下面。各家的说法照它们的支持页面和验证报告 12 写，还没有在真手机上对过。收不到时，“我的”那一行和消息页标题下面也写明；用户自己在手机上关掉通知的，消息页上不提。iPhone 只有 Apple 的推送，没有可选的，连不上时写明；等有了开发者账号、`app/lib/main.dart` 的 `openPush` 在 iPhone 上也打开（WP9），这一页不用再改。
   - App 的语言，服务器的保留期和额度，服务器公告，使用规则和隐私说明，版本和开源许可。
+- 检查更新，`app/lib/features/updates/`，只在从官网安装的安卓 App 里有，手机那一半是 WP9 的 [ADR 0032](../adr/0032-updates-of-the-website-app.md)：
+  - “检查更新”页（`update_page.dart`），从“我的”进入，打开就去官网看一次：已经是最新的；有新版本，列出有什么变化、发布日期和大小，点一下就下载、安装。下载时有进度，可以停下，再来从停下的地方接着下。手机没有接着安装的，写明再点一次，或者自己去官网下载。官网给的版本信息不对、下载到的安装包不是我们发布的，分别写明，后一种已经删掉。
+  - 手机的系统太旧、装不了新版本的，写明要安卓几；现在这个版本还能用的接着用，不能用的请用户换手机之前先把聊天记录带走。
+  - 有新版本时，“消息”页标题下面有一行，“我的”那一行也写明。版本太旧、可能收发不了消息的，每次启动以后先打开更新的那一页（`update_first.dart`），别的页面开着时等它关掉。用户总能选“以后再说”：更新装不上的手机，不能因此看不到自己的消息。
 - 扫码和链接的去处：
   - 扫码组件 `app/lib/features/scan/code_scanner.dart`，各个要扫码的页面共用：只用相机，不从图片里读，只给出码里的文字，画面不保存。没有相机、没有给权限、相机被别的 App 占着，各有说明和能做的事。同一个码不会连着给出；上面盖着对话框时停下，盖着别的页面时关掉相机。
   - “扫一扫”页，从“我的二维码”进入，也可以粘贴链接。它是普通的扫码，不算当面核对。
@@ -137,6 +141,7 @@
 - 运营者的公告在 App 启动后显示，之后可以在“我的”里再次查看：`app/test/features/me/new_announcements_test.dart`、`app/test/features/me/me_page_test.dart`；看过的不再弹出，运营者改过的再弹一次：`core/usir-core/src/online/tests/settings.rs`。
 - 查看各个聊天占用的空间，清理图片和文件：`app/test/features/me/storage_page_test.dart`，对着 Mock 核心。
 - 安卓的通知设置写明提醒走 Google、UnifiedPush 还是 App 自己保持连接，用户可以换；自己保持连接的，分两步带用户去改手机的设置；推送服务不在网关的名单上时马上写明，请用户换一个分发应用，或者改走第三种：`app/test/features/me/notifications_page_test.dart`。点了通知打开对应的会话：`app/test/shell/phone_notices_test.dart`。都对着 `FakePush`；`PhonePush` 自己的测试在 `app/test/platform/push_test.dart`。
+- 从官网安装的安卓版在“我的”里可以检查更新、下载、安装；有新版本时第一个页面上有提示，版本太旧时每次启动先请用户更新，也可以以后再说；装不了新版本的手机，写明为什么和怎么办：`app/test/features/updates/`、`app/test/features/account/account_banner_test.dart`，对着 `FakeUpdates`。`AppUpdates` 自己的测试在 `app/test/platform/updates_test.dart`，真的从旧的一版更新到新的一版是 `tests/e2e/wp9/android_update.sh`。应用商店版里没有这一页，也没有提示：`app/test/features/me/me_page_test.dart`。
 - 服务器的保留期在注册之前和“我的”里都看得到：`app/test/features/account/server_page_test.dart`、`app/test/features/me/own_server_page_test.dart`。
 
 ## 没有解决的问题
