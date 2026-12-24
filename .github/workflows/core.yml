@@ -91,8 +91,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build
         working-directory: core
         run: cargo test --workspace --locked --no-run

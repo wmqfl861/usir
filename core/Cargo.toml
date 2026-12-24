@@ -211,6 +211,16 @@ opt-level = 3
 [profile.dev.package.argon2]
 opt-level = 3
 
+# The tests against the development server spend most of their time in other
+# people's crates: encryption, SQLCipher, JSON, the Matrix SDK. With this they
+# take 30 % less. Only `cargo test` builds with this profile, so that the debug
+# builds of the app do not take longer: optimizing these crates more than
+# doubles the time to compile them, once for each version of a crate.
+# CI keeps them compiled, by the toolchain and the lock file only: whoever
+# changes this also renames the cache core-test-o1 in .github/workflows/.
+[profile.test.package."*"]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
