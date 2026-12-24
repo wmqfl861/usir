@@ -354,9 +354,7 @@ impl Core {
         let invites = keys_where(&self.invites, |invite| {
             self.knows(&invite.room_id) || is_blocked(&invite.inviter)
         });
-        let requests = keys_where(&self.requests, |waiting| {
-            self.knows(&waiting.room_id) || is_blocked(&waiting.sender)
-        });
+        let requests = keys_where(&self.requests, |waiting| is_blocked(&waiting.sender));
         let set_aside = keys_where(&self.leaving, |leaving| {
             leaving.unanswered.as_ref().is_some_and(is_blocked)
         });

@@ -1164,22 +1164,30 @@ impl Run {
         }
     }
 
-    /// Phone `i` takes in the rows of a backup. Gives the chats of which it
-    /// may count too many messages as unread: the import ended early, and
-    /// some that the count of the backup has came from the server, too, while
-    /// the app was open.
+    /// Phone `i` takes in the rows of a backup. Gives the chats whose unread
+    /// messages it may miscount until the user opens them: those that had
+    /// messages before, and those of an import that ended early, when some
+    /// that the count of the backup has came from the server, too, while the
+    /// app was open.
     fn take_in(&mut self, i: usize, rows: &[ArchiveRow], import: Import) -> Vec<ConversationId> {
         let Import {
             from, synced, ended, ..
         } = import;
+        let mut unclear = Vec::new();
         if synced {
             self.world.sync(&self.phones[i]);
-            // Until the backup is in, the phone does not know whom the user
-            // blocked, nor that they want no requests through communities.
-            let shown = self.phones[i].chats().into_iter();
-            self.incoming[i].extend(shown.map(|chat| chat.id));
+            for chat in self.phones[i].chats() {
+                // The archive takes the count of a backup only for a chat
+                // without messages.
+                if !self.world.archived(&self.phones[i], &chat.id).is_empty() {
+                    unclear.push(chat.id.clone());
+                }
+                // Until the backup is in, the phone does not know whom the
+                // user blocked, nor that they want no requests through
+                // communities.
+                self.incoming[i].insert(chat.id);
+            }
         }
-        let mut unclear = Vec::new();
         if let Some(ended) = ended {
             let (first, rest) = rows.split_at(ended.index(rows.len() + 1));
             let mut missing: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();

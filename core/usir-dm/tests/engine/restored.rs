@@ -37,6 +37,25 @@ fn restored(world: &mut World, old: Phone, others: &[&Phone]) -> Phone {
     new
 }
 
+/// Bob's phone has not heard that Alice accepted its request, and sends it to
+/// her new phone as well. It is there before the chat is.
+#[test]
+fn nothing_stays_of_a_request_for_a_chat_that_the_server_brought() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    let chat = world.start(&bob, start_with(&alice.user, "Hello")).unwrap();
+    world.sync(&alice);
+    world.accept(&alice, &chat).unwrap();
+    let alice = world.locked_phone(alice, &[&bob]);
+    world.sync(&alice);
+    // The chat does not show before the record key is there.
+    assert_eq!(alice.state(&chat), None);
+    assert!(!world.keeps(&alice, "Hello"));
+    world.give_record_key(&alice);
+    assert_eq!(alice.state(&chat), Some(ChatState::Active));
+    assert!(!world.keeps(&alice, "Hello"));
+}
+
 /// What a dishonest server gives for the peer record of a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Harm {
@@ -1312,6 +1331,27 @@ fn a_record_that_names_somebody_else_than_the_backup_does_not_count() {
     let record = world.peer_record(&alice, &chat).unwrap();
     assert_eq!(record["peer"], bob.user.as_str());
     assert_eq!(record["peer_master_key"], written(&genuine));
+}
+
+/// Of two identities that the user never confirmed the one that a phone saw
+/// first counts.
+#[test]
+fn a_later_record_does_not_count_unless_the_user_confirmed_it() {
+    let (mut world, alice, bob, chat) = talking();
+    let rows = world.backup(&alice);
+    let genuine = world.master_key(&bob.user);
+    world.pass(MINUTE);
+    let mallory = world.phone("mallory").user;
+    let mut record = world.peer_record(&alice, &chat).unwrap();
+    record["peer_master_key"] = written(&world.master_key(&mallory)).into();
+    record["updated_ts"] = world.clock.now().as_millis().into();
+    let sealed = seal(&mut world, &alice, &chat, record);
+    put_record(&world, &alice.user, &chat, Some(sealed));
+    let mut alice = world.blank_phone(alice, &[&bob]);
+    world.import(&mut alice, &rows, ImportSource::File);
+    world.sync(&alice);
+    assert_eq!(alerts(&alice, &chat), []);
+    assert_eq!(world.registered(&alice, &chat), Some(genuine));
 }
 
 /// The phone asks once what the server has before it writes anything.

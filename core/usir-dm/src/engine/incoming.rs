@@ -417,11 +417,17 @@ impl Core {
         }
     }
 
-    /// Forgets the requests that waited long enough, and those it declined
-    /// by itself long enough ago.
+    /// Forgets the requests that waited long enough, and those whose room is
+    /// a chat by now: the peer sends its request to a new phone as well, which
+    /// may not have the chat yet. Forgets, too, the accounts whose requests it
+    /// declined by itself long enough ago.
     pub fn drop_old_requests(&mut self) {
         let now = self.now();
-        for (room, sender) in keys_where(&self.requests, |waiting| waiting.until() <= now) {
+        let is_old = |waiting: &Waiting| {
+            let room = &waiting.room_id;
+            waiting.until() <= now || self.knows(room) || self.found.contains_key(room)
+        };
+        for (room, sender) in keys_where(&self.requests, is_old) {
             self.forget_request(&room, &sender);
         }
         let is_over = |declined: &Declined| declined.at.saturating_add(DECLINED_FOR) <= now;
