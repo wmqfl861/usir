@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# A try, never merged: the job `page` of app-release.yml as it is, with made-up packages. The page
+# stays a draft, which only those who can write to the repository see and which makes no tag, and
+# goes away at the end.
+
+name: try-app-page
+
+on:
+  push:
+    branches: ["claude/wp0-try-app-page-*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  signed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          mkdir signed list
+          echo an apk >signed/usir-0.0.0.apk
+          echo an aab >signed/usir-0.0.0.aab
+          echo '{"version_name":"0.0.0"}' >list/release.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed
+          path: signed
+      - uses: actions/upload-artifact@v6
+        with:
+          name: list
+          path: list/release.json
+
+  page:
+    needs: signed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v7
+        with:
+          name: list
+          path: ${{ runner.temp }}/signed
+      - name: the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(jq -er .version_name "$RUNNER_TEMP/signed/release.json")"
+          {
+            jq -r '.notes["zh-Hans"], "", .notes.en, ""' app/release/release.json
+            echo "\`usir-$VERSION.apk\` 是官网的安装包。\`usir-$VERSION.aab\` 只用来上传到 Google Play，手机装不了。"
+          } | gh release create "app-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "App $VERSION" --notes-file - --draft --prerelease "$RUNNER_TEMP"/signed/*
+      - name: what is there now, and away with it
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ours='.[] | select(.draft and .tag_name == "app-v0.0.0")'
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "$ours | {id, tag_name, name, draft, prerelease, target_commitish, body, assets: [.assets[] | {name, size}]}"
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "$ours | .id"); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[$ours] | length"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/app-v0.0.0" --jq length
