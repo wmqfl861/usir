@@ -278,6 +278,10 @@ impl Data {
                     changes.push(ArchiveChange::RecordChanged { module, key });
                 }
             }
+            Mutation::PutFile { .. }
+            | Mutation::DeleteFile { .. }
+            | Mutation::ClearFiles { .. }
+            | Mutation::TrimCopies { .. } => return Err(UsirError::unsupported("files")),
         }
         Ok(())
     }

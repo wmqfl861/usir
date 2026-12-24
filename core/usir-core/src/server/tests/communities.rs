@@ -2,6 +2,7 @@
 
 //! What a server says about communities, its directory and other servers.
 
+use usir_types::media::InCommunity;
 use usir_types::server_api::{
     CommunityPreview, DirectoryQuery, ListingRefusal, ListingState, ListingStatus, NewCommunity, Reachability, Usage,
 };
@@ -315,6 +316,7 @@ async fn files_belong_to_accounts() {
     assert_eq!(event_ids, [Some("$event"), None]);
     let uploaded: Vec<_> = media.files.iter().map(|file| file.uploaded).collect();
     assert_eq!(uploaded, [Timestamp::from_millis(DATE_MS), Timestamp::UNIX_EPOCH]);
+    assert_eq!(media.files[0].uri.as_str(), "mxc://example.org/abc");
     let [member] = &media.members[..] else {
         panic!("one member, not {:?}", media.members);
     };
@@ -325,6 +327,40 @@ async fn files_belong_to_accounts() {
     let of_the_account = api.media_usage(None).await.unwrap();
     assert_eq!(of_the_account.account, Usage { used: 1, limit: 2 });
     assert_eq!(of_the_account.community, None);
+}
+
+#[tokio::test]
+async fn a_file_says_what_it_is_for() {
+    let of = |kind: Value, channel_key: Value| {
+        let mut file = file("file");
+        file["kind"] = kind;
+        file["channel_key"] = channel_key;
+        file
+    };
+    let files = [
+        of(json!("community"), json!("files")),
+        of(json!("community"), Value::Null),
+        of(json!("member"), Value::Null),
+        // A server of before `member`.
+        of(Value::Null, json!("files")),
+        of(Value::Null, Value::Null),
+        // Nobody can say what these are.
+        of(json!("member"), json!("files")),
+        of(json!("dm"), Value::Null),
+        of(json!("something new"), json!("files")),
+    ];
+    let (_server, api) = answering(json!({ "v": 1, "files": files, "members": [] })).await;
+    let media = api.community_media(&book_club(), None).await.unwrap();
+    let used_for: Vec<_> = media.files.into_iter().map(|file| file.used_for).collect();
+    let in_files = InCommunity::Channel("files".to_owned());
+    let expected = [
+        in_files.clone(),
+        InCommunity::Picture,
+        InCommunity::MemberPicture,
+        in_files,
+        InCommunity::Picture,
+    ];
+    assert_eq!(used_for, expected);
 }
 
 /// Only the list of files is longer than other answers: with the usage of

@@ -113,6 +113,12 @@ string_id!(
 );
 
 string_id!(
+    /// A file in the archive. The archive makes it up: nothing in it says what
+    /// the file is or whose.
+    FileId
+);
+
+string_id!(
     /// The key of a Megolm session, with which one device encrypts what it
     /// sends to a room for a while. Only that device can write a message that
     /// others decrypt with it, whoever handed it to them.
