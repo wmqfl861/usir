@@ -8,8 +8,9 @@
 // Signs in with a one-time login link that `tools/dev/env.sh admin hs1 link` issues
 // for this run; neither the link nor the session cookie is ever printed. Checks that
 // the link leaves the address bar and the history before anything else, that the page
-// keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request
-// carries a token) and talks only to /_usir/admin/v1, that a used or malformed link is
+// keeps no credentials (the cookie is HttpOnly, web storage stays empty, no request to hs1
+// carries a token) and talks only to /_usir/admin/v1, besides asking the directory, which
+// does not answer hs1's backend, what waits there; that a used or malformed link is
 // refused (the malformed one without a request), that logging out ends the session, that
 // the page cannot be framed, that a page under a sibling name cannot use the session, that
 // the first page names who else is logged in and its button ends every login, with the links
@@ -23,7 +24,7 @@
 
 import { createServer } from "node:http";
 import { chromium } from "playwright";
-import { devServer, newLink, openLink } from "./server.mjs";
+import { devServer, newLink, openLink, saysStopped, WAITING } from "./server.mjs";
 
 const server = devServer("hs1");
 const HS1 = server.origin;
@@ -51,10 +52,13 @@ function check(name, ok) {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
 }
 
-/** Paths of the requests a page makes, never their query or fragment. */
+/** The paths of a page's requests, whole addresses beyond hs1, never the query or fragment. */
 function recordRequests(page) {
   const seen = [];
-  page.on("request", (r) => seen.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  page.on("request", (r) => {
+    const { origin, pathname } = new URL(r.url());
+    seen.push(`${r.method()} ${origin === HS1 ? "" : origin}${pathname}`);
+  });
   return seen;
 }
 
@@ -72,11 +76,14 @@ function nextLoad(page) {
   );
 }
 
-/** Whether any request of the page carried an Authorization header (a Matrix token). */
+/**
+ * Whether any request of the page carried an Authorization header (a Matrix token). The one
+ * to the directory has an assertion there; directory.mjs looks at those.
+ */
 function watchTokens(page) {
   const carried = { any: false };
   page.on("request", (r) => {
-    if (r.headers().authorization !== undefined) carried.any = true;
+    if (r.headers().authorization !== undefined && r.url() !== WAITING) carried.any = true;
   });
   return carried;
 }
@@ -104,7 +111,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    if (m.type() === "error" && !saysStopped(m)) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
   const requests = recordRequests(page);
@@ -155,19 +162,19 @@ try {
   const loads = requests.filter((r) => r === "GET /admin/").length;
   // hs1 has a directory assertion key, so each time the page loads it asks once
   // whether its backend manages the directory (going forward above loads it again), and
-  // once whether a security update is missing. No directory page is opened here, so
-  // nothing goes to the directory. The first page is the overview, which reads six lists,
-  // that of the logins among them, and the tunables.
-  const overview = OVERVIEW_READS.map((path) => `GET ${API}${path}`);
+  // once whether a security update is missing. The first page is the overview, which reads
+  // the lists above, that of the logins among them, and the tunables, and asks the
+  // directory what waits there.
+  const overview = [...OVERVIEW_READS.map((path) => `GET ${API}${path}`), `GET ${WAITING}`];
   check(
-    "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads",
+    "the page calls nothing but the admin API: its session, one directory assertion and the server's version a load, the overview's reads; and the directory once for each overview",
     calls.length > 0 &&
       calls.every(
         (r) => r.endsWith(`${API}session`) || EVERY_LOAD.includes(r) || overview.includes(r),
       ) &&
       EVERY_LOAD.every((call) => calls.filter((r) => r === call).length === loads),
   );
-  check("no request carries a token (no Matrix access token in the browser)", !tokens.any);
+  check("no request to hs1 carries a token (no Matrix access token in the browser)", !tokens.any);
 
   // Moving around.
   await page.getByRole("link", { name: "账号" }).click();

@@ -33,7 +33,8 @@
 // down and the second session ends. The server keeps revoked codes, so each run leaves
 // one behind. Not to be run beside checks that register accounts there: for a moment
 // the invite requirement is the other way round.
-// Checks that the page talks only to its own server's admin API, without tokens, that its
+// Checks that the page talks only to its own server's admin API, without tokens (but for
+// what the overview of hs1 asks the directory, which does not answer its backend), that its
 // session cookie is out of the page's reach, that it keeps nothing in web storage, never
 // violates its content security policy and logs no errors. Never prints tokens, links,
 // cookies or invite codes. USIR_E2E_CHROMIUM names a Chromium to use instead of
@@ -43,7 +44,7 @@
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
 import { idle, recordRequests } from "./requests.mjs";
-import { chosenServer, newLink, openLink } from "./server.mjs";
+import { asksDirectory, chosenServer, newLink, openLink, saysStopped } from "./server.mjs";
 
 const server = chosenServer();
 const ADMIN = "/_usir/admin/v1";
@@ -210,7 +211,8 @@ try {
     // The browser reports every answer of 400 and up as an error. Asked once whether it
     // manages the directory, a server that does not answers 404 (looked at below).
     const expected =
-      m.text().includes("a status of 404") && m.location().url === server.origin + MANAGES;
+      saysStopped(m) ||
+      (m.text().includes("a status of 404") && m.location().url === server.origin + MANAGES);
     if (m.type() === "error" && !expected) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
@@ -599,18 +601,19 @@ try {
     patches().length === 6 &&
       patches().every((r) => r.body?.v === 1 && Object.keys(r.body?.values ?? {}).length === 1),
   );
-  const elsewhere = requests.filter(
+  const own = requests.filter((r) => !asksDirectory(r));
+  const elsewhere = own.filter(
     (r) =>
       r.origin !== server.origin ||
       !(r.path.startsWith("/admin/") || r.path.startsWith(`${ADMIN}/`)),
   );
   check(
-    `the page talks only to ${server.name}'s admin API (${requests.length} requests)`,
+    `the page talks only to ${server.name}'s admin API (${own.length} requests)`,
     elsewhere.length === 0,
   );
   check(
     "no request carries a bearer token",
-    requests.every((r) => r.authorization === null),
+    own.every((r) => r.authorization === null),
   );
   const [session, ...others] = await context.cookies();
   check(

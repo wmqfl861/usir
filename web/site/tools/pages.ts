@@ -220,6 +220,9 @@ ${content}
 <footer class="foot"><nav>${links}${deletion}<a href="${SOURCE}">${site.source}</a></nav><p>U社</p></footer>`;
 }
 
+/** What the server's scripts print, which the English page quotes in Chinese. */
+const QUOTED = /<code>([^<]*\p{Script=Han}[^<]*)<\/code>/gu;
+
 /** A list of the sections, on a page with this many of them or more. */
 const CONTENTS_FROM = 5;
 
@@ -237,12 +240,16 @@ ${sections.map((h) => html`<li><a href="#${h.id ?? ""}">${raw(h.html)}</a></li>\
 </nav>
 `;
   const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
+  const written =
+    language === "zh"
+      ? text.body
+      : raw(text.body.text.replace(QUOTED, `<code lang="${SITE.zh.lang}">$1</code>`));
   return {
     file: `${language === "zh" ? "" : "en/"}${name}.html`,
     path,
     lang: site.lang,
     title: `${text.title} · U社`,
-    body: frame(language, path, html`<h1>${text.title}</h1>\n${draft}${contents}${text.body}`),
+    body: frame(language, path, html`<h1>${text.title}</h1>\n${draft}${contents}${written}`),
     noindex: text.draft,
   };
 }
