@@ -1049,15 +1049,39 @@ pub async fn imports_know_who_wrote_a_message(harness: &dyn ArchiveHarness) {
         ..Marks::default()
     };
     let from_server = with(event_message("a", "$1", 5, "$1"), marks.clone());
-    let conversation = Mutation::PutConversation(conversation("a", 1));
+    let put = Mutation::PutConversation(conversation("a", 1));
     let insert = Mutation::InsertMessage(from_server);
-    archive.commit(vec![conversation, insert]).await.unwrap();
+    archive.commit(vec![put.clone(), insert]).await.unwrap();
     let own = event_message("a", "own", 4, "$1");
     archive.import(vec![ArchiveRow::Message(own.clone())]).await.unwrap();
     let id = ConversationId::new("a");
     let now = archive.messages(&id, Window::Latest { limit: 9 }).await.unwrap();
     let own = MessageRecord {
         id: MessageId::new("$1"),
+        ..own
+    };
+    assert_eq!(now, [with(own, Marks { doubt: None, ..marks })]);
+
+    // The old phone had not heard yet where the server has it.
+    let archive = harness.open().await;
+    let marks = Marks {
+        sent_at: Some(Timestamp::from_millis(3)),
+        doubt: Some(Doubt::HandedOver),
+        ..Marks::default()
+    };
+    let from_server = with(event_message("a", "$1", 5, "$1"), marks.clone());
+    let insert = Mutation::InsertMessage(from_server);
+    archive.commit(vec![put, insert]).await.unwrap();
+    let unplaced = Marks {
+        unplaced: true,
+        ..Marks::default()
+    };
+    let own = with(event_message("a", "own", 9, "$1"), unplaced);
+    archive.import(vec![ArchiveRow::Message(own.clone())]).await.unwrap();
+    let now = archive.messages(&id, Window::Latest { limit: 9 }).await.unwrap();
+    let own = MessageRecord {
+        id: MessageId::new("$1"),
+        timestamp: Timestamp::from_millis(5),
         ..own
     };
     assert_eq!(now, [with(own, Marks { doubt: None, ..marks })]);

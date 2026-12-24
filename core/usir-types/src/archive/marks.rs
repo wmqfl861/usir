@@ -180,19 +180,23 @@ impl MessageRecord {
     ///
     /// The copy is better when this phone cannot read the message or does not
     /// know who wrote it, and the phone that wrote the backup could and did.
-    /// What was taken back here stays so.
+    /// What was taken back here stays so, and what that phone could not know
+    /// yet of an own message, its place, is as this one says.
     pub fn better_copy(&self, mut copy: MessageRecord) -> Option<MessageRecord> {
         let is_clear = |message: &Self| !message.is_unproven() && message.marks().unreadable.is_none();
         if self.recalled_by().is_some() || is_clear(self) || !is_clear(&copy) {
             return None;
         }
         copy.id = self.id.clone();
-        let marks = copy.marks();
-        if let (None, Some(stamp)) = (&marks.stamp, self.marks().stamp) {
-            // It tells the message from what a server sends around again.
-            let stamp = Some(stamp);
-            let _ = copy.set_marks(&Marks { stamp, ..marks });
+        let (here, mut marks) = (self.marks(), copy.marks());
+        if std::mem::take(&mut marks.unplaced) {
+            // The server has told this phone where it is.
+            copy.timestamp = self.timestamp;
+            marks.sent_at = here.sent_at;
         }
+        // It tells the message from what a server sends around again.
+        marks.stamp = marks.stamp.or(here.stamp);
+        let _ = copy.set_marks(&marks);
         Some(copy)
     }
 }
