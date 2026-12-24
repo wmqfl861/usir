@@ -13,8 +13,7 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
 def test_paths_select_their_pipelines() -> None:
     config = load_config()
-    # The app runs too: its bindings, mock core and scenarios depend on core/.
-    assert select(config, ["core/usir-dm/src/lib.rs"]) == ["core", "integration", "app"]
+    assert select(config, ["core/usir-dm/src/lib.rs"]) == ["core", "integration", "bindings"]
     assert select(config, ["server/synapse-modules/usir_synapse_dev/module.py"]) == [
         "server",
         "integration",
@@ -38,10 +37,9 @@ def test_generated_constants_trigger_the_contracts_pipeline() -> None:
 def test_the_frame_generator_and_its_output_trigger_the_contracts_pipeline() -> None:
     # tools/gen.sh --check runs core/usir-dm/protogen (WP5): hand edits of the
     # generated frames, or a change of the generator, must reach that check.
-    # The app runs for every change of core/ as well.
     config = load_config()
     core = select(config, ["core/usir-dm/src/delivery/mod.rs"])
-    assert core == ["core", "integration", "app"]
+    assert core == ["core", "integration", "bindings"]
     assert select(config, ["core/usir-dm/src/frame/v1.rs"]) == ["contracts", *core]
     assert select(config, ["core/usir-dm/protogen/Cargo.lock"]) == ["contracts", *core]
 
@@ -262,19 +260,33 @@ def test_the_dev_configs_are_checked_against_the_baseline() -> None:
     assert "tools" not in set(select(config, ["server/deploy/dev/ingress/Caddyfile"]))
 
 
-def test_the_app_pipeline_covers_the_core_library_and_its_scripts() -> None:
+def test_the_app_runs_what_a_change_can_break() -> None:
+    """Its own tests take minutes and run on the mock core, so that a change of the core
+    library alone cannot break them."""
     config = load_config()
-    assert "app" in select(config, ["core/usir-ffi/src/api/app.rs"])
-    assert "app" in select(config, ["core/Cargo.lock"])
-    for script in (
-        "tools/gen_ffi.sh",
-        "tools/gen_l10n.sh",
-        "tools/ci/app_checks.py",
-        "tools/ci/app_licenses.py",
-        "tools/fonts/golden_font.py",
+    for path in ("core/usir-ffi/src/api/app.rs", "core/Cargo.lock"):
+        selected = select(config, [path])
+        assert "bindings" in selected and "app" not in selected, path
+    assert select(config, ["app/lib/main.dart"]) == ["app", "bindings"]
+    assert select(config, ["app/test/host_core/push_test.dart"]) == ["app", "bindings"]
+    for script, runs in (
+        ("tools/gen_ffi.sh", {"bindings"}),
+        ("tools/gen_l10n.sh", {"app"}),
+        ("tools/ci/app_checks.py", {"app"}),
+        ("tools/ci/app_licenses.py", {"licenses"}),
+        ("tools/fonts/golden_font.py", {"app", "font"}),
     ):
-        assert set(select(config, [script])) == {"app", "tools"}, script
-    assert select(config, ["app/lib/main.dart"]) == ["app"]
+        assert set(select(config, [script])) == runs | {"tools"}, script
+    for path in (
+        "app/pubspec.lock",
+        "app/ios/Podfile.lock",
+        "app/android/app/build.gradle.kts",
+        "app/rust_builder/android/build.gradle",
+        "app/licenses/gradle.yaml",
+        "app/.flutter-version",
+    ):
+        assert "licenses" in select(config, [path]), path
+    assert "font" in select(config, ["app/test/fonts/extra-characters.txt"])
 
 
 # ---------------------------------------------------------------------------
@@ -339,7 +351,7 @@ def test_only_a_green_commit_in_the_history_counts(
     head = _commit(repo, "app/lib/main.dart")
     later = _commit(repo, "core/usir-dm/src/lib.rs")
     # A second run of an older commit, after newer ones passed; and one this clone lacks.
-    assert _since_green(tmp_path, ["0" * 40, later, green], head, capsys) == ["app"]
+    assert _since_green(tmp_path, ["0" * 40, later, green], head, capsys) == ["app", "bindings"]
     # GitHub did not say: everything runs.
     assert _since_green(tmp_path, [], head, capsys) == list(load_config().pipelines)
     assert _since_green(tmp_path, [later], head, capsys) == list(load_config().pipelines)

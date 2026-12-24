@@ -8,9 +8,10 @@
 `pyproject.toml` 定义的发布包 `usir-synapse` 只包含 `usir_synapse`（连同各子包的升级脚本）。开发环境通过 `PYTHONPATH` 直接加载源码，两个包都能用。
 
 ```sh
-pip install -r requirements-dev.txt   # Synapse 1.167.1、pytest、ruff
+pip install -r requirements-dev.txt   # Synapse 1.167.1、pytest 和 pytest-xdist、ruff
 ruff check . && ruff format --check .
 python -m pytest                      # 全部测试，含真实 Synapse 上的集成测试
+python -m pytest -n auto --dist loadfile   # 同样的测试，每个处理器各跑一部分文件；CI 这样跑
 python -m pytest -m "not integration" # 只跑单元测试
 ```
 
@@ -296,7 +297,7 @@ relay:
 
 私聊开始时重新问对方的设备（`common/devices.py`，总是生效）：邀请（发出的和收到的）和加入的那一刻，Synapse 记着的、对方那份设备名单不再当成最新的，App 接着来查时去问对方的服务器。两台服务器只在有共同的房间时互相告知新设备，而解散的社群的频道，每台服务器在自己知道解散以后 10 到 20 分钟删，停过机的可能晚几天才知道。有人在中间换了手机，先删的一方不再告知，后删的一方以为名单还是新的；这时开始的私聊会让旧名单一直留着，新手机解不开收到的消息（#542 的安全评审提出）。两个时刻都要问：发出邀请以后 App 就按名单加密请求里的附言，邀请和加入之间换的手机也没有人告知。自己发出的邀请在建立之前就标好，因为 Synapse 不等模块处理完自己的事件就回答 App；别的服务器的人邀请的第三个人不标，他的服务器没有签过，不然别人能一个邀请换一次查询。社群也这样做：别的服务器的人进社群的空间时重新问一次，这个社群在哪台服务器上都一样（`community/callbacks.py`）。反过来，本服务器的头一个用户进一个已经有很多人的社群时，不问里面的人：几千人要逐个问。所以留下一个已知的限制：在两台服务器删掉旧社群的频道之间换了手机、这时已经在新社群里的人，解不开后来的人在新频道里发的消息，直到自己发一条（Synapse 看到不认识的设备会重新问）。
 
-开发包（`usir_synapse_dev`）带一个关掉两条规则的开关，`GET`、`PUT /_usir/client/v1/auth/dev/dm_rules`（`contracts/http/dev.yaml`），供对抗测试扮演恶意的运营者，或者需要任意房间的测试使用；开发环境默认关掉 `rooms`、打开 `two_person`，测试自己打开，结束时放回原值。同一个包里的 `POST /_usir/client/v1/auth/dev/delete_room` 把一个房间从这台服务器上删掉，供测试看手机怎样发现服务器删掉的房间，登录了的账号都能用。发布的镜像里没有开发包，规则全部生效，部署自检核对开关的路径答 404。
+开发包（`usir_synapse_dev`）带一个关掉两条规则的开关，`GET`、`PUT /_usir/client/v1/auth/dev/dm_rules`（`contracts/http/dev.yaml`），供对抗测试扮演恶意的运营者，或者需要任意房间的测试使用；开发环境默认关掉 `rooms`、打开 `two_person`，测试自己打开，结束时放回原值。配置里的 `address_limits: false` 关掉按客户端地址的限速（`common/ratelimit.py`），开发环境的宽松模式用它，因为本机来的请求都算同一个地址；按账号、按服务器和按收件人的限制照旧。同一个包里的 `POST /_usir/client/v1/auth/dev/delete_room` 把一个房间从这台服务器上删掉，供测试看手机怎样发现服务器删掉的房间，登录了的账号都能用。发布的镜像里没有开发包，规则全部生效，部署自检核对开关的路径答 404。
 
 ## 数据表和升级脚本
 

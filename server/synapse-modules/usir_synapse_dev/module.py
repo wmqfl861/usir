@@ -45,6 +45,11 @@ Any logged-in account may ask for it::
 
     POST /_usir/client/v1/auth/dev/delete_room  {"v": 1, "room_id": "!..."}  -> {"v": 1}
 
+``address_limits: false`` in the configuration turns off the limits by client address
+(``usir_synapse.common.ratelimit``), for the whole process: all tests on one machine come
+from one address, and would spend much of their time waiting for each other. The limits by
+account, by server and by destination stay.
+
 The endpoint is added to the shared router of ``usir_synapse.common`` (one leaf
 resource per API group), so it works next to ``usir_synapse.UsirModule`` and waits,
 like every /_usir request, until that module finished starting.
@@ -65,6 +70,7 @@ from usir_synapse.common import constants, registry
 from usir_synapse.common.deletion import delete_room
 from usir_synapse.common.error_codes import USIR_DEV_BAD_REQUEST, USIR_DEV_INVALID_LOCALPART
 from usir_synapse.common.errors import UsirError
+from usir_synapse.common.ratelimit import AddressRateLimiter, Limit, address_key
 from usir_synapse.common.router import Access, Call, Group, router_for
 
 logger = logging.getLogger(__name__)
@@ -109,6 +115,20 @@ class DevLoginConfig:
     #: The DM rules at start-up (``DmRules``).
     dm_rooms: bool = False
     dm_two_person: bool = True
+    #: False: requests are not counted by their address (``common.ratelimit``).
+    address_limits: bool = True
+
+
+_check = AddressRateLimiter.check
+
+
+async def _check_no_addresses(
+    limiter: AddressRateLimiter, name: str, address: str, limit: Limit
+) -> None:
+    """In the place of ``AddressRateLimiter.check``, which also counts accounts and servers.
+    The limiter itself has no switch, so that nothing on a release server can turn it off."""
+    if address_key(address).startswith(b"other:"):
+        await _check(limiter, name, address, limit)
 
 
 @dataclass(frozen=True)
@@ -175,6 +195,8 @@ class DevLoginModule:
             )
         self._api = api
         self._config = config
+        if not config.address_limits:
+            AddressRateLimiter.check = _check_no_addresses  # type: ignore[method-assign]
         self.dm_rules = DmRules(rooms=config.dm_rooms, two_person=config.dm_two_person)
         registry.provide(api, registry.DM_RULES, self.dm_rules)
         router = router_for(api)
@@ -227,7 +249,7 @@ class DevLoginModule:
     @staticmethod
     def parse_config(config: dict[str, Any] | None) -> DevLoginConfig:
         config = config or {}
-        unknown = set(config) - {"token_lifetime_ms", "dm_rules"}
+        unknown = set(config) - {"token_lifetime_ms", "dm_rules", "address_limits"}
         if unknown:
             raise ValueError(f"unknown usir_synapse_dev options: {sorted(unknown)}")
         rules = config.get("dm_rules", {})
@@ -235,6 +257,9 @@ class DevLoginModule:
             raise ValueError(f"dm_rules takes {list(DM_RULE_NAMES)}, each true or false")
         if not all(isinstance(value, bool) for value in rules.values()):
             raise ValueError(f"dm_rules takes {list(DM_RULE_NAMES)}, each true or false")
+        address_limits = config.get("address_limits", True)
+        if not isinstance(address_limits, bool):
+            raise ValueError("address_limits is true or false")
         defaults = DmRules()
         lifetime = config.get("token_lifetime_ms", DEFAULT_TOKEN_LIFETIME_MS)
         if (
@@ -250,6 +275,7 @@ class DevLoginModule:
             token_lifetime_ms=lifetime,
             dm_rooms=rules.get("rooms", defaults.rooms),
             dm_two_person=rules.get("two_person", defaults.two_person),
+            address_limits=address_limits,
         )
 
 

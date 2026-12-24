@@ -51,8 +51,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: core-test-${{ hashFiles('core/rust-toolchain.toml') }}-
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       # Docker Hub rejects the runners' own credentials at times; its images
       # come anonymously and through Google's mirror of it (see the script).
       - name: pull Docker Hub images anonymously through mirror.gcr.io
@@ -67,10 +67,10 @@ jobs:
       - name: build the tests and the library, and start the dev environment meanwhile
         id: ready
         # The core library for the app in the same build as the tests: on its own it has other
-        # features, and the Matrix SDK would be compiled once more.
+        # features and another profile, and the Matrix SDK would be compiled once more.
         run: |
           tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
-          (cd core && cargo build --workspace --locked --features usir-matrix/devserver --lib --test devserver) || built=$?
+          (cd core && cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib --test devserver) || built=$?
           wait $! || started=$?
           cat "$RUNNER_TEMP/up.log"
           exit $(( ${built:-0} | ${started:-0} ))
@@ -81,9 +81,10 @@ jobs:
           key: ${{ steps.directory.outputs.cache-primary-key }}
       - name: test against the development server
         working-directory: core
-        # Each crate's tests, also after another crate's have failed: they
-        # belong to different work packages.
-        run: cargo test --workspace --locked --no-fail-fast --features usir-matrix/devserver --test devserver
+        # Two crates' tests at once: they wait for the server much of the time. Each
+        # crate's tests run, also after another crate's have failed: they belong to
+        # different work packages.
+        run: ../tools/ci/cargo_test.py 2 --workspace --locked --features usir-matrix/devserver --test devserver
       # WP7: signs up by email and with a new key, goes through the three tabs and logs out.
       - uses: actions/cache/restore@v6
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
