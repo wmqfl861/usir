@@ -112,6 +112,58 @@ void main() {
       }
     });
 
+    test('a picture is added to the photos under its name', () async {
+      answer = (_) => true;
+      expect(
+        await services().savePicture('/cache/1', name: '../a.png'),
+        isTrue,
+      );
+      expect(calls.last.arguments, {'path': '/cache/1', 'name': '_._a.png'});
+
+      answer = (_) => false;
+      expect(await services().savePicture('/cache/1', name: 'a.png'), isFalse);
+    });
+
+    test('another app opens a file under its name', () async {
+      final phone = services();
+      final path = await phone.newFile();
+      File(path).writeAsStringSync('a report');
+      answer = (call) {
+        final opened = File(call.arguments as String);
+        expect(opened.path, startsWith('${cache.path}/handed/opened/'));
+        expect(opened.path, endsWith('/_._Report.pdf'));
+        expect(opened.readAsStringSync(), 'a report');
+        return true;
+      };
+      expect(await phone.openFile(path, name: '../Report.pdf'), isTrue);
+      final opened = File(calls.single.arguments as String);
+      // The page may take the same path for another file.
+      expect(File(path).existsSync(), isFalse);
+      expect(opened.existsSync(), isTrue);
+
+      await services().newFile();
+      expect(opened.existsSync(), isFalse);
+    });
+
+    test('a file that no app opens stays where it was', () async {
+      final phone = services();
+      final path = await phone.newFile();
+      File(path).writeAsStringSync('a report');
+      answer = (_) => false;
+      expect(await phone.openFile(path, name: 'a.apk'), isFalse);
+      expect(File(path).readAsStringSync(), 'a report');
+
+      await phone.deleteFile(path);
+      await expectLater(
+        phone.openFile(path, name: 'a.pdf'),
+        throwsA(
+          isA<UsirError>()
+              .having((e) => e.code, 'code', SystemErrorCodes.fileUnreadable)
+              .having((e) => e.message, 'message', isNot(contains(path))),
+        ),
+      );
+    });
+
     test('the user chooses a picture, or closes the picker', () async {
       answer = (_) => Uint8List.fromList([1, 2, 3]);
       expect(await services().pickPicture(limit: 100), [1, 2, 3]);
@@ -193,6 +245,7 @@ void main() {
           () => phone.pickPicture(limit: 1),
           () => phone.pickPictures(most: 1),
           () => phone.keepFile('/cache/1', name: 'a'),
+          () => phone.savePicture('/cache/1', name: 'a'),
         ]) {
           await expectLater(copy(), throwsA(failure));
         }

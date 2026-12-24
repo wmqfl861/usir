@@ -6,8 +6,9 @@ import '../../core_api/generated/api/error.dart';
 import 'l10n/common_localizations.dart';
 
 /// Error codes of the core library that mean the same in every part of the
-/// app (`usir_types::error::codes` and `usir_types::archive::codes`); the
-/// codes of the servers are in `UsirErrorCodes`.
+/// app (`usir_types::error::codes`, `usir_types::archive::codes` and
+/// `usir_types::secret_store::codes`); the codes of the servers are in
+/// `UsirErrorCodes`.
 abstract final class CoreErrorCodes {
   /// The operation did not finish in time.
   static const timeout = 'USIR_CLIENT_TIMEOUT';
@@ -30,6 +31,13 @@ abstract final class CoreErrorCodes {
   /// Not of the core library but of the phone, which could not write a file
   /// (`SystemErrorCodes`).
   static const fileNotWritten = 'USIR_APP_FILE_NOT_WRITTEN';
+
+  /// The phone is locked, and a secret can only be read once the user has
+  /// unlocked it.
+  static const secretLocked = 'USIR_SECRET_STORE_LOCKED';
+
+  /// A secret on this phone is lost for good.
+  static const secretLost = 'USIR_SECRET_STORE_LOST';
 }
 
 /// What to tell the user about [error], from its code where that means the
@@ -64,6 +72,10 @@ String errorText(BuildContext context, UsirError error) {
       return texts.commonErrorArchiveBusy;
     case CoreErrorCodes.fileNotWritten:
       return texts.commonErrorFileNotWritten;
+    case CoreErrorCodes.secretLocked:
+      return texts.commonErrorPhoneLocked;
+    case CoreErrorCodes.secretLost:
+      return texts.commonErrorSecretLost;
   }
   final wait = retryAfter(error);
   return switch (error.kind) {

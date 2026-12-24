@@ -20,7 +20,9 @@ tokio = { workspace = true, features = ["rt"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 async-trait.workspace = true
+core-foundation.workspace = true
 security-framework.workspace = true
+security-framework-sys.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [lints]

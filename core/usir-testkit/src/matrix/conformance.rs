@@ -44,8 +44,9 @@
 //! [`rotation`], those of the keys in a backup file in [`backup_file`],
 //! those of the rooms of a community in [`community`], those of the
 //! registrations and the rules for push in [`push`], those of nudges in
-//! [`nudges`], and those of a server that shows an identity from before a
-//! reset in [`replaced_identity`]. The
+//! [`nudges`], those of verifying a new device with an old one in
+//! [`verification`], and those of a server that shows an identity from before
+//! a reset in [`replaced_identity`]. The
 //! last ones and [`false_creations_are_found_out`] need a server that answers
 //! what the test wants ([`MatrixHarness::new_deceivable_account`]): the real
 //! client has one in front of Synapse, which neither takes earlier public
@@ -85,6 +86,7 @@ mod push;
 mod replaced_identity;
 mod rotation;
 mod syncs;
+mod verification;
 
 pub use backup_file::*;
 pub use community::*;
@@ -95,6 +97,7 @@ pub use push::*;
 pub use replaced_identity::*;
 pub use rotation::*;
 pub use syncs::*;
+pub use verification::*;
 
 /// One logged-in device of a test account.
 pub struct TestAccount {
@@ -168,10 +171,6 @@ pub trait MatrixHarness: Send + Sync {
     /// The server changes the global account data `event_type` of
     /// `account`, as a dishonest one could.
     async fn put_account_data(&self, account: &TestAccount, event_type: &str, content: Value);
-
-    /// `account` takes the name `name` in its global profile
-    /// (`PUT /profile/{user}/displayname`).
-    async fn set_global_name(&self, account: &TestAccount, name: &str);
 
     /// Another app of `account` switches the push rule of `kind` with the
     /// name `id` off (`PUT /pushrules/global/{kind}/{id}/enabled`); the
@@ -375,6 +374,7 @@ macro_rules! matrix_conformance_tests {
             accounts_learn_of_their_own_bans,
             new_devices_learn_of_removals_and_bans,
             room_state_lists_every_state_event,
+            everybody_reads_the_name_of_an_account,
             accounts_show_as_they_like_in_each_room,
             a_new_global_name_covers_the_ones_set_in_rooms,
             accounts_outside_a_room_set_nothing_there,
@@ -414,6 +414,17 @@ macro_rules! matrix_conformance_tests {
             restores_take_an_earlier_version_only_while_the_current_one_is_empty,
             restores_take_earlier_message_indexes,
             restored_room_keys_count_as_unseen,
+            a_new_phone_gets_the_keys_from_the_old_one,
+            different_emoji_give_nothing_away,
+            verifications_can_be_ended_at_every_step,
+            phones_that_cannot_give_the_keys_are_not_asked,
+            requests_at_the_same_time_end_each_other,
+            another_request_takes_the_place_of_the_first,
+            a_phone_that_was_off_hears_of_the_request,
+            a_request_does_not_wait_forever,
+            a_pause_ends_a_verification,
+            recovering_ends_a_verification,
+            an_app_that_stops_loses_its_verification,
             the_ids_of_rooms_prove_their_creation,
             false_creations_are_found_out,
             only_members_of_the_space_get_room_keys,
@@ -2426,13 +2437,48 @@ fn named(name: &str) -> RoomProfile {
     }
 }
 
+/// Takes `name` in the global profile of `account`.
+async fn take_name(account: &TestAccount, name: &str) {
+    let taken = account.matrix.set_global_name(Some(name)).await;
+    taken.expect("take another name");
+}
+
+/// An account takes a name, which everybody reads in its profile, and puts it
+/// down again. One that is too long is refused and changes nothing.
+pub async fn everybody_reads_the_name_of_an_account(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let name = async || {
+        let name = bob.matrix.profile_field(&alice.user_id, "displayname").await;
+        name.expect("read the name")
+    };
+
+    let longest = "字".repeat(256);
+    for taken in ["爱丽丝", &longest] {
+        take_name(&alice, taken).await;
+        assert_eq!(name().await, Some(json!(taken)));
+    }
+    let refused = alice.matrix.set_global_name(Some(&format!("{longest}字"))).await;
+    assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
+    assert_eq!(name().await, Some(json!(longest)));
+
+    for none in [None, Some("")] {
+        take_name(&alice, "爱丽丝").await;
+        let put_down = alice.matrix.set_global_name(none).await;
+        put_down.expect("put the name down");
+        assert_eq!(name().await, None, "{none:?}");
+    }
+    let again = alice.matrix.set_global_name(None).await;
+    again.expect("without a name already");
+}
+
 /// An account shows in each room as it likes, also in one that it came into
 /// by a restricted join rule. What it does not set there is what its global
 /// profile says, and the same again makes no new event.
 pub async fn accounts_show_as_they_like_in_each_room(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
     let bob = harness.new_account().await;
-    harness.set_global_name(&bob, "小鲍").await;
+    take_name(&bob, "小鲍").await;
     let space = plain_room(&alice, Vec::new()).await;
     let rule = json!({
         "join_rule": "restricted",
@@ -2486,7 +2532,7 @@ pub async fn accounts_show_as_they_like_in_each_room(harness: &dyn MatrixHarness
 /// them again.
 pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
-    harness.set_global_name(&alice, "爱丽丝").await;
+    take_name(&alice, "爱丽丝").await;
     let one = plain_room(&alice, Vec::new()).await;
     let other = plain_room(&alice, Vec::new()).await;
     sync_until(harness, &alice, "the rooms", |item| {
@@ -2503,7 +2549,7 @@ pub async fn a_new_global_name_covers_the_ones_set_in_rooms(harness: &dyn Matrix
     })
     .await;
 
-    harness.set_global_name(&alice, "爱丽丝二").await;
+    take_name(&alice, "爱丽丝二").await;
     let mut covered = BTreeSet::new();
     for _ in 0..harness.max_syncs() {
         let items = alice.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
@@ -3933,14 +3979,14 @@ async fn recovered_device(harness: &dyn MatrixHarness, account: &TestAccount, se
     device
 }
 
-/// Syncs `account` until it sees `device`, a new one of the same account,
-/// cross-signed: its next message, also one in a session that it has used
-/// before, then gives that device the room key from there on.
+/// Syncs `account` until it sees `device`, a new one of its own account or of
+/// another one, cross-signed: its next message, also one in a session that it
+/// has used before, then gives that device the room key from there on.
 async fn sees_signed(harness: &dyn MatrixHarness, account: &TestAccount, device: &TestAccount) {
     let device_id = device.device_id();
     for _ in 0..harness.max_syncs() {
         account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
-        let devices = account.matrix.devices(&account.user_id).await.expect("devices");
+        let devices = account.matrix.devices(&device.user_id).await.expect("devices");
         if devices
             .iter()
             .any(|d| d.device_id == device_id && d.signed_by.is_some())

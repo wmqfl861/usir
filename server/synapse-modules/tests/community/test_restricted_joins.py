@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""``community.restricted_joins``: Synapse finds the same users who may invite among fewer
-member events."""
+"""``community.restricted_joins``: who stands for a join is whoever created the room, and
+otherwise Synapse finds the same users who may invite among fewer member events."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,7 +14,7 @@ from synapse.events import make_event_from_dict
 from synapse.handlers.room_member import get_users_which_can_issue_invite
 
 from usir_synapse.common.testing import resolve
-from usir_synapse.community.restricted_joins import relevant
+from usir_synapse.community.restricted_joins import install, relevant
 
 HS1, HS2 = "hs1.usir.test", "hs2.usir.test"
 SERVICE = f"@usir-service:{HS1}"
@@ -103,3 +104,53 @@ def test_the_state_stays_whole_where_any_member_may_count(
 ) -> None:
     whole = state(levels, version, **create)
     assert reduced(whole) == whole
+
+
+def stands_for(whole: dict[tuple[str, str], Any], *, on: str = HS1) -> tuple[str, int]:
+    """Who stands for a join, by what a server puts in the place of Synapse's choice, and
+    among how many events Synapse chose, if it did."""
+    ids = {key: f"${i}" for i, key in enumerate(whole)}
+    by_id = {ids[key]: event for key, event in whole.items()}
+    searched = 0
+
+    async def get_event(event_id: str) -> Any:
+        return by_id[event_id]
+
+    async def who_could_invite(room_id: str, state_ids: dict[tuple[str, str], str]) -> str:
+        nonlocal searched
+        searched = len(state_ids)
+        return "whom Synapse finds"
+
+    auth = SimpleNamespace(get_user_which_could_invite=who_could_invite)
+    hs = SimpleNamespace(
+        get_datastores=lambda: SimpleNamespace(main=SimpleNamespace(get_event=get_event)),
+        get_room_member_handler=lambda: SimpleNamespace(_should_perform_remote_join=None),
+        get_event_auth_handler=lambda: auth,
+        is_mine_id=lambda user_id: user_id.endswith(f":{on}"),
+    )
+    install(SimpleNamespace(_hs=hs))
+    return resolve(auth.get_user_which_could_invite(f"!room:{HS1}", ids)), searched
+
+
+def test_the_account_that_created_the_channel_stands_for_a_join() -> None:
+    """Its power never goes away; that of the owner and the admins may."""
+    assert stands_for(state(CHANNEL)) == (SERVICE, 0)
+
+
+@pytest.mark.parametrize(
+    "case", ["of another server", "gone", "never there", "an older room", "no room"]
+)
+def test_otherwise_it_is_whom_synapse_finds(case: str) -> None:
+    version = RoomVersions.V11 if case == "an older room" else RoomVersions.V12
+    whole = state(CHANNEL, version)
+    here = ("m.room.member", SERVICE)
+    if case == "gone":
+        whole[here] = SimpleNamespace(membership="leave")
+    elif case == "never there":
+        del whole[here]
+    elif case == "no room":
+        del whole["m.room.create", ""]
+    who, searched = stands_for(whole, on=HS2 if case == "of another server" else HS1)
+    assert who == "whom Synapse finds"
+    # Still among few of the members.
+    assert 0 < searched <= (len(whole) if case == "no room" else 5)

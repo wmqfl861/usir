@@ -2,13 +2,15 @@
 
 //! The self-check of an app build (G0 item 6): SQLCipher, the SDK's stores,
 //! WebRTC and the phone's secret store, each used once on the device, and on
-//! request one HTTPS request to a homeserver. Leaves nothing behind.
+//! request one HTTPS request to a homeserver. Leaves nothing behind but two
+//! secrets, for the next self-check.
 
 use std::fs;
 use std::path::Path;
 
 use usir_core::{OsRng, SystemClock, install_tls_provider};
-use usir_types::{Clock, Result, Rng, SecretBytes, SecretStore, Timestamp, UsirError};
+use usir_types::secret_store::codes;
+use usir_types::{Clock, Result, Rng, SecretAccess, SecretBytes, SecretStore, Timestamp, UsirError};
 
 pub use crate::api::selfcheck::SelfcheckReport;
 
@@ -92,23 +94,62 @@ fn secret_store() -> Option<std::sync::Arc<dyn SecretStore>> {
     None
 }
 
-/// Stores a secret as long as the archive's key, replaces it and deletes it,
-/// and reads what is there after each step. A step that fails leaves no
-/// secret either.
+/// Two secrets that stay in the store from one self-check to the next, one
+/// for each [`SecretAccess`]. What is in them everybody may know.
+const KEPT: [(&str, SecretAccess); 2] = [
+    ("selfcheck.after_first_unlock", SecretAccess::AfterFirstUnlock),
+    ("selfcheck.while_unlocked", SecretAccess::WhileUnlocked),
+];
+
+/// Checks the phone's secret store. On the way it finds out whether the
+/// secrets of the last self-check are still there, however the user has
+/// updated the phone or changed its screen lock since then.
 async fn check_secrets(store: &dyn SecretStore) -> Result<()> {
+    let kept = SecretBytes::new((0..48).collect());
+    for (name, access) in KEPT {
+        match store.get(name).await {
+            Ok(Some(secret)) if secret == kept => {}
+            // The first self-check since the app was installed.
+            Ok(None) => store.put_with_access(name, kept.clone(), access).await?,
+            // The next one finds it in order again.
+            Ok(Some(_)) => {
+                store.delete(name).await?;
+                return Err(wrong(name));
+            }
+            Err(e) => {
+                if e.code == codes::LOST {
+                    store.delete(name).await?;
+                }
+                return Err(e);
+            }
+        }
+    }
+    check_changes(store).await
+}
+
+/// Stores a secret as long as the archive's key, replaces it by others with
+/// one access and the other, and deletes it, and reads what is there after
+/// each step. A step that fails leaves no secret either.
+async fn check_changes(store: &dyn SecretStore) -> Result<()> {
     const NAME: &str = "selfcheck";
     let expect = async |step: &str, secret: Option<&SecretBytes>| {
         if store.get(NAME).await?.as_ref() == secret {
             return Ok(());
         }
-        Err(UsirError::internal(format!("selfcheck secrets: wrong after {step}")))
+        Err(wrong(step))
     };
     let stored: Result<()> = async {
         let mut bytes = [0u8; 48];
-        for step in ["storing", "replacing"] {
+        for (step, access) in [
+            ("storing", SecretAccess::AfterFirstUnlock),
+            ("replacing", SecretAccess::AfterFirstUnlock),
+            ("a stricter access", SecretAccess::WhileUnlocked),
+            ("replacing a strict one", SecretAccess::WhileUnlocked),
+            ("the usual access again", SecretAccess::AfterFirstUnlock),
+        ] {
             OsRng.fill_bytes(&mut bytes);
             let secret = SecretBytes::new(bytes.to_vec());
-            store.put(NAME, secret.clone()).await?;
+            store.put_with_access(NAME, secret.clone(), access).await?;
             expect(step, Some(&secret)).await?;
         }
         Ok(())
@@ -119,6 +160,10 @@ async fn check_secrets(store: &dyn SecretStore) -> Result<()> {
     deleted?;
     expect("deleting", None).await?;
     store.delete(NAME).await
+}
+
+fn wrong(what: &str) -> UsirError {
+    UsirError::internal(format!("selfcheck secrets: wrong after {what}"))
 }
 
 fn millis_since(clock: &SystemClock, start: Timestamp) -> u64 {
@@ -155,8 +200,8 @@ mod tests {
             Err(UsirError::internal("cannot be read"))
         }
 
-        async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
-            self.0.put(name, secret).await
+        async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
+            self.0.put_with_access(name, secret, access).await
         }
 
         async fn delete(&self, name: &str) -> Result<()> {
@@ -178,14 +223,36 @@ mod tests {
     }
 
     #[test]
-    fn the_check_of_the_secrets_leaves_none() {
-        let store = MemorySecretStore::new();
-        block_on(check_secrets(&store)).unwrap();
-        assert!(store.names().is_empty());
-
+    fn a_secret_that_cannot_be_read_does_not_stay() {
         let store = Unreadable::default();
-        let err = block_on(check_secrets(&store)).unwrap_err();
+        let err = block_on(check_changes(&store)).unwrap_err();
         assert!(err.to_string().contains("cannot be read"));
         assert!(store.0.names().is_empty());
+    }
+
+    #[test]
+    fn the_next_check_finds_the_secrets_of_the_last_one() {
+        let store = MemorySecretStore::new();
+        let check = || block_on(check_secrets(&store));
+        for _ in 0..2 {
+            check().unwrap();
+            assert_eq!(store.names(), KEPT.map(|(name, _)| name));
+        }
+        for (name, access) in KEPT {
+            assert_eq!(store.access(name), Some(access));
+
+            // It says so once, and starts anew.
+            store.lose(name);
+            assert_eq!(check().unwrap_err().code, codes::LOST);
+            check().unwrap();
+            block_on(store.put_with_access(name, SecretBytes::new(vec![1]), access)).unwrap();
+            assert!(check().unwrap_err().to_string().contains(name));
+            check().unwrap();
+        }
+
+        store.set_locked(true);
+        assert_eq!(check().unwrap_err().code, codes::LOCKED);
+        store.set_locked(false);
+        check().unwrap();
     }
 }

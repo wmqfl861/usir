@@ -411,8 +411,8 @@ impl FakeServer {
     }
 
     /// Test control: whether requests reach the server: those of this
-    /// interface, and those with which a device logs in and out and asks for
-    /// the list of the devices.
+    /// interface, and those with which a device logs in and out, asks for the
+    /// list of the devices and changes the name of the account.
     pub fn set_reachable(&self, reachable: bool) {
         self.matrix.set_reachable(reachable);
     }

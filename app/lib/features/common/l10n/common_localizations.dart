@@ -294,6 +294,18 @@ abstract class CommonLocalizations {
   /// **'聊天记录正在被占用，这次没有保存。请再试一次。'**
   String get commonErrorArchiveBusy;
 
+  /// Error: a secret can only be read while the phone is unlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才手机锁着，读不到存在手机里的密钥。请再试一次。'**
+  String get commonErrorPhoneLocked;
+
+  /// Error: a secret in the phone's secure storage is lost for good.
+  ///
+  /// In zh, this message translates to:
+  /// **'存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。'**
+  String get commonErrorSecretLost;
+
   /// Title of the dialog with the address of a web page that this phone cannot open.
   ///
   /// In zh, this message translates to:

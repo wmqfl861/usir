@@ -20,10 +20,16 @@
 		9B5D00012EFA100000C1D2E3 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9B5D00052EFA100000C1D2E3 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		9B5D00022EFA100000C1D2E3 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00062EFA100000C1D2E3 /* NotificationService.swift */; };
 		9B5D00212EFA100000C1D2E3 /* FileDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */; };
+		9B5D003B2EFA100000C1D2E3 /* FilePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */; };
+		9B5D003D2EFA100000C1D2E3 /* Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D003C2EFA100000C1D2E3 /* Photos.swift */; };
 		9B5D00232EFA100000C1D2E3 /* Links.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00222EFA100000C1D2E3 /* Links.swift */; };
 		9B5D00252EFA100000C1D2E3 /* NetworkChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00242EFA100000C1D2E3 /* NetworkChannel.swift */; };
 		9B5D00272EFA100000C1D2E3 /* ScreenCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00262EFA100000C1D2E3 /* ScreenCover.swift */; };
 		9B5D00292EFA100000C1D2E3 /* SystemChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00282EFA100000C1D2E3 /* SystemChannel.swift */; };
+		9B5D00332EFA100000C1D2E3 /* Camera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00322EFA100000C1D2E3 /* Camera.swift */; };
+		9B5D00352EFA100000C1D2E3 /* CameraChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00342EFA100000C1D2E3 /* CameraChannel.swift */; };
+		9B5D00372EFA100000C1D2E3 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00362EFA100000C1D2E3 /* Voice.swift */; };
+		9B5D00392EFA100000C1D2E3 /* VoiceChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5D00382EFA100000C1D2E3 /* VoiceChannel.swift */; };
 		9B5D002B2EFA100000C1D2E3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D002A2EFA100000C1D2E3 /* InfoPlist.strings */; };
 		9B5D002F2EFA100000C1D2E3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9B5D002E2EFA100000C1D2E3 /* Localizable.strings */; };
 /* End PBXBuildFile section */
@@ -96,10 +102,16 @@
 		9B5D00092EFA100000C1D2E3 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		9B5D000A2EFA100000C1D2E3 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDialogs.swift; sourceTree = "<group>"; };
+		9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
+		9B5D003C2EFA100000C1D2E3 /* Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Photos.swift; sourceTree = "<group>"; };
 		9B5D00222EFA100000C1D2E3 /* Links.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Links.swift; sourceTree = "<group>"; };
 		9B5D00242EFA100000C1D2E3 /* NetworkChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkChannel.swift; sourceTree = "<group>"; };
 		9B5D00262EFA100000C1D2E3 /* ScreenCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCover.swift; sourceTree = "<group>"; };
 		9B5D00282EFA100000C1D2E3 /* SystemChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemChannel.swift; sourceTree = "<group>"; };
+		9B5D00322EFA100000C1D2E3 /* Camera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Camera.swift; sourceTree = "<group>"; };
+		9B5D00342EFA100000C1D2E3 /* CameraChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraChannel.swift; sourceTree = "<group>"; };
+		9B5D00362EFA100000C1D2E3 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
+		9B5D00382EFA100000C1D2E3 /* VoiceChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceChannel.swift; sourceTree = "<group>"; };
 		9B5D002C2EFA100000C1D2E3 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		9B5D002D2EFA100000C1D2E3 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		9B5D00302EFA100000C1D2E3 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -180,10 +192,16 @@
 				7884E8B12EC3CC0400C636F2 /* PhoneChannel.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				9B5D00202EFA100000C1D2E3 /* FileDialogs.swift */,
+				9B5D003A2EFA100000C1D2E3 /* FilePreview.swift */,
+				9B5D003C2EFA100000C1D2E3 /* Photos.swift */,
 				9B5D00222EFA100000C1D2E3 /* Links.swift */,
 				9B5D00242EFA100000C1D2E3 /* NetworkChannel.swift */,
 				9B5D00262EFA100000C1D2E3 /* ScreenCover.swift */,
 				9B5D00282EFA100000C1D2E3 /* SystemChannel.swift */,
+				9B5D00322EFA100000C1D2E3 /* Camera.swift */,
+				9B5D00342EFA100000C1D2E3 /* CameraChannel.swift */,
+				9B5D00362EFA100000C1D2E3 /* Voice.swift */,
+				9B5D00382EFA100000C1D2E3 /* VoiceChannel.swift */,
 				9B5D002A2EFA100000C1D2E3 /* InfoPlist.strings */,
 				9B5D002E2EFA100000C1D2E3 /* Localizable.strings */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -386,10 +404,16 @@
 				7884E8B22EC3CC0700C636F2 /* PhoneChannel.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				9B5D00212EFA100000C1D2E3 /* FileDialogs.swift in Sources */,
+				9B5D003B2EFA100000C1D2E3 /* FilePreview.swift in Sources */,
+				9B5D003D2EFA100000C1D2E3 /* Photos.swift in Sources */,
 				9B5D00232EFA100000C1D2E3 /* Links.swift in Sources */,
 				9B5D00252EFA100000C1D2E3 /* NetworkChannel.swift in Sources */,
 				9B5D00272EFA100000C1D2E3 /* ScreenCover.swift in Sources */,
 				9B5D00292EFA100000C1D2E3 /* SystemChannel.swift in Sources */,
+				9B5D00332EFA100000C1D2E3 /* Camera.swift in Sources */,
+				9B5D00352EFA100000C1D2E3 /* CameraChannel.swift in Sources */,
+				9B5D00372EFA100000C1D2E3 /* Voice.swift in Sources */,
+				9B5D00392EFA100000C1D2E3 /* VoiceChannel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
