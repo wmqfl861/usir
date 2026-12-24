@@ -85,7 +85,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1719178464;
+  int get rustContentHash => 811126314;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1126,6 +1126,8 @@ abstract class RustLibApi extends BaseApi {
   PushApi crateApiAppUsirAppPush({required UsirApp that});
 
   ReportsApi crateApiAppUsirAppReports({required UsirApp that});
+
+  Future<void> crateApiAppUsirAppRestInBackground({required UsirApp that});
 
   SecurityApi crateApiAppUsirAppSecurity({required UsirApp that});
 
@@ -10214,6 +10216,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "UsirApp_reports", argNames: ["that"]);
 
   @override
+  Future<void> crateApiAppUsirAppRestInBackground({required UsirApp that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerUsirApp(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 236,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAppUsirAppRestInBackgroundConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppUsirAppRestInBackgroundConstMeta =>
+      const TaskConstMeta(
+        debugName: "UsirApp_rest_in_background",
+        argNames: ["that"],
+      );
+
+  @override
   SecurityApi crateApiAppUsirAppSecurity({required UsirApp that}) {
     return handler.executeSync(
       SyncTask(
@@ -10226,7 +10262,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 236,
+            funcId: 237,
           )!;
         },
         codec: SseCodec(
@@ -10260,7 +10296,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 237,
+              funcId: 238,
               port: port_,
             );
           },
@@ -10300,7 +10336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 238,
+            funcId: 239,
           )!;
         },
         codec: SseCodec(
@@ -10337,7 +10373,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 239,
+            funcId: 240,
           )!;
         },
         codec: SseCodec(
@@ -10370,7 +10406,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 240,
+            funcId: 241,
           )!;
         },
         codec: SseCodec(
@@ -10405,7 +10441,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 241,
+            funcId: 242,
             port: port_,
           );
         },
@@ -10440,7 +10476,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 242,
+            funcId: 243,
             port: port_,
           );
         },
@@ -30406,6 +30442,15 @@ class UsirAppImpl extends RustOpaque implements UsirApp {
   /// Reports to the operators of servers.
   ReportsApi reports() =>
       RustLib.instance.api.crateApiAppUsirAppReports(that: this);
+
+  /// The app is in the background, and the system is going to suspend it
+  /// soon. What is under way goes on for some seconds, and then everything
+  /// rests and nothing is written until the app is in the foreground again.
+  /// Answers once the system may suspend it: iOS ends an app that it
+  /// suspends in the middle of a write. In the foreground it answers at
+  /// once. The other systems need no such call.
+  Future<void> restInBackground() =>
+      RustLib.instance.api.crateApiAppUsirAppRestInBackground(that: this);
 
   /// Devices, verification, recovery and identity changes.
   SecurityApi security() =>

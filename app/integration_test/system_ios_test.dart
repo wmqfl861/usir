@@ -12,6 +12,7 @@
 // and puts a file called usir-step-<number> into the app's directory for
 // temporary files once it has.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/main.dart' show openCore;
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
 import 'package:usir_app/platform/push.dart';
@@ -50,6 +52,52 @@ void main() {
     final link = system.openedLinks.first;
     await outside('open-link');
     expect(await link, 'usir://u#%E4%B8%80');
+  });
+
+  // Before the voice messages: the simulator suspends no app any more that has
+  // used the sound, also when that has given it back.
+  //
+  // The system ends an app that it suspends while that writes into its
+  // databases. The simulator suspends it too, but ends none.
+  phoneTest('the core library rests before the system suspends the app', (
+    tester,
+  ) async {
+    await openCore();
+
+    /// For how many seconds the app goes on once nobody sees it any more.
+    Future<int?> stayAway() async {
+      DateTime? left;
+      Duration? wentOn;
+      final lifecycle = AppLifecycleListener(
+        onPause: () => left ??= DateTime.now(),
+      );
+      var last = DateTime.now();
+      final timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        final now = DateTime.now();
+        if (left case final left?
+            when now.difference(last) > const Duration(seconds: 5)) {
+          wentOn ??= last.difference(left);
+        }
+        last = now;
+      });
+      await outside('stay-away');
+      timer.cancel();
+      lifecycle.dispose();
+      return wentOn?.inSeconds;
+    }
+
+    // Without BackgroundChannel.swift it is about two seconds. When nobody says
+    // that the app is done, the system waits for about 30.
+    bool isRight(int? seconds) =>
+        seconds != null && seconds >= 15 && seconds <= 22;
+    // Just after the simulator has started, the computer can be too busy for
+    // the app to do anything in time.
+    final wentOn = <int?>[];
+    while (wentOn.length < 3 && !wentOn.any(isRight)) {
+      wentOn.add(await stayAway());
+    }
+    debugPrint('went on for $wentOn seconds');
+    expect(isRight(wentOn.last), isTrue, reason: '$wentOn');
   });
 
   phoneTest('voice messages', (tester) async {

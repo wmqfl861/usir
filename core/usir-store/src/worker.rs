@@ -3,6 +3,7 @@
 //! Threads that own SQLite connections. SQLite blocks, so its calls never
 //! run on the caller's executor.
 
+use std::convert::Infallible;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -76,13 +77,35 @@ impl Workers {
             let _ = reply.send(result);
             spent
         });
-        self.jobs
-            .as_ref()
-            .and_then(|jobs| jobs.send(job).ok())
-            .ok_or_else(stopped)?;
+        self.hand_over(job)?;
         answer.await.unwrap_or_else(|_| Err(stopped()))
     }
+
+    /// Runs `job` on one of the threads, which then takes no other one until
+    /// the answer is dropped. What is handed over meanwhile waits.
+    pub(crate) async fn occupy(&self, job: impl FnOnce(&mut Connection) + Send + 'static) -> Result<Occupied> {
+        let (occupied, until_dropped) = channel::<Infallible>();
+        let (reply, answer) = oneshot::channel();
+        let job: Job = Box::new(move |conn| {
+            job(conn);
+            let _ = reply.send(());
+            let _ = until_dropped.recv();
+            false
+        });
+        self.hand_over(job)?;
+        answer.await.map_err(|_| stopped())?;
+        Ok(Occupied(occupied))
+    }
+
+    fn hand_over(&self, job: Job) -> Result<()> {
+        let taken = self.jobs.as_ref().and_then(|jobs| jobs.send(job).ok());
+        taken.ok_or_else(stopped)
+    }
 }
+
+/// One of the threads of [`Workers::occupy`] does nothing as long as this is
+/// here. Dropping the [`Workers`] waits for that.
+pub(crate) struct Occupied(#[expect(dead_code, reason = "it is there to be dropped")] Sender<Infallible>);
 
 impl Drop for Workers {
     /// Waits for the jobs that were handed over, then closes the

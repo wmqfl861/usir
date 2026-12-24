@@ -35,6 +35,7 @@ import UserNotifications
     SystemChannel.register(with: messenger)
     LinksChannel.shared.register(with: messenger)
     NetworkChannel.register(with: messenger)
+    BackgroundChannel.register(with: messenger)
     CameraChannel.register(with: messenger, textures: registrar.textures())
     VoiceChannel.register(with: messenger)
     PushChannel.shared.register(with: messenger)

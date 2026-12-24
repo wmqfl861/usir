@@ -2,12 +2,13 @@
 
 //! The sync loop for one login.
 
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
 use usir_types::clock::timeout;
 use usir_types::matrix::SyncItem;
-use usir_types::{ErrorKind, Result, Rng, Timestamp, UsirError};
+use usir_types::{DeviceId, ErrorKind, Result, Rng, Timestamp, UsirError};
 
 use super::modules::AtWork;
 use super::new_phone::Lookout;
@@ -35,6 +36,10 @@ const CATCH_UP: Duration = Duration::from_secs(10);
 /// How long the modules have for what the syncs have brought before others
 /// take their place.
 const SETTLED_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long after the app has left the screen the log of the archive is
+/// emptied.
+const TIDY_AFTER: Duration = Duration::from_secs(15);
 
 /// How far the syncs for a login have come.
 pub(super) struct Course {
@@ -85,11 +90,12 @@ impl Work {
             }
             match self.signals.stand(device) {
                 Stand::Over => return,
+                Stand::Suspended => return self.settle(at_work, SETTLED_WITHIN).await,
                 Stand::Resting => return self.catch_up(login, at_work).await,
                 Stand::Ready => {}
                 stand => {
                     self.show(stand.connection());
-                    self.signals.change(device).await;
+                    self.wait_for_change(device, at_work).await;
                     continue;
                 }
             }
@@ -148,6 +154,26 @@ impl Work {
                     }
                 }
             }
+        }
+    }
+
+    /// Waits as long as there is nothing to ask the server. Once the app has
+    /// been away for a while, what was deleted goes from the archive's file
+    /// as well, and a log that gets damaged takes nothing with it any more.
+    async fn wait_for_change(&mut self, device: &DeviceId, at_work: &AtWork) {
+        let is_away = !self.signals.is_in_front();
+        let archive = &at_work.modules().archive;
+        let tidy = async {
+            if is_away {
+                self.clock.sleep(TIDY_AFTER).await;
+                // The next time makes up for a failure.
+                let _ = archive.settle().await;
+            }
+            pending().await
+        };
+        tokio::select! {
+            () = self.signals.change(device) => {}
+            () = tidy => {}
         }
     }
 

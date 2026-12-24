@@ -28,13 +28,37 @@ impl Host {
     /// The app went to the foreground or the background. Nothing happens when
     /// it is there already.
     pub fn set_lifecycle(&self, state: LifecycleState) {
-        change(&self.lifecycle, state);
+        self.lifecycle.send_if_modified(|now| {
+            // An app that is being suspended is in the background as well.
+            let is_background = [state, *now] == [LifecycleState::Background, LifecycleState::Suspending];
+            let differs = *now != state && !is_background;
+            if differs {
+                *now = state;
+            }
+            differs
+        });
+    }
+
+    /// The system is about to suspend the app. Nothing happens when that is
+    /// in front again.
+    pub(crate) fn suspend(&self) {
+        self.lifecycle.send_if_modified(|now| {
+            let is_away = *now == LifecycleState::Background;
+            if is_away {
+                *now = LifecycleState::Suspending;
+            }
+            is_away
+        });
     }
 
     /// The phone has another network, or none. Nothing happens when it is the
     /// same.
     pub fn set_network(&self, state: NetworkState) {
-        change(&self.network, state);
+        self.network.send_if_modified(|now| {
+            let differs = *now != state;
+            *now = state;
+            differs
+        });
     }
 
     /// Follows [`AppLifecycle`] for whoever must not miss that it was another
@@ -67,14 +91,6 @@ impl Connectivity for Host {
     fn subscribe(&self) -> BoxStream<'static, NetworkState> {
         follow(self.network.subscribe())
     }
-}
-
-fn change<T: PartialEq>(state: &watch::Sender<T>, new: T) {
-    state.send_if_modified(|now| {
-        let differs = *now != new;
-        *now = new;
-        differs
-    });
 }
 
 /// The state now, then every change. Changes that come faster than they are
@@ -124,5 +140,25 @@ mod tests {
         drop(host);
         assert_eq!(lifecycle.next().now_or_never(), Some(None));
         assert_eq!(network.next().now_or_never(), Some(None));
+    }
+
+    #[test]
+    fn only_an_app_that_is_away_is_suspended_and_until_it_is_back() {
+        let host = Host::new(LifecycleState::Foreground, NetworkState::Wifi);
+        host.suspend();
+        assert_eq!(AppLifecycle::current(&host), LifecycleState::Foreground);
+
+        host.set_lifecycle(LifecycleState::Background);
+        host.suspend();
+        assert_eq!(AppLifecycle::current(&host), LifecycleState::Suspending);
+        let mut lifecycle = host.lifecycle();
+        lifecycle.mark_unchanged();
+        host.set_lifecycle(LifecycleState::Background);
+        host.suspend();
+        assert!(!lifecycle.has_changed().unwrap());
+        assert_eq!(AppLifecycle::current(&host), LifecycleState::Suspending);
+
+        host.set_lifecycle(LifecycleState::Foreground);
+        assert_eq!(AppLifecycle::current(&host), LifecycleState::Foreground);
     }
 }

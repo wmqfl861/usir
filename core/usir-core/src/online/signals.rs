@@ -37,6 +37,8 @@ impl Session {
 pub(super) enum Stand {
     /// The login is over, or the app closes.
     Over,
+    /// The system is suspending the app.
+    Suspended,
     /// Everything is to rest.
     Resting,
     /// The phone has no network.
@@ -53,7 +55,7 @@ impl Stand {
         match self {
             Self::Over => Connection::Idle,
             Self::NoNetwork => Connection::NoNetwork,
-            Self::Resting | Self::Background | Self::Ready => Connection::Connecting,
+            Self::Suspended | Self::Resting | Self::Background | Self::Ready => Connection::Connecting,
         }
     }
 }
@@ -101,17 +103,25 @@ impl Signals {
 
     /// How it stands with the login of `device` right now.
     pub(super) fn stand(&self, device: &DeviceId) -> Stand {
+        let lifecycle = *self.lifecycle.borrow();
         if !*self.open.borrow() || !self.account.borrow().is_logged_in_as(device) {
             Stand::Over
+        } else if lifecycle == LifecycleState::Suspending {
+            Stand::Suspended
         } else if *self.rests.borrow() {
             Stand::Resting
         } else if !self.has_network() {
             Stand::NoNetwork
-        } else if *self.lifecycle.borrow() == LifecycleState::Background {
+        } else if lifecycle == LifecycleState::Background {
             Stand::Background
         } else {
             Stand::Ready
         }
+    }
+
+    /// Whether the app is in front.
+    pub(super) fn is_in_front(&self) -> bool {
+        *self.lifecycle.borrow() == LifecycleState::Foreground
     }
 
     pub(super) fn has_network(&self) -> bool {
