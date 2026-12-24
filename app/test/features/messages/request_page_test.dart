@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
@@ -166,6 +167,22 @@ void main() {
     chats.peerErrors.clear();
     await tapOn(tester, key('request.accept'));
     expect(chats.chats.single.state, ChatState.active);
+  });
+
+  testWidgets('says that somebody else is in the chat', (tester) async {
+    final chats = MockChatsApi(
+      chats: [_request()],
+      peerErrors: {
+        ada: const UsirError(
+          kind: ErrorKind.forbidden,
+          code: 'USIR_DM_THIRD_ACCOUNT',
+          message: 'a private chat has two accounts',
+        ),
+      },
+    );
+    await pumpPage(tester, signedIn(chats), _page);
+    await tapOn(tester, key('request.accept'));
+    expect(find.textContaining('这段私聊里不只你们两个账号'), findsOneWidget);
   });
 
   testWidgets('says so when the request is withdrawn meanwhile', (

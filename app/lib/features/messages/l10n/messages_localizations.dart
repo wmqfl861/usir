@@ -531,6 +531,18 @@ abstract class MessagesLocalizations {
   /// **'你拉黑了对方，先取消拉黑才能私聊。'**
   String get messagesErrorBlocked;
 
+  /// Error: the operator of the user's server has blocked the server of the other person, or the two are not connected.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的服务器不和对方的服务器来往，所以不能和对方私聊。'**
+  String get messagesErrorServerBlocked;
+
+  /// Error of accepting a request: somebody has put a third account into the room of the chat, and the server of the user keeps them out of such rooms.
+  ///
+  /// In zh, this message translates to:
+  /// **'这段私聊里不只你们两个账号，你的服务器不让你加入。可以请对方重新发一次请求。'**
+  String get messagesErrorThirdAccount;
+
   /// Error: the peer does not exist or cannot be written to yet; the two look the same.
   ///
   /// In zh, this message translates to:
@@ -560,6 +572,12 @@ abstract class MessagesLocalizations {
   /// In zh, this message translates to:
   /// **'今天发出的私聊请求已经到了上限，请 {wait}后再试。'**
   String messagesErrorRequestLimit(String wait);
+
+  /// Error of conversationNudge: too many reminders to the same person within an hour. The placeholder is one of the commonWait texts.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时不能再叫对方了，请 {wait}后再试。对方一打开 App，消息就自动发出。'**
+  String messagesErrorNudgeLimit(String wait);
 
   /// Error: the chat is no longer in the state that the action needs.
   ///

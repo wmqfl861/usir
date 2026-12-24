@@ -57,6 +57,11 @@ String chatErrorText(BuildContext context, UsirError error) {
     UsirErrorCodes.dmRequestLimitExceeded => texts.messagesErrorRequestLimit(
       wait(const Duration(days: 1)),
     ),
+    UsirErrorCodes.dmNudgeLimitExceeded => texts.messagesErrorNudgeLimit(
+      wait(const Duration(hours: 1)),
+    ),
+    UsirErrorCodes.dmThirdAccount => texts.messagesErrorThirdAccount,
+    UsirErrorCodes.governanceServerBlocked => texts.messagesErrorServerBlocked,
     _ when error.kind == ErrorKind.notFound => texts.messagesErrorGone,
     _ => fileErrorText(context, error),
   };

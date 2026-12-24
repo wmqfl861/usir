@@ -194,6 +194,7 @@ Widget conversationPage(
   bool offersEveryone = false,
   Forward? onForward = _forwardNowhere,
   void Function(BuildContext context, MessageView message)? onReport,
+  Future<void> Function()? nudge,
 }) => UsirPage.custom(
   title: channel ? '活动' : 'Ada',
   body: ConversationView(
@@ -206,6 +207,7 @@ Widget conversationPage(
     offersEveryone: offersEveryone,
     onForward: onForward,
     onReport: onReport,
+    nudge: nudge == null ? null : (_) => nudge(),
     notices: notices,
   ),
 );

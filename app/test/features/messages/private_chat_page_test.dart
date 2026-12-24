@@ -36,14 +36,15 @@ MockUsirApp _core(
   SessionPhase phase = SessionPhase.signedIn,
   List<RoomAccount> others = const [],
   ContactIdentity? identity,
+  SendState sending = const SendState.delivered(),
 }) {
   final readOnly = phase == SessionPhase.readOnly;
   final chats = MockChatsApi(chats: [chat]);
   chats.conversations['chat'] = MockConversation(
     'chat',
     items: [
-      _message('1', 'Shall we go on Saturday?', outgoing: false),
-      _message('2', 'Yes, at seven.', outgoing: true),
+      _message('1', 'Shall we go on Saturday?'),
+      _message('2', 'Yes, at seven.', sending: sending),
     ],
     state: ConversationState(
       noSend: readOnly ? const NoSendReason.accountReadOnly() : null,
@@ -63,21 +64,25 @@ MockUsirApp _core(
   );
 }
 
-TimelineItem _message(String id, String text, {required bool outgoing}) =>
+/// A message of the peer, or with [sending] one of the user.
+TimelineItem _message(String id, String text, {SendState? sending}) =>
     TimelineItem.message(
       message: MessageView(
         messageId: id,
-        outgoing: outgoing,
+        outgoing: sending != null,
         sentAtMs: pictureTime
             .subtract(const Duration(minutes: 5))
             .millisecondsSinceEpoch,
         content: MessageContent.text(text: text, mentions: const []),
         mentionsMe: false,
-        sending: outgoing ? const SendState.delivered() : null,
-        path: MessagePath.direct,
+        sending: sending,
+        path: sending is SendState_Waiting ? null : MessagePath.direct,
         actions: const [MessageAction.quote],
       ),
     );
+
+/// The peer keeps messages off the server, and their phone is not there.
+const _waits = SendState.waiting(reason: WaitReason.peerChoice);
 
 /// The field for writing, and the line in its place.
 final _input = find.byType(InputBar);
@@ -129,6 +134,30 @@ void main() {
     page: () => _page,
     core: () => _core(chatWith(), phase: SessionPhase.readOnly),
   );
+
+  // A message that goes once the peer opens the app.
+  for (final (name, after) in [
+    ('chat_nudge', (WidgetTester tester) async {}),
+    (
+      'chat_nudged',
+      (tester) async {
+        await tapOn(tester, agree);
+        // Once the toast is gone from the lower edge.
+        await tester.pump(const Duration(seconds: 5));
+        await settle(tester);
+      },
+    ),
+  ]) {
+    pageGolden(
+      name,
+      page: () => _page,
+      core: () => _core(chatWith(), sending: _waits),
+      act: (tester) async {
+        await tapOn(tester, key('message.nudge'));
+        await after(tester);
+      },
+    );
+  }
 
   pageGolden('chat_gone', page: () => _page);
 
@@ -185,6 +214,27 @@ void main() {
     expect(_input, findsNothing);
     expect(find.textContaining('对方退出了这段私聊，你发的'), findsOneWidget);
     expect(find.text('Yes, at seven.'), findsOneWidget);
+  });
+
+  testWidgets('a reminder asks the peer to open the app', (tester) async {
+    final core = _core(chatWith(), sending: _waits);
+    await pumpPage(tester, core, _page);
+    Future<void> ask() async {
+      await tapOn(tester, key('message.nudge'));
+      await tapOn(tester, agree);
+    }
+
+    await ask();
+    expect(core.chatsApi.nudges.single.$1, ada);
+    expect(find.text('提醒发出去了'), findsOneWidget);
+
+    core.chatsApi.nudgesPerHour = 1;
+    await ask();
+    expect(core.chatsApi.nudges, hasLength(1));
+    expect(
+      find.text('暂时不能再叫对方了，请 60 分钟后再试。对方一打开 App，消息就自动发出。'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an error of the chat is told in its words', (tester) async {

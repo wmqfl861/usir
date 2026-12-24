@@ -18,7 +18,7 @@ class DirectoryLocalizationsEn extends DirectoryLocalizations {
   String get directoryEntry => 'Find communities or paste a link';
 
   @override
-  String get directoryField => 'Keywords, or a community\'s link';
+  String get directoryField => 'Keywords, or a community’s link';
 
   @override
   String get directoryClear => 'Clear';

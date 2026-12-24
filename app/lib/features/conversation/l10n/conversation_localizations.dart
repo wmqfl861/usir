@@ -411,6 +411,12 @@ abstract class ConversationLocalizations {
   /// **'看不到原来的消息'**
   String get conversationQuoteMissing;
 
+  /// What screen readers say for the message that another one answers, above that one. The name can be conversationMe or conversationPeer.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用{name}的话：{text}'**
+  String conversationQuoteRead(String name, String text);
+
   /// How a message travelled: straight from phone to phone.
   ///
   /// In zh, this message translates to:
@@ -536,6 +542,48 @@ abstract class ConversationLocalizations {
   /// In zh, this message translates to:
   /// **'继续等'**
   String get conversationKeepWaiting;
+
+  /// Button below the last message of a private chat that waits for the other phone: sends a reminder that asks the other person to open the app. The setting for it is meNudges.
+  ///
+  /// In zh, this message translates to:
+  /// **'叫对方上线'**
+  String get conversationNudge;
+
+  /// The same button once the user has done that, below conversationNudgedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'再叫一次'**
+  String get conversationNudgeAgain;
+
+  /// Title of the question that conversationNudge opens.
+  ///
+  /// In zh, this message translates to:
+  /// **'叫对方打开 App？'**
+  String get conversationNudgeAsk;
+
+  /// In that question.
+  ///
+  /// In zh, this message translates to:
+  /// **'这会给对方的手机发一条提醒，写明是你在叫，不带消息内容。提醒要经过服务器和手机系统的推送。对方可能关掉了这种提醒，响没响，App 也不知道。'**
+  String get conversationNudgeText;
+
+  /// The button of that question.
+  ///
+  /// In zh, this message translates to:
+  /// **'发提醒'**
+  String get conversationNudgeSend;
+
+  /// Shows for a moment. It is with the server; whether the other phone gets it, nobody learns.
+  ///
+  /// In zh, this message translates to:
+  /// **'提醒发出去了'**
+  String get conversationNudgeSent;
+
+  /// Below the message that waits, once the user has used conversationNudge.
+  ///
+  /// In zh, this message translates to:
+  /// **'{time} 叫过对方'**
+  String conversationNudgedAt(String time);
 
   /// Button that sends a message that waits.
   ///
