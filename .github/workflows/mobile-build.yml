@@ -5,9 +5,10 @@
 # evidence for G0, and a failure on main opens an issue for the integration
 # on-call.
 #
-# After a merge it is mostly the tests alone: 15 minutes for Android, 20 for
-# iOS. The packages come with them at night, by hand, and when a merge changes
-# how the app is packed or its dependencies (tools/ci/mobile-packages.sh).
+# After a merge it runs the tests alone. The packages take longer than all of
+# these, and what a change of the app or of the core library breaks shows up
+# in the tests. So the packages are built at night and by hand: whoever changes
+# how the app is packed starts a run on their branch before merging.
 #
 #   android  on an x86_64 emulator with KVM the self-check of the core
 #            library, the smoke test of the app on the mock core and the
@@ -40,8 +41,9 @@
 #
 # Runs are grouped per branch and never cancelled. GitHub keeps only the
 # newest queued run per group, so only the newest commit waits, and a merge to
-# main never cancels a manual run on another branch. The nightly run has its
-# own group: in that of main the next merge would take its place.
+# main never cancels a manual run on another branch. The runs with the packages
+# have their own group: in that of the tests the next merge would take their
+# place.
 
 name: mobile-build
 
@@ -57,8 +59,6 @@ on:
       - tools/ci/ios_simulator.py
       - tools/ci/device-test.sh
       - tools/ci/device-test-log.sh
-      - tools/ci/mobile-packages.sh
-      - tools/ci/app_licenses.py
       - tests/e2e/wp9/**
   schedule:
     - cron: "47 20 * * *"
@@ -70,17 +70,15 @@ on:
         options: [all, android, ios]
         default: all
       packages:
-        description: 也编安装包（iOS 是模拟器的包和不签名的真机构建），多半小时左右
+        description: 也编安装包（iOS 是模拟器的包和不签名的真机构建），多花半小时左右
         type: boolean
         default: true
 
 permissions:
   contents: read
-  # The earlier runs on main, to find the last one that passed.
-  actions: read
 
 concurrency:
-  group: mobile-build-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
+  group: mobile-build-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.packages) && '-packages' || '' }}
   cancel-in-progress: false
 
 defaults:
@@ -95,6 +93,7 @@ env:
   CARGO_NET_RETRY: "10"
   # The iOS version the app supports, Flutter 3.50's minimum.
   IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+  PACKAGES: ${{ github.event_name == 'schedule' || inputs.packages }}
 
 jobs:
   android:
@@ -105,13 +104,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
-      - &packages
-        id: packages
-        name: the packages too, or only the tests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WANTED: ${{ inputs.packages }}
-        run: tools/ci/mobile-packages.sh
       - name: toolchains, and the emulator meanwhile
         # Its camera looks at a QR code.
         timeout-minutes: 20
@@ -204,7 +196,7 @@ jobs:
         if: always()
         run: tools/ci/android-emulator.sh stop
       - name: release packages
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         working-directory: app
         run: |
           start=$(date +%s)
@@ -212,7 +204,7 @@ jobs:
           echo "- release packages (arm64-v8a, x86_64): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
           ls -l build/app/outputs/flutter-apk/
       - name: page size of the core library
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         # Android 15 devices can use 16 KB pages; every LOAD segment of the
         # library must be aligned to at least that.
         run: |
@@ -225,17 +217,17 @@ jobs:
             "$readelf" -lW "$lib" | awk '$1 == "LOAD" { print "  LOAD align", $NF }'
           done
       - name: what the core library needs in the packages
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         timeout-minutes: 5
         run: app/android/check_release.sh app/build/app/outputs/flutter-apk/app-*-release.apk
       - uses: actions/upload-artifact@v6
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         with:
           name: android-packages
           path: app/build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 14
       - name: measuring app
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         # For the testers, so for real phones only. After the upload above: it
         # takes the place of the app's package for arm64.
         timeout-minutes: 15
@@ -246,7 +238,7 @@ jobs:
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$RUNNER_TEMP/usir-measure-arm64-v8a.apk"
           echo "- measuring app (arm64-v8a): $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         with:
           name: measuring-app
           path: ${{ runner.temp }}/usir-measure-arm64-v8a.apk
@@ -265,7 +257,7 @@ jobs:
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: release the Gradle cache
-        if: github.ref == 'refs/heads/main' && steps.packages.outputs.packages == 'true' && steps.gradle.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && env.PACKAGES == 'true' && steps.gradle.outputs.cache-hit != 'true'
         # The daemon holds it open; its lock and clean-up files are not to be
         # copied (Gradle user guide, "Dependency Caching"), and the unpacked
         # Gradle does not need its archive.
@@ -275,7 +267,7 @@ jobs:
             ~/.gradle/wrapper/dists/*/*/*.zip
           du -sh ~/.gradle/caches/modules-2 ~/.gradle/wrapper/dists
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.packages.outputs.packages == 'true' && steps.gradle.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && env.PACKAGES == 'true' && steps.gradle.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -290,7 +282,6 @@ jobs:
     steps: &ios_steps
       - uses: actions/checkout@v6
       - run: tools/ci/runner-info.sh
-      - *packages
       - name: toolchains
         run: |
           (cd core && rustup toolchain install && rustc -vV)
@@ -307,7 +298,7 @@ jobs:
           key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: system libraries of the core library
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
         working-directory: core
         run: |
@@ -373,14 +364,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: simulator package
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         working-directory: app
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           flutter build ios --simulator --debug
           ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/Runner-simulator.zip"
       - name: device build without signing
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         working-directory: app
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
@@ -388,24 +379,24 @@ jobs:
           flutter build ios --release --no-codesign
           echo "- unsigned device build: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@v6
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         with:
           python-version: "3.13"
       - name: licenses of the pods
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
         run: |
           pip install -r tools/requirements.txt
           python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
       - uses: actions/upload-artifact@v6
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         with:
           name: ios-podfile-lock
           path: app/ios/Podfile.lock
           if-no-files-found: ignore
           retention-days: 14
       - uses: actions/upload-artifact@v6
-        if: steps.packages.outputs.packages == 'true'
+        if: env.PACKAGES == 'true'
         with:
           name: ios-simulator-package
           path: ${{ runner.temp }}/Runner-simulator.zip

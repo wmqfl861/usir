@@ -230,108 +230,13 @@ def test_the_ios_build_asks_twice_for_a_machine() -> None:
     assert set(jobs["report"]["needs"]) == set(jobs) - {"report"}
 
 
-PACKAGES = ROOT / "tools" / "ci" / "mobile-packages.sh"
-LOCK = """version = 4
-
-[[package]]
-name = "serde"
-version = "{serde}"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-
-[[package]]
-name = "usir-core"
-version = "0.0.0"
-dependencies = [
- {ours}
-]
-"""
-
-
-def _commit(repo: Path, path: str, text: str | None = None) -> str:
-    """Writes the text, or one character more, into the file and commits that. Returns the
-    commit."""
-    file = repo / path
-    file.parent.mkdir(parents=True, exist_ok=True)
-    before = file.read_text(encoding="utf-8") if file.exists() else ""
-    file.write_text(f"{before}." if text is None else text, encoding="utf-8")
-    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.org"]
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", path], check=True)
-    done = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
-    return done.stdout.strip()
-
-
-@pytest.mark.parametrize(
-    ("event", "passed", "wanted", "packages"),
-    [
-        # After a merge: what changed since the run that passed last, not only the merge.
-        ("push", "before the code", "", False),
-        ("push", "before the crates", "", True),
-        ("push", "before the packing", "", True),
-        # When nobody knows what the last run covered.
-        ("push", "", "", True),
-        ("push", "0" * 40, "", True),
-        ("schedule", "before the code", "", True),
-        ("workflow_dispatch", "before the code", "true", True),
-        ("workflow_dispatch", "before the packing", "false", False),
-    ],
-)
-def test_when_the_phones_packages_are_built(
-    tmp_path: Path, event: str, passed: str, wanted: str, packages: bool
-) -> None:
-    origin, clone = tmp_path / "origin", tmp_path / "clone"
-    subprocess.run(["git", "init", "-q", str(origin)], check=True)
-    # GitHub gives out any commit.
-    allow = ["config", "uploadpack.allowAnySHA1InWant", "true"]
-    subprocess.run(["git", "-C", str(origin), *allow], check=True)
-    commits = {}
-    _commit(origin, "core/Cargo.lock", LOCK.format(serde="1.0.227", ours='"serde",'))
-    commits["before the packing"] = _commit(origin, "app/lib/main.dart")
-    _commit(origin, "app/android/app/build.gradle.kts")
-    commits["before the crates"] = _commit(origin, "app/rust_builder/pubspec.yaml")
-    lock = LOCK.format(serde="1.0.228", ours='"serde",')
-    commits["before the code"] = _commit(origin, "core/Cargo.lock", lock)
-    _commit(origin, "core/usir-core/src/lib.rs")
-    _commit(origin, "core/Cargo.lock", lock.replace('"serde",', '"serde",\n "usir-types",'))
-    # As actions/checkout does it: the last commit only.
-    subprocess.run(["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)], check=True)
-
-    gh = tmp_path / "gh"
-    gh.write_text("#!/bin/sh\necho \"$PASSED\"\n", encoding="utf-8")
-    gh.chmod(0o755)
-    output = tmp_path / "output"
-    subprocess.run(
-        [str(PACKAGES)],
-        cwd=clone,
-        env={
-            "PATH": f"{tmp_path}:/usr/bin:/bin",
-            "PASSED": commits.get(passed, passed),
-            "WANTED": wanted,
-            "GITHUB_EVENT_NAME": event,
-            "GITHUB_REPOSITORY": "o/r",
-            "GITHUB_OUTPUT": str(output),
-            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-        },
-        check=True,
-    )
-    assert output.read_text(encoding="utf-8") == f"packages={'true' if packages else 'false'}\n"
-
-
-def test_what_says_how_the_app_is_packed_is_there() -> None:
-    """A file that has moved would no longer have the packages built."""
-    listed = re.search(r"^PACKED_BY=\((.*?)^\)", PACKAGES.read_text(encoding="utf-8"), re.S | re.M)
-    paths = [line.split("#")[0].strip() for line in listed.group(1).splitlines()]
-    assert "app/android" in paths
-    assert [path for path in paths if path and not (ROOT / path).exists()] == []
-
-
 def test_only_a_build_of_the_packages_keeps_what_gradle_downloads() -> None:
     """Its cache goes by the files that ask for the downloads, and is never written again: what
     the first run did not need, all later ones would download."""
     steps = _mobile_build()["android"]["steps"]
     saves = [step for step in steps if step.get("uses", "").startswith("actions/cache/save@")]
     (gradle,) = (step for step in saves if "~/.gradle/" in step["with"]["path"])
-    assert "steps.packages.outputs.packages == 'true'" in gradle["if"]
+    assert "env.PACKAGES == 'true'" in gradle["if"]
 
 
 def _told(args: list[str]) -> str:
