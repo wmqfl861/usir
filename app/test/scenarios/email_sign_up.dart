@@ -22,12 +22,23 @@ Future<void> emailSignUp(
   required String address,
   required Future<String> Function() code,
 }) async {
+  await firstStart(tester, core);
+  if (server != null) await chooseServer(tester, server);
+  await goOnWithEmail(tester, address: address, code: code);
+  await startUsing(tester);
+}
+
+/// Goes on with [address] on the first page: to its account, or to a new one.
+/// [code] gets the code from the message.
+Future<void> goOnWithEmail(
+  WidgetTester tester, {
+  required String address,
+  required Future<String> Function() code,
+}) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
   Future<void> type(String key, String text) =>
       typeWhenFound(tester, find.byKey(Key(key)), text);
 
-  await firstStart(tester, core);
-  if (server != null) await chooseServer(tester, server);
   await tap('welcome.email');
   await type('address.field', address);
   await tap('address.send');
@@ -35,5 +46,4 @@ Future<void> emailSignUp(
 
   // With its last digit the code goes off on its own.
   await type('code.field', await code());
-  await startUsing(tester);
 }
