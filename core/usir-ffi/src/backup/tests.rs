@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use usir_core::SystemClock;
+use usir_core::online::Connection;
 use usir_security::backup::codes as backup_codes;
 use usir_security::links::Site;
 use usir_testkit::archive::MemoryArchive;
@@ -18,6 +19,7 @@ use usir_types::matrix::codes as matrix_codes;
 use usir_types::{Clock as _, ErrorKind, MessageId, Rng, RoomId, UserId};
 
 use super::*;
+use crate::api::app::NetworkKind;
 use crate::api::backup::{BackupFile, BackupInfo};
 use crate::api::chats::ChatState;
 use crate::api::communities::{CommunitiesApi, NewCommunity};
@@ -466,7 +468,12 @@ async fn the_contacts_are_written_between_the_words_of_the_app() {
 #[tokio::test]
 async fn the_server_gives_back_the_keys() {
     let world = World::new();
-    let [old, _bob] = talk(&world).await;
+    let [old, bob] = talk(&world).await;
+    // The two may have a channel between them by now, and what goes through
+    // that has no key in the backup.
+    bob.core.set_network(NetworkKind::None);
+    let mut connection = bob.core.online.connection();
+    connection.wait_for(|now| *now == Connection::NoNetwork).await.unwrap();
     let security = SecurityApi::new(old.core.clone());
     security.set_recovery(PASSWORD.to_owned()).await.unwrap();
     let user = UserId::new(old.core.user_id().unwrap());
@@ -474,9 +481,13 @@ async fn the_server_gives_back_the_keys() {
     let chat = old.list().shows(|list| !list.is_empty()).await[0].chat_id.clone();
     old.send(&chat, "How are you?").await;
     let has_key = async {
-        while backup().count == 0 {
+        for _ in 0..2000 {
+            if backup().count > 0 {
+                return;
+            }
             SystemClock.sleep(Duration::from_millis(5)).await;
         }
+        panic!("the key does not get into the backup");
     };
     world.meanwhile(Duration::from_millis(100), has_key).await;
 
