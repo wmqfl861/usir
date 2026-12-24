@@ -592,9 +592,11 @@ async fn a_deleted_account_says_so() {
             account.log_out(true).await.unwrap();
         }
         let before = stands(&account);
-        account.deleted_at_server(&by_mail(BOB)).await.unwrap();
+        let bob = world.grant(BOB).await.user_id;
+        account.deleted_at_server(&bob).await.unwrap();
         assert_eq!(stands(&account), before);
-        account.deleted_at_server(&by_mail(ALICE)).await.unwrap();
+        let alice = account.state().account.unwrap().user_id;
+        account.deleted_at_server(&alice).await.unwrap();
         assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
         phone.close(account).await;
         let account = phone.open().await;

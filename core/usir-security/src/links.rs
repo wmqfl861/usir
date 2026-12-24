@@ -15,8 +15,10 @@ pub mod entry;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use usir_types::constants::{LINK_SCHEME, WEBSITE_DOMAIN};
+use url::form_urlencoded;
+use usir_types::constants::{APPLE_SERVICES_ID, GOOGLE_WEB_CLIENT_ID, LINK_SCHEME, WEBSITE_DOMAIN};
 use usir_types::matrix::DeviceTarget;
+use usir_types::server_api::LoginService;
 use usir_types::transport::{LocalInvite, LocalKey, LocalPublicKey, local_address_allowed};
 use usir_types::{DeviceId, ErrorKind, UserId, UsirError};
 use zeroize::Zeroizing;
@@ -378,6 +380,36 @@ impl Site<'_> {
     /// The callback address of a third-party login in the browser.
     pub fn oidc_redirect_uri(&self) -> String {
         format!("https://{}/oidc", self.website_domain)
+    }
+
+    /// The page of `service` in the browser on which the user logs in there.
+    /// What it answers comes back to [`Self::oidc_redirect_uri`] as an
+    /// [`OidcCallback`]: an identity token with this `nonce` (oidc-nonce.md),
+    /// and `state`, which is [`STATE_BYTES`] random bytes in base64url.
+    pub fn login_page(&self, service: LoginService, nonce: &str, state: &str) -> String {
+        let (page, client_id) = match service {
+            LoginService::Google => ("https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_WEB_CLIENT_ID),
+            LoginService::Apple => ("https://appleid.apple.com/auth/authorize", APPLE_SERVICES_ID),
+        };
+        let asked: &[(&str, &str)] = match service {
+            LoginService::Google => &[
+                ("response_type", "id_token"),
+                ("scope", "openid email"),
+                // Also when they have only one account there, or have been
+                // here before.
+                ("prompt", "select_account"),
+            ],
+            LoginService::Apple => &[("response_type", "code id_token"), ("response_mode", "fragment")],
+        };
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query
+            .append_pair("client_id", client_id)
+            .append_pair("redirect_uri", &self.oidc_redirect_uri())
+            .extend_pairs(asked)
+            .append_pair("nonce", nonce)
+            .append_pair("state", state);
+        // A space is "+" only in what a form sends.
+        format!("{page}?{}", query.finish().replace('+', "%20"))
     }
 
     /// Reads a link in the order of links.md, after trimming
@@ -917,6 +949,56 @@ mod tests {
         };
         let shown = format!("{callback:?}");
         assert!(!shown.contains("a.b.c") && !shown.contains("sss"), "{shown}");
+    }
+
+    #[test]
+    fn the_login_pages_ask_for_a_token_after_the_hash() {
+        let query = |service| {
+            let page = Site::OFFICIAL.login_page(service, "the-nonce", "the-state");
+            let page = url::Url::parse(&page).unwrap();
+            let host = page.host_str().unwrap().to_owned();
+            assert!(!page.query().unwrap().contains('+'), "{page}");
+            let mut query: Vec<_> = page.query_pairs().into_owned().collect();
+            let common = [
+                ("redirect_uri", "https://usir.example/oidc"),
+                ("nonce", "the-nonce"),
+                ("state", "the-state"),
+            ];
+            for (name, value) in common {
+                let at = query.iter().position(|(n, v)| n == name && v == value);
+                query.remove(at.unwrap_or_else(|| panic!("{name} in {page}")));
+            }
+            (host, query)
+        };
+        let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+            pairs.iter().map(owned).collect()
+        };
+        assert_eq!(
+            query(LoginService::Google),
+            (
+                "accounts.google.com".to_owned(),
+                pairs(&[
+                    ("client_id", GOOGLE_WEB_CLIENT_ID),
+                    ("response_type", "id_token"),
+                    ("scope", "openid email"),
+                    ("prompt", "select_account"),
+                ])
+            )
+        );
+        // With a scope Apple would only send a form, which the page of the
+        // website cannot read.
+        assert_eq!(
+            query(LoginService::Apple),
+            (
+                "appleid.apple.com".to_owned(),
+                pairs(&[
+                    ("client_id", APPLE_SERVICES_ID),
+                    ("response_type", "code id_token"),
+                    ("response_mode", "fragment"),
+                ])
+            )
+        );
     }
 
     #[test]

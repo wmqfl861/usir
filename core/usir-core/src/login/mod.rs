@@ -11,7 +11,8 @@
 //! got as far, so that a mistake in an address does not cost the codes that
 //! are on their way.
 //!
-//! `key` has the logins with a key identity, which need no code.
+//! `key` has the logins with a key identity, and `service` those with a
+//! Google or an Apple account, which need no code.
 
 mod address;
 mod deletion;
@@ -19,11 +20,12 @@ mod guard;
 mod human_check;
 mod key;
 mod sent_codes;
+mod service;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use usir_types::error::codes as error_codes;
@@ -32,12 +34,15 @@ use usir_types::error_codes::{
 };
 use usir_types::server_api::{self, ChallengeAnswer, CodeAddress, LoginMethod, LoginResult, ServerInfo};
 use usir_types::{Clock, ErrorKind, Result, ServerApi, Servers, Timestamp, UsirError};
+use zeroize::Zeroizing;
 
 pub(crate) use self::address::read_code;
 pub use self::human_check::HumanCheck;
 pub(crate) use self::key::{no_key, why_refused};
 use self::sent_codes::NewCode;
 pub(crate) use self::sent_codes::{SentCodes, expired};
+pub use self::service::{ServiceAnswer, ServicePrompt};
+pub(crate) use self::service::{Visit, over};
 use crate::account::{Account, LoginIdentity};
 
 /// Client codes of a login, never sent by a server. Those of finding the
@@ -45,11 +50,13 @@ use crate::account::{Account, LoginIdentity};
 pub mod codes {
     /// What the user typed is no address that a code can be sent to.
     pub const ADDRESS_INVALID: &str = "USIR_LOGIN_ADDRESS_INVALID";
+    /// Google or Apple sent the user back without having logged them in.
+    pub const SERVICE_FAILED: &str = "USIR_LOGIN_SERVICE_FAILED";
     /// The login is for another account than the one on this phone.
     pub const OTHER_ACCOUNT: &str = "USIR_LOGIN_OTHER_ACCOUNT";
 
     /// Every code of this module.
-    pub const ALL: &[&str] = &[ADDRESS_INVALID, OTHER_ACCOUNT];
+    pub const ALL: &[&str] = &[ADDRESS_INVALID, SERVICE_FAILED, OTHER_ACCOUNT];
 }
 
 /// A code is on its way (C1 `CodeSent`).
@@ -88,7 +95,10 @@ struct State {
     /// The servers that were found since the app started, by their names.
     found: BTreeMap<String, Arc<dyn ServerApi>>,
     human_check: Option<HumanCheck>,
-    under_way: Option<Arc<CodeLogin>>,
+    under_way: Option<Arc<OpenLogin>>,
+    /// The way to Google or Apple that the user went on last, for a login or
+    /// a second verification, as long as that is under way.
+    visit: Weak<Visit>,
     /// How many logins the user has begun. The latest is the one that they
     /// are waiting for.
     begun: u64,
@@ -102,26 +112,41 @@ impl State {
     }
 }
 
-/// A login with codes to one address.
-struct CodeLogin {
+/// A login that is under way.
+struct OpenLogin {
     server: Arc<dyn ServerApi>,
-    to: CodeAddress,
-    /// Held while a code is being tried.
-    progress: tokio::sync::Mutex<Progress>,
+    way: Way,
+    /// What the server gave for the right code or token. With that the same
+    /// one gets the user in once more when something fails after it. Held
+    /// while one is being tried.
+    granted: tokio::sync::Mutex<Option<Granted>>,
 }
 
-#[derive(Default)]
-struct Progress {
-    sent: SentCodes,
-    /// What the server answered to the right code. With that the same code
-    /// gets the user in once more when something fails after it.
-    granted: Option<Granted>,
+enum Way {
+    /// With codes to one address.
+    Codes {
+        to: CodeAddress,
+        sent: Arc<tokio::sync::Mutex<SentCodes>>,
+    },
+    /// With an account at Google or Apple.
+    Service { visit: Arc<Visit>, server_nonce: [u8; 32] },
 }
 
 struct Granted {
-    code: String,
+    /// The code or the token.
+    proof: Zeroizing<String>,
     login: LoginResult,
     until: Timestamp,
+}
+
+impl OpenLogin {
+    fn new(server: Arc<dyn ServerApi>, way: Way) -> Arc<Self> {
+        Arc::new(Self {
+            server,
+            way,
+            granted: tokio::sync::Mutex::default(),
+        })
+    }
 }
 
 impl Logins {
@@ -238,22 +263,27 @@ impl Logins {
         let (api, address) = (&*server, &to);
         let request = |answer| async move { api.send_code(address, &answer, invite_code).await };
         let new = self.new_code(api, to.method(), request).await?;
-        let login = {
+        let codes = {
             let mut state = self.state();
-            let same = state
-                .under_way
-                .take_if(|login| login.to == to && login.server.address().name == server.address().name);
-            let login = same.unwrap_or_else(|| {
-                state.begin();
-                Arc::new(CodeLogin {
-                    server,
-                    to,
-                    progress: tokio::sync::Mutex::default(),
-                })
-            });
-            Arc::clone(state.under_way.insert(login))
+            state.begin();
+            match state.under_way.as_deref() {
+                Some(OpenLogin {
+                    server: before,
+                    way: Way::Codes { to: address, sent },
+                    ..
+                }) if *address == to && before.address().name == server.address().name => Arc::clone(sent),
+                _ => {
+                    let sent = Arc::default();
+                    let way = Way::Codes {
+                        to,
+                        sent: Arc::clone(&sent),
+                    };
+                    state.under_way = Some(OpenLogin::new(server, way));
+                    sent
+                }
+            }
         };
-        let sent = login.progress.lock().await.sent.add(new);
+        let sent = codes.lock().await.add(new);
         Ok(sent)
     }
 
@@ -283,60 +313,77 @@ impl Logins {
     /// called again with the same code, it goes on from there.
     pub async fn log_in_with_code(&self, code: &str, login_guard: Option<&str>) -> Result<LoginOutcome> {
         let login = self.state().under_way.clone();
-        let login = login.ok_or_else(|| UsirError::invalid_input("no code was sent"))?;
+        let Some((login, Way::Codes { to, sent })) = login.as_ref().map(|login| (login, &login.way)) else {
+            return Err(UsirError::invalid_input("no code was sent"));
+        };
         let code = address::read_code(code)?;
-        let address = login.server.address();
-        let identity = match login.to.clone() {
+        let identity = match to.clone() {
             CodeAddress::Email(address) => LoginIdentity::Email { address },
             CodeAddress::Phone(number) => LoginIdentity::Phone { number },
         };
-        self.inner.account.may_enter(address, None, &identity)?;
+        let try_code = async {
+            let (server, code) = (&*login.server, code.as_str());
+            let ask = |session| async move { server.verify_code(&session, code, login_guard).await };
+            sent.lock().await.try_each(self.inner.clock.now(), ask).await
+        };
+        self.finish(login, &identity, &code, try_code, expired).await
+    }
 
-        let mut progress = login.progress.lock().await;
+    /// Ends `login` in [`Account::enter`]: the user has shown with `proof`, a
+    /// code or a token, that they are `identity`. `ask` has the server look
+    /// at that. It is left out when the server has done so before, and only
+    /// what came after it failed. `used_up` is the error for a proof that the
+    /// server does not take again.
+    async fn finish(
+        &self,
+        login: &Arc<OpenLogin>,
+        identity: &LoginIdentity,
+        proof: &str,
+        ask: impl Future<Output = Result<LoginResult>>,
+        used_up: fn(&'static str) -> UsirError,
+    ) -> Result<LoginOutcome> {
+        let (account, address) = (&self.inner.account, login.server.address());
+        account.may_enter(address, None, identity)?;
+
+        let mut kept = login.granted.lock().await;
         let now = self.inner.clock.now();
-        let known = progress
-            .granted
-            .take_if(|granted| granted.code == code && now < granted.until);
+        let known = kept.take_if(|granted| granted.proof.as_str() == proof && now < granted.until);
         let is_retry = known.is_some();
         let granted = match known {
             Some(granted) => granted.login,
             None => {
-                progress.granted = None;
-                let (server, code) = (&*login.server, code.as_str());
-                let ask = |session| async move { server.verify_code(&session, code, login_guard).await };
-                match progress.sent.try_each(now, ask).await {
-                    Ok(granted) => granted,
-                    Err(error) => {
-                        if error.code == error_codes::M_USER_DEACTIVATED {
-                            self.inner.account.deleted_at_server(&identity).await?;
-                        }
-                        return Err(error);
-                    }
+                *kept = None;
+                let answer = ask.await;
+                if answer.as_ref().is_err_and(is_deleted)
+                    && let Some(user_id) = account.known_as(identity).await?
+                {
+                    account.deleted_at_server(&user_id).await?;
                 }
+                answer?
             }
         };
-        let is_under_way = |state: &State| state.under_way.as_ref().is_some_and(|other| Arc::ptr_eq(other, &login));
-        if !is_under_way(&self.state()) {
+        let is_this = |other: &mut Arc<OpenLogin>| Arc::ptr_eq(other, login);
+        if !self.state().under_way.as_mut().is_some_and(is_this) {
             return Err(cancelled());
         }
-        match self.inner.account.enter(address, &granted, &identity).await {
+        match account.enter(address, &granted, identity).await {
             Ok(()) => {
-                self.state().under_way.take_if(|other| Arc::ptr_eq(other, &login));
+                self.state().under_way.take_if(is_this);
                 Ok(match granted.new_account {
                     true => LoginOutcome::NewAccount,
                     false => LoginOutcome::ExistingAccount,
                 })
             }
             Err(error) if error.code == codes::OTHER_ACCOUNT => {
-                self.state().under_way.take_if(|other| Arc::ptr_eq(other, &login));
+                self.state().under_way.take_if(is_this);
                 Err(error)
             }
             // The first time, its answer was lost: the server had taken the
             // login token.
-            Err(error) if is_retry && error.kind == ErrorKind::Forbidden => Err(expired("the code has been used")),
+            Err(error) if is_retry && error.kind == ErrorKind::Forbidden => Err(used_up("the login has been used")),
             Err(error) => {
-                progress.granted = Some(Granted {
-                    code,
+                *kept = Some(Granted {
+                    proof: Zeroizing::new(proof.to_owned()),
                     until: now.saturating_add(granted.valid_for),
                     login: granted,
                 });
@@ -344,6 +391,19 @@ impl Logins {
             }
         }
     }
+}
+
+/// Whether the server says that the account was deleted.
+pub(crate) fn is_deleted(refusal: &UsirError) -> bool {
+    refusal.code == error_codes::M_USER_DEACTIVATED
+}
+
+pub(crate) fn other_account() -> UsirError {
+    UsirError::new(
+        ErrorKind::Conflict,
+        codes::OTHER_ACCOUNT,
+        "the login is for another account than the one on this phone",
+    )
 }
 
 fn cancelled() -> UsirError {

@@ -11,6 +11,7 @@ use usir_security::key_reauth;
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_testkit::clock::ManualClock;
+use usir_types::error::codes as error_codes;
 use usir_types::error_codes::{
     USIR_AUTH_INVITE_CODE_INVALID, USIR_AUTH_INVITE_CODE_REQUIRED, USIR_AUTH_KEY_NOT_REGISTERED,
     USIR_AUTH_KEY_SIGNATURE_INVALID, USIR_AUTH_KEY_SUPERSEDED, USIR_AUTH_METHOD_DISABLED,
@@ -20,7 +21,7 @@ use usir_types::server_api::{CodeAddress, ReauthProof, ReauthScope, ReauthSigner
 use usir_types::{Clock, SecretBytes, SecretStore, Timestamp, UserId};
 
 use super::*;
-use crate::account::{Account, Phase, Reason};
+use crate::account::{Account, LoginIdentity, Phase, Reason};
 use crate::test_phone::{
     ALICE, KEY, KEY_NAME, NAME, Phone, World, devices_of, eventually, has_note, key_identity, stands, take_note,
 };
