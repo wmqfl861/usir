@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "field.org.usir.mentions",
+  "description": "Extra field org.usir.mentions on a text message in a community channel: where the body mentions whom, so that the app can mark the names there and show each reader the members by the names they have now. Whom the message mentions, and so whom a notification is for, is only what the standard m.mentions says. The sender writes a place only for an account of m.mentions.user_ids, or for everyone with m.mentions.room; it leaves the field out of a message without any. A reader ignores a place that does not fit the body, that overlaps the one before it, or that m.mentions does not cover, and shows the body all the same. Everyone is mentioned only by the owner and the admins, as with m.mentions.room.",
+  "x-usir": {
+    "owner": "wp8",
+    "kind": "field",
+    "on": "m.room.message with msgtype m.text in a community channel",
+    "field": "org.usir.mentions",
+    "status": "draft"
+  },
+  "type": "object",
+  "required": [
+    "v",
+    "places"
+  ],
+  "properties": {
+    "v": {
+      "$ref": "../defs.schema.json#/$defs/v"
+    },
+    "places": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "description": "In the order of the body, one after the other. An account can have several. When a body has more, the first 100 are written.",
+      "items": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "user_id"
+            ]
+          },
+          {
+            "required": [
+              "room"
+            ]
+          }
+        ],
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where the mention begins in the body, with its @ sign, counted in UTF-16 code units. It is where a character begins."
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The position after its last code unit, greater than start. It is where a character ends."
+          },
+          "user_id": {
+            "$ref": "../defs.schema.json#/$defs/user_id"
+          },
+          "room": {
+            "const": true,
+            "description": "It mentions everyone."
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "v": 1,
+      "places": [
+        {
+          "start": 0,
+          "end": 3,
+          "user_id": "@u2abcdefghijklmno:hs2.usir.test"
+        },
+        {
+          "start": 12,
+          "end": 15,
+          "user_id": "@u2abcdefghijklmno:hs2.usir.test"
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "places": [
+        {
+          "start": 0,
+          "end": 4,
+          "room": true
+        }
+      ]
+    }
+  ]
+}
