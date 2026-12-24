@@ -41,6 +41,10 @@ const offline = UsirError(
 /// A time [ago] before the pictures, as the core library gives it.
 int before(Duration ago) => pictureTime.subtract(ago).millisecondsSinceEpoch;
 
+/// When a community is dissolved that the operator of its server is closing:
+/// 2026-07-08 14:30, a week after the pictures.
+final dissolution = before(-const Duration(days: 7));
+
 /// The community [hiking], with the user in [state].
 CommunityView communityIn(
   CommunityState state, {
@@ -165,6 +169,7 @@ CommunityPreview previewOf({
   int? max = 5000,
   JoinMode joinMode = JoinMode.approval,
   String? question,
+  int? dissolvesAtMs,
 }) => CommunityPreview(
   communityId: id,
   serverName: elsewhere,
@@ -173,6 +178,7 @@ CommunityPreview previewOf({
   maxMembers: max,
   joinMode: joinMode,
   joinQuestion: question,
+  dissolvesAtMs: dissolvesAtMs,
 );
 
 /// A community that remembers what the app changed in it, and what it told

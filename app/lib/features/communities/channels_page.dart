@@ -174,7 +174,7 @@ class _ChannelsState extends State<Channels> {
   }
 }
 
-/// What is wrong with the server of a community, a line for each.
+/// What goes on with a community and its server, a line for each.
 class _Warnings extends StatelessWidget {
   const _Warnings({required this.community});
 
@@ -185,6 +185,11 @@ class _Warnings extends StatelessWidget {
     final texts = CommunitiesLocalizations.of(context);
     return Column(
       children: [
+        if (community.dissolvesAtMs case final dissolvesAtMs?)
+          ClosingBanner(
+            key: const Key('channels.closing'),
+            dissolvesAtMs: dissolvesAtMs,
+          ),
         for (final (name, shows, title, text) in [
           (
             'serverDown',

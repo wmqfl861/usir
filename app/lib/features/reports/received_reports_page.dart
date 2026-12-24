@@ -32,6 +32,7 @@ class ReceivedReportsPage extends StatelessWidget {
     builder: (context, community) => AdminPage.custom(
       community: community,
       title: ReportsLocalizations.of(context).reportsReceived,
+      whileClosing: true,
       body: community.role == CommunityRole.member
           ? const NotAllowed()
           : ReceivedReportsValue(communityId: communityId, builder: _list),

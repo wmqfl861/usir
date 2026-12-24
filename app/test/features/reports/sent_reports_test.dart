@@ -423,6 +423,23 @@ void main() {
     expect(key('report.message'), findsNothing);
   });
 
+  testWidgets('stays there while the community is being closed', (
+    tester,
+  ) async {
+    final core = _several();
+    core.communitiesApi
+        .community(DemoCommunity.games.id)!
+        .close(dissolvesAtMs: dissolution);
+    await pumpPage(
+      tester,
+      core,
+      SentReportsPage(communityId: DemoCommunity.games.id),
+    );
+    await tapOn(tester, keyStarting('report.').first);
+    expect(key('report.status'), findsOneWidget);
+    expect(key('admin.closing'), findsNothing);
+  });
+
   testWidgets('stays there for those who left the community', (tester) async {
     final now = Reporting();
     final id = now.sent();

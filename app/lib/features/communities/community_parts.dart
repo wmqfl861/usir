@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core_api/generated/api/community.dart';
 import '../../design/design.dart';
 import '../../shell/core_picture.dart';
+import '../common/common.dart';
 import 'community_texts.dart';
+import 'l10n/communities_localizations.dart';
 
 /// The picture of a community.
 class CommunityAvatar extends StatelessWidget {
@@ -91,6 +93,61 @@ class CommunityDescription extends StatelessWidget {
     ],
   );
 }
+
+/// Says that the operator of its server is closing a community, when it will
+/// be dissolved, and what that means for the user.
+class ClosingNotice extends StatelessWidget {
+  /// For a member of the community.
+  const ClosingNotice.inside({super.key, required this.dissolvesAtMs})
+    : _inside = true;
+
+  /// For somebody who wants to join it.
+  const ClosingNotice.outside({super.key, required this.dissolvesAtMs})
+    : _inside = false;
+
+  /// When the community will be dissolved.
+  final int dissolvesAtMs;
+
+  final bool _inside;
+
+  @override
+  Widget build(BuildContext context) => NoticeCard(
+    tone: Tone.warning,
+    title: CommunitiesLocalizations.of(context).communitiesClosing,
+    text: closingText(context, dissolvesAtMs, inside: _inside),
+  );
+}
+
+/// Says the same above the channels of the community.
+class ClosingBanner extends StatelessWidget {
+  const ClosingBanner({super.key, required this.dissolvesAtMs});
+
+  /// When the community will be dissolved.
+  final int dissolvesAtMs;
+
+  @override
+  Widget build(BuildContext context) => StatusBanner(
+    text: CommunitiesLocalizations.of(context)
+        .communitiesClosingBanner(_timeOf(context, dissolvesAtMs)),
+  );
+}
+
+/// What goes below the words that a community is being closed, for a member
+/// or for somebody who is not [inside].
+String closingText(
+  BuildContext context,
+  int dissolvesAtMs, {
+  bool inside = true,
+}) {
+  final texts = CommunitiesLocalizations.of(context);
+  return [
+    texts.communitiesClosingText(_timeOf(context, dissolvesAtMs)),
+    inside ? texts.communitiesClosingInside : texts.communitiesClosingOutside,
+  ].join('\n');
+}
+
+String _timeOf(BuildContext context, int ms) =>
+    fullTime(context, DateTime.fromMillisecondsSinceEpoch(ms));
 
 /// Whether everybody can join a community and read it, on a line about it:
 /// the mark of its [mode], with something [before] and [after] it. It is

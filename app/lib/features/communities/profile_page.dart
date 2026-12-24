@@ -91,11 +91,20 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
   }) {
     final texts = CommunitiesLocalizations.of(context);
     final description = community.description?.trim() ?? '';
+    final dissolvesAtMs = community.dissolvesAtMs;
+    final fixed =
+        readOnly ||
+        !community.actions.contains(CommunityAction.setCommunityProfile);
     return UsirPage(
       title: texts.communitiesProfile,
       banner: const AccountBanner(),
       children: [
         CommunityHeader(community: community),
+        if (dissolvesAtMs != null)
+          ClosingNotice.inside(
+            key: const Key('profile.closing'),
+            dissolvesAtMs: dissolvesAtMs,
+          ),
         if (community.hints.any((h) => h is CommunityHint_ServerUnreachable))
           NoticeCard(
             key: const Key('profile.serverDown'),
@@ -127,9 +136,10 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
                 MembersPage(communityId: community.communityId),
               ),
             ),
-            NicknameRow(community: community, readOnly: readOnly),
-            OwnPictureRow(community: community, readOnly: readOnly),
-            if (community.link != null)
+            NicknameRow(community: community, readOnly: fixed),
+            OwnPictureRow(community: community, readOnly: fixed),
+            // Nobody gets in with it while the community is being closed.
+            if (community.link != null && dissolvesAtMs == null)
               SectionRow(
                 key: const Key('profile.code'),
                 title: texts.communitiesCodeRow,
@@ -178,7 +188,11 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
             ],
           )
         else if (community.role == CommunityRole.owner)
-          NoticeCard(text: texts.communitiesOwnerStays),
+          NoticeCard(
+            text: dissolvesAtMs == null
+                ? texts.communitiesOwnerStays
+                : texts.communitiesOwnerStaysClosing,
+          ),
       ],
     );
   }
