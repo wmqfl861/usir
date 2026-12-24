@@ -193,25 +193,20 @@ pub async fn mark_read(archive: &dyn Archive, id: &ConversationId, last: &Messag
     let record = archive.conversation(id).await?;
     let chat = record.as_ref().and_then(Chat::from_record);
     let mut chat = chat.ok_or_else(|| UsirError::not_found("no such direct chat"))?;
-    let unread = archive.unread(id).await?;
-    let place = read_place(archive, id, last).await?;
-    let count = count_unread(archive, id, &chat.peer, &place, unread).await?;
-    let mut mutations = Vec::new();
-    if count < unread {
-        let conversation = id.clone();
-        mutations.push(Mutation::SetUnread { conversation, count });
-    }
-    if chat.read_up_to(place) {
-        mutations.push(Mutation::PutConversation(chat.to_record()));
-    }
-    if !mutations.is_empty() {
-        archive.commit(mutations).await?;
+    if chat.read_up_to(place_of(archive, id, last).await?) {
+        let count = Mutation::SetUnread {
+            conversation: id.clone(),
+            count: count_unread(archive, &chat).await?,
+        };
+        archive
+            .commit(vec![Mutation::PutConversation(chat.to_record()), count])
+            .await?;
     }
     Ok(())
 }
 
 /// Where a chat has `message`.
-pub(crate) async fn read_place(archive: &dyn Archive, id: &ConversationId, message: &MessageId) -> Result<Place> {
+pub(crate) async fn place_of(archive: &dyn Archive, id: &ConversationId, message: &MessageId) -> Result<Place> {
     let message = archive.message(id, message).await?;
     let message = message.ok_or_else(|| UsirError::not_found("no such message in the chat"))?;
     Ok(Place::of(&message))
@@ -224,29 +219,26 @@ pub fn counts_as_unread(message: &MessageRecord) -> bool {
     !message.is_note() && message.recalled_by().is_none() && message.marks().doubt.is_none()
 }
 
-/// How many such messages of `peer` are behind `place`. `most` are enough.
-pub(crate) async fn count_unread(
-    archive: &dyn Archive,
-    id: &ConversationId,
-    peer: &UserId,
-    place: &Place,
-    most: u32,
-) -> Result<u32> {
-    let limit = COUNT_AT_ONCE;
-    // Those of the same time, too: one can be behind `place`.
-    let position = Timestamp::from_millis(place.at.as_millis().saturating_sub(1));
-    let (mut count, mut window) = (0, Window::Since { position, limit });
+/// How many unread messages the archive has of a chat.
+pub(crate) async fn count_unread(archive: &dyn Archive, chat: &Chat) -> Result<u32> {
+    let (id, read_to, limit) = (chat.id(), chat.read_to.as_ref(), COUNT_AT_ONCE);
+    // Those of the same time, too: one can be behind the last one that the
+    // user has seen.
+    let position = read_to.map_or(i64::MIN, |place| place.at.as_millis().saturating_sub(1));
+    let position = Timestamp::from_millis(position);
+    let mut count = u32::try_from(chat.came_late.len()).unwrap_or(u32::MAX);
+    let mut window = Window::Since { position, limit };
     loop {
-        let messages = archive.messages(id, window).await?;
-        let of_peer = messages.iter().filter(|message| message.sender == *peer);
-        let unread = of_peer.filter(|message| counts_as_unread(message) && Place::of(message) > *place);
-        count = unread.fold(count, |count: u32, _| count.saturating_add(1));
-        match messages.last() {
-            Some(last) if messages.len() == limit && count < most => {
+        let messages = archive.messages(&id, window).await?;
+        let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
+        let unread = of_peer.filter(|message| counts_as_unread(message) && read_to < Some(&Place::of(message)));
+        count = unread.fold(count, |count, _| count.saturating_add(1));
+        match messages.last().filter(|_| messages.len() == limit) {
+            Some(last) => {
                 let anchor = last.id.clone();
                 window = Window::After { anchor, limit };
             }
-            _ => return Ok(count),
+            None => return Ok(count),
         }
     }
 }

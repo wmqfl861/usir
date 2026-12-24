@@ -333,7 +333,10 @@ impl Import<'_> {
             None => vec![TimelineGap::whole_timeline()],
             Some(_) => Vec::new(),
         };
-        chat.past.get_or_insert(Past::before(self.now));
+        chat.past.get_or_insert(Past {
+            read_to: chat.read_to.clone(),
+            ..Past::before(self.now)
+        });
         // The answer to the settings of this side says what the room does
         // not: those of the peer, and what its phone took back.
         chat.policy_due |= chat.state == ChatState::Active;

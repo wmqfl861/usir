@@ -195,10 +195,9 @@ impl Core {
         // When the archive cannot say whose the message is, there is no
         // receipt either, and the peer tells again.
         if let Ok(known) = self.message(id, &recall.id).await {
-            let counts = |message: &MessageRecord| message.sender != self.me && view::counts_as_unread(message);
-            if known.as_ref().is_some_and(counts) {
-                // Reading the messages later on makes up for a failure.
-                let _ = self.unread_no_more(id, &recall.id).await;
+            let counts = |message: &&MessageRecord| message.sender != self.me && view::counts_as_unread(message);
+            if let Some(message) = known.as_ref().filter(counts) {
+                self.unread_no_more(id, message).await;
             }
             // Nobody vouches for whose message that is.
             let known = known.filter(|message| !message.is_unproven());

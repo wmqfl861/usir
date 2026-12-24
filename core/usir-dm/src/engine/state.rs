@@ -421,8 +421,11 @@ impl Core {
                 }
                 Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
                 Kept::Device => {
-                    let device = self.device.clone();
-                    mutations.push(record("", Some(&ThisDevice { device })));
+                    let this = ThisDevice {
+                        device: self.device.clone(),
+                        has_synced: !self.awaits_first_sync,
+                    };
+                    mutations.push(record("", Some(&this)));
                 }
                 Kept::RecordKey => mutations.push(record("", self.record_key.as_ref())),
             }

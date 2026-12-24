@@ -27,6 +27,10 @@ const MAX_OTHERS: usize = 20;
 /// Synapse takes for a display name.
 const MAX_NAME_CHARS: usize = 256;
 
+/// How many messages that came late a chat notes ([`Chat::came_late`]). A
+/// peer can send any number.
+const LATE_KEPT: usize = 100;
+
 /// Stands for the peer of a chat while nobody can tell which account that is
 /// ([`ChatAlert::PeerChoiceNeeded`]). No account has this ID.
 pub(crate) fn nobody() -> UserId {
@@ -276,13 +280,18 @@ pub(crate) struct Watcher {
     pub answered: bool,
 }
 
-/// The time before a chat came to this phone. What the two wrote then does
-/// not come from their phones: the server has the messages of the last days,
-/// and the key backup of the account most of the keys.
+/// The time before a chat came to this phone, or before the account came back
+/// to it. What the two wrote then does not come from their phones: the server
+/// has the messages of the last days, and the key backup of the account most
+/// of the keys.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Past {
-    /// When the chat came.
+    /// When it came.
     pub until: Timestamp,
+    /// The last message that the user had seen by then, as far as an archive
+    /// from before says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_to: Option<Place>,
     /// This phone could not open all of it. The key may still come.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lacks_keys: bool,
@@ -293,6 +302,7 @@ impl Past {
     pub fn before(now: Timestamp) -> Self {
         Self {
             until: now,
+            read_to: None,
             lacks_keys: false,
         }
     }
@@ -446,10 +456,13 @@ pub(crate) struct Chat {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nudged: Vec<Timestamp>,
     /// The last message that the user has seen, on this phone or on one
-    /// before it. The archive counts the unread ones; this says which they
-    /// are when a backup brings messages and nobody has counted them.
+    /// before it. What the peer wrote behind it is unread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_to: Option<Place>,
+    /// Messages in front of that one which came later, so that they are
+    /// unread, too: the peer's phone had no network, or its clock is behind.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub came_late: BTreeSet<Place>,
     pub last_activity: Timestamp,
 }
 
@@ -507,6 +520,7 @@ impl Chat {
             gaps: Vec::new(),
             nudged: Vec::new(),
             read_to: None,
+            came_late: BTreeSet::new(),
         }
     }
 
@@ -535,14 +549,29 @@ impl Chat {
         chat
     }
 
-    /// The user has seen the messages up to `place`. Gives whether that is
-    /// further than before.
+    /// The user has seen the messages up to `place`. Gives whether some of
+    /// them were new.
     pub fn read_up_to(&mut self, place: Place) -> bool {
+        let count = self.came_late.len();
+        self.came_late.retain(|late| *late > place);
         let is_further = self.read_to.as_ref() < Some(&place);
         if is_further {
             self.read_to = Some(place);
         }
-        is_further
+        is_further || self.came_late.len() < count
+    }
+
+    /// A message came to `place`, which is unread.
+    pub fn note_unread(&mut self, place: Place) {
+        if self.read_to.as_ref() >= Some(&place) && self.came_late.len() < LATE_KEPT {
+            self.came_late.insert(place);
+        }
+    }
+
+    /// There is nothing to read at `place` any more. Gives whether there was
+    /// something unread.
+    pub fn note_gone(&mut self, place: &Place) -> bool {
+        self.came_late.remove(place) || self.read_to.as_ref() < Some(place)
     }
 
     /// The members of the room say that a chat from before this phone is in
@@ -711,7 +740,13 @@ impl Chat {
         if told(&self.peer_policy) < told(&theirs.peer_policy) {
             self.peer_policy = theirs.peer_policy;
         }
+        if let Some(past) = &mut self.past {
+            past.read_to = past.read_to.take().max(theirs.read_to.clone());
+        }
         self.read_to = self.read_to.take().max(theirs.read_to);
+        if is_new {
+            self.came_late.extend(theirs.came_late);
+        }
         self.last_activity = self.last_activity.max(theirs.last_activity);
     }
 

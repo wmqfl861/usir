@@ -1149,6 +1149,14 @@ impl World {
         let keys = records.into_iter().map(|(key, _)| key);
         keys.filter(|key| key != "device" && key != "record_key").collect()
     }
+
+    /// Whether the phone has had the first sync of its login.
+    pub fn has_synced(&mut self, phone: &Phone) -> bool {
+        let disk = phone.disk.clone();
+        let record = self.call(async move { disk.record("dm", "device").await.unwrap() });
+        let this: Value = record.map_or(Value::Null, |record| serde_json::from_slice(&record).unwrap());
+        this == json!({ "device": phone.session.device_id, "has_synced": true })
+    }
 }
 
 impl Phone {

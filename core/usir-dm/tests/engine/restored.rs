@@ -91,7 +91,8 @@ impl Harm {
     }
 }
 
-fn put_record(world: &World, user: &UserId, chat: &ConversationId, record: Option<Value>) {
+/// What the server has as the peer record of the chat, from now on.
+pub fn put_record(world: &World, user: &UserId, chat: &ConversationId, record: Option<Value>) {
     let room = room_of(chat);
     world
         .server

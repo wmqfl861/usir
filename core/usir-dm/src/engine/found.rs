@@ -71,10 +71,13 @@ impl Entry for FoundRoom {
     }
 }
 
-/// This phone, as one of the account's devices, since its first sync is over.
+/// This phone, as one of the account's devices, since the first start of the
+/// app with the login.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ThisDevice {
     pub device: DeviceId,
+    /// The first sync is over.
+    pub has_synced: bool,
 }
 
 impl Entry for ThisDevice {
@@ -113,8 +116,22 @@ impl Core {
 
     /// Reads back what this phone found and what it sealed.
     pub async fn load_found(&mut self, conversations: &[ConversationRecord]) -> Result<()> {
-        let device = self.read::<ThisDevice>().await?.pop();
-        self.awaits_first_sync = device.is_none_or(|known| known.device != self.device);
+        let this = self.read::<ThisDevice>().await?.pop();
+        let this = this.filter(|this| this.device == self.device);
+        self.awaits_first_sync = this.as_ref().is_none_or(|this| !this.has_synced);
+        if this.is_none() {
+            self.unsaved.insert(Kept::Device);
+            // The account may have been on another phone since the archive got
+            // its last message.
+            let now = self.now();
+            for (id, chat) in &mut self.chats {
+                chat.past = Some(Past {
+                    read_to: chat.read_to.clone(),
+                    ..Past::before(now)
+                });
+                self.unsaved.insert(Kept::Chat(id.clone()));
+            }
+        }
         self.record_key = self.read::<RecordKey>().await?.pop();
         for found in self.read::<FoundRoom>().await? {
             self.found.insert(found.room_id.clone(), found);

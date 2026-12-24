@@ -3,7 +3,9 @@
 //! What the two wrote before the chat came to this phone. The server has it
 //! for some days, and this phone goes back over all of that
 //! ([`super::gaps`]) once it finds the chat ([`super::found`]) or a backup
-//! brings it ([`super::import`]).
+//! brings it ([`super::import`]). It is the same with a phone that has the
+//! chat, when the user comes back to it from another one: its first sync
+//! leaves a gap that goes back as far.
 //!
 //! The messages went to the phone before this one, so their keys come from
 //! the key backup of the account or from a backup file, often later than the

@@ -113,6 +113,8 @@ impl Gate {
 /// What becomes of the messages that the server gives.
 #[derive(Debug, Default)]
 struct Mail {
+    /// The device that gets them.
+    device: Option<DeviceId>,
     /// The server deletes them before the phone gets them.
     expires: bool,
     expired: BTreeSet<EventId>,
@@ -141,7 +143,12 @@ impl Mail {
         if self.expired.contains(&event.event_id) {
             return None;
         }
-        if self.locked && matches!(event.encryption, EventEncryption::Decrypted { .. }) {
+        // The device can always open what it sent itself.
+        let lacks_key = match &event.encryption {
+            EventEncryption::Decrypted { sender_device, .. } => *sender_device != self.device,
+            EventEncryption::Plain | EventEncryption::UnableToDecrypt => false,
+        };
+        if self.locked && lacks_key {
             self.without_key.insert(event.event_id.clone(), event.room_id.clone());
         }
         Some(self.open(event))
@@ -229,6 +236,10 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
 
 impl Network {
     pub fn new(matrix: Arc<FakeMatrixClient>, identity: Arc<FakeIdentity>, logged_out: LoggedOut) -> Self {
+        let mail = Mail {
+            device: matrix.session().map(|session| session.device_id),
+            ..Mail::default()
+        };
         Self {
             matrix,
             identity,
@@ -245,7 +256,7 @@ impl Network {
             logged_out,
             unlisted: Arc::default(),
             hidden: Arc::default(),
-            mail: Arc::default(),
+            mail: Arc::new(Mutex::new(mail)),
             rooms: Arc::default(),
             in_rooms: Mutex::default(),
             to_devices: Mutex::default(),

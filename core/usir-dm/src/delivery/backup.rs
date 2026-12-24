@@ -91,6 +91,7 @@ impl Saved {
         state.from_backup = written_at.into_iter().flatten().min();
         state.clock = state.clock.max(theirs.clock);
         state.earliest = state.earliest.max(theirs.earliest);
+        state.ends.take_in(theirs.ends);
         let mut copies = theirs.redactions;
         let mut statuses = BTreeMap::new();
         for mut entry in theirs.outgoing {

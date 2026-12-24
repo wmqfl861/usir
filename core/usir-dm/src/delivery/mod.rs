@@ -1033,11 +1033,14 @@ impl Delivery {
     }
 
     /// The peer's phone told its settings, which shows that it is online. It
-    /// does so when its user stops blocking this account, and it took no
-    /// notice of what came through the server until then. The messages it
-    /// finds in the room, but the recalls that it has not confirmed go again.
+    /// does so when its user stops blocking this account, and when it is new
+    /// to the chat, and it took no notice of what came through the server
+    /// until then. The messages it finds in the room, but the recalls that it
+    /// has not confirmed go again, also when the server took one just now and
+    /// its answer is still to come.
     pub fn peer_told_settings(&mut self) -> Step {
-        let unanswered = |entry: &&mut Outgoing| entry.message().is_none() && entry.slot == Slot::OnServer;
+        let is_out = |slot| matches!(slot, Slot::OnServer | Slot::Posting { begun: true, .. });
+        let unanswered = |entry: &&mut Outgoing| entry.message().is_none() && is_out(entry.slot);
         for entry in self.state.outgoing.iter_mut().filter(unanswered) {
             entry.slot = Slot::NotReceived;
         }

@@ -31,7 +31,7 @@ use usir_types::{
     Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
 };
 
-use super::content::{content, quoted, text_to_send, unvouched};
+use super::content::{content, quoted, text_to_send, unproven, unvouched};
 use super::mentions::{self, Target};
 use super::on_screen::Page;
 use super::timeline::{Anew, Shown, Timeline, each_unread, none_if_gone};
@@ -610,11 +610,6 @@ impl Messages {
             *mentions = self.mentions(record, text);
         }
         let sending = outgoing.then(|| self.sending(record));
-        let unproven = match record.marks().doubt {
-            _ if record.is_from_old_backup() => Some(UnprovenReason::OldBackup),
-            Some(Doubt::HandedOver) => Some(UnprovenReason::HandedOver),
-            _ => None,
-        };
         MessageView {
             message_id: record.id.to_string(),
             sender: is_vouched.then(|| self.sender(&record.sender)),
@@ -624,7 +619,7 @@ impl Messages {
             content,
             quote: None,
             mentions_me: self.mentions_me(record),
-            unproven,
+            unproven: unproven(record),
             sending,
             path: None,
         }

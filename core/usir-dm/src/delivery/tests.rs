@@ -1135,6 +1135,52 @@ fn a_backup_and_the_state_of_this_phone_come_together() {
     assert_eq!(inserted(&stored)[0].timestamp, at(101));
 }
 
+/// Both ends of the messages, as `step` writes them, and whether it takes the
+/// last line away.
+fn ends_in(step: &Step) -> (Option<Timestamp>, Option<Timestamp>, bool) {
+    let line = |note: TimelineNote| {
+        let lines = step.mutations.iter().filter_map(|mutation| match mutation {
+            Mutation::PutMessage(record) if record.note() == Some(note) => Some(record.timestamp),
+            _ => None,
+        });
+        lines.last()
+    };
+    let is_deleted = |mutation: &Mutation| matches!(mutation, Mutation::DeleteMessage { .. });
+    (
+        line(TimelineNote::ChatStarted),
+        line(TimelineNote::PeerLeft),
+        step.mutations.iter().any(is_deleted),
+    )
+}
+
+#[test]
+fn the_lines_of_a_backup_fit_what_this_phone_has() {
+    let rng = SeededRng::new(89);
+    let mut old = alice();
+    let _ = old.begin(&note(at(100), &rng), true, at(100));
+    let active = saved(&old.note_started(&bob_chat().me, at(150)));
+    let over = saved(&old.note_over(TimelineNote::PeerLeft, &bob_chat().me, at(160)));
+    // This phone found the chat on the server and has no line.
+    let found = saved(&send(&mut alice(), "x", at(120), &rng).1);
+    let fit = |ours: &Saved, theirs: &Saved, places: &[Timestamp], is_over| {
+        let (mut alice, _) = imported(Some(ours), theirs, ImportSource::File, at(200));
+        let step = alice.fit_lines(places, is_over);
+        (ends_in(&step), saved(&step))
+    };
+    // They are where the archive has them, unless a message is in the way.
+    assert_eq!(fit(&found, &over, &[], true).0, (None, None, false));
+    assert_eq!(fit(&found, &over, &[at(151), at(160)], true).0, (None, None, false));
+    let (moved, now) = fit(&found, &over, &[at(120), at(170)], true);
+    assert_eq!(moved, (Some(at(119)), Some(at(170)), false));
+    // Its own lines stay where they are.
+    assert_eq!(fit(&now, &over, &[at(120), at(170)], true).0, (None, None, false));
+
+    // The chat goes on: the end that the backup has is none.
+    let (moved, now) = fit(&active, &over, &[at(151), at(170)], false);
+    assert_eq!(moved, (None, None, true));
+    assert_eq!(fit(&now, &active, &[at(151), at(170)], false).0, (None, None, false));
+}
+
 /// The new phone deletes what the old one still had to.
 #[test]
 fn the_copies_of_what_the_user_took_back_come_with_a_backup() {
@@ -2477,7 +2523,17 @@ fn a_peer_that_tells_its_settings_gets_the_recalls_again() {
     let [again] = recall_posts(&step).try_into().unwrap();
     assert_eq!(again.content, post.content);
     assert!(posts(&step).is_empty(), "the message is in the room");
-    alice.recall_sent(again.attempt, at(4));
+
+    // One that has not left goes to that phone anyway. When the server has it
+    // already, but not answered, it may have come there too early.
+    assert!(alice.peer_told_settings().actions.is_empty());
+    alice.post_begins(again.attempt);
+    let [once_more] = recall_posts(&alice.peer_told_settings()).try_into().unwrap();
+    assert_eq!(once_more.content, post.content);
+    assert_eq!(alice.recall_sent(again.attempt, at(4)), Step::default());
+    assert_eq!(alice.recalling().map(|post| post.attempt), Some(once_more.attempt));
+    alice.recall_sent(once_more.attempt, at(4));
+    assert_eq!(alice.recalling(), None);
 
     // A receipt ends that.
     alice.on_ack(&ack_for(T0 as u64, &[1, 2, 3]), Path::Server, at(5));
