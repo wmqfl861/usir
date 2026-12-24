@@ -35,8 +35,7 @@
 //! over the record key as well in `provider/verification.rs`.
 //!
 //! Not here yet: rotating the key and restoring one that was rotated from its
-//! mnemonic, which need more steps from C2; the rotation notice; and
-//! [`IdentityEvent::DevicesChanged`], which C2 does not report yet.
+//! mnemonic, which need more steps from C2; and the rotation notice.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -183,18 +182,27 @@ impl DeviceIdentity {
     }
 
     /// Takes one item of the sync loop: a record key that another device of
-    /// the account hands over. Any other item is only the occasion to look
-    /// whether one that came too early can be used by now: call this with
-    /// every item.
+    /// the account hands over, or that the devices of an account changed
+    /// ([`IdentityEvent::DevicesChanged`]). With any item this device also
+    /// looks whether a record key that came too early can be used by now: call
+    /// this with every one.
     ///
     /// Fails when the device's storage cannot be read or written; the item
     /// is lost then, and the record key comes with the recovery key or the
     /// recovery password.
     pub async fn handle(&self, item: &SyncItem) -> Result<()> {
-        match item {
-            SyncItem::ToDevice(event) if event.event_type == RECORD_KEY_MESSAGE => self.on_record_key(event).await,
-            _ => self.take_offered().await,
+        let whose_devices = match item {
+            SyncItem::ToDevice(event) if event.event_type == RECORD_KEY_MESSAGE => {
+                return self.on_record_key(event).await;
+            }
+            SyncItem::PeerDevices { user_id } => Some(user_id.clone()),
+            SyncItem::OwnDevices => Some(self.session_user()?),
+            _ => None,
+        };
+        if let Some(user_id) = whose_devices {
+            self.send(IdentityEvent::DevicesChanged { user_id });
         }
+        self.take_offered().await
     }
 
     fn send(&self, event: IdentityEvent) {

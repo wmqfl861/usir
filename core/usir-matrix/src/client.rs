@@ -21,6 +21,7 @@ use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
 use matrix_sdk::ruma::api::client::device::delete_device;
 use matrix_sdk::ruma::api::client::filter::{Filter, FilterDefinition, LazyLoadOptions, RoomEventFilter};
+use matrix_sdk::ruma::api::client::keys::get_keys;
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
 use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::api::client::message::{get_message_events, send_message_event};
@@ -263,8 +264,16 @@ struct LastSync {
     /// The last answer, until somebody gets what it brings: the SDK has taken
     /// it in and does not ask for it again.
     kept: Option<Answer>,
-    /// The rooms whose member lists were replaced, until somebody knows.
-    replaced: BTreeSet<OwnedRoomId>,
+    untold: Untold,
+}
+
+/// What happened beside the answers of the syncs, until somebody knows.
+#[derive(Default)]
+struct Untold {
+    /// The rooms whose member lists were replaced.
+    lists: BTreeSet<OwnedRoomId>,
+    /// The peers of direct chats whose devices changed.
+    peers: BTreeSet<OwnedUserId>,
 }
 
 /// What the server answered to a sync.
@@ -472,10 +481,42 @@ impl MatrixClient {
                 .await
                 .map_err(|e| UsirError::internal(format!("read identity: {e}")));
         }
-        encryption
-            .request_user_identity(user)
-            .await
-            .map_err(|e| sdk("query identity", e))
+        self.fetch_identity(user).await
+    }
+
+    /// The cross-signing identity of `user`, fresh from the server, and with
+    /// it their devices. Fails with
+    /// [`matrix_codes::OTHER_SERVER_UNREACHABLE`] when theirs did not answer:
+    /// matrix-sdk's own way to ask gives the identity from before then, or
+    /// none.
+    async fn fetch_identity(&self, user: &OwnedUserId) -> Result<Option<UserIdentity>> {
+        const STEP: &str = "query identity";
+        let encryption = self.client.encryption();
+        if self.client.user_id() == Some(user) {
+            // matrix-sdk notes more than the keys when it is about this
+            // account.
+            let own = encryption.request_user_identity(user).await;
+            return own.map_err(|e| sdk(STEP, e));
+        }
+        let machine = self.base.olm_machine().await;
+        let machine = machine
+            .as_ref()
+            .ok_or_else(|| UsirError::internal(format!("{STEP}: no crypto machine")))?;
+        let (request_id, query) = machine.query_keys_for_users([user.as_ref()]);
+        let mut request = get_keys::v3::Request::new();
+        request.device_keys = query.device_keys;
+        let answer = self.client.send(request).await.map_err(|e| http_error(STEP, &e))?;
+        let taken_in = machine.mark_request_as_sent(&request_id, &answer).await;
+        taken_in.map_err(|e| sdk(STEP, e.into()))?;
+        if !tells_of(&answer, user) {
+            return Err(UsirError::new(
+                ErrorKind::Unavailable,
+                matrix_codes::OTHER_SERVER_UNREACHABLE,
+                "the server of an account does not answer",
+            ));
+        }
+        let identity = encryption.get_user_identity(user).await;
+        identity.map_err(|e| UsirError::internal(format!("read identity: {e}")))
     }
 
     /// The key of `event`, if `is_shown` says that the server's copy of it
@@ -622,13 +663,7 @@ impl MatrixClient {
 
     /// What `answer` brings; `is_first` after the start. When this fails it
     /// can be asked again.
-    async fn news(
-        &self,
-        own_user: &OwnedUserId,
-        answer: &Answer,
-        is_first: bool,
-        replaced: &mut BTreeSet<OwnedRoomId>,
-    ) -> Result<News> {
+    async fn news(&self, own_user: &OwnedUserId, answer: &Answer, is_first: bool, untold: &mut Untold) -> Result<News> {
         let Answer {
             response,
             since,
@@ -660,6 +695,10 @@ impl MatrixClient {
         if devices != *before.devices {
             items.push(SyncItem::OwnDevices);
         }
+        untold.peers.extend(self.rules.take_changed_peers());
+        items.extend(untold.peers.iter().map(|peer| SyncItem::PeerDevices {
+            user_id: UserId::new(peer.as_str()),
+        }));
         let is_left_out = |room: &&OwnedRoomId| !rooms.iter_all_room_ids().any(|known| known == *room);
         let mut gone: BTreeSet<&OwnedRoomId> = unlisted.iter().flatten().filter(is_left_out).collect();
         for room in &gone {
@@ -681,8 +720,8 @@ impl MatrixClient {
         self.follow(unknown_senders(written)).await;
         let alerts = self.key_rule_alerts(own_user).await?;
         // After those: they can need whole lists as well.
-        replaced.extend(self.lists.replaced());
-        items.extend(replaced.iter().map(|room| SyncItem::Members {
+        untold.lists.extend(self.lists.replaced());
+        items.extend(untold.lists.iter().map(|room| SyncItem::Members {
             room_id: RoomId::new(room.as_str()),
         }));
         items.extend(alerts.iter().cloned().map(SyncItem::KeyRuleAlert));
@@ -1030,12 +1069,7 @@ impl MatrixClient {
                     // The stored identity can lag behind the server's, for
                     // example right after the peer's identity was registered
                     // anew; the query also updates what the gate reads.
-                    current = self
-                        .client
-                        .encryption()
-                        .request_user_identity(&peer)
-                        .await
-                        .map_err(|e| sdk("query identity", e))?;
+                    current = self.fetch_identity(&peer).await?;
                 }
                 if registered(&current) {
                     Ok(())
@@ -1491,7 +1525,7 @@ impl MatrixGateway for MatrixClient {
             has_begun,
             has_failed,
             kept,
-            replaced,
+            untold,
         } = &mut *last;
         let answer = match kept {
             Some(answer) => answer,
@@ -1506,13 +1540,13 @@ impl MatrixGateway for MatrixClient {
                 kept.insert(answer?)
             }
         };
-        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun, replaced).await?;
+        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun, untold).await?;
         self.syncs.give(&self.crypto_store, stand, &items).await?;
         self.verifier.advance(&answer.response.to_device).await;
         self.alerted().extend(alerts);
         room_list.synced(self.now(), answer.unlisted.is_some());
         (*has_begun, *kept) = (true, None);
-        replaced.clear();
+        *untold = Untold::default();
         self.lists.catch_up(&self.client);
         self.repeat(&items);
         Ok(items)
@@ -1629,8 +1663,7 @@ impl MatrixGateway for MatrixClient {
         // failing the invite. The server may still replace it at any later
         // moment, so the crypto store checks it again where the SDK picks
         // the devices for the bundle.
-        let known = self.client.encryption().request_user_identity(&user).await;
-        let identity = known.map_err(|e| sdk("query identity", e))?;
+        let identity = self.fetch_identity(&user).await?;
         if identity.as_ref().and_then(master_key).as_ref() != Some(expected) {
             return Err(refusal_error(Refusal::PeerKey));
         }
@@ -2086,18 +2119,19 @@ impl MatrixGateway for MatrixClient {
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let user_id = parse_user(user)?;
-        if !self.tracks(&user_id).await? {
-            // One query for the devices and the identity of an account this
-            // device does not follow yet.
-            self.identity(&user_id).await?;
+        let encryption = self.client.encryption();
+        let known = encryption.get_user_devices(&user_id).await;
+        let has_some = known.map_err(|e| sdk("read devices", e))?.devices().next().is_some();
+        if !has_some || !self.tracks(&user_id).await? {
+            // One query for the devices and the identity: this device does
+            // not follow the account yet, or has found nothing of it.
+            self.fetch_identity(&user_id).await?;
         }
         // One identity, read once, and every device checked against it: the
         // server may replace the identity at any moment, also between this
         // and the next call.
         let identity = stored_identity(self.crypto_store.as_ref(), &user_id).await?;
-        let devices = self
-            .client
-            .encryption()
+        let devices = encryption
             .get_user_devices(&user_id)
             .await
             .map_err(|e| sdk("read devices", e))?;
@@ -2129,6 +2163,7 @@ impl MatrixGateway for MatrixClient {
         let encryption = self.client.encryption();
         let mut found = Vec::new();
         let mut asked = false;
+        let mut unanswered = None;
         for target in targets {
             let device_id: OwnedDeviceId = target.device_id.as_str().into();
             let mut device = encryption
@@ -2138,10 +2173,10 @@ impl MatrixGateway for MatrixClient {
             if device.is_none() && !asked {
                 // A device this device has not seen yet: ask the server
                 // once.
-                encryption
-                    .request_user_identity(&user_id)
-                    .await
-                    .map_err(|e| sdk("query devices", e))?;
+                match self.fetch_identity(&user_id).await {
+                    Err(error) if error.code == matrix_codes::OTHER_SERVER_UNREACHABLE => unanswered = Some(error),
+                    answered => drop(answered?),
+                }
                 asked = true;
                 device = encryption
                     .get_device(&user_id, &device_id)
@@ -2166,7 +2201,7 @@ impl MatrixGateway for MatrixClient {
             }
         }
         if devices.is_empty() {
-            return Ok(report);
+            return unanswered.map_or(Ok(report), Err);
         }
 
         let raw: Raw<AnyToDeviceEventContent> = Raw::new(&content)
@@ -2443,12 +2478,7 @@ impl CryptoGateway for MatrixClient {
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         self.own_user()?;
-        let identity = self
-            .client
-            .encryption()
-            .request_user_identity(&parse_user(user)?)
-            .await
-            .map_err(|e| sdk("query identity", e))?;
+        let identity = self.fetch_identity(&parse_user(user)?).await?;
         Ok(PeerCrossSigning {
             master_key: identity.as_ref().and_then(master_key),
             verified: !self.pause.is_paused() && identity.is_some_and(|i| i.is_verified()),
@@ -2693,6 +2723,17 @@ fn alert_room(alert: &KeyRuleAlert) -> &RoomId {
         | KeyRuleAlert::ExtraMember { room_id, .. }
         | KeyRuleAlert::PeerKeyChanged { room_id, .. } => room_id,
     }
+}
+
+/// Whether the `answer` to a question for the keys of `user` tells anything
+/// of them. It names every server that did not answer the account's own, but
+/// that one can have what was asked for all the same, from another try: then
+/// it gives the devices, and both public keys of the identity or neither.
+fn tells_of(answer: &get_keys::v3::Response, user: &OwnedUserId) -> bool {
+    let has_answered = !answer.failures.contains_key(user.server_name().as_str());
+    let has_identity = answer.master_keys.contains_key(user);
+    let has_all = answer.device_keys.contains_key(user) && has_identity == answer.self_signing_keys.contains_key(user);
+    has_answered || has_all
 }
 
 /// The master key of `identity` if that identity signed `device`.

@@ -141,7 +141,8 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 
 - `app/licenses/notices.py` 按 `core/Cargo.lock` 生成 `app/rust_builder/NOTICES`，编译时 Flutter 自己把它收进许可页，页面不用改。改了核心库的依赖要重新生成，`core / deps` 会核对。
 - 一个组件有几种许可可选时用 Apache-2.0，全文只放一份；MPL-2.0 的写明源码在哪里。没有带许可全文的组件用标准的文本，加上它写的作者。
-- 测试：`tools/tests/test_notices.py`；`app/android/check_release.sh` 看编好的安装包里有没有。
+- 商店版里谷歌的闭源组件自己也用了开源代码，许可放在谷歌的包里。`app/android/app/build.gradle.kts` 编译时取出来，`app/lib/platform/notices_of_google.dart` 交给许可页。官网版没有这些组件，也没有这一份。
+- 测试：`tools/tests/test_notices.py`、`app/test/platform/notices_of_google_test.dart`；`app/android/check_release.sh` 看编好的安装包里有没有。
 
 ## 下一步
 
@@ -150,7 +151,6 @@ App 离开屏幕以后，iOS 冻住它之前，核心库先写完、停下，不
 - 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 - iOS 的测试版和发布进流水线，等苹果开发者账号；`contracts/constants.yaml` 里也还差苹果的 Team ID。
 - 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的申报和视频。
-- “关于”里的开源许可还差一样：商店版里谷歌的闭源组件自己用到的开源代码。它们的许可放在谷歌的包里，要在编译时取出来（[谷歌的说明](https://developers.google.com/android/guides/opensource)），发布之前加上。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
 

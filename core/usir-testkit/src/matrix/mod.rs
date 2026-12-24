@@ -119,6 +119,7 @@ pub mod conformance;
 mod devices;
 mod lists;
 mod logins;
+mod peers;
 mod reports;
 mod secrets;
 mod signals;
@@ -338,6 +339,8 @@ struct Server {
     names_are_fixed: bool,
     /// Test control: see [`FakeMatrix::withhold_identity`].
     withheld_identities: BTreeSet<UserId>,
+    /// Test control: see [`FakeMatrix::set_server_answers`].
+    unanswered: BTreeSet<UserId>,
 }
 
 #[derive(Default)]
@@ -448,6 +451,8 @@ struct Device {
     gaps: BTreeMap<RoomId, Vec<EventId>>,
     /// What it has of the members of the rooms.
     lists: BTreeMap<RoomId, lists::MemberList>,
+    /// What it knows of the devices of the peers of its direct chats.
+    peers: peers::Peers,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that it has heard of.
@@ -1822,6 +1827,7 @@ impl Server {
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
             || device.stand.other_devices != self.other_devices(me)
+            || self.has_other_peers(me)
             || asks_for_rooms && self.gone_from(&me.0, device).next().is_some()
     }
 
@@ -2395,6 +2401,7 @@ impl FakeMatrix {
                 reauth_credentials: HashMap::new(),
                 master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
+                unanswered: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 lost_rooms: BTreeSet::new(),
                 gaps_refused: 0,
@@ -2591,6 +2598,17 @@ impl FakeMatrix {
     /// somebody invited is banned.
     pub fn make_remote_applicant(&self, user: &UserId) {
         self.lock().remote_applicants.insert(user.clone());
+    }
+
+    /// Test control: `user` is like an account of another server, and that one
+    /// does not answer this server from now on, or does again. While `user` is
+    /// in a room here, this server still has the identity and the devices.
+    pub fn set_server_answers(&self, user: &UserId, answers: bool) {
+        let unanswered = &mut self.lock().unanswered;
+        match answers {
+            true => unanswered.remove(user),
+            false => unanswered.insert(user.clone()),
+        };
     }
 
     /// Test control: the server tells nobody else that `user` comes to `room`
@@ -3261,6 +3279,7 @@ impl MatrixGateway for FakeMatrixClient {
                 server.reset_list(&me, room_id);
             }
         }
+        items.extend(server.peer_devices(&me, &state.key_rules));
         let now = server.clock.now();
         let compared = state.room_list.is_due(now);
         if compared {
@@ -3374,6 +3393,9 @@ impl MatrixGateway for FakeMatrixClient {
             }
         }
         server.require_joined(room, &me)?;
+        if signed_by.is_some() {
+            server.has_answer_of(user)?;
+        }
         server.account(user)?;
         if signed_by.is_some() && server.master_key(user).as_ref() != signed_by {
             return Err(peer_key_changed());
@@ -3805,9 +3827,12 @@ impl MatrixGateway for FakeMatrixClient {
                 return Err(UsirError::invalid_input("a direct chat never becomes a community room"));
             }
             Some(earlier) if *earlier != rule => {
-                server.room_mut(room)?.outbound.remove(&(me, device));
+                server.room_mut(room)?.outbound.remove(&(me.clone(), device.clone()));
             }
             _ => {}
+        }
+        if let KeyRule::Direct { peer, .. } = &rule {
+            server.has_peer(&(me, device), peer);
         }
         state.key_rules.insert(room.clone(), rule);
         state.alerted.retain(|alert| alert_room(alert) != room);
@@ -3876,6 +3901,7 @@ impl MatrixGateway for FakeMatrixClient {
             }
             KeyRule::Direct { peer, master_key } => {
                 if server.master_key(&peer) != Some(master_key) {
+                    server.has_answer_of(&peer)?;
                     return Err(peer_key_changed());
                 }
                 self.complete_lists(&mut server, &(me.clone(), device.clone()), &[room]);
@@ -3946,22 +3972,9 @@ impl MatrixGateway for FakeMatrixClient {
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.has_keys_of(&me.0, user)?;
         server.acquaint(&me, user);
-        let Some(account) = server.accounts.get(user) else {
-            return Ok(Vec::new());
-        };
-        Ok(account
-            .devices
-            .iter()
-            .filter(|(_, device)| !device.hidden)
-            .map(|(device_id, device)| DeviceInfo {
-                user_id: user.clone(),
-                device_id: device_id.clone(),
-                key: Some(device.key()),
-                display_name: device.name.clone(),
-                signed_by: server.signed_by(user, device_id).cloned(),
-            })
-            .collect())
+        Ok(server.shown_devices(user))
     }
 
     async fn send_to_device(
@@ -3973,7 +3986,9 @@ impl MatrixGateway for FakeMatrixClient {
     ) -> Result<ToDeviceReport> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
-        target_account(targets)?;
+        if let Some(user) = target_account(targets)? {
+            server.has_keys_of(&me.0, user)?;
+        }
         let sender_key = server.device_mut(&me).map(|device| device.key());
         let (sender, sender_device) = me.clone();
         let mut report = ToDeviceReport::default();
@@ -4240,6 +4255,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.has_keys_of(&me.0, user)?;
         server.acquaint(&me, user);
         let master_key = server
             .accounts
@@ -4253,7 +4269,11 @@ impl CryptoGateway for FakeMatrixClient {
     }
 
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
-        self.server.lock().network.reach()?;
+        {
+            let server = self.server.lock();
+            server.network.reach()?;
+            server.has_answer_of(user)?;
+        }
         self.peer_cross_signing(user).await
     }
 
@@ -4525,7 +4545,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
         | SyncItem::Gone { room_id }
         | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
         SyncItem::KeyRuleAlert(alert) => Some(alert_room(alert)),
-        SyncItem::ToDevice(_) | SyncItem::OwnDevices => None,
+        SyncItem::ToDevice(_) | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => None,
     }
 }
 

@@ -137,6 +137,9 @@ class CommonLocalizationsZh extends CommonLocalizations {
       '存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。';
 
   @override
+  String get commonErrorOtherServer => '对方的服务器现在没有回应。请过一会儿再试，也看看账号 ID 有没有写错。';
+
+  @override
   String get commonNoBrowser => '手机上没有能打开网页的 App，请用别的设备打开这个地址';
 
   @override

@@ -30,7 +30,9 @@ use usir_types::matrix::{
     codes,
 };
 use usir_types::room_creation::created_room_id;
-use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError,
+};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;
@@ -426,6 +428,54 @@ fn with_bob() -> KeyRule {
 
 async fn in_direct_chat(server: &TestServer, dir: &tempfile::TempDir) -> (MatrixClient, RoomId) {
     joined_with(with_bob(), server, dir).await
+}
+
+/// The account's server names those that did not answer it. What it gives of
+/// bob all the same counts when nothing is missing, and an identity from
+/// before does not take the place of an answer.
+#[test]
+fn a_server_that_does_not_answer_has_not_said_that_somebody_has_no_keys() {
+    usir_testkit::block_on(async {
+        let shown = Arc::new(Mutex::new(Value::Null));
+        let shows = Arc::clone(&shown);
+        let answers = move |request: &str, stream: &mut TcpStream| {
+            let body = match request.contains("/keys/query") {
+                true => written(200, &shows.lock().expect("what it shows").to_string()),
+                false => written(404, NOT_FOUND),
+            };
+            stream.write_all(body.as_bytes())
+        };
+        let server = TestServer::writing(Arc::new(answers), "/keys/query");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let bob = UserId::new(BOB);
+        let asks = async |failed: &str, lists: &[&str]| {
+            let mut keys: Value = serde_json::from_str(BOBS_KEYS).expect("bob's keys");
+            for list in ["device_keys", "master_keys", "self_signing_keys"] {
+                if !lists.contains(&list) {
+                    keys[list] = json!({});
+                }
+            }
+            keys["failures"] = json!({ failed: { "status": 503, "message": "Failed to send request" } });
+            *shown.lock().expect("what it shows") = keys;
+            match client.fetch_peer_cross_signing(&bob).await {
+                Ok(identity) => Ok(identity.master_key),
+                Err(e) => Err((e.kind, e.code)),
+            }
+        };
+        let unknown = Err((ErrorKind::Unavailable, codes::OTHER_SERVER_UNREACHABLE.to_owned()));
+        let all = &["device_keys", "master_keys", "self_signing_keys"];
+        assert_eq!(asks("example.org", &[]).await, unknown);
+        assert_eq!(asks("example.org", &all[..2]).await, unknown, "half of the identity");
+        assert_eq!(asks("example.net", &[]).await, Ok(None), "another server");
+        assert_eq!(asks("example.org", &all[..1]).await, Ok(None), "no identity");
+        assert_eq!(
+            asks("example.org", all).await,
+            Ok(Some(MasterKey::new(BOBS_MASTER_KEY)))
+        );
+        assert_eq!(asks("example.org", &[]).await, unknown, "known from before");
+        assert_eq!(server.requests(), 6);
+    });
 }
 
 /// Something the test and the server's threads wait for.

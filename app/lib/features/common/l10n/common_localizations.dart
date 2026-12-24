@@ -306,6 +306,12 @@ abstract class CommonLocalizations {
   /// **'存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。'**
   String get commonErrorSecretLost;
 
+  /// Error: the server of somebody else does not answer the user's own, so nothing can be said about that account; or there is no server of that name.
+  ///
+  /// In zh, this message translates to:
+  /// **'对方的服务器现在没有回应。请过一会儿再试，也看看账号 ID 有没有写错。'**
+  String get commonErrorOtherServer;
+
   /// Title of the dialog with the address of a web page that this phone cannot open.
   ///
   /// In zh, this message translates to:

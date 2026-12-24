@@ -334,6 +334,7 @@ macro_rules! matrix_conformance_tests {
             logged_in_devices_are_listed_until_they_log_out,
             another_device_is_logged_out_after_a_second_verification,
             other_devices_of_the_account_are_noticed,
+            new_phones_of_the_peer_are_noticed,
             waiting_syncs_can_be_given_up,
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
@@ -343,6 +344,7 @@ macro_rules! matrix_conformance_tests {
             cross_signing_is_set_up_once,
             devices_sign_with_their_own_keys,
             peers_see_the_master_key,
+            an_account_whose_server_does_not_answer_is_unknown,
             encrypted_room_messages_both_ways,
             encrypted_to_device_messages_both_ways,
             to_device_to_unknown_devices_fails,
@@ -987,6 +989,55 @@ pub async fn peers_see_the_master_key(harness: &dyn MatrixHarness) {
         .await
         .expect("carol fetched");
     assert_eq!(unset.master_key, None);
+}
+
+/// The server of an account does not answer the one that asks: nothing is
+/// known of it then, which is no account without an identity and devices.
+pub async fn an_account_whose_server_does_not_answer_is_unknown(harness: &dyn MatrixHarness) {
+    let alice = cross_signed_account(harness).await;
+    let bob = UserId::new("@bob:nobody.invalid");
+    let key = MasterKey::new("the key that Bob had");
+    let unknown = |error: UsirError| {
+        assert_eq!(
+            (error.kind, error.code.as_str()),
+            (ErrorKind::Unavailable, codes::OTHER_SERVER_UNREACHABLE)
+        );
+        assert!(error.is_retryable());
+    };
+    unknown(alice.crypto.fetch_peer_cross_signing(&bob).await.expect_err("fetched"));
+    unknown(alice.crypto.peer_cross_signing(&bob).await.expect_err("an identity"));
+    unknown(alice.matrix.devices(&bob).await.expect_err("devices"));
+    let phone = [DeviceTarget {
+        user_id: bob.clone(),
+        device_id: DeviceId::new("PHONE"),
+    }];
+    let sent = alice
+        .matrix
+        .send_to_device("org.usir.test.note", &phone, &key, json!({}));
+    unknown(sent.await.expect_err("sent to a phone"));
+
+    let chat = encrypted_room(harness, &alice, &[]).await;
+    let direct = KeyRule::Direct {
+        peer: bob.clone(),
+        master_key: key.clone(),
+    };
+    set_rule(harness, &alice, &chat, direct).await;
+    let text = json!({ "msgtype": "m.text", "body": "hello" });
+    let sent = alice.matrix.send_message(&chat, "m.room.message", text).await;
+    unknown(sent.expect_err("sent to the room"));
+
+    let community = encrypted_room(harness, &alice, &[]).await;
+    set_rule(harness, &alice, &community, its_own_space(&community)).await;
+    let since = Timestamp::UNIX_EPOCH;
+    let invited = alice.matrix.invite_with_history(&community, &bob, since, Some(&key));
+    unknown(invited.await.expect_err("invited"));
+
+    // This server answers, and there is no such account on it.
+    let server = alice.user_id.server_name().expect("a server");
+    let nobody = UserId::new(format!("@nobody-of-that-name:{server}"));
+    let fetched = alice.crypto.fetch_peer_cross_signing(&nobody).await;
+    assert_eq!(fetched.expect("an answer").master_key, None);
+    assert_eq!(alice.matrix.devices(&nobody).await.expect("an answer"), []);
 }
 
 /// G0 item 4, room part: an encrypted message each way, decrypted on the

@@ -582,6 +582,11 @@ pub trait CryptoGateway: Send + Sync {
     /// server. [`Self::peer_cross_signing`] answers for an account this
     /// device shares an encrypted room with from what it last saw, which
     /// can be a sync behind a change.
+    ///
+    /// No master key in the answer means that `user` has none. When the
+    /// account's server has nothing of `user` and theirs does not answer it,
+    /// this fails with `Unavailable`
+    /// [`OTHER_SERVER_UNREACHABLE`](crate::matrix::codes::OTHER_SERVER_UNREACHABLE).
     async fn fetch_peer_cross_signing(&self, user: &UserId) -> Result<PeerCrossSigning> {
         let _ = user;
         Err(UsirError::unsupported("fetch_peer_cross_signing"))
