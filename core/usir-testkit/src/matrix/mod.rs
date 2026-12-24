@@ -423,10 +423,24 @@ struct Device {
     /// The messages its syncs left out of each room's timeline, until a
     /// history invite goes back through them.
     gaps: BTreeMap<RoomId, Vec<EventId>>,
+    /// The member lists that it asked the server for.
+    lists: BTreeMap<RoomId, MemberList>,
     /// The other accounts whose identity the device knows, as the real
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that its syncs showed it.
     acquainted: BTreeSet<UserId>,
+}
+
+/// What a device has of the members of a room besides what its syncs brought.
+#[derive(Default)]
+struct MemberList {
+    /// Nothing can be missing in it: the next message does not ask for the
+    /// whole list again.
+    complete: bool,
+    /// The positions of the member events that came with whole lists, the
+    /// last one of each account. Like the SDK's store, it keeps an account
+    /// that a later list leaves out.
+    taken: BTreeMap<UserId, usize>,
 }
 
 /// How a sync left a device, as far as the next one goes by it.
@@ -464,6 +478,12 @@ struct Room {
     state: BTreeMap<(String, String), StateEntry>,
     /// Members that never get the room keys.
     withheld: BTreeSet<UserId>,
+    /// Accounts of whose member events from a position on only the whole list
+    /// tells ([`FakeMatrix::hide_member`]).
+    hidden: BTreeMap<UserId, usize>,
+    /// Members that the whole list leaves out
+    /// ([`FakeMatrix::leave_out_member`]).
+    unlisted: BTreeSet<UserId>,
     /// Every event, oldest first.
     timeline: Vec<StoredEvent>,
     /// The position of each event in `timeline`.
@@ -541,6 +561,8 @@ impl Room {
             members,
             state: BTreeMap::new(),
             withheld: BTreeSet::new(),
+            hidden: BTreeMap::new(),
+            unlisted: BTreeSet::new(),
             timeline: Vec::new(),
             positions: HashMap::new(),
             sessions: Vec::new(),
@@ -613,6 +635,24 @@ impl Room {
             index,
             sender_device: device.1.clone(),
         }
+    }
+
+    /// Whether the event at `position` is a member event that the server
+    /// tells `user` nothing of ([`FakeMatrix::hide_member`]).
+    fn is_hidden_from(&self, user: &UserId, position: usize) -> bool {
+        let event = &self.timeline[position];
+        let member = event.state_key.as_deref();
+        let member = member.filter(|member| event.event_type == "m.room.member" && *member != user.as_str());
+        let hidden_from = member.and_then(|member| self.hidden.get(&UserId::new(member)));
+        hidden_from.is_some_and(|from| position >= *from)
+    }
+
+    /// The position of the event that the server gives `user` for `entry` of
+    /// the state: of a member that it hides the last one before that.
+    fn shown_to(&self, user: &UserId, entry: &StateEntry) -> Option<usize> {
+        let current = self.positions[&entry.event_id];
+        let mut before = std::iter::successors(Some(current), |position| self.timeline[*position].replaces);
+        before.find(|position| !self.is_hidden_from(user, *position))
     }
 
     /// Whether `user` may see the event at `position`, as Synapse decides
@@ -1133,13 +1173,13 @@ impl Server {
     /// in the case of [`KeyRuleAlert::OutsideCommunity`].
     fn key_rule_alerts(
         &self,
-        me: &UserId,
+        me: &(UserId, DeviceId),
         rules: &HashMap<RoomId, KeyRule>,
         outsiders: &mut Outsiders,
     ) -> Vec<KeyRuleAlert> {
         let now = self.clock.now();
         let channels = rules.iter().filter(|(_, rule)| match rule {
-            KeyRule::Community { space } => self.has_membership(space, me, Membership::Join),
+            KeyRule::Community { space } => self.has_membership(space, &me.0, Membership::Join),
             _ => false,
         });
         let to_compare = outsiders.due(channels.map(|(channel, _)| channel.clone()), now);
@@ -1177,12 +1217,12 @@ impl Server {
                     }
                 }
                 KeyRule::Direct { peer, master_key } => {
-                    for (user, membership) in &room.members {
-                        if user != me && user != peer && membership.is_active() {
+                    for (user_id, membership) in self.known_members(me, room_id).unwrap_or_default() {
+                        if user_id != me.0 && user_id != *peer && membership.is_active() {
                             found.push(KeyRuleAlert::ExtraMember {
                                 room_id: room_id.clone(),
-                                user_id: user.clone(),
-                                membership: *membership,
+                                user_id,
+                                membership,
                             });
                         }
                     }
@@ -1403,11 +1443,11 @@ impl Server {
             room.state
                 .insert((event.event_type.to_owned(), state_key.to_owned()), entry);
         }
-        let deliveries: Vec<RoomEvent> = devices
-            .iter()
-            .map(|device| room.event_for(room_id, position, device))
+        let told = devices.iter().filter(|(user, _)| !room.is_hidden_from(user, position));
+        let deliveries: Vec<_> = told
+            .map(|device| (device, room.event_for(room_id, position, device)))
             .collect();
-        for ((user, device), event) in devices.iter().zip(deliveries) {
+        for ((user, device), event) in deliveries {
             self.push(user, device, SyncItem::Timeline(event));
         }
         Ok(event_id)
@@ -1793,9 +1833,68 @@ impl Server {
         let mut last: BTreeMap<&str, usize> = BTreeMap::new();
         for (position, event) in brought.iter().enumerate() {
             let state_key = event.state_key.as_deref().filter(|_| event.event_type == event_type);
+            let state_key = state_key.filter(|_| !known.is_hidden_from(&me.0, position));
             last.extend(state_key.map(|state_key| (state_key, position)));
         }
+        let list = device.lists.get(room).filter(|_| event_type == "m.room.member");
+        for (user, &taken) in list.iter().flat_map(|list| &list.taken) {
+            let position = last.entry(user.as_str()).or_insert(taken);
+            *position = taken.max(*position);
+        }
         last.into_values().collect()
+    }
+
+    /// The device of `me` asks for the whole list of the members of `room`,
+    /// unless nothing can be missing in the one that it has. Whether it did.
+    fn complete_list(&mut self, me: &(UserId, DeviceId), room: &RoomId) -> bool {
+        let Some(known) = self.rooms.get(room) else {
+            return false;
+        };
+        let members = known.members.keys().filter(|user| !known.unlisted.contains(*user));
+        let listed: Vec<(UserId, usize)> = members
+            .filter_map(|user| {
+                let entry = known.state.get(&("m.room.member".to_owned(), user.to_string()))?;
+                Some((user.clone(), known.positions[&entry.event_id]))
+            })
+            .collect();
+        let Some(device) = self.device_mut(me) else {
+            return false;
+        };
+        let list = device.lists.entry(room.clone()).or_default();
+        if std::mem::replace(&mut list.complete, true) {
+            return false;
+        }
+        list.taken.extend(listed);
+        true
+    }
+
+    /// The position of the event that the device of `me` has for `key` in the
+    /// state of `room`. Of a member that the server hides that is the last
+    /// one before, or the one of the whole list.
+    fn state_here(&self, me: &(UserId, DeviceId), room: &RoomId, key: &(String, String)) -> Option<usize> {
+        let known = self.rooms.get(room)?;
+        let shown = known.shown_to(&me.0, known.state.get(key)?);
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        let list = device.and_then(|device| device.lists.get(room));
+        let list = list.filter(|_| key.0 == "m.room.member");
+        let listed = list.and_then(|list| list.taken.get(&UserId::new(key.1.as_str())));
+        shown.max(listed.copied())
+    }
+
+    /// The members of `room` as the device of `me` has them.
+    fn known_members(&self, me: &(UserId, DeviceId), room: &RoomId) -> Result<BTreeMap<UserId, Membership>> {
+        let known = self.room(room)?;
+        let mut members = known.members.clone();
+        for user in known.hidden.keys() {
+            let key = ("m.room.member".to_owned(), user.to_string());
+            let last = self.state_here(me, room, &key);
+            let last = last.and_then(|position| known.timeline[position].content["membership"].as_str());
+            match last.and_then(Membership::parse) {
+                Some(membership) => members.insert(user.clone(), membership),
+                None => members.remove(user),
+            };
+        }
+        Ok(members)
     }
 
     /// The ID of a new room that `creator` creates with `content`, and the
@@ -1916,8 +2015,23 @@ impl Server {
     /// its next message loads the whole member list again, and matrix-sdk
     /// then starts a new session as a precaution (MSC4268).
     fn reload_members(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
+        self.renew_room_key(room, device);
+        self.miss_members(room, device);
+    }
+
+    /// The next message of `device` in `room` starts a new session.
+    fn renew_room_key(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
         if let Some(room) = self.rooms.get_mut(room) {
             room.outbound.remove(device);
+        }
+    }
+
+    /// Something may be missing in the list that `device` has of the members
+    /// of `room`.
+    fn miss_members(&mut self, room: &RoomId, device: &(UserId, DeviceId)) {
+        let lists = self.device_mut(device).map(|device| &mut device.lists);
+        if let Some(list) = lists.and_then(|lists| lists.get_mut(room)) {
+            list.complete = false;
         }
     }
 
@@ -2184,6 +2298,7 @@ impl FakeMatrix {
                 key_rules: HashMap::new(),
                 alerted: HashSet::new(),
                 outsiders: Outsiders::default(),
+                replaced: BTreeSet::new(),
                 pending_reset: None,
                 room_list: RoomListCheck::default(),
                 verifications: verification::Verifications::default(),
@@ -2273,6 +2388,24 @@ impl FakeMatrix {
     /// somebody invited is banned.
     pub fn make_remote_applicant(&self, user: &UserId) {
         self.lock().remote_applicants.insert(user.clone());
+    }
+
+    /// Test control: the server tells nobody else that `user` comes to `room`
+    /// or goes from now on, neither in the syncs nor in the state that it
+    /// gives, as a dishonest one could. Only the whole list of the members
+    /// ([`MatrixGateway::complete_members`]) says so.
+    pub fn hide_member(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        let mut server = self.lock();
+        let room = server.room_mut(room)?;
+        room.hidden.insert(user.clone(), room.timeline.len());
+        Ok(())
+    }
+
+    /// Test control: the whole list of the members of `room` leaves `user` out
+    /// from now on.
+    pub fn leave_out_member(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        self.lock().room_mut(room)?.unlisted.insert(user.clone());
+        Ok(())
     }
 
     /// Test control: `user` never gets the room keys of `room` from now on
@@ -2586,6 +2719,8 @@ struct ClientState {
     /// The key rule alerts reported so far, each reported once.
     alerted: HashSet<KeyRuleAlert>,
     outsiders: Outsiders,
+    /// The rooms whose member lists the device took whole since the last sync.
+    replaced: BTreeSet<RoomId>,
     /// The new cross-signing keys that the server has not taken yet.
     pending_reset: Option<PendingReset>,
     room_list: RoomListCheck,
@@ -2619,6 +2754,16 @@ impl FakeMatrixClient {
     fn me(&self, server: &Server) -> Result<(UserId, DeviceId)> {
         let session = self.lock().session.clone().ok_or_else(UsirError::no_session)?;
         server.device_of(&session.access_token)
+    }
+
+    /// The device asks for the whole member lists of `rooms`, but not where
+    /// nothing can be missing. The next sync says for which it did.
+    fn complete_lists(&self, server: &mut Server, me: &(UserId, DeviceId), rooms: &[&RoomId]) {
+        for room in rooms {
+            if server.complete_list(me, room) {
+                self.lock().replaced.insert((*room).clone());
+            }
+        }
     }
 
     /// Whether the server answers a sync now, or would let it wait.
@@ -2760,7 +2905,12 @@ impl MatrixGateway for FakeMatrixClient {
             let channels = state.key_rules.iter();
             let channels = channels.filter(|(_, rule)| matches!(rule, KeyRule::Community { space } if space == left));
             for room in channels.map(|(channel, _)| channel).chain([left]) {
-                server.reload_members(room, &me);
+                server.renew_room_key(room, &me);
+            }
+        }
+        for item in &items {
+            if let SyncItem::Gap { room_id, .. } = item {
+                server.miss_members(room_id, &me);
             }
         }
         let now = server.clock.now();
@@ -2777,7 +2927,9 @@ impl MatrixGateway for FakeMatrixClient {
             },
             _ => true,
         });
-        let alerts = server.key_rule_alerts(&me.0, &state.key_rules, &mut state.outsiders);
+        let replaced = std::mem::take(&mut state.replaced);
+        items.extend(replaced.into_iter().map(|room_id| SyncItem::Members { room_id }));
+        let alerts = server.key_rule_alerts(&me, &state.key_rules, &mut state.outsiders);
         for alert in alerts {
             if state.alerted.insert(alert.clone()) {
                 // Like the real client, a device of a creator also ends this
@@ -3068,8 +3220,9 @@ impl MatrixGateway for FakeMatrixClient {
         let me = self.me(&server)?;
         server.require_joined(room, &me.0)?;
         let known = server.room(room)?;
-        let events = known.state.values().map(|entry| {
-            let mut event = known.event_for(room, known.positions[&entry.event_id], &me);
+        let positions = known.state.values().filter_map(|entry| known.shown_to(&me.0, entry));
+        let events = positions.map(|position| {
+            let mut event = known.event_for(room, position, &me);
             only_id(&mut event.replaces);
             event
         });
@@ -3097,23 +3250,24 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> Result<Option<Value>> {
         let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        if let Some(Membership::Invite | Membership::Knock) = server.membership(room, &me)? {
-            if !server.knows_room(room, &me, &device) {
+        let me = self.me(&server)?;
+        if let Some(Membership::Invite | Membership::Knock) = server.membership(room, &me.0)? {
+            if !server.knows_room(room, &me.0, &me.1) {
                 return Err(not_found(format!("no sync brought {room} yet")));
             }
             // Whoever knocked invited itself, so to say.
-            let inviter = server.invited_by(room, &me);
-            let involved = state_key == me.as_str() || inviter.is_some_and(|by| by.as_str() == state_key);
+            let inviter = server.invited_by(room, &me.0);
+            let involved = state_key == me.0.as_str() || inviter.is_some_and(|by| by.as_str() == state_key);
             let comes_along = state_key.is_empty() && STRIPPED_STATE.contains(&event_type);
             if !(event_type == "m.room.member" && involved) && !comes_along {
                 return Ok(None);
             }
         } else {
-            server.require_joined(room, &me)?;
+            server.require_joined(room, &me.0)?;
         }
-        let key = (event_type.to_owned(), state_key.to_owned());
-        Ok(server.room(room)?.state.get(&key).map(|entry| entry.content.clone()))
+        let position = server.state_here(&me, room, &(event_type.to_owned(), state_key.to_owned()));
+        let known = server.room(room)?;
+        Ok(position.map(|position| known.timeline[position].content.clone()))
     }
 
     async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
@@ -3146,33 +3300,32 @@ impl MatrixGateway for FakeMatrixClient {
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
         let server = self.server.lock();
-        let (me, _) = self.me(&server)?;
-        if server.membership(room, &me)?.is_none() {
-            return Err(not_found(format!("{room} is not known to {me}")));
+        let me = self.me(&server)?;
+        if server.membership(room, &me.0)?.is_none() {
+            return Err(not_found(format!("{room} is not known to {}", me.0)));
         }
+        let members = server.known_members(&me, room)?.into_iter();
         let room = server.room(room)?;
-        Ok(room
-            .members
-            .iter()
-            .map(|(user_id, membership)| Member {
-                user_id: user_id.clone(),
-                membership: *membership,
-                display_name: room
-                    .state
-                    .get(&("m.room.member".to_owned(), user_id.to_string()))
-                    .and_then(|entry| entry.content["displayname"].as_str().map(ToOwned::to_owned)),
-            })
-            .collect())
+        let list = members.map(|(user_id, membership)| Member {
+            display_name: room
+                .state
+                .get(&("m.room.member".to_owned(), user_id.to_string()))
+                .and_then(|entry| entry.content["displayname"].as_str().map(ToOwned::to_owned)),
+            user_id,
+            membership,
+        });
+        Ok(list.collect())
     }
 
     async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
         {
-            let server = self.server.lock();
-            let (me, device) = self.me(&server)?;
-            if !server.knows_room(room, &me, &device) {
-                return Err(not_found(format!("{room} is not known to {me}")));
+            let mut server = self.server.lock();
+            let me = self.me(&server)?;
+            if !server.knows_room(room, &me.0, &me.1) {
+                return Err(not_found(format!("{room} is not known to {}", me.0)));
             }
-            server.require_joined(room, &me)?;
+            server.require_joined(room, &me.0)?;
+            self.complete_lists(&mut server, &me, &[room]);
         }
         self.members(room).await
     }
@@ -3250,8 +3403,10 @@ impl MatrixGateway for FakeMatrixClient {
                 if !server.has_membership(&space, &me, Membership::Join) {
                     return Err(outside_community(format!("{me} is not in {space}")));
                 }
+                let sender = (me.clone(), device.clone());
+                self.complete_lists(&mut server, &sender, &[&space, room]);
                 let creators = server.creators(room);
-                let mut members = server.room(&space)?.members.clone();
+                let mut members = server.known_members(&sender, &space)?;
                 members.retain(|user, membership| membership.is_active() && !creators.contains(user));
                 let me = me.clone();
                 Box::new(move |user| *user == me || members.contains_key(user))
@@ -3260,6 +3415,7 @@ impl MatrixGateway for FakeMatrixClient {
                 if server.master_key(&peer) != Some(master_key) {
                     return Err(peer_key_changed());
                 }
+                self.complete_lists(&mut server, &(me.clone(), device.clone()), &[room]);
                 let me = me.clone();
                 Box::new(move |user| *user == me || *user == peer)
             }
@@ -3896,6 +4052,7 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
         SyncItem::Invited { room_id, .. }
         | SyncItem::Knocked { room_id }
         | SyncItem::Gap { room_id, .. }
+        | SyncItem::Members { room_id }
         | SyncItem::Gone { room_id }
         | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
         SyncItem::KeyRuleAlert(alert) => Some(alert_room(alert)),
