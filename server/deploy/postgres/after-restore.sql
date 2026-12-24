@@ -80,3 +80,17 @@ BEGIN
   END IF;
 END
 $$;
+
+-- Rooms of other servers that its users came into since the backup, and private chats that
+-- they began, are unknown here, and Synapse drops what comes for them. When something comes,
+-- this server asks for them (usir_synapse/common/lost_rooms.py). It needs to know since when
+-- it knows nothing, the last event it has, and until when. The table is one of its own, as
+-- its migrations create it; a backup from before that does not have it.
+CREATE TABLE IF NOT EXISTS usir_common_restores (
+    backup_ts BIGINT NOT NULL,
+    restored_ts BIGINT NOT NULL
+);
+INSERT INTO usir_common_restores (backup_ts, restored_ts)
+SELECT received_ts, (extract(epoch FROM now()) * 1000)::bigint
+FROM events WHERE received_ts IS NOT NULL
+ORDER BY stream_ordering DESC LIMIT 1;
