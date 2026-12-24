@@ -2,13 +2,13 @@
 // The page of blocked servers: block a server or every server below a domain, change
 // the note of an entry and lift it (admin-governance.yaml). A block takes effect at once,
 // after a confirmation, because lifting it does not bring back who left or was removed;
-// what it cannot stop is in docs/adr/0004-server-blocking.md.
+// what it cannot stop is in the guide (docs/adr/0004-server-blocking.md says why).
 
 import { useEffect, useState } from "preact/hooks";
 import { type AdminApi, segment } from "./api.ts";
 import { type BlockedServer, blockedServerEntry } from "./governance.ts";
 import { COMMON_TEXT as C, formatTime, SERVER_TEXT as S, serverNotice } from "./strings.ts";
-import { Confirm, Failure, MAX_NOTE, NoteForm, useFailure } from "./ui.tsx";
+import { Confirm, Failure, GuideLink, MAX_NOTE, NoteForm, useFailure } from "./ui.tsx";
 
 export interface ServersPageProps {
   api: AdminApi;
@@ -65,7 +65,11 @@ export function ServersPage({ api, onSessionEnded }: ServersPageProps) {
 
   return (
     <>
-      <p class="hint">{S.hint}</p>
+      <p class="hint">
+        {S.hint}
+        {C.sentenceGap}
+        <GuideLink section="blocking" />
+      </p>
       <AddServer
         api={api}
         onSessionEnded={onSessionEnded}
