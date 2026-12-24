@@ -2364,7 +2364,7 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.opens_a_key(secret).await
     }
 
-    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         self.recovery()?.enable(secret).await
     }
 
@@ -2449,7 +2449,7 @@ impl CryptoGateway for MatrixClient {
         self.recovery()?.set_default(new).await
     }
 
-    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         self.recovery()?.create_default(secret).await
     }
 

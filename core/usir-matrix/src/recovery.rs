@@ -68,8 +68,8 @@ use matrix_sdk_base::{BaseClient, EncryptionState};
 use serde_json::{Map, Value, json};
 use usir_types::clock::timeout;
 use usir_types::crypto::{
-    CrossSigningKeys, KeyBackupKey, OwnCrossSigning, PrivateKeys, RecoveryOutcome, RecoverySecret, RecoveryState,
-    SECRET_NAMES_EVENT_TYPE, is_secret_name,
+    CrossSigningKeys, KeyBackupKey, OwnCrossSigning, PrivateKeys, RecoveryKey, RecoveryOutcome, RecoverySecret,
+    RecoveryState, SECRET_NAMES_EVENT_TYPE, is_secret_name,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::key_rotation::KEY_ROTATION_SECRET;
@@ -444,6 +444,11 @@ pub(crate) struct Vault {
 impl Vault {
     pub(crate) fn id(&self) -> &str {
         self.key.key_id()
+    }
+
+    /// The key itself, which opens the same without a derivation.
+    fn recovery_key(&self) -> RecoveryKey {
+        RecoveryKey::new(self.key.to_base58())
     }
 
     /// The description of the key, as it is stored.
@@ -1045,7 +1050,7 @@ impl Recovery<'_> {
         Ok(RecoveryState::Enabled)
     }
 
-    pub(crate) async fn enable(&self, secret: &RecoverySecret) -> Result<()> {
+    pub(crate) async fn enable(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         self.check_not_paused()?;
         let held = self.held_cross_signing_keys().await?.ok_or_else(keys_missing)?;
         let mut values: Vec<(String, Zeroizing<Vec<u8>>)> = CROSS_SIGNING
@@ -1065,7 +1070,8 @@ impl Recovery<'_> {
             Some(vault) => vault,
             None => create_key(self.client, secret).await?,
         };
-        self.rekey(&target, &values).await
+        self.rekey(&target, &values).await?;
+        Ok(target.recovery_key())
     }
 
     /// The values of every secret for the key that `new` opens: this
@@ -1186,12 +1192,13 @@ impl Recovery<'_> {
 
     /// Makes the key that `secret` opens the default, or a new one made from
     /// it when it opens none.
-    pub(crate) async fn create_default(&self, secret: &RecoverySecret) -> Result<()> {
+    pub(crate) async fn create_default(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let target = match opened_by(self.client, &self.all_keys().await?, secret).await? {
             Some(vault) => vault,
             None => create_key(self.client, secret).await?,
         };
-        set_default_key(self.client, target.id()).await
+        set_default_key(self.client, target.id()).await?;
+        Ok(target.recovery_key())
     }
 
     /// Adds a copy of each of `values` under `target`, next to the copies
