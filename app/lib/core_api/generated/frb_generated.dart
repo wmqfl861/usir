@@ -28398,13 +28398,15 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   );
 
   /// Applies to a community that asks for approval, with the answer to
-  /// its join question. The answer is not encrypted: the reviewers and
-  /// the servers involved see it, which the app tells the applicant
-  /// first. The approver's invitation is accepted on its own. While the
-  /// application waits, applying again only replaces the answer; after a
-  /// refusal, a withdrawal or a removal it is a new application. A banned
-  /// account may not apply, and nobody to a community that is being
-  /// closed.
+  /// its join question. The answer is not encrypted: while the
+  /// application waits, the phones of all members and the servers
+  /// involved get it, although the app shows it to the owner and the
+  /// admins only. The community's server erases it once the application
+  /// is over. The app tells the applicant so first. The approver's
+  /// invitation is accepted on its own. While the application waits,
+  /// applying again only replaces the answer; after a refusal, a
+  /// withdrawal or a removal it is a new application. A banned account
+  /// may not apply, and nobody to a community that is being closed.
   Future<void> applyToCommunity({
     required String communityId,
     String? answer,
@@ -28745,6 +28747,11 @@ class CommunityImpl extends RustOpaque implements Community {
   /// Turns an application down, with `reason` for the applicant, who
   /// may apply again. For the owner and admins; an application that is
   /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The reason is not encrypted, here and for [`Self::remove_member`] and
+  /// [`Self::ban`], and nobody erases it: the phones of all members and the
+  /// servers involved get it, although the app shows it to that account
+  /// only, and the one of a ban to the owner and the admins.
   Future<void> rejectApplication({required String userId, String? reason}) =>
       RustLib.instance.api.crateApiCommunityCommunityRejectApplication(
         that: this,

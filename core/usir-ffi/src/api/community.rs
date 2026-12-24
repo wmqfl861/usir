@@ -826,7 +826,8 @@ pub struct JoinApplication {
     /// The nickname the applicant applied with.
     pub display_name: Option<String>,
     /// The answer to the join question. It went with the application
-    /// unencrypted: the reviewers and the servers involved see it.
+    /// unencrypted: who sees it is with
+    /// [`crate::api::communities::CommunitiesApi::apply_to_community`].
     pub answer: Option<String>,
     /// When the applicant applied, milliseconds since the Unix epoch.
     pub applied_at_ms: Option<i64>,
@@ -1419,6 +1420,11 @@ impl Community {
     /// Turns an application down, with `reason` for the applicant, who
     /// may apply again. For the owner and admins; an application that is
     /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+    ///
+    /// The reason is not encrypted, here and for [`Self::remove_member`] and
+    /// [`Self::ban`], and nobody erases it: the phones of all members and the
+    /// servers involved get it, although the app shows it to that account
+    /// only, and the one of a ban to the owner and the admins.
     pub async fn reject_application(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
         let (space, user) = (self.space(), UserId::new(user_id));
         let reject = |engine: InUse| async move { engine.reject(&space, &user, reason.as_deref()).await };

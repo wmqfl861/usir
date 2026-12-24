@@ -102,6 +102,11 @@ pipelines:
     - contracts/formats/bip39/
     # Its examples are what the messages of a channel are checked against (WP8).
     - contracts/events/community/field.org.usir.mentions.schema.json
+    # The protocol document of the communities is checked against the engine and
+    # against the contracts of what it gives examples of (WP6).
+    - docs/protocol/wp6-*
+    - contracts/events/report/
+    - contracts/events/community/field.org.usir.number.schema.json
     # What the app says of the licenses of the core library's dependencies (WP9).
     - app/licenses/
     - app/rust_builder/NOTICES
