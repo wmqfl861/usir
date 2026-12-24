@@ -31,6 +31,7 @@ mod work;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -62,6 +63,7 @@ struct Inner {
     device: DeviceId,
     matrix: Arc<dyn MatrixGateway>,
     archive: Arc<dyn Archive>,
+    people: Arc<dyn People>,
     clock: Arc<dyn Clock>,
     /// What the account's server says about itself.
     server: watch::Receiver<Option<ServerInfo>>,
@@ -88,8 +90,19 @@ struct Channel {
 pub(crate) struct Parts {
     pub(crate) matrix: Arc<dyn MatrixGateway>,
     pub(crate) archive: Arc<dyn Archive>,
+    pub(crate) people: Arc<dyn People>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) server: watch::Receiver<Option<ServerInfo>>,
+}
+
+/// Whoever knows how the members of the communities show
+/// ([`usir_community::Engine::keep_people`]).
+#[async_trait]
+pub(crate) trait People: Send + Sync {
+    /// Has the archive keep how `people` show in the community of `space`.
+    /// Messages of theirs go there right after, and are to have a name for as
+    /// long as they are there.
+    async fn keep(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()>;
 }
 
 /// Why there is nothing in the archive before the first message of a channel,
@@ -136,6 +149,7 @@ impl Channels {
         let Parts {
             matrix,
             archive,
+            people,
             clock,
             server,
         } = parts;
@@ -144,6 +158,7 @@ impl Channels {
             device,
             matrix,
             archive,
+            people,
             clock,
             server,
             writing: tokio::sync::Mutex::default(),

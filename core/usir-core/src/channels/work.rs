@@ -3,7 +3,7 @@
 //! What becomes of the events of one channel in the archive. All that follows
 //! from a sync or from an answer of the server is written at once.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -45,6 +45,8 @@ pub(super) struct Work<'a> {
     added: Vec<MessageRecord>,
     opened: Vec<MessageRecord>,
     recalled: HashSet<MessageId>,
+    /// Who wrote the messages that came, also those that the archive has.
+    senders: BTreeSet<UserId>,
     /// What the archive has of the conversation.
     before: (About, Timestamp, u32),
 }
@@ -99,6 +101,7 @@ impl<'a> Work<'a> {
             added: Vec::new(),
             opened: Vec::new(),
             recalled: HashSet::new(),
+            senders: BTreeSet::new(),
         })
     }
 
@@ -267,6 +270,8 @@ impl<'a> Work<'a> {
         places: &[Timestamp],
     ) -> Result<bool> {
         let before = self.added.len();
+        let messages = events.iter().filter(|event| is_message(event));
+        self.senders.extend(messages.map(|event| event.sender.clone()));
         for ((event, known), place) in events.iter().zip(known).zip(places) {
             match known {
                 // What was taken back stays so, whoever says that it was.
@@ -510,6 +515,11 @@ impl<'a> Work<'a> {
 
     /// Writes all of it.
     pub(super) async fn finish(mut self) -> Result<()> {
+        // First of all, so that no message is there without a name. When the
+        // app ended in between, the server gives them once more.
+        if let Some(channel) = self.channel.as_ref().filter(|_| !self.senders.is_empty()) {
+            self.inner.people.keep(&channel.space, &self.senders).await?;
+        }
         // Whoever writes something has seen what is before it.
         let own = self.added.iter().filter(|message| message.sender == self.inner.me);
         if let Some(place) = own.map(|message| message.timestamp).max() {

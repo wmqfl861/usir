@@ -181,16 +181,8 @@ impl AtWork {
             link: LinkConfig::default(),
         })?;
 
-        let channels = Parts {
-            matrix: matrix.clone(),
-            archive: archive.clone(),
-            clock: clock.clone(),
-            server: server_info.clone(),
-        };
-        let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
-
         let parts = usir_community::Parts {
-            matrix,
+            matrix: matrix.clone(),
             server: login.server.clone(),
             identity: identity.clone(),
             contacts: Arc::new(Contacts {
@@ -203,6 +195,15 @@ impl AtWork {
         };
         let engine = usir_community::Engine::new(parts, user_id.clone());
         let communities = Communities::new(engine, work.host.clone(), clock.clone());
+
+        let channels = Parts {
+            matrix,
+            archive: archive.clone(),
+            people: Arc::new(communities.clone()),
+            clock: clock.clone(),
+            server: server_info.clone(),
+        };
+        let channels = Channels::new(channels, user_id.clone(), login.device_id.clone());
 
         let turn = Turn {
             account: work.account.states(),

@@ -8,6 +8,7 @@ mod gaps;
 mod joins;
 mod keys;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -32,6 +33,24 @@ const KEPT: u32 = 90;
 
 fn user(name: &str) -> UserId {
     UserId::new(format!("@{name}:{SERVER}"))
+}
+
+/// Whose messages there are, as the engine of the communities was told.
+#[derive(Default)]
+struct Told {
+    people: Mutex<Vec<(RoomId, BTreeSet<UserId>)>>,
+    refuses: AtomicBool,
+}
+
+#[async_trait]
+impl People for Told {
+    async fn keep(&self, space: &RoomId, people: &BTreeSet<UserId>) -> Result<()> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(UsirError::internal("not now"));
+        }
+        self.people.lock().unwrap().push((space.clone(), people.clone()));
+        Ok(())
+    }
 }
 
 /// A community with one channel.
@@ -103,9 +122,11 @@ impl Community {
         let matrix = self.server.logged_in_client(name).await;
         let device = matrix.session().unwrap().device_id;
         let archive = Arc::new(MemoryArchive::new());
+        let told = Arc::new(Told::default());
         let parts = Parts {
             matrix: Arc::new(matrix.clone()),
             archive: archive.clone(),
+            people: told.clone(),
             clock: self.clock.clone(),
             server: watch::channel(Some(self.info.clone())).1,
         };
@@ -116,6 +137,7 @@ impl Community {
             clock: self.clock.clone(),
             matrix,
             archive,
+            told,
             channels: Channels::new(parts, user(name), device),
         }
     }
@@ -165,6 +187,7 @@ struct Phone {
     clock: Arc<ManualClock>,
     matrix: FakeMatrixClient,
     archive: Arc<MemoryArchive>,
+    told: Arc<Told>,
     channels: Channels,
 }
 
@@ -356,6 +379,47 @@ async fn a_sync_that_comes_again_changes_nothing() {
         let shown = ["…", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"];
         assert_eq!(alice.stands().await, stand(&shown, 10, None));
     }
+}
+
+/// Their names are to be there with the messages, also when the app ends in
+/// between.
+#[tokio::test]
+async fn whose_messages_come_is_known_before_the_archive_has_them() {
+    let community = Community::new(false).await;
+    let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+    let carol = community.member("carol").await;
+    carol.says("first").await;
+    for body in 1..=10 {
+        bob.says(&body.to_string()).await;
+    }
+    let told = |people: &[&Phone]| {
+        let people = people.iter().map(|phone| phone.me.clone()).collect::<BTreeSet<_>>();
+        [(community.space.clone(), people)]
+    };
+    let was_told = || std::mem::take(&mut *alice.told.people.lock().unwrap());
+    was_told();
+
+    let items = alice.matrix.sync_once(Duration::ZERO).await.unwrap();
+    let news = News::of(&items);
+    alice.told.refuses.store(true, Ordering::SeqCst);
+    alice.channels.take(&news[0], false).await.unwrap_err();
+    assert_eq!(alice.messages().await.len(), 1);
+    alice.told.refuses.store(false, Ordering::SeqCst);
+    alice.archive.fail_next_commit();
+    alice.channels.take(&news[0], false).await.unwrap_err();
+    assert_eq!(was_told(), told(&[&bob]));
+    for _ in 0..2 {
+        alice.channels.take(&news[0], false).await.unwrap();
+        assert_eq!(was_told(), told(&[&bob]));
+    }
+    assert_eq!(alice.messages().await.len(), 11);
+
+    let gap = alice.messages().await[0].id.clone();
+    alice.channels.fill_gap(&community.room, &gap).await.unwrap();
+    assert_eq!(was_told(), told(&[&carol]));
+    let last = alice.messages().await.pop().unwrap().id;
+    alice.channels.mark_read(&community.room, &last).await.unwrap();
+    assert_eq!(was_told(), []);
 }
 
 #[tokio::test]

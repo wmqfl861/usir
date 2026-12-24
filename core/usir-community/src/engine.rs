@@ -531,6 +531,9 @@ struct Inner {
     /// The communities that could not be written into the archive as they are
     /// now, for the next call to do so.
     unsaved: BTreeSet<RoomId>,
+    /// Whose messages came before the engine knew their community: one sync
+    /// can bring both ([`Engine::keep_people`]).
+    early: BTreeMap<RoomId, BTreeSet<UserId>>,
     /// What changed in a call that failed after that, for the next one to
     /// tell.
     untold: Vec<Update>,

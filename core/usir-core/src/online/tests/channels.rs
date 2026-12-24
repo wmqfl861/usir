@@ -2,6 +2,7 @@
 
 //! The messages of a channel on the phones of its members.
 
+use usir_community::KeptCommunities;
 use usir_types::archive::Window;
 use usir_types::{Archive, ConversationId, JoinMode, RoomId};
 
@@ -89,4 +90,39 @@ async fn the_messages_of_a_channel_come_in() {
     bob.writes(&world, &room, "three").await;
     // Without the recovery key it does not get those of others.
     new.has(&world, &room, &["…", "KeyMissing"], 1).await;
+}
+
+/// Also on a phone that hears of the community and of their messages at the
+/// same time.
+#[tokio::test]
+async fn whoever_has_written_keeps_a_name() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let community = alice.create_community_for(JoinMode::Open).await;
+    let (space, me, them) = (&community.space_id, alice.user(), bob.user());
+    let room = alice.general(&world, space).await;
+    let server = world.server.matrix();
+    server.set_global_name(&them, Some("Bob")).unwrap();
+    for room in [space, &room] {
+        server.force_join(room, &them).unwrap();
+    }
+    bob.writes(&world, &room, "hello").await;
+    alice.has(&world, &room, &["…", "hello"], 1).await;
+
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.account.complete_takeover().await.unwrap();
+    new.has(&world, &room, &["…"], 0).await;
+    bob.writes(&world, &room, "bye").await;
+    new.has(&world, &room, &["…", "bye"], 1).await;
+    let theirs = bob.modules().await.communities;
+    theirs.engine().await.leave(space).await.unwrap();
+    let archive = new.modules().await.archive;
+    let name = async || {
+        let kept = KeptCommunities::read(&*archive, me.clone()).await.unwrap();
+        let sender = kept.sender(space, &them)?;
+        sender.role.is_none().then_some(sender.display_name)?
+    };
+    in_time(&world, async || name().await.as_deref() == Some("Bob")).await;
 }
