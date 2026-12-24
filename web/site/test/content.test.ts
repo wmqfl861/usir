@@ -443,6 +443,14 @@ describe("the self-hosting guide", () => {
     expect([...en.matchAll(/about ([\d.]+ GB)/gi)].map((m) => m[1])).toEqual(amounts);
   });
 
+  it("says how long the answers of settled requests to join are in the database", () => {
+    const baseline = read("server/deploy/dev/synapse/baseline.yaml");
+    expect(found(baseline, /^redaction_retention_period: (\d+)d$/m)).toBe("1");
+    const [zh, en] = pages.map((page) => page.body.text);
+    expect(zh).toContain("加入申请的答案（有了结果的，一天以后就没有了）");
+    expect(en).toContain("(gone a day after a request is settled)");
+  });
+
   it("gives the room for the files of reports that the module has by default", () => {
     expect(byDefault("governance", "REPORT_FILES_BYTES")).toBe("1024**3");
     const amount = "1 GB";
