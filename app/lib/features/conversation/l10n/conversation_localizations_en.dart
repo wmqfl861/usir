@@ -812,6 +812,10 @@ class ConversationLocalizationsEn extends ConversationLocalizations {
   String get conversationReadOnly => 'This phone can only read now, not send.';
 
   @override
+  String get conversationSuspended =>
+      'The operator of your server has suspended your account, so you cannot send anything now.';
+
+  @override
   String get conversationArchive =>
       'This conversation is from a backup file. You can only read it.';
 

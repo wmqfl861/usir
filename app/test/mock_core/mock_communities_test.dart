@@ -663,6 +663,13 @@ void main() {
       }
 
       final refused = _throwsUsir(code, ErrorKind.forbidden);
+      final preview = api.previewCommunity(communityId: 'open');
+      if (block == CommunityBlock.serverThere) {
+        // That server does not know who asks.
+        expect((await preview).name, '摄影');
+      } else {
+        await expectLater(preview, refused);
+      }
       await expectLater(api.joinCommunity(communityId: 'open'), refused);
       await expectLater(api.applyToCommunity(communityId: 'open'), refused);
       await api.leaveCommunity(communityId: 'open');

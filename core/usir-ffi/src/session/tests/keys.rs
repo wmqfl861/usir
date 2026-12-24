@@ -194,7 +194,9 @@ async fn a_key_file_logs_in() {
     let forged = open(forged, PASSWORD).await.unwrap();
 
     file.log_in().await.unwrap();
-    assert!(forged.info().origin == BackupOrigin::Unknown);
+    assert_eq!(forged.info().origin, BackupOrigin::NotChecked);
+    forged.check_origin().await.unwrap();
+    assert_eq!(forged.info().origin, BackupOrigin::Unknown);
     new.hears(state(SessionPhase::TakeoverPending, Some(&user), None)).await;
     let own = BackupInfo {
         origin: BackupOrigin::Own,

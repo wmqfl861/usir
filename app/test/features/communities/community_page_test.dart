@@ -87,7 +87,7 @@ void main() {
           CommunityStanding(community: community),
       ],
     ),
-    size: const Size(360, 1900),
+    size: const Size(360, 1960),
   );
 
   testWidgets('accepts an invitation, and then shows the community', (
@@ -352,7 +352,7 @@ void main() {
       expect(
         find.text(
           '由服务器运营者执行\n$reason\n'
-          '社群里没有人移出你。取消屏蔽以后，才能再加入。\n'
+          '社群里没有人移出你。屏蔽取消以后就能再加入，可以点“再次加入”试试。\n'
           '以前收到的内容还在这台手机上。',
         ),
         findsOneWidget,

@@ -956,7 +956,8 @@ impl Conversation {
     }
 
     /// Turns the notifications off or on: of the private chat, or of the
-    /// whole community that the channel is in.
+    /// whole community that the channel is in. That counts at once, also
+    /// without a network: the server gets it as soon as it can be reached.
     pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
         self.backend.set_muted(muted).await
     }

@@ -19,6 +19,7 @@ import 'package:usir_app/features/backup/archive_page.dart';
 import 'package:usir_app/features/backup/backup_file_page.dart';
 import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/backup/open_file_page.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/keys/key_file_log_in_page.dart';
 import 'package:usir_app/features/moving/bring_over_page.dart';
 import 'package:usir_app/shell/home_tabs.dart';
@@ -323,6 +324,26 @@ void main() {
       await tapOn(tester, key('backup.read'));
       expect(find.byType(ArchivePage), findsOneWidget, reason: why);
     }
+  });
+
+  testWidgets('asks again when nobody could tell whose it is', (tester) async {
+    final phone = MockPhone.regular(encryption: EncryptionState.notHeld)
+      ..serverError = MockErrors.offline;
+    await start(tester, phone, backupOf(account));
+    expect(find.text('还不知道能不能导入'), findsOneWidget);
+    expect(key('backup.import'), findsNothing);
+    expect(key('backup.read'), findsOneWidget);
+    await tapOn(tester, key('backup.check'));
+    expect(find.byType(ErrorNotice), findsOneWidget);
+    expect(key('backup.import'), findsNothing);
+
+    phone.serverError = null;
+    await tapOn(tester, key('backup.check'));
+    expect(find.byType(ErrorNotice), findsNothing);
+    expect(key('backup.check'), findsNothing);
+    expect(find.text('只导入自己导出的文件'), findsOneWidget);
+    await tapOn(tester, key('backup.import'));
+    expect(find.text('导入好了'), findsOneWidget);
   });
 
   testWidgets('follows the account on the phone', (tester) async {

@@ -38,6 +38,8 @@ never keeps users' IP addresses. So far:
 - ``communities``: closing a community created on this server through the admin API: it is
   frozen first, which can be taken back, and dissolved some days later. WP2's reconciler
   carries it out (``hooks.freeze_community``, ``unfreeze_community``, ``close_community``).
+- ``told``: why, as the operator tells the owner of a suspended account or of a community
+  that is being closed, and nobody else.
 - ``known``: which community an ID stands for, its name, owner and size, for an operator
   who is about to do something about it, and which ones an account owns.
 - ``media``: looking at and quarantining files, this server's and its copies of other

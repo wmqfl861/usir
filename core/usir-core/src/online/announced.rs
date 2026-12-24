@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use usir_types::{Archive, EventId, Result, RoomId};
 
+use super::quiet::{Quiet, QuietRooms};
 use crate::disk::blocking;
 
 /// The directory, beside the archive.
@@ -21,6 +22,13 @@ const MOST: usize = 1000;
 
 /// How many letters stand for a room, or for an event.
 const TAG_LEN: usize = 32;
+
+/// What stands between the two for a message that the icon counts: one that
+/// mentions the user, or any other.
+const COUNTS: [char; 2] = ['@', '-'];
+
+/// The same in a room that the user has muted.
+const DOES_NOT_COUNT: [char; 2] = ['~', '='];
 
 /// The messages that notifications told the user of and the archive does not
 /// have yet. The number on the app's icon counts them as well.
@@ -41,9 +49,9 @@ pub struct Announcement(String);
 
 impl Announcement {
     /// The one that is `event` in `room`. `mentions_me`: it mentions the user,
-    /// who has a notification of its own for that. `key` is a secret of this
-    /// login.
-    pub fn new(key: &[u8; 32], room: &RoomId, event: &EventId, mentions_me: bool) -> Self {
+    /// who has a notification of its own for that. `quiet`: what the user does
+    /// not want to hear of there. `key` is a secret of this login.
+    pub fn new(key: &[u8; 32], room: &RoomId, event: &EventId, mentions_me: bool, quiet: Option<Quiet>) -> Self {
         let tag = |of: &str| {
             let hash = Sha256::new()
                 .chain_update(key)
@@ -53,16 +61,22 @@ impl Announcement {
             let hex = hash.iter().take(TAG_LEN / 2).map(|byte| format!("{byte:02x}"));
             hex.collect::<String>()
         };
-        let kind = if mentions_me { '@' } else { '-' };
+        let [mention, other] = if quiet.is_some() { DOES_NOT_COUNT } else { COUNTS };
+        let kind = if mentions_me { mention } else { other };
         Self(format!("{}{kind}{}", tag(room.as_str()), tag(event.as_str())))
     }
 
     /// The name of a file, if it is one of ours.
     fn parse(name: &str) -> Option<Self> {
         let (room, rest) = name.split_at_checked(TAG_LEN)?;
-        let event = rest.strip_prefix(['-', '@'])?;
+        let event = rest.strip_prefix(|kind| COUNTS.contains(&kind) || DOES_NOT_COUNT.contains(&kind))?;
         let is_tag = |tag: &str| tag.len() == TAG_LEN && tag.bytes().all(|b| b.is_ascii_hexdigit());
         (is_tag(room) && is_tag(event)).then(|| Self(name.to_owned()))
+    }
+
+    /// Whether the icon counts it.
+    fn counts(&self) -> bool {
+        self.0.get(TAG_LEN..).is_some_and(|rest| rest.starts_with(COUNTS))
     }
 
     /// Whether both are in the same room, and both mention the user or neither
@@ -103,11 +117,13 @@ impl Announced {
     }
 
     /// The number on the app's icon: the unread messages of `archive`, beside
-    /// which these are, and these.
+    /// which these are, and these. Those of private chats and communities that
+    /// the user has muted are not in it, as on the pages of the app.
     pub async fn badge(&self, archive: &dyn Archive) -> Result<u32> {
-        let unread = u32::try_from(archive.total_unread().await?);
-        let announced = self.count_if(|_| true).await?;
-        Ok(unread.unwrap_or(u32::MAX).saturating_add(announced))
+        let quiet = QuietRooms::read(archive).await?.unread(archive).await?;
+        let unread = archive.total_unread().await?.saturating_sub(quiet);
+        let announced = self.count_if(Announcement::counts).await?;
+        Ok(u32::try_from(unread).unwrap_or(u32::MAX).saturating_add(announced))
     }
 
     /// How many of them are for the same notification as `message`: those of
@@ -209,7 +225,7 @@ mod tests {
     const KEY: [u8; 32] = [7; 32];
 
     fn message(room: &str, event: &str, mentions_me: bool) -> Announcement {
-        Announcement::new(&KEY, &room.into(), &event.into(), mentions_me)
+        Announcement::new(&KEY, &room.into(), &event.into(), mentions_me, None)
     }
 
     #[tokio::test]
@@ -250,6 +266,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_icon_does_not_count_what_is_muted() {
+        let dir = tempfile::tempdir().unwrap();
+        let announced = Announced::beside(dir.path());
+        let mut all = Vec::new();
+        for (event, quiet) in [
+            ("$one", None),
+            ("$two", Some(Quiet::ButMentions)),
+            ("$three", Some(Quiet::All)),
+        ] {
+            for (mentions_me, event) in [(false, event.to_owned()), (true, format!("{event}_me"))] {
+                let message = Announcement::new(&KEY, &"!garden".into(), &event.into(), mentions_me, quiet);
+                announced.add(&message).await.unwrap();
+                all.push(announced.count_like(&message).await.unwrap());
+            }
+        }
+        assert_eq!(all, [1, 1, 1, 1, 2, 2]);
+        assert_eq!(announced.count_if(|_| true).await.unwrap(), 6);
+        assert_eq!(announced.count_if(Announcement::counts).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
     async fn no_server_fills_the_phone() {
         let dir = tempfile::tempdir().unwrap();
         let announced = Announced::beside(dir.path());
@@ -274,7 +311,7 @@ mod tests {
     fn a_name_says_nothing_without_the_key() {
         let ours = message("!garden", "$one", false);
         assert_eq!(Announcement::parse(&ours.0), Some(ours.clone()));
-        let guessed = Announcement::new(&[8; 32], &"!garden".into(), &"$one".into(), false);
+        let guessed = Announcement::new(&[8; 32], &"!garden".into(), &"$one".into(), false, None);
         let tags = |message: &Announcement| {
             let (room, event) = message.0.split_once('-').unwrap();
             [room.to_owned(), event.to_owned()]

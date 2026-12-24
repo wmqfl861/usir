@@ -34,7 +34,8 @@ import {
   COMMUNITY_TEXT as T,
 } from "./strings.ts";
 import { Before, CommunityFacts, CommunityName } from "./subject.tsx";
-import { Confirm, ConfirmForm, Failure, NoteForm, useFailure, useRead } from "./ui.tsx";
+import { ToldForm, type Written } from "./told.tsx";
+import { Confirm, Failure, NoteForm, useFailure, useRead } from "./ui.tsx";
 
 export interface CommunitiesPageProps {
   api: AdminApi;
@@ -261,14 +262,10 @@ function Community({
       ? known.owner
       : undefined;
 
-  const close = async (note: string) => {
+  const close = async (written: Written) => {
     clear();
     try {
-      const answer = await api.call<Closure>(
-        "POST",
-        `/communities/${path}/closure`,
-        withNote(note),
-      );
+      const answer = await api.call<Closure>("POST", `/communities/${path}/closure`, written);
       setAction(null);
       setDone(T.closed(formatTime(answer.community.dissolves_ts)));
       setRound(round + 1);
@@ -314,11 +311,13 @@ function Community({
       <Failure text={failure} />
       {done !== null && <p class="done">{done}</p>}
       {action === "close" && (
-        <ConfirmForm
+        <ToldForm
+          about="community"
           warning={T.closeHint}
           expected={spaceId}
           prompt={T.confirmClose(spaceId)}
           label={T.close}
+          written={{}}
           onSubmit={close}
           onCancel={() => setAction(null)}
         />

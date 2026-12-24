@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
 import logging
 import re
 from collections.abc import Callable
@@ -60,7 +59,7 @@ from usir_synapse.governance.admin import (
     invalid,
     note_in,
 )
-from usir_synapse.governance.texts import REASON_RE, can_store
+from usir_synapse.governance.told import NOTHING, Told, note_and_told
 
 if TYPE_CHECKING:
     from synapse.module_api import ModuleApi
@@ -86,8 +85,6 @@ DEACTIVATED = "deactivated"
 #: ``UserId`` of contracts/http/common.yaml, lower case only.
 USER_ID_RE = re.compile(r"@[a-z0-9._=/+-]+:([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?")
 CURSOR_MAX = 400
-#: ``SuspensionMessage`` of client-governance.yaml.
-MESSAGE_MAX = 1000
 
 
 def define_tunables(tunables: Tunables) -> None:
@@ -109,21 +106,6 @@ class AccountAdmin(Protocol):
 
 
 @dataclass(frozen=True)
-class Told:
-    """What the owner of a suspended account reads in the app about why."""
-
-    #: The rule that it broke: one of the reasons of a report (``ReportReason``), which the
-    #: app has in the user's language.
-    reason: str | None = None
-    message: str | None = None
-
-    def body(self) -> dict[str, str]:
-        """``Told`` of admin-governance.yaml."""
-        parts = {"reason": self.reason, "message": self.message}
-        return {name: part for name, part in parts.items() if part is not None}
-
-
-@dataclass(frozen=True)
 class Sanction:
     """A row of ``usir_governance_accounts``."""
 
@@ -135,7 +117,7 @@ class Sanction:
     appeal_until_ts: int
     deactivated_ts: int | None = None
     note: str | None = None
-    told: Told = Told()
+    told: Told = NOTHING
 
 
 class Sanctions:
@@ -311,7 +293,7 @@ class Accounts:
                 return None
             row = replace(row, state=DEACTIVATED, since_ts=now, deactivated_ts=now)
         elif state == SUSPENDED:
-            new = self._suspension(user_id, now, None, Told())
+            new = self._suspension(user_id, now, None, NOTHING)
             if row is None:  # also between the two steps of suspend, when the app asks then
                 logger.info("a suspension without a row: its appeal period starts now")
                 return await self._sanctions.add(new)
@@ -341,7 +323,7 @@ class Accounts:
                 body["deactivated_ts"] = row.deactivated_ts
             if row.note is not None:
                 body["note"] = row.note
-            if row.told != Told():
+            if row.told != NOTHING:
                 body["told"] = row.told.body()
         tier = self._tier_of(user_id, info)
         body["tier"] = tier.name
@@ -408,14 +390,13 @@ class Accounts:
         row = self._suspension(user_id, self._clock_ms(), note, told)
         await self._sanctions.put(row)
         await self._log.record(who, "account.suspend", user_id, note)
-        if told != Told():
+        if told != NOTHING:
             await self._log_told(who, row)
         await self._hooks.account_suspended(user_id)
         return await self._fresh_body(user_id, row)
 
     async def _log_told(self, who: str, row: Sanction) -> None:
-        told = json.dumps(row.told.body(), ensure_ascii=False)
-        await self._log.record(who, "account.tell", row.user_id, told)
+        await self._log.record(who, "account.tell", row.user_id, row.told.for_the_log())
 
     async def unsuspend(self, who: str, user_id: str) -> dict[str, Any]:
         info, _row = await self._look(user_id)
@@ -451,21 +432,6 @@ class Accounts:
         await self._sanctions.put(row)
         await self._log.record(who, "account.deactivate", user_id, note)
         return await self._fresh_body(user_id, row)
-
-
-def told_in(body: dict[str, Any]) -> Told:
-    """The optional ``told`` of a request body (``Told`` in admin-governance.yaml)."""
-    told = body.get("told")
-    if told is None:
-        return Told()
-    if not isinstance(told, dict):
-        raise invalid("told")
-    reason, message = told.get("reason"), told.get("message")
-    if reason is not None and not (isinstance(reason, str) and REASON_RE.fullmatch(reason)):
-        raise invalid("told.reason")
-    if message is not None and not (can_store(message, MESSAGE_MAX) and message.strip()):
-        raise invalid("told.message")
-    return Told(reason, message)
 
 
 class AccountsAdmin:
@@ -515,10 +481,8 @@ class AccountsAdmin:
         who = actor(call)
         user_id = call.params["user_id"]
         self._accounts.check_local(user_id)
-        body = call.json(allow_empty=True)
-        if body:
-            check_version(body)
-        account = await self._accounts.suspend(who, user_id, note_in(body), told_in(body))
+        note, told = note_and_told(call)
+        account = await self._accounts.suspend(who, user_id, note, told)
         return 200, {"v": 1, "account": account}
 
     async def unsuspend(self, call: Call) -> tuple[int, dict[str, Any]]:

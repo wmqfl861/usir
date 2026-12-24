@@ -663,7 +663,10 @@ class _OpenedState extends State<_Opened>
     return SingleChildScrollView(
       child:
           widget.view.panel?.call(context, reason) ??
-          ClosedPanel(text: noSendText(context, reason)),
+          WhyNoSending(
+            reason: reason,
+            builder: (context, text) => ClosedPanel(text: text),
+          ),
     );
   }
 

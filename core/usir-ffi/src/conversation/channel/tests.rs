@@ -9,13 +9,16 @@ use usir_community::Role;
 use usir_community::view::{SettingsView, SinceJoinedReason};
 use usir_testkit::clock::ManualClock;
 use usir_types::archive::{ConversationKind, ConversationRecord, Marks, Mutation, RecalledBy, Unreadable};
-use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND};
+use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::{JoinMode, Timestamp};
 
 use super::*;
 use crate::api::chats::PreviewKind;
 use crate::api::communities::{CommunitiesApi, NewCommunity};
-use crate::api::community::{ChannelAccess as Access, Community, CommunityChange, CommunityView as Page};
+use crate::api::community::{
+    ChannelAccess as Access, Community, CommunityChange, CommunityState as State, CommunityView as Page,
+    JoinMode as Join,
+};
 use crate::api::conversation::{QuotedMessage, UnreadableReason, UnvouchedReason};
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone as TestPhone, Screen, World};
@@ -46,10 +49,14 @@ impl App {
 
     /// Creates a community, whose ID this gives.
     async fn creates(&self, name: &str) -> String {
+        self.creates_for(name, Join::Approval).await
+    }
+
+    async fn creates_for(&self, name: &str, join_mode: Join) -> String {
         let new = NewCommunity {
             name: name.to_owned(),
             description: None,
-            join_mode: crate::api::community::JoinMode::Approval,
+            join_mode,
             retention_days: None,
         };
         self.api.create_community(new).await.unwrap()
@@ -399,6 +406,60 @@ async fn a_name_that_changes_does_so_everywhere() {
     let sender = left.sender.unwrap();
     assert_eq!(sender.member_id, hi.sender.unwrap().member_id);
     assert_eq!(sender.name.as_deref(), Some("大波"));
+}
+
+/// Its page and those of its channels show the same, whichever the user
+/// changes it on.
+#[tokio::test]
+async fn a_community_is_muted_with_all_its_channels() {
+    let world = World::new();
+    let alice = App::of(&world, "alice").await;
+    let id = alice.creates_for("读书会", Join::Open).await;
+    let (community, channel) = (alice.opens(&id).await, alice.channel(&id, "general").await);
+    let (mut page, mut state) = (Screen::of(community.shown()), Screen::of(channel.state()));
+    let mut shows = async |muted, mentions| {
+        let mentions = Some(mentions);
+        let mute = MuteState { muted, mentions };
+        page.shows(|page| page.mute == Some(mute)).await;
+        state.shows(|state| state.mute == mute).await;
+    };
+    shows(false, true).await;
+    channel.set_muted(true).await.unwrap();
+    shows(true, true).await;
+    community.set_mention_alerts(false).await.unwrap();
+    shows(true, false).await;
+    // The choice stays for the next time.
+    community.set_muted(false).await.unwrap();
+    shows(false, false).await;
+    channel.set_mention_alerts(true).await.unwrap();
+    shows(false, true).await;
+
+    // There is no such choice where the servers cannot read the messages.
+    let id = alice.creates("读诗会").await;
+    let (community, channel) = (alice.opens(&id).await, alice.channel(&id, "general").await);
+    let (mut page, mut state) = (Screen::of(community.shown()), Screen::of(channel.state()));
+    for muted in [false, true] {
+        community.set_muted(muted).await.unwrap();
+        let mute = MuteState { muted, mentions: None };
+        page.shows(|page| page.mute == Some(mute)).await;
+        state.shows(|state| state.mute == mute).await;
+    }
+    for refused in [
+        community.set_mention_alerts(false).await,
+        channel.set_mention_alerts(false).await,
+    ] {
+        assert_eq!(refused.unwrap_err().code, UNSUPPORTED);
+    }
+
+    // Nor for somebody who is not a member yet.
+    let bob = App::of(&world, "bob").await;
+    bob.api.apply_to_community(id.clone(), None).await.unwrap();
+    let his = bob.opens(&id).await;
+    let page = Screen::of(his.shown()).shows(|page| page.state == State::Applied).await;
+    assert_eq!(page.mute, None);
+    for refused in [his.set_muted(true).await, his.set_mention_alerts(true).await] {
+        assert_eq!(refused.unwrap_err().code, codes::M_FORBIDDEN);
+    }
 }
 
 #[tokio::test]
@@ -1223,7 +1284,8 @@ fn only_those_who_can_send_mention_everyone() {
         (Role::Admin, read_only, false),
         (Role::Member, None, false),
     ] {
-        let now = state(Some(&community(role, &[])), no_send, (0, 0));
+        let quiet = QuietRooms::default();
+        let now = state(Some(&community(role, &[])), no_send, (0, 0), &quiet);
         assert_eq!((now.may_mention_everyone, now.no_send), (may, no_send));
     }
 }

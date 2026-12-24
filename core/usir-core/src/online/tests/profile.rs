@@ -134,7 +134,9 @@ async fn a_new_name_shows_at_once_and_goes_out_when_the_server_is_there() {
     app.name().is(is("书虫")).await;
 
     // The server has got it and could not say so. It gets it once more, with
-    // the end of the next sync.
+    // the end of the next sync. First the direct chats try again what they
+    // could not do without the server.
+    world.clock.advance(Duration::from_secs(5));
     eventually(|| world.clock.pending_sleeps() == 1).await;
     world.server.lose_next_answer();
     app.online.set_name(None).await.unwrap();

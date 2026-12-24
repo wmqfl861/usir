@@ -13,6 +13,8 @@ import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/conversation/anchored_list.dart';
@@ -1149,6 +1151,21 @@ void main() {
         expect(bubble('2'), findsOneWidget);
       });
     }
+
+    testWidgets('it is the operator who suspended the account', (tester) async {
+      const readOnly = NoSendReason.accountReadOnly();
+      final core = MockUsirApp()..phone.suspend(MockPhone.suspension());
+      await pumpPage(
+        tester,
+        conversationPage(_conversation(chatter(2), state: closed(readOnly))),
+        core: core,
+      );
+      expect(find.text('服务器的运营者暂停了你的账号，现在不能发送。'), findsOneWidget);
+      expect(_field, findsNothing);
+      core.phone.suspend(null);
+      await settle(tester);
+      expect(find.text('服务器的运营者暂停了你的账号，现在不能发送。'), findsNothing);
+    });
 
     testWidgets('what was written is there again afterwards', (tester) async {
       final conversation = _conversation(chatter(2));

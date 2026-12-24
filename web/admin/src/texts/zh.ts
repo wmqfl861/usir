@@ -185,14 +185,6 @@ export const ACCOUNT_TEXT = {
     "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，不能再发言、加入、邀请、发起私聊和上传文件。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
     "暂停以后，它的 App 不再发私聊。改过的 App 却可以在已有的私聊里接着发：那些消息在两部手机之间直接传，不经过服务器。有人正受它骚扰的，请那个人在 App 里拉黑它，马上就收不到了；停用以后，它自己也发不出去。",
   ],
-  tellReason: "告诉账号的主人：违反了哪一条",
-  tellNoReason: "不写",
-  tellMessage: "写给账号主人的话（App 里看得到，最多 1000 字）",
-  tellHint:
-    "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
-  toldReason: (rule: string) => `告诉账号主人的理由：${rule}`,
-  toldMessage: (words: string) => `写给账号主人的话：${words}`,
-  toldNothing: "没有告诉账号的主人为什么暂停。",
   deactivateHint:
     "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们，等几天以后它们解散了才能停用。",
   confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
@@ -225,6 +217,27 @@ export const ACCOUNT_STATES = {
 export const ACCOUNT_TIERS = {
   low: "低档额度",
   standard: "普通额度",
+} as const;
+
+/** What the owner of an account or of a community is told about why (told.tsx). */
+export const TOLD_TEXT = {
+  noReason: "不写",
+  account: {
+    reason: "告诉账号的主人：违反了哪一条",
+    message: "写给账号主人的话（App 里看得到，最多 1000 字）",
+    hint: "账号的主人在 App 里看得到被暂停了、申诉期到什么时候，还有上面这两项。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉账号主人的理由：${rule}`,
+    words: (words: string) => `写给账号主人的话：${words}`,
+    nothing: "没有告诉账号的主人为什么暂停。",
+  },
+  community: {
+    reason: "告诉群主：违反了哪一条",
+    message: "写给群主的话（App 里看得到，最多 1000 字）",
+    hint: "社群里每个人都看得到它正在关闭、哪天解散，上面这两项只有群主在 App 里看得到。写明因为什么内容，想申诉的话怎样找到你。不要写是谁举报的，也不要写让人猜得出是谁的话。",
+    why: (rule: string) => `告诉群主的理由：${rule}`,
+    words: (words: string) => `写给群主的话：${words}`,
+    nothing: "没有告诉群主为什么关闭。",
+  },
 } as const;
 
 export const COMMUNITY_TEXT = {
@@ -267,6 +280,7 @@ export const CLOSING_TEXT = {
   hint: "冻结了、还没有解散的社群，最先解散的在前面。到了时间就解散，收不回来；在那以前撤销，成员、消息和设置都还在。",
   closedAt: (time: string) => `${time} 关闭`,
   dissolvesAt: (time: string) => `${time} 解散`,
+  editNote: "改理由和备注",
   reopenHint:
     "撤销以后，社群马上恢复原样：成员又能发言，群主和管理员又能管理，上架了的会回到目录里。",
   notClosing: "这个社群没有正在关闭：可能已经有人撤销了，或者时间到了，收不回来。请刷新后再看。",
@@ -694,6 +708,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.deactivate": "停用账号",
   "account.remove_login_guard": "关掉账号的登录保护口令",
   "community.close": "关闭社群",
+  "community.tell": "告诉群主为什么关闭社群",
   "community.reopen": "撤销关闭社群",
   "community.block": "屏蔽社群",
   "community.note": "改屏蔽或者正在关闭的社群的备注",

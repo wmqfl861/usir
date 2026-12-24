@@ -15,9 +15,11 @@ is listed in the directory; fred's community on hs2 has erin in its space. hs1 c
 close fred's community, only hs2 can. Once hs1 closes erin's, it is frozen: fred and erin
 stay in it and still read it, but neither can write in it, erin, who owns it, can change
 nothing, nobody can join it, its preview says when it will be dissolved, and the directory
-no longer lists it. hs1's operator gives it back: fred writes again, the directory lists it
-again. Closed once more, it stays frozen when hs1 starts anew, and erin, who still owns it,
-cannot be deactivated. When its days are over it is dissolved: fred is removed from its
+no longer lists it. erin, and nobody else, learns from her server which rule it broke and
+what the operator wrote to her. hs1's operator gives it back: fred writes again, the
+directory lists it again, and correcting what erin was told does not close it. Closed once
+more, it stays frozen when hs1 starts anew, and erin, who still owns it, cannot be
+deactivated. When its days are over it is dissolved: fred is removed from its
 space, hs1 does not build it again, also not when it starts anew, it cannot be given back
 or closed again, and erin can be deactivated. hs2 does the same with fred's. That hs1
 deletes the channels ten minutes later, and the space after days, is checked in compressed
@@ -83,9 +85,23 @@ def admin(base, method, path, body=None):
     return req(base, method, ADMIN + path, body, cookie=cookies[base])
 
 
-def close(base, space, note=None):
-    body = {"v": 1} if note is None else {"v": 1, "note": note}
-    return admin(base, "POST", f"/communities/{q(space)}/closure", body)
+def words(note=None, told=None):
+    body = {"v": 1, "note": note, "told": told}
+    return {key: value for key, value in body.items() if value is not None}
+
+
+def close(base, space, note=None, told=None):
+    return admin(base, "POST", f"/communities/{q(space)}/closure", words(note, told))
+
+
+def correct(base, space, note=None, told=None):
+    return admin(base, "PUT", f"/communities/{q(space)}/closure", words(note, told))
+
+
+def why(base, token, space):
+    """What the server tells an account that asks why the community is being closed."""
+    st, res = req(base, "GET", f"/_usir/client/v1/communities/{q(space)}/closure", token=token)
+    return st, res.get("closure") or res.get("errcode")
 
 
 def reopen(base, space):
@@ -154,7 +170,9 @@ tag = str(time.time_ns())
 erin, erin_id = login(HS1, f"erin{tag}")
 fred, fred_id = login(HS2, f"fred{tag}")
 gina, _gina_id = login(HS2, f"gina{tag}")
+dora, _dora_id = login(HS1, f"dora{tag}")
 note, word = unique_word(), unique_word()
+told = {"reason": "scam", "message": f"转卖账号。\n申诉请写信来 {unique_word()}"}
 
 space1, general1 = community(HS1, erin, "关闭检查", word)
 st, res = join(HS2, fred, space1, "hs1.usir.test")
@@ -194,7 +212,7 @@ check(
 
 said = send(HS2, fred, general1, f"关闭以前 {tag}")
 asked_at = time.time_ns() // 1_000_000
-st, res = close(HS1, space1, note)
+st, res = close(HS1, space1, note, told)
 closure = res.get("community", {})
 left_ms = closure.get("dissolves_ts", 0) - asked_at
 check(
@@ -202,7 +220,20 @@ check(
     st == 200 and closure.get("name") == "关闭检查" and abs(left_ms - 7 * DAY_MS) < 60_000,
     (got(st, res), left_ms),
 )
-check("it is on hs1's list with the operator's note", closing(HS1).get(space1) == closure)
+check(
+    "it is on hs1's list with the operator's note and what erin is told",
+    closing(HS1).get(space1) == closure
+    and (closure.get("note"), closure.get("told")) == (note, told),
+)
+times = {key: closure.get(key) for key in ("closed_ts", "dissolves_ts")}
+said_to = why(HS1, erin, space1)
+check("erin, who owns it, learns why, and not the note", said_to == (200, times | told), said_to)
+said_to = why(HS2, fred, space1), why(HS1, dora, space1)
+check(
+    "nobody else does, neither fred, who is in it, nor dora of hs1: 404 M_NOT_FOUND",
+    said_to == ((404, "M_NOT_FOUND"),) * 2,
+    said_to,
+)
 st, res = writes(HS2, fred, general1, 403)
 check("fred can no longer write in its chat channel", st == 403, got(st, res))
 st, res = writes(HS1, erin, general1, 403)
@@ -237,6 +268,15 @@ st, res = put_state(HS1, erin, space1, "m.room.name", {"name": "关闭检查"})
 check("and erin can change it", st == 200, got(st, res))
 check("the directory lists it again", found(space1, True) is True, "")
 check("it is off hs1's list", space1 not in closing(HS1))
+said_to = why(HS1, erin, space1)
+check("and there is nothing to tell erin any more", said_to == (404, "M_NOT_FOUND"), said_to)
+st, res = correct(HS1, space1, note, told)
+st2, res2 = writes(HS2, fred, general1, 200)
+check(
+    "writing down why does not close it again: 404 M_NOT_FOUND",
+    (st, res.get("errcode"), st2) == (404, "M_NOT_FOUND", 200),
+    (got(st, res), got(st2, res2)),
+)
 st, res = reopen(HS1, space1)
 check(
     "and cannot be given back twice: 404 M_NOT_FOUND",
@@ -246,6 +286,16 @@ check(
 
 st, res = close(HS1, space1, note)
 need("close erin's community again", st, res)
+times = {key: res["community"][key] for key in ("closed_ts", "dissolves_ts")}
+said_to = why(HS1, erin, space1)
+check("this time the operator says nothing to erin", said_to == (200, times), said_to)
+st, res = correct(HS1, space1, note, {"reason": "spam"})
+said_to = why(HS1, erin, space1)
+check(
+    "and then does, which changes nothing else",
+    (st, said_to) == (200, (200, times | {"reason": "spam"})),
+    (got(st, res), said_to),
+)
 check("fred's community on hs2 is not touched", membership(HS2, fred, space2, fred_id) == "join")
 st, res = close(HS2, space2)
 check("hs2's operator closes fred's community", st == 200, got(st, res))
@@ -260,6 +310,8 @@ check("it stays frozen when hs1 starts anew", st == 403, got(st, res))
 # erin's account is to go. That needs her community dissolved, not only closed.
 st, res = admin(HS1, "PUT", f"/accounts/{q(erin_id)}/suspension", {"v": 1})
 need("suspend erin", st, res)
+said_to = why(HS1, erin, space1)
+check("erin can ask why while she is suspended too", said_to[0] == 200, said_to)
 end_appeal_period("hs1", erin_id)
 st, res = deactivate_erin()
 check(
@@ -380,6 +432,11 @@ check(
     "hs1's log has the closures and that it was given back",
     out.count(f"community.close {space1}") == 2 and out.count(f"community.reopen {space1}") == 1,
 )
-check("hs1's log never has the operator's note", note not in out)
+check(
+    "hs1's log has neither the operator's note nor what erin was told",
+    f"community.tell {space1}" in out
+    and note not in out
+    and told["message"].split("\n")[1] not in out,
+)
 
 sys.exit(results.finish())

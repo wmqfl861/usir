@@ -15,7 +15,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'backup.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `not_yet`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupApi>>
@@ -89,8 +89,8 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
   /// there is no such file. While this phone does not hold the encryption
   /// identity of the account that is logged in, it asks the server for it,
-  /// to tell whose file it is. When that does not answer, nobody can tell
-  /// ([`BackupOrigin::Unknown`]) until the file is opened once more.
+  /// to tell whose file it is. When that does not answer, the file opens all
+  /// the same ([`BackupOrigin::NotChecked`]).
   Future<BackupFile> openBackup({
     required String path,
     required String password,
@@ -138,6 +138,11 @@ abstract class BackupApi implements RustOpaqueInterface {
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupFile>>
 abstract class BackupFile implements RustOpaqueInterface {
+  /// Asks again who wrote the file, which [`Self::info`] says afterwards: for
+  /// [`BackupOrigin::NotChecked`]. Fails when nobody can tell now either, with
+  /// `Network` when the server does not answer.
+  Future<void> checkOrigin();
+
   /// Imports the file into the account that is logged in. What this phone
   /// has already stays as it is; the file adds what is missing. So it is
   /// with contacts: whom the user confirmed or verified on this phone
@@ -149,14 +154,21 @@ abstract class BackupFile implements RustOpaqueInterface {
   /// [`BackupInfo::origin`] lets in, and asks. It adds that only files the
   /// user exported themselves belong here, and that one whose password
   /// somebody told them can only be read. Fails with
-  /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`], and the task ends
-  /// with it when the origin is no longer the one that [`Self::info`] gave,
-  /// for example because the key was replaced in between.
+  /// `USIR_BACKUP_NOT_OWN` for [`BackupOrigin::Unknown`] and
+  /// [`BackupOrigin::NotChecked`], and the task ends with it when the origin
+  /// is no longer the one that [`Self::info`] gave, for example because the
+  /// key was replaced in between.
   ///
   /// The task reads the file through before it imports anything. When it
   /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks
   /// whether to import what is still good, and calls this again with
   /// `accept_damaged`.
+  ///
+  /// While the file comes in, everything else of the account rests: nothing
+  /// is sent or received, what the app shows stays as it is, and whatever
+  /// needs the server fails with `USIR_CLIENT_CLOSED`. So the app keeps the
+  /// user on the page. Afterwards everything goes on, with what came in. The
+  /// task ends with `USIR_CLIENT_CLOSED` as well when the login ends.
   Future<TransferTask> importIntoAccount({required bool acceptDamaged});
 
   /// What the file is, as things stand now.
@@ -392,11 +404,16 @@ enum BackupOrigin {
   /// be imported, and they stay marked as unproven.
   beforeKeyReplacement,
 
-  /// Nobody can tell: it is of another account, no account is logged in,
-  /// it does not hold the keys of this one, as after the encryption
-  /// identity was reset, or the server that knows them did not answer. It
-  /// can only be read.
+  /// Nobody can tell: it is of another account, no account is logged in, or
+  /// it does not hold the keys of this one, as after the encryption identity
+  /// was reset. It can only be read.
   unknown,
+
+  /// It is of the account that is logged in, and nobody has told yet whether
+  /// it holds the keys of that one: the server that knows them did not
+  /// answer, or the user has logged in since the file was opened. It can be
+  /// read, and the app offers to ask again ([`BackupFile::check_origin`]).
+  notChecked,
 }
 
 /// What [`BackupApi::export_contacts`] wrote.

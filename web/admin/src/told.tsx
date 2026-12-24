@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Why an operator suspends an account or closes a community (admin-governance.yaml): what
+// its owner reads in the app about it, which is a rule and a few words, and the note, which
+// only the operators read. The form for both, and how the pages and the governance log show
+// the first.
+
+import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
+import type { Told } from "./governance.ts";
+import { REPORT_REASONS } from "./reports.ts";
+import { reasonLabel, TOLD_TEXT } from "./strings.ts";
+import { ConfirmForm, MAX_NOTE } from "./ui.tsx";
+
+/** What it is about: its owner is told. */
+export type About = "account" | "community";
+
+/** What is written about it, as the body of the request that suspends or closes it. */
+export interface Written {
+  v: 1;
+  note?: string;
+  told?: Told;
+}
+
+/** Begins with what is ``written`` already. What comes first, such as a ``warning`` and the
+ * ID to type again, is as in ConfirmForm. */
+export function ToldForm({
+  about,
+  label,
+  written,
+  onSubmit,
+  onCancel,
+  children,
+  ...confirm
+}: {
+  about: About;
+  label: string;
+  written: { note?: string; told?: Told };
+  onSubmit: (written: Written) => Promise<void>;
+  onCancel: () => void;
+  children?: ComponentChildren;
+  warning?: string;
+  expected?: string;
+  prompt?: string;
+}) {
+  const T = TOLD_TEXT[about];
+  const [reason, setReason] = useState(written.told?.reason ?? "");
+  const [message, setMessage] = useState(written.told?.message ?? "");
+
+  const submit = (note: string) => {
+    const words = message.trim();
+    const told: Told = {
+      ...(reason !== "" && { reason }),
+      ...(words !== "" && { message: words }),
+    };
+    return onSubmit({
+      v: 1,
+      ...(note !== "" && { note }),
+      ...(Object.keys(told).length > 0 && { told }),
+    });
+  };
+
+  return (
+    <ConfirmForm
+      {...confirm}
+      label={label}
+      initial={written.note ?? ""}
+      onSubmit={submit}
+      onCancel={onCancel}
+    >
+      {children}
+      <label>
+        {T.reason}
+        <select
+          name="reason"
+          value={reason}
+          onChange={(event) => setReason(event.currentTarget.value)}
+        >
+          <option value="">{TOLD_TEXT.noReason}</option>
+          {REPORT_REASONS.map((known) => (
+            <option key={known} value={known}>
+              {reasonLabel(known)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        {T.message}
+        <textarea
+          name="message"
+          maxLength={MAX_NOTE}
+          value={message}
+          onInput={(event) => setMessage(event.currentTarget.value)}
+        />
+      </label>
+      <p class="hint">{T.hint}</p>
+    </ConfirmForm>
+  );
+}
+
+export function ToldNote({ about, told: { reason, message } }: { about: About; told: Told }) {
+  const T = TOLD_TEXT[about];
+  if (reason === undefined && message === undefined) {
+    return <p class="hint">{T.nothing}</p>;
+  }
+  return (
+    <>
+      {reason !== undefined && <p class="note">{T.why(reasonLabel(reason))}</p>}
+      {message !== undefined && <p class="note">{T.words(message)}</p>}
+    </>
+  );
+}

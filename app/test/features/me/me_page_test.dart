@@ -68,13 +68,15 @@ void main() {
     }
   });
 
-  testWidgets('the rules and the privacy policy open in the browser', (
+  testWidgets('help, the rules and the privacy policy open in the browser', (
     tester,
   ) async {
     await showOn(tester, demoPhone(), const MePage());
+    await tapOn(tester, key('me.help'));
     await tapOn(tester, key('me.rules'));
     await tapOn(tester, key('me.privacyNotice'));
     expect(systemOf(tester).opened, [
+      'https://usir.example/help',
       'https://usir.example/rules',
       'https://usir.example/privacy',
     ]);

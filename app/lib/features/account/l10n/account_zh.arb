@@ -42,9 +42,9 @@
       }
     }
   },
-  "accountTerms": "继续即表示你同意使用规则，并且看过隐私说明。",
+  "accountTerms": "继续即表示你已满 16 岁，同意使用规则，看过隐私说明。",
   "@accountTerms": {
-    "description": "At the bottom of the first page, above the links to the two texts."
+    "description": "At the bottom of the first page, above the links to the two texts. The age is the one in the rules of use."
   },
   "accountRules": "使用规则",
   "@accountRules": {
@@ -53,6 +53,10 @@
   "accountPrivacy": "隐私说明",
   "@accountPrivacy": {
     "description": "Link to the privacy policy on the website."
+  },
+  "accountHelp": "帮助和联系",
+  "@accountHelp": {
+    "description": "Link to the page on the website that answers the usual questions and says how to write to the makers of the app."
   },
   "accountTakeoverEnded": "上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。",
   "@accountTakeoverEnded": {

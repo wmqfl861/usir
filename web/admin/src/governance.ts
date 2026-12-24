@@ -5,7 +5,8 @@
 
 export type AccountState = "active" | "suspended" | "deactivated";
 
-/** What the owner of a suspended account reads in the app about why. */
+/** What the owner of a suspended account, or of a community that is being closed, reads in
+ * the app about why. */
 export interface Told {
   /** One of the reasons of a report (reports.ts). */
   reason?: string;
@@ -43,6 +44,7 @@ export interface ClosingCommunity {
   space_id: string;
   name?: string;
   note?: string;
+  told?: Told;
   closed_ts: number;
   dissolves_ts: number;
 }
