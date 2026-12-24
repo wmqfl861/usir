@@ -183,6 +183,7 @@ impl FakeMatrix {
                 event_type,
                 state_key: Some(""),
                 content,
+                sent_as: None,
             };
             server.send_event(space, &service, None, event, None)?;
         }
@@ -263,6 +264,7 @@ impl FakeMatrix {
             event_type: STATUS,
             state_key: Some(""),
             content: status,
+            sent_as: None,
         };
         server.send_event(&space, &service, None, status, None)?;
         Ok(space)

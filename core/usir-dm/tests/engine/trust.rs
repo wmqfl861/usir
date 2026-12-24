@@ -381,6 +381,7 @@ fn only_a_message_that_is_missing_is_asked_for() {
             state_key: None,
             content,
             replaces: None,
+            sent_as: None,
             encryption: EventEncryption::Decrypted {
                 sender_device: None,
                 sender_master_key: identity.cloned(),

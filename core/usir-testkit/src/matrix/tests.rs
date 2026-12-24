@@ -1066,7 +1066,7 @@ fn a_server_that_lost_a_room_can_be_played() {
         let gone = SyncItem::Gone { room_id: room.clone() };
         assert_eq!(sync().await, [gone]);
         assert_eq!(sync().await, []);
-        assert_eq!(write(&bob, "refused").await.unwrap_err().kind, ErrorKind::Internal);
+        assert_eq!(write(&bob, "refused").await.unwrap_err().kind, ErrorKind::Forbidden);
         bob.leave(&room).await.unwrap();
         assert_eq!(membership(&alice).await, "join", "the others hear of nothing");
 
@@ -1089,6 +1089,64 @@ fn a_server_that_lost_a_room_can_be_played() {
         assert_ne!(own_join().await, Some(joined), "a join of its own");
         assert_eq!(sync().await, list_came);
         write(&bob, "back").await.unwrap();
+    });
+}
+
+/// A message does not get to the server, the server refuses it, or takes it and
+/// its answer does not come back. For a day the server knows the last one again
+/// by its ID.
+#[test]
+fn messages_can_get_lost_on_their_way() {
+    let clock = Arc::new(ManualClock::default());
+    let server = FakeMatrix::with_clock("fake.usir.test", clock.clone());
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let plain = CreateRoom {
+            encrypted: false,
+            ..CreateRoom::default()
+        };
+        let room = alice.create_room(plain).await.unwrap();
+        alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        let send = async || {
+            let id = MessageId::new("m1");
+            let content = json!({ "msgtype": "m.text", "body": "hello" });
+            alice.send_message_as(&room, &id, "m.room.message", content).await
+        };
+        let taken = async || {
+            let whole = TimelineGap::whole_timeline();
+            let events = alice.fill_gap(&room, &whole, 100).await.unwrap().events;
+            let messages = events.into_iter().filter(|event| event.event_type == "m.room.message");
+            messages.map(|message| message.event_id).collect::<Vec<_>>()
+        };
+        let failed = |error: UsirError| (error.kind, error.code);
+
+        server.set_reachable(false);
+        let not_sent = (ErrorKind::Network, matrix_codes::NOT_SENT.to_owned());
+        assert_eq!(failed(send().await.unwrap_err()), not_sent);
+        server.set_reachable(true);
+        let busy = UsirError::new(ErrorKind::Unavailable, "M_UNKNOWN", "busy");
+        server.refuse_messages(Some(busy.clone()));
+        assert_eq!(send().await, Err(busy.clone()));
+        server.refuse_messages(None);
+        assert_eq!(taken().await, []);
+
+        server.lose_answers_to_messages(true);
+        let no_answer = (ErrorKind::Network, codes::NETWORK.to_owned());
+        assert_eq!(failed(send().await.unwrap_err()), no_answer);
+        let sent = taken().await;
+        assert_eq!(sent.len(), 1);
+        let deleted = alice.redact(&room, &sent[0]).await;
+        assert_eq!(failed(deleted.unwrap_err()), no_answer);
+        assert_eq!(taken().await, []);
+        server.lose_answers_to_messages(false);
+        server.refuse_messages(Some(busy.clone()));
+        assert_eq!(alice.redact(&room, &sent[0]).await, Err(busy));
+        server.refuse_messages(None);
+
+        clock.advance(MESSAGE_IDS_KEPT - Duration::from_secs(1));
+        assert_eq!(send().await.as_ref(), Ok(&sent[0]));
+        clock.advance(Duration::from_secs(1));
+        assert_ne!(send().await.unwrap(), sent[0]);
     });
 }
 

@@ -168,6 +168,7 @@ impl Community {
             content,
             encryption: EventEncryption::Plain,
             replaces: None,
+            sent_as: None,
         }
     }
 

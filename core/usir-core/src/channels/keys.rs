@@ -76,6 +76,7 @@ fn sealed(message: &MessageRecord, room: &RoomId, key: &RoomKeyId) -> Option<Roo
         content,
         encryption,
         replaces: None,
+        sent_as: None,
     })
 }
 

@@ -72,8 +72,8 @@ use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation;
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, PushRules, Pushers, Result, RoomCreation,
-    RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, PushRules, Pushers, Result,
+    RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::convert::{self, Senders};
@@ -1109,6 +1109,46 @@ impl MatrixClient {
         Ok(encrypted)
     }
 
+    /// Sends a message under the ID `transaction`, of which the server takes
+    /// only one from this device in a room.
+    async fn send(
+        &self,
+        room: &RoomId,
+        transaction: &TransactionId,
+        event_type: &str,
+        content: Value,
+    ) -> Result<EventId> {
+        let room = self.room(room)?;
+        let encrypted = self.may_send(&room, event_type, &content).await.map_err(not_sent)?;
+        // The SDK asks for the members itself when a sync has left out
+        // messages since.
+        let _asking = encrypted.then(|| self.lists.asking(&room));
+        let mut again = true;
+        loop {
+            // A refusal left over from an earlier send says nothing about
+            // this one.
+            self.rules.take_refusal(room.room_id());
+            #[allow(clippy::disallowed_methods, reason = "after the checks above")]
+            let message = room.send_raw(event_type, content.clone());
+            let failed = match message.with_transaction_id(transaction).await {
+                Ok(sent) => {
+                    debug_assert_eq!(sent.encryption_info.is_some(), encrypted, "{event_type} in the clear");
+                    return Ok(EventId::new(sent.response.event_id.as_str()));
+                }
+                Err(e) => e,
+            };
+            match self.rules.take_refusal(room.room_id()) {
+                // Nothing went out. Somebody left the community while the
+                // SDK made the room key ready for them: the second time they
+                // are not on its list any more.
+                Some(Refusal::OutsideSpace) if again => again = false,
+                Some(refusal) => return Err(refusal_error(refusal)),
+                None if never_connected(&failed) => return Err(not_sent(sdk("send message", failed))),
+                None => return Err(sdk("send message", failed)),
+            }
+        }
+    }
+
     /// Whether `event` may reach callers.
     fn shows(&self, event: &RoomEvent, own_user: &OwnedUserId) -> bool {
         let rule = parse_room(&event.room_id).ok().and_then(|room| self.rules.rule(&room));
@@ -2061,35 +2101,17 @@ impl MatrixGateway for MatrixClient {
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
-        let room = self.room(room)?;
-        let encrypted = self.may_send(&room, event_type, &content).await.map_err(not_sent)?;
-        // The SDK asks for the members itself when a sync has left out
-        // messages since.
-        let _asking = encrypted.then(|| self.lists.asking(&room));
-        let mut again = true;
-        loop {
-            // A refusal left over from an earlier send says nothing about
-            // this one.
-            self.rules.take_refusal(room.room_id());
-            #[allow(clippy::disallowed_methods, reason = "after the checks above")]
-            let sent = room.send_raw(event_type, content.clone()).await;
-            let failed = match sent {
-                Ok(sent) => {
-                    debug_assert_eq!(sent.encryption_info.is_some(), encrypted, "{event_type} in the clear");
-                    return Ok(EventId::new(sent.response.event_id.as_str()));
-                }
-                Err(e) => e,
-            };
-            match self.rules.take_refusal(room.room_id()) {
-                // Nothing went out. Somebody left the community while the
-                // SDK made the room key ready for them: the second time they
-                // are not on its list any more.
-                Some(Refusal::OutsideSpace) if again => again = false,
-                Some(refusal) => return Err(refusal_error(refusal)),
-                None if never_connected(&failed) => return Err(not_sent(sdk("send message", failed))),
-                None => return Err(sdk("send message", failed)),
-            }
-        }
+        self.send(room, &TransactionId::new(), event_type, content).await
+    }
+
+    async fn send_message_as(
+        &self,
+        room: &RoomId,
+        id: &MessageId,
+        event_type: &str,
+        content: Value,
+    ) -> Result<EventId> {
+        self.send(room, id.as_str().into(), event_type, content).await
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {

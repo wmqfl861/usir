@@ -67,8 +67,8 @@ use crate::crypto::ReauthCredential;
 use crate::ids::string_id;
 use crate::media::{MediaDownload, MediaStream};
 use crate::{
-    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, MediaUri, PushRules, Pushers, Result, RoomCreation, RoomId,
-    RoomKeyId, Timestamp, UserId, UsirError,
+    CryptoGateway, DeviceId, DeviceKey, EventId, MasterKey, MediaUri, MessageId, PushRules, Pushers, Result,
+    RoomCreation, RoomId, RoomKeyId, Timestamp, UserId, UsirError,
 };
 
 /// Error codes of [`MatrixGateway`], returned by the real client and the
@@ -588,6 +588,13 @@ pub struct RoomEvent {
     /// to be shown, not to decide by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<ReplacedState>,
+    /// The ID under which this device sent it
+    /// ([`MatrixGateway::send_message_as`]). The server tells it only to the
+    /// device that sent the message, whenever that gets it. That is the
+    /// server's word alone. What this device sent without an ID can have one
+    /// here as well, of which nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_as: Option<MessageId>,
 }
 
 /// The type of the message that asks the other side of a direct chat to come
@@ -1629,7 +1636,9 @@ pub trait MatrixGateway: Send + Sync {
 
     /// Sends a state event. When what is there already comes from this account
     /// and says the same, the server makes no new event, and the ID is that of
-    /// the one that is there.
+    /// the one that is there. Fails with `Forbidden` (`M_FORBIDDEN`) when the
+    /// account is not in the room any more, also without a word to the server
+    /// when this device knows it ([`SyncItem::Gone`] is enough for that).
     async fn send_state(&self, room: &RoomId, event: StateEvent) -> Result<EventId>;
 
     /// Sends a message event, encrypted unless the room's [`KeyRule`] is
@@ -1649,6 +1658,8 @@ pub trait MatrixGateway: Send + Sync {
     ///   not answer: send it again later;
     /// - with [`codes::OUTSIDE_COMMUNITY`] when its rule is
     ///   [`KeyRule::Community`] and this account is not in the space;
+    /// - with `Forbidden` (`M_FORBIDDEN`) when the account is not in the room
+    ///   any more, as in [`Self::send_state`];
     /// - with `InvalidInput` in an encrypted room when the server could read
     ///   something of the message, see [`check_encryptable`];
     /// - with `Unavailable` [`codes::KEY_ROTATION_UNDER_WAY`] in an encrypted
@@ -1662,6 +1673,28 @@ pub trait MatrixGateway: Send + Sync {
     /// After any other failure the server may have the message all the same,
     /// under an ID that only a later sync tells.
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId>;
+
+    /// Sends a message event as [`Self::send_message`] does, under the ID that
+    /// it has on this device. When the server has one of this device with that
+    /// ID in the room already, it takes no second one, and this gives the
+    /// event of the first, whatever it says. So a message can be sent again
+    /// when nobody knows whether it arrived, also after a restart of the app.
+    ///
+    /// That holds for a day: Synapse forgets an ID 24 hours after the message
+    /// came. For another device of the account, also one on the same phone,
+    /// the server knows none of the IDs of this one.
+    ///
+    /// The device gets the ID back with the event ([`RoomEvent::sent_as`]).
+    async fn send_message_as(
+        &self,
+        room: &RoomId,
+        id: &MessageId,
+        event_type: &str,
+        content: Value,
+    ) -> Result<EventId> {
+        let _ = (room, id, event_type, content);
+        Err(UsirError::unsupported("send_message_as"))
+    }
 
     /// Deletes what the message `event` of `room` says on the server: it
     /// gives nobody the content or the ciphertext any more, and tells the
@@ -1916,6 +1949,7 @@ mod tests {
             content: json!({ "membership": membership }),
             encryption: EventEncryption::Plain,
             replaces: None,
+            sent_as: None,
         };
         let topic = RoomEvent {
             event_type: "m.room.topic".to_owned(),

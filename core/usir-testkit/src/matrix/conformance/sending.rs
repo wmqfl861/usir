@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The cases of messages under an ID of their device, by which it sends one
+//! again when it does not know whether the server has it, and of rooms that
+//! take none any more.
+
+use usir_types::MessageId;
+
+use super::gaps::timeline_of;
+use super::*;
+
+/// Sends `content` from `from` under `id`, which must succeed.
+async fn send_as(from: &TestAccount, room: &RoomId, id: &MessageId, content: &Value) -> EventId {
+    let sent = from.matrix.send_message_as(room, id, "m.room.message", content.clone());
+    sent.await.expect("send a message")
+}
+
+fn text(body: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": body })
+}
+
+/// What a device sends again under the same ID is the message that the server
+/// has, whatever it says the second time, and whatever came in between:
+/// nobody gets another one. Another device of the account has IDs of its own,
+/// and so has another account.
+pub async fn a_message_sent_again_is_the_same(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let tablet = harness.new_device(&alice).await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    for account in [&alice, &tablet, &bob] {
+        set_rule(harness, account, &room, KeyRule::Unencrypted).await;
+    }
+
+    let id = MessageId::new("01941f29-7c00-7000-8000-000000000001");
+    let first = send_as(&alice, &room, &id, &text("of alice")).await;
+    assert_eq!(send_as(&alice, &room, &id, &text("at once")).await, first);
+    let of_tablet = send_as(&tablet, &room, &id, &text("of her tablet")).await;
+    let of_bob = send_as(&bob, &room, &id, &text("of bob")).await;
+    assert_eq!(send_as(&alice, &room, &id, &text("later")).await, first);
+    let other = MessageId::new("01941f29-7c00-7000-8000-000000000002");
+    let last = send_as(&alice, &room, &other, &text("of alice")).await;
+
+    let sent = [
+        (&first, "of alice"),
+        (&of_tablet, "of her tablet"),
+        (&of_bob, "of bob"),
+        (&last, "of alice"),
+    ];
+    for device in [&alice, &tablet, &bob] {
+        let items = items_until(harness, device, "the last message", |item| {
+            timeline_event(item, &last).is_some()
+        });
+        let events = timeline_of(&items.await, &room);
+        let messages = events.iter().filter(|event| event.event_type == "m.room.message");
+        let messages: Vec<_> = messages
+            .map(|event| (&event.event_id, event.content["body"].as_str().expect("a text")))
+            .collect();
+        assert_eq!(messages, sent, "{}", device.device_id());
+    }
+}
+
+/// With each of its messages a device gets the ID back that it sent it under,
+/// however the message comes, also after the app was closed before it had
+/// stored that. Nobody else gets it, not even another device of the account.
+/// The message says what it said, encrypted or not.
+pub async fn a_device_knows_its_messages_again(harness: &dyn MatrixHarness) {
+    let (alice, bob, encrypted) = shared_encrypted_room(harness).await;
+    let tablet = harness.new_device(&alice).await;
+    let plain = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &plain).await;
+    let earlier = send_text(&alice, &encrypted, "earlier").await;
+    let mut content = text("in return");
+    content["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": earlier } });
+
+    let mut alice = alice;
+    for (n, room) in [encrypted, plain].iter().enumerate() {
+        if alice.matrix.key_rule(room).is_none() {
+            set_rule(harness, &alice, room, KeyRule::Unencrypted).await;
+        }
+        let id = MessageId::new(format!("01941f29-7c00-7000-8000-00000000000{n}"));
+        let event = send_as(&alice, room, &id, &content).await;
+        let in_sync = sees(harness, &alice, &event).await;
+        // The app ends before it has stored what the sync brought.
+        alice = harness.reopen(alice).await;
+        let in_next = sees(harness, &alice, &event).await;
+        let by_id = alice.matrix.event(room, &event).await.expect("the message");
+        let whole = TimelineGap::whole_timeline();
+        let page = alice
+            .matrix
+            .fill_gap(room, &whole, 10)
+            .await
+            .expect("the latest events");
+        let in_gap = page.events.into_iter().find(|found| found.event_id == event);
+        let in_gap = in_gap.expect("the message");
+        for found in [&in_sync, &in_next, &by_id, &in_gap] {
+            assert_eq!(found.sent_as, Some(id.clone()), "{found:?}");
+            assert_eq!(found.content, content);
+        }
+        for other in [&bob, &tablet] {
+            let found = sees(harness, other, &event).await;
+            assert_eq!(found.sent_as, None, "{}", other.device_id());
+        }
+    }
+}
+
+/// A room that the account has left takes nothing from it: the same whether
+/// the server says so or the device knows it by itself.
+pub async fn nothing_goes_to_a_room_that_was_left(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let bob = harness.new_account().await;
+    let room = plain_room(&alice, Vec::new()).await;
+    invite_and_join(harness, &alice, &bob, &room).await;
+    let elsewhere = harness.new_device(&bob).await;
+    for device in [&bob, &elsewhere] {
+        set_rule(harness, device, &room, KeyRule::Unencrypted).await;
+    }
+    bob.matrix.leave(&room).await.expect("leave");
+    // The other device has not heard of it yet.
+    for device in [&bob, &elsewhere] {
+        let refused = refused_text(device, &room).await;
+        assert_refused(Err::<(), _>(refused), ErrorKind::Forbidden, M_FORBIDDEN, "a message");
+        let topic = StateEvent::new("m.room.topic", json!({ "topic": "bob was here" }));
+        let refused = device.matrix.send_state(&room, topic).await;
+        assert_refused(refused, ErrorKind::Forbidden, M_FORBIDDEN, "a state event");
+    }
+}

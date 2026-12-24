@@ -49,6 +49,7 @@ impl Server {
             event_type: NUDGE,
             state_key: None,
             content: json!({ "v": 1 }),
+            sent_as: None,
         };
         let devices = self.devices_in(room)?;
         self.store_event(room, sender, nudge, None, &devices)?;

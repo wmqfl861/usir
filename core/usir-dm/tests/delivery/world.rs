@@ -1085,6 +1085,7 @@ impl World {
                     room_key: RoomKeyId::new("session"),
                 },
                 replaces: None,
+                sent_as: None,
             },
         });
         self.server.unread[other(i)].push_back(event_id.clone());

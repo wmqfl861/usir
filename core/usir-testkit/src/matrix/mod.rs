@@ -50,7 +50,8 @@
 //! creators are above all levels.
 //!
 //! Of a deleted message ([`MatrixGateway::redact`]) only the event stays,
-//! without what it said, in the clear or encrypted.
+//! without what it said, in the clear or encrypted. A message that its device
+//! sends again under the same ID is the one that is there (`sending.rs`).
 //!
 //! A new device of an account can be verified with one that holds the
 //! account's keys ([`usir_types::verification`]), with fewer messages than
@@ -122,12 +123,14 @@ mod logins;
 mod peers;
 mod reports;
 mod secrets;
+mod sending;
 mod signals;
 mod uia;
 mod verification;
 
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
+pub use sending::MESSAGE_IDS_KEPT;
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -155,15 +158,15 @@ use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceRemoval, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert,
     LoggedInDevice, Member, Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session,
-    StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable,
-    codes as matrix_codes, is_plain_to_device_type, rooms_left, target_account,
+    StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
+    is_plain_to_device_type, rooms_left, target_account,
 };
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
-    RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Pushers,
+    Result, RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -341,6 +344,7 @@ struct Server {
     withheld_identities: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::set_server_answers`].
     unanswered: BTreeSet<UserId>,
+    mishaps: sending::Mishaps,
 }
 
 #[derive(Default)]
@@ -541,6 +545,8 @@ struct StoredEvent {
     megolm: Option<Megolm>,
     /// The devices that deleted the message; what it said is gone then.
     deleted_by: BTreeSet<(UserId, DeviceId)>,
+    /// For a message: the device that sent it, and under which ID.
+    sent_as: Option<(DeviceId, MessageId)>,
 }
 
 /// The Megolm session and message index of an encrypted message.
@@ -786,6 +792,10 @@ impl Room {
                     content: Some(replaced.content.clone()),
                 }
             }),
+            sent_as: stored.sent_as.as_ref().and_then(|(sender_device, id)| {
+                let (user, device) = device;
+                (*user == stored.sender && device == sender_device).then(|| id.clone())
+            }),
         }
     }
 
@@ -1001,6 +1011,8 @@ struct Outgoing<'a> {
     /// `Some` for a state event.
     state_key: Option<&'a str>,
     content: Value,
+    /// See [`StoredEvent::sent_as`].
+    sent_as: Option<(DeviceId, MessageId)>,
 }
 
 impl Server {
@@ -1090,7 +1102,7 @@ impl Server {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
         let has_it = device.is_some_and(|device| device.stand.followed.contains(room));
         if !has_it && self.not_lost(room, &me.0).is_err() {
-            return Err(UsirError::internal("the device has the room as left"));
+            return Err(forbidden("the device has the room as left"));
         }
         Ok(())
     }
@@ -1522,6 +1534,7 @@ impl Server {
             replaces,
             megolm,
             deleted_by: BTreeSet::new(),
+            sent_as: event.sent_as,
         });
         if let Some(state_key) = event.state_key {
             let entry = StateEntry {
@@ -2088,6 +2101,7 @@ impl Server {
                 event_type: &event.event_type,
                 state_key: Some(&event.state_key),
                 content: event.content,
+                sent_as: None,
             };
             self.send_event(&room_id, user, device, outgoing, None)?;
         }
@@ -2311,6 +2325,7 @@ impl Server {
             event_type: "m.room.member",
             state_key: Some(user.as_str()),
             content,
+            sent_as: None,
         };
         self.send_event(room, sender, None, outgoing, also)?;
         let room_id = room.clone();
@@ -2354,6 +2369,7 @@ impl Server {
             event_type: "m.room.member",
             state_key: Some(user.as_str()),
             content,
+            sent_as: None,
         };
         self.send_event(room, user, None, outgoing, None)?;
         Ok(())
@@ -2402,6 +2418,7 @@ impl FakeMatrix {
                 master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
                 unanswered: BTreeSet::new(),
+                mishaps: sending::Mishaps::default(),
                 deleted_rooms: BTreeMap::new(),
                 lost_rooms: BTreeSet::new(),
                 gaps_refused: 0,
@@ -2989,6 +3006,7 @@ impl FakeMatrix {
             event_type,
             state_key: None,
             content,
+            sent_as: None,
         };
         server.store_event(room, &claimed.user_id, event, Some(megolm), &devices)
     }
@@ -3014,6 +3032,7 @@ impl FakeMatrix {
             event_type: &event_type,
             state_key: None,
             content,
+            sent_as: None,
         };
         server.store_event(room, &sender, again, megolm, &devices)
     }
@@ -3868,74 +3887,35 @@ impl MatrixGateway for FakeMatrixClient {
             event_type: &event.event_type,
             state_key: Some(&event.state_key),
             content: event.content,
+            sent_as: None,
         };
         server.send_event(room, &me, Some(&device), outgoing, None)
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
-        let mut server = self.server.lock();
-        let holder = self.me(&server)?;
-        server.not_gone(room, &holder)?;
-        let (me, device) = holder;
-        server.require_joined(room, &me)?;
-        let rule = self.key_rule(room).ok_or_else(key_rule_missing)?;
-        let encrypted = server.room(room)?.encrypted;
-        if encrypted && server.is_paused(&me, &device) {
-            return Err(secrets::under_way());
-        }
-        let keyed: Box<dyn Fn(&UserId) -> bool> = match rule {
-            KeyRule::Unencrypted if encrypted => return Err(key_rule_missing()),
-            KeyRule::Unencrypted => Box::new(|_| true),
-            _ if !encrypted => return Err(room_not_encrypted()),
-            KeyRule::Community { space } => {
-                if !server.has_membership(&space, &me, Membership::Join) {
-                    return Err(outside_community(format!("{me} is not in {space}")));
-                }
-                let sender = (me.clone(), device.clone());
-                self.complete_lists(&mut server, &sender, &[&space, room]);
-                let creators = server.creators(room);
-                let mut members = server.known_members(&sender, &space)?;
-                members.retain(|user, membership| membership.is_active() && !creators.contains(user));
-                let me = me.clone();
-                Box::new(move |user| *user == me || members.contains_key(user))
-            }
-            KeyRule::Direct { peer, master_key } => {
-                if server.master_key(&peer) != Some(master_key) {
-                    server.has_answer_of(&peer)?;
-                    return Err(peer_key_changed());
-                }
-                self.complete_lists(&mut server, &(me.clone(), device.clone()), &[room]);
-                let me = me.clone();
-                Box::new(move |user| *user == me || *user == peer)
-            }
-        };
-        if encrypted {
-            check_encryptable(event_type, &content)?;
-            // Before it sends, a device asks for the identities of all it
-            // sends to.
-            let sender = (me.clone(), device.clone());
-            let members: Vec<UserId> = server.room(room)?.members.keys().cloned().collect();
-            for member in members.iter().filter(|member| keyed(member)) {
-                server.acquaint(&sender, member);
-            }
-        }
-        let outgoing = Outgoing {
-            event_type,
-            state_key: None,
-            content,
-        };
-        server.send_event_keyed(room, &me, Some(&device), outgoing, None, &*keyed)
+        self.send(room, None, event_type, content)
+    }
+
+    async fn send_message_as(
+        &self,
+        room: &RoomId,
+        id: &MessageId,
+        event_type: &str,
+        content: Value,
+    ) -> Result<EventId> {
+        self.send(room, Some(id), event_type, content)
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
+        server.takes_messages()?;
         server.require_joined(room, &me.0)?;
         let may_any = server.power_level(room, &me.0) >= server.required_level(room, "redact");
         let message = match server.room(room)?.positions.get(event) {
             Some(&position) => &mut server.room_mut(room)?.timeline[position],
             // Like Synapse, which does not look it up then.
-            None if may_any => return Ok(()),
+            None if may_any => return server.answers_message(),
             None => return Err(not_found("event not found")),
         };
         if message.state_key.is_some() {
@@ -3949,7 +3929,7 @@ impl MatrixGateway for FakeMatrixClient {
         }
         if !message.deleted_by.insert(me.clone()) {
             // The server knows the repetition.
-            return Ok(());
+            return server.answers_message();
         }
         message.content = json!({});
         message.megolm = None;
@@ -3957,10 +3937,11 @@ impl MatrixGateway for FakeMatrixClient {
             event_type: REDACTION,
             state_key: None,
             content: json!({ "redacts": event }),
+            sent_as: Some((me.1.clone(), MessageId::new(format!("redact-{event}")))),
         };
         let devices = server.devices_in(room)?;
         server.store_event(room, &me.0, deletion, None, &devices)?;
-        Ok(())
+        server.answers_message()
     }
 
     async fn nudge(&self, room: &RoomId) -> Result<()> {
