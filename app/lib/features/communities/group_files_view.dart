@@ -551,7 +551,11 @@ class _GroupFilesState extends State<_GroupFiles>
       return SizedBox(height: MediaQuery.paddingOf(context).bottom);
     }
     if (state.noSend case final reason?) {
-      return ClosedPanel(text: _noUploadText(context, reason));
+      return WhyNoSending(
+        reason: reason,
+        text: _noUploadText,
+        builder: (context, text) => ClosedPanel(text: text),
+      );
     }
     if (_list.space?.full ?? false) {
       return ClosedPanel(

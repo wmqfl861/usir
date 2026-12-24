@@ -147,6 +147,12 @@ abstract class CommunitiesLocalizations {
   /// **'还没有加入'**
   String get communitiesPending;
 
+  /// Heading of the communities that the user is out of since a few days without having left them: they were removed or banned, a server blocked the community, or it was dissolved. After some days these are in communitiesPast.
+  ///
+  /// In zh, this message translates to:
+  /// **'不再是成员'**
+  String get communitiesEnded;
+
   /// Row below the communities that opens those the user is no longer in, and the title of that page.
   ///
   /// In zh, this message translates to:
@@ -495,11 +501,17 @@ abstract class CommunitiesLocalizations {
   /// **'这个社群在 {server} 上，那台服务器不再和你的服务器来往。'**
   String communitiesBlockedServerThere(String server);
 
-  /// Follows the reason why the user is out of a community that a server blocked.
+  /// Follows the reason why the user is out of a community that a server blocked. The phone does not hear of the block being lifted. The placeholder is communitiesJoinAgain, the button below.
   ///
   /// In zh, this message translates to:
-  /// **'社群里没有人移出你。取消屏蔽以后，才能再加入。'**
-  String get communitiesBlockedText;
+  /// **'社群里没有人移出你。屏蔽取消以后就能再加入，可以点“{again}”试试。'**
+  String communitiesBlockedText(String again);
+
+  /// On the page for joining, above the button. That server shows the community to anybody, also while it does not deal with the user's server.
+  ///
+  /// In zh, this message translates to:
+  /// **'你不在里面了，是因为 {server} 不再和你的服务器来往。现在怎么样，要加入时才知道。'**
+  String communitiesBlockedBefore(String server);
 
   /// On the page of a community that the user is no longer in.
   ///

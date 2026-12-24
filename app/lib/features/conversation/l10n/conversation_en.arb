@@ -195,6 +195,7 @@
   "conversationMuted": "You are muted until {time}",
   "conversationNotInChannel": "You are not in this channel",
   "conversationReadOnly": "This phone can only read now, not send.",
+  "conversationSuspended": "The operator of your server has suspended your account, so you cannot send anything now.",
   "conversationArchive": "This conversation is from a backup file. You can only read it.",
   "conversationClosed": "You cannot write here now.",
   "conversationScrollTest": "Long list test",
