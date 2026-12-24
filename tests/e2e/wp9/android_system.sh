@@ -355,7 +355,7 @@ do_step() {
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
       push '!behind:usir.test' 3
       until_true 20 has_notice || fail 'no notification'
-      tap_notice
+      tap_notice 'New message'
       until_true 20 in_front "$package/" || fail 'the notification does not open the app'
       ;;
     leave-network) networks disable ;;

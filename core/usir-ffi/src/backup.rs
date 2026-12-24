@@ -22,7 +22,6 @@ use zeroize::Zeroizing;
 
 use crate::api::backup::{ArchivedConversation, ArchivedKind, BackupOrigin, MissingParts, TransferReport};
 use crate::api::task::{TaskHandle, TaskProgress};
-use crate::chats::name_of;
 use crate::core::Core;
 use crate::task::{TaskReporter, cancelled_error};
 
@@ -191,7 +190,11 @@ pub(crate) async fn conversations(
         let (kind, name, community_name) = match record.kind {
             ConversationKind::Direct => {
                 let chat = view::read_chat(archive, &record.id).await?;
-                (ArchivedKind::Chat, chat.as_ref().and_then(name_of).cloned(), None)
+                (
+                    ArchivedKind::Chat,
+                    chat.as_ref().and_then(view::ChatView::peer_name).cloned(),
+                    None,
+                )
             }
             ConversationKind::Channel => {
                 let channel = channels.remove(&record.id);

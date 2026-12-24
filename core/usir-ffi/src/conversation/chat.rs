@@ -33,7 +33,7 @@ use crate::api::conversation::{
     NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, UnprovenReason,
     WaitReason, WindowStart,
 };
-use crate::chats::{mark, name_of};
+use crate::chats::mark;
 use crate::core::{Core, Working};
 
 /// What the app calls the two in a chat. Nobody else writes there.
@@ -368,7 +368,7 @@ impl Messages {
 
     fn of_chat(&self, chat: &ChatView) -> OfChat {
         OfChat {
-            peer_name: name_of(chat).cloned(),
+            peer_name: chat.peer_name().cloned(),
             may_send: no_send(chat).is_none(),
         }
     }
