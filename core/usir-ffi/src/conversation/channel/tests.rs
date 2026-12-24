@@ -414,10 +414,10 @@ async fn a_channel_says_what_is_unread_and_who_is_meant() {
     };
     assert_eq!(nothing, expected);
 
-    let to_bob = |body: &str, entries: Value| {
+    let to_bob = |body: &str, places: Value| {
         let mut content = text(body);
         content["m.mentions"] = json!({ "user_ids": [bob.user], "room": true });
-        content["org.usir.mentions"] = entries;
+        content["org.usir.mentions"] = json!({ "v": 1, "places": places });
         content
     };
     let him = json!({ "start": 0, "end": 3, "user_id": bob.user });
@@ -425,7 +425,7 @@ async fn a_channel_says_what_is_unread_and_who_is_meant() {
     let everyone = json!({ "start": 4, "end": 7, "room": true });
     let mut to_her = text("@alice 早");
     to_her["m.mentions"] = json!({ "user_ids": [alice.user], "room": true });
-    to_her["org.usir.mentions"] = json!([her]);
+    to_her["org.usir.mentions"] = json!({ "v": 1, "places": [her] });
     let messages = vec![
         message(&his, 1, &alice.user, to_bob("@小波 @全体", json!([him, everyone]))),
         message(&his, 2, &bob.user, to_her),

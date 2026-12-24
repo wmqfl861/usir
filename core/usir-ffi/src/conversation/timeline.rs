@@ -45,7 +45,7 @@ pub(crate) trait Timeline: Send + Sync {
     /// what [`Archive::unread`] gives.
     fn is_unread_at_first(&self, record: &MessageRecord) -> bool;
 
-    /// Whether it mentions the user.
+    /// Whether it mentions the user, which none of their own does.
     fn mentions_me(&self, _record: &MessageRecord) -> bool {
         false
     }

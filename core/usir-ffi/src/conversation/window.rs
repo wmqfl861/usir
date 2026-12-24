@@ -575,8 +575,7 @@ impl<T: Timeline> Look<'_, T> {
 
     /// The first message from `unread` on that mentions the user.
     async fn first_mention(&self, unread: &MessageRecord) -> Result<Option<MessageRecord>, UsirError> {
-        let is_one =
-            |record: &MessageRecord| self.timeline.is_unread_at_first(record) && self.timeline.mentions_me(record);
+        let is_one = |record: &MessageRecord| self.timeline.mentions_me(record);
         let mut records = vec![unread.clone()];
         loop {
             let anchor = records.last().map(|last| last.id.clone());

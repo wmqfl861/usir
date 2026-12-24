@@ -379,14 +379,12 @@ impl Timeline for Messages {
         let id = record.id.to_string();
         if is_line(record) {
             // Of the lines between the messages this version knows only one.
-            let is_gap = record.content.get(GAP).is_some();
-            return Ok(is_gap.then(|| Shown {
-                item: TimelineItem::Gap {
-                    id,
-                    state: GapState::Open,
-                },
+            let state = GapState::Open;
+            let gap = Shown {
+                item: TimelineItem::Gap { id, state },
                 quotes: None,
-            }));
+            };
+            return Ok(record.content.get(GAP).map(|_| gap));
         }
         let mut content = content(record);
         if let MessageContent::Text { text, mentions } = &mut content {
@@ -398,6 +396,12 @@ impl Timeline for Messages {
             None => None,
         };
         let outgoing = record.sender == self.me;
+        let sending = match record.event_id {
+            Some(_) => SendState::Sent,
+            None => SendState::Waiting {
+                reason: WaitReason::Network,
+            },
+        };
         let message = MessageView {
             message_id: id,
             sender: Some(self.sender(&record.sender)),
@@ -408,12 +412,7 @@ impl Timeline for Messages {
             quote,
             mentions_me: self.mentions_me(record),
             unproven: record.is_from_old_backup().then_some(UnprovenReason::OldBackup),
-            sending: outgoing.then(|| match record.event_id {
-                Some(_) => SendState::Sent,
-                None => SendState::Waiting {
-                    reason: WaitReason::Network,
-                },
-            }),
+            sending: outgoing.then_some(sending),
             path: None,
         };
         let item = TimelineItem::Message { message };
