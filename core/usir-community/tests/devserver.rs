@@ -1752,6 +1752,61 @@ fn an_application_from_the_other_server_is_approved() {
     });
 }
 
+/// The server of a member loses the community, like one that goes back to a
+/// backup from before they came in (#969). It says so to nobody, and the
+/// others still have the member in there. The app comes back, once the server
+/// has refused a message or the phone finds the rooms missing, and then reads
+/// what was written meanwhile. The member shows by their nickname again.
+#[test]
+fn a_member_comes_back_after_their_server_lost_the_community() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&owner, "丢了又找回来的社群").await;
+        let space = community.space_id;
+        let channels = rooms(&view);
+        let everywhere: Vec<RoomId> = std::iter::once(&space).chain(&channels).cloned().collect();
+        let mut member = world.device(&world.second).await;
+        member.cross_sign().await;
+        approve(&owner, &member, &view.community, "想一起读书").await;
+        member.until_known(&everywhere).await;
+        let set = member.engine.set_nickname(&space, Some("书虫")).await;
+        set.expect("set a nickname");
+        let shown = [(&owner, &everywhere[..], "书虫")];
+        member.until_named(&shown, None).await;
+        let before = member.view(&space);
+
+        for writes in [true, false] {
+            member.server_deletes(&everywhere).await;
+            assert_eq!(member.joined_rooms().await, []);
+            let missed = owner.say_in_each(&view, "周六见").await;
+            if writes {
+                let chat = &channels[0];
+                let text = json!({ "msgtype": "m.text", "body": "我也来" });
+                let refused = member.matrix.send_message(chat, "m.room.message", text).await;
+                assert_eq!(refused.expect_err("nobody knows the room").kind, ErrorKind::Forbidden);
+                assert!(member.engine.come_back(chat).await.expect("come back"));
+                let said = member.say(chat, "我也来").await;
+                owner.reads(&[(chat.clone(), said)]).await;
+            }
+            // Soon after it starts, the app compares its rooms with the
+            // server's.
+            member = member.restart().await;
+            member.engine.start().await.expect("start from the archive");
+            member
+                .until_true("its rooms", async || {
+                    let joined = member.joined_rooms().await;
+                    everywhere.iter().all(|room| joined.contains(room))
+                })
+                .await;
+            member.reads(&missed).await;
+            member.until_named(&shown, None).await;
+            assert_eq!(member.view(&space), before);
+        }
+    });
+}
+
 /// Turning applications down. Synapse sends the leave only to the servers
 /// in the room, and knocking over federation (MSC2403) leaves the rejection
 /// out, so the community's server tells the applicant itself: its service

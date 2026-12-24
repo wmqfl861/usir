@@ -44,6 +44,7 @@ use crate::roles::Role;
 use crate::view::{CommunityState, Hint, HistoryAccess, SinceJoinedReason};
 
 mod again;
+mod comeback;
 mod frozen;
 mod gone;
 mod identity;
@@ -906,6 +907,10 @@ struct Knobs {
     names_set: Arc<std::sync::Mutex<Vec<RoomId>>>,
     /// Requests for account data.
     account_data_read: Arc<AtomicU32>,
+    /// The community's server does not answer the account's own about joins.
+    joins_unanswered: Arc<AtomicBool>,
+    /// Joins that the server asks to wait with.
+    joins_limited: Arc<AtomicU32>,
     /// Accounts that no to-device message of this device reaches: what the
     /// sending fails with.
     unreachable: Arc<std::sync::Mutex<BTreeMap<UserId, UsirError>>>,
@@ -955,6 +960,8 @@ impl Default for Knobs {
             own: Arc::default(),
             names_set: Arc::default(),
             account_data_read: Arc::default(),
+            joins_unanswered: Arc::default(),
+            joins_limited: Arc::default(),
             unreachable: Arc::default(),
             unreachable_devices: Arc::default(),
             messages_unreadable: Arc::default(),
@@ -1037,6 +1044,7 @@ impl Flaky {
         if count_down(&self.knobs.joins_to_fail) {
             return Err(usir_types::UsirError::network("join: connection reset"));
         }
+        Self::limit(&self.knobs.joins_limited)?;
         Self::over_limit(&self.knobs.joins_over_limit)
     }
 
@@ -1108,6 +1116,9 @@ impl MatrixGateway for Flaky {
     }
     fn session(&self) -> Option<Session> {
         self.inner.session()
+    }
+    async fn log_out(&self) -> usir_types::Result<()> {
+        self.inner.log_out().await
     }
     async fn sync_once(&self, timeout: Duration) -> usir_types::Result<Vec<SyncItem>> {
         let mut items = self.inner.sync_once(timeout).await?;
@@ -1213,6 +1224,13 @@ impl MatrixGateway for Flaky {
         }
         self.knobs.joins_tried.fetch_add(1, Ordering::SeqCst);
         self.fail()?;
+        if self.knobs.joins_unanswered.load(Ordering::SeqCst) {
+            return Err(usir_types::UsirError::new(
+                usir_types::ErrorKind::Unavailable,
+                "M_UNKNOWN",
+                "join: HTTP 502",
+            ));
+        }
         let undo = {
             let mut undo = self.knobs.undoes_join.lock().unwrap();
             undo.take_if(|(_, space)| space != room)
