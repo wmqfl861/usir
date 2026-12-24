@@ -98,6 +98,8 @@ pipelines:
     # vectors and read the BIP-39 word lists (WP4).
     - contracts/testvectors/
     - contracts/formats/bip39/
+    # Its examples are what the messages of a channel are checked against (WP8).
+    - contracts/events/community/field.org.usir.mentions.schema.json
     - .github/workflows/core.yml
     # Scripts the core pipeline runs.
     - tools/ci/core_deps.py
@@ -115,13 +117,16 @@ pipelines:
     - tools/dev/
     - tools/ci/cargo_test.py
     - tools/ci/runner-info.sh
-    # The app's scenarios on that server (WP7). Its pages are not here: every change of
-    # them runs the same scenarios on the mock core (app/test/shell/usir_shell_test.dart).
+    # The app's scenarios on these servers (WP7, WP8). Its pages are not here: every
+    # change of them runs the same scenarios on the mock core
+    # (app/test/shell/usir_shell_test.dart, scenario_test.dart of app/test/features/).
     - app/integration_test/server_test.dart
+    - app/integration_test/two_people_test.dart
     - app/test/scenarios/
     - app/test/support/core_harness.dart
     - app/test/support/dev_server.dart
     - tests/e2e/wp7/
+    - tests/e2e/wp8/
     - tools/ci/install-flutter.sh
     - .github/workflows/integration.yml
   app:

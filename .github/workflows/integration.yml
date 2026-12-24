@@ -8,9 +8,10 @@
 #   core  the devserver tests of core/: the Matrix conformance suite with the
 #         ciphertext checks of G0 item 4, the relays, the direct chats against
 #         the operator of a server, communities across two servers, and the
-#         login with every method. Then the whole app on that server, without
+#         login with every method. Then the whole app on these servers, without
 #         a screen: the scenarios of its tests with the real core library
-#         (tests/e2e/wp7/app.sh)
+#         (tests/e2e/wp7/app.sh, and tests/e2e/wp8/app.sh for two people on
+#         two servers)
 #
 # It builds the same third-party crates with the same features as the test job
 # of core.yml, so it only reads that job's cache.
@@ -99,6 +100,10 @@ jobs:
         run: |
           (cd app && flutter pub get)
           tests/e2e/wp7/app.sh
+      # WP8: they meet in two communities, one of them with an approval, and begin a private chat.
+      - name: two people with the app on two servers (WP8)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: tests/e2e/wp8/app.sh --no-pub
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color
