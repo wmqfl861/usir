@@ -189,8 +189,15 @@ String communityErrorText(BuildContext context, UsirError error) {
   };
 }
 
-/// Why something that a member does in a community did not work.
-String memberErrorText(BuildContext context, UsirError error) =>
-    error.code == 'M_FORBIDDEN'
-    ? CommunitiesLocalizations.of(context).communitiesErrorNotAllowed
-    : communityErrorText(context, error);
+/// Why something that a member does in a community did not work, or why a
+/// message of theirs did not go.
+String memberErrorText(BuildContext context, UsirError error) {
+  final texts = CommunitiesLocalizations.of(context);
+  return switch (error.code) {
+    // The second is what the core library says before it sends anything.
+    'M_FORBIDDEN' ||
+    'USIR_MATRIX_OUTSIDE_COMMUNITY' => texts.communitiesErrorNotAllowed,
+    'USIR_CHANNEL_MAY_BE_SENT' => texts.communitiesErrorMayBeSent,
+    _ => communityErrorText(context, error),
+  };
+}

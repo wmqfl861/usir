@@ -181,10 +181,18 @@ async fn a_message_says_how_far_it_is() {
     }
     to_him.items.shows(|items| in_words(items) == ["one", "two"]).await;
 
-    // An answer names the message as the others know it.
+    // An answer names the message as the others know it, and whom it is for.
+    let to_all = Mention {
+        start: 0,
+        end: 4,
+        target: MentionTarget::Everyone,
+    };
     let answer = NewMessage {
+        content: NewContent::Text {
+            text: "@所有人 three".to_owned(),
+            mentions: vec![to_all],
+        },
         reply_to: Some(one.clone()),
-        ..write("three")
     };
     let answer = two.hers.send(answer).await.unwrap();
     to_her.shows(&answer, is(SendState::Sent)).await;
@@ -200,6 +208,9 @@ async fn a_message_says_how_far_it_is() {
     let quote = three.quote.as_ref().unwrap();
     assert_eq!(quote.message_id, one.message_id);
     assert_eq!(quote.quoted.as_ref().unwrap().text.as_deref(), Some("one"));
+    let is_for_all = |mention: &Mention| mention.target == MentionTarget::Everyone;
+    let names_all = matches!(&three.content, MessageContent::Text { mentions, .. } if mentions.iter().any(is_for_all));
+    assert!(names_all && three.mentions_me, "{three:?}");
 }
 
 /// The user writes in the underground, and takes something back there.
