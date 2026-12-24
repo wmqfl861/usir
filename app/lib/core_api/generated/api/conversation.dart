@@ -502,7 +502,11 @@ enum MessageAction {
   /// ([`Conversation::delete`]).
   delete,
 
-  /// Report it.
+  /// Report it: to the operators
+  /// ([`ReportsApi::submit`](crate::api::reports::ReportsApi::submit)), but
+  /// in a channel to the owner and admins of the community
+  /// ([`Community::report`](crate::api::community::Community::report)) as
+  /// long as the user is in it.
   report,
 
   /// Send it now: it failed, or came with a backup file

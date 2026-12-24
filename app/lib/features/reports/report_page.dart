@@ -79,6 +79,30 @@ final class ReportedMessage extends ReportSubject {
   }
 }
 
+/// Opens the page on which the user reports [message] in [channel] of
+/// [community]: to its owner and admins or, once the user is out of it, to
+/// the operators.
+Future<void> reportMessage(
+  BuildContext context, {
+  required CommunityView community,
+  required ChannelView channel,
+  required MessageView message,
+}) {
+  final subject = ReportedCommunity.of(community);
+  return openPage<void>(
+    context,
+    subject.isMember
+        ? ReportPage(
+            community: community,
+            subject: ReportedMessage(channel: channel, message: message),
+          )
+        : OperatorReportPage(
+            subject: subject,
+            messages: [(channel: channel.key, messageId: message.messageId)],
+          ),
+  );
+}
+
 /// Reports somebody or something to the owner and admins of a community:
 /// first why, then who gets it. In its place comes the page about the report
 /// once that is sent.

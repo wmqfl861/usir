@@ -483,7 +483,11 @@ pub enum MessageAction {
     /// Delete it for everyone: the owner and the admins, in a channel
     /// ([`Conversation::delete`]).
     Delete,
-    /// Report it.
+    /// Report it: to the operators
+    /// ([`ReportsApi::submit`](crate::api::reports::ReportsApi::submit)), but
+    /// in a channel to the owner and admins of the community
+    /// ([`Community::report`](crate::api::community::Community::report)) as
+    /// long as the user is in it.
     Report,
     /// Send it now: it failed, or came with a backup file
     /// ([`Conversation::send_now`]).
