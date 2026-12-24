@@ -108,6 +108,12 @@ SPELLINGS = (
     "/{0};x/{1}",
     "/{0}/{1}?x=/_matrix/client/versions",
     "/{0}/{1}/..%2f..%2f..%2f..%2fx",
+    # Encoded twice: whoever decodes once more than the other sees another path.
+    "/{0}%252f{1}",
+    "/{0}/x/%252E%252E/{1}",
+    # Browsers and Windows take this for a slash.
+    "/{0}\\{1}",
+    "/{0}/x\\..\\{1}",
 )
 #: One of Synapse's own pages that belong to the client API, and what it may still do.
 LOGIN_PAGE = "/_matrix/client/v3/auth/m.login.registration_token/fallback/web?session=x"

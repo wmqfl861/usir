@@ -553,6 +553,8 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
     "The low tier in percent of the normal one, rounded up; a limit above 0 stays 1 at least",
   "governance.nudges_per_hour":
     "How many times in an hour an account can call the same person to come online",
+  "governance.report_emails":
+    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email): once a day at most, and only how many there are",
   "governance.report_files_bytes":
     "The files kept for reports: how much they can take for each reporter, and for each server that hands reports over; 0: none are kept",
   "governance.report_retention_days":
@@ -1004,7 +1006,7 @@ export const EVIDENCE_LABELS = {
   verified: "Confirmed",
   failed: "The check failed",
   not_found: "Not on the server",
-  unverified: "Not verified (sent from phone to phone)",
+  unverified: "Not verified (only on the reporter's phone)",
 } as const;
 
 /** Why a check failed: ``failure`` of EvidenceResult, public-governance.yaml. */

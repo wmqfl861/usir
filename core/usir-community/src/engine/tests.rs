@@ -53,6 +53,7 @@ mod outside;
 mod people;
 mod pins;
 mod profile;
+mod recipients;
 mod records;
 mod reports;
 mod server;
@@ -776,6 +777,7 @@ fn sort_by_room(items: &mut [SyncItem], me: &UserId) {
     let of = |room: &RoomId| (u8::from(left.contains(room)), Some(room.clone()));
     items.sort_by_key(|item| match item {
         SyncItem::Gap { room_id, .. } | SyncItem::RoomAccountData { room_id, .. } => of(room_id),
+        SyncItem::Members { .. } => (8, None),
         SyncItem::State(e) | SyncItem::Timeline(e) => of(&e.room_id),
         SyncItem::Invited { room_id, .. } => (2, Some(room_id.clone())),
         SyncItem::Knocked { room_id } => (3, Some(room_id.clone())),
@@ -816,6 +818,9 @@ struct Knobs {
     behind: Arc<AtomicBool>,
     /// Joins by the join rule tried.
     joins_tried: Arc<AtomicU32>,
+    /// The servers to ask that the device named for each invitation that it
+    /// accepted.
+    accepted_via: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
     /// Invitations without history that the server answers with a rate
     /// limit of [`LIMIT`], counting down.
     invites_limited: Arc<AtomicU32>,
@@ -906,6 +911,7 @@ impl Default for Knobs {
             unheard_of: Arc::default(),
             behind: Arc::new(AtomicBool::new(false)),
             joins_tried: Arc::new(AtomicU32::new(0)),
+            accepted_via: Arc::default(),
             invites_limited: Arc::new(AtomicU32::new(0)),
             invites_unanswered: Arc::default(),
             invites_over_limit: Arc::new(AtomicU32::new(0)),
@@ -1031,6 +1037,14 @@ impl Flaky {
     fn is_own(&self, event_type: &str, state_key: Option<&str>) -> bool {
         let session = self.session();
         event_type == "m.room.member" && state_key == session.as_ref().map(|session| session.user_id.as_str())
+    }
+
+    /// Whether the account has an invitation to `room`, with which the join
+    /// rule does not matter.
+    async fn is_invited(&self, room: &RoomId) -> bool {
+        let me = self.session().expect("logged in").user_id;
+        let own = self.inner.state(room, "m.room.member", me.as_str()).await;
+        matches!(own, Ok(Some(content)) if content["membership"] == "invite")
     }
 
     /// The content of a state event as the device has it from its last sync,
@@ -1161,9 +1175,10 @@ impl MatrixGateway for Flaky {
         }
         self.inner.event(room, event).await
     }
-    async fn join(&self, room: &RoomId) -> usir_types::Result<()> {
-        self.fail()?;
-        self.inner.join(room).await
+    /// The account's server does not find the invitation, as long as it loads
+    /// the room for another account of its own.
+    async fn join(&self, _room: &RoomId) -> usir_types::Result<()> {
+        Err(UsirError::not_found("join: no servers have been provided"))
     }
     async fn leave(&self, room: &RoomId) -> usir_types::Result<()> {
         if count_down(&self.knobs.leaves_to_fail) {
@@ -1172,6 +1187,11 @@ impl MatrixGateway for Flaky {
         self.inner.leave(room).await
     }
     async fn join_via(&self, room: &RoomId, via: &[String]) -> usir_types::Result<()> {
+        if self.is_invited(room).await {
+            self.knobs.accepted_via.lock().unwrap().push(via.to_vec());
+            self.fail()?;
+            return self.inner.join_via(room, via).await;
+        }
         self.knobs.joins_tried.fetch_add(1, Ordering::SeqCst);
         self.fail()?;
         let undo = {
@@ -1504,6 +1524,29 @@ async fn a_member_on_another_server_waits_for_the_invitations_to_the_channels() 
     assert_eq!(bob.access(&c, "talk"), full());
     assert_eq!(tried(), 2);
     assert_eq!(bob.engine.next_deadline(), None);
+}
+
+/// The account's own server may need to be told whom to ask about an
+/// invitation: the server of whoever sent it, or else the community's.
+#[tokio::test]
+async fn an_invitation_is_accepted_through_the_servers_that_have_it() {
+    let c = Community::new("open").await;
+    let inviters = user("owner").server_name().unwrap().to_owned();
+    for (name, server) in [("bob", ELSEWHERE), ("carol", &inviters)] {
+        let (member, knobs) = c.flaky_member(name).await;
+        let community = CommunityRef {
+            server_name: server.to_owned(),
+            space_id: c.space.clone(),
+        };
+        member.engine.join(community).await.unwrap();
+        member.settle().await;
+        c.owner.invite(c.room("general"), &member.id).await.unwrap();
+        member.settle().await;
+        assert_eq!(member.access(&c, "general"), full(), "{name}");
+        let mut asked = vec![inviters.clone(), server.to_owned()];
+        asked.dedup();
+        assert_eq!(*knobs.accepted_via.lock().unwrap(), [asked], "{name}");
+    }
 }
 
 /// Anybody may invite a member to a channel in the name of the service

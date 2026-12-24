@@ -29,6 +29,7 @@ use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
 
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
+use super::security::SecurityKeeper;
 use super::set_up::{Contact, keep_set_up};
 use super::signals::Session;
 use super::syncing::Course;
@@ -72,6 +73,8 @@ pub struct Modules {
     /// How far this phone is with the encryption of the account, which it
     /// sets up on its own. `None` until it is done with that once.
     pub set_up: watch::Receiver<Option<SetUp>>,
+    /// How safe the account is.
+    pub(super) security: Arc<SecurityKeeper>,
     /// The direct chats. Their calls do not answer while another phone has
     /// the account ([`Phase::TakeoverPending`]).
     pub chats: Engine,
@@ -231,6 +234,18 @@ impl AtWork {
             work.account.clone(),
             clock.clone(),
         ));
+        let security = SecurityKeeper::new(
+            session,
+            identity.clone(),
+            set_up.clone(),
+            contact.subscribe(),
+            turn.clone(),
+            work,
+        );
+        let security = Arc::new(security);
+        security.look().await;
+        others.spawn(security.clone().keep_looking());
+        others.spawn(security.clone().keep_asking());
         let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
         let profile = Arc::new(profile.await);
         others.spawn(profile.clone().keep_up(contact.subscribe(), work.account.clone()));
@@ -256,6 +271,7 @@ impl AtWork {
                 profile,
                 identity,
                 set_up,
+                security,
                 chats,
                 communities,
                 signaling,
@@ -367,7 +383,7 @@ pub(super) struct Turn {
 }
 
 impl Turn {
-    fn has_come(&self) -> bool {
+    pub(super) fn has_come(&self) -> bool {
         self.account.borrow().phase == Phase::SignedIn
     }
 

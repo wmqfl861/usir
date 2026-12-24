@@ -158,8 +158,13 @@ pub struct Known {
 impl Known {
     /// Whether the account is a key identity, as its ID says.
     pub fn is_key_identity(&self) -> bool {
-        account_id::parse(self.user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key)
+        is_key_identity(&self.user_id)
     }
+}
+
+/// Whether the account `user_id` is a key identity, as its ID says.
+pub(crate) fn is_key_identity(user_id: &UserId) -> bool {
+    account_id::parse(user_id.as_str()).is_ok_and(|id| id.kind == AccountKind::Key)
 }
 
 /// A login of this phone: it holds as long as [`State::login`] has it.

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 mod communities;
+mod devices;
 mod modules;
 mod profile;
+mod security;
 mod settings;
 
 use std::sync::{Arc, Mutex};

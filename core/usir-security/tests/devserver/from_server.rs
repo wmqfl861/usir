@@ -53,10 +53,11 @@ fn a_regular_account_comes_back_with_its_new_recovery_password() {
         let old = world.regular(&world.first).await;
         let recovery_key = protected(&old).await;
         let mut chat = Chat::begin(&world, &old).await;
-        let password = RecoveryPassphrase::new("correct horse battery staple".to_owned());
+        let password = "correct horse battery staple";
+        let changed = old.identity.set_recovery(password).await;
+        changed.expect("a password in the place of the key");
+        let password = RecoveryPassphrase::new(password.to_owned());
         let recovery = RecoverySecret::Passphrase(password.expect("long enough"));
-        let changed = old.matrix.change_recovery_secret(&recovery_key, &recovery);
-        changed.await.expect("a password in the place of the key");
         let left = Left::by(old, &chat).await;
 
         let new = world.device_of(&world.first, &left.user).await;
@@ -166,12 +167,10 @@ async fn says_the_same(phone: &dyn DeviceVerification) -> Emoji {
 async fn protected(phone: &Phone) -> RecoverySecret {
     phone.sync().await;
     assert_eq!(phone.identity.set_up().await.expect("set up"), SetUp::Ready);
-    let recovery = RecoverySecret::Key(phone.matrix.generate_recovery_key().expect("a recovery key"));
-    phone.matrix.enable_recovery(&recovery).await.expect("secret storage");
-    let record_key = phone.identity.set_up_record_key(Some(&recovery));
-    record_key.await.expect("a record key");
-    phone.matrix.reset_key_backup(&recovery).await.expect("a key backup");
-    recovery
+    let key = phone.matrix.generate_recovery_key().expect("a recovery key");
+    let set = phone.identity.set_recovery(key.expose()).await;
+    set.expect("everything under the recovery key");
+    RecoverySecret::Key(key)
 }
 
 /// What a phone has left on the server.

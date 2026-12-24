@@ -26,6 +26,8 @@ never keeps users' IP addresses. So far:
 - ``handover``: reports handed over to the community's server, the other account's
   server and the directory against one-time pickup tokens, and the reports other
   servers hand over to this one, checked again against this server's copy.
+- ``letters``: at most once a day, an email to the operator that new reports are waiting
+  (``hooks.write_to_operator``).
 - ``admin`` and ``actions``: the governance admin API of the block list and the
   governance log of who changed what, also through the admin endpoints of ``auth``
   (``hooks.admin_action``).
@@ -125,6 +127,10 @@ from usir_synapse.governance.ingress import FederationCheck
 from usir_synapse.governance.kept import KeptFiles
 from usir_synapse.governance.kept import define_tunables as define_kept_tunables
 from usir_synapse.governance.known import KnownCommunities, StoredJoined
+from usir_synapse.governance.letters import WAITING_MAX_BYTES as LETTERS_WAITING_MAX_BYTES
+from usir_synapse.governance.letters import WAITING_TIMEOUT_MS as LETTERS_WAITING_TIMEOUT_MS
+from usir_synapse.governance.letters import DirectoryQueues, Letters
+from usir_synapse.governance.letters import define_tunables as define_letter_tunables
 from usir_synapse.governance.media import MediaAdmin
 from usir_synapse.governance.removals import Removals
 from usir_synapse.governance.reports import PURGE_INTERVAL_MS as REPORT_PURGE_INTERVAL_MS
@@ -277,6 +283,7 @@ class Governance:
         define_account_tunables(ctx.tunables)
         define_community_tunables(ctx.tunables)
         define_report_tunables(ctx.tunables)
+        define_letter_tunables(ctx.tunables)
         define_kept_tunables(ctx.tunables)
         self.usage = UsageLimits(ctx.api, ctx.tunables, ctx.state, ctx.clock_ms)
         self.blocked = BlockedServers(ctx.api)
@@ -445,6 +452,25 @@ class Governance:
                 ctx.clock_ms,
                 console_url=console_url,
             )
+        self.letters = Letters(
+            ctx.api.server_name,
+            ctx.hooks.write_to_operator,
+            ctx.tunables,
+            ctx.api,
+            self.reports.store.open_reports,
+            DirectoryQueues(
+                TimedHttpSender(
+                    ctx.api,
+                    timeout_ms=LETTERS_WAITING_TIMEOUT_MS,
+                    max_bytes=LETTERS_WAITING_MAX_BYTES,
+                ),
+                directory,
+                self.assertions,
+            )
+            if directory is not None and self.assertions is not None
+            else None,
+            ctx.clock_ms,
+        )
 
     def _start_sweep(self, _entry: str) -> None:
         self.ctx.tasks.later(SWEEP_TASK, 0, self._run_sweep)
@@ -533,6 +559,7 @@ class Governance:
             )
             self.ctx.tasks.every(HANDOVER_TASK, HANDOVER_INTERVAL_MS, self.handovers.run)
             self.ctx.tasks.every(CLOSURES_TASK, CLOSURES_INTERVAL_MS, self.communities_admin.run)
+            self.letters.start(self.ctx.tasks)
             # Announcements a restart interrupted go on now, with new tokens.
             self.handovers.kick()
 

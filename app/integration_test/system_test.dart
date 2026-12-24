@@ -314,6 +314,13 @@ void main() {
     await user('allow-notices');
     expect(push.problem.value, isNot(NoticeProblem.notAllowed));
 
+    await push.openSettings();
+    await user('see-notice-settings');
+    // An emulator has no maker with settings of its own.
+    expect(push.ways.value.maker, isNull);
+    await push.openMakersSettings();
+    await user('see-settings');
+
     // While the app is in front the core library decides.
     core.pushApi.onScreen.add('!seen:usir.test');
     await user('push-seen');

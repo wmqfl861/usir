@@ -218,6 +218,14 @@ impl Engine {
         Ok((read.membership_of(&self.me) == Some(Membership::Join)).then_some(read))
     }
 
+    /// The member events of `space` as this device has them itself, without
+    /// the account's own. By those goes who gets the room keys.
+    pub(super) async fn members_here(&self, space: &RoomId) -> Result<Vec<StateEntry>> {
+        let events = self.matrix.state_events(space, "m.room.member").await?;
+        let entries = events.iter().filter_map(StateEntry::from_event);
+        Ok(entries.filter(|entry| entry.state_key != self.me.as_str()).collect())
+    }
+
     /// Finds out what those of `rooms` are of which this device does not
     /// know it yet, and corrects what the communities have for their
     /// channels: leaves again what the app had joined for one, and sets the

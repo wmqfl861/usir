@@ -1,8 +1,8 @@
 # WP10 威胁模型：网页后台
 
 - 负责方：wp10。登录链接和会话、邀请码、可调数值的接口归 wp1，见 [wp1-login](wp1-login.md) 的 T20 和 T57，这里不重复
-- 范围：每台服务器的网页后台：`/admin/` 的网页，`/_usir/admin/v1` 下治理的接口，治理日志，运营者看举报的内容和文件；官方服务器的后台调目录管理接口的那一段。举报、封停和屏蔽的规则本身见 [wp10-governance](wp10-governance.md)，目录见 [wp10-directory](wp10-directory.md)
-- 依据：需求 R03-15、R10-05、R10-06；技术方案“治理后台”；[ADR 0003](../adr/0003-report-evidence-decryption.md)、[0007](../adr/0007-admin-console.md)、[0025](../adr/0025-official-website.md)；`contracts/http/admin-auth.yaml`、`admin-governance.yaml`
+- 范围：每台服务器的网页后台：`/admin/` 的网页，`/_usir/admin/v1` 下治理的接口，治理日志，运营者看举报的内容和文件，有新的举报时给运营者的信；官方服务器的后台调目录管理接口的那一段。举报、封停和屏蔽的规则本身见 [wp10-governance](wp10-governance.md)，目录见 [wp10-directory](wp10-directory.md)
+- 依据：需求 R03-15、R10-05、R10-06、R10-10、R10-11；技术方案“治理后台”；[ADR 0003](../adr/0003-report-evidence-decryption.md)、[0007](../adr/0007-admin-console.md)、[0025](../adr/0025-official-website.md)；`contracts/http/admin-auth.yaml`、`admin-governance.yaml`
 - 日期：2026-12-24
 
 ## 要保护的资产
@@ -22,12 +22,16 @@
 运营者的浏览器 ──HTTPS──> 入口代理 ──> Synapse 里的模块（/admin/ 的网页，/_usir/admin/v1 的接口）──> 数据库、媒体库
       │                                                          └──运营者点了才去──> 文件所在的服务器
       └──HTTPS，带模块签的断言，只有官方服务器──> 目录的 /admin/v1
+
+Synapse 里的模块 ──STARTTLS 或 TLS──> 邮件服务商 ──> 运营者的邮箱（只写有几条举报在等）
+      └──HTTPS，带自己签的断言，只有官方服务器──> 目录的 /admin/v1/waiting（只问有几条在等）
 ```
 
 - 运营者：可信，几个人的权限一样大。看得到举报的内容，每看一次、每改一次都留下记录。
 - 有服务器 shell 的人：完全可信（[wp1-login](wp1-login.md) 的 R5）。登录链接由他签发，链接上写谁的名字，日志里就是谁。
 - 运营者的浏览器：可信，用来隔开图片和视频里的恶意数据；页面里显示的外来文字和文件一律不可信。
 - 普通用户、别的服务器和它们的运营者、目录里的社群：不可信，后台显示的大多是他们写的。
+- 邮件服务商和运营者的邮箱：看得到寄给运营者的信。邮件不加密，谁都能冒充寄信的人。
 
 ## 攻击者和他们的能力
 
@@ -74,6 +78,8 @@
 | T26 | 会话结束以后，从浏览器的历史里看出谁被举报过、被处理过：别人用同一台电脑，或者历史同步到了别的设备 | E | 地址里只有是哪一页，历史里另有一个数字。那一页是关于谁的只在网页的内存里，退出登录、会话到期或者重新载入以后就没有了（[0007](../adr/0007-admin-console.md) 的第 13 条） | `places.test.ts`“write a page and a number into the browser's history, and no ID”、“are forgotten at the end of the session, and when the console is loaded again”；`app.test.tsx`“leads from a report to an account and back, and writes no ID down”；真浏览器里的 `tests/e2e/wp10/browser/governance.mjs`“neither the address nor the browser's history has an ID” |
 | T27 | 拿一个账号去查它举报过谁，好报复它 | O | 举报的详情里写着举报人，因为处理时要用到；但是只列得出关于一个账号的举报，列不出它提交的。查一个账号和一个社群时，答的都是运营者在服务器上本来看得到的，私聊和不认识的房间答得一样 | `governance/test_reports_admin.py::test_whoever_reports_is_not_found_by_it`；`governance/test_known.py::test_everything_else_is_not_found_and_answers_the_same` |
 | T28 | 后台或者浏览器以后有了新的漏洞，互联网上谁都能来试；偷到会话或者链接的人在自己的电脑上就能用 | W、O | 运营者的地址固定时，`install.sh --admin-from` 写明哪些地址和网段打得开。别的地址去要后台的网页和接口、目录的管理接口，得到的都是 404 `M_UNRECOGNIZED`，带着有效的会话也一样；在入口代理上就拦下，到不了模块。看的是连接本身的地址，不看请求自称的。路径按解析以后的算，换写法绕不过，带 `..` 的一律不转。这台服务器自己总是进得去：命令行和自检靠它，写错了地址把自己挡在外面的，在服务器上再运行一次就改回来。写错的地址安装脚本不收 | `deploy/test_deploy_files.py::test_the_back_end_is_there_for_the_addresses_named_only`、`test_both_ingress_proxies_have_the_same_rules`；`deploy/test_directory.py::test_the_site_has_the_two_apis_and_nothing_else`；`deploy/test_admin_from.py::test_every_address_is_told_from_what_is_none`；`deploy/test_selfcheck.py::test_a_back_end_for_some_addresses_is_not_there_for_others`；冒烟的入口一项；`tests/e2e/wp1/two_servers.sh` 从写明的和别的地址各去要一遍 |
+| T29 | 从寄给运营者的信里看出谁被举报、是谁举报的；照着它写一封假的，把运营者引到冒充的后台去 | N，经手邮件的服务商 | 信里只有几条在等、最早的一条是哪天收到的，没有账号、社群、理由和内容。信里没有要点开的链接，登录照常在服务器上签发，部署说明写明带链接、要人登录的不是它发的。邮箱不进日志。它写在服务器的配置里，后台里看不到也改不了，拿着会话的人不能把信引到自己那里；他能关掉这些信，治理日志里有（[0007](../adr/0007-admin-console.md) 的第 14 条） | `governance/test_letters.py::test_a_letter_names_nobody_and_nothing`、`test_the_letter_is_whole_in_both_languages`、`test_numbers_only_get_into_a_letter`；`auth/test_service.py::test_the_others_write_to_the_operator_through_a_hook`；`integration/test_synapse.py::test_the_operator_hears_of_new_reports`（真的 Synapse 和邮件服务器的替身） |
+| T30 | 把运营者的邮箱刷满，或者让他听不到新来的：一直举报，用错的时间，让目录不回答 | R | 每天最多一封，来多少条都一样。只问有没有比上一封更新的；从未来来的举报不算，目录说的时间最多算到现在，记着的时间在未来的不认，所以谁的时钟错了都不会让后来的不算新的。目录不回答，信照发 | `governance/test_letters.py::test_one_a_day_at_most`、`test_nothing_new_brings_no_letter`、`test_a_clock_that_was_wrong_silences_nothing`、`test_a_directory_whose_clock_is_ahead_hides_nothing`、`test_a_directory_that_does_not_answer_holds_no_letter_up`、`test_what_came_in_while_the_directory_was_silent_is_told_of_later` |
 
 ## 接受的剩余风险
 
@@ -88,6 +94,7 @@
 - R9 备注由运营者自己写，治理日志又一直保留：写进去的姓名、号码删不掉。写备注的地方和部署说明都提醒不要写。
 - R10 有的内容本来就不该被任何人看到，运营者处理举报时却要看。是否看、怎么保护看的人，由运营者自己安排；页面不自动显示任何内容，这是能做到的。
 - R11 后台默认从互联网上任何地方都连得到，守住它的是 T1、T2 和 T22。地址固定的运营者可以限制（T28），默认不限制，因为多数人的地址会变，先挡住的往往是自己。限制了也只是多一层：和运营者用同一个公网地址的人都算在里面。它看的是连到这台服务器的地址，所以前面另有负载均衡的部署用不了，要在那里自己限制 `/admin`、`/_usir/admin/`，还有目录域名下的 `/admin/`。
+- R12 信可能到不了：没有设邮件服务器，进了垃圾邮件，邮件服务器坏了，或者有人在后台里关掉了它。部署说明写明没有邮件服务器的每天自己看一次概况页，收得到信的也隔几天看一次。经手邮件的服务商看得到这台服务器有几条举报在等、哪几天来过新的。
 
 ## 后续工作
 

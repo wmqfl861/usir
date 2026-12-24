@@ -210,6 +210,14 @@ do_step() {
     see-settings)
       until_true 30 in_front com.android.settings || fail 'no settings'
       ;;
+    see-notice-settings)
+      # Before Android 8 there is no page for them alone.
+      if [ "$api" -lt 26 ]; then
+        until_true 30 in_front com.android.settings || fail 'no settings'
+      else
+        until_true 30 in_front AppNotificationSettings || fail 'no settings of the notifications'
+      fi
+      ;;
     see-green)
       until_true 10 is_green || fail "the screen is $(middle)"
       ;;

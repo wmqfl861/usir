@@ -291,6 +291,20 @@ describe("the self-hosting guide", () => {
     }
   });
 
+  it("says how to hear of new reports, and how to look where no email can go out", () => {
+    for (const [index, texts, alone] of [
+      [0, consoleZh, "没有设邮件服务器的收不到信，请自己看"],
+      [1, consoleEn, "Without a mail server there are no emails, so look for yourself"],
+    ] as const) {
+      const page = pages[index]?.body.text ?? "";
+      const [section = ""] = /<h3 id="report-emails">[\s\S]*?(?=<h[23] )/.exec(page) ?? [];
+      expect(section).toContain("sudo usir-admin upgrade --operator-email");
+      expect(section).toContain("usir-admin config set governance.report_emails=false");
+      const [, after = ""] = section.split(`<strong>${alone}`);
+      expect(after).toContain(texts.PAGE_TITLES[""]);
+    }
+  });
+
   it.each([
     ["Chinese", "zh", consoleZh, (page: string) => `“${page}”页`],
     ["English", "en", consoleEn, (page: string) => `page ${page}`],

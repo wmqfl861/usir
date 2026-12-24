@@ -45,7 +45,7 @@ impl App {
     }
 
     /// Waits until the phone has set itself up as far as that.
-    async fn has_set_up(&self, how_far: SetUp) {
+    pub(super) async fn has_set_up(&self, how_far: SetUp) {
         let now = self.modules().await.set_up;
         eventually(move || *now.borrow() == Some(how_far)).await;
     }
@@ -169,7 +169,7 @@ impl App {
     }
 
     /// The next modules: they are at work now, or will be.
-    fn next_modules(&self) -> BoxStream<'static, ()> {
+    pub(super) fn next_modules(&self) -> BoxStream<'static, ()> {
         let begun = self.online.follow(|present| {
             let is_at_work = matches!(present, Present::AtWork(_));
             stream::iter(is_at_work.then_some(())).chain(stream::pending())

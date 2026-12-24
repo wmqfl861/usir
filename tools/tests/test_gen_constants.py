@@ -28,6 +28,12 @@ def test_every_language_gets_every_constant() -> None:
         assert "@generated" in text.splitlines()[1]
 
 
+def test_xcode_gets_the_domain_of_the_website_and_nothing_else() -> None:
+    domain = next(c.value for c in load(ROOT / gen_constants.SOURCE) if c.name == "website_domain")
+    text = generate(ROOT)[Path("app/ios/Flutter/Website.xcconfig")]
+    assert [line for line in text.splitlines() if "=" in line] == [f"WEBSITE_DOMAIN = {domain}"]
+
+
 def test_values_reach_the_output() -> None:
     outputs = generate(ROOT)
     assert 'pub const NAMESPACE: &str = "org.usir";' in outputs[next(iter(gen_constants.TARGETS))]

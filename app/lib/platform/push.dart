@@ -27,10 +27,29 @@ enum NoticeWay {
   ownConnection,
 }
 
+/// A maker of Android phones that soon end an app that is not on the screen,
+/// and keep it from starting by itself, until the user allows that in settings
+/// of the maker's own.
+enum PhoneMaker {
+  /// And Honor.
+  huawei,
+
+  /// And its brands Redmi and POCO.
+  xiaomi,
+
+  /// And OnePlus and realme.
+  oppo,
+
+  /// And its brand iQOO.
+  vivo,
+
+  samsung,
+}
+
 /// The ways of this phone.
 @immutable
 class NoticeWays {
-  const NoticeWays({this.possible = const [], this.chosen});
+  const NoticeWays({this.possible = const [], this.chosen, this.maker});
 
   /// Those that it has. None on iOS: there is only Apple's push service, and
   /// nothing to choose.
@@ -40,16 +59,23 @@ class NoticeWays {
   /// first that works. The choice can be missing in [possible]: the user may
   /// have removed the distributor since.
   final NoticeWay? chosen;
+
+  /// Whose settings decide as well whether notices come while the app is
+  /// closed, whichever way they take. No app can ask how they are set; the
+  /// user looks at them on the page that [PhonePush.openMakersSettings] opens.
+  /// Null on phones that have none that we know of, and on iOS.
+  final PhoneMaker? maker;
 }
 
 /// Why no notices come to this phone while the app is closed, or not in time.
 enum NoticeProblem {
-  /// The user has not allowed the app to show any.
+  /// The user has not allowed the app to show any. They change that where
+  /// [PhonePush.openSettings] leads.
   notAllowed,
 
   /// The way that the user has chosen, or without a choice every way of
-  /// others, is not on this phone or does not answer. On Android the user can
-  /// choose [NoticeWay.ownConnection].
+  /// others, is not on this phone or does not answer although the phone is
+  /// online. On Android the user can choose [NoticeWay.ownConnection].
   noService,
 
   /// The project's gateway does not send to the push service of the user's
@@ -76,6 +102,11 @@ class PhonePush {
       _inUse = _getsMessages(session);
       _update();
     });
+    _connection = _core.connection().listen((connection) {
+      final wasOnline = _online;
+      _online = _isOnline(connection);
+      if (_online && !wasOnline && _refused) _update();
+    });
     // The user may come back from the settings of the phone.
     _lifecycle = AppLifecycleListener(onResume: _update);
   }
@@ -89,6 +120,7 @@ class PhonePush {
   final _ways = _Shown(const NoticeWays());
   late final StreamSubscription<Object?> _heard;
   late final StreamSubscription<SessionState> _session;
+  late final StreamSubscription<Connection> _connection;
   late final AppLifecycleListener _lifecycle;
 
   bool _inUse = false;
@@ -99,6 +131,16 @@ class PhonePush {
   /// Whether the push service has been asked for an address, and has not
   /// said that there is none.
   bool _registered = false;
+
+  /// Whether it has said so the last time.
+  bool _refused = false;
+
+  /// Whether the phone is online, as far as the app can tell: it reaches the
+  /// account's server. Without a network no push service gives out an address.
+  bool _online = false;
+
+  /// Whether it was when the push service was asked the last time.
+  bool _askedOnline = false;
 
   Future<void> _updating = Future.value();
 
@@ -130,10 +172,22 @@ class PhonePush {
   Future<void> askToWorkAsleep() =>
       _system.invokeMethod<void>('askToWorkAsleep');
 
+  /// Opens the page of the phone's settings where the user allows the app to
+  /// show notices; see [NoticeProblem.notAllowed].
+  Future<void> openSettings() => _system.invokeMethod<void>('openSettings');
+
+  /// Opens the page of [NoticeWays.maker] where the user allows apps to start
+  /// by themselves and to go on in the background. On phones that let no app
+  /// open that page, or have it elsewhere, it is what their settings say about
+  /// this app: the way to the maker's page often begins there.
+  Future<void> openMakersSettings() =>
+      _system.invokeMethod<void>('openMakersSettings');
+
   /// Stops listening. The registrations stay.
   void dispose() {
     _heard.cancel();
     _session.cancel();
+    _connection.cancel();
     _lifecycle.dispose();
     _tapped.close();
     _problem.dispose();
@@ -146,6 +200,14 @@ class PhonePush {
     ) ||
     SessionState(reason: SessionReason.accountSuspended) => true,
     _ => false,
+  };
+
+  static bool _isOnline(Connection connection) => switch (connection) {
+    // Nobody asks the server then, so there is no knowing.
+    Connection.idle || Connection.connected => true,
+    Connection.connecting ||
+    Connection.noNetwork ||
+    Connection.serverUnreachable => false,
   };
 
   /// One after the other: the user can take a while to answer. A bug in one
@@ -183,6 +245,8 @@ class PhonePush {
     }
     if (_registered) return;
     _registered = true;
+    _refused = false;
+    _askedOnline = _online;
     await _system.invokeMethod<void>(
       'register',
       UsirConstants.pushVapidPublicKey,
@@ -192,12 +256,14 @@ class PhonePush {
   Future<void> _lookUpWays() async {
     final ways = (await _system.invokeMapMethod<String, Object?>('ways'))!;
     final chosen = ways['chosen'] as String?;
+    final maker = ways['maker'] as String?;
     _ways.value = NoticeWays(
       possible: [
         for (final way in ways['possible']! as List<Object?>)
           NoticeWay.values.byName(way! as String),
       ],
       chosen: chosen == null ? null : NoticeWay.values.byName(chosen),
+      maker: maker == null ? null : PhoneMaker.values.byName(maker),
     );
   }
 
@@ -228,9 +294,15 @@ class PhonePush {
           ),
         );
       case {'what': 'none'}:
-        // Tried again when the user comes back to the app.
+        // Tried again when the user comes back to the app, and when the phone
+        // is online again.
         _registered = false;
-        _problem.value = NoticeProblem.noService;
+        _refused = true;
+        if (_askedOnline) {
+          _problem.value = NoticeProblem.noService;
+        } else if (_online) {
+          _update();
+        }
       case {'what': 'withdrawn'}:
         _registered = false;
         await _tell((push) => push.unregister());
