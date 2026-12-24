@@ -307,7 +307,7 @@ fn actions(says: &MessageContent, sending: Option<&SendState>, may_send: bool) -
 
 /// The messages of a chat, by whatever there is of the account.
 #[derive(Clone)]
-struct Messages {
+pub(super) struct Messages {
     id: ConversationId,
     /// The account.
     me: UserId,
@@ -336,7 +336,7 @@ struct OfChat {
 }
 
 impl Messages {
-    async fn of(present: Present, id: ConversationId, clock: Arc<dyn Clock>) -> Option<Self> {
+    pub(super) async fn of(present: Present, id: ConversationId, clock: Arc<dyn Clock>) -> Option<Self> {
         let (me, archive, engine) = match present {
             Present::Nothing => return None,
             Present::Kept(Kept { user_id, archive }) => (user_id, archive, None),

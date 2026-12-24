@@ -55,6 +55,31 @@ def test_a_cancelled_run_reports_no_failure() -> None:
     assert ci["jobs"]["summary"]["if"] == "${{ !cancelled() }}"
 
 
+def test_a_report_hears_of_a_job_that_ran_out_of_time() -> None:
+    """Such a job ends as cancelled, which failure() does not count (run 51568132429): the tests
+    of the night could hang for weeks, and nobody would be told. So a report compares the results
+    of all the others."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            assert "failure()" not in str(job.get("if")), f"{path.name}: {name}"
+        if "report" not in jobs:
+            continue
+        report = jobs["report"]
+        needs = [report["needs"]] if isinstance(report["needs"], str) else report["needs"]
+        assert set(needs) == set(jobs) - {"report"}, path.name
+        if report["if"].startswith("always() && "):
+            # Its script goes by the results (test_what_a_phone_build_on_main_reports).
+            told = str(report["steps"][0]["env"])
+        else:
+            told = report["if"]
+            assert told.count(" != 'success'") == len(needs), path.name
+        assert all(f"needs.{name}.result" in told for name in needs), path.name
+        found.append(path.name)
+    assert {"advisories.yml", "e2e-nightly.yml", "mobile-build.yml", "server-release.yml"} <= set(found)
+
+
 def test_no_commit_of_main_goes_unchecked() -> None:
     """GitHub drops all but the newest run that waits in a concurrency group. ci.yml makes
     up for it: a run on main covers everything since the last one that passed. The notices

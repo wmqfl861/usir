@@ -13,9 +13,9 @@ use tokio::sync::{OnceCell, watch};
 use tokio::task::AbortHandle;
 use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
-use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock};
+use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock, backup_files};
 use usir_notify::push::{Gateway, Registration};
-use usir_types::{Clock, LifecycleState, NetworkState, SecretStore, ServerApi, UsirError};
+use usir_types::{Clock, LifecycleState, NetworkState, Rng, SecretStore, ServerApi, UsirError};
 use usir_update::{Installed, Updates};
 
 use crate::api::app::{AppConfig, HostServices, NetworkKind, Notice};
@@ -47,6 +47,7 @@ pub(crate) struct Core {
     /// The settings that belong to the phone.
     pub(crate) phone_file: PhoneFile,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) rng: Arc<dyn Rng>,
     /// Where everything runs. The functions of C1 that are not asynchronous
     /// are called from other threads.
     pub(crate) runtime: Handle,
@@ -84,6 +85,8 @@ impl Core {
         let rng = parts.rng.clone();
         let phone_file = PhoneFile::open(&parts.data_dir).await?;
         let account = Account::open(parts).await?;
+        // What cannot be removed now goes with the next start.
+        let _ = backup_files::clear(Path::new(&host.cache_dir)).await;
         let phone = Host::new(lifecycle(host.foreground), host.network.into());
         let online = Online::start(&account, &phone, clock.clone(), rng.clone());
         let (gateway, runtime) = (Gateway::default(), Handle::current());
@@ -94,7 +97,7 @@ impl Core {
             measurements: Measurements::default(),
             secrets,
             logins: Logins::new(&account, servers, clock.clone()),
-            key_backup: KeyBackup::new(&account, clock.clone(), rng),
+            key_backup: KeyBackup::new(&account, clock.clone(), rng.clone()),
             account,
             push,
             _registering: Working(runtime.spawn(work).abort_handle()),
@@ -103,6 +106,7 @@ impl Core {
             online,
             phone_file,
             clock,
+            rng,
             runtime,
         })
     }

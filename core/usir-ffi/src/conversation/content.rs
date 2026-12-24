@@ -116,7 +116,6 @@ pub(crate) fn to_forward(message: &MessageRecord) -> Result<NewContent, UsirErro
 }
 
 /// The file that belongs to it.
-#[expect(dead_code, reason = "used once WP3 has files")]
 pub(crate) fn file_of(content: &mut MessageContent) -> Option<&mut AttachmentInfo> {
     match content {
         MessageContent::Image { file, .. } | MessageContent::Voice { file, .. } | MessageContent::File { file } => {

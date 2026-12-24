@@ -42,6 +42,10 @@ class _Busy with MockOpaque implements ReadOnlyArchive {
   );
 
   @override
+  MissingParts missing() =>
+      const MissingParts(damaged: false, leftOut: 0, needsUpdate: false);
+
+  @override
   Future<List<ArchivedConversation>> conversations() async =>
       isBusy ? throw MockErrors.archiveBusy : const [];
 
@@ -260,6 +264,38 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
     archive.isBusy = false;
     await tapOn(tester, find.text('重试'));
+    expect(find.text('里面没有聊天记录'), findsOneWidget);
+  });
+
+  testWidgets('says what of the file is not there', (tester) async {
+    await showOn(tester, MockPhone(), const OpenBackupPage());
+    await _read(tester);
+    expect(find.text('有 3 条读不出来，这里没有。'), findsOneWidget);
+    expect(find.textContaining('文件坏了'), findsNothing);
+    expect(find.textContaining('更新 App'), findsNothing);
+    await goBack(tester);
+    await goBack(tester);
+
+    // Nothing of it comes before the damage.
+    systemOf(tester).kept['backup.usir'] = backupOf(
+      account,
+      damaged: true,
+      report: const TransferReport(
+        conversations: 0,
+        messages: 0,
+        messageKeys: 0,
+        leftOut: 0,
+        needsUpdate: true,
+        unsent: 0,
+        noMessageKeys: false,
+      ),
+      conversations: const [],
+    );
+    await openFile(tester);
+    await tapOn(tester, key('backup.read'));
+    expect(find.text('文件坏了：坏掉的地方往后的都看不到。'), findsOneWidget);
+    expect(find.text('更新 App 以后，把这个文件再打开一次。'), findsOneWidget);
+    expect(find.textContaining('读不出来'), findsNothing);
     expect(find.text('里面没有聊天记录'), findsOneWidget);
   });
 

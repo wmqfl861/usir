@@ -95,17 +95,21 @@
 //! The functions with a stream never fail.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use flutter_rust_bridge::frb;
-use usir_core::backup_files;
+use futures::FutureExt;
+use usir_core::backup_files::{self, FileArchive};
+use usir_security::backup::origin::Origin;
 use usir_security::stored_key::StoredKey;
-use usir_types::UsirError;
+use usir_types::{ConversationId, DeviceId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::api::conversation::Conversation;
 use crate::api::task::{TaskHandle, TaskProgress};
+use crate::backup::{self, Given, lock, new_password, steps};
+use crate::conversation::archived;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -145,8 +149,9 @@ pub enum BackupOrigin {
     /// be imported, and they stay marked as unproven.
     BeforeKeyReplacement,
     /// Nobody can tell: it is of another account, no account is logged in,
-    /// or it does not hold the keys of this one, as after the encryption
-    /// identity was reset. It can only be read.
+    /// it does not hold the keys of this one, as after the encryption
+    /// identity was reset, or the server that knows them did not answer. It
+    /// can only be read.
     Unknown,
 }
 
@@ -184,7 +189,7 @@ pub struct TransferReport {
 #[frb(opaque)]
 pub struct TransferTask {
     task: TaskHandle,
-    report: Arc<Mutex<Option<TransferReport>>>,
+    report: Given<TransferReport>,
 }
 
 impl TransferTask {
@@ -211,11 +216,8 @@ impl TransferTask {
     /// Waits until it ends and gives what came over.
     pub async fn wait(&self) -> Result<TransferReport, UsirError> {
         self.task.wait().await?;
-        self.report
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-            .ok_or_else(|| UsirError::internal("the task ended without a report"))
+        let report = lock(&self.report).clone();
+        report.ok_or_else(|| UsirError::internal("the task ended without a report"))
     }
 }
 
@@ -225,8 +227,8 @@ impl TransferTask {
 pub struct BackupFile {
     core: Arc<Core>,
     file: Arc<backup_files::BackupFile>,
-    /// The account logged in with the key that is in it.
-    is_own: AtomicBool,
+    /// Who wrote it, as the phone could tell with this login.
+    origin: Mutex<Option<(DeviceId, Origin)>>,
 }
 
 impl BackupFile {
@@ -239,16 +241,15 @@ impl BackupFile {
     pub fn info(&self) -> BackupInfo {
         let now = self.core.account.state();
         let front = self.file.front();
-        let is_here = now.account.as_ref().is_some_and(|known| known.user_id == front.user_id);
-        let is_own = is_here && now.login.is_some() && self.is_own.load(Ordering::Relaxed);
+        let is_here = now.account.is_some_and(|known| known.user_id == front.user_id);
+        let login = now.login.filter(|_| is_here).map(|login| login.device_id);
+        let origin = lock(&self.origin).clone();
+        let origin = origin.filter(|(device, _)| Some(device) == login.as_ref());
         BackupInfo {
             user_id: front.user_id.to_string(),
             created_at_ms: front.created.as_millis(),
             key_file: self.file.is_key_file(),
-            origin: match is_own {
-                true => BackupOrigin::Own,
-                false => BackupOrigin::Unknown,
-            },
+            origin: origin.map_or(BackupOrigin::Unknown, |(_, origin)| origin.into()),
             can_log_in: front.identity.is_some() && self.core.account.is_open_to_key_of(&front.user_id),
         }
     }
@@ -266,7 +267,8 @@ impl BackupFile {
     pub async fn log_in(&self) -> Result<(), UsirError> {
         let key = StoredKey::from_backup(self.file.front())?;
         self.core.logins.log_in_with_key(key).await?;
-        self.is_own.store(true, Ordering::Relaxed);
+        let login = self.core.account.state().login;
+        *lock(&self.origin) = login.map(|login| (login.device_id, Origin::Own));
         Ok(())
     }
 
@@ -296,10 +298,22 @@ impl BackupFile {
 
     /// Opens the file as an archive that can only be read, whosever it is
     /// and with or without an account on this phone. Nothing in it reaches
-    /// the account, and nothing goes to the network. Large files take a
-    /// while; the task gives the archive.
+    /// the account, and nothing goes to the network. Of a file that is
+    /// damaged it has what comes before the damage
+    /// ([`ReadOnlyArchive::missing`]). Large files take a while; the task
+    /// gives the archive.
     pub async fn open_read_only(&self) -> Result<ReadOnlyTask, UsirError> {
-        Err(self.not_yet())
+        let (file, rng) = (Arc::clone(&self.file), Arc::clone(&self.core.rng));
+        let cache_dir = PathBuf::from(&self.core.host.cache_dir);
+        let (task, contents) = backup::run(&self.core, move |reporter| {
+            async move { file.read(&cache_dir, &*rng, steps(reporter)).await }.boxed()
+        });
+        Ok(ReadOnlyTask {
+            core: Arc::clone(&self.core),
+            info: self.info(),
+            task,
+            contents,
+        })
     }
 }
 
@@ -307,8 +321,10 @@ impl BackupFile {
 /// result.
 #[frb(opaque)]
 pub struct ReadOnlyTask {
+    core: Arc<Core>,
+    info: BackupInfo,
     task: TaskHandle,
-    archive: Arc<Mutex<Option<ReadOnlyArchive>>>,
+    contents: Given<FileArchive>,
 }
 
 impl ReadOnlyTask {
@@ -327,12 +343,28 @@ impl ReadOnlyTask {
     /// `USIR_CLIENT_NOT_FOUND` after that.
     pub async fn wait(&self) -> Result<ReadOnlyArchive, UsirError> {
         self.task.wait().await?;
-        self.archive
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-            .ok_or_else(|| UsirError::not_found("the archive was handed out already"))
+        let contents = lock(&self.contents).take();
+        let contents = contents.ok_or_else(|| UsirError::not_found("the archive was handed out already"))?;
+        Ok(ReadOnlyArchive {
+            core: Arc::clone(&self.core),
+            info: self.info.clone(),
+            contents: Arc::new(contents),
+        })
     }
+}
+
+/// What a backup file has, or had, and its [`ReadOnlyArchive`] does not. The
+/// app says so above the conversations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissingParts {
+    /// The file is damaged. What comes after the damage is not here: the
+    /// latest messages of one conversation, or whole conversations.
+    pub damaged: bool,
+    /// Entries that could not be read.
+    pub left_out: u32,
+    /// There are things in it that this version of the app does not know. The
+    /// app asks the user to update it and to open the file once more.
+    pub needs_update: bool,
 }
 
 /// A chat or a channel in a [`ReadOnlyArchive`].
@@ -364,17 +396,12 @@ pub enum ArchivedKind {
 /// phone's storage is freed.
 #[frb(opaque)]
 pub struct ReadOnlyArchive {
-    #[allow(dead_code, reason = "used once WP4 implements it")]
     core: Arc<Core>,
     info: BackupInfo,
+    contents: Arc<FileArchive>,
 }
 
 impl ReadOnlyArchive {
-    fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("read-only archives are not implemented yet")
-    }
-
     /// What file it is from. The app shows on every page that this is an
     /// archive, whose account and from when: what it says proves nothing
     /// about who wrote a message.
@@ -383,18 +410,28 @@ impl ReadOnlyArchive {
         self.info.clone()
     }
 
+    /// What of the file is not in it.
+    #[frb(sync)]
+    pub fn missing(&self) -> MissingParts {
+        self.contents.imported().into()
+    }
+
     /// Everything in it, the one with the latest activity first; empty for
-    /// a key file.
+    /// a key file. Channels without a message are not among them.
     pub async fn conversations(&self) -> Result<Vec<ArchivedConversation>, UsirError> {
-        Err(self.not_yet())
+        let (archive, user) = (self.contents.archive(), self.contents.user_id());
+        backup::conversations(&**archive, user, self.core.clock.now()).await
     }
 
     /// A conversation in it. It shows messages like any other, fetches
     /// nothing, and everything that sends or changes something fails with
-    /// `USIR_CLIENT_UNSUPPORTED`.
+    /// `USIR_CLIENT_UNSUPPORTED`. It has neither files nor the pictures of
+    /// the members. Fails with `USIR_CLIENT_NOT_FOUND` for one that is not
+    /// in it.
     pub async fn open_conversation(&self, conversation_id: String) -> Result<Conversation, UsirError> {
-        let _ = conversation_id;
-        Err(self.not_yet())
+        let id = ConversationId::new(conversation_id);
+        let backend = archived::open(&self.core, &self.contents, id).await?;
+        Ok(Conversation::new(Arc::clone(&self.core), backend))
     }
 
     /// Writes the messages to the new backup file `path` with a password of
@@ -403,8 +440,17 @@ impl ReadOnlyArchive {
     /// user must not delete the original: only that one can be imported.
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
     pub async fn export_again(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = new_password(password)?;
+        let (contents, rng) = (Arc::clone(&self.contents), Arc::clone(&self.core.rng));
+        let (task, report) = backup::run(&self.core, move |reporter| {
+            async move {
+                let (front, rest) = (contents.front(), |writer| contents.export(writer));
+                let written = backup_files::write(path.into(), front, password, rng, rest, steps(reporter));
+                written.await.map(Into::into)
+            }
+            .boxed()
+        });
+        Ok(TransferTask { task, report })
     }
 }
 
@@ -555,7 +601,8 @@ impl BackupApi {
     ///   (`SecurityApi::reset_identity`), and deletes the old file;
     /// - the file can later only be read, while this phone does not hold the
     ///   encryption identity (`EncryptionState::NotHeld`): the user better
-    ///   brings that back first.
+    ///   brings that back first. So it is with a regular account that is not
+    ///   logged in here any more: its keys went with the login.
     ///
     /// It does not put the account ID into the file's name.
     ///
@@ -566,8 +613,16 @@ impl BackupApi {
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
     /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
     pub async fn export_backup(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
-        let _ = (path, password);
-        Err(self.not_yet())
+        let password = new_password(password)?;
+        let (backup, rng) = (self.core.online.for_backup().await?, Arc::clone(&self.core.rng));
+        let (task, report) = backup::run(&self.core, move |reporter| {
+            async move {
+                let written = backup.write(path.into(), password, rng, steps(reporter));
+                written.await.map(Into::into)
+            }
+            .boxed()
+        });
+        Ok(TransferTask { task, report })
     }
 
     /// Opens the backup file or key file `path`, with or without an account
@@ -575,17 +630,18 @@ impl BackupApi {
     /// Fails with `USIR_BACKUP_NOT_A_BACKUP`, `USIR_BACKUP_WRONG_PASSWORD`,
     /// `USIR_BACKUP_DAMAGED`, `USIR_BACKUP_MALFORMED` and
     /// `USIR_BACKUP_NEWER_FORMAT`, and with `USIR_CLIENT_NOT_FOUND` when
-    /// there is no such file.
+    /// there is no such file. While this phone does not hold the encryption
+    /// identity of the account that is logged in, it asks the server for it,
+    /// to tell whose file it is. When that does not answer, nobody can tell
+    /// ([`BackupOrigin::Unknown`]) until the file is opened once more.
     pub async fn open_backup(&self, path: String, password: String) -> Result<BackupFile, UsirError> {
         let password = Zeroizing::new(password);
-        if self.core.account.state().login.is_some() {
-            // Whose it is, the keys of the account tell.
-            return Err(self.not_yet());
-        }
+        let file = backup_files::BackupFile::open(path.into(), &password).await?;
+        let origin = backup::origin(&self.core, file.front()).await;
         Ok(BackupFile {
             core: Arc::clone(&self.core),
-            file: Arc::new(backup_files::BackupFile::open(path.into(), &password).await?),
-            is_own: AtomicBool::new(false),
+            file: Arc::new(file),
+            origin: Mutex::new(origin),
         })
     }
 

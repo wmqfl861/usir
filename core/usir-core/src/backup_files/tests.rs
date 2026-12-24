@@ -3,16 +3,25 @@
 //! Files that are read as they were written, that others wrote, and that are
 //! not whole.
 
+use std::path::Path;
+use std::sync::Mutex;
+
+use futures::{FutureExt as _, StreamExt as _};
+use serde_json::json;
 use tempfile::TempDir;
 use usir_security::backup::body::LineKind;
 use usir_security::backup::codes;
 use usir_security::mnemonic::{self, Language};
 use usir_security::seed::IdentitySeed;
 use usir_security::stored_key::StoredKey;
-use usir_testkit::platform::SeededRng;
-use usir_types::{ErrorKind, Timestamp};
+use usir_store::{ArchiveConfig, SqlArchive};
+use usir_testkit::archive::MemoryArchive;
+use usir_testkit::platform::{MemorySecretStore, SeededRng};
+use usir_types::archive::{ArchiveRow, ConversationKind, ConversationRecord, MessageRecord, Mutation};
+use usir_types::{Archive, ConversationId, ErrorKind, MessageId, SecretBytes, SecretStore as _, Timestamp, UserId};
 
 use super::*;
+use crate::test_phone::eventually;
 
 pub(crate) const PASSWORD: &str = "a boat on the lake";
 
@@ -30,7 +39,7 @@ pub(crate) fn write(dir: &TempDir, front: &Front, records: usize) -> PathBuf {
     let password = Password::new(PASSWORD);
     let mut writer = BackupWriter::to_file(front, &password, params, &SeededRng::new(1)).unwrap();
     for n in 0..records {
-        let record = serde_json::json!({ "key": n, "value": "x".repeat(1000) });
+        let record = json!({ "key": n, "value": "x".repeat(1000) });
         assert!(writer.archive(LineKind::Record, record.as_object().unwrap()));
     }
     let path = dir.path().join("a.usir");
@@ -47,7 +56,11 @@ fn code<T>(result: Result<T, UsirError>) -> String {
 }
 
 fn names(dir: &TempDir) -> Vec<String> {
-    let entries = fs::read_dir(dir.path()).unwrap();
+    names_in(dir.path())
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(dir).unwrap();
     let mut names: Vec<_> = entries
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -158,8 +171,285 @@ fn a_file_that_was_not_written_whole_does_not_stay() {
         let full = dir.path().join("full");
         std::os::unix::fs::symlink("/dev/full", &full).unwrap();
         // A link counts as a file that is there.
-        assert_eq!(create(&full, b"x").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        let refused = NewFile::create(full.clone()).err().unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(names(&dir), ["full"]);
+        let mut file = NewFile {
+            path: full.clone(),
+            file: OpenOptions::new().write(true).open(&full).unwrap(),
+            is_kept: false,
+        };
+        assert_eq!(file.write(b"x").unwrap_err().kind(), io::ErrorKind::StorageFull);
+        drop(file);
     }
+    drop(NewFile::create(dir.path().join("a.usir")).unwrap());
+    assert!(names(&dir).is_empty());
     let missing = dir.path().join("missing").join("a.usir");
-    assert_eq!(create(&missing, b"x").unwrap_err().kind(), io::ErrorKind::NotFound);
+    let refused = NewFile::create(missing).err().unwrap();
+    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+}
+
+/// An archive with more messages than are read or written at once, and all
+/// else that there can be.
+async fn full_archive() -> Arc<dyn Archive> {
+    let chat = ConversationId::new("dm/!room:fake.usir.test");
+    let mut mutations = vec![
+        Mutation::SetSetting {
+            key: "privacy.hide_ip".to_owned(),
+            value: Some(json!(true)),
+        },
+        Mutation::SetRecord {
+            module: "community".to_owned(),
+            key: "space/!space:fake.usir.test".to_owned(),
+            value: Some(b"the names in it".to_vec()),
+        },
+        Mutation::SetRecord {
+            module: "dm".to_owned(),
+            key: "known/@bob:fake.usir.test".to_owned(),
+            value: Some(b"{}".to_vec()),
+        },
+        Mutation::PutConversation(ConversationRecord {
+            id: chat.clone(),
+            kind: ConversationKind::Direct,
+            room_id: None,
+            last_activity: Timestamp::from_millis(2_000),
+            data: json!({ "peer": "@bob:fake.usir.test" }),
+        }),
+    ];
+    mutations.extend((0..2_000).map(|n| {
+        Mutation::PutMessage(MessageRecord {
+            conversation: chat.clone(),
+            id: MessageId::new(format!("message {n}")),
+            sender: UserId::new("@bob:fake.usir.test"),
+            timestamp: Timestamp::from_millis(n),
+            event_id: None,
+            content: json!({ "body": "x".repeat(1_000) }),
+        })
+    }));
+    let archive = MemoryArchive::new();
+    archive.commit(mutations).await.unwrap();
+    Arc::new(archive)
+}
+
+/// What is in `archive` that a file brings to somebody who only reads it.
+async fn to_be_read(archive: &dyn Archive) -> Vec<ArchiveRow> {
+    let mut rows = archive.export(None, usize::MAX).await.unwrap();
+    rows.retain(|row| match row {
+        ArchiveRow::Setting { .. } | ArchiveRow::Unread { .. } => false,
+        ArchiveRow::Record { module, .. } => module == "community",
+        ArchiveRow::Conversation(_) | ArchiveRow::Message(_) => true,
+    });
+    rows
+}
+
+/// Writes everything in `archive` to `path`, and stops with an error once
+/// `steps` of it are done.
+async fn write_all(
+    path: PathBuf,
+    archive: Arc<dyn Archive>,
+    steps: usize,
+) -> Result<(Exported, Vec<Progress>), UsirError> {
+    let heard = Mutex::new(Vec::new());
+    let step = |progress| {
+        let mut heard = heard.lock().unwrap();
+        if heard.len() == steps {
+            return Err(UsirError::closed("enough"));
+        }
+        heard.push(progress);
+        Ok(())
+    };
+    let room_keys = futures::stream::iter((0..3).map(|n| json!({ "session_id": n }))).boxed();
+    let rest = |writer| Export::new(writer, Some(room_keys), archive);
+    let rng = Arc::new(SeededRng::new(1));
+    let written = super::write(path, key_file(), Password::new(PASSWORD), rng, rest, step).await;
+    Ok((written?, heard.into_inner().unwrap()))
+}
+
+#[tokio::test]
+async fn a_backup_is_written_and_read_piece_by_piece() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.usir");
+    let archive = full_archive().await;
+    let (exported, heard) = write_all(path.clone(), archive.clone(), usize::MAX).await.unwrap();
+    assert_eq!(
+        exported,
+        Exported {
+            conversations: 1,
+            messages: 2_000,
+            room_keys: 3,
+            left_out: 0,
+        }
+    );
+    let size = fs::metadata(&path).unwrap().len();
+    let [first, .., last] = heard[..] else {
+        panic!("{heard:?}")
+    };
+    assert_eq!((first.stage, first.done), (Stage::Keys, 0));
+    assert_eq!((last.stage, last.done), (Stage::Messages, size));
+    assert!(heard.is_sorted_by_key(|progress| progress.done));
+    assert!(heard.iter().all(|progress| progress.total.is_none()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    let phone = tempfile::tempdir().unwrap();
+    let file = open(&path).await.unwrap();
+    let heard = Mutex::new(Vec::new());
+    let step = |progress| {
+        heard.lock().unwrap().push(progress);
+        Ok(())
+    };
+    let read = file.read(phone.path(), &SeededRng::new(2), step).await.unwrap();
+    let heard = heard.into_inner().unwrap();
+    let progress = |done| Progress {
+        stage: Stage::Messages,
+        done,
+        total: Some(size),
+    };
+    assert_eq!(heard.first(), Some(&progress(HEADER_BYTES as u64)));
+    assert_eq!(heard.last(), Some(&progress(size)));
+    assert!(heard.len() > 3 && heard.is_sorted_by_key(|progress| progress.done));
+    assert_eq!(read.user_id(), &key_file().user_id);
+    assert_eq!((read.imported().messages, read.imported().damaged), (2_000, false));
+    assert_eq!(to_be_read(&**read.archive()).await, to_be_read(&*archive).await);
+
+    // Once more in a file, which has no keys.
+    let again = dir.path().join("b.usir");
+    let rng = Arc::new(SeededRng::new(3));
+    let rest = |writer| read.export(writer);
+    super::write(again.clone(), read.front(), Password::new(PASSWORD), rng, rest, |_| {
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let again = open(&again).await.unwrap();
+    let without_keys = Front {
+        identity: None,
+        ..key_file()
+    };
+    assert_eq!(*again.front(), without_keys);
+    let both = again.read(phone.path(), &SeededRng::new(4), |_| Ok(())).await.unwrap();
+    assert_eq!(names(&phone), ["reading"]);
+    assert_eq!(fs::read_dir(phone.path().join("reading")).unwrap().count(), 2);
+    assert_eq!(to_be_read(&**both.archive()).await, to_be_read(&*archive).await);
+
+    drop((read, both));
+    let is_empty = || fs::read_dir(phone.path().join("reading")).unwrap().next().is_none();
+    eventually(is_empty).await;
+}
+
+/// Nobody but the app that has it open can open what a file was read into.
+#[tokio::test]
+async fn the_key_of_what_is_read_is_kept_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = open(&write(&dir, &key_file(), 1)).await.unwrap();
+    let read = file.read(dir.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+    let there = fs::read_dir(dir.path().join("reading"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    for entry in fs::read_dir(there.path()).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), copy.path().join(entry.file_name())).unwrap();
+    }
+    drop(read);
+    let config = ArchiveConfig {
+        dir: copy.path().to_owned(),
+        key_name: "archive".to_owned(),
+    };
+    let secrets = MemorySecretStore::new();
+    let refused = SqlArchive::open(&config, &secrets, &SeededRng::new(3)).await;
+    assert_eq!(code(refused), usir_types::archive::codes::KEY_MISSING);
+    secrets.put("archive", SecretBytes::new(vec![0; 32])).await.unwrap();
+    assert!(SqlArchive::open(&config, &secrets, &SeededRng::new(3)).await.is_err());
+}
+
+/// Whoever stops in between, or leaves, has nothing afterwards.
+#[tokio::test]
+async fn nothing_stays_of_what_was_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.usir");
+    let archive = full_archive().await;
+    for steps in [0, 1, 2] {
+        let stopped = write_all(path.clone(), archive.clone(), steps).await;
+        assert_eq!(stopped.unwrap_err().message, "enough", "{steps}");
+        assert!(names(&dir).is_empty(), "{steps}");
+    }
+    let is_there = || path.exists();
+    let mut left = Box::pin(write_all(path.clone(), archive.clone(), usize::MAX));
+    assert!(left.as_mut().now_or_never().is_none());
+    eventually(is_there).await;
+    drop(left);
+    eventually(|| !is_there()).await;
+
+    let path = write(&dir, &key_file(), 3_000);
+    let file = open(&path).await.unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let is_empty = || !phone.path().join("reading").exists() || names_in(&phone.path().join("reading")).is_empty();
+    for steps in 0..3 {
+        let left = Mutex::new(steps);
+        let step = |_| {
+            let mut left = left.lock().unwrap();
+            *left = usize::checked_sub(*left, 1).ok_or_else(|| UsirError::closed("enough"))?;
+            Ok(())
+        };
+        let stopped = file.read(phone.path(), &SeededRng::new(5), step).await;
+        assert_eq!(stopped.err().unwrap().message, "enough", "{steps}");
+        eventually(is_empty).await;
+    }
+    let rng = SeededRng::new(6);
+    let mut left = Box::pin(file.read(phone.path(), &rng, |_| Ok(())));
+    while is_empty() {
+        assert!(left.as_mut().now_or_never().is_none());
+        tokio::task::yield_now().await;
+    }
+    drop(left);
+    eventually(is_empty).await;
+
+    // The file has to be there still.
+    fs::remove_file(&path).unwrap();
+    let gone = file.read(phone.path(), &rng, |_| Ok(())).await;
+    assert_eq!(gone.err().unwrap().kind, ErrorKind::NotFound);
+    eventually(is_empty).await;
+}
+
+/// What comes before the damage can be read, and the user can be told that
+/// something is missing.
+#[tokio::test]
+async fn a_damaged_file_is_read_as_far_as_it_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.usir");
+    let archive = full_archive().await;
+    write_all(path.clone(), archive.clone(), usize::MAX).await.unwrap();
+    let whole = fs::read(&path).unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let mut before = 1;
+    for part in [2, 3, 4] {
+        fs::write(&path, &whole[..whole.len() / 4 * part - 10]).unwrap();
+        let file = open(&path).await.unwrap();
+        let read = file.read(phone.path(), &SeededRng::new(2), |_| Ok(())).await.unwrap();
+        let imported = read.imported();
+        assert!(imported.damaged, "{part}");
+        assert!((before..=2_000).contains(&imported.messages), "{part}: {imported:?}");
+        before = imported.messages;
+        let read = to_be_read(&**read.archive()).await;
+        let all = to_be_read(&*archive).await;
+        assert!(read.iter().all(|row| all.contains(row)), "{part}");
+    }
+}
+
+#[tokio::test]
+async fn what_is_left_of_a_file_goes_with_the_next_start() {
+    let phone = tempfile::tempdir().unwrap();
+    clear(phone.path()).await.unwrap();
+    let left = phone.path().join("reading").join("0123456789abcdef");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("archive.db"), b"x").unwrap();
+    fs::write(phone.path().join("account.json"), b"{}").unwrap();
+    clear(phone.path()).await.unwrap();
+    assert_eq!(names(&phone), ["account.json"]);
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The pages about deleting an account and about child safety send people to places in the
+// The page about deleting an account and the texts for users (the privacy policy, the
+// rules, the pages about suspensions and about child safety) send people to places in the
 // app, by the names that stand there. The app has its texts elsewhere and may change them,
 // so they are compared.
 
@@ -8,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import * as consoleEn from "../../admin/src/texts/en.ts";
 import * as consoleZh from "../../admin/src/texts/zh.ts";
 import { DELETION, LANDING } from "../src/strings.ts";
-import { readText } from "../tools/pages.ts";
+import { readText, type TextPage } from "../tools/pages.ts";
 
 describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (language) => {
   const inApp = (feature: string, key: string): string => {
@@ -47,5 +48,65 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
     // Whoever reads the report sees the reason that the reporter chose.
     const { REASON_LABELS } = language === "zh" ? consoleZh : consoleEn;
     expect(REASON_LABELS.minors).toBe(inApp("reports", "reportsMinors"));
+  });
+
+  it("are those of the reasons for a report, which are what the rules do not allow", () => {
+    const { text } = readText(language, "rules").body;
+    const [, list = ""] = /<h2 id="prohibited">.*?<ul>(.*?)<\/ul>/s.exec(text) ?? [];
+    const named = [...list.matchAll(/<li><strong>(.*?)[：:]<\/strong>/g)].map((m) => m[1]);
+    // In the order of the app's own list, which has "something else" last.
+    const reasons = ["Spam", "Scam", "Harassment", "Hate", "Violence", "Sexual", "Minors"];
+    const rest = ["Illegal", "Impersonation", "Other"];
+    expect(named).toEqual([...reasons, ...rest].map((one) => inApp("reports", `reports${one}`)));
+  });
+
+  it.each<[TextPage, readonly (readonly [string, string])[]]>([
+    [
+      "rules",
+      [
+        ["reports", "reportsReport"],
+        ["reports", "reportsCommunityRow"],
+        ["me", "meServer"],
+      ],
+    ],
+    [
+      "privacy",
+      [
+        ["communities", "communitiesByOperator"],
+        ["conversation", "conversationNudge"],
+        ["me", "meTab"],
+        ["messages", "messagesHideIp"],
+        ["messages", "messagesNeverServer"],
+        ["security", "securityDelete"],
+        ["security", "securityDevices"],
+      ],
+    ],
+    [
+      "appeals",
+      [
+        ["me", "meTab"],
+        ["messages", "messagesHideIp"],
+        ["messages", "messagesNeverServer"],
+      ],
+    ],
+  ])("are those that the page %s sends people to", (page, places) => {
+    const { text } = readText(language, page).body;
+    for (const [feature, key] of places) {
+      expect(text).toContain(`“${inApp(feature, key)}”`);
+    }
+  });
+
+  it("are those of the rules and the privacy policy, which people agree to there", () => {
+    const { title } = readText(language, "rules");
+    expect(inApp("account", "accountRules")).toBe(title);
+    const terms = inApp("account", "accountTerms");
+    expect(terms).toContain(language === "zh" ? title : title.toLowerCase());
+    // In English the page has the name that the stores look for, and says the app's.
+    const privacy = readText(language, "privacy");
+    const name = inApp("account", "accountPrivacy");
+    expect(language === "zh" ? privacy.title : privacy.body.text).toContain(
+      language === "zh" ? name : `In the app it is called the ${name.toLowerCase()}.`,
+    );
+    expect(terms).toContain(language === "zh" ? name : name.toLowerCase());
   });
 });

@@ -2933,6 +2933,20 @@ impl FakeMatrixClient {
         server.device_of(&session.access_token)
     }
 
+    /// The identity that the server shows for the account, and what this
+    /// device has of it.
+    fn own_identity(&self, server: &Server) -> Result<OwnCrossSigning> {
+        let (me, device) = self.me(server)?;
+        let account = server.account(&me)?;
+        let master_key = account.identity.as_ref().map(|i| i.master_key.clone());
+        let held = account.devices.get(&device).and_then(|d| d.private_keys.as_ref());
+        Ok(OwnCrossSigning {
+            has_private_keys: master_key.is_some() && held == master_key.as_ref(),
+            master_key,
+            device_signed: server.cross_signed(&me, &device),
+        })
+    }
+
     /// The device asks for the whole member lists of `rooms`, but not where
     /// nothing can be missing. The next sync says for which it did.
     fn complete_lists(&self, server: &mut Server, me: &(UserId, DeviceId), rooms: &[&RoomId]) {
@@ -3936,21 +3950,14 @@ impl CryptoGateway for FakeMatrixClient {
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
         let server = self.server.lock();
-        let (me, device) = self.me(&server)?;
-        let account = server.account(&me)?;
-        let master_key = account.identity.as_ref().map(|i| i.master_key.clone());
-        let held = account.devices.get(&device).and_then(|d| d.private_keys.as_ref());
-        Ok(OwnCrossSigning {
-            has_private_keys: master_key.is_some() && held == master_key.as_ref(),
-            master_key,
-            device_signed: server.cross_signed(&me, &device),
-        })
+        server.network.reach()?;
+        self.own_identity(&server)
     }
 
     /// This device sees another identity of the account at once, the real
     /// client with its next sync or question.
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
-        let own = self.own_cross_signing().await?;
+        let own = self.own_identity(&self.server.lock())?;
         Ok(own.master_key.filter(|_| own.has_private_keys))
     }
 
