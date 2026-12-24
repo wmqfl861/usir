@@ -582,6 +582,7 @@ mod tests {
             history,
             Arc::default(),
             Arc::default(),
+            Arc::default(),
         );
         let (dave, erin) = (owned_user_id!("@dave:s"), owned_user_id!("@erin:s"));
         let first = show_new_identity(&inner, &dave).await;

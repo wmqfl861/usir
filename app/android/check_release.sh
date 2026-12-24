@@ -29,7 +29,7 @@ members=(
   "org.usir.core.CoreLibrary void setUp(android.content.Context)"
   "org.usir.core.Notices java.lang.String ask(java.lang.String,java.lang.String,java.lang.String,int)"
   "org.usir.core.SecretFiles byte[] get(android.content.Context,java.lang.String)"
-  "org.usir.core.SecretFiles void put(android.content.Context,java.lang.String,byte[])"
+  "org.usir.core.SecretFiles void put(android.content.Context,java.lang.String,byte[],boolean)"
   "org.usir.core.SecretFiles void delete(android.content.Context,java.lang.String)"
   "org.rustls.platformverifier.CertificateVerifier org.rustls.platformverifier.VerificationResult verifyCertificateChain(android.content.Context,java.lang.String,java.lang.String,java.lang.String[],byte[],long,byte[][])"
   "org.rustls.platformverifier.VerificationResult int code"

@@ -6,11 +6,15 @@ import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import org.usir.app.camera.CameraChannel
+import org.usir.app.voice.VoiceChannel
 
 class MainActivity : FlutterActivity() {
     private lateinit var system: SystemChannel
     private lateinit var links: LinksChannel
     private lateinit var network: NetworkChannel
+    private lateinit var camera: CameraChannel
+    private lateinit var voice: VoiceChannel
 
     // Called by super.onCreate.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -20,10 +24,14 @@ class MainActivity : FlutterActivity() {
         system = SystemChannel(this, messenger)
         links = LinksChannel(messenger)
         network = NetworkChannel(this, messenger)
+        camera = CameraChannel(this, messenger, flutterEngine.renderer)
+        voice = VoiceChannel(this, messenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         network.onCancel(null)
+        camera.onCancel(null)
+        voice.onCancel(null)
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -46,5 +54,16 @@ class MainActivity : FlutterActivity() {
         if (!system.onActivityResult(requestCode, resultCode, data)) {
             super.onActivityResult(requestCode, resultCode, data)
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        system.onRequestPermissionsResult(requestCode)
+        camera.onRequestPermissionsResult(requestCode)
+        voice.onRequestPermissionsResult(requestCode)
     }
 }

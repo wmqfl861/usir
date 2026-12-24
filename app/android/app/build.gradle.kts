@@ -63,3 +63,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Reads QR codes (camera/QrCodes.kt).
+    implementation("com.google.zxing:core:3.5.4")
+}

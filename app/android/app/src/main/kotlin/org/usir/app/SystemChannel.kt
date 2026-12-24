@@ -15,15 +15,18 @@ import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.WindowManager
+import android.webkit.MimeTypeMap
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 /** What the phone does for the app's pages; the Dart half is app/lib/platform/phone_services.dart. */
 internal class SystemChannel(private val activity: Activity, messenger: BinaryMessenger) :
     MethodChannel.MethodCallHandler {
     private val owner = OwnerDialog(activity)
     private val files = FileDialogs(activity)
+    private val photos = Photos(activity)
 
     /** What Dart wants out of screenshots, and out of the list of recent apps. */
     private var screenHidden = false
@@ -39,6 +42,8 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
         resultCode: Int,
         data: Intent?,
     ): Boolean = owner.onActivityResult(requestCode, resultCode) || files.onActivityResult(requestCode, resultCode, data)
+
+    fun onRequestPermissionsResult(requestCode: Int) = photos.onRequestPermissionsResult(requestCode)
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -62,6 +67,8 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
             "pickPicture" -> files.pickPicture(call.argument<Number>("limit")!!.toLong(), result)
             "pickPictures" -> files.pickPictures(call.argument<List<String>>("to")!!, result)
             "keepFile" -> files.keep(call.argument<String>("path")!!, call.argument<String>("name")!!, result)
+            "savePicture" -> photos.add(File(call.argument<String>("path")!!), call.argument<String>("name")!!, result)
+            "openFile" -> result.success(openFile(File(call.arguments as String)))
             else -> result.notImplemented()
         }
     }
@@ -89,6 +96,20 @@ internal class SystemChannel(private val activity: Activity, messenger: BinaryMe
                 Uri.fromParts("package", activity.packageName, null),
             ),
         )
+
+    /**
+     * In the app that the user has for files like [file]. Not an app to install: it would be the
+     * user's trust in this app that lets it in, and whoever sent the file made it.
+     */
+    private fun openFile(file: File): Boolean {
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+        if (type == "application/vnd.android.package-archive") return false
+        return start(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(SharedFiles.addressOf(file, activity), type ?: "application/octet-stream")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
 
     /** Only for web pages: other addresses would let whoever wrote them start any app. */
     private fun view(url: String): Intent? {

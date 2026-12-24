@@ -15,4 +15,5 @@ dependencies:
   "org.jetbrains:annotations": Apache-2.0
   "org.jspecify:jspecify": Apache-2.0
   "com.google.guava:*": Apache-2.0
+  "com.google.zxing:core": Apache-2.0
   "com.getkeepsafe.relinker:relinker": Apache-2.0

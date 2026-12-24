@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The files that the user can hand to another app, see PhoneChannel.kt. -->
+<!-- The files that the user can hand to another app, see PhoneChannel.kt and
+     openFile in SystemChannel.kt. -->
 <paths>
     <cache-path name="shared" path="shared/"/>
+    <cache-path name="opened" path="handed/opened/"/>
 </paths>

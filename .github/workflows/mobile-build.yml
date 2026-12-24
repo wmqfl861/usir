@@ -9,16 +9,17 @@
 #            measuring app (app/integration_test/), and from tests/e2e/wp9/
 #            what Android's backups take of the app, a push while the app is
 #            not running, what the phone does for the app's pages, such as
-#            links and files, and requests to HTTPS servers with good and bad
-#            certificates; then release packages for arm64-v8a and x86_64, a
-#            check that nothing was stripped from them that the core library
-#            needs, and the measuring app for arm64-v8a
-#   ios      the self-check and the smoke test on an Apple silicon simulator
-#            of the selected Xcode's iOS version (tools/ci/ios_simulator.py),
-#            the simulator package, then an unsigned release build for
-#            devices and the license check of its pods. GitHub is short of
-#            these machines at times and gives a job up that has waited 15
-#            minutes for one; ios-again then does the same steps
+#            links, files and the camera, and requests to HTTPS servers with
+#            good and bad certificates; then release packages for arm64-v8a
+#            and x86_64, a check that nothing was stripped from them that the
+#            core library needs, and the measuring app for arm64-v8a
+#   ios      the self-check, the smoke test and what the phone does for the
+#            app's pages on an Apple silicon simulator of the selected
+#            Xcode's iOS version (tools/ci/ios_simulator.py), the simulator
+#            package, then an unsigned release build for devices and the
+#            license check of its pods. GitHub is short of these machines at
+#            times and gives a job up that has waited 15 minutes for one;
+#            ios-again then does the same steps
 #   report   opens the issues: one for a commit that fails, and one for a
 #            platform that got no machine, closed when it builds again
 #
@@ -120,8 +121,11 @@ jobs:
           key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
       - name: start the emulator
+        # Its camera looks at a QR code.
         timeout-minutes: 20
-        run: tools/ci/android-emulator.sh start
+        run: |
+          tests/e2e/wp9/pictures.py code >"$RUNNER_TEMP/code.png"
+          EMULATOR_POSTER="$RUNNER_TEMP/code.png" tools/ci/android-emulator.sh start
       - name: self-check on the emulator
         timeout-minutes: 45
         working-directory: app
@@ -301,9 +305,14 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           ../tools/ci/device-test.sh "$SIMULATOR" integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: what the phone does for the pages
+        timeout-minutes: 45
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          tests/e2e/wp9/ios_system.sh "$SIMULATOR" "$RUNNER_TEMP/system.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log"
       - name: simulator log
         if: (failure() || cancelled()) && env.SIMULATOR != ''
         run: |
@@ -324,6 +333,7 @@ jobs:
           path: |
             ${{ runner.temp }}/selfcheck.log
             ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/system.log
             ${{ runner.temp }}/simulator.log
           if-no-files-found: ignore
           retention-days: 7

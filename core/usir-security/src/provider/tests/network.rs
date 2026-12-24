@@ -38,7 +38,7 @@ use usir_types::matrix::{
 };
 use usir_types::{
     Archive, ConversationId, CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, MessageId, Result,
-    RoomId, SecretBytes, SecretStore, UserId, UsirError,
+    RoomId, SecretAccess, SecretBytes, SecretStore, UserId, UsirError,
 };
 
 use super::super::DECLARATION_FIELD;
@@ -419,7 +419,7 @@ impl SecretStore for SeenSecretStore {
         self.store.get(name).await
     }
 
-    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+    async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
         turn().await;
         if name == own::SECRET_NAME
             && let Ok(key) = OwnKey::from_secret(&secret)
@@ -427,7 +427,7 @@ impl SecretStore for SeenSecretStore {
             let public = key.seed.identity_key().public_key();
             self.network.lock().seeds.insert(public, key.seed);
         }
-        self.store.put(name, secret).await
+        self.store.put_with_access(name, secret, access).await
     }
 
     async fn delete(&self, name: &str) -> Result<()> {
