@@ -66,13 +66,13 @@ pub(super) struct RecordKeyMemory {
 /// with: once the account has others, the record key counts as none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Owner {
-    user: UserId,
+    pub(super) user: UserId,
     /// The account's master key, whose private keys this device holds: it
     /// changes when the account resets its cryptographic identity.
-    master_key: PublicKey,
+    pub(super) master_key: PublicKey,
     /// The current key, on the device of a key identity: it changes with a
     /// rotation, before cross-signing is reset.
-    current_key: Option<PublicKey>,
+    pub(super) current_key: Option<PublicKey>,
 }
 
 impl Owner {
@@ -602,7 +602,7 @@ fn no_record_key() -> UsirError {
     )
 }
 
-fn not_held() -> UsirError {
+pub(super) fn not_held() -> UsirError {
     UsirError::new(
         ErrorKind::Conflict,
         codes::CROSS_SIGNING_NOT_HELD,

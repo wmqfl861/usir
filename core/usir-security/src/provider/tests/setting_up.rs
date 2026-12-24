@@ -13,10 +13,10 @@ use super::*;
 
 type Real<'a> = Phone<'a, RealIdentityHarness>;
 
-const DEFAULT_KEY: &str = "m.secret_storage.default_key";
-const MASTER_SECRET: &str = "m.cross_signing.master";
+pub(super) const DEFAULT_KEY: &str = "m.secret_storage.default_key";
+pub(super) const MASTER_SECRET: &str = "m.cross_signing.master";
 const BACKUP_SECRET: &str = "m.megolm_backup.v1";
-const DAY: Duration = Duration::from_millis(DAY_MS as u64);
+pub(super) const DAY: Duration = Duration::from_millis(DAY_MS as u64);
 
 /// What a phone asks for that has nothing left to do.
 const LOOKS: [&str; 3] = ["own_cross_signing", "own_cross_signing", "profile_field"];
@@ -31,7 +31,7 @@ const PUBLISHES: [&str; 4] = [
 const DAILY_LOOKS: [&str; 6] = [LOOKS[0], LOOKS[1], LOOKS[2], "recover", "recovery_state", "secret"];
 
 /// The phone that has just registered a new key identity.
-async fn registered<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> Real<'a> {
+pub(super) async fn registered<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> Real<'a> {
     let mut phone = setup.phone(seed);
     let new = phone.identity.create_key_identity(SERVER, MnemonicLanguage::English);
     let new = new.await.unwrap();
@@ -60,7 +60,7 @@ fn default_key(setup: &Setup<'_, RealIdentityHarness>, user: &UserId) -> String 
 
 /// `phone` writes an encrypted message, and has uploaded its room key when
 /// there is a key backup.
-async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
+pub(super) async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
     let room = phone.client.create_room(CreateRoom::default()).await.unwrap();
     phone.client.sync_once(Duration::ZERO).await.unwrap();
     let rule = KeyRule::Community { space: room.clone() };
@@ -71,7 +71,7 @@ async fn write_message(phone: &Real<'_>) -> (RoomId, EventId) {
     (room, sent)
 }
 
-async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, EventId)) -> bool {
+pub(super) async fn reads_message(phone: &Real<'_>, (room, event): &(RoomId, EventId)) -> bool {
     let event = phone.client.event(room, event).await.unwrap();
     matches!(event.encryption, EventEncryption::Decrypted { .. })
 }
