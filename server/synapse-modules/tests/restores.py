@@ -16,3 +16,14 @@ def after_restore(db: SqliteDatabase, table: str, now_ms: int) -> None:
     script = AFTER_RESTORE.read_text(encoding="utf-8")
     [statement] = re.findall(rf"^ +(UPDATE {table} [^;]+);$", script, re.MULTILINE)
     db.query(statement.replace("now_ms", str(now_ms)))
+
+
+def note_a_restore(db: SqliteDatabase, backup_ms: int, now_ms: int) -> None:
+    """Of a backup whose last event came at ``backup_ms``."""
+    db.query("CREATE TABLE IF NOT EXISTS events (stream_ordering BIGINT, received_ts BIGINT)")
+    db.query("DELETE FROM events")
+    db.query("INSERT INTO events VALUES (1, 5), (3, ?), (2, 7), (4, NULL)", (backup_ms,))
+    script = AFTER_RESTORE.read_text(encoding="utf-8")
+    for statement in re.findall(r"^(CREATE TABLE [^;]+|INSERT INTO usir_[^;]+);$", script, re.M):
+        now = "(extract(epoch FROM now()) * 1000)::bigint"
+        db.query(statement.replace(now, str(now_ms)))

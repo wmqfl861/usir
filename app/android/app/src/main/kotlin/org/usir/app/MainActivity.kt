@@ -7,6 +7,7 @@ import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import org.usir.app.camera.CameraChannel
+import org.usir.app.push.PushChannel
 import org.usir.app.voice.VoiceChannel
 
 class MainActivity : FlutterActivity() {
@@ -15,6 +16,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var network: NetworkChannel
     private lateinit var camera: CameraChannel
     private lateinit var voice: VoiceChannel
+    private lateinit var push: PushChannel
 
     // Called by super.onCreate.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -26,24 +28,41 @@ class MainActivity : FlutterActivity() {
         network = NetworkChannel(this, messenger)
         camera = CameraChannel(this, messenger, flutterEngine.renderer)
         voice = VoiceChannel(this, messenger)
+        push = PushChannel(this, messenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         network.onCancel(null)
         camera.onCancel(null)
         voice.onCancel(null)
+        push.close()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Android makes the activity anew at times, with the intent from before.
-        if (savedInstanceState == null) links.open(intent)
+        if (savedInstanceState == null) open(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        open(intent)
+    }
+
+    private fun open(intent: Intent) {
         links.open(intent)
+        push.open(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        push.onResume()
+    }
+
+    override fun onPause() {
+        push.onPause()
+        super.onPause()
     }
 
     override fun onActivityResult(
@@ -65,5 +84,6 @@ class MainActivity : FlutterActivity() {
         system.onRequestPermissionsResult(requestCode)
         camera.onRequestPermissionsResult(requestCode)
         voice.onRequestPermissionsResult(requestCode)
+        push.onRequestPermissionsResult(requestCode)
     }
 }

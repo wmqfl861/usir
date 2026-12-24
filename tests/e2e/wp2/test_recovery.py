@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """hs1 goes back to a backup and gets what happened since in its communities from hs2, before
 its reconciler goes by what it has (``usir_synapse.community.recovery``; verification report
-04, finding 22). It was down for a while, and what happened meanwhile counts. Closer:
-tests/community/test_recovery.py."""
+04, finding 22). So it does with the rooms that its users came into since
+(``usir_synapse.common.lost_rooms``). It was down for a while, and what happened meanwhile
+counts. Closer: tests/community/test_recovery.py and tests/common/test_lost_rooms.py."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from harness import (
     bring_back,
     compose,
     now_ms,
+    q,
     start,
     wait_for,
     wait_healthy,
@@ -38,6 +40,7 @@ from test_late_events import (
     says,
 )
 from test_missed_removals import completed, heard
+from test_retention import asks_to_chat, private_chat
 
 
 def talk(rooms: list[str], *users: User) -> None:
@@ -219,3 +222,87 @@ def test_what_an_admin_elsewhere_changed_while_this_server_was_down_counts(
     assert [level(ann, general, user.user_id) for user in (uma, kim)] == [None, -1]
     assert {ann.membership(room_id, vic.user_id) for room_id in rooms} == {"ban"}
     wait_for("the same on hs2", lambda: events(everywhere(rita, rooms)) == events(now), SETTLE_S)
+
+
+def scrolled_back(user: User, room_id: str) -> list[str]:
+    """What the user finds in a room, the latest first."""
+    path = f"/_matrix/client/v3/rooms/{q(room_id)}/messages?dir=b&limit=100"
+    return [event["event_id"] for event in user.ok("GET", path)["chunk"]]
+
+
+def test_the_rooms_that_somebody_came_into_since_the_backup_are_back_once_someone_writes(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """Private chats with somebody of hs2, and a community there. What is written in them hs2
+    sends to hs1 as before."""
+    ann, zoe = hs1.login(f"ann{stamp}"), hs1.login(f"zoe{stamp}")
+    bob, cat = hs2.login(f"bob{stamp}"), hs2.login(f"cat{stamp}")
+    known, asked = private_chat(ann, bob), asks_to_chat(cat, ann)
+    owner, space_id, channels = community(hs2, stamp)
+    rooms, general = [space_id, *channels.values()], channels["general"]
+    back_up(hs1)
+
+    assert ann.join(asked, hs2.name)[0] == 200
+    chats = {asked: cat, private_chat(ann, cat): cat, private_chat(bob, ann): bob}
+    for user, name in ((ann, "安"), (zoe, "佐伊")):
+        comes_in(user, hs2, *rooms)
+        is_called(user, name)
+        wait_for("the name there", lambda u=user, n=name: names(owner, rooms, u) == {n}, SETTLE_S)
+    talk([general], ann, zoe, owner)
+    said = {}
+    for room_id, other in chats.items():
+        talk([room_id], ann, other)
+        said[room_id] = other.send_text(room_id, "备份之后说的")[1]["event_id"]
+
+    bring_back(hs1)
+    assert ann.joined_rooms() & {known, *chats, *rooms} == {known}
+    for room_id, other in [*chats.items(), (general, owner)]:
+        status, body = other.send_text(room_id, "还在吗")
+        assert status == 200, body
+        wait_for("the room to be back", lambda r=room_id: r in ann.joined_rooms())
+        assert {body["event_id"], said.get(room_id, body["event_id"])} <= {
+            *scrolled_back(ann, room_id)
+        }
+        talk([room_id], ann, other)
+    # So is the space, which the channel names, and everybody of hs1 is in there again as they
+    # were.
+    wait_for("the space to be back", lambda: space_id in ann.joined_rooms())
+    for user, name in ((ann, "安"), (zoe, "佐伊")):
+        assert {space_id, general} <= user.joined_rooms()
+        assert names(user, [space_id, general], user) == {name}
+    talk([general], ann, zoe, owner)
+
+
+def test_a_community_elsewhere_is_here_as_it_is_now_once_someone_writes(
+    hs1: Homeserver, hs2: Homeserver, stamp: str
+) -> None:
+    """Somebody of hs1 was in there already before the backup, so hs1 has it, as it was then.
+    What is missing of the space comes with the next message in a channel."""
+    ann, zoe, eve = (hs1.login(f"{name}{stamp}") for name in ("ann", "zoe", "eve"))
+    owner, space_id, channels = community(hs2, stamp)
+    rooms, general = [space_id, *channels.values()], channels["general"]
+    for user in (zoe, eve):
+        comes_in(user, hs2, *rooms)
+    quiet(owner, rooms)
+    back_up(hs1)
+
+    comes_in(ann, hs2, *rooms)
+    acts(owner, space_id, "ban", eve)
+    listed = owner.content(space_id, CHANNELS)
+    one_more = {"key": "late", "name": "后来的", "kind": "chat", "order": 9}
+    says(owner, space_id, CHANNELS, {**listed, "channels": [*listed["channels"], one_more]})
+    late = owner.channels(space_id, count=4)["late"]
+    before = decided(quiet(owner, rooms))
+
+    bring_back(hs1)
+    assert not ann.joined_rooms() & {*rooms}
+    app = ann.sync()["next_batch"]
+    status, body = owner.send_text(general, "还在吗")
+    assert status == 200, body
+    comes_back(ann, [space_id, general], {r: before[r] for r in (space_id, general)})
+    assert {space_id, general} <= ann.sync(app)["rooms"]["join"].keys()
+    # From there on it is the app that goes into the other channels.
+    comes_in(ann, hs2, *rooms, late)
+    comes_in(zoe, hs2, late)
+    talk([general, late], ann, zoe, owner)
+    assert not eve.joined_rooms() & {space_id, general}

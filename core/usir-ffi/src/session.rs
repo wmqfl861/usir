@@ -278,8 +278,8 @@ pub(crate) mod tests {
 
     /// A server and the phones of its accounts.
     pub(crate) struct World {
-        clock: ManualClock,
-        matrix: FakeMatrix,
+        pub(crate) clock: ManualClock,
+        pub(crate) matrix: FakeMatrix,
         pub(crate) server: FakeServer,
         servers: FakeServers,
         devices: FakeDevices,

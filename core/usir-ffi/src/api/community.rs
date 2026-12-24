@@ -119,8 +119,9 @@
 //! server's codes pass through.
 //!
 //! The functions with a stream never fail. Their streams end only when the
-//! core library closes; nothing comes after the end, and what the app shows
-//! stays as it is.
+//! core library closes, and that of [`Community::view`] also when the
+//! community goes off the list; nothing comes after the end, and what the
+//! app shows stays as it is.
 //!
 //! Approving an application, inviting an account and completing invitations
 //! can take minutes. They return an [`InviteTask`] at once, a task of
@@ -166,15 +167,19 @@
 //! the privacy notes say. In an open community nothing is checked, because
 //! nothing is handed over.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_types::UsirError;
+use futures::stream::BoxStream;
+use usir_community::Sent;
+use usir_core::online::InUse;
+use usir_types::{CommunityRef, EventId, RoomId, UserId, UsirError};
 
 use crate::api::conversation::{Conversation, MessageView, MuteState};
 use crate::api::reports::{ReceivedReportListDiff, ReportPerson, ReportReason, ReportTarget, SentReport};
 use crate::api::task::{TaskHandle, TaskProgress};
-use crate::core::Core;
+use crate::communities::{self, Batches, Told};
+use crate::core::{Core, Working};
 use crate::frb_generated::StreamSink;
 
 /// The role of an account in a community.
@@ -501,7 +506,8 @@ pub enum CommunityPart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommunityHint {
     /// The community's server cannot be reached; members on other servers
-    /// can still talk.
+    /// can still talk. The phone finds out while the community is open
+    /// ([`crate::api::communities::CommunitiesApi::open_community`]).
     ServerUnreachable,
     /// The community's server keeps chat channel messages this many days;
     /// other servers may drop them sooner.
@@ -658,7 +664,7 @@ pub struct CommunityView {
     /// Unread messages over the channels the user is in.
     pub unread: u32,
     /// The notifications of the community, all its channels together; `None`
-    /// for somebody who is not a member.
+    /// for somebody who is not a member, and until the device knows.
     pub mute: Option<MuteState>,
     /// What the user may do now; empty unless a member.
     pub actions: Vec<CommunityAction>,
@@ -1149,10 +1155,19 @@ pub struct InviteBatch {
 #[frb(opaque)]
 pub struct InviteTask {
     task: TaskHandle,
-    batches: Arc<Mutex<Vec<InviteBatch>>>,
+    batches: Batches,
 }
 
 impl InviteTask {
+    /// Starts `work`, which invites members and gives how that went for each.
+    fn start<F>(core: &Core, work: impl FnOnce(InUse, Arc<Told>) -> F + Send + 'static) -> Self
+    where
+        F: Future<Output = Result<Vec<(UserId, Sent)>, UsirError>> + Send + 'static,
+    {
+        let (task, batches) = communities::invites(core, work);
+        Self { task, batches }
+    }
+
     /// How far it is: the latest progress first, then every update until
     /// the task ends, when the stream closes. Never fails. `done` and
     /// `total` count invitations, the one into the community included; what
@@ -1193,9 +1208,30 @@ impl InviteTask {
 #[frb(opaque)]
 pub struct Community {
     core: Arc<Core>,
+    community: CommunityRef,
+    /// As it was when the app opened it.
+    opened: CommunityView,
+    _asking_its_server: Working,
 }
 
 impl Community {
+    /// Opens `community`, which has to be in the list.
+    pub(crate) async fn open(core: Arc<Core>, community: CommunityRef) -> Result<Self, UsirError> {
+        let opened = communities::known(&core, &community).await;
+        let opened = opened.ok_or_else(|| UsirError::not_found("not a community of this account"))?;
+        let asking = core.runtime.spawn(communities::watch_server(&core, &community));
+        Ok(Self {
+            _asking_its_server: Working(asking.abort_handle()),
+            core,
+            community,
+            opened,
+        })
+    }
+
+    fn space(&self) -> RoomId {
+        self.community.space_id.clone()
+    }
+
     fn not_yet(&self) -> UsirError {
         let _ = &self.core;
         UsirError::unsupported("communities are not implemented yet")
@@ -1204,15 +1240,20 @@ impl Community {
     /// The view: the current one first, then every change. Never fails. A
     /// community that goes off the list shows as left, and nothing follows.
     pub fn view(&self, sink: StreamSink<CommunityView>) -> Result<(), UsirError> {
-        // Not reachable before the engine is wired in: no community opens.
-        let _ = sink;
+        self.core.forward(self.shown(), sink);
         Ok(())
+    }
+
+    /// What [`Self::view`] gives.
+    pub(crate) fn shown(&self) -> BoxStream<'static, CommunityView> {
+        communities::view(&self.core, &self.community, self.opened.clone())
     }
 
     /// The member list as the current user may see it: the whole list
     /// first, then every change. Never fails.
     pub fn members(&self, sink: StreamSink<Vec<MemberListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core
+            .forward(communities::members(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1220,7 +1261,8 @@ impl Community {
     /// first, then every change. Never fails: empty unless the user is the
     /// owner or an admin of a community that asks for approval.
     pub fn applications(&self, sink: StreamSink<Vec<ApplicationListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core
+            .forward(communities::applications(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1243,8 +1285,11 @@ impl Community {
     /// who the applicant is does not pass, with one of the codes under "Who
     /// gets the earlier messages" above; the application then still waits.
     pub async fn approve_application(&self, user_id: String) -> Result<InviteTask, UsirError> {
-        let _ = user_id;
-        Err(self.not_yet())
+        let (space, user) = (self.space(), UserId::new(user_id));
+        Ok(InviteTask::start(&self.core, |engine, app| async move {
+            let sent = engine.approve(&space, &user, &*app).await?;
+            Ok(vec![(user, sent)])
+        }))
     }
 
     /// Invites an account, from the user's link or QR code
@@ -1264,8 +1309,11 @@ impl Community {
     /// the codes under "Who gets the earlier messages" above. Inviting again
     /// who has not accepted yet sends only what is missing.
     pub async fn invite(&self, user_id: String) -> Result<InviteTask, UsirError> {
-        let _ = user_id;
-        Err(self.not_yet())
+        let (space, user) = (self.space(), UserId::new(user_id));
+        Ok(InviteTask::start(&self.core, |engine, app| async move {
+            let sent = engine.invite(&space, &user, &*app).await?;
+            Ok(vec![(user, sent)])
+        }))
     }
 
     /// The user confirms that the encryption identity of `user_id` is the
@@ -1277,16 +1325,17 @@ impl Community {
     /// `USIR_CLIENT_NOT_FOUND` when nothing asked about this account since
     /// the app started, or it was answered already.
     pub async fn confirm_identity(&self, user_id: String) -> Result<(), UsirError> {
-        let _ = user_id;
-        Err(self.not_yet())
+        let user = UserId::new(user_id);
+        communities::ask(&self.core, |engine| async move { engine.confirm_identity(&user).await }).await
     }
 
     /// Turns an application down, with `reason` for the applicant, who
     /// may apply again. For the owner and admins; an application that is
     /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
     pub async fn reject_application(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
-        let _ = (user_id, reason);
-        Err(self.not_yet())
+        let (space, user) = (self.space(), UserId::new(user_id));
+        let reject = |engine: InUse| async move { engine.reject(&space, &user, reason.as_deref()).await };
+        communities::ask(&self.core, reject).await
     }
 
     /// The reconciler's waiting list as the current user may see it, the
@@ -1295,7 +1344,8 @@ impl Community {
     /// admin of an encrypted community. At most the first 100 members
     /// waiting; [`CommunityHint::MembersWaiting`] counts them all.
     pub fn waiting(&self, sink: StreamSink<Vec<WaitingListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core
+            .forward(communities::waiting(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1320,8 +1370,11 @@ impl Community {
     /// next one. For the owner and admins; for anyone else the task ends
     /// with `M_FORBIDDEN`.
     pub async fn complete_invites(&self, user_ids: Vec<String>) -> Result<InviteTask, UsirError> {
-        let _ = user_ids;
-        Err(self.not_yet())
+        let space = self.space();
+        let users: Vec<_> = user_ids.into_iter().map(UserId::new).collect();
+        Ok(InviteTask::start(&self.core, |engine, app| async move {
+            engine.complete_invites(&space, &users, &*app).await
+        }))
     }
 
     /// Changes the community and waits for its server to apply the change,
@@ -1332,8 +1385,9 @@ impl Community {
     /// Changes nothing twice: for what is so already, it gives
     /// [`ChangeEffect::Applied`] at once.
     pub async fn change(&self, change: CommunityChange) -> Result<ChangeEffect, UsirError> {
-        let _ = change;
-        Err(self.not_yet())
+        let (space, change) = (self.space(), communities::change(change)?);
+        let effect = communities::ask(&self.core, |engine| async move { engine.change(&space, change).await });
+        Ok(effect.await?.into())
     }
 
     /// Gives the user a nickname in this community, 1 to 64 characters, or
@@ -1353,8 +1407,9 @@ impl Community {
     /// or too long, and with `M_FORBIDDEN` for somebody who is not a member;
     /// see [`CommunityAction::SetCommunityProfile`].
     pub async fn set_nickname(&self, nickname: Option<String>) -> Result<(), UsirError> {
-        let _ = nickname;
-        Err(self.not_yet())
+        let space = self.space();
+        let name = |engine: InUse| async move { Ok(((), engine.set_nickname(&space, nickname.as_deref()).await?)) };
+        communities::act(&self.core, name).await
     }
 
     /// Gives the user a picture in this community, from the image file
@@ -1454,8 +1509,9 @@ impl Community {
     /// follows in every channel. For whom [`MemberAction::Remove`] is
     /// offered.
     pub async fn remove_member(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
-        let _ = (user_id, reason);
-        Err(self.not_yet())
+        let (space, user) = (self.space(), UserId::new(user_id));
+        let remove = |engine: InUse| async move { engine.remove(&space, &user, reason.as_deref()).await };
+        communities::ask(&self.core, remove).await
     }
 
     /// Bans an account from the community, with `reason` for it, at most 500
@@ -1464,23 +1520,25 @@ impl Community {
     /// is not in the community. It may not come back before
     /// [`Self::unban`], and then as an ordinary member.
     pub async fn ban(&self, user_id: String, reason: Option<String>) -> Result<(), UsirError> {
-        let _ = (user_id, reason);
-        Err(self.not_yet())
+        let (space, user) = (self.space(), UserId::new(user_id));
+        let ban = |engine: InUse| async move { engine.ban(&space, &user, reason.as_deref()).await };
+        communities::ask(&self.core, ban).await
     }
 
     /// Lifts a ban: the account may join, apply or be invited again. For
     /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
     /// `USIR_CLIENT_NOT_FOUND` for an account that is not banned.
     pub async fn unban(&self, user_id: String) -> Result<(), UsirError> {
-        let _ = user_id;
-        Err(self.not_yet())
+        let (space, user) = (self.space(), UserId::new(user_id));
+        communities::ask(&self.core, |engine| async move { engine.unban(&space, &user).await }).await
     }
 
     /// The banned accounts, the latest ban first: the whole list first,
     /// then every change. Never fails: empty unless the user is the owner
     /// or an admin.
     pub fn banned(&self, sink: StreamSink<Vec<BannedListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core
+            .forward(communities::banned(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1507,7 +1565,9 @@ impl Community {
     /// ([`FileSpace`]); the app says so. For the owner and admins
     /// ([`CommunityAction::ManageFiles`]); anyone else gets `M_FORBIDDEN`.
     pub async fn file_usage(&self) -> Result<Vec<MemberFileUsage>, UsirError> {
-        Err(self.not_yet())
+        let space = self.space();
+        let usage = communities::ask(&self.core, |engine| async move { engine.file_usage(&space).await });
+        Ok(usage.await?.into_iter().map(Into::into).collect())
     }
 
     /// The pinned announcements, the one pinned last first: those there are
@@ -1527,16 +1587,16 @@ impl Community {
     /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
     /// (`Conflict`) when 10 are pinned: one of them has to go first.
     pub async fn pin_announcement(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        let (space, message) = (self.space(), EventId::new(message_id));
+        communities::ask(&self.core, |engine| async move { engine.pin(&space, &message).await }).await
     }
 
     /// Takes an announcement off the pinned ones, for everyone; the message
     /// stays. Does nothing for one that is not pinned. For the owner and
     /// admins, as [`Self::pin_announcement`].
     pub async fn unpin_announcement(&self, message_id: String) -> Result<(), UsirError> {
-        let _ = message_id;
-        Err(self.not_yet())
+        let (space, message) = (self.space(), EventId::new(message_id));
+        communities::ask(&self.core, |engine| async move { engine.unpin(&space, &message).await }).await
     }
 
     /// Turns the notifications of the community off or on. It is one setting

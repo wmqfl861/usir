@@ -161,7 +161,7 @@
     - 登录时它在建好设备之后、应答之前调用 `on_user_login`，模块在那里抛出的错误就是给 App 的应答（`auth/service.py`）。`tests/integration/test_synapse.py` 查得到。
     - `common/shared.py` 用它的 `ObservableDeferred`，`common/http.py` 用它读应答的函数，单元测试都真的跑。
     - 它的哪几条警告会引用请求的内容（`common/logs.py` 的 `QUOTING`）。`tests/common/test_logs.py` 从它的源码里按参数的名字找，多出一条就失败；名字上看不出来的要人看。
-    - WP2 的文件（`community/`、`media/`、`retention/`、`common/deletion.py`）要看哪些，完整的写在 [WP2 的进度页](wp2.md)“升级 Synapse 时要看的地方”。
+    - WP2 的文件（`community/`、`media/`、`retention/`、`common/deletion.py`、`common/lost_rooms.py`）要看哪些，完整的写在 [WP2 的进度页](wp2.md)“升级 Synapse 时要看的地方”。
     - `common/devices.py` 用 Synapse 的两个内部方法判断和作废别的服务器的设备名单。`tests/common/test_devices.py` 查它们还在不在、参数变没变，有没有效果由每晚的 `tests/e2e/wp1/dm_rules.py` 查。
     - 清除房间（管理接口 `DELETE /_synapse/admin/v2/rooms`）时，1.167 不删 `room_retention` 表里的行。房间里有过 `m.room.retention` 的话，这台服务器以后再加入同一个房间会一直答 500（WP2 发现，在 1.167.0 的代码里核对过）。模块只清除解散了的社群，碰不到；运营者手工清除房间才会碰到。
 12. 给服务器的每一版签名（R32，正式发布以前必须做完；做法见 [ADR 0022](../adr/0022-signed-server-releases.md)，清单的格式见 C7 `contracts/formats/server-release.md`）：格式和测试向量有了，WP0 的打包脚本、签名的网页和 CI 的检查照它写。WP1 接着做安装脚本（下载前核对签名、`sudo usir-admin upgrade`）和每天查新版本的一边。

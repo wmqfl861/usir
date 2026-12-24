@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first page: what waits on this server (open reports, suspended accounts), what it
 // blocks, which listed communities the directory has not got, which communities are being
-// closed, what will soon be kept for less time, how registering is set, and its version.
+// closed, what will soon be kept for less time, how registering is set, who is logged in
+// to this backend, and its version.
 // The counts are those of each list's first page; each links to its page. A list that
 // cannot be read says so and leaves the others.
 
@@ -12,7 +13,9 @@ import { CLOSING_PATH, ClosingNotice } from "./closing-communities.tsx";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
 import type { ClosingCommunity, Listed } from "./governance.ts";
+import { Logins } from "./logins.tsx";
 import { hrefOf, type PagePath } from "./routes.ts";
+import { type OpenSessions, SESSIONS_PATH } from "./session.ts";
 import {
   adminNotice,
   COMMON_TEXT as C,
@@ -32,6 +35,8 @@ export interface OverviewPageProps {
   updates: Read<Updates>;
   readUpdates: () => void;
   onSessionEnded: () => void;
+  /** After the operator ended every login, their own included. */
+  onAllEnded: () => void;
   onNavigate: (to: PagePath) => void;
 }
 
@@ -77,11 +82,13 @@ export function OverviewPage({
   updates,
   readUpdates,
   onSessionEnded,
+  onAllEnded,
   onNavigate,
 }: OverviewPageProps) {
   const [counts, setCounts] = useState<Read<FirstPage>[]>(COUNTS.map(() => null));
   const [closing, setClosing] = useState<Read<Listed<ClosingCommunity>>>(null);
   const [config, setConfig] = useState<Read<Config>>(null);
+  const [sessions, setSessions] = useState<Read<OpenSessions>>(null);
   const [round, setRound] = useState(0);
   // The notice is not shown: a list that cannot be read says so where its count goes.
   // An ended session still leaves the page.
@@ -112,6 +119,7 @@ export function OverviewPage({
     });
     get(CLOSING_PATH, setClosing);
     get("/config", setConfig);
+    get(SESSIONS_PATH, setSessions);
     return () => {
       cancelled = true;
     };
@@ -174,6 +182,7 @@ export function OverviewPage({
           </button>
         </p>
       </section>
+      <Logins api={api} read={sessions} onAllEnded={onAllEnded} onSessionEnded={onSessionEnded} />
       <ServerVersion updates={updates} />
     </>
   );

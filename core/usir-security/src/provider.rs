@@ -25,13 +25,13 @@
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what goes into a backup besides the archive, and what
 //! comes from one, in `provider/backup.rs`; how the account's two phones know
-//! each other face to face in `provider/migration.rs`.
+//! each other face to face in `provider/migration.rs`; how an old phone that
+//! verifies a new one hands over the record key as well in
+//! `provider/verification.rs`.
 //!
 //! Not here yet: rotating the key and restoring one that was rotated from its
-//! mnemonic, which need more steps from C2; the rotation notice; handing the
-//! record key to a device that this one just verified, which comes with the
-//! verification of devices; and [`IdentityEvent::DevicesChanged`], which C2
-//! does not report yet.
+//! mnemonic, which need more steps from C2; the rotation notice; and
+//! [`IdentityEvent::DevicesChanged`], which C2 does not report yet.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -77,6 +77,7 @@ mod backup;
 mod migration;
 mod record_key;
 mod set_up;
+mod verification;
 
 pub(crate) use backup::KeysTaken;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};

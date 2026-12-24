@@ -191,7 +191,7 @@ async fn a_restart_does_not_lose_the_nickname() {
     let (alice, knobs) = c.named_member("alice").await;
     alice.set_nickname(&c, Some(NICKNAME)).await.unwrap();
     let restarted = alice.restart_flaky(&c, &knobs).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert_eq!(restarted.nickname(&c).as_deref(), Some(NICKNAME));
     restarted.settle().await;
 
@@ -203,7 +203,7 @@ async fn a_restart_does_not_lose_the_nickname() {
         .unwrap();
     restarted.settle().await;
     let again = restarted.restart_flaky(&c, &knobs).await;
-    again.engine.start().await.unwrap();
+    again.engine.begin().await.unwrap();
     assert_eq!(again.nickname(&c).as_deref(), Some("书生"));
 }
 
@@ -228,7 +228,7 @@ async fn a_restart_asks_for_nothing_this_device_knows() {
         }
         knobs.account_data_offline.store(true, Ordering::SeqCst);
         let restarted = alice.restart_flaky(&c, &knobs).await;
-        restarted.engine.start().await.unwrap();
+        restarted.engine.begin().await.unwrap();
         restarted.settle().await;
         if nickname.is_some() {
             restarted.at_the_deadline(&c).await;
@@ -319,7 +319,7 @@ async fn without_a_nickname_the_global_name_shows() {
     phone.settle().await;
     assert_eq!(phone.engine.next_deadline(), None);
     let restarted = phone.restart_flaky(&c, &knobs).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     restarted.settle().await;
     assert_eq!(restarted.engine.next_deadline(), None);
 }
@@ -502,7 +502,7 @@ async fn a_change_that_no_sync_brought_is_corrected_with_the_others() {
         }
         if meanwhile.contains("closed") {
             alice = alice.restart_flaky(&c, &knobs).await;
-            alice.engine.start().await.unwrap();
+            alice.engine.begin().await.unwrap();
         }
         assert_eq!(c.names_of(&alice.id).await, everywhere(&name));
         alice.at_the_deadline(&c).await;
@@ -633,7 +633,7 @@ async fn setting_a_nickname_survives_a_bad_network() {
     // It stops at the first room that does not work.
     assert_eq!(knobs.names_set(), 3 + 4);
     let restarted = alice.restart_flaky(&c, &knobs).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     assert_eq!(restarted.nickname(&c).as_deref(), Some(NICKNAME));
     knobs.names_until_offline.store(u32::MAX, Ordering::SeqCst);
     assert!(soon(restarted.at_the_deadline(&c).await));
@@ -674,7 +674,7 @@ async fn after_a_start_the_rooms_are_looked_over() {
     // The sync brought it, but the device stopped before it did something.
     alice.settle().await;
     let restarted = alice.restart_flaky(&c, &knobs).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     restarted.settle().await;
     assert!(soon(restarted.at_the_deadline(&c).await));
     assert_eq!(c.names_of(&alice.id).await, everywhere(NICKNAME));
@@ -682,7 +682,7 @@ async fn after_a_start_the_rooms_are_looked_over() {
     knobs.account_data_read.store(0, Ordering::SeqCst);
 
     let again = restarted.restart_flaky(&c, &knobs).await;
-    again.engine.start().await.unwrap();
+    again.engine.begin().await.unwrap();
     assert!(soon(again.at_the_deadline(&c).await));
     assert_eq!(
         (knobs.names_set(), knobs.account_data_read.load(Ordering::SeqCst)),
@@ -827,7 +827,7 @@ async fn a_nickname_does_not_change_since_when_the_member_is_in() {
     alice.at_the_deadline(&c).await;
 
     let restarted = alice.restart(&c).await;
-    restarted.engine.start().await.unwrap();
+    restarted.engine.begin().await.unwrap();
     for device in [&alice, &restarted] {
         let history = HistoryAccess::SinceJoined {
             joined_at,

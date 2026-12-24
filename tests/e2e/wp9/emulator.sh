@@ -146,3 +146,17 @@ fi 2>/dev/null
 rm -rf /data/local/tmp/usir-trust
 SCRIPT
 }
+
+# push <room> <event without its $>: has a push about it arrive.
+push() {
+  shell "am broadcast -n $package/.PushStandIn --es room_id '$1' --es event_id '\$$2'" >/dev/null
+}
+
+# Whether the system shows a notification of the app.
+has_notice() { grep -q "NotificationRecord(.*pkg=$package " <<<"$(shell 'dumpsys notification')"; }
+has_no_notice() { ! has_notice; }
+
+tap_notice() {
+  shell 'cmd statusbar expand-notifications'
+  tap 'New message|有新消息'
+}
