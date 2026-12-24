@@ -55,7 +55,7 @@
 | T10 | 通知的代码弄坏 App 的数据，或者拿走服务器给 App 留着的消息 | — | 存档只读地打开，加密库要写的都不写进去，同步的位置不动 | `usir-matrix` 的 `tests/devserver/reader.rs`；`usir-store` 里 `open_to_read` 的测试 |
 | T11 | 用很长的回答或者很多推送占满内存，让系统结束扩展 | S、P | 一条消息最多读 512 KB，设备间消息最多 2 MB；一条读完再读下一条；时间到了（iOS 25 秒，安卓 8 秒）就照已经知道的写 | `usir-matrix/tests/reader.rs`；`stops_when_the_time_is_up_and_closes_the_reader` |
 | T12 | 别的 App 冒充点了通知，打开一段会话 | L | 只是打开会话的页面，什么也不发；App 锁着时要先解锁；没有这个会话就只打开 App | `app/test/shell/phone_notices_test.dart`、`app_lock_test.dart` |
-| T13 | 从手机上留的文件看出谁在和谁来往 | 拿到手机文件的人 | 通知说过的消息各是一个空文件，名字是房间和事件编号的散列，混进了这次登录的密钥：没有密钥，核对不了是哪个房间，只看得出有几条。App 同步以后就删，退出登录时也删，系统的备份里没有 | `usir-core` 的 `online/announced.rs` |
+| T13 | 从手机上留的文件看出谁在和谁来往 | 拿到手机文件的人 | 通知说过的消息各是一个空文件，名字是房间和事件编号的散列，混进了这次登录的密钥：没有密钥，核对不了是哪个房间，只看得出有几条。App 同步、存好以后就删，退出登录时也删，系统的备份里没有 | `usir-core` 的 `online/announced.rs` |
 | T14 | 让图标上的数字一直涨，或者占满手机 | S、P | 一条消息只算一次，服务器没有的、不提醒的都不算；最多记 1000 条，App 打开、同步以后全部重算 | 同上；`a_message_counts_once_whether_or_not_the_app_has_it` |
 | T15 | 别的 App 冒充手机的桌面，知道用户用 U社、有几条未读 | L | 华为、荣耀和 vivo 的桌面要 App 告诉它数字：只告诉手机自带的程序，不发谁都收得到的广播 | 代码评审（`Badge.kt`），真机走查 |
 | T16 | 随便写一个“@ 所有人”，把每个人都叫来 | C | 和 App 里同一条规则：只有群主和管理员写的才算 | `a_message_can_mention_the_user`；`usir-core` 的 `content.rs` |

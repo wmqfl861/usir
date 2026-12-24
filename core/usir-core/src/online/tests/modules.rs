@@ -224,7 +224,7 @@ async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
 
 /// Whether the server of `app` keeps a message of it for the other side of
 /// `chat`.
-async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
+pub(super) async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
     let waiting = waiting(app, chat).await;
     waiting.iter().any(|message| message.paths.contains(&Path::Server))
 }

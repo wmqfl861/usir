@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! [`Announced`]: the messages that notifications told the user of before the
-//! app got them.
+//! app got them. And [`Told`], with which the app forgets them.
 
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 use usir_types::{Archive, EventId, Result, RoomId};
 
 use crate::disk::blocking;
@@ -35,7 +36,7 @@ pub struct Announced {
 }
 
 /// A message that a notification is about.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Announcement(String);
 
 impl Announcement {
@@ -125,18 +126,21 @@ impl Announced {
         .await
     }
 
-    /// Forgets them all. Returns whether there were any.
-    pub(super) async fn clear(&self) -> Result<bool> {
+    /// Forgets `these`. Returns whether any of them were there.
+    async fn forget(&self, these: Vec<Announcement>) -> Result<bool> {
         let all = self.clone();
-        blocking("forget the announcements", move || {
-            let there = all.read()?;
-            for message in &there {
-                match fs::remove_file(all.dir.join(&message.0)) {
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                    _ => {}
+        blocking("forget announcements", move || {
+            let mut were_there = false;
+            for message in these {
+                match fs::remove_file(all.dir.join(message.0)) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    removed => {
+                        removed?;
+                        were_there = true;
+                    }
                 }
             }
-            Ok(!there.is_empty())
+            Ok(were_there)
         })
         .await
     }
@@ -151,6 +155,44 @@ impl Announced {
             there.extend(entry?.file_name().to_str().and_then(Announcement::parse));
         }
         Ok(there)
+    }
+}
+
+/// What notifications told of, for the app: it forgets those that the archive
+/// has, or that are not going to come any more.
+#[derive(Clone)]
+pub(super) struct Told {
+    announced: Announced,
+    /// How many times it has forgotten some.
+    times: watch::Sender<u64>,
+}
+
+impl Told {
+    /// Those of the account whose archive is in `archive`.
+    pub(super) fn beside(archive: &Path, times: &watch::Sender<u64>) -> Self {
+        Self {
+            announced: Announced::beside(archive),
+            times: times.clone(),
+        }
+    }
+
+    /// Those that are there now.
+    pub(super) async fn now(&self) -> Vec<Announcement> {
+        let all = self.announced.clone();
+        let there = blocking("look for announcements", move || all.read()).await;
+        // The next look may do.
+        there.unwrap_or_default()
+    }
+
+    /// Forgets `these`, and says so.
+    pub(super) async fn forget(&self, these: Vec<Announcement>) {
+        if these.is_empty() {
+            return;
+        }
+        // The next time makes up for a failure: they are still there then.
+        if self.announced.forget(these).await.unwrap_or(true) {
+            self.times.send_modify(|times| *times += 1);
+        }
     }
 }
 
@@ -169,7 +211,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let announced = Announced::beside(dir.path());
         assert_eq!(announced.count_if(|_| true).await.unwrap(), 0);
-        assert!(!announced.clear().await.unwrap());
 
         let one = message("!garden", "$one", false);
         let (two, to_me) = (message("!garden", "$two", false), message("!garden", "$three", true));
@@ -189,9 +230,17 @@ mod tests {
         assert_eq!(announced.count_like(&message("!chat", "$new", false)).await.unwrap(), 1);
         assert_eq!(announced.count_like(&message("!chat", "$new", true)).await.unwrap(), 0);
 
-        assert!(announced.clear().await.unwrap());
-        assert_eq!(announced.count_if(|_| true).await.unwrap(), 0);
-        assert!(!announced.clear().await.unwrap());
+        let times = watch::Sender::default();
+        let told = Told::beside(dir.path(), &times);
+        let there = told.now().await;
+        // One more comes meanwhile.
+        let new = message("!chat", "$new", false);
+        announced.add(&new).await.unwrap();
+        told.forget(there.clone()).await;
+        assert_eq!((told.now().await, *times.borrow()), (vec![new], 1));
+        told.forget(there).await;
+        told.forget(Vec::new()).await;
+        assert_eq!(*times.borrow(), 1);
     }
 
     #[tokio::test]

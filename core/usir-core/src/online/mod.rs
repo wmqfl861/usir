@@ -45,6 +45,7 @@ use usir_security::migration::Rest;
 use usir_store::SqlArchive;
 use usir_types::{Clock, Rng};
 
+use self::announced::Told;
 pub use self::announced::{Announced, Announcement};
 pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
@@ -183,7 +184,8 @@ impl Work {
             self.work_for(&session).await;
             // What it does not have by now it does not get any more.
             if !self.account.state().is_logged_in_as(&session.login.device_id) {
-                self.forget_announced(&session.archive).await;
+                let told = self.told(&session.archive);
+                told.forget(told.now().await).await;
             }
             self.show(Connection::Idle);
         }
@@ -193,7 +195,7 @@ impl Work {
     /// everything may rest, or be made anew.
     async fn work_for(&mut self, session: &Session) {
         let device = &session.login.device_id;
-        let mut course = Course::new(&session.login, self.clock.now());
+        let mut course = Course::new(session, self.told(&session.archive), self.clock.now());
         loop {
             // Whoever wants everything to rest says so first and then looks
             // at this; here it is the other way round.
@@ -232,14 +234,9 @@ impl Work {
         }
     }
 
-    /// Forgets what notifications told of, because `archive` has all that it
-    /// is going to get of it.
-    async fn forget_announced(&self, archive: &SqlArchive) {
-        // The next time makes up for a failure.
-        let forgotten = Announced::beside(archive.dir()).clear().await;
-        if forgotten.unwrap_or_default() {
-            self.forgotten.send_modify(|times| *times += 1);
-        }
+    /// What notifications told of beside `archive`.
+    fn told(&self, archive: &SqlArchive) -> Told {
+        Told::beside(archive.dir(), &self.forgotten)
     }
 
     fn show(&self, connection: Connection) {

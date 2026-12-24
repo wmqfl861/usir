@@ -15,7 +15,7 @@ App 里的未读数由存档照“看到了哪里”算（`Archive::total_unread
 
 1. **图标上的数字 = 存档里的未读 + 通知说过而存档里还没有的消息。** 由核心库算（`usir_core::online::Announced::badge`），App 和通知的代码用同一个函数。
 2. **通知说过的，每条记成存档旁边的一个空文件**（`announced/` 目录里），文件名是房间和事件的编号各取一段散列，中间一个字符说是不是 @ 了用户。散列里混进这次登录的密钥，拿到文件的人只看得出一共几条、哪几条在同一段会话里。最多记 1000 条。
-3. **App 同步到最新以后全部删掉。** 那时该有的都在存档里了；没有进存档的，就是 App 里也不算未读的。App 在后台被唤起时只读那一条，不同步，所以不删；退出登录时也删。
+3. **App 把它们同步下来、存好以后才删。** 每次同步之前先看有哪几条，等这次同步带来的都进了存档，再删这几条；同步开始以后才加进来的，留给下一次。所以数字不会先减掉再加回来，App 中途被结束也不会少算。那时还没有进存档的，就是 App 里也不算未读的。App 在后台被唤起时只读那一条，不同步，所以不删；退出登录时全部删掉。
 4. **一条消息只算一次。** 通知的代码先看存档里有没有它；推送和 App 自己的连接说的是同一条时，文件名一样。
 5. **照通知算**：不提醒的（ADR 0036 第 5 条）不算；叫上线的提醒不是消息，不算；登录已经失效的不算。拿不准的，例如连不上服务器，既然出了通知，就算。
 6. **每条通知说自己代表几条**（`number`）。安卓的多数桌面把它们加起来，长按图标时也看得到。
@@ -39,7 +39,7 @@ App 里的未读数由存档照“看到了哪里”算（`Archive::total_unread
 
 ## 验证
 
-- `core/usir-core/src/online/announced.rs`、`online/tests/notices.rs`：同一条只算一次，App 同步到最新以后换成存档里的数字。
+- `core/usir-core/src/online/announced.rs`、`online/unstored.rs`、`online/tests/notices.rs`：同一条只算一次；App 收到了、还没有存好时数字不变，存好以后换成存档里的数字。
 - `core/usir-ffi/src/conversation/on_screen.rs`、`conversation/channel/tests/flows.rs`：哪段会话开着，App 在不在前台。
 - `core/usir-notify/src/notice/tests.rs`：算不算、代表几条、@ 了用户怎样写。
 - `tests/e2e/wp9/android_notice.sh` 在安卓模拟器上从系统里读出每条通知代表几条；`tests/e2e/wp9/ios_notice.sh` 在 iOS 模拟器上从桌面读出图标上的数字，读完以后没有了。

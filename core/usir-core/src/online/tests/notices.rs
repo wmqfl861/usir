@@ -7,7 +7,7 @@ use std::future::ready;
 use usir_store::SqlArchive;
 use usir_types::Archive;
 
-use super::modules::{in_time, start_chat};
+use super::modules::{in_time, is_on_the_server, start_chat};
 use super::*;
 use crate::test_phone::BOB;
 
@@ -26,6 +26,18 @@ impl App {
     async fn badge(&self) -> u32 {
         self.online.unread().next().await.unwrap()
     }
+
+    /// Those that somebody gets who follows it from now on.
+    fn badges(&self) -> Arc<Mutex<Vec<u32>>> {
+        let badges = Arc::new(Mutex::new(Vec::new()));
+        let (mut unread, seen) = (self.online.unread(), Arc::clone(&badges));
+        tokio::spawn(async move {
+            while let Some(count) = unread.next().await {
+                seen.lock().unwrap().push(count);
+            }
+        });
+        badges
+    }
 }
 
 /// The number on the icon while the app is not open is right, whether or not
@@ -36,19 +48,13 @@ async fn what_notifications_told_of_counts_until_it_is_here() {
     let alice = App::set_up(&world, ALICE).await;
     let bob = App::set_up(&world, BOB).await;
     let chat = start_chat(&alice, &bob).await;
-    let counts = Arc::new(Mutex::new(Vec::new()));
-    let (mut unread, seen) = (bob.online.unread(), Arc::clone(&counts));
-    tokio::spawn(async move {
-        while let Some(count) = unread.next().await {
-            seen.lock().unwrap().push(count);
-        }
-    });
-    let last = || counts.lock().unwrap().last().copied();
-    eventually(|| last() == Some(0)).await;
+    let badges = bob.badges();
+    eventually(|| *badges.lock().unwrap() == [0]).await;
 
     bob.host.set_lifecycle(LifecycleState::Background);
     bob.shows(Connection::Connecting).await;
     alice.send(&chat, "one").await;
+    in_time(&world, || is_on_the_server(&alice, &chat)).await;
     let archive = bob.archive().await;
     tell_of(&archive, "$one").await;
     assert_eq!(bob.badge().await, 1);
@@ -60,24 +66,33 @@ async fn what_notifications_told_of_counts_until_it_is_here() {
         assert_eq!(bob.badge().await, 1);
     }
 
+    // The app gets it, and still has to store it.
+    let paused = archive.pause().await.unwrap();
     bob.host.set_network(NetworkState::Wifi);
     bob.host.set_lifecycle(LifecycleState::Foreground);
-    in_time(&world, || async { archive.total_unread().await.unwrap() == 1 }).await;
-    in_time(&world, || ready(last() == Some(1))).await;
-    assert_eq!(bob.badge().await, 1);
+    bob.shows(Connection::Connected).await;
+    all_rest().await;
+    assert_eq!((archive.total_unread().await.unwrap(), bob.badge().await), (0, 1));
+    drop(paused);
+    in_time(&world, || ready(*bob.online.forgotten.borrow() == 1)).await;
+    assert_eq!((archive.total_unread().await.unwrap(), bob.badge().await), (1, 1));
+    eventually(|| badges.lock().unwrap().last() == Some(&1)).await;
 
     // The server tells of it as well when the app got it, and a notification
     // may have put that on the icon.
-    counts.lock().unwrap().clear();
+    let badges = bob.badges();
+    eventually(|| *badges.lock().unwrap() == [1]).await;
     tell_of(&archive, "$one").await;
     bob.host.set_lifecycle(LifecycleState::Background);
-    eventually(|| last() == Some(1)).await;
+    eventually(|| matches!(badges.lock().unwrap()[..], [1, .., 1])).await;
     assert_eq!(bob.badge().await, 1);
 
     // Nobody gets the message for a login that is over.
+    let badges = bob.badges();
+    eventually(|| *badges.lock().unwrap() == [1]).await;
     tell_of(&archive, "$two").await;
     assert_eq!(bob.badge().await, 2);
     bob.account.log_out(true).await.unwrap();
-    eventually(|| counts.lock().unwrap().len() > 1).await;
+    eventually(|| matches!(badges.lock().unwrap()[..], [1, .., 1])).await;
     assert_eq!(bob.badge().await, 1);
 }
