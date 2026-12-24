@@ -24,7 +24,9 @@
 #   ios      the self-check, the smoke test and what the phone does for the
 #            app's pages on an Apple silicon simulator of the selected
 #            Xcode's iOS version (tools/ci/ios_simulator.py). With the
-#            packages: that for simulators, an unsigned release build for
+#            packages: how the phone tells of messages while the app is open,
+#            in the background and not running (tests/e2e/wp9/ios_notice.sh),
+#            the package for simulators, an unsigned release build for
 #            devices and the license check of its pods. GitHub is short of
 #            these machines at times and gives a job up that has waited 15
 #            minutes for one; ios-again then does the same steps
@@ -348,6 +350,11 @@ jobs:
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
           tests/e2e/wp9/ios_system.sh "$SIMULATOR" "$RUNNER_TEMP/system.log"
+      - name: notices on the simulator
+        timeout-minutes: 30
+        run: |
+          unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
+          tests/e2e/wp9/ios_notice.sh "$SIMULATOR"
       - name: test logs
         if: always()
         run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/system.log"
