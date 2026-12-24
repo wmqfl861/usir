@@ -21,6 +21,7 @@ use usir_types::archive::{
     ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
     draft_record,
 };
+use usir_types::secret_store::codes::LOST;
 use usir_types::{
     Archive, ConversationId, ErrorKind, EventId, MessageId, Result, Rng, RoomId, SecretStore, Timestamp, UserId,
     UsirError,
@@ -84,13 +85,15 @@ impl SqlArchive {
     /// `secrets` first.
     ///
     /// Fails, and leaves the files as they are:
-    /// - with [`codes::KEY_MISSING`] when there is an archive but no key:
-    ///   a new key would not open it;
+    /// - with [`codes::KEY_MISSING`] when there is an archive but no key, or
+    ///   one that nobody will ever read again ([`LOST`]): a new key would not
+    ///   open it;
     /// - with [`codes::UNREADABLE`] when the key does not open the file, or
     ///   the file is damaged;
     /// - with [`codes::TOO_NEW`] when a newer version of the app wrote it;
     /// - with [`codes::BUSY`] while it is open, in this process at once and in
-    ///   another one after some seconds.
+    ///   another one after some seconds;
+    /// - with the error of `secrets` when the key cannot be read right now.
     pub async fn open(config: &ArchiveConfig, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<Self> {
         let dir = fs::create_dir_all(&config.dir).and_then(|()| config.dir.canonicalize());
         let claim = Claim::take(dir.map_err(|e| file_error("create the directory", &e))?)?;
@@ -171,8 +174,12 @@ impl SqlArchive {
 /// The key of the archive at `path`: the one in `secrets`, or a new one if
 /// there is neither a key nor an archive.
 async fn archive_key(path: &Path, name: &str, secrets: &dyn SecretStore, rng: &dyn Rng) -> Result<ArchiveKey> {
-    if let Some(secret) = secrets.get(name).await? {
-        return ArchiveKey::from_secret(secret);
+    match secrets.get(name).await {
+        Ok(Some(secret)) => return ArchiveKey::from_secret(secret),
+        Ok(None) => {}
+        // It is gone just the same.
+        Err(e) if e.code == LOST => {}
+        Err(e) => return Err(e),
     }
     match fs::metadata(path) {
         Ok(file) if file.len() > 0 => {

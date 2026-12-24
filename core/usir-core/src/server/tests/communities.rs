@@ -55,14 +55,16 @@ async fn a_community_is_described_by_others() {
     };
     assert_eq!(api.preview_community(&book_club()).await.unwrap(), expected);
 
-    let mut closing = preview();
-    closing["dissolves_ts"] = json!(1_798_070_400_000_i64);
-    let (_server, api) = answering(closing).await;
-    let expected = CommunityPreview {
-        dissolves: Some(Timestamp::from_millis(1_798_070_400_000)),
-        ..expected
-    };
-    assert_eq!(api.preview_community(&book_club()).await.unwrap(), expected);
+    for (said, dissolves) in [
+        (1_798_070_400_000, Timestamp::from_millis(1_798_070_400_000)),
+        (i64::MAX, Timestamp::LAST_DATE),
+    ] {
+        let mut closing = preview();
+        closing["dissolves_ts"] = json!(said);
+        let (_server, api) = answering(closing).await;
+        let shown = api.preview_community(&book_club()).await.unwrap();
+        assert_eq!(shown.dissolves, Some(dissolves));
+    }
 
     let mut odd = preview();
     odd["name"] = json!(format!("\u{1b}[1mBooks\n{}", "\u{4e66}".repeat(100)));
@@ -194,6 +196,7 @@ async fn unusable_entries_of_the_directory_are_left_out() {
     odd["description"] = json!(" \n ");
     odd["avatar"] = json!("mxc://other.example.org/../abc");
     odd["tags"] = json!(["1", "", "\u{7}", "2", "t".repeat(40), "4", "5", "6"]);
+    odd["updated_ts"] = json!(i64::MAX);
     let mut items = vec![card("Good"), odd];
     for (field, value) in [
         ("server_name", json!("no server")),
@@ -236,6 +239,7 @@ async fn unusable_entries_of_the_directory_are_left_out() {
     assert_eq!((good.join_mode, good.member_count), (JoinMode::Open, 12));
     assert_eq!(good.updated, Timestamp::from_millis(DATE_MS));
     assert_eq!((&odd.description, &odd.avatar), (&None, &None));
+    assert_eq!(odd.updated, Timestamp::LAST_DATE);
     assert_eq!(odd.tags, ["1", "2", &"t".repeat(32), "4", "5"]);
 
     api.search_directory(&DirectoryQuery::default()).await.unwrap();
@@ -280,6 +284,7 @@ async fn files_belong_to_accounts() {
     let mut unsent = file("unsent");
     unsent["event_id"] = json!("not one");
     unsent["channel_key"] = Value::Null;
+    unsent["ts"] = json!(i64::MIN);
     let mut files = vec![file("good"), unsent];
     for (field, value) in [
         ("mxc_uri", json!("https://example.org/abc")),
@@ -308,6 +313,8 @@ async fn files_belong_to_accounts() {
         .map(|file| file.event_id.as_ref().map(|id| id.as_str()))
         .collect();
     assert_eq!(event_ids, [Some("$event"), None]);
+    let uploaded: Vec<_> = media.files.iter().map(|file| file.uploaded).collect();
+    assert_eq!(uploaded, [Timestamp::from_millis(DATE_MS), Timestamp::UNIX_EPOCH]);
     let [member] = &media.members[..] else {
         panic!("one member, not {:?}", media.members);
     };
@@ -382,6 +389,9 @@ async fn a_listing_has_a_state_and_the_reason_of_a_refusal() {
         answered: Some(Timestamp::from_millis(DATE_MS)),
     };
     assert_eq!(status(refused).await, expected);
+    let shown = status(json!({ "v": 1, "state": "taken", "since_ts": i64::MAX, "answered_ts": i64::MIN })).await;
+    let limits = [Timestamp::LAST_DATE, Timestamp::UNIX_EPOCH].map(Some);
+    assert_eq!([shown.since, shown.answered], limits);
 
     let refused = |reason| json!({ "v": 1, "state": "refused", "reason": reason });
     let cases = [

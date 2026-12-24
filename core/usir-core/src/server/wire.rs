@@ -152,7 +152,7 @@ fn announcement(value: Value) -> Option<Announcement> {
     let title = wire.title.map(|title| plain(&title, MAX_TITLE_CHARS, |_| false));
     Some(Announcement {
         id: wire.id,
-        updated: Timestamp::from_millis(wire.ts),
+        updated: Timestamp::said_by_server(wire.ts),
         title: title.filter(|title| !title.is_empty()),
         body: plain(&wire.body, MAX_BODY_CHARS, |c| c == '\n' || c == '\t'),
         language: wire.lang.filter(is_tag),
@@ -355,9 +355,9 @@ impl Wire<LoginGuard> for Guard {
         Ok(LoginGuard {
             available: self.available,
             enabled: self.enabled,
-            set: self.set_ts.map(Timestamp::from_millis),
+            set: self.set_ts.map(Timestamp::said_by_server),
             wrong_attempts: self.wrong_attempts,
-            last_wrong: self.last_wrong_ts.map(Timestamp::from_millis),
+            last_wrong: self.last_wrong_ts.map(Timestamp::said_by_server),
         })
     }
 }

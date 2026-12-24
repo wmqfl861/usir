@@ -122,8 +122,9 @@ pub(super) struct AtWork {
     /// No sync has ended yet.
     is_first: bool,
     /// Whether devices of the account have come or gone since the last
-    /// [`Contact`].
+    /// [`Contact`], and whether the user has come back.
     has_devices: bool,
+    has_returned: bool,
     clock: Arc<dyn Clock>,
 }
 
@@ -292,6 +293,7 @@ impl AtWork {
             to_channels,
             is_first: true,
             has_devices: false,
+            has_returned: false,
             clock: clock.clone(),
             modules: Modules {
                 user_id,
@@ -353,13 +355,20 @@ impl AtWork {
         }
     }
 
+    /// The user has come back to the app, or the phone has another network.
+    pub(super) fn phone_is_back(&mut self) {
+        self.has_returned = true;
+    }
+
     /// The server is there, and everything up to now is here: what waits for
     /// that can go on.
     pub(super) fn connected(&mut self) {
         let has_devices = std::mem::take(&mut self.has_devices);
+        let has_returned = std::mem::take(&mut self.has_returned);
         self.modules.contact.send_modify(|contact| {
             contact.times += 1;
             contact.changes += u64::from(has_devices);
+            contact.returns += u64::from(has_returned);
         });
     }
 
