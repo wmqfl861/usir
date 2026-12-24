@@ -50,7 +50,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #933）。做法
 - `usir_core::Online` 每次登录做一套模块（`core/usir-core/src/online/modules.rs`）：身份，私聊（连同手机之间的直连和自己服务器的中继），社群，存档，服务器的介绍。登录结束时全部停下，放开存档。等待接管的新手机只有身份在运行。社群到了时间要做的事，只在 App 开在前台、有网络时做。
 - 别的代码怎样用（`online/present.rs`）：`online.with` 调一次，`online.follow` 一直看着，退出、换账号时流不断。C1 的流经 `Core::forward` 交给界面。
 - C1 的 `PushApi::place_of`、`PushApi::badge` 和 `SettingsApi::server` 是真的了（`online/notices.rs`、`online/own_server.rs`）。
-- `online.rest()` 让全部停下、再接着做，WP4 的面对面迁移和导入备份文件用它。
+- `online/rest.rs` 让全部停下、再接着做，WP4 的导入备份文件（`online/importing.rs`）和面对面迁移（`online/moving.rs`）用它。
 - 测试：`core/usir-core/src/online/tests/modules.rs`（假服务器，用手拨的钟，模块都是真的），`core/usir-core/tests/devserver/apps.rs`（两个完整的 App 各在一台真的开发服务器上：请求私聊，互发消息，一起进一个社群，一方关掉再打开），`core/usir-ffi/src/session.rs` 经 C1 走一遍。
 - 还没有接上的：C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
 

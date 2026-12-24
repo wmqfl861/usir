@@ -361,15 +361,15 @@ async fn a_backup_goes_into_the_account() {
     let stopped = file.import_into_account(false).await.unwrap();
     stopped.cancel().await.unwrap();
     assert_eq!(stopped.wait().await.unwrap_err().kind, ErrorKind::Cancelled);
-    // Also while it waits, because something else has everything rest.
-    let rest = new.core.online.rest();
-    let stops = world.meanwhile(Duration::from_millis(100), rest.stop());
-    stops.await.unwrap();
+    // Also while it waits, because the system has suspended the app.
+    new.core.set_foreground(false);
+    let rests = new.core.online.rest_in_background();
+    world.meanwhile(Duration::from_millis(100), rests).await;
     let waits = file.import_into_account(true).await.unwrap();
     SystemClock.sleep(Duration::from_millis(200)).await;
     waits.cancel().await.unwrap();
     assert_eq!(waits.wait().await.unwrap_err().kind, ErrorKind::Cancelled);
-    rest.go_on().await;
+    new.core.set_foreground(true);
     let task = file.import_into_account(false).await.unwrap();
     assert_eq!(task.wait().await.unwrap(), exported);
     let list = new.list().shows(|list| !list.is_empty()).await;

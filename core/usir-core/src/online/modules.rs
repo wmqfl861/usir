@@ -55,10 +55,10 @@ const LONGEST_READ_AGAIN: Duration = Duration::from_secs(60 * 60);
 
 /// What works for one login of this phone. A clone is the same.
 ///
-/// Once the login is over, or while everything rests
-/// ([`Online::rest`](super::Online::rest)), the calls fail and the streams
-/// end. Nobody should keep it for longer than that: it holds the archive
-/// open. So there is [`Online::with`](super::Online::with) for a call, and
+/// Once the login is over, or while everything rests, as while a backup comes
+/// in, the calls fail and the streams end. Nobody should keep it for longer
+/// than that: it holds the archive open. So there is
+/// [`Online::with`](super::Online::with) for a call, and
 /// [`Online::follow`](super::Online::follow) for whatever goes on.
 #[derive(Clone)]
 pub struct Modules {

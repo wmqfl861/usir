@@ -51,17 +51,24 @@ impl Online {
     }
 }
 
-async fn room_keys(modules: Modules, mut connection: watch::Receiver<Connection>) -> Result<Option<u64>> {
+async fn room_keys(modules: Modules, connection: watch::Receiver<Connection>) -> Result<Option<u64>> {
     let identity = &modules.identity;
     match identity.restore_room_keys().await {
         // This phone has only just logged in.
         Err(error) if error.code == codes::NOT_SYNCED => {}
         restored => return restored,
     }
+    connected(connection).await?;
+    identity.restore_room_keys().await
+}
+
+/// Waits until this phone has synced. Fails with `Network` when it has tried,
+/// and does not reach the server.
+pub(super) async fn connected(mut connection: watch::Receiver<Connection>) -> Result<()> {
     let has_tried = |now: &Connection| !matches!(now, Connection::Idle | Connection::Connecting);
     let connected = connection.wait_for(has_tried).await;
     match connected.is_ok_and(|now| *now == Connection::Connected) {
-        true => identity.restore_room_keys().await,
+        true => Ok(()),
         false => Err(UsirError::network("this phone does not reach the server")),
     }
 }

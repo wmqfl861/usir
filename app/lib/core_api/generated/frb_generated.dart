@@ -28413,9 +28413,15 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   );
 
   /// On the new phone: waits for the old one, which scans the QR code this
-  /// gives ([`MigrationState::ShowQrCode`]). Fails with
-  /// `USIR_CLIENT_INVALID_INPUT` when the account is not being taken over
-  /// by this phone (`SessionPhase::TakeoverPending`).
+  /// gives ([`MigrationState::ShowQrCode`]). Returns once the server knows
+  /// this phone, which it does after the first sync: only then can it tell
+  /// the old one which phone this is. Fails with `Network` when this phone
+  /// does not reach it, and with `USIR_CLIENT_INVALID_INPUT` when the
+  /// account is not being taken over by this phone
+  /// (`SessionPhase::TakeoverPending`).
+  ///
+  /// While the data comes in, everything else of the account rests here, as
+  /// with [`BackupFile::import_into_account`].
   Future<Migration> receiveFromOldPhone() => RustLib.instance.api
       .crateApiBackupBackupApiReceiveFromOldPhone(that: this);
 
@@ -28452,7 +28458,18 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   /// hands. It adds that nobody else ever has a reason to have the user
   /// scan a code here, such as to call off a login: they want all of the
   /// messages. Then it asks. Fails with
-  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`.
+  /// `USIR_BACKUP_MIGRATION_OTHER_PHONE`, and with `Network` when the server
+  /// does not say which phone is taking the account over.
+  ///
+  /// While it runs everything else of the account rests on this phone, and
+  /// once the new one has everything ([`MigrationState::Done`]) it goes on
+  /// resting, whether the app keeps the [`Migration`] or not: what this
+  /// phone sent or received now, the new one would never know of. The
+  /// connection stays `Connecting`, and whatever needs the server fails
+  /// with `USIR_CLIENT_CLOSED`. So the app has the user go on with the new
+  /// phone. That ends when the new phone has the account, which logs this
+  /// one out, or when it does not take it over any more: then everything
+  /// goes on here within half a minute.
   Future<Migration> sendToNewPhone({required String link}) => RustLib
       .instance
       .api
@@ -29870,7 +29887,8 @@ class MigrationImpl extends RustOpaque implements Migration {
   Future<bool> enterNumbers({required String digits}) => RustLib.instance.api
       .crateApiBackupMigrationEnterNumbers(that: this, digits: digits);
 
-  /// Where it stands: the current state first, then every change. Ends
+  /// Where it stands: the current state first, then every change; on the
+  /// new phone it begins with the QR code, as soon as there is one. Ends
   /// after [`MigrationState::Done`] or [`MigrationState::Failed`].
   Stream<MigrationState> states() =>
       RustLib.instance.api.crateApiBackupMigrationStates(that: this);

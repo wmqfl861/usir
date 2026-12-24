@@ -555,8 +555,12 @@ impl UsirApp {
                 let verify = |modules| contacts::verify_in_person(modules, contact, user_id, scanned);
                 online.with(verify).await
             }
-            // It needs the account, which is not wired in yet.
-            Step::Migrate(_) => Err(UsirError::unsupported("moving to a new phone is not implemented yet")),
+            Step::Migrate(code) => {
+                self.core.online.check_new_phone(&code).await?;
+                Ok(LinkTarget::Migration {
+                    device_id: code.device_id().to_owned(),
+                })
+            }
             Step::LoginCallback(callback) => Ok(match self.core.logins.service_answered(callback)? {
                 Some(ServiceAnswer { email }) => LinkTarget::LoginCallback { email },
                 None => LinkTarget::NotHere {
