@@ -33,7 +33,8 @@ const RECOVERY_RECORD: &str = "recovery";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Recovery {
-    /// Nothing, or something that does not bring back all of them.
+    /// Nothing, or for a device that has them something that does not bring
+    /// back all of them: only setting it again helps.
     Missing,
     /// A recovery key.
     Key,
@@ -140,12 +141,16 @@ impl DeviceIdentity {
 
     /// What the server shows.
     async fn shown_recovery(&self) -> Result<Recovery> {
-        Ok(match self.crypto.recovery_state().await? {
-            RecoveryState::Enabled if self.crypto.recovery_takes_passphrase().await? => Recovery::Password,
-            RecoveryState::Enabled => Recovery::Key,
-            // What is there does not bring everything back, and only setting
-            // it again helps.
-            RecoveryState::Disabled | RecoveryState::Incomplete => Recovery::Missing,
+        let brings_them_back = match self.crypto.recovery_state().await? {
+            RecoveryState::Enabled => true,
+            // On a new phone it brings back all but the messages from before.
+            RecoveryState::WithoutKeyBackup => self.held_identity().await?.is_none(),
+            RecoveryState::Disabled | RecoveryState::Incomplete => false,
+        };
+        Ok(match brings_them_back {
+            true if self.crypto.recovery_takes_passphrase().await? => Recovery::Password,
+            true => Recovery::Key,
+            false => Recovery::Missing,
         })
     }
 
@@ -193,20 +198,24 @@ impl DeviceIdentity {
         if self.finish_reset_with(&secret).await? {
             return Ok(());
         }
-        self.replace_recovery(&secret).await
+        self.replace_recovery(&secret).await.map(drop)
     }
 
-    /// Has `secret` recover the account, and nothing else.
-    pub(super) async fn replace_recovery(&self, secret: &RecoverySecret) -> Result<()> {
+    /// Has `secret` recover the account, and nothing else. Whoever calls this
+    /// holds the lock `recovering`. Gives what this device got from there: it
+    /// lacks the key backup when a new one had to take its place.
+    pub(super) async fn replace_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         self.begin_setting().await?;
-        self.put_under(secret)
+        let outcome = self
+            .put_under(secret)
             .await
             .map_err(|error| match error.code.as_str() {
                 // The server shows another identity by now.
                 matrix_codes::CROSS_SIGNING_KEYS_MISSING | matrix_codes::CROSS_SIGNING_MISMATCH => not_held(),
                 _ => error,
             })?;
-        self.keep_that_it_recovers(secret).await
+        self.keep_that_it_recovers(secret).await?;
+        Ok(outcome)
     }
 
     /// Keeps that `secret` brings everything back.
@@ -253,16 +262,17 @@ impl DeviceIdentity {
     }
 
     /// Has `secret`, and nothing else, open all that a new phone needs.
-    async fn put_under(&self, secret: &RecoverySecret) -> Result<()> {
+    async fn put_under(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
         let key = RecoverySecret::Key(self.crypto.enable_recovery(secret).await?);
         // That leaves the record key where it was, for the one from before.
         self.put_record_key_under(&key).await?;
         // Only when it lacks the key of the backup: a new backup has none of
         // the room keys that this device never had.
-        if self.crypto.recover(&key).await? == RecoveryOutcome::WithoutKeyBackup {
+        let outcome = self.crypto.recover(&key).await?;
+        if outcome == RecoveryOutcome::WithoutKeyBackup {
             self.crypto.reset_key_backup(&key).await?;
         }
-        Ok(())
+        Ok(outcome)
     }
 
     /// Has `secret` open the record key of the identity that this device

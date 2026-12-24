@@ -40,6 +40,7 @@ pub mod selfcheck;
 mod session;
 mod settings;
 mod task;
+mod verification;
 
 // Puts the functions into the library that Swift and Kotlin call without
 // Flutter.

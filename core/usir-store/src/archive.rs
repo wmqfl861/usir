@@ -635,9 +635,13 @@ fn message(
 
 /// Selects the message of the conversation `?1` that is the event `?2` but
 /// has another ID.
+///
+/// This query and [`stamped_query`] name their index: on its own SQLite takes
+/// every conversation for one of a few messages, and reads all of it.
 fn event_query() -> String {
     format!(
-        "SELECT {MESSAGE_COLUMNS} FROM archive_message WHERE conversation = ?1 AND event_id = ?2 AND event_id <> id"
+        "SELECT {MESSAGE_COLUMNS} FROM archive_message INDEXED BY archive_message_event
+         WHERE conversation = ?1 AND event_id = ?2 AND event_id <> id"
     )
 }
 
@@ -659,7 +663,7 @@ fn message_of_event(
 fn stamped_query() -> String {
     let stamp = "json_extract(content, '$.\"org.usir.local\".stamp')";
     format!(
-        "SELECT {MESSAGE_COLUMNS} FROM archive_message
+        "SELECT {MESSAGE_COLUMNS} FROM archive_message INDEXED BY archive_message_stamp
          WHERE conversation = ?1 AND {stamp} = ?2 AND {stamp} IS NOT NULL ORDER BY timestamp, id"
     )
 }
@@ -1263,10 +1267,11 @@ mod tests {
                     .unwrap()
                     .collect::<rusqlite::Result<_>>()
                     .unwrap();
-                assert!(!plan.is_empty(), "{sql}");
-                for step in plan {
-                    assert!(step.starts_with("SEARCH "), "{sql}: {step}");
-                }
+                assert!(plan.iter().all(|step| step.starts_with("SEARCH ")), "{sql}: {plan:?}");
+                // A parameter that does not lead to the rows only picks from
+                // those that are read anyway.
+                let leading = plan[0].matches('?').count();
+                assert_eq!(leading, explain.parameter_count(), "{sql}: {plan:?}");
             }
         });
     }

@@ -342,6 +342,11 @@ paths:
     note: api/security.rs 里联系人的身份和确认，和 open_link 的当面核对；怎样找到联系人用 WP5 的 chats.rs
   - pattern: core/usir-ffi/src/contacts/
     owner: wp4
+  - pattern: core/usir-ffi/src/verification.rs
+    owner: wp4
+    note: api/security.rs 里两部手机比对表情
+  - pattern: core/usir-ffi/src/verification/
+    owner: wp4
   - pattern: core/usir-ffi/src/session/tests/chats.rs
     owner: wp5
   - pattern: core/usir-ffi/src/conversation/
@@ -739,6 +744,8 @@ paths:
     note: 各工作包改自己负责的那几步
 
   # Protocol documents and threat models: one file per work package, named wpN-*.
+  - pattern: docs/protocol/wp2-*
+    owner: wp2
   - pattern: docs/protocol/wp4-*
     owner: wp4
   - pattern: docs/protocol/wp5-*

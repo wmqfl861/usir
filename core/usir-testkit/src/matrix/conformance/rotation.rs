@@ -241,7 +241,7 @@ pub async fn key_rotations_leave_only_what_is_new(harness: &dyn MatrixHarness) {
         harness.account_data(&alice, &description_type(&old_id)).await,
         Some(json!({}))
     );
-    assert_eq!(recovery_state(&alice).await, RecoveryState::Enabled);
+    assert_eq!(recovery_state(&phone).await, RecoveryState::Enabled);
     assert_eq!(
         crypto.finish_key_rotation(&new).await.expect("once again"),
         OldKeyBackups::Missing

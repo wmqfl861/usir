@@ -116,6 +116,20 @@ impl From<Exported> for TransferReport {
     }
 }
 
+/// What a phone has got back from the server: `room_keys` of them, or `None`
+/// when the server has none that this phone can open.
+pub(crate) fn restored(room_keys: Option<u64>) -> TransferReport {
+    TransferReport {
+        conversations: 0,
+        messages: 0,
+        message_keys: count(room_keys.unwrap_or(0)),
+        left_out: 0,
+        needs_update: false,
+        unsent: 0,
+        no_message_keys: room_keys.is_none(),
+    }
+}
+
 impl From<Imported> for MissingParts {
     fn from(imported: Imported) -> Self {
         Self {

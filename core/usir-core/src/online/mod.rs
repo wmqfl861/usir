@@ -30,6 +30,7 @@ mod present;
 mod profile;
 mod reset;
 mod rest;
+mod restoring;
 mod security;
 mod set_up;
 mod settings;
@@ -39,6 +40,7 @@ mod syncing;
 #[cfg(test)]
 mod tests;
 mod unstored;
+mod verifying;
 
 use std::sync::Arc;
 
@@ -61,6 +63,7 @@ pub use self::own_server::OwnServer;
 pub use self::present::{Kept, Present, changes_only};
 pub use self::profile::OwnProfile;
 use self::rest::Resting;
+pub use self::restoring::RoomKeys;
 use self::security::Found;
 pub use self::security::{Encryption, Security};
 pub use self::settings::{AccountSetting, AccountSettings, NotificationContent, Settings};

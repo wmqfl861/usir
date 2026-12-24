@@ -627,7 +627,10 @@ impl CryptoGateway for Keys {
     }
 
     async fn restore_room_keys_from_backup(&self) -> Result<u64> {
-        let restored = self.device.restore_room_keys_from_backup();
+        let restored = async {
+            self.network.arrives("restore_room_keys_from_backup").await;
+            self.device.restore_room_keys_from_backup().await
+        };
         self.network.request("restore_room_keys_from_backup", restored).await
     }
 

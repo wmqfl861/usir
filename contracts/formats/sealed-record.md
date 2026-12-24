@@ -31,7 +31,7 @@
 | 3 | 字段不多不少，`v` 是 1，`master_key` 和 `record_key` 是字符串 | `malformed` |
 | 4 | 两把密钥都严格解码成 32 字节：不带 `=`，不用另一种 base64 的字母，没用到的位是 0 | `bad_encoding` |
 
-不通过的，和主公钥不是自己持有的那一把的，都当作秘密存储里没有记录密钥，可以改写。只有 `unsupported_version` 不改写：那是更新的 App 写的。这台设备用自己存着的那把，没有就等（`USIR_SECURITY_RECORD_KEY_PENDING`），并请用户更新 App（`IdentityEvent::UpdateNeeded`，启动一次只说一次）。主公钥只拿来逐字节比较，不检查它是不是曲线上的点。
+不通过的，密文坏了、用对的密钥也解不开的，和主公钥不是自己持有的那一把的，都当作秘密存储里没有记录密钥，可以改写。只有 `unsupported_version` 不改写：那是更新的 App 写的。这台设备用自己存着的那把，没有就等（`USIR_SECURITY_RECORD_KEY_PENDING`），并请用户更新 App（`IdentityEvent::UpdateNeeded`，启动一次只说一次）。主公钥只拿来逐字节比较，不检查它是不是曲线上的点。
 
 恢复密钥、恢复密码和身份备份都能取回它。更换恢复密钥或恢复密码之后重新写入。
 
@@ -101,7 +101,7 @@
 
 | 情形 | 答什么 | 调用方 |
 | --- | --- | --- |
-| 本机没有存着能用的，也打不开秘密存储；本机不持有账号交叉签名的私钥；秘密存储里的那份是更新的 App 写的，本机又没有存着 | `USIR_SECURITY_RECORD_KEY_PENDING` | 等 `RecordKeyChanged` |
+| 本机没有存着能用的，也打不开秘密存储；本机不持有账号交叉签名的私钥；秘密存储里的那份是更新的 App 写的，或者密文坏了、还没有重写，本机又没有存着 | `USIR_SECURITY_RECORD_KEY_PENDING` | 等 `RecordKeyChanged` |
 | 密钥身份的设备连不上服务器，本机又没有存着 | 连不上服务器的那个错误 | 稍后重试 |
 | 账号没有记录密钥：密钥身份的设备读过秘密存储，里面没有，或者只有属于别的主公钥的；别的账号没有秘密存储（本机只看得出这一点） | `USIR_SECURITY_NO_RECORD_KEY` | 按没有记录处理：已有历史的私聊同样交 `Registration::Lost`，不当作第一次见到（见“解封”表后的说明） |
 

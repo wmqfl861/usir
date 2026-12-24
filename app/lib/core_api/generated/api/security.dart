@@ -15,7 +15,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'task.dart';
 part 'security.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `not_yet`, `waiting`
+// These functions are ignored because they are not marked as `pub`: `new`, `not_yet`, `waiting`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<DeviceVerification>>
@@ -29,7 +29,8 @@ abstract class DeviceVerification implements RustOpaqueInterface {
   Future<void> confirm({required bool same});
 
   /// Where it stands: the current state first, then every change. Ends
-  /// after [`VerificationState::Done`] or [`VerificationState::Ended`].
+  /// after [`VerificationState::Done`] or [`VerificationState::Ended`]. The
+  /// app listens from the start: the phones do not get to the end without.
   Stream<VerificationState> states();
 }
 
@@ -737,7 +738,10 @@ enum RecoveryState {
   /// user to [`SecurityApi::set_recovery`] when they start, and
   /// [`SecurityAlert::RecoveryMissing`] reminds them later: without it, and
   /// without the old phone or a backup file, nobody can bring the messages
-  /// back.
+  /// back. On a phone that has the encryption keys it can also be that the
+  /// recovery key or password does not bring back everything any more, for
+  /// example because the server has lost the backup of the message keys.
+  /// Setting one again repairs that.
   missing,
 
   /// The recovery key.
@@ -950,13 +954,16 @@ sealed class VerificationState with _$VerificationState {
   const factory VerificationState.waiting() = VerificationState_Waiting;
 
   /// Both phones show these seven emoji, in this order. The user compares
-  /// them and answers with [`DeviceVerification::confirm`].
+  /// them and answers with [`DeviceVerification::confirm`], on both and
+  /// within about a minute.
   const factory VerificationState.compare({
     /// The emoji.
     required List<VerificationEmoji> emoji,
   }) = VerificationState_Compare;
 
-  /// The user confirmed here, and the other phone has not yet.
+  /// The user confirmed here, and the other phone has not yet, or the keys
+  /// are on their way. The app keeps the page open on both phones until
+  /// this changes.
   const factory VerificationState.waitingForOther() =
       VerificationState_WaitingForOther;
 
@@ -965,11 +972,12 @@ sealed class VerificationState with _$VerificationState {
   /// `BackupApi::restore_from_server` and no recovery key.
   const factory VerificationState.done() = VerificationState_Done;
 
-  /// Ended without a result: the user said on one of the phones that the
-  /// emoji differ, one of them cancelled, or it took too long. After
-  /// different emoji the app warns: somebody may be in between.
+  /// Ended without a result: the two phones do not have the same, one of
+  /// them cancelled or declined, or it took too long.
   const factory VerificationState.ended({
-    /// The user said that the emoji differ.
+    /// The user said on one of the phones that the emoji differ, or the
+    /// keys that came are not those that the emoji stand for. The app
+    /// warns: somebody may be in between.
     required bool differed,
   }) = VerificationState_Ended;
 }

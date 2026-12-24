@@ -1005,23 +1005,21 @@ impl Server {
         key.is_some_and(|(_, description)| description.get("passphrase").is_some())
     }
 
-    pub(super) fn recovery_state(&self, user: &UserId) -> RecoveryState {
+    pub(super) fn recovery_state(&self, user: &UserId, device: &DeviceId) -> RecoveryState {
         let Some((key_id, _)) = self.usable_default_key(user) else {
             return RecoveryState::Disabled;
         };
-        let mut needed: Vec<&str> = CROSS_SIGNING.to_vec();
-        if self
-            .accounts
-            .get(user)
-            .is_some_and(|account| account.key_backups.current().is_some())
-        {
-            needed.push(BACKUP);
+        let has = |name| self.copies(user, name).contains_key(&key_id);
+        if !CROSS_SIGNING.into_iter().all(has) {
+            return RecoveryState::Incomplete;
         }
-        if needed.iter().all(|name| self.copies(user, name).contains_key(&key_id)) {
-            RecoveryState::Enabled
-        } else {
-            RecoveryState::Incomplete
+        let account = self.accounts.get(user);
+        let has_backup = account.is_some_and(|account| account.key_backups.current().is_some());
+        let backs_up = self.held_backup_key(user, device).is_some();
+        if !has_backup || !backs_up && self.held_cross_signing_keys(user, device).is_some() || !has(BACKUP) {
+            return RecoveryState::WithoutKeyBackup;
         }
+        RecoveryState::Enabled
     }
 
     pub(super) fn enable_recovery(

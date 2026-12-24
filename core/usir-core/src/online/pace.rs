@@ -131,6 +131,7 @@ mod tests {
             times: 3,
             changes: 2,
             returns: 1,
+            restores: 0,
         };
         let mut pace = Pace::new(NOW, Contact::default());
         pace.done(&outcome, NOW, here);

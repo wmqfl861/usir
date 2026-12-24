@@ -43,6 +43,7 @@ from usir_synapse.common.migrations import migrate, package_migrations
 from usir_synapse.common.service import HttpSender, set_up_service_account
 from usir_synapse.common.state import StateStore
 from usir_synapse.common.visits import forget_visits
+from usir_synapse.common.wakeups import Wakeups
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ class UsirModule:
         self._lost_rooms = LostRooms(self.ctx)
         self._lost_rooms.install()
         forget_visits(self.ctx)
+        self._wakeups = Wakeups(self.ctx)
+        self._wakeups.install()
         self.started = api.run_as_background_process("usir_start", self.start)
 
     @staticmethod

@@ -9,15 +9,13 @@ use usir_types::crypto::RecoverySecret;
 use usir_types::identity::codes;
 use usir_types::{Archive, ErrorKind, SecretBytes, SecretStore};
 
-use super::modules::{SECOND, takes};
+use super::modules::{PASSWORD, SECOND, takes};
 use super::*;
 use crate::SystemClock;
 use crate::test_phone::{BOB, KEY_NAME, keys_phone};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = HOUR.saturating_mul(24);
-
-const PASSWORD: &str = "correct horse battery";
 
 /// What the app has heard of how safe the account is, all of it.
 pub(super) struct Heard(Arc<Mutex<Vec<Security>>>);

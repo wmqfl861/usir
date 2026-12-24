@@ -7,8 +7,9 @@
 //! Apple, Matrix devices that log in with the result, and communities on this
 //! server and on the second one. And the account on a phone ([`account`]) and
 //! its sync loop ([`online`]), and signing up and in with a key identity
-//! ([`keys`]), and starting over with a new encryption identity ([`reset`]),
-//! with that server, and whole apps ([`apps`], [`channels`]) with both.
+//! ([`keys`]), starting over with a new encryption identity ([`reset`]) and
+//! getting the old one back on a new phone ([`restoring`]), with that server,
+//! and whole apps ([`apps`], [`channels`]) with both.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -22,6 +23,7 @@ mod channels;
 mod keys;
 mod online;
 mod reset;
+mod restoring;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};

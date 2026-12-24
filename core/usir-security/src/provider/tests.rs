@@ -34,6 +34,7 @@ mod moving;
 mod network;
 mod recovering;
 mod resetting;
+mod restoring;
 mod setting_up;
 mod standing;
 mod verifying;

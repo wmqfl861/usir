@@ -3,7 +3,6 @@
 //! A new encryption identity for the account, while everything else goes on.
 
 use usir_security::provider::{Concern, Recovery, SetUp};
-use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
 use usir_types::error::codes as error_codes;
 use usir_types::identity::{DeclarationStatus, codes};
 use usir_types::matrix::codes as matrix_codes;
@@ -59,8 +58,7 @@ impl App {
         let new = Self::open(world, Phone::new(world)).await;
         world.log_in(&new.account, ALICE).await.unwrap();
         new.shows(Connection::Connected).await;
-        let secret = RecoveryPassphrase::new(secret.to_owned()).unwrap();
-        new.recover(&RecoverySecret::Passphrase(secret)).await;
+        new.recover(secret).await;
         assert_eq!(new.holds().await, self.holds().await);
     }
 }

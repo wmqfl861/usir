@@ -13,6 +13,8 @@ use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::SeededRng;
 use usir_types::archive::{ConversationRecord, MessageRecord, Mutation};
 use usir_types::error::codes;
+use usir_types::identity::codes as identity_codes;
+use usir_types::matrix::codes as matrix_codes;
 use usir_types::{Clock as _, ErrorKind, MessageId, Rng, RoomId, UserId};
 
 use super::*;
@@ -21,6 +23,7 @@ use crate::api::chats::ChatState;
 use crate::api::communities::{CommunitiesApi, NewCommunity};
 use crate::api::community::JoinMode;
 use crate::api::conversation::{NewContent, NewMessage, WindowStart};
+use crate::api::security::SecurityApi;
 use crate::communities;
 use crate::session::tests::chats::{by_id, request};
 use crate::session::tests::{Phone, World, cache};
@@ -365,6 +368,59 @@ async fn the_contacts_are_written_between_the_words_of_the_app() {
         .export_contacts(nobody.file("contacts.txt"), words())
         .await;
     assert_eq!(refused.unwrap_err().code, codes::NO_SESSION);
+}
+
+/// The user types on a new phone what they had set on the old one.
+#[tokio::test]
+async fn the_server_gives_back_the_keys() {
+    let world = World::new();
+    let [old, _bob] = talk(&world).await;
+    let security = SecurityApi::new(old.core.clone());
+    security.set_recovery(PASSWORD.to_owned()).await.unwrap();
+    let user = UserId::new(old.core.user_id().unwrap());
+    let backup = || world.matrix.key_backup(&user, None).unwrap();
+    let chat = old.list().shows(|list| !list.is_empty()).await[0].chat_id.clone();
+    old.send(&chat, "How are you?").await;
+    let has_key = async {
+        while backup().count == 0 {
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
+    };
+    world.meanwhile(Duration::from_millis(100), has_key).await;
+
+    let new = world.phone().await;
+    let restore = async |secret: Option<&str>| {
+        let secret = secret.map(str::to_owned);
+        new.backup().restore_from_server(secret).await
+    };
+    assert_eq!(code(restore(None).await), codes::NO_SESSION);
+    new.log_in(&world, "alice@mail.test").await;
+    assert_eq!(code(restore(None).await), identity_codes::CROSS_SIGNING_NOT_HELD);
+    let wrong = restore(Some("a boat on another lake")).await;
+    assert_eq!(code(wrong), matrix_codes::RECOVERY_SECRET_WRONG);
+
+    let stopped = restore(Some(PASSWORD)).await.unwrap();
+    stopped.cancel().await.unwrap();
+    assert_eq!(stopped.wait().await.unwrap_err().kind, ErrorKind::Cancelled);
+    let report = async || restore(None).await.unwrap().wait().await.unwrap();
+    let back = TransferReport {
+        conversations: 0,
+        messages: 0,
+        message_keys: 1,
+        left_out: 0,
+        needs_update: false,
+        unsent: 0,
+        no_message_keys: false,
+    };
+    assert_eq!(report().await, back);
+
+    world.matrix.delete_key_backup(&user, &backup().version).unwrap();
+    let none = TransferReport {
+        message_keys: 0,
+        no_message_keys: true,
+        ..back
+    };
+    assert_eq!(report().await, none);
 }
 
 #[tokio::test]

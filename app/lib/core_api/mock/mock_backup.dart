@@ -648,8 +648,8 @@ class MockBackupApi with MockOpaque implements BackupApi {
     return _transfer(() {
       phone.updateSecurity(encryption: EncryptionState.ready);
       return TransferReport(
-        conversations: mockTransferReport.conversations,
-        // They come as the app opens the conversations.
+        // The messages come as the app opens the conversations.
+        conversations: 0,
         messages: 0,
         messageKeys: noMessageKeys ? 0 : mockTransferReport.messageKeys,
         leftOut: 0,
