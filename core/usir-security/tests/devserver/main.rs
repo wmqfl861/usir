@@ -279,7 +279,7 @@ impl World {
             dir: dir("archive"),
             key_name: "archive".to_owned(),
         };
-        let archive = SqlArchive::open(&archive, &*secrets, &*rng()).await;
+        let archive = SqlArchive::open(&archive, &*secrets, rng()).await;
         let archive = Arc::new(archive.expect("a new archive"));
         Phone::open(server.clone(), (config, store_key), secrets, archive).await
     }

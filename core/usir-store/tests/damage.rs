@@ -236,7 +236,9 @@ async fn write_until_killed(config: ArchiveConfig, key: &str) {
         .map(|n| u8::from_str_radix(&key[2 * n..2 * n + 2], 16).unwrap())
         .collect();
     keys.put(&config.key_name, SecretBytes::new(key)).await.unwrap();
-    let archive = SqlArchive::open(&config, &keys, &SeededRng::new(1)).await.unwrap();
+    let archive = SqlArchive::open(&config, &keys, Arc::new(SeededRng::new(1)))
+        .await
+        .unwrap();
     let c = ConversationId::new("c");
     let body = "long enough for the log to move into the file now and then ".repeat(100);
     for number in archive.unread(&c).await.unwrap() + 1.. {

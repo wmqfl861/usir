@@ -7,6 +7,8 @@
 //! and a harness that opens a new, empty archive for every case. A new case
 //! is an `async fn` here plus its name in the macro.
 
+mod files;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -17,6 +19,8 @@ use usir_types::archive::{
     codes, draft_record,
 };
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Timestamp, UserId};
+
+pub use self::files::*;
 
 /// Opens archives for the suite.
 #[async_trait]
@@ -49,6 +53,17 @@ macro_rules! archive_conformance_tests {
             imports_add_only_what_is_missing,
             imports_skip_what_does_not_belong,
             imports_know_a_message_by_its_event,
+            files_are_read_from_anywhere,
+            files_belong_to_nothing_at_first,
+            files_need_a_message,
+            files_take_the_place_of_others,
+            files_go_with_their_message,
+            files_go_on_from_where_they_broke_off,
+            files_are_cleared_by_their_role,
+            files_have_notes,
+            copies_go_the_oldest_first,
+            files_take_space,
+            files_change_their_message,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

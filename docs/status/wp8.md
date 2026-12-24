@@ -28,6 +28,7 @@
   - 哪些会话正开着（`on_screen.rs`）：打开页面时记下，离开时去掉。推送来的消息在正看着的会话里，WP9 就不弹通知（`Core::is_on_screen`）。
   - 文字里 @ 的人在哪几个字上（`mentions.rs`）：约定是 `contracts/events/community/field.org.usir.mentions.schema.json`。
   - 私聊那一半是 WP5 写的（`chat.rs`），接的是同样两个接口（`Timeline` 和 `Backend`）。频道里还在等 WP3 的是发送、撤回、删除，免打扰和附件；接上以前答 `Unsupported`。转发到频道、转发图片和文件跟着它们接上。
+- 图片、语音和文件在手机上怎样存，`core/usir-store/`（存档本身是 WP3 的，这一块商定由 WP8 写，ADR 0038）：每个文件一把密钥，内容加密放在存档的目录里，属于哪条消息、还差哪一步、每个会话占了多少空间记在存档的数据库里；跟着消息、会话和清理一起删，断了可以接着写。写和删在单独的线程上，写着大文件也不耽误收消息（[验证 08](../verification/08-local-archive.md)）。上传、下载和界面还没有接上。
 - 会话页 `app/lib/features/conversation/`，私聊和频道共用，对着 Mock 核心：
   - 两头都能长、中间内容变动时画面不跳的消息列表（`anchored_list.dart`），一万条消息时只建屏幕上的那几十行。消息按窗口取，快到头时提前取，取不到时点一下再试（`loaded_window.dart`）。
   - 日期线、新消息的线、同一个人连着发的几条算一组等规则（`timeline.dart`）。断网期间来的消息太多、手机上缺了一段时，线先画在缺口上面，缺的取来以后画在第一条没读过的上面，在屏幕上的位置不动；还没有取来、没有人看到过的，不会跟着下面的算成已读。
@@ -108,7 +109,7 @@
 ## 下一步
 
 - 把这些页面接到真实的核心库上：社群和私聊的页面已经对着两台开发服务器走过一遍，走过的写成了自动的测试（见下面的“已经达到的验收标准”）。还没有接上的是频道里的发送、撤回和删除，附件，免打扰，换头像，接上一处走一处。
-- 附件整块（手机上怎样存、上传、下载、图片处理、头像、存储空间）由 WP8 写，WP3 审，做法见 [ADR 0038](../adr/0038-files-of-messages.md)。先定接口，再依次是：手机上加密存放；从服务器下载，频道里别人发的看得到；图片处理和上传，和 WP3 的发送队列接上；头像和存储空间的统计、清理。
+- 附件整块（手机上怎样存、上传、下载、图片处理、头像、存储空间）由 WP8 写，WP3 审，做法见 [ADR 0038](../adr/0038-files-of-messages.md)。接口（#1153）和手机上的加密存放（#1182）做完了。接着依次是：从服务器下载，频道里别人发的看得到；图片处理和上传，和 WP3 的发送队列接上；头像，存储空间的统计和清理，删了以后把空间还给手机。
 - 两个人的场景接着走到频道里互相发消息：先是文字，再是图片；私聊里的图片等上传接上。
 
 ## 已经达到的验收标准
@@ -121,6 +122,7 @@
 - 图片默认发压缩图，可以选择发原图；经中继和经服务器发送的文件，发送之前写明上限，超过时不发：`app/test/features/conversation/attachments_test.dart`。
 - 文件可以用别的 App 打开、另存到手机，图片可以存进相册：`app/test/features/conversation/outside_test.dart`、`app/test/features/communities/group_files_test.dart`。
 - 语音录好才发送，可以取消，播放时显示进度：`app/test/features/conversation/voice_test.dart`。麦克风和扬声器要在真机上看，见下面的“要在真机上看的”。
+- 图片、语音和文件在手机上加密存放，从存储里看不出内容、名字和密钥；断在哪一步都不丢说过写完的，也不留下没人要的：`core/usir-store/tests/files.rs`、`core/usir-store/src/chunks.rs`、`core/usir-store/tests/like_memory.rs`。
 - 八种发送状态和三种传送方式在界面上可以区分：`app/test/features/conversation/conversation_pictures_test.dart`。
 - 传送设置四种组合下的界面：询问，等待并说明原因，或者不询问：`app/test/features/conversation/conversation_view_test.dart`。
 - 对方不在线时可以叫对方上线，发之前写明提醒里有什么、经过哪里；一小时里次数用完了也写明：`app/test/features/conversation/conversation_view_test.dart`、`app/test/features/messages/private_chat_page_test.dart`。

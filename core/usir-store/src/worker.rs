@@ -1,42 +1,67 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Threads that own SQLite connections. SQLite blocks, so its calls never
-//! run on the caller's executor.
+//! Threads that wait for the disk, most of them with an SQLite connection of
+//! their own. Whatever blocks never runs on the caller's executor.
 
 use std::convert::Infallible;
+use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use futures::channel::oneshot;
-use rusqlite::Connection;
 use usir_types::archive::codes;
 use usir_types::{Result, UsirError};
 
-/// Answers whether the connection is spent: one damaged page in the file,
-/// and SQLCipher refuses every page on that connection from then on.
-type Job = Box<dyn FnOnce(&mut Connection) -> bool + Send>;
+/// Answers whether what the thread works with is spent: one damaged page in
+/// the file, and SQLCipher refuses every page on that connection from then on.
+type Job<C> = Box<dyn FnOnce(&mut C) -> bool + Send>;
 
-/// Threads that take jobs from one queue, each with a connection of its own.
-pub(crate) struct Workers {
-    /// `None` only while dropping.
-    jobs: Option<Sender<Job>>,
+/// Threads that take jobs from one queue, each with a connection of its own,
+/// or whatever else `C` is.
+pub(crate) struct Workers<C> {
+    handle: Handle<C>,
     threads: Vec<JoinHandle<()>>,
 }
 
-impl Workers {
-    /// Starts `count` threads. Each opens its connection with `open`; fails
-    /// if one of them cannot.
+/// Hands jobs to the threads of some [`Workers`]. It does not keep them there:
+/// once those are gone, every job fails.
+pub(crate) struct Handle<C> {
+    /// `None` when the threads take no more.
+    jobs: Arc<Mutex<Option<Sender<Job<C>>>>>,
+}
+
+impl<C> Clone for Handle<C> {
+    fn clone(&self) -> Self {
+        Self {
+            jobs: Arc::clone(&self.jobs),
+        }
+    }
+}
+
+impl<C> Deref for Workers<C> {
+    type Target = Handle<C>;
+
+    fn deref(&self) -> &Handle<C> {
+        &self.handle
+    }
+}
+
+impl<C: 'static> Workers<C> {
+    /// Starts `count` threads. Each opens its connection with `open`; fails if
+    /// one of them cannot.
     pub(crate) async fn start(
         name: &str,
         count: usize,
-        open: impl Fn() -> Result<Connection> + Clone + Send + 'static,
+        open: impl Fn() -> Result<C> + Clone + Send + 'static,
     ) -> Result<Self> {
-        let (jobs, queue) = channel::<Job>();
+        let (jobs, queue) = channel();
         let queue = Arc::new(Mutex::new(queue));
         let mut workers = Self {
-            jobs: Some(jobs),
+            handle: Handle {
+                jobs: Arc::new(Mutex::new(Some(jobs))),
+            },
             threads: Vec::with_capacity(count),
         };
         let mut opened = Vec::with_capacity(count);
@@ -63,15 +88,22 @@ impl Workers {
         }
         Ok(workers)
     }
+}
+
+impl<C> Handle<C> {
+    /// One to no threads: every job fails.
+    pub(crate) fn closed() -> Self {
+        Self { jobs: Arc::default() }
+    }
 
     /// Runs `job` on one of the threads. A job that has been handed over
     /// runs to its end even if the caller drops the future.
     pub(crate) async fn run<T: Send + 'static>(
         &self,
-        job: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+        job: impl FnOnce(&mut C) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let (reply, answer) = oneshot::channel();
-        let job: Job = Box::new(move |conn| {
+        let job: Job<C> = Box::new(move |conn| {
             let result = job(conn);
             let spent = result.as_ref().is_err_and(|e| e.code == codes::UNREADABLE);
             let _ = reply.send(result);
@@ -81,12 +113,21 @@ impl Workers {
         answer.await.unwrap_or_else(|_| Err(stopped()))
     }
 
+    /// Runs `job` on one of the threads, for which nobody waits. When they
+    /// take no more, it does not run.
+    pub(crate) fn begin(&self, job: impl FnOnce(&mut C) + Send + 'static) {
+        let _ = self.hand_over(Box::new(move |conn| {
+            job(conn);
+            false
+        }));
+    }
+
     /// Runs `job` on one of the threads, which then takes no other one until
     /// the answer is dropped. What is handed over meanwhile waits.
-    pub(crate) async fn occupy(&self, job: impl FnOnce(&mut Connection) + Send + 'static) -> Result<Occupied> {
+    pub(crate) async fn occupy(&self, job: impl FnOnce(&mut C) + Send + 'static) -> Result<Occupied> {
         let (occupied, until_dropped) = channel::<Infallible>();
         let (reply, answer) = oneshot::channel();
-        let job: Job = Box::new(move |conn| {
+        let job: Job<C> = Box::new(move |conn| {
             job(conn);
             let _ = reply.send(());
             let _ = until_dropped.recv();
@@ -97,8 +138,9 @@ impl Workers {
         Ok(Occupied(occupied))
     }
 
-    fn hand_over(&self, job: Job) -> Result<()> {
-        let taken = self.jobs.as_ref().and_then(|jobs| jobs.send(job).ok());
+    fn hand_over(&self, job: Job<C>) -> Result<()> {
+        let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = jobs.as_ref().and_then(|jobs| jobs.send(job).ok());
         taken.ok_or_else(stopped)
     }
 }
@@ -107,11 +149,11 @@ impl Workers {
 /// here. Dropping the [`Workers`] waits for that.
 pub(crate) struct Occupied(#[expect(dead_code, reason = "it is there to be dropped")] Sender<Infallible>);
 
-impl Drop for Workers {
+impl<C> Drop for Workers<C> {
     /// Waits for the jobs that were handed over, then closes the
     /// connections.
     fn drop(&mut self) {
-        self.jobs = None;
+        *self.handle.jobs.lock().unwrap_or_else(PoisonError::into_inner) = None;
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
@@ -121,7 +163,7 @@ impl Drop for Workers {
 /// Runs jobs until the queue is closed and empty. Gets another connection
 /// with `open` when one is spent, so that a damaged page takes nothing with
 /// it that can still be read.
-fn work(mut conn: Connection, open: impl Fn() -> Result<Connection>, queue: &Mutex<Receiver<Job>>) {
+fn work<C>(mut conn: C, open: impl Fn() -> Result<C>, queue: &Mutex<Receiver<Job<C>>>) {
     loop {
         // Only one thread waits here at a time; it lets go of the queue
         // before it runs the job.
