@@ -317,7 +317,7 @@ class AuthService:
             clock_ms=ctx.clock_ms,
             limit=ctx.limiter.check,
             record=ctx.hooks.admin_action,
-            drop_login_guard=self.login_guard.guards.drop,
+            login_guards=self.login_guard.guards,
         )
         self.reauth = ReauthFlow(self)
         self.deactivation = Deactivation(self, self.reauth.store)

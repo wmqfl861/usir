@@ -26,6 +26,7 @@ from tests.auth.oidc_provider import FakeProvider, JwksSender
 from usir_synapse import UsirModule
 from usir_synapse.auth import oidc
 from usir_synapse.auth.identities import normalize_email
+from usir_synapse.auth.invites import InviteCode
 from usir_synapse.auth.mail import DeliveryFailedError, Mail
 from usir_synapse.auth.pow import PowParams, solve
 from usir_synapse.auth.service import AuthService
@@ -257,6 +258,12 @@ class Server:
             answer["errcode"] = errcode(e)
             return e.code, answer, request
         return status, answer, request
+
+    def invite(self, **limits: int | None) -> InviteCode:
+        """An invite code that can be used, as the operators issue them."""
+        invite = self.auth.invites.new(**limits)
+        resolve(self.auth.invites.add(invite))
+        return invite
 
     def admin_login(self, actor: str = "ak") -> str:
         """A session cookie value, from a fresh login link."""

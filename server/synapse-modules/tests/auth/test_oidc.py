@@ -222,7 +222,7 @@ def test_registration_rules(server: Server) -> None:
     body["invite_code"] = "NOPE-NOPE-NOPE"
     assert refused(server, "/auth/oidc/google", body) == (403, "USIR_AUTH_INVITE_CODE_INVALID")
     # Every refusal left the server nonce and the puzzle unused.
-    invite = resolve(server.auth.invites.create(max_uses=1))
+    invite = server.invite(max_uses=1)
     body["invite_code"] = invite.code
     assert server.post("/auth/oidc/google", body)["new_account"] is True
     taken = resolve(server.auth.invites.get(invite.code))
@@ -238,7 +238,7 @@ def test_two_registrations_of_one_account_at_the_same_moment(server: Server, cla
         digest = server.auth.identity_key().digest("google", ALICE)
         user_id = server.api.get_qualified_user_id("uaaaaaaaaaaaaaaaa")
         resolve(server.auth.identities.claim("google", digest, user_id))
-    invites = [resolve(server.auth.invites.create(max_uses=1)).code for _ in range(2)]
+    invites = [server.invite(max_uses=1).code for _ in range(2)]
     bodies = [{**server.oidc_body("google", sub=ALICE), "invite_code": code} for code in invites]
     creating: defer.Deferred[None] = defer.Deferred()
     creates = server.api.register_user
