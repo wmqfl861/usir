@@ -73,6 +73,7 @@ void main() {
 
   test('without an account nobody knows of any message', () async {
     expect(await push.badge().first, 0);
+    expect(await push.unreadAmong(roomIds: ['!room:usir.test']), isEmpty);
     expect(await push.placeOf(roomId: '!room:usir.test'), isNull);
     expect(
       await push.received(roomId: '!room:usir.test', eventId: r'$event'),

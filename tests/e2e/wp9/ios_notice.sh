@@ -15,8 +15,9 @@
 #   2. while it is in the background;
 #   3. while it is not running.
 #
-# A tap on each notification opens the app, which hears of what conversation
-# it was, and puts the number of unread messages on its icon. Simulated pushes
+# A tap on a notification opens the app, which hears of what conversation it
+# was, takes away those about conversations that the user has read, and puts
+# the number of unread messages on its icon. Simulated pushes
 # do not start the notification extension, so these notifications have the text
 # of the app.
 
@@ -83,10 +84,18 @@ echo 'a notification while the app is in front leads to its conversation'
 robot home
 robot badge 1 || fail 'the icon does not have the number of unread messages'
 echo 'the icon has the number of unread messages'
+push '!read:usir.test'
+push '!unread:usir.test'
+sleep 5
+no_banner() { ! robot see "$notice"; }
+until_true 60 no_banner || fail 'the notifications do not leave the screen'
 push '!away:usir.test'
 robot notice "$notice" || fail 'no notification while the app is in the background'
 expect 'tapped !away:usir.test'
 echo 'a notification while the app is in the background leads to its conversation'
+expect 'notices [!unread:usir.test]'
+expect 'notices []'
+echo 'the others stay until their conversations are read'
 
 robot home
 robot badge 0 || fail 'the icon still has a number'

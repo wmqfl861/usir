@@ -40,7 +40,7 @@ App 的数据和密钥有了地方放（R11-17、R11-18），做法、理由和�
 通知能读到一条消息了，做法、理由和剩下的风险见 [ADR 0020](../adr/0020-reading-messages-for-notifications.md)。
 
 - `core/usir-matrix` 的 `MatrixReader`（C2 的 `EventReader`）：推送说了是哪个房间的哪一条，它向服务器取回、解密。App 开着、关着都行，手机上的数据库和服务器给 App 留着的消息都不改，所以 App 以后收到时和没有人读过一样。
-- 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。在 iOS 模拟器上，通知扩展最多用到 17.5 MB，App 同时开着、同步着也是，上限大约是 24 MB；数字在 ADR 0023 的“验证”里。
+- 内存：在 Linux 上，另一个进程读完 24 条消息，一共多用 2.9 MB。在 iOS 模拟器上，通知扩展最多用到 21.3 MB（写出名字、内容和未读数以后），App 同时开着、同步着也是，上限大约是 24 MB；数字在 ADR 0023 的“验证”里。
 - 测试：`core/usir-matrix/tests/reader.rs` 对着一台小的测试服务器，核对它发哪些请求、不读哪些数据库；`tests/devserver/reader.rs` 在开发服务器上，核对通知和 App 先后读、同时读都不出错。
 
 App 没有打开时，手机也知道推送说的是什么消息了，通知写出是哪个会话（R08-10）。怎样读到见 [ADR 0023](../adr/0023-notification-extension.md)，写什么、为什么见 [ADR 0036](../adr/0036-what-a-notification-says.md)，威胁和剩下的风险见 [wp9-notices](../threat-models/wp9-notices.md)。
@@ -57,6 +57,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 - 数字是存档里的未读，加上通知说过而存档里还没有的。后一种每条是存档旁边的一个空文件，名字是散列，App 同步、存好以后就删，所以 App 没有打开时数字会涨，在 App 里读过就减。App 和通知的代码用同一个函数算（`core/usir-core/src/online/announced.rs`），不用服务器的计数。
 - 频道里有人 @ 你，或者群主和管理员 @ 了所有人：另外一条通知，不被后来的消息顶掉，默认只写“有人 @ 你”。
 - App 在前台、那段会话的页面开着时不弹（`usir-ffi` 的 `Core::is_on_screen`），在别的页面上照常弹。
+- 通知留到那段会话读完才收走（`PushApi.unreadAmong`），打开 App 不等于读过。不然照通知数数的桌面，图标上的数字会和 App 里的对不上。
 - iOS 由扩展和 App 各自写。安卓上，小米、三星这些由桌面照通知自己数；华为、荣耀和 vivo 要告诉桌面，按查到的说明写了，还没有在真机上试过；OPPO 要向厂商申请，先不做，图标上是圆点。
 - 测试：核心库的在 `online/announced.rs`、`online/tests/notices.rs` 和 `usir-notify` 的 `notice/tests.rs`；`tests/e2e/wp9/android_notice.sh` 从系统里读出每条通知代表几条；`tests/e2e/wp9/ios_notice.sh` 从 iOS 的桌面读出图标上的数字。
 

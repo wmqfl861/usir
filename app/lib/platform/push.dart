@@ -95,7 +95,8 @@ enum NoticeProblem {
 /// It does so only while an account is in use here and the user allows
 /// notices: before that no push service hears of this phone.
 ///
-/// It also has the phone put the number of unread messages on the app's icon.
+/// It also has the phone put the number of unread messages on the app's icon,
+/// and take away the notices about conversations that the user has read.
 class PhonePush {
   /// Starts at once.
   PhonePush(this._core) {
@@ -109,11 +110,17 @@ class PhonePush {
       _online = _isOnline(connection);
       if (_online && !wasOnline && _refused) _update();
     });
-    _badge = _core.push().badge().listen(
-      (number) => _system.invokeMethod<void>('badge', number),
+    _badge = _core.push().badge().listen((number) {
+      _system.invokeMethod<void>('badge', number);
+      _removeRead();
+    });
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        // The user may come back from the settings of the phone.
+        _update();
+        _removeRead();
+      },
     );
-    // The user may come back from the settings of the phone.
-    _lifecycle = AppLifecycleListener(onResume: _update);
   }
 
   static const _system = MethodChannel('org.usir.app/push');
@@ -199,6 +206,19 @@ class PhonePush {
     _tapped.close();
     _problem.dispose();
     _ways.dispose();
+  }
+
+  /// Takes away the notices about conversations without unread messages. Those
+  /// that come in the meantime stay.
+  Future<void> _removeRead() async {
+    final shown = (await _system.invokeMapMethod<String, String>('shown'))!;
+    if (shown.isEmpty) return;
+    final rooms = shown.values.toSet().toList();
+    final unread = await _core.push().unreadAmong(roomIds: rooms);
+    await _system.invokeMethod<void>('remove', [
+      for (final MapEntry(key: notice, value: room) in shown.entries)
+        if (!unread.contains(room)) notice,
+    ]);
   }
 
   static bool _getsMessages(SessionState session) => switch (session) {
