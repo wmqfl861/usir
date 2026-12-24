@@ -1976,7 +1976,7 @@ impl Run {
         let places = |note: TimelineNote| -> Vec<usize> {
             let lines = timeline.iter().enumerate();
             lines
-                .filter_map(|(place, record)| (record.note() == Some(note)).then_some(place))
+                .filter_map(|(place, record)| (record.note().as_ref() == Some(&note)).then_some(place))
                 .collect()
         };
         let (started, over) = (places(TimelineNote::ChatStarted), places(TimelineNote::PeerLeft));

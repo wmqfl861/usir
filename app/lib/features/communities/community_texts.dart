@@ -49,7 +49,7 @@ String inviterName(BuildContext context, CommunityInviter inviter) =>
   return (
     title: texts.communitiesOutsiders,
     text: [
-      texts.communitiesOutsidersText,
+      texts.communitiesOutsidersText(accounts.isEmpty ? 'no' : 'yes'),
       if (named.isNotEmpty) named.join('\n'),
     ].join('\n\n'),
   );

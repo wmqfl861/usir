@@ -149,7 +149,8 @@ impl Delivery {
         let Ends { started, over, .. } = &self.state.ends;
         for (id, line) in [(STARTED, started), (OVER, over)] {
             if let Some(Line { note, by, at }) = line {
-                step.mutations.push(self.line(MessageId::new(id), by, *at, *note));
+                step.mutations
+                    .push(self.line(MessageId::new(id), by, *at, note.clone()));
             }
         }
     }

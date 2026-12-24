@@ -25,7 +25,7 @@ use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
 use usir_core::content::{names, names_everyone};
 use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
 use usir_store::SqlArchive;
-use usir_types::archive::{Archive, ArchiveChange, MessageRecord, Window as Part};
+use usir_types::archive::{self, Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
 use usir_types::{
     Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
@@ -39,9 +39,9 @@ use super::window::Window;
 use super::{Backend, draft};
 use crate::api::community::CommunityRole;
 use crate::api::conversation::{
-    ConversationState, Draft, GapState, HistoryStart, Mention, MentionTarget, MessageAction, MessageContent,
-    MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState, TimelineItem,
-    WaitReason, WindowStart,
+    ConversationState, Draft, GapState, HistoryStart, MemberChange, Mention, MentionTarget, MessageAction,
+    MessageContent, MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState,
+    TimelineItem, TimelineNote, WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;
@@ -63,6 +63,10 @@ const ASKED_AT_ONCE: usize = 4;
 
 /// How long until the server is asked again for one that it did not give.
 const ASK_AGAIN: Duration = Duration::from_secs(10);
+
+/// How many of those in a line between the messages are looked at to find one
+/// whose name is known.
+const NAMES_TRIED: usize = 10;
 
 /// Where a channel is.
 #[derive(Clone, Debug, PartialEq)]
@@ -639,6 +643,33 @@ impl Messages {
         }
     }
 
+    /// A line between the messages; `None` for one that only private chats
+    /// have.
+    fn line(&self, note: archive::TimelineNote) -> Option<TimelineNote> {
+        match note {
+            archive::TimelineNote::Members {
+                users,
+                change,
+                by_operator,
+            } => {
+                let others = users.len().checked_sub(1)?;
+                let name = users.iter().take(NAMES_TRIED).find_map(|user| self.sender(user).name);
+                Some(TimelineNote::Member {
+                    name,
+                    others: u32::try_from(others).unwrap_or(u32::MAX),
+                    change: change.into(),
+                    by_operator,
+                })
+            }
+            archive::TimelineNote::Renamed { name } => Some(TimelineNote::ChannelRenamed { name }),
+            archive::TimelineNote::Encrypted => Some(TimelineNote::Encrypted),
+            archive::TimelineNote::ChatStarted
+            | archive::TimelineNote::PeerLeft
+            | archive::TimelineNote::ServerBlocked
+            | archive::TimelineNote::PeerConfirmed => None,
+        }
+    }
+
     /// What the user may do with a message that says `says`, and that is so
     /// far on its way if it is an own one.
     fn actions(
@@ -746,8 +777,12 @@ impl Timeline for Messages {
 
     async fn show(&self, record: &MessageRecord) -> Result<Option<Shown>, UsirError> {
         if record.is_note() {
-            // This version does not know any of a channel.
-            return Ok(None);
+            let (id, at_ms) = (record.id.to_string(), record.sent_at().as_millis());
+            // A later version may have written one that this one does not
+            // know.
+            let note = record.note().and_then(|note| self.line(note));
+            let item = note.map(|note| TimelineItem::Note { id, at_ms, note });
+            return Ok(item.map(|item| Shown { item, quotes: None }));
         }
         if self.is_gap(record) {
             // One before all messages stands for all that is older, which the
@@ -865,6 +900,16 @@ impl From<Start> for HistoryStart {
             Start::Beginning => Self::Beginning,
             Start::Deleted => Self::Deleted,
             Start::Joined(reason) => Self::Joined { reason: reason.into() },
+        }
+    }
+}
+
+impl From<archive::MemberChange> for MemberChange {
+    fn from(change: archive::MemberChange) -> Self {
+        match change {
+            archive::MemberChange::Invited => Self::Invited,
+            archive::MemberChange::Removed => Self::Removed,
+            archive::MemberChange::Banned => Self::Banned,
         }
     }
 }
