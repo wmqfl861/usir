@@ -12,6 +12,7 @@ import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
 import '../scenarios/back_up.dart';
+import '../scenarios/change_phones.dart';
 import '../scenarios/change_settings.dart';
 import '../scenarios/check_backup.dart';
 import '../scenarios/delete_account.dart';
@@ -27,30 +28,36 @@ import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
 import '../support/fake_system.dart';
 import '../support/mock_browser.dart';
+import '../support/phone_screen.dart';
+import '../support/second_phone.dart';
 
-/// The phones on whose emulators the same scenarios run: here each brings only
-/// its own ways, such as how pages come and how lists scroll.
-const _phones = TargetPlatformVariant({
-  TargetPlatform.android,
-  TargetPlatform.iOS,
-});
+/// Runs [scenario] as on the emulators, where it runs as well: with the ways of
+/// each phone, such as how pages come and how lists scroll, and on its screen,
+/// of which the keyboard takes the lower part.
+void _onPhones(String name, WidgetTesterCallback scenario) => testWidgets(
+  name,
+  variant: const TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  }),
+  (tester) async {
+    usePhoneScreen(tester);
+    await scenario(tester);
+  },
+);
 
 void main() {
   setUpAll(installThrowingCore);
 
-  testWidgets('starts without an account', variant: _phones, (tester) async {
+  _onPhones('starts without an account', (tester) async {
     await firstStart(tester, MockUsirApp());
   });
 
-  testWidgets('starts and goes through the three tabs', variant: _phones, (
-    tester,
-  ) async {
+  _onPhones('starts and goes through the three tabs', (tester) async {
     await threeTabs(tester, MockUsirApp(phone: MockPhone.regular()));
   });
 
-  testWidgets('signs up, uses the app and logs out', variant: _phones, (
-    tester,
-  ) async {
+  _onPhones('signs up, uses the app and logs out', (tester) async {
     Future<String> code() async => MockCodeCheck.code;
     await emailSignUp(
       tester,
@@ -76,9 +83,7 @@ void main() {
     await pumpUntilFound(tester, find.text('账号在 usir.test'));
   });
 
-  testWidgets('signs up with a key identity and deletes it', variant: _phones, (
-    tester,
-  ) async {
+  _onPhones('signs up with a key identity and deletes it', (tester) async {
     final core = MockUsirApp();
     final words = await keySignUp(tester, core, system: FakeSystem(core));
     await seeOwnCode(tester);
@@ -86,12 +91,16 @@ void main() {
     await backUp(tester);
     await logOutAndDelete(tester);
     await logInWithBackup(tester);
+    await changePhones(
+      tester,
+      core: core,
+      other: secondPhone(core),
+      words: words,
+    );
     await deleteKeyIdentity(tester);
   });
 
-  testWidgets('backs up while logged in and afterwards', variant: _phones, (
-    tester,
-  ) async {
+  _onPhones('backs up while logged in and afterwards', (tester) async {
     final core = MockUsirApp(phone: MockPhone.regular());
     await tester.pumpWidget(
       UsirShell(
@@ -106,16 +115,14 @@ void main() {
     await backUpAfterLogOut(tester, read: read);
   });
 
-  testWidgets(
-    'signs up with a Google account, starts over and deletes it',
-    variant: _phones,
-    (tester) async {
-      final core = MockUsirApp();
-      await googleSignUp(tester, core, browser: mockBrowser(core));
-      await startOver(tester);
-      await deleteGoogleAccount(tester);
-    },
-  );
+  _onPhones('signs up with a Google account, starts over and deletes it', (
+    tester,
+  ) async {
+    final core = MockUsirApp();
+    await googleSignUp(tester, core, browser: mockBrowser(core));
+    await startOver(tester);
+    await deleteGoogleAccount(tester);
+  });
 
   testWidgets('the Me tab follows the account', (tester) async {
     final phone = MockPhone.regular(userId: '@alice:usir.test');
