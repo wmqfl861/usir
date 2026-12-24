@@ -527,6 +527,16 @@ def _row(values: tuple[Any, ...]) -> Report:
     )
 
 
+@dataclass(frozen=True)
+class OpenReports:
+    """The reports nobody has resolved: how many, and when the first and the last of them
+    came in, 0 if there are none."""
+
+    count: int = 0
+    oldest_ts: int = 0
+    newest_ts: int = 0
+
+
 class ReportStore:
     def __init__(self, db: DatabaseRunner) -> None:
         self._db = db
@@ -566,6 +576,11 @@ class ReportStore:
         return await self._db.run_db_interaction(
             "usir_governance_report_page", _page_txn, state, origin, about, after, limit
         )
+
+    async def open_reports(self, now_ms: int) -> OpenReports:
+        """Without those from after ``now_ms``: taken while the clock was wrong, one of them
+        would be the newest however many came in since."""
+        return await self._db.run_db_interaction("usir_governance_reports_open", _open_txn, now_ms)
 
     async def viewed(self, report_id: str, ts: int) -> None:
         await self._db.run_db_interaction(
@@ -714,6 +729,16 @@ def _page_txn(
         sql += " WHERE " + " AND ".join(where)
     txn.execute(sql + " ORDER BY received_ts DESC, report_id DESC LIMIT ?", (*args, limit))
     return [_row(values) for values in txn.fetchall()]
+
+
+def _open_txn(txn: Any, now_ms: int) -> OpenReports:
+    txn.execute(
+        "SELECT COUNT(*), MIN(received_ts), MAX(received_ts) FROM usir_governance_reports"
+        " WHERE resolved_ts IS NULL AND received_ts <= ?",
+        (now_ms,),
+    )
+    count, oldest, newest = txn.fetchone()
+    return OpenReports(int(count), int(oldest or 0), int(newest or 0))
 
 
 def _execute_txn(txn: Any, sql: str, args: tuple[Any, ...]) -> int:

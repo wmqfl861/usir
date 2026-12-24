@@ -60,7 +60,7 @@ class OwnCodePage extends StatelessWidget {
                       if (link != null && own.showQrCode)
                         _Code(link)
                       else
-                        _NoCode(_whyNoCode(texts, security)),
+                        _NoCode(_whyNoCode(texts, own, security)),
                     ],
                   ),
                 ),
@@ -90,7 +90,11 @@ class OwnCodePage extends StatelessWidget {
     ),
   );
 
-  static String _whyNoCode(MeLocalizations texts, SecurityState security) {
+  static String _whyNoCode(
+    MeLocalizations texts,
+    OwnLink own,
+    SecurityState security,
+  ) {
     final SecurityState(:encryption, :keyReplacement, :alerts) = security;
     return switch (encryption) {
       EncryptionState.unknown ||
@@ -103,6 +107,7 @@ class OwnCodePage extends StatelessWidget {
       EncryptionState.ready
           when alerts.contains(SecurityAlert.identityReplaced) =>
         texts.meCodeReplaced,
+      EncryptionState.ready when own.link == null => texts.meCodeUnreadable,
       // The core library sees to it on its own.
       EncryptionState.ready => texts.meCodeRenewing,
     };

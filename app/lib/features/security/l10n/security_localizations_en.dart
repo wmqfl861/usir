@@ -171,7 +171,7 @@ class SecurityLocalizationsEn extends SecurityLocalizations {
 
   @override
   String get securityRecoveryNotHeld =>
-      'This phone does not have the encryption keys of this account yet. Once you have brought them over with your old phone, a backup file or the recovery key, you can change the recovery key here.';
+      'This phone does not have the encryption keys of this account yet. Bring them over first, with your old phone, a backup file, or the recovery key or password. Then you can set a new one here.';
 
   @override
   String get securityIdentityBackup => 'Identity backup';

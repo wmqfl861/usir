@@ -44,7 +44,6 @@ Future<void> googleSignUp(
   UsirApp core, {
   required LoginInBrowser browser,
   String? server,
-  bool keepsRecoveryKey = true,
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
@@ -53,5 +52,5 @@ Future<void> googleSignUp(
   await tap('welcome.google');
   await tap('service.go');
   await tap('service.logIn');
-  await startUsing(tester, keepsRecoveryKey: keepsRecoveryKey);
+  await startUsing(tester);
 }

@@ -3,13 +3,18 @@
 //! The login passphrase, deleting the account and the second verification,
 //! from what the app calls to what the server has then.
 
+use futures::StreamExt;
+
 use super::*;
 use crate::api::auth::{LoginGuard, Reauth};
+use crate::api::security::RecoveryState;
 
 impl Phone {
-    /// What the app hears of the account's security.
-    fn security(&self) -> SecurityState {
-        security_state(&self.core.account.state())
+    /// Whether the app hears that the account is a key identity.
+    async fn is_key_identity(&self) -> bool {
+        let now = self.security().next().await.unwrap();
+        assert_eq!(now.recovery == RecoveryState::IdentityBackup, now.key_identity);
+        now.key_identity
     }
 }
 
@@ -101,32 +106,20 @@ async fn the_app_deletes_an_account_after_the_second_verification() {
 async fn the_app_knows_a_key_identity_before_it_deletes_one() {
     let world = World::new();
     let phone = world.phone().await;
-    let nobody = SecurityState {
-        key_identity: false,
-        encryption: EncryptionState::Unknown,
-        recovery: RecoveryState::Unknown,
-        key_replacement: KeyReplacement::None,
-        alerts: Vec::new(),
-    };
-    assert_eq!(phone.security(), nobody);
+    assert!(!phone.is_key_identity().await);
     phone.sign_up().await;
-    let key_identity = SecurityState {
-        key_identity: true,
-        recovery: RecoveryState::IdentityBackup,
-        ..nobody.clone()
-    };
-    assert_eq!(phone.security(), key_identity);
+    assert!(phone.is_key_identity().await);
     // It stays one when the user has only its messages left.
     phone.auth.log_out(true).await.unwrap();
-    assert_eq!(phone.security(), key_identity);
+    assert!(phone.is_key_identity().await);
 
     // Nothing stands between the user and the end of the account.
     let phone = world.phone().await;
     phone.sign_up().await;
     assert!(phone.auth.delete_account(false).await.unwrap().is_none());
     phone.hears(state(SessionPhase::SignedOut, None, None)).await;
-    assert_eq!(phone.security(), nobody);
+    assert!(!phone.is_key_identity().await);
 
     phone.log_in(&world, "alice@mail.test").await;
-    assert_eq!(phone.security(), nobody);
+    assert!(!phone.is_key_identity().await);
 }

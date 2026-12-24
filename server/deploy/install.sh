@@ -85,7 +85,8 @@ usage() {
   --smtp-password-file F  存着 SMTP 密码的文件。密码不要写在命令行上
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
-  --operator-email EMAIL  有安全更新时，服务器给这个地址发一封邮件。要有 --smtp-host；给空的值（""）就去掉
+  --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信每天最多一封，只写有几条。
+                          要有 --smtp-host；给空的值（""）就去掉
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
@@ -656,7 +657,7 @@ load_settings() {
 email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
 
 # Whether the server looks for newer versions, and whom it writes to about a
-# security update.
+# security update and about new reports.
 load_update_settings() {
   UPDATE_CHECK=$(pick --update-check USIR_UPDATE_CHECK yes)
   OPERATOR_EMAIL=$(pick --operator-email USIR_OPERATOR_EMAIL)
@@ -666,9 +667,8 @@ load_update_settings() {
     die "--delayed-events 要是一段时长，比如 2d、12h、30m（数字后面可带 s/m/h/d/w/y）：$DELAYED_EVENTS" 2
   [ -z "$OPERATOR_EMAIL" ] || email_address "$OPERATOR_EMAIL" ||
     die "--operator-email 要是一个邮箱地址：$OPERATOR_EMAIL" 2
-  if [ -z "$SMTP_HOST" ] || [ "$UPDATE_CHECK" = no ]; then
-    [ -z "${ARG[--operator-email]:-}" ] ||
-      die "--operator-email 要有发邮件的服务器（--smtp-host），也不能关掉 --update-check" 2
+  if [ -z "$SMTP_HOST" ]; then
+    [ -z "${ARG[--operator-email]:-}" ] || die "--operator-email 要有发邮件的服务器（--smtp-host）" 2
     OPERATOR_EMAIL=""
   fi
 }
@@ -1567,7 +1567,8 @@ update_url() {
 }
 
 write_server_yaml() {
-  local email="" sms="" google="" apple="" directory="" directory_admin="" updates="" old_keys delayed=""
+  local email="" operator="" sms="" google="" apple="" directory="" directory_admin="" updates=""
+  local old_keys delayed=""
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1583,6 +1584,11 @@ write_server_yaml() {
           smtp_user: \"$SMTP_USER\"
           smtp_password_path: /run/usir/smtp_password"
     fi
+  fi
+  if [ -n "$OPERATOR_EMAIL" ]; then
+    operator="
+        # Whom this server writes to: a security update is out, new reports are waiting.
+        operator_email: \"$OPERATOR_EMAIL\""
   fi
   if [ -n "$SMS_URL" ]; then
     sms="
@@ -1613,10 +1619,6 @@ write_server_yaml() {
         # server (install.sh --update-check no turns it off).
         updates:
           url: \"$(update_url)\""
-    if [ -n "$OPERATOR_EMAIL" ]; then
-      updates+="
-          email: \"$OPERATOR_EMAIL\""
-    fi
   fi
   if [ -n "$DIRECTORY_URL" ]; then
     directory="
@@ -1678,7 +1680,7 @@ modules:
         auth.invite_code_required: true
       auth:
         identity_key_path: /run/usir/identity_key
-        admin_link_key_path: /run/usir/admin_link_key$email$sms$google$apple$updates
+        admin_link_key_path: /run/usir/admin_link_key$email$operator$sms$google$apple$updates
       # Temporary credentials for this server's coturn (shared secret), and each
       # account's daily traffic cap: coturn's reports come through its
       # statistics, sessions over the cap end through its command line
@@ -2267,12 +2269,17 @@ summary() {
   echo "  注册要邀请码。关掉：usir-admin config set auth.invite_code_required=false"
   if [ "$UPDATE_CHECK" = no ]; then
     echo "  新版本：不查（--update-check yes 可以打开）。请自己留意安全更新"
-  elif [ -n "$OPERATOR_EMAIL" ]; then
-    echo "  新版本：每天查一次，在自检和网页后台里提示，有安全更新时给 $OPERATOR_EMAIL 发邮件"
-  elif [ -n "$SMTP_HOST" ]; then
-    echo "  新版本：每天查一次，在自检和网页后台里提示。有安全更新时想收到邮件，加上 --operator-email"
   else
     echo "  新版本：每天查一次，在自检和网页后台里提示"
+  fi
+  if [ -n "$OPERATOR_EMAIL" ]; then
+    local when="缺安全更新、有新的举报时"
+    [ "$UPDATE_CHECK" = yes ] || when="有新的举报时"
+    echo "  给你的邮件：$when，发到 $OPERATOR_EMAIL"
+  elif [ -n "$SMTP_HOST" ]; then
+    echo "  给你的邮件：不发。缺安全更新、有新的举报时想收到，加上 --operator-email"
+  else
+    echo "  给你的邮件：没有设置邮件服务器，发不了。有没有新的举报，请自己到网页后台看"
   fi
   if [ -n "$FIRST_INVITES" ]; then
     echo

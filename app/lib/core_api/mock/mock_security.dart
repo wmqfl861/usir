@@ -1157,7 +1157,10 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
 
   OwnLink _ownLink(SecurityState state) {
     final userId = phone.session.value.userId;
-    if (userId == null || state.encryption != EncryptionState.ready) {
+    if (userId == null ||
+        state.encryption != EncryptionState.ready ||
+        // The current key belongs into the link.
+        state.alerts.contains(SecurityAlert.keyUnreadable)) {
       return const OwnLink(showQrCode: false);
     }
     final masterKey = 'mock-master-key-${phone.encryptionIdentity}'.padRight(

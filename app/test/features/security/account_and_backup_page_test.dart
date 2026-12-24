@@ -79,6 +79,16 @@ void main() {
     page: page,
   );
 
+  // A new phone that has not brought the keys over.
+  pageGolden(
+    'account_and_backup_not_held',
+    core: () => MockUsirApp(
+      phone: MockPhone.regular(recovery: RecoveryState.password)
+        ..updateSecurity(encryption: EncryptionState.notHeld),
+    ),
+    page: page,
+  );
+
   const alerts = [
     SecurityAlert.keyLeaked,
     SecurityAlert.oldKeyUsed,

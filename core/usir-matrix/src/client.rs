@@ -2261,8 +2261,16 @@ impl CryptoGateway for MatrixClient {
         Ok(RecoveryKey::new(recovery::generate_recovery_key().to_string()))
     }
 
+    fn read_recovery_key(&self, text: &str) -> Result<Option<RecoveryKey>> {
+        Ok(recovery::is_recovery_key(text).then(|| RecoveryKey::new(text.to_owned())))
+    }
+
     async fn recovery_state(&self) -> Result<RecoveryState> {
         self.recovery()?.state().await
+    }
+
+    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+        self.recovery()?.takes_passphrase().await
     }
 
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {

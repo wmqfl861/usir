@@ -33,6 +33,11 @@ set-up and fire them when the event happens.
   ``governance`` writes it into the governance log. ``action`` is ``<what>.<verb>``,
   ``target`` what it was done to and ``note`` more about it or ``None``: no codes,
   tokens or addresses. Fired once the change is made; errors reach the caller.
+- ``write_to_operator(subject, text)``: an email to whoever runs this server. ``auth``
+  registers for it only if the operator left an address and there is a mail server, so
+  ``owners`` says whether there is anybody to write to. Returns once the mail server has
+  taken it and raises if it does not. Email is not encrypted: no accounts, names or
+  contents, neither in the subject nor in the text.
 - ``media_deleted(server_name, media_id)``: ``governance`` deleted a piece of this
   server's media through the admin API; WP2's media releases its claim on the file and
   gives the quota back.
@@ -92,6 +97,7 @@ class Hooks:
         self.close_community = Hook("close_community")
         self.recover_community = Hook("recover_community")
         self.admin_action = Hook("admin_action")
+        self.write_to_operator = Hook("write_to_operator")
         self.community_dissolved = Notification("community_dissolved")
         self.listing_changed = Notification("listing_changed")
         self.account_suspended = Notification("account_suspended")

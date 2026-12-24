@@ -90,6 +90,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "declared_ts", false),
     record("identity", "in_person/", true),
     record("identity", "record_key/", false),
+    record("identity", "recovery", false),
     record("identity", "root/", true),
     record("identity", "scan/", true),
     record("identity", "set_up", false),
