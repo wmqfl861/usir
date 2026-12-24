@@ -146,17 +146,32 @@ impl Lists {
         if room.are_members_synced() {
             return Ok(true);
         }
-        let read = |e| UsirError::internal(format!("read members: {e}"));
         // The SDK gives up on a list more often than the syncs do: they tell
         // of every change also when they leave out messages.
-        if who == Who::Everybody && !has_come(&self.store, room.room_id()).await.map_err(read)? {
-            return Ok(false);
+        match (self.note(room).await?, who) {
+            (Some(Note::Whole), _) | (None, Who::There) => {}
+            (Some(Note::Old), _) | (None, Who::Everybody) => return Ok(false),
         }
-        let here = active_members(&self.store, room.room_id()).await.map_err(read)?;
+        let here = active_members(&self.store, room.room_id()).await.map_err(unreadable)?;
         // As many as the server says there are. It has not said it yet of a
         // room that the account has only just joined.
         let there = room.active_members_count();
         Ok(there > 0 && here.len() as u64 >= there)
+    }
+
+    /// Whether what this device has of another account in `room`, which its
+    /// own is in, is how things are there; `is_here` says whether it has
+    /// anything.
+    pub(crate) async fn vouches(&self, room: &Room, is_here: bool) -> Result<bool> {
+        if is_here && !room.are_members_synced() {
+            return Ok(self.note(room).await? != Some(Note::Old));
+        }
+        self.has(room, Who::Everybody).await
+    }
+
+    async fn note(&self, room: &Room) -> Result<Option<Note>> {
+        let note = Note::read(&self.store, room.room_id()).await;
+        note.map_err(unreadable)
     }
 
     /// Asks the server for all members of `room`, unless the SDK takes its
@@ -275,6 +290,10 @@ async fn ask(room: Room, told: Arc<Told>) -> Result<()> {
     }
 }
 
+fn unreadable(e: StoreError) -> UsirError {
+    UsirError::internal(format!("read members: {e}"))
+}
+
 /// Whether one of the `updates` until now was the whole list. The SDK keeps
 /// only the last few, and one of those that it dropped may have been.
 fn is_replaced(updates: &mut Receiver<RoomMembersUpdate>) -> bool {
@@ -346,7 +365,7 @@ impl Told {
         for (room, _) in lists_in(&changes) {
             if changes.room_infos.get(room).is_some_and(RoomInfo::are_members_synced) {
                 // Without this the list comes once more.
-                let _ = store.set_custom_value_no_read(&note(room), vec![1]).await;
+                let _ = Note::Whole.write(store, room).await;
             }
         }
         Ok(())
@@ -367,7 +386,11 @@ impl Told {
             };
             let before = store.get_state_event(room, MEMBERS, own_user).await?;
             if !stayed(before.as_ref(), now) {
-                store.remove_custom_value(&note(room)).await?;
+                // With an invitation the SDK drops what it had of the room.
+                match before {
+                    Some(RawAnySyncOrStrippedState::Sync(_)) => Note::Old.write(store, room).await?,
+                    _ => Note::remove(store, room).await?,
+                }
                 came_anew.insert(room);
             }
         }
@@ -408,14 +431,44 @@ impl Told {
     }
 }
 
-/// Under which name `store` has it when the whole list of `room` has come
-/// since the account came there. The syncs have told of every change of it.
-fn note(room: &RoomId) -> Vec<u8> {
-    format!("usir.whole_list.{room}").into_bytes()
+/// What the store notes about its list of a room. Without a note it is of
+/// those that the syncs have told of since the account came to the room for
+/// the first time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    /// The whole list has come since the account came to the room, and the
+    /// syncs have told of every change of it.
+    Whole,
+    /// The account was in the room before. Whoever left while it was away can
+    /// still be in the list.
+    Old,
 }
 
-async fn has_come(store: &DynStateStore, room: &RoomId) -> Result<bool, StoreError> {
-    Ok(store.get_custom_value(&note(room)).await?.is_some())
+impl Note {
+    fn key(room: &RoomId) -> Vec<u8> {
+        format!("usir.member_list.{room}").into_bytes()
+    }
+
+    async fn read(store: &DynStateStore, room: &RoomId) -> Result<Option<Self>, StoreError> {
+        let note = store.get_custom_value(&Self::key(room)).await?;
+        Ok(note.map(|note| match &*note {
+            b"whole" => Self::Whole,
+            _ => Self::Old,
+        }))
+    }
+
+    async fn write(self, store: &DynStateStore, room: &RoomId) -> Result<(), StoreError> {
+        let note = match self {
+            Self::Whole => &b"whole"[..],
+            Self::Old => b"old",
+        };
+        store.set_custom_value_no_read(&Self::key(room), note.to_vec()).await
+    }
+
+    async fn remove(store: &DynStateStore, room: &RoomId) -> Result<(), StoreError> {
+        store.remove_custom_value(&Self::key(room)).await?;
+        Ok(())
+    }
 }
 
 /// Whether the account was in the room all the time between its member events
@@ -591,8 +644,8 @@ mod tests {
             Some(taken)
         }
 
-        async fn has_come(&self, room: &RoomId) -> bool {
-            has_come(&self.store, room).await.unwrap()
+        async fn note(&self, room: &RoomId) -> Option<Note> {
+            Note::read(&self.store, room).await.unwrap()
         }
     }
 
@@ -644,9 +697,10 @@ mod tests {
             let list = whole_list(room(), &[BOB]);
             let joined = device.saves(&news(room(), vec![is_in(ME, "$1")]), room()).await;
             assert!(joined.is_some());
+            assert_eq!(device.note(room()).await, None);
             let asking = device.told.asking(room());
             assert!(device.saves(&list, room()).await.is_some());
-            assert!(device.has_come(room()).await);
+            assert_eq!(device.note(room()).await, Some(Note::Whole));
 
             // The same event once more, and a new name.
             let mut renamed = is_in(ME, "$2");
@@ -654,14 +708,14 @@ mod tests {
             for own in [is_in(ME, "$1"), renamed] {
                 assert!(device.saves(&news(room(), vec![own]), room()).await.is_some());
                 assert!(!asking.is_void());
-                assert!(device.has_come(room()).await);
+                assert_eq!(device.note(room()).await, Some(Note::Whole));
             }
 
             // What this one replaces is not here.
             let mut back = is_in(ME, "$4");
             back["unsigned"] = json!({ "replaces_state": "$3" });
             assert!(device.saves(&news(room(), vec![back]), room()).await.is_some());
-            assert!(!device.has_come(room()).await);
+            assert_eq!(device.note(room()).await, Some(Note::Old));
             assert_eq!(device.saves(&list, room()).await, None);
             assert!(asking.is_void());
             // For whoever asks from now on it could still be that answer.
@@ -669,9 +723,9 @@ mod tests {
             assert_eq!(device.saves(&list, room()).await, None);
             drop(asking);
             assert!(!again.is_void());
-            assert!(!device.has_come(room()).await);
+            assert_eq!(device.note(room()).await, Some(Note::Old));
             assert!(device.saves(&list, room()).await.is_some());
-            assert!(device.has_come(room()).await);
+            assert_eq!(device.note(room()).await, Some(Note::Whole));
         });
     }
 
@@ -712,9 +766,9 @@ mod tests {
             let device = Device::new();
             let some = of_members(room(), vec![is_in(ME, "$1"), is_in(BOB, "$1")]);
             assert!(device.saves(&some, room()).await.is_some());
-            assert!(!device.has_come(room()).await);
+            assert_eq!(device.note(room()).await, None);
             assert!(device.saves(&whole_list(room(), &[ME, BOB]), room()).await.is_some());
-            assert!(device.has_come(room()).await);
+            assert_eq!(device.note(room()).await, Some(Note::Whole));
         });
     }
 }

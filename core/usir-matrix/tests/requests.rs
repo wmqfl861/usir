@@ -1043,10 +1043,15 @@ impl Members {
         self.list.is_there.clear();
     }
 
+    /// Takes a sync in.
+    async fn takes(&self, answer: String) -> Vec<SyncItem> {
+        self.sync.gets(200, answer);
+        self.client.sync_once(Duration::ZERO).await.expect("sync")
+    }
+
     /// Takes a sync in. Whether it says that there is another list.
     async fn syncs(&self, answer: String) -> bool {
-        self.sync.gets(200, answer);
-        let items = self.client.sync_once(Duration::ZERO).await.expect("sync");
+        let items = self.takes(answer).await;
         let of_lists = items.iter().filter(|item| match item {
             SyncItem::Members { room_id } => {
                 assert_eq!(*room_id, Self::room());
@@ -1220,6 +1225,49 @@ fn a_list_from_before_the_account_came_back_does_not_count() {
     });
 }
 
+/// Who left the room while the account was not in it, no sync says. What the
+/// client has from before does not count then, however many it knows.
+#[test]
+fn who_left_while_the_account_was_away_is_not_there() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let all = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
+        assert!(!test.syncs(sync_with("s1", changes(3, &all))).await);
+        assert_eq!(test.there().await.expect("the members").len(), 3);
+        let left = json!({ "timeline": { "events": [member(ALICE, "$out", "leave")] } });
+        let left = json!({ "next_batch": "s2", "rooms": { "leave": { Members::room().as_str(): left } } });
+        assert!(!test.syncs(left.to_string()).await);
+        let back = member(ALICE, "$back", "join");
+        let mut news = changes(2, std::slice::from_ref(&back));
+        news["timeline"]["limited"] = json!(true);
+        assert!(!test.syncs(sync_with("s3", news)).await);
+
+        assert_eq!(test.membership(ALICE).await, Ok(Some(json!("join"))));
+        assert_eq!(test.one.times(), 0);
+        test.one.gets(200, r#"{"membership":"leave"}"#.to_owned());
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("leave"))));
+        let peer = UserId::new(BOB);
+        let rule = KeyRule::Direct {
+            peer,
+            master_key: MasterKey::new("bob's"),
+        };
+        test.client
+            .set_key_rule(&Members::room(), rule)
+            .await
+            .expect("set the key rule");
+        let out = member(MALLORY, "$left", "leave");
+        test.has(&[back, all[1].clone(), out]);
+        assert_eq!(test.takes(no_news("s4")).await, [], "mallory is not in this chat");
+        test.asked().await;
+
+        let both = Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec());
+        assert_eq!((test.there().await, test.list.times()), (both, 1));
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("leave"))));
+        assert_eq!(test.one.times(), 1);
+        assert!(test.syncs(no_news("s5")).await);
+    });
+}
+
 /// Without an answer readers go on with what is here. The client asks again
 /// after a sync, but not all the time, and a sync tells when the list has
 /// come.
@@ -1318,8 +1366,7 @@ fn nobody_is_a_stranger_before_the_list_of_the_space_is_there() {
         });
         test.has(&[alice, bob]);
         let strangers = async |answer: String| {
-            test.sync.gets(200, answer);
-            let items = test.client.sync_once(Duration::ZERO).await.expect("sync").into_iter();
+            let items = test.takes(answer).await.into_iter();
             let strangers = items.filter_map(|item| match item {
                 SyncItem::KeyRuleAlert(KeyRuleAlert::OutsideCommunity { user_id, .. }) => Some(user_id.to_string()),
                 _ => None,

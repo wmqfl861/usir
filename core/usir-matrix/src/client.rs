@@ -1121,12 +1121,16 @@ impl MatrixClient {
                     }
                 }
                 Recipients::Peer { peer, master_key } => {
+                    let mut members = self.member_list(&room).await?;
                     if room.state() == RoomState::Joined && !self.lists.has(&room, Who::There).await? {
                         // Whoever else is there shows after the next sync.
                         // They get no room key in any case.
                         self.lists.miss(&room);
+                        if !self.lists.vouches(&room, true).await? {
+                            members.clear();
+                        }
                     }
-                    for member in self.member_list(&room).await? {
+                    for member in members {
                         let third =
                             member.user_id.as_str() != own_user.as_str() && member.user_id.as_str() != peer.as_str();
                         if third && member.membership.is_active() {
@@ -1714,13 +1718,15 @@ impl MatrixGateway for MatrixClient {
             .get_state_event(event_type.clone(), state_key)
             .await
             .map_err(|e| sdk("read state", e))?;
+        // The syncs always tell of the account's own membership.
+        if event_type == StateEventType::RoomMember
+            && room.state() == RoomState::Joined
+            && state_key != self.own_user()?.as_str()
+            && !self.lists.vouches(&room, raw.is_some()).await?
+        {
+            return self.ask_for_member(room.room_id(), state_key).await;
+        }
         let event: Option<Value> = match raw {
-            None if event_type == StateEventType::RoomMember
-                && room.state() == RoomState::Joined
-                && !self.lists.has(&room, Who::Everybody).await? =>
-            {
-                return self.ask_for_member(room.room_id(), state_key).await;
-            }
             None => None,
             Some(RawAnySyncOrStrippedState::Sync(raw)) => raw.deserialize_as_unchecked().ok(),
             Some(RawAnySyncOrStrippedState::Stripped(raw)) => raw.deserialize_as_unchecked().ok(),
