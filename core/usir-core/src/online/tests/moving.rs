@@ -16,7 +16,10 @@ use super::backups::with_a_key;
 use super::importing::{count, many_messages};
 use super::modules::{SECOND, TENTH, in_time, start_chat, takes, time_goes_by};
 use super::*;
-use crate::test_phone::BOB;
+use crate::test_phone::{BOB, code_for};
+
+/// How long the old phone waits before it asks the server again.
+const TEN_SECONDS: Duration = Duration::from_secs(10);
 
 /// The local network that both phones are in.
 fn nearby(world: &World) -> FakeLocalNetwork {
@@ -234,30 +237,74 @@ async fn a_key_identity_moves_without_digits() {
     assert!(own.has_private_keys && own.device_signed, "{own:?}");
 }
 
-/// The user changes their mind on the new phone, or takes yet another one.
+/// How the new phone does not get the account after all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ends {
+    /// The user changes their mind there,
+    LogsOut,
+    /// or takes yet another phone,
+    TakesAnother,
+    /// or logs it out on the old one, which works while everything rests:
+    /// also when a server goes on saying that it is taking the account over.
+    IsRemoved,
+}
+
 #[tokio::test]
-async fn the_old_phone_goes_on_when_the_new_one_does_not_want_the_account() {
-    for takes_another in [false, true] {
+async fn the_old_phone_goes_on_when_the_new_one_does_not_get_the_account() {
+    for ends in [Ends::LogsOut, Ends::TakesAnother, Ends::IsRemoved] {
         let world = World::new();
         let old = App::set_up(&world, ALICE).await;
         let new = App::on_a_new_phone(&world, ALICE).await;
         everything_moves(&world, &nearby(&world), &old, &new).await;
         assert!(!old.is_at_work().await);
-        new.account.log_out(false).await.unwrap();
-        let another = match takes_another {
-            true => Some(App::on_a_new_phone(&world, ALICE).await),
-            false => None,
-        };
+        let mut another = None;
+        match ends {
+            Ends::LogsOut => new.account.log_out(false).await.unwrap(),
+            Ends::TakesAnother => {
+                new.account.log_out(false).await.unwrap();
+                another = Some(App::on_a_new_phone(&world, ALICE).await);
+            }
+            Ends::IsRemoved => {
+                let logins = old.phone.logins(&old.account);
+                let removal = logins.remove_device(&new.login().device_id).await;
+                let reauth = removal.unwrap().unwrap();
+                let code = code_for(&world, &reauth).await;
+                reauth.verify_code(&code, None).await.unwrap();
+                assert!(!old.is_at_work().await);
+            }
+        }
         // Without another one it looks twice: the new phone could have the
         // account by now, and the server be about to say so.
         let ((), wait) = takes(&world, SECOND, old.may_go_on()).await;
-        let expected = if takes_another { 8..=12 } else { 18..=22 };
-        assert!(expected.contains(&wait.as_secs()), "{wait:?}");
+        let expected = match ends {
+            Ends::TakesAnother => 8..=12,
+            _ => 18..=22,
+        };
+        assert!(expected.contains(&wait.as_secs()), "{ends:?}: {wait:?}");
         old.shows(Connection::Connected).await;
         assert!(old.is_at_work().await);
         assert_eq!(stands(&old.account), (Phase::SignedIn, None));
         drop(another);
     }
+}
+
+/// The new phone still takes the account over when the server has said once,
+/// however often, that it does not.
+#[tokio::test]
+async fn the_old_phone_looks_twice_in_a_row() {
+    let world = World::new();
+    let old = App::set_up(&world, ALICE).await;
+    let new = App::on_a_new_phone(&world, ALICE).await;
+    everything_moves(&world, &nearby(&world), &old, &new).await;
+    all_rest().await;
+    for hidden in [true, false, true, false, true] {
+        world.server.hide_takeovers(hidden);
+        time_goes_by(&world, TEN_SECONDS).await;
+        assert!(!old.is_at_work().await);
+    }
+    time_goes_by(&world, TEN_SECONDS).await;
+    old.shows(Connection::Connected).await;
+    assert!(old.is_at_work().await);
 }
 
 /// Nobody looks at the app, or nobody would answer. It asks once it is back.

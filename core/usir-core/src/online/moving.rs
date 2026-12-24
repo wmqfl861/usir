@@ -240,7 +240,7 @@ impl Handover {
                 continue;
             }
             match timeout(&*self.clock, ASK_LIMIT, self.server.takeover()).await {
-                Ok(Ok(Some(takeover))) if takeover.new_device == self.new_phone => {}
+                Ok(Ok(Some(takeover))) if takeover.new_device == self.new_phone => is_gone = false,
                 // Or it has just got the account: then the server logs this
                 // phone out in a moment.
                 Ok(Ok(None)) if !is_gone => is_gone = true,

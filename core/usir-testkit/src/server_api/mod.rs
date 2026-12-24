@@ -203,6 +203,7 @@ struct State {
     /// The accounts that wait for their other devices to be logged out, each
     /// with the device that stays; `None` when they do not have to.
     to_log_out: Option<Vec<(UserId, DeviceId)>>,
+    hides_takeovers: bool,
     slow_to_delete: bool,
     relay: Option<Duration>,
     communities: communities::Communities,
@@ -390,6 +391,7 @@ impl FakeServer {
                 accounts: BTreeMap::new(),
                 suspensions: BTreeMap::new(),
                 to_log_out: None,
+                hides_takeovers: false,
                 slow_to_delete: false,
                 relay: Some(Duration::from_secs(3600)),
                 communities: communities::Communities::default(),
@@ -462,6 +464,12 @@ impl FakeServer {
         for (user, device) in waiting.into_iter().flatten() {
             self.matrix.leave_account_to(&user, &device);
         }
+    }
+
+    /// Test control: while they are `hidden`, [`ServerApi::takeover`] answers
+    /// that no other device is taking the account over, whether one is or not.
+    pub fn hide_takeovers(&self, hidden: bool) {
+        self.lock().hides_takeovers = hidden;
     }
 
     /// Test control: while it is `slow`, [`ServerApi::deactivate`] gets no
@@ -1275,9 +1283,9 @@ impl ServerApi for FakeServerApi {
     }
 
     async fn takeover(&self) -> Result<Option<Takeover>> {
-        self.as_account(|_, now, user, _| {
+        self.as_account(|state, now, user, _| {
             let pending = self.server.matrix.takeover(user);
-            Ok(pending.map(|pending| Takeover {
+            Ok(pending.filter(|_| !state.hides_takeovers).map(|pending| Takeover {
                 new_device: pending.new_device,
                 valid_for: pending.deadline.saturating_duration_since(now),
             }))
