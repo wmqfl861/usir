@@ -1228,7 +1228,16 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
 
   @override
   Future<Reauth?> resetIdentity({String? secret}) async {
+    _throwIfUnderWay();
     if (phone.key != null) {
+      if (secret != null) throw MockErrors.invalidInput;
+      // Somebody who has the key opens the new identity with it, and after a
+      // replacement of the key only another one brings a new identity.
+      final keys = phone.serverKeys[phone.session.value.userId] ?? const [];
+      if (keys.length > 1 ||
+          phone.security.value.alerts.contains(SecurityAlert.keyLeaked)) {
+        throw MockErrors.unsupported;
+      }
       phone.throwServerError();
       _newIdentity(RecoveryState.identityBackup);
       return null;
