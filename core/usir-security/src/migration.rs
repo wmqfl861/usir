@@ -46,8 +46,8 @@ use line::{Ended, Line};
 
 /// How long the other phone's hello may take.
 const HELLO_LIMIT: Duration = Duration::from_secs(10);
-/// How long everything may take that comes before the digits and after the
-/// hello: a phone asks the server about the other one in between.
+/// How long the other phone's number for the digits may take after the hello:
+/// it asks the server about this one in between.
 const ANSWER_LIMIT: Duration = Duration::from_secs(60);
 /// How long whoever stops waits for the other phone to hear it.
 const STOP_LIMIT: Duration = Duration::from_secs(2);

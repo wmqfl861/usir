@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use futures::future::try_join_all;
 use serde_json::Value as Json;
 use sha2::{Digest as _, Sha256};
 use usir_types::archive::{Archive, ConversationKind, FileOwner, FileRecord, FileRole};
@@ -26,7 +27,9 @@ const MAX_SIZE: u64 = (1 << 53) - 1;
 /// The highest number of a piece.
 const LAST_PIECE: u64 = 999_999;
 
-/// How many files are looked up at a time.
+/// How many files are looked up at a time, and their messages with them: one
+/// after the other takes several times as long, and there can be a hundred
+/// thousand.
 const FILES: usize = 100;
 
 /// What a file takes in a backup besides its bytes and the headers of whole
@@ -207,7 +210,7 @@ pub struct OwnFiles {
     archive: Arc<dyn Archive>,
     /// The last one that was looked up.
     after: Option<FileId>,
-    found: VecDeque<FileRecord>,
+    found: VecDeque<OwnFile>,
     kinds: HashMap<ConversationId, ConversationKind>,
 }
 
@@ -225,23 +228,18 @@ impl OwnFiles {
     /// The next one, `None` after the last. After an error it can be asked for
     /// again.
     pub async fn next(&mut self) -> Result<Option<OwnFile>> {
-        loop {
-            let Some(record) = self.found.front() else {
-                let found = self.archive.message_files(self.after.as_ref(), FILES).await?;
-                let Some(last) = found.last() else {
-                    return Ok(None);
-                };
-                self.after = Some(last.id.clone());
-                self.found = found.into();
-                continue;
+        while self.found.is_empty() {
+            let found = self.archive.message_files(self.after.as_ref(), FILES).await?;
+            let Some(last) = found.last() else {
+                return Ok(None);
             };
-            let file = self.look_up(record).await?;
-            self.found.pop_front();
-            if let Some(file) = file {
-                self.kinds.insert(file.item.conversation.clone(), file.kind);
-                return Ok(Some(file));
-            }
+            let files = try_join_all(found.iter().map(|record| self.look_up(record))).await?;
+            self.after = Some(last.id.clone());
+            self.found = files.into_iter().flatten().collect();
+            let kinds = self.found.iter().map(|file| (file.item.conversation.clone(), file.kind));
+            self.kinds.extend(kinds);
         }
+        Ok(self.found.pop_front())
     }
 
     /// What a backup says about it. `None` when its message is gone by now.

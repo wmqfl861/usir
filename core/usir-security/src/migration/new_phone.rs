@@ -206,7 +206,9 @@ impl NewPhone {
         self.rest.stop().await?;
         self.tell_files(line).await?;
         line.send(&Frame::Ready).await?;
-        let Frame::Start { about_bytes } = line.receive_within(ANSWER_LIMIT).await? else {
+        // It looks for what is missing here first. That takes as long as it has
+        // files, and it says that it is still there.
+        let Frame::Start { about_bytes } = line.receive().await? else {
             return Err(Ended::Wrong("no start"));
         };
         let (mut messages_from, mut files_from) = (u64::MAX, u64::MAX);

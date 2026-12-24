@@ -1680,6 +1680,42 @@ fn the_new_phone_names_every_file_that_it_has() {
     });
 }
 
+/// The old phone may have so many files that it looks for a while for what is
+/// missing on the new one, longer than either waits for a phone that is gone.
+#[test]
+fn the_old_phone_can_take_long_before_it_starts() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let nearby = of_key_identity(&harness, &setup, 1500).await;
+        let mut new = nearby.receive();
+        let stranger = nearby.stranger(&new.code().await).await;
+        stranger.hears_hello().await;
+        let handshake = stranger.channel.handshake_hash;
+        let hello = nearby.old.sign_hello(Role::Old, &handshake, None).await.unwrap();
+        stranger.say(Frame::Hello(hello)).await;
+        assert_eq!(stranger.hears().await, Some(Frame::Ready));
+        for _ in 0..24 {
+            nearby.pass(2, 5).await;
+            stranger.say(Frame::Alive).await;
+            // It goes on as well, and is still there.
+            let heard = stranger.channel.transport.recv().await.unwrap().unwrap();
+            assert_eq!(Frame::decode(heard), Some(Frame::Alive));
+        }
+        let backup = backup_of_nothing(&nearby).await;
+        stranger.say(Frame::Start { about_bytes: 0 }).await;
+        stranger.say(Frame::Data(Zeroizing::new(backup))).await;
+        let end = Frame::End {
+            left_out: 0,
+            skipped: 0,
+        };
+        stranger.say(end).await;
+        assert_eq!(stranger.hears().await, Some(Frame::Done(Imported::default())));
+        stranger.channel.transport.close().await;
+        assert_eq!(new.end().await, Ok(Imported::default()));
+    });
+}
+
 /// Files that the old phone cannot read: the new one sees only that some are
 /// not whole, and the user hears of each once.
 #[test]
