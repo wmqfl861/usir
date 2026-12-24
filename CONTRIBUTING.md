@@ -78,7 +78,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`，或它运行的脚本。只改 `core/` 时不跑：这里的测试都对着 Mock 核心 | 格式和静态检查；重新生成的文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试 |
 | bindings | 改动 `app/`、`core/`，或它运行的脚本 | App 和核心库合在一起：重新生成的绑定与提交的一致；场景测试对着本机编出的核心库再跑一遍（`app/test/host_core/`） |
-| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、CocoaPods 和 Gradle 依赖的许可证 |
+| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、CocoaPods 和 Gradle 依赖的许可证。安卓的商店版和官网版各查一遍：闭源的库只有商店版可以有，在 `app/licenses/gradle.yaml` 的 `closed` 一格里一个一个写上全名，官网版里有了就失败 |
 | font | 改动截图测试的字体 `app/test/fonts/` 或做字体的 `tools/fonts/` | 从固定的 Ubuntu 软件包重新做字体，和提交的比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/`、`tests/e2e/wp10/browser/`，或官网的测试对照的文件（安装脚本、部署的说明、入口代理里官网的那一份） | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
