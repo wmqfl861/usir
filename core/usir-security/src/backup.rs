@@ -5,7 +5,8 @@
 //!
 //! From the outside in: [`mod@file`] has the header, the password and the
 //! encrypted chunks, [`tar`] the tar file inside, and [`body`] its items:
-//! whose backup it is, the seed and the secrets, room keys and the archive.
+//! whose backup it is, the seed and the secrets, room keys, the archive and
+//! the [`files`] of its messages.
 //! [`origin`] tells who wrote a backup, which decides what may be imported:
 //! the password proves nothing, because the writer of a file chooses it.
 //!
@@ -31,6 +32,7 @@ use crate::password::OutOfMemory;
 pub mod body;
 pub mod export;
 pub mod file;
+pub mod files;
 pub mod import;
 pub mod origin;
 pub mod rows;

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use usir_security::backup::BackupError;
 use usir_security::backup::body::{BackupReader, BackupSecrets, BackupWriter, Entry, Front};
 use usir_security::backup::export::{Export, Exported};
-use usir_security::backup::file::{FileReader, HEADER_BYTES, Header};
+use usir_security::backup::file::{FileReader, HEADER_BYTES, Header, sealed_len};
 use usir_security::backup::import::Check;
 use usir_security::password::{KdfParams, Password};
 use usir_types::{Rng, UsirError};
@@ -39,8 +39,9 @@ pub struct Progress {
     pub stage: Stage,
     /// The bytes of the file that are done.
     pub done: u64,
-    /// All bytes of the file; `None` as long as nobody knows how many there
-    /// will be.
+    /// All bytes of the file, of one that is being written only about how
+    /// many. `None` as long as nobody knows how many there will be: before the
+    /// files of the messages, and when there are none.
     pub total: Option<u64>,
 }
 
@@ -51,8 +52,11 @@ pub enum Stage {
     Check,
     /// The encryption identity and the keys of the messages.
     Keys,
-    /// The messages and everything else.
+    /// The messages and everything else but their files.
     Messages,
+    /// The pictures, voice messages and files of the messages, which come
+    /// last.
+    Files,
 }
 
 /// A backup file or a key file that its password has opened. It has the keys
@@ -183,9 +187,22 @@ pub async fn write(
             Ok(file)
         });
         file = written.await?;
-        if export.has_keys() {
+        if export.has_keys() && progress.stage == Stage::Keys {
             progress.stage = Stage::Messages;
         }
+        if export.has_messages() && progress.stage == Stage::Messages {
+            let bytes = sealed_len(export.bytes_of_files().await?);
+            if bytes > 0 {
+                let has_space = on_disk("look for space", move || {
+                    file.has_space(bytes)?;
+                    Ok(file)
+                });
+                file = has_space.await?;
+                progress.stage = Stage::Files;
+                progress.total = Some(progress.done.saturating_add(bytes));
+            }
+        }
+        progress.total = progress.total.map(|total| total.max(progress.done));
         step(progress)?;
     }
     on_disk("end a backup file", move || Ok(file.keep()?)).await?;

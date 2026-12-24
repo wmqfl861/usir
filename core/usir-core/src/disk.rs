@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use usir_types::archive::codes;
 use usir_types::{ErrorKind, Result, UsirError};
 
+/// How much space a big new file leaves on the disk: the app goes on meanwhile.
+const SPARE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Runs `work`, which waits for the disk, where that holds nothing up.
 /// `step` is for the message of an error.
 pub(crate) async fn blocking<T: Send + 'static>(
@@ -73,6 +76,19 @@ impl NewFile {
             file,
             is_kept: false,
         })
+    }
+
+    /// Fails when the disk has no space for so many more bytes, and
+    /// [`SPARE_BYTES`] besides. The user hears it now, and not after minutes
+    /// that filled the disk to the last byte.
+    pub(crate) fn has_space(&self, bytes: u64) -> io::Result<()> {
+        match rustix::fs::fstatvfs(&self.file) {
+            Ok(disk) if disk.f_bavail.saturating_mul(disk.f_frsize) < bytes.saturating_add(SPARE_BYTES) => {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+            // Whoever cannot tell hears it from the disk.
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {

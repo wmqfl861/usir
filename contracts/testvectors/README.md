@@ -15,7 +15,7 @@
 | `sealed/sealed.json` | 加密记录：记录密钥派生出的加密密钥和密钥编号、给定随机数时的封装、解封的结果和原因码，包括每一步的反例（WP4） | [sealed-record.md](../formats/sealed-record.md) |
 | `sealed/record-key.json` | 记录密钥连同它属于的主公钥：秘密存储里的写法、读出来的结果和原因码，设备之间交接的消息哪些算数（WP4） | [sealed-record.md](../formats/sealed-record.md) |
 | `backup/` | 备份文件：密码的规范化和派生（`password.json`）、文件头和分块（`file.json`）、tar 的写法（`tar.json`）、各项内容和读出来的结果（`body.json`），包括每一层应当拒绝的（WP4） | [backup.md](../formats/backup.md) |
-| `migration/` | 两台手机面对面迁移时互相说什么：签过名的第一帧和核对的结果、原因码（`hello.json`），六位数字（`digits.json`），每一种帧的写法、读法和应当拒绝的（`frames.json`）（WP4） | [wp4-migration.md](../../docs/protocol/wp4-migration.md) |
+| `migration/` | 两台手机面对面迁移时互相说什么：签过名的第一帧和核对的结果、原因码（`hello.json`），六位数字（`digits.json`），每一种帧的写法、读法和应当拒绝的（`frames.json`），图片和文件的名字（`files.json`）（WP4） | [wp4-migration.md](../../docs/protocol/wp4-migration.md) |
 | `p2p/frames.json` | 直连协议控制通道的帧：proto3 JSON 的写法和字节互相对应，以及收的一方应当跳过的帧（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `p2p/handshake.json` | 直连协议的握手和之后每一帧的加密，包括两边绑定的内容不一致、被改过和重放的消息（WP5，#238） | [wp5-session.md](../../docs/protocol/wp5-session.md) |
 | `report/megolm-evidence.json` | 举报端到端加密的消息：从会话的导出得出每条消息自己的密钥，以及服务器拿它核对自己那份密文的结果和原因词，包括应当拒绝的密钥（WP10） | [client-governance.yaml](../http/client-governance.yaml) 的 `MegolmEvidence` |

@@ -365,7 +365,27 @@ ARCHIVE = (
     "archive/000001.jsonl",
     _jsonl(SETTING, RECORD, CONVERSATION, UNREAD, _message("dm-1", 1, "你好 👋"), _message("dm-1", 2, "hello")),
 )
-COMPLETE: Items = [_manifest(ROOT.user_id), IDENTITY, SECRETS_ITEM, ROOM_KEYS, ARCHIVE]
+
+
+def _said(message: str, role: str, size: Any, **changes: Any) -> dict[str, Any]:
+    """What a backup says about a file."""
+    said = {"conversation": "dm-1", "message": message, "event_id": None, "role": role, "size": size}
+    return {**said, "unproven": None, **changes}
+
+
+def _file(number: int, said: Any, *content: bytes) -> Items:
+    """The items of a file: its description, and one for each piece."""
+    description = said if isinstance(said, bytes) else _json(said)
+    names = [f"attachments/{number:09}/{piece:06}" for piece in range(1, len(content) + 1)]
+    return [(f"attachments/{number:09}.json", description), *zip(names, content, strict=True)]
+
+
+FILES = [
+    *_file(1, _said("m1", "small", 9), b"thumbnail"),
+    *_file(2, _said("m2", "voice", 5), b"voice"),
+    *_file(3, _said("m1", "picture", 7), b"picture"),
+]
+COMPLETE: Items = [_manifest(ROOT.user_id), IDENTITY, SECRETS_ITEM, ROOM_KEYS, ARCHIVE, *FILES]
 KEY_FILE: Items = [
     _manifest(ROOT.user_id),
     ("identity.json", _json({"seed": ref.b64url(SECOND.seed), "chain": [ROTATION]})),
@@ -392,6 +412,19 @@ def backup_body() -> dict[str, Any]:
 
     def archive(*lines: Any) -> Items:
         return [manifest, ("archive/000001.jsonl", _jsonl(*lines))]
+
+    mib = bref.PIECE_BYTES
+    one_mib = b"\1" * mib
+
+    def picture(size: Any, **changes: Any) -> dict[str, Any]:
+        return {**_said("m1", "picture", size), **changes}
+
+    def without(field: str) -> dict[str, Any]:
+        return {name: value for name, value in picture(3).items() if name != field}
+
+    def files(said: Any, *content: bytes) -> Items:
+        """A backup with this file as the first one."""
+        return [manifest, ARCHIVE, *_file(1, said, *content)]
 
     def nested(depth: int) -> dict[str, Any]:
         """A message whose line is nested to this depth: three objects, then arrays."""
@@ -423,7 +456,7 @@ def backup_body() -> dict[str, Any]:
         ("archive-starts-at-2", [manifest, ("archive/000002.jsonl", ARCHIVE[1])], None),
         ("archive-number-missing", [manifest, ARCHIVE, ("archive/000003.jsonl", _jsonl(SETTING))], None),
         ("archive-number-twice", [manifest, ARCHIVE, ARCHIVE], None),
-        ("unknown-items", [manifest, ("communities.json", b"\xff"), ARCHIVE, ("attachments/1", b"\0\1"), ("archive/1.jsonl", b"x")],
+        ("unknown-items", [manifest, ("communities.json", b"\xff"), ARCHIVE, ("stickers/1", b"\0\1"), ("archive/1.jsonl", b"x"), ("archive", b"")],
          "Skipped, whatever they hold, and named to the user."),
         # The manifest.
         ("version-2", [("manifest.json", _json({"v": 2, "accounts": []})), ("identity.json", b"?")],
@@ -482,7 +515,7 @@ def backup_body() -> dict[str, Any]:
         # The size of an item.
         ("item-of-8-mib", archive(_setting_line(bref.MAX_ITEM_BYTES)), "The most a known item holds."),
         ("item-over-8-mib", archive(_setting_line(bref.MAX_ITEM_BYTES + 1)), None),
-        ("unknown-item-over-8-mib", [manifest, ("attachments/1", bytes(bref.MAX_ITEM_BYTES + 1))], "Skipped like any other."),
+        ("unknown-item-over-8-mib", [manifest, ("stickers/1", bytes(bref.MAX_ITEM_BYTES + 1))], "Skipped like any other."),
         # Lines.
         ("room-key-lines", [manifest, ("room-keys/000001.jsonl", _jsonl(ROOM_KEY, b"[]\n", b"{\n", b"\n", ROOM_KEY))], "Three lines are lost."),
         ("no-lines", [manifest, ("room-keys/000001.jsonl", b""), ("archive/000001.jsonl", b"")], None),
@@ -501,6 +534,61 @@ def backup_body() -> dict[str, Any]:
         ("message-without-a-conversation", archive(CONVERSATION, {"message": {"id": "m1"}}, {"unread": {"count": 1}}), None),
         ("conversation-without-an-id", archive({"conversation": {"kind": "direct"}}, _message("dm-1", 1, "a"), SETTING), None),
         ("settings-anywhere", archive(CONVERSATION, SETTING, _message("dm-1", 1, "a"), RECORD), "Only messages and unread counts depend on their place."),
+        # Pictures, voice messages and files.
+        ("file-of-one-mib", files(picture(mib), one_mib), "One full piece."),
+        ("file-of-more-pieces", files(picture(2 * mib + 3), one_mib, b"\2" * mib, b"end"), None),
+        ("file-without-a-byte", [*files(picture(0)), *_file(2, _said("m2", "document", 1), b"b")], None),
+        ("file-of-a-channel", files(_said("m9", "document", 3, conversation="channel-1", event_id="$event"), b"abc"), None),
+        ("files-without-an-archive", [manifest, *_file(1, picture(3), b"abc")], "Whether there is a message for them, the archive on the phone says."),
+        ("file-more-fields", files({**picture(3), "name": "a.jpg"}, b"abc"), None),
+        ("file-not-canonical", files(b'{ "size": 3, "role": "picture",\n "message": "m1", "event_id": null, "conversation": "dm-1" }', b"abc"), None),
+        ("file-without-an-event", files(without("event_id"), b"abc"), "The same as null."),
+        ("file-without-a-doubt", files(without("unproven"), b"abc"), "The same as null."),
+        ("file-in-doubt", files(picture(3, unproven="doubt"), b"abc"), "It is not certain who wrote the message."),
+        ("file-from-an-old-backup", files(picture(3, unproven="old_backup"), b"abc"), "Whoever had the old key may have made it up."),
+        ("file-in-a-doubt-of-later", files(picture(3, unproven="handed over"), b"abc"), "What this version does not know is trusted least."),
+        ("file-doubt-not-text", files(picture(3, unproven=True), b"abc"), None),
+        ("file-role-of-later", [*files(_said("m1", "sticker", "?"), b"abc"), *_file(2, picture(1), b"b")], "Skipped with its pieces, and named to the user."),
+        ("file-not-json", [*files(b"{", b"abc"), *_file(2, picture(1), b"b")], "Only this file is lost."),
+        ("file-not-an-object", files(b"[1]", b"abc"), None),
+        ("file-without-a-conversation", files(without("conversation"), b"abc"), None),
+        ("file-without-a-message", files(without("message"), b"abc"), None),
+        ("file-without-a-role", files(without("role"), b"abc"), None),
+        ("file-without-a-size", files(without("size"), b"abc"), None),
+        ("file-message-number", files(picture(3, message=1), b"abc"), None),
+        ("file-event-number", files(picture(3, event_id=1), b"abc"), None),
+        ("file-size-text", files(picture("3"), b"abc"), None),
+        ("file-size-float", files(_json(picture(3)).replace(b'"size":3', b'"size":3.0'), b"abc"), None),
+        ("file-size-negative", files(picture(-1)), None),
+        ("file-size-largest", files(picture(2**53 - 1), one_mib), "It is missing most of its bytes."),
+        ("file-size-too-large", files(_json(picture(1)).replace(b'"size":1', b'"size":9007199254740992'), b"a"), None),
+        ("file-cut-short", [*files(picture(mib + 3), one_mib), *_file(2, picture(1), b"b")], "The phone that wrote it could not read the rest. Only this file is lost."),
+        ("file-cut-short-at-the-end", files(picture(mib + 3), one_mib), None),
+        ("file-without-its-pieces", files(picture(3)), None),
+        ("piece-too-short", files(picture(5), b"abc", b"de"), "All of its bytes, and cut in the wrong place."),
+        ("piece-too-long", files(picture(3), b"abcd"), None),
+        ("piece-over-one-mib", files(picture(mib + 1), one_mib + b"\1"), None),
+        ("piece-over-8-mib", files(picture(8 * mib + 1), bytes(8 * mib + 1)), None),
+        ("piece-too-many", [*files(picture(3), b"abc", b"d", b"e"), *_file(2, picture(1), b"b")], "The file is good, and what comes after it is lost."),
+        ("piece-after-a-file-without-a-byte", files(picture(0), b""), None),
+        ("file-starts-at-0", [manifest, ARCHIVE, *_file(0, picture(3), b"abc")], None),
+        ("file-starts-at-2", [manifest, ARCHIVE, *_file(2, picture(3), b"abc")], None),
+        ("file-number-twice", [*files(picture(3), b"abc"), *_file(1, picture(3), b"abc")], None),
+        ("file-number-missing", [*files(picture(3), b"abc"), *_file(3, picture(3), b"abc")], None),
+        ("file-number-missing-after-one-left-out", [*files(b"{", b"abc"), *_file(3, picture(3), b"abc")], None),
+        ("piece-first", [manifest, ARCHIVE, ("attachments/000000001/000001", b"abc")], None),
+        ("piece-of-another-file", [*files(picture(3)), ("attachments/000000002/000001", b"abc")], None),
+        ("piece-of-the-file-before", [*files(picture(3)), *_file(2, picture(3)), ("attachments/000000001/000001", b"abc")], None),
+        ("piece-0", [*files(picture(3)), ("attachments/000000001/000000", b"abc")], None),
+        ("piece-starts-at-2", [*files(picture(3)), ("attachments/000000001/000002", b"abc")], None),
+        ("piece-twice", [*files(picture(mib + 3), one_mib), ("attachments/000000001/000001", one_mib)], None),
+        ("piece-number-missing-in-one-left-out", [*files(b"{", b"abc"), ("attachments/000000001/000003", b"d")], None),
+        ("archive-after-the-files", [manifest, *_file(1, picture(3), b"abc"), ARCHIVE], None),
+        ("unknown-items-between-pieces", [*files(picture(mib + 3), one_mib), ("stickers/1", b"x"), ("attachments/000000001/000002", b"abc")], None),
+        ("unknown-names-of-files", [manifest, *((name, b"x") for name in [
+            "attachments/1.json", "attachments/000000001", "attachments/000000001.jsonl", "attachments/0000000001.json",
+            "attachments/000000001/1", "attachments/000000001/000001.json", "attachments/000000001.json/000001", "attachments",
+        ])], "Not the names of this version."),
     ]:
         cases.append(
             _case(
@@ -516,8 +604,9 @@ def backup_body() -> dict[str, Any]:
         "The items of a backup file and what a reader takes from them. result: valid, or the reason code that stops "
         "it. identity: the result of checking the seed and the chain, null without the item. secrets: the known "
         "secrets by name, null when the item is not used. room_keys and archive: the lines that can be used, the "
-        "archive's by kind. unknown: what a later version wrote, to tell the user about. unreadable: the lines that "
-        "are lost. Contents are lists of pieces, see tar.json.",
+        "archive's by kind. files: the pictures, voice messages and files that are whole, with the SHA-256 of their "
+        "bytes. unknown: what a later version wrote, to tell the user about; files has the roles. unreadable: the "
+        "lines and the files that are lost. Contents are lists of pieces, see tar.json.",
         cases=cases,
     )
 

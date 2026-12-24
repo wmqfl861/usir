@@ -745,7 +745,11 @@ void main() {
       await expectLater(security.discardNewKey(), underWay);
       await expectLater(prepare(), underWay);
       await expectLater(
-        core.backup().exportBackup(path: '/tmp/b', password: _password),
+        core.backup().exportBackup(
+          path: '/tmp/b',
+          password: _password,
+          withFiles: true,
+        ),
         underWay,
       );
       await expectLater(core.backup().backupHasKeys(), underWay);

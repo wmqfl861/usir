@@ -170,8 +170,9 @@ pub enum BackupOrigin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransferReport {
     /// The chats and channels with messages in it. When restoring from the
-    /// server the messages come later, as the app opens the conversations;
-    /// this is 0 then, and so is `messages`.
+    /// server the messages come later, those of private chats by themselves
+    /// and those of channels as the app opens them; this is 0 then, and so is
+    /// `messages`.
     pub conversations: u32,
     /// The messages.
     pub messages: u32,
@@ -179,8 +180,14 @@ pub struct TransferReport {
     /// from there, only those that this phone did not have yet: once the
     /// user has verified it with the old phone, that sends some by itself.
     pub message_keys: u32,
+    /// The pictures, voice messages and files of the messages, as many as the
+    /// old phone had itself: what it never fetched, the new one can still
+    /// fetch from the server. A picture of which there is only the small
+    /// preview does not count. When restoring from the server this is 0; the
+    /// app fetches them as the user looks at them.
+    pub files: u32,
     /// Entries that could not be read, or on exporting could not be
-    /// written. Everything else is there.
+    /// written, files among them. Everything else is there.
     pub left_out: u32,
     /// It held things that this version of the app does not know. The app
     /// asks the user to update it and to import the file once more.
@@ -209,20 +216,24 @@ pub struct TransferTask {
 impl TransferTask {
     /// How far it is: the latest progress first, then every update until
     /// the task ends, when the stream closes. `done` and `total` count
-    /// bytes of the file; restoring from the server counts nothing, and
-    /// `done` stays 0. `stage` is
+    /// bytes of the file; an export knows the total only once it is at the
+    /// files, and then only about. Restoring from the server counts nothing,
+    /// and `done` stays 0. `stage` is
     ///
     /// - `check`: reading the file through once, before anything of it is
     ///   imported;
     /// - `keys`: the encryption identity and the keys of the messages;
-    /// - `messages`: the messages and everything else.
+    /// - `messages`: the messages and everything else but the files;
+    /// - `files`: the pictures, voice messages and files, only when there are
+    ///   any. They come last, one after the other.
     pub fn progress(&self, sink: StreamSink<TaskProgress>) -> Result<(), UsirError> {
         self.task.progress(sink)
     }
 
     /// Asks it to stop; it then ends with `ErrorKind::Cancelled`. A file
     /// half written is removed. What was imported stays, and importing the
-    /// same file again takes only what is missing.
+    /// same file again takes only what is missing. In the stage `files` all
+    /// messages are there already.
     pub async fn cancel(&self) -> Result<(), UsirError> {
         self.task.cancel().await
     }
@@ -314,6 +325,12 @@ impl BackupFile {
     /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks
     /// whether to import what is still good, and calls this again with
     /// `accept_damaged`.
+    ///
+    /// When the phone has no space left for the files, the task ends with
+    /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`), and leaves some for the app to
+    /// go on with. The messages are there then, as after [`TransferTask::cancel`]:
+    /// the user makes some space and imports the file once more, or leaves it
+    /// at that.
     ///
     /// While the file comes in, everything else of the account rests: nothing
     /// is sent or received, what the app shows stays as it is, and whatever
@@ -478,7 +495,8 @@ impl ReadOnlyArchive {
     /// Writes the messages to the new backup file `path` with a password of
     /// its own, for example because the first one was forgotten somewhere.
     /// The app says that the new file, too, can only be read, and that the
-    /// user must not delete the original: only that one can be imported.
+    /// user must not delete the original: only that one can be imported, and
+    /// has the pictures, voice messages and files.
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
     pub async fn export_again(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
         let password = new_password(password)?;
@@ -635,8 +653,9 @@ impl BackupApi {
     }
 
     /// Writes everything of this account to the new backup file `path`,
-    /// encrypted with `password`: messages, chats, settings and keys. The
-    /// app says that
+    /// encrypted with `password`: messages, chats, settings and keys, and
+    /// `with_files` also the pictures, voice messages and files that are on
+    /// this phone. The app says that
     ///
     /// - whoever has the file and the password can log in as the user, so
     ///   both are for nobody else;
@@ -654,10 +673,19 @@ impl BackupApi {
     /// deactivated, or when its server is gone.
     ///
     /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
-    /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
-    pub async fn export_backup(&self, path: String, password: String) -> Result<TransferTask, UsirError> {
+    /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced. The task
+    /// ends with `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no
+    /// space for the file, which takes about as much as all the files in it. The
+    /// app then offers to export without them.
+    pub async fn export_backup(
+        &self,
+        path: String,
+        password: String,
+        with_files: bool,
+    ) -> Result<TransferTask, UsirError> {
         let password = new_password(password)?;
         let (backup, rng) = (self.core.online.for_backup().await?, Arc::clone(&self.core.rng));
+        let backup = if with_files { backup } else { backup.without_files() };
         let (task, report) = backup::run(&self.core, move |reporter| {
             async move {
                 let written = backup.write(path.into(), password, rng, steps(reporter));

@@ -199,6 +199,7 @@ abstract class RustLibApi extends BaseApi {
     required BackupApi that,
     required String path,
     required String password,
+    required bool withFiles,
   });
 
   Future<ContactsReport> crateApiBackupBackupApiExportContacts({
@@ -2214,6 +2215,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required BackupApi that,
     required String path,
     required String password,
+    required bool withFiles,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2225,6 +2227,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(path, serializer);
           sse_encode_String(password, serializer);
+          sse_encode_bool(withFiles, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2238,7 +2241,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiBackupBackupApiExportBackupConstMeta,
-        argValues: [that, path, password],
+        argValues: [that, path, password, withFiles],
         apiImpl: this,
       ),
     );
@@ -2247,7 +2250,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiBackupBackupApiExportBackupConstMeta =>
       const TaskConstMeta(
         debugName: "BackupApi_export_backup",
-        argNames: ["that", "path", "password"],
+        argNames: ["that", "path", "password", "withFiles"],
       );
 
   @override
@@ -15651,16 +15654,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransferReport dco_decode_transfer_report(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return TransferReport(
       conversations: dco_decode_u_32(arr[0]),
       messages: dco_decode_u_32(arr[1]),
       messageKeys: dco_decode_u_32(arr[2]),
-      leftOut: dco_decode_u_32(arr[3]),
-      needsUpdate: dco_decode_bool(arr[4]),
-      unsent: dco_decode_u_32(arr[5]),
-      noMessageKeys: dco_decode_bool(arr[6]),
+      files: dco_decode_u_32(arr[3]),
+      leftOut: dco_decode_u_32(arr[4]),
+      needsUpdate: dco_decode_bool(arr[5]),
+      unsent: dco_decode_u_32(arr[6]),
+      noMessageKeys: dco_decode_bool(arr[7]),
     );
   }
 
@@ -21851,6 +21855,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_conversations = sse_decode_u_32(deserializer);
     var var_messages = sse_decode_u_32(deserializer);
     var var_messageKeys = sse_decode_u_32(deserializer);
+    var var_files = sse_decode_u_32(deserializer);
     var var_leftOut = sse_decode_u_32(deserializer);
     var var_needsUpdate = sse_decode_bool(deserializer);
     var var_unsent = sse_decode_u_32(deserializer);
@@ -21859,6 +21864,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       conversations: var_conversations,
       messages: var_messages,
       messageKeys: var_messageKeys,
+      files: var_files,
       leftOut: var_leftOut,
       needsUpdate: var_needsUpdate,
       unsent: var_unsent,
@@ -27926,6 +27932,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.conversations, serializer);
     sse_encode_u_32(self.messages, serializer);
     sse_encode_u_32(self.messageKeys, serializer);
+    sse_encode_u_32(self.files, serializer);
     sse_encode_u_32(self.leftOut, serializer);
     sse_encode_bool(self.needsUpdate, serializer);
     sse_encode_u_32(self.unsent, serializer);
@@ -28557,8 +28564,9 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
       RustLib.instance.api.crateApiBackupBackupApiBackupHasKeys(that: this);
 
   /// Writes everything of this account to the new backup file `path`,
-  /// encrypted with `password`: messages, chats, settings and keys. The
-  /// app says that
+  /// encrypted with `password`: messages, chats, settings and keys, and
+  /// `with_files` also the pictures, voice messages and files that are on
+  /// this phone. The app says that
   ///
   /// - whoever has the file and the password can log in as the user, so
   ///   both are for nobody else;
@@ -28576,14 +28584,19 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   /// deactivated, or when its server is gone.
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
-  /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
+  /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced. The task
+  /// ends with `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no
+  /// space for the file, which takes about as much as all the files in it. The
+  /// app then offers to export without them.
   Future<TransferTask> exportBackup({
     required String path,
     required String password,
+    required bool withFiles,
   }) => RustLib.instance.api.crateApiBackupBackupApiExportBackup(
     that: this,
     path: path,
     password: password,
+    withFiles: withFiles,
   );
 
   /// Writes the user's contacts and communities to the new file `path` as
@@ -28735,6 +28748,12 @@ class BackupFileImpl extends RustOpaque implements BackupFile {
   /// is damaged the task ends with `USIR_BACKUP_DAMAGED`; the app then asks
   /// whether to import what is still good, and calls this again with
   /// `accept_damaged`.
+  ///
+  /// When the phone has no space left for the files, the task ends with
+  /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`), and leaves some for the app to
+  /// go on with. The messages are there then, as after [`TransferTask::cancel`]:
+  /// the user makes some space and imports the file once more, or leaves it
+  /// at that.
   ///
   /// While the file comes in, everything else of the account rests: nothing
   /// is sent or received, what the app shows stays as it is, and whatever
@@ -30350,7 +30369,8 @@ class ReadOnlyArchiveImpl extends RustOpaque implements ReadOnlyArchive {
   /// Writes the messages to the new backup file `path` with a password of
   /// its own, for example because the first one was forgotten somewhere.
   /// The app says that the new file, too, can only be read, and that the
-  /// user must not delete the original: only that one can be imported.
+  /// user must not delete the original: only that one can be imported, and
+  /// has the pictures, voice messages and files.
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
   Future<TransferTask> exportAgain({
     required String path,
@@ -31073,19 +31093,23 @@ class TransferTaskImpl extends RustOpaque implements TransferTask {
 
   /// Asks it to stop; it then ends with `ErrorKind::Cancelled`. A file
   /// half written is removed. What was imported stays, and importing the
-  /// same file again takes only what is missing.
+  /// same file again takes only what is missing. In the stage `files` all
+  /// messages are there already.
   Future<void> cancel() =>
       RustLib.instance.api.crateApiBackupTransferTaskCancel(that: this);
 
   /// How far it is: the latest progress first, then every update until
   /// the task ends, when the stream closes. `done` and `total` count
-  /// bytes of the file; restoring from the server counts nothing, and
-  /// `done` stays 0. `stage` is
+  /// bytes of the file; an export knows the total only once it is at the
+  /// files, and then only about. Restoring from the server counts nothing,
+  /// and `done` stays 0. `stage` is
   ///
   /// - `check`: reading the file through once, before anything of it is
   ///   imported;
   /// - `keys`: the encryption identity and the keys of the messages;
-  /// - `messages`: the messages and everything else.
+  /// - `messages`: the messages and everything else but the files;
+  /// - `files`: the pictures, voice messages and files, only when there are
+  ///   any. They come last, one after the other.
   Stream<TaskProgress> progress() =>
       RustLib.instance.api.crateApiBackupTransferTaskProgress(that: this);
 

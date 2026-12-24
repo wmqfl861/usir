@@ -36,7 +36,7 @@ final _throwsInvalid = _throwsUsir(
 Future<MockPhone> _exported(MockPhone phone) async {
   final task = await MockUsirApp(phone: phone)
       .backup()
-      .exportBackup(path: _path, password: _password);
+      .exportBackup(path: _path, password: _password, withFiles: true);
   await task.wait();
   return phone;
 }
@@ -49,10 +49,14 @@ void main() {
     final core = MockUsirApp(phone: MockPhone.regular());
     final backup = core.backup();
     await expectLater(
-      backup.exportBackup(path: _path, password: 'short'),
+      backup.exportBackup(path: _path, password: 'short', withFiles: true),
       _throwsUsir('USIR_SECURITY_PASSWORD_WEAK', ErrorKind.invalidInput),
     );
-    final export = await backup.exportBackup(path: _path, password: _password);
+    final export = await backup.exportBackup(
+      path: _path,
+      password: _password,
+      withFiles: true,
+    );
     final progress = export.progress().toList();
     expect(await export.wait(), mockTransferReport);
     expect(await progress, isNotEmpty);
@@ -79,6 +83,27 @@ void main() {
     expect(core.phone.security.value.encryption, EncryptionState.ready);
   });
 
+  test('leaves the pictures out when there is no space for them', () async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    core.backupApi.lacksSpaceForFiles = true;
+    Future<TransferReport> export({required bool withFiles}) async {
+      final task = await core.backup().exportBackup(
+        path: _path,
+        password: _password,
+        withFiles: withFiles,
+      );
+      return task.wait();
+    }
+
+    await expectLater(export(withFiles: true), throwsA(MockErrors.storageFull));
+    expect(core.phone.files, isEmpty);
+    expect((await export(withFiles: false)).files, 0);
+    final file = await _open(core);
+    final import = await file.importIntoAccount(acceptDamaged: false);
+    final report = await import.wait();
+    expect((report.messages, report.files), (mockTransferReport.messages, 0));
+  });
+
   test('there has to be an account to write', () async {
     final backup = MockUsirApp(phone: MockPhone()).backup();
     final noSession = _throwsUsir(
@@ -86,7 +111,7 @@ void main() {
       ErrorKind.unauthorized,
     );
     await expectLater(
-      backup.exportBackup(path: _path, password: _password),
+      backup.exportBackup(path: _path, password: _password, withFiles: true),
       noSession,
     );
     await expectLater(backup.backupHasKeys(), noSession);
@@ -230,6 +255,7 @@ void main() {
         conversations: 1,
         messages: 7,
         messageKeys: 0,
+        files: 2,
         leftOut: 3,
         needsUpdate: false,
         unsent: 1,
@@ -359,6 +385,7 @@ void main() {
     final task = await core.backup().exportBackup(
       path: _path,
       password: _password,
+      withFiles: true,
     );
     final seen = task.progress().map((p) => p.done).toList();
     final held = core.backupApi.transfers.single;
@@ -375,6 +402,7 @@ void main() {
     final cancelled = await core.backup().exportBackup(
       path: _path,
       password: _password,
+      withFiles: true,
     );
     await cancelled.cancel();
     expect(core.backupApi.transfers.last.cancelRequested, isTrue);

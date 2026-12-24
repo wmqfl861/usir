@@ -81,7 +81,7 @@ impl ModuleImport for Chats {
     }
 }
 
-fn conversation(id: &str, kind: ConversationKind, data: Json) -> Mutation {
+pub(super) fn conversation(id: &str, kind: ConversationKind, data: Json) -> Mutation {
     Mutation::PutConversation(ConversationRecord {
         id: ConversationId::new(id),
         kind,
@@ -189,7 +189,7 @@ pub(super) async fn room_keys(identity: &DeviceIdentity) -> Vec<Json> {
 
 /// The backup that `writer` begins, of everything on the phone of
 /// `identity`.
-async fn written(identity: &DeviceIdentity, writer: BackupWriter) -> (Vec<u8>, Exported) {
+pub(super) async fn written(identity: &DeviceIdentity, writer: BackupWriter) -> (Vec<u8>, Exported) {
     let room_keys = identity.crypto.export_room_keys().await.unwrap();
     let mut export = Export::new(writer, Some(room_keys), identity.archive.clone());
     let mut bytes = Vec::new();
@@ -239,7 +239,7 @@ pub(super) async fn restored(setup: &Setup<'_, RealIdentityHarness>, body: &[u8]
     Arc::new(restarted(&phone.identity))
 }
 
-fn importing(identity: &Arc<DeviceIdentity>, chats: &Arc<Chats>, origin: Origin) -> Import {
+pub(super) fn importing(identity: &Arc<DeviceIdentity>, chats: &Arc<Chats>, origin: Origin) -> Import {
     let reader = BackupReader::from_body();
     Import::into_account(
         reader,
@@ -290,6 +290,7 @@ pub(super) const ALL: Imported = Imported {
     conversations: 2,
     messages: 700,
     room_keys: 1,
+    files: 0,
     left_out: 0,
     needs_update: false,
     unsent: 1,
@@ -312,7 +313,7 @@ fn a_key_identity_moves_to_a_new_phone() {
                 conversations: 2,
                 messages: 700,
                 room_keys: 1,
-                left_out: 0,
+                ..Exported::default()
             }
         );
 

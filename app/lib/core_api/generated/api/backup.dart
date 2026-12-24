@@ -39,8 +39,9 @@ abstract class BackupApi implements RustOpaqueInterface {
   Future<bool> backupHasKeys();
 
   /// Writes everything of this account to the new backup file `path`,
-  /// encrypted with `password`: messages, chats, settings and keys. The
-  /// app says that
+  /// encrypted with `password`: messages, chats, settings and keys, and
+  /// `with_files` also the pictures, voice messages and files that are on
+  /// this phone. The app says that
   ///
   /// - whoever has the file and the password can log in as the user, so
   ///   both are for nobody else;
@@ -58,10 +59,14 @@ abstract class BackupApi implements RustOpaqueInterface {
   /// deactivated, or when its server is gone.
   ///
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`, and with
-  /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced.
+  /// `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` until the key is replaced. The task
+  /// ends with `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no
+  /// space for the file, which takes about as much as all the files in it. The
+  /// app then offers to export without them.
   Future<TransferTask> exportBackup({
     required String path,
     required String password,
+    required bool withFiles,
   });
 
   /// Writes the user's contacts and communities to the new file `path` as
@@ -181,6 +186,12 @@ abstract class BackupFile implements RustOpaqueInterface {
   /// whether to import what is still good, and calls this again with
   /// `accept_damaged`.
   ///
+  /// When the phone has no space left for the files, the task ends with
+  /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`), and leaves some for the app to
+  /// go on with. The messages are there then, as after [`TransferTask::cancel`]:
+  /// the user makes some space and imports the file once more, or leaves it
+  /// at that.
+  ///
   /// While the file comes in, everything else of the account rests: nothing
   /// is sent or received, what the app shows stays as it is, and whatever
   /// needs the server fails with `USIR_CLIENT_CLOSED`. So the app keeps the
@@ -243,7 +254,8 @@ abstract class ReadOnlyArchive implements RustOpaqueInterface {
   /// Writes the messages to the new backup file `path` with a password of
   /// its own, for example because the first one was forgotten somewhere.
   /// The app says that the new file, too, can only be read, and that the
-  /// user must not delete the original: only that one can be imported.
+  /// user must not delete the original: only that one can be imported, and
+  /// has the pictures, voice messages and files.
   /// Fails with `USIR_SECURITY_PASSWORD_WEAK`.
   Future<TransferTask> exportAgain({
     required String path,
@@ -284,18 +296,22 @@ abstract class ReadOnlyTask implements RustOpaqueInterface {
 abstract class TransferTask implements RustOpaqueInterface {
   /// Asks it to stop; it then ends with `ErrorKind::Cancelled`. A file
   /// half written is removed. What was imported stays, and importing the
-  /// same file again takes only what is missing.
+  /// same file again takes only what is missing. In the stage `files` all
+  /// messages are there already.
   Future<void> cancel();
 
   /// How far it is: the latest progress first, then every update until
   /// the task ends, when the stream closes. `done` and `total` count
-  /// bytes of the file; restoring from the server counts nothing, and
-  /// `done` stays 0. `stage` is
+  /// bytes of the file; an export knows the total only once it is at the
+  /// files, and then only about. Restoring from the server counts nothing,
+  /// and `done` stays 0. `stage` is
   ///
   /// - `check`: reading the file through once, before anything of it is
   ///   imported;
   /// - `keys`: the encryption identity and the keys of the messages;
-  /// - `messages`: the messages and everything else.
+  /// - `messages`: the messages and everything else but the files;
+  /// - `files`: the pictures, voice messages and files, only when there are
+  ///   any. They come last, one after the other.
   Stream<TaskProgress> progress();
 
   /// Waits until it ends and gives what came over.
@@ -610,8 +626,9 @@ class MissingParts {
 /// missing.
 class TransferReport {
   /// The chats and channels with messages in it. When restoring from the
-  /// server the messages come later, as the app opens the conversations;
-  /// this is 0 then, and so is `messages`.
+  /// server the messages come later, those of private chats by themselves
+  /// and those of channels as the app opens them; this is 0 then, and so is
+  /// `messages`.
   final int conversations;
 
   /// The messages.
@@ -622,8 +639,15 @@ class TransferReport {
   /// user has verified it with the old phone, that sends some by itself.
   final int messageKeys;
 
+  /// The pictures, voice messages and files of the messages, as many as the
+  /// old phone had itself: what it never fetched, the new one can still
+  /// fetch from the server. A picture of which there is only the small
+  /// preview does not count. When restoring from the server this is 0; the
+  /// app fetches them as the user looks at them.
+  final int files;
+
   /// Entries that could not be read, or on exporting could not be
-  /// written. Everything else is there.
+  /// written, files among them. Everything else is there.
   final int leftOut;
 
   /// It held things that this version of the app does not know. The app
@@ -647,6 +671,7 @@ class TransferReport {
     required this.conversations,
     required this.messages,
     required this.messageKeys,
+    required this.files,
     required this.leftOut,
     required this.needsUpdate,
     required this.unsent,
@@ -658,6 +683,7 @@ class TransferReport {
       conversations.hashCode ^
       messages.hashCode ^
       messageKeys.hashCode ^
+      files.hashCode ^
       leftOut.hashCode ^
       needsUpdate.hashCode ^
       unsent.hashCode ^
@@ -671,6 +697,7 @@ class TransferReport {
           conversations == other.conversations &&
           messages == other.messages &&
           messageKeys == other.messageKeys &&
+          files == other.files &&
           leftOut == other.leftOut &&
           needsUpdate == other.needsUpdate &&
           unsent == other.unsent &&
