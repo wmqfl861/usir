@@ -54,11 +54,47 @@ class Notice internal constructor(json: JSONObject) {
     private fun JSONObject.textOf(name: String): String? = if (has(name)) getString(name) else null
 }
 
+/** What has come of [Notices.register]. */
+enum class Registration {
+    /** The server knows. */
+    DONE,
+
+    /**
+     * Nobody is logged in, or the app itself has not registered this login yet: before that no
+     * push is to come.
+     */
+    NOT_WANTED,
+
+    /** The push gateway does not send to that push service. The app tells the user once it is open. */
+    REFUSED,
+
+    /** Worth another try later. */
+    FAILED,
+}
+
 /**
- * Reads the message that a push names. The core library does it
- * (`core/usir-notify`), without Flutter and whether or not the app is open.
+ * Reads the message that a push names, and has pushes come in the first place. The core library
+ * does it (`core/usir-notify`), without Flutter and whether or not the app is open.
  */
 object Notices {
+    /**
+     * Tells the server of the account that the phone's push service finds it at [address] now.
+     * Blocks the calling thread for [limitMs] at most.
+     */
+    fun register(
+        context: Context,
+        address: String,
+        limitMs: Int,
+    ): Registration {
+        CoreLibrary.load(context)
+        return when (register(CoreLibrary.dataDirectory(context).path, address, limitMs)) {
+            "done" -> Registration.DONE
+            "not_wanted" -> Registration.NOT_WANTED
+            "refused" -> Registration.REFUSED
+            else -> Registration.FAILED
+        }
+    }
+
     /**
      * Which message [push] is about, the body of a web push as it arrived; null
      * when it is not for the account on this phone. Waits a moment for the
@@ -85,7 +121,14 @@ object Notices {
         return Notice(JSONObject(answer))
     }
 
-    /** `core/usir-notify/src/android.rs`, like [ask]. */
+    /** `core/usir-notify/src/android.rs`, like the others. */
+    @JvmStatic
+    private external fun register(
+        dataDirectory: String,
+        address: String,
+        limitMs: Int,
+    ): String
+
     @JvmStatic
     private external fun open(push: ByteArray): String?
 

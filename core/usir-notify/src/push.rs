@@ -8,8 +8,9 @@
 //! [`pusher`] makes the registration from it, and [`keep`] sees to it that the
 //! server has that one for this device and no other. [`Registration`] does so
 //! while the app runs, for whoever is logged in, and again when the server
-//! could not be reached or has dropped the registration. What then arrives on
-//! an Android phone is read by [`webpush`](crate::webpush).
+//! could not be reached or has dropped the registration. An Android phone does
+//! it while the app is closed, too (`entry.rs`). What then arrives there is
+//! read by [`webpush`](crate::webpush).
 
 use std::fmt;
 use std::future::{Future, pending};

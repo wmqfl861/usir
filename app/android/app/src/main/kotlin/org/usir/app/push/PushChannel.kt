@@ -20,7 +20,6 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.usir.core.Signal
-import java.util.concurrent.Executors
 
 /**
  * Tells Dart what the system says about pushes, and asks the system for what Dart wants; the
@@ -36,7 +35,7 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
     private var allowing: MethodChannel.Result? = null
 
     /** Whether the user has the app in front of them. */
-    private var inFront = false
+    @Volatile private var inFront = false
 
     init {
         MethodChannel(messenger, "org.usir.app/push").setMethodCallHandler(this)
@@ -79,11 +78,11 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 result.success(null)
             }
             "register" -> {
-                register(call.arguments as String)
+                Registrar.register(context, call.arguments as String)
                 result.success(null)
             }
             "unregister" -> {
-                unregister()
+                Registrar.unregister(context)
                 result.success(null)
             }
             "refuse" -> result.success(UnifiedPush.refuse(context))
@@ -130,7 +129,7 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
         events = null
     }
 
-    /** On the main thread, like everything here but what goes through [registrar]. */
+    /** On the main thread, like everything here. */
     private fun tell(
         what: String,
         vararg more: Pair<String, String>,
@@ -192,48 +191,19 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
             "maker" to Maker.ofThisPhone()?.label,
         )
 
-    /** Asks for an address in the way that the user has chosen, else in the first that gives one. */
-    private fun register(vapidKey: String) =
-        registrar.execute {
-            val chosen = NoticeWay.chosen(context)
-            // Another way than the one in use would only cost battery.
-            if (chosen != null && chosen != NoticeWay.GOOGLE) GooglePush.unregister(context)
-            if (chosen != null && chosen != NoticeWay.UNIFIED_PUSH) UnifiedPush.unregister(context)
-            if (chosen == NoticeWay.OWN_CONNECTION) {
-                ConnectionService.start(context)
-                return@execute
-            }
-            ConnectionService.stop(context)
-
-            val address = if (chosen == NoticeWay.UNIFIED_PUSH) null else GooglePush.register(context, vapidKey)
-            if (address != null) {
-                UnifiedPush.unregister(context)
-                tellApp("address", "address" to address)
-            } else if (chosen == NoticeWay.GOOGLE || !UnifiedPush.register(context, vapidKey)) {
-                // The distributor says itself what the address is, or that there is none.
-                tellApp("none")
-            }
-        }
-
-    private fun unregister() =
-        registrar.execute {
-            ConnectionService.stop(context)
-            UnifiedPush.unregister(context)
-            GooglePush.unregister(context)
-        }
-
     companion object {
         /** Any number below 65536 that no other dialog has. */
         private const val ALLOW = 4300
 
-        /** Asking for an address takes a while, and one has to be over before the next. */
-        private val registrar = Executors.newSingleThreadExecutor()
         private val main = Handler(Looper.getMainLooper())
 
         /** That of the app's window, if it has one. */
         @Volatile private var current: PushChannel? = null
 
-        /** Tells Dart if the app has a window: without one it registers anew when it starts. */
+        /** Whether the user has the app in front of them, and Dart hears what is told. */
+        val isInFront: Boolean get() = current?.let { it.inFront && it.events != null } ?: false
+
+        /** Tells Dart if the app has a window. */
         fun tellApp(
             what: String,
             vararg more: Pair<String, String>,
@@ -243,8 +213,7 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
 
         /** Hands [signal] to Dart if the app is in front. */
         fun handToApp(signal: Signal): Boolean {
-            val app = current ?: return false
-            if (!app.inFront || app.events == null) return false
+            if (!isInFront) return false
             tellApp("signal", "room" to signal.room, "event" to signal.event)
             return true
         }

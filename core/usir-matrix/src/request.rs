@@ -2,7 +2,8 @@
 
 //! Requests to the homeserver without the SDK's client: files
 //! ([`crate::media`]), what works beside the app ([`crate::MatrixReader`],
-//! [`crate::MatrixWatch`]), and any others ([`Requests`]).
+//! [`crate::MatrixWatch`], [`crate::MatrixPushers`]), and any others
+//! ([`Requests`]).
 
 use std::time::Duration;
 
@@ -29,15 +30,8 @@ pub struct Requests {
 impl Requests {
     /// With the login that `access_token` is of, or without one.
     pub fn new(homeserver_url: &str, access_token: Option<&str>) -> Result<Self> {
-        let http = Client::builder()
-            .user_agent("usir")
-            .min_tls_version(tls::Version::TLS_1_2)
-            .timeout(WITHIN)
-            .redirect(redirect::Policy::none())
-            .build()
-            .map_err(|_| UsirError::internal("requests: no client"))?;
         Ok(Self {
-            http,
+            http: client(WITHIN)?,
             homeserver_url: homeserver_url.to_owned(),
             access_token: access_token.map(str::to_owned),
         })
@@ -70,6 +64,17 @@ impl Requests {
         // Not the path: it names rooms.
         answer(path[0], request, MOST).await
     }
+}
+
+/// Gives up an answer that takes longer than `within`.
+pub(crate) fn client(within: Duration) -> Result<Client> {
+    Client::builder()
+        .user_agent("usir")
+        .min_tls_version(tls::Version::TLS_1_2)
+        .timeout(within)
+        .redirect(redirect::Policy::none())
+        .build()
+        .map_err(|_| UsirError::internal("requests: no client"))
 }
 
 /// Where `path` is in one of the APIs of a homeserver, in this version of it.
