@@ -26,7 +26,8 @@ use crate::api::conversation::{HistoryStart, TimelineItem};
 /// and from whatever else [`Self::show`] goes by: when some of that is another
 /// one, [`Self::about`] or [`Self::news`] says which items are to be made
 /// anew. They may name too many, since an item that comes out the same changes
-/// nothing.
+/// nothing. Only whether a message is the first one in the archive needs no
+/// word: the window looks at that itself.
 pub(crate) trait Timeline: Send + Sync {
     /// The archive that has the messages.
     fn archive(&self) -> &dyn Archive;

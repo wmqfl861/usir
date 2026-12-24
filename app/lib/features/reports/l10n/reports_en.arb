@@ -81,7 +81,7 @@
   "reportsVerified": "{count, plural, =1{1 message checked} other{{count} messages checked}}",
   "reportsVerifiedText": "The same as on the server. The operators can read the content.",
   "reportsUnverified": "{count, plural, =1{1 message cannot be checked} other{{count} messages cannot be checked}}",
-  "reportsUnverifiedText": "Sent from phone to phone and not through a server. The operators can read the content, and they know that nobody else can confirm it.",
+  "reportsUnverifiedText": "Sent from phone to phone and not through a server, or the server has deleted it by now. The operators can read the content, and they know that nobody else can confirm it.",
   "reportsFailed": "{count, plural, =1{1 message did not pass the check} other{{count} messages did not pass the check}}",
   "reportsFailedText": "Perhaps taken back since. The operators see what you pointed to, but not the content.",
   "reportsNotHeld": "{count, plural, =1{1 message is no longer on the server} other{{count} messages are no longer on the server}}",

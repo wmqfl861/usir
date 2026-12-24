@@ -579,7 +579,7 @@ abstract class ReportsLocalizations {
   /// **'和服务器上的一样，运营者看得到内容。'**
   String get reportsVerifiedText;
 
-  /// On the page after a report: how many messages went from phone to phone, so that no server has them.
+  /// On the page after a report: how many messages no server has: they went from phone to phone, or the server has deleted them by now.
   ///
   /// In zh, this message translates to:
   /// **'{count} 条没有办法核对'**
@@ -588,7 +588,7 @@ abstract class ReportsLocalizations {
   /// Below reportsUnverified.
   ///
   /// In zh, this message translates to:
-  /// **'在手机之间直接传送的，没有经过服务器。运营者看得到内容，也知道没有人能证明。'**
+  /// **'在手机之间直接传送的，没有经过服务器，或者服务器上已经删掉了。运营者看得到内容，也知道没有人能证明。'**
   String get reportsUnverifiedText;
 
   /// On the page after a report: how many messages did not match, or were taken back.

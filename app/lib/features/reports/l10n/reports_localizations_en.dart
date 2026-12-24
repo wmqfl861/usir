@@ -319,7 +319,7 @@ class ReportsLocalizationsEn extends ReportsLocalizations {
 
   @override
   String get reportsUnverifiedText =>
-      'Sent from phone to phone and not through a server. The operators can read the content, and they know that nobody else can confirm it.';
+      'Sent from phone to phone and not through a server, or the server has deleted it by now. The operators can read the content, and they know that nobody else can confirm it.';
 
   @override
   String reportsFailed(int count) {
