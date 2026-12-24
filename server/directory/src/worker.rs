@@ -271,9 +271,14 @@ impl Worker {
             .await
     }
 
+    /// How long a claimed fetch is left to whoever claimed it.
+    pub fn lease_ms(&self) -> i64 {
+        self.config.lease_ms
+    }
+
     /// Pulls one claimed community and writes the result. The keywords are read
     /// afterwards: a pull can take long, and an operator's change counts at once.
-    async fn process(&self, claimed: Claimed) -> Result<Processed, sqlx::Error> {
+    pub async fn process(&self, claimed: Claimed) -> Result<Processed, sqlx::Error> {
         let outcome = self.pull(&claimed).await;
         let filter = self.filter().await?;
         let now = self.clock.now_ms();
@@ -317,24 +322,6 @@ impl Worker {
             );
         }
         Ok(processed)
-    }
-
-    /// Pulls one community right away if it is due, for a submission.
-    /// `None` when it is not due or another worker already pulls it.
-    pub async fn process_now(
-        &self,
-        server_name: &str,
-        space_id: &str,
-    ) -> Result<Option<Processed>, sqlx::Error> {
-        let now = self.clock.now_ms();
-        let Some(claimed) = self
-            .store
-            .claim_one(server_name, space_id, now, self.config.lease_ms)
-            .await?
-        else {
-            return Ok(None);
-        };
-        self.process(claimed).await.map(Some)
     }
 
     /// Pulls everything that is due now. Returns how many pulls ran.
