@@ -47,6 +47,7 @@ None of this is allowed in communities, private chats, names, descriptions, pict
 - The owner runs the community: decides how people join, appoints admins and deals with the reports of members. A community can have rules of its own, but they cannot allow what is not allowed here.
 - When a member reports another member or a message, the owner and the admins get it. Please look at it and act where it is needed. If they know of content that is not allowed and never do anything, we may act against the whole community.
 - Ask applicants only what you need to decide. Do not ask for ID numbers, bank cards or passwords, and use the answers for nothing else.
+- The reason that you give when you remove, turn down or ban somebody is not encrypted, and others in the community may see it. Put nothing private about anybody in it.
 - The name, the description and the tags of a community in the directory have to be true. Anybody can see them. If they contain certain words, we look at them first, and we can take a community out of the directory at any time if it does not belong there.
 
 ## Your content {#content}

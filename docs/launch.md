@@ -37,7 +37,7 @@
    - 向苹果申请通知过滤的权限，WP9 要用（[wp9.md](status/wp9.md) 的“正在等什么”）。
 3. **Google Play 开发者账号**，一次 25 美元。2023 年 11 月 13 日以后建的个人账号，要先请至少 12 个人连续测试 14 天，才能申请正式发布（[谷歌的说明](https://support.google.com/googleplay/android-developer/answer/14151465)）。
 4. **安卓的开发者验证。** 2027 年 1 月起在全球分批执行：带谷歌服务的安卓手机上，不管从商店还是从官网装 App，包名和签名密钥都要由验证过身份的开发者登记（[谷歌的说明](https://developer.android.com/developer-verification/guides)）；没有登记的默认装不上，用户要先在设置里走一遍特别的流程（[给用户的说明](https://support.google.com/android/answer/17065026)）。在 Play Console 里登记。官网的安装包和商店里的用同一把签名密钥最省事：第一次发布之前把自己的密钥交给 Play（[应用签名的说明](https://support.google.com/googleplay/android-developer/answer/9842756)）。
-5. **用谷歌账号登录。** 在 Google Cloud 里建三个 OAuth 客户端：网页的，登记上面那三个返回地址；iOS 的，填 `org.usir.app`；安卓的，填 `org.usir.app` 和签名证书的 SHA-1。同意页要显示 App 的名字，还要做一次品牌验证，等官网和隐私说明上线以后才能申请，见第 7 步。
+5. **用谷歌账号登录。** 在 Google Cloud 里建两个 OAuth 客户端。网页的，登记上面那三个返回地址，官网和两个平台的 App 都用它。安卓的，填 `org.usir.app` 和商店版签名证书的 SHA-1：没有它，安卓的商店版打不开谷歌的登录窗口，改走网页；它的 ID 不用写进哪里，换了签名密钥要跟着改（[0034](adr/0034-logging-in-with-the-phones-dialogs.md)）。同意页要显示 App 的名字，还要做一次品牌验证，等官网和隐私说明上线以后才能申请，见第 7 步。
 6. **短信服务商。** 能向中国大陆发验证码的，要报备签名和模板，要营业执照（[报告 13](verification/13-sms-mainland.md) 的“服务商的报备要求”）。另备三家运营商的测试卡，量到达率。
 7. **发信的服务**，给邮箱注册的人发验证码；缺安全更新、有新的举报时，也由它给你们写信。在域名的 DNS 里加上它要的 SPF 和 DKIM，不然验证码会进垃圾箱。
 8. **三篇正文，和收信的邮箱。** 使用规则、隐私说明、封号的理由和申诉，中英文都有写好的草稿（`web/site/content/` 里 `zh/` 和 `en/` 的 `rules.md`、`privacy.md` 和 `appeals.md`），照 App 和服务器现在的样子写，隐私说明必须写到的[要点](privacy/points.md)都在里面。没有定的地方写着“待定”，还有这样的地方，那一页就只能是草稿。没有隐私说明，两个商店都不收，谷歌的品牌验证也过不了。请项目方看过，再定下面几样：
@@ -100,7 +100,7 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
   --smtp-host smtp.example.net --smtp-user codes@example.org --smtp-password-file smtp-password \
   --mail-from "U社 <codes@example.org>" --operator-email operator@example.org \
   --sms-url https://sms.example.net/send --sms-token-file sms-token --sms-signature "报备过的签名" \
-  --google-client-ids "<网页的 ID>,<iOS 的 ID>" --site-google-client-id "<网页的 ID>" \
+  --google-client-ids "<网页的 ID>" --site-google-client-id "<网页的 ID>" \
   --apple-client-ids "org.usir.app,<Services ID>" --site-apple-client-id "<Services ID>" \
   --push-apns-key-file AuthKey.p8 --push-apns-key-id "<Key ID>" --push-apns-team-id "<Team ID>"
 ```
@@ -126,7 +126,7 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
 WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人装上 App 之前做完：** 手机在安装 App 的时候去官网核对关联文件，那时还没有的，链接和网页登录都打不开 App；安卓 14 和更旧的要等下一次更新 App 才再核对（[谷歌的说明](https://developer.android.com/training/app-links/verify-applinks)）。
 
 - 先做安卓的三把密钥，照[发布 App](../app/release/README.md#第一次项目方要做的)：签安装包的和上传到 Google Play 用的，放进 GitHub 的受保护环境，只有发布的流水线用得到；签版本清单的留在项目方自己的电脑上。都另存一份（见最后的表）。
-- 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 在浏览器里打开登录页时用的 `google_web_client_id`（网页的 OAuth 客户端的 ID）和 `apple_services_id`（Services ID）。
+- 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 登录时报给两家的 `google_web_client_id`（网页的 OAuth 客户端的 ID，谷歌的登录窗口和网页都用它）和 `apple_services_id`（Services ID，苹果的网页用它）。
 - 安装脚本的 `--directory-url` 以官方目录为默认值（WP1），官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条（WP10）。
 - `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。
 

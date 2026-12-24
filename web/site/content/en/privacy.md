@@ -33,7 +33,7 @@ Other people can run U社 servers too. The operator of the server that your acco
 | The communities you are in, and with whom you have private chats | To deliver messages | See [How long messages are kept](#retention) |
 | Whom you blocked, what you muted, and in which communities you go by another name and picture | To do as you set it, also on your next phone | Until you change it or delete your account |
 | The messages, pictures, voice messages and files that you send. If they are end-to-end encrypted, the server has only ciphertext | To deliver them | See [How long messages are kept](#retention) |
-| Your answers when you apply to join a community | For the owner and the admins, who decide | Until the community is dissolved |
+| Your answer when you apply to join a community | For the owner and the admins, who decide | Until the application is over, see [The answer in an application](#answers) |
 | The reports that you send | To deal with what breaks the rules | 90 days after they are dealt with, see [Who gets a report](#reports) |
 | A login passphrase, if you set one | So that nobody can sign in with only a code sent to you. The server keeps only a hash of it, and how often and when last somebody got it wrong | Until you turn it off or delete your account |
 | How much data went through the relay each day | For the daily limit of each account | 3 days |
@@ -79,7 +79,8 @@ Even with end-to-end encryption, the operators of the servers can still see:
 
 - accounts, with their names and pictures;
 - the names, descriptions, pictures, member lists and permissions of communities and channels;
-- the answers that people give when they apply to join a community. They are not encrypted: those who decide and the servers of both sides can see them;
+- the answers that people give when they apply to join a community. They are not encrypted, and until the application is over the servers of all members can see them, see [The answer in an application](#answers);
+- the reasons that the owner and the admins give when they remove, turn down or ban somebody;
 - whether you are online;
 - when messages are sent and received, and from which IP address.
 
@@ -204,7 +205,8 @@ On the official server:
 | Messages in private chats, with the pictures, voice messages and files in them | 3 days |
 | Messages in channels, with the pictures, voice messages and files in them | 90 days by default; the owner can choose from 7 days to 1 year |
 | Announcements and group files | Until the owner deletes them |
-| The name, the settings and the member list of a community, and the answers of those who applied | Until the community is dissolved, and 7 more days |
+| The answer in an application to join a community | Until the application is over, see [The answer in an application](#answers) |
+| The name, the settings and the member list of a community, who applied to join it, and the reasons for removals and bans | Until the community is dissolved, and 7 more days |
 | Who had a private chat with whom, and from when until when | 90 more days after nobody on that server has the chat any more, see [Deleting a private chat](#deleted-chats). Nothing of what was said is in it |
 
 - Each server looks after its own copy. The app shows how long your server and your communities keep messages. When the other person is on another server, that server deletes its copy in its own time.
@@ -226,9 +228,25 @@ Once you take back a message, or the owner or an admin deletes one, neither phon
 
 After you take back a private message that went through the servers, both servers still know that there was a message, who sent it and when, and who took it back. They do not know what it said.
 
+### The answer in an application, and the reason for a removal {#answers}
+
+What you answer when you apply to join a community is not encrypted. Until the application is over, not only those who decide get your answer, but the phones of all members and their servers. The U社 app shows it only to the owner and the admins. An app that somebody else made may show it to others.
+
+Once the application is over, the server of the community erases your answer within seconds, your server erases its own copy, and people who join later cannot see it. It is over when it is approved or turned down, when you are banned, when you withdraw it, and when the community is dissolved. If you apply again with another answer, the earlier one is erased. That you applied stays until the community is dissolved.
+
+In these places the answer cannot be erased, or only some days later:
+
+- on phones that already have it, and on servers that somebody has modified;
+- in the database of a server, which keeps the original for 7 more days;
+- in backup files that were made before.
+
+As long as nobody decides, your answer stays. You can withdraw your application in the app.
+
+The reason that the owner or an admin gives when they remove, turn down or ban somebody is not encrypted either. That person sees it, and the phones of all members and their servers get it. It stays until the community is dissolved.
+
 ### Dissolving a community {#dissolved}
 
-When a community is dissolved, its channels are cleared from the server soon after, with all messages and files. The name, the settings, the member list and the answers of those who applied stay for 7 more days, so that phones that were offline learn that the community is gone. Nothing of what was said is in them. A community that the operator closes is frozen for 7 days first: nobody can write in it, members can still read it, and only then is it dissolved. The operator of each server can change both of these times. Other U社 servers that learn of it clear away their copies in the same way.
+When a community is dissolved, its channels are cleared from the server soon after, with all messages and files. The name, the settings, the member list, who applied, and the reasons for removals and bans stay for 7 more days, so that phones that were offline learn that the community is gone. Nothing of what was said is in them. A community that the operator closes is frozen for 7 days first: nobody can write in it, members can still read it, and only then is it dissolved. The operator of each server can change both of these times. Other U社 servers that learn of it clear away their copies in the same way.
 
 ### Deleting a private chat {#deleted-chats}
 

@@ -212,6 +212,10 @@ describe("the privacy policy", () => {
     const copies = found(baseline, /^ {2}remote_media_lifetime: (\d+)d$/m);
     const left = found(sourceOf("retention"), /^LEFT_DAYS = (\d+)$/m);
     expect(found(baseline, /^user_ips_max_age: (\d+)d$/m)).toBe("1");
+    // How long the original of what was redacted stays: 7 days, as Synapse has it by default.
+    for (const config of [baseline, read("server/deploy/install.sh")]) {
+      expect(config).not.toContain("redaction_retention_period");
+    }
     const { closure, dissolved } = PERIODS;
     for (const [zh, en] of [
       [`私聊的留 ${dm} 天，频道的默认留 ${channel} 天`, `private chats stay for ${dm} days`],
@@ -220,7 +224,7 @@ describe("the privacy policy", () => {
       [`可以改成 ${shortest} 天到 1 年`, `can choose from ${shortest} days to 1 year`],
       [`到社群解散，再留 ${dissolved} 天`, `is dissolved, and ${dissolved} more days`],
       [`官方服务器上的私聊只留 ${dm} 天`, `private chats go back ${dm} days`],
-      [`答案再留 ${dissolved} 天，好让`, `stay for ${dissolved} more days, so that phones`],
+      [`的理由，再留 ${dissolved} 天，好让`, `stay for ${dissolved} more days, so that phones`],
       [`关闭的社群先冻结 ${closure} 天`, `closes is frozen for ${closure} days first`],
       [`处理完以后 ${report} 天`, `${report} days after they are dealt with`],
       [`处理完以后再留 ${report} 天`, `for ${report} days after the report was dealt with`],
@@ -229,6 +233,8 @@ describe("the privacy policy", () => {
       [`${copies} 天没有人打开就删掉`, `when nobody has opened them for ${copies} days`],
       [`留着这段私聊以后，再留 ${left} 天`, `<td>${left} more days after nobody on that server`],
       [`都删掉它以后，再留 ${left} 天`, `keeps for ${left} more days after everybody`],
+      ["服务器的数据库里，还留 7 天", "in the database of the server for 7 more days"],
+      ["服务器的数据库里，原文还留 7 天", "keeps the original for 7 more days"],
     ] as const) {
       expect(texts[0]).toContain(zh);
       expect(texts[1]).toContain(en);
