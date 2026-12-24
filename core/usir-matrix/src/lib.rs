@@ -42,7 +42,9 @@
 //!   the holder of the old seed could use, and the old key backups taken
 //!   over at its end (`docs/adr/0015-key-rotation.md`);
 //! - the account's private keys and the room keys, out for a backup file and
-//!   in from one (C7 `backup.md`).
+//!   in from one (C7 `backup.md`);
+//! - verifying a new device with one that holds the account's keys, by the
+//!   emoji that both show, after which the new one gets the keys.
 //!
 //! Secret storage is read and written in its account data directly, with
 //! the SDK's cryptography, rather than through the SDK's `SecretStore`
@@ -67,8 +69,10 @@
 //!
 //! Keys of encrypted messages go only to devices their owner cross-signed
 //! ([`KeyRecipients::CrossSignedDevices`]). A second device of the same
-//! account therefore sends and receives nothing encrypted until it is
-//! verified, which comes with WP4's device verification. A plain invite
+//! account therefore sends and receives nothing encrypted until it is signed,
+//! which it does itself once it has the account's private keys: from secret
+//! storage, from a file, or from the first device, which signs it then
+//! ([`usir_types::verification`]). A plain invite
 //! hands over no keys of earlier messages; a history invite hands over a
 //! key bundle (MSC4268) with only the sessions this device saw used since
 //! the caller's cutoff (`docs/adr/0009-history-key-bundles.md`).
@@ -123,6 +127,7 @@ mod senders;
 mod store_version;
 mod stores;
 mod syncs;
+mod verification;
 
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
 pub use reader::MatrixReader;

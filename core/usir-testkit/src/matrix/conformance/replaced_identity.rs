@@ -93,6 +93,7 @@ pub async fn replaced_identities_do_not_come_back(harness: &dyn MatrixHarness) {
         let refused = [
             ("a file", crypto.import_private_keys(&old_file).await.map(|_| ())),
             ("secret storage", crypto.recover(&recovery).await.map(|_| ())),
+            ("another phone", crypto.request_verification().await.map(|_| ())),
             (
                 "a new recovery secret",
                 crypto
