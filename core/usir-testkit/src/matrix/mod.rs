@@ -3969,7 +3969,7 @@ impl MatrixGateway for FakeMatrixClient {
     }
 
     async fn send_message(&self, room: &RoomId, event_type: &str, content: Value) -> Result<EventId> {
-        Ok(self.send(room, None, event_type, content)?.event_id)
+        Ok(self.send(room, None, event_type, content).await?.event_id)
     }
 
     async fn send_message_as(
@@ -3979,7 +3979,7 @@ impl MatrixGateway for FakeMatrixClient {
         event_type: &str,
         content: Value,
     ) -> Result<SentMessage> {
-        self.send(room, Some(id), event_type, content)
+        self.send(room, Some(id), event_type, content).await
     }
 
     async fn redact(&self, room: &RoomId, event: &EventId) -> Result<()> {

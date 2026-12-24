@@ -11,6 +11,7 @@ mod writing;
 use std::future::pending;
 use std::task::Poll;
 
+use futures::future::{Either, select};
 use futures::poll;
 use usir_testkit::matrix::MESSAGE_IDS_KEPT;
 use usir_types::crypto::RecoverySecret;
@@ -777,6 +778,44 @@ async fn the_next_login_goes_on_with_what_waits() {
             alice.sync().await;
         }
         assert_eq!(community.has(&bob).await.len(), 2);
+    }
+}
+
+/// A login ends while messages go out, after each step in turn. What is under
+/// way comes to its end before that, so the next login knows what has gone.
+#[tokio::test]
+async fn the_next_login_knows_what_has_gone() {
+    let texts = ["one", "two"];
+    for steps in 0.. {
+        let community = Community::new(true).await;
+        let (alice, bob) = (community.member("alice").await, community.member("bob").await);
+        for body in texts {
+            alice.writes(body).await;
+        }
+        alice.archive.take_turns();
+        let ending = alice.clone();
+        let mut sending = Box::pin(ending.channels.keep_sending(|_, _| pending()));
+        assert_eq!(goes_on(&mut sending, steps).await, None);
+        let stopping = Box::pin(ending.channels.stop_sending());
+        let Either::Right((_stopped, mut sending)) = select(sending, stopping).await else {
+            panic!("it goes on until it is dropped");
+        };
+        let gone = community.has(&bob).await;
+        assert_eq!(goes_on(&mut sending, 100).await, None);
+        assert_eq!(community.has(&bob).await, gone, "nothing goes after the end");
+        drop(sending);
+
+        let alice = community.log_in_again(alice).await;
+        alice.sync().await;
+        assert_eq!(alice.sends_out().await, []);
+        assert_eq!(community.has(&bob).await, texts);
+        let mut shown = alice.shows().await;
+        shown.retain(|shown| shown != "…");
+        assert_eq!(shown, texts, "after {steps} steps");
+        if gone == texts {
+            assert!(steps > 10, "{steps}");
+            break;
+        }
     }
 }
 

@@ -10,6 +10,7 @@ use usir_types::{Archive, ConversationId, JoinMode, RoomId, UsirError};
 use super::modules::{SECOND, in_time, takes};
 use super::standing::suspended;
 use super::*;
+use crate::SystemClock;
 use crate::channels::tests::in_words;
 use crate::channels::{KeptChannel, OutgoingState};
 use crate::test_phone::BOB;
@@ -47,9 +48,9 @@ impl App {
         all.into_iter().map(|message| message.state).collect()
     }
 
-    /// Waits until they are so far.
-    async fn sends(&self, world: &World, room: &RoomId, so_far: &[OutgoingState]) {
-        in_time(world, async || self.on_their_way(room).await == so_far).await;
+    /// Waits until they are in these states.
+    async fn are_so_far(&self, world: &World, room: &RoomId, states: &[OutgoingState]) {
+        in_time(world, async || self.on_their_way(room).await == states).await;
     }
 
     /// Waits until the server has all of them, however late it is by then.
@@ -240,15 +241,15 @@ async fn what_the_user_writes_goes_once_and_in_order() {
     let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Approval).await;
     alice.writes(&world, &room, "one").await;
     bob.has(&world, &room, &["one"], 1).await;
-    alice.sends(&world, &room, &[]).await;
+    alice.are_so_far(&world, &room, &[]).await;
 
     // Bob does not hear of the server either, but he does not write.
     world.server.set_reachable(false);
     alice.writes(&world, &room, "two").await;
-    alice.sends(&world, &room, &[WAITS]).await;
+    alice.are_so_far(&world, &room, &[WAITS]).await;
     takes(&world, SECOND, world.clock.sleep(600 * SECOND)).await;
     alice.writes(&world, &room, "three").await;
-    alice.sends(&world, &room, &[WAITS; 2]).await;
+    alice.are_so_far(&world, &room, &[WAITS; 2]).await;
     // As soon as the server is there again, and not only when it is their
     // turn: the clock stands still, and a sync waits for news.
     world.server.set_reachable(true);
@@ -264,7 +265,7 @@ async fn what_the_user_writes_goes_once_and_in_order() {
     alice.writes(&world, &room, "five").await;
     world.server.set_reachable(true);
     let all = ["one", "two", "three", "four", "five"];
-    alice.sends(&world, &room, &[]).await;
+    alice.are_so_far(&world, &room, &[]).await;
     bob.has(&world, &room, &all, 5).await;
     alice.has(&world, &room, &all, 0).await;
 }
@@ -278,7 +279,7 @@ async fn a_message_goes_while_nobody_looks_at_the_app() {
     let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
     world.server.set_reachable(false);
     alice.writes(&world, &room, "one").await;
-    alice.sends(&world, &room, &[WAITS]).await;
+    alice.are_so_far(&world, &room, &[WAITS]).await;
     alice.host.set_lifecycle(LifecycleState::Background);
     takes(&world, SECOND, world.clock.sleep(60 * SECOND)).await;
     // No sync says that the server is there.
@@ -314,12 +315,13 @@ async fn what_the_user_writes_goes_when_a_suspension_is_over() {
 
     world.server.set_suspension(&user, None);
     takes(&world, SECOND, begun.next()).await.0.unwrap();
-    alice.sends(&world, &room, &[]).await;
+    alice.are_so_far(&world, &room, &[]).await;
     bob.has(&world, &room, &["one", "two"], 2).await;
 }
 
 /// The login ends while a message waits. The next one on this phone goes on
-/// with it.
+/// with it. The phone hears from the server that its login is over, for the
+/// message or otherwise, just when the message goes.
 #[tokio::test]
 async fn what_waits_goes_with_the_next_login() {
     let world = World::new();
@@ -329,19 +331,51 @@ async fn what_waits_goes_with_the_next_login() {
     world.server.set_reachable(false);
     alice.writes(&world, &room, "one").await;
     alice.writes(&world, &room, "two").await;
-    alice.sends(&world, &room, &[WAITS; 2]).await;
+    alice.are_so_far(&world, &room, &[WAITS; 2]).await;
     world.server.matrix().expire_logins(&alice.user());
     world.server.set_reachable(true);
-    let account = alice.account.clone();
-    takes(
-        &world,
-        SECOND,
-        eventually(move || stands(&account).0 == Phase::ReadOnly),
-    )
-    .await;
+    alice.host.set_network(NetworkState::Cellular);
+    let mut at_rest = alice.online.resting.at_rest.clone();
+    let is_over = at_rest.wait_for(|stand| *stand == Some(Stand::Over));
+    let _ = takes(&world, SECOND / 100, is_over).await.0.unwrap();
+    assert_eq!(stands(&alice.account).0, Phase::ReadOnly);
 
     world.log_in(&alice.account, ALICE).await.unwrap();
-    alice.sends(&world, &room, &[]).await;
+    alice.are_so_far(&world, &room, &[]).await;
+    bob.has(&world, &room, &["…", "one", "two"], 2).await;
+}
+
+/// The login ends while the phone waits for the answer to a message. The user
+/// is not asked afterwards whether that has gone.
+#[tokio::test]
+async fn the_next_login_knows_what_became_of_a_message() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let room = both_in_a_channel(&world, &alice, &bob, JoinMode::Open).await;
+    let server = world.server.matrix();
+    server.hold_answers_to_messages(true);
+    alice.writes(&world, &room, "one").await;
+    alice.writes(&world, &room, "two").await;
+    bob.has(&world, &room, &["…", "one"], 1).await;
+
+    let mut at_rest = alice.online.resting.at_rest.clone();
+    server.expire_logins(&alice.user());
+    alice.host.set_network(NetworkState::Cellular);
+    let step = SECOND / 100;
+    let is_read_only = async {
+        while stands(&alice.account).0 != Phase::ReadOnly {
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
+    };
+    takes(&world, step, is_read_only).await;
+    assert_ne!(*at_rest.borrow_and_update(), Some(Stand::Over));
+    server.hold_answers_to_messages(false);
+    let is_over = at_rest.wait_for(|stand| *stand == Some(Stand::Over));
+    let _ = takes(&world, step, is_over).await.0.unwrap();
+
+    world.log_in(&alice.account, ALICE).await.unwrap();
+    alice.are_so_far(&world, &room, &[]).await;
     bob.has(&world, &room, &["…", "one", "two"], 2).await;
 }
 
@@ -357,6 +391,6 @@ async fn a_message_goes_into_a_channel_that_the_server_had_lost() {
     bob.has(&world, &room, &["…", "one"], 0).await;
     world.server.matrix().lose_room(&room, &bob.user()).unwrap();
     bob.writes(&world, &room, "two").await;
-    bob.sends(&world, &room, &[]).await;
+    bob.are_so_far(&world, &room, &[]).await;
     alice.has(&world, &room, &["…", "one", "two"], 2).await;
 }

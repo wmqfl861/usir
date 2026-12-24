@@ -29,6 +29,8 @@ pub(super) struct Mishaps {
     refusal: Option<UsirError>,
     /// See [`FakeMatrix::lose_answers_to_messages`].
     answers_get_lost: bool,
+    /// See [`FakeMatrix::hold_answers_to_messages`].
+    answers_wait: bool,
 }
 
 impl FakeMatrix {
@@ -43,6 +45,23 @@ impl FakeMatrix {
     /// their senders do not get its answers, or do again.
     pub fn lose_answers_to_messages(&self, lost: bool) {
         self.lock().mishaps.answers_get_lost = lost;
+    }
+
+    /// Test control: from now on whoever sends a message waits for the answer
+    /// until this is over. The server has looked at the message by then.
+    pub fn hold_answers_to_messages(&self, held: bool) {
+        self.lock().mishaps.answers_wait = held;
+    }
+
+    async fn lets_answers_go(&self) {
+        loop {
+            // Counts from before the look at the server.
+            let changed = self.changed.notified();
+            if !self.lock().mishaps.answers_wait {
+                return;
+            }
+            changed.await;
+        }
     }
 }
 
@@ -95,7 +114,19 @@ fn not_sent(error: UsirError) -> UsirError {
 
 impl FakeMatrixClient {
     /// Sends a message, under `id` if it has one.
-    pub(super) fn send(
+    pub(super) async fn send(
+        &self,
+        room: &RoomId,
+        id: Option<&MessageId>,
+        event_type: &str,
+        content: Value,
+    ) -> Result<SentMessage> {
+        let answer = self.hand_over(room, id, event_type, content);
+        self.server.lets_answers_go().await;
+        answer
+    }
+
+    fn hand_over(
         &self,
         room: &RoomId,
         id: Option<&MessageId>,

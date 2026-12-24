@@ -177,15 +177,33 @@ impl Work<'_> {
             self.inner.queue.has_gap(self.room);
         }
 
-        // Two gaps with nothing between them are one.
-        if let Some((_, later)) = &gap
-            && known.iter().all(Option::is_none)
+        // Two gaps with nothing between them are one, and what was missing may
+        // all have come now.
+        if known.iter().all(Option::is_none)
             && let Some(other) = &last
             && let Some(earlier) = other.marks().gap
-            && let Some(both) = self.inner.matrix.join_gaps(&earlier, later)
         {
-            gap = Some((other.id.clone(), both));
-            last = self.ahead_of(&other.id).await?;
+            let nothing_had_come = earlier == TimelineGap::whole_timeline();
+            let is_all_here = match cut {
+                Some(_) => nothing_had_come,
+                None => stretch.gap.is_none() && events.iter().any(|event| is_creation(event)),
+            };
+            let both = gap
+                .as_ref()
+                .and_then(|(_, later)| self.inner.matrix.join_gaps(&earlier, later));
+            if is_all_here || both.is_some() {
+                if both.is_none() {
+                    self.delete(&other.id);
+                }
+                gap = both.map(|both| (other.id.clone(), both));
+                last = self.ahead_of(&other.id).await?;
+                if nothing_had_come {
+                    // The user has written something before the first sync came.
+                    // What that brings is as new to them as it would be
+                    // otherwise.
+                    self.about.read = None;
+                }
+            }
         }
 
         let now = self.inner.clock.now();

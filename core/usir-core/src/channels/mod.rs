@@ -38,7 +38,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{OwnedRwLockWriteGuard, watch};
 use usir_community::events::{ChannelKind, parse_origin};
 use usir_community::view::SinceJoinedReason;
 use usir_types::archive::{Marks, MessageRecord, Window};
@@ -82,6 +82,9 @@ struct Inner {
     rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,
     /// The own messages on their way.
     queue: Queue,
+    /// Whoever asks the server to take one of them has this until the archive
+    /// has what came of that.
+    under_way: Arc<tokio::sync::RwLock<()>>,
     /// See [`Parts::suspended`].
     suspended: bool,
     /// What a sync brought is in the archive.
@@ -191,6 +194,7 @@ impl Channels {
             writing: tokio::sync::Mutex::default(),
             rooms: Mutex::default(),
             queue: Queue::default(),
+            under_way: Arc::default(),
             suspended,
             heard: watch::Sender::default(),
         };
@@ -355,6 +359,13 @@ impl Channels {
         F: Future<Output = ()>,
     {
         self.inner.keep_sending(pause).await;
+    }
+
+    /// Lets no other message go, for as long as the caller keeps what this
+    /// gives, and waits until the server has answered for those that are under
+    /// way. Only this login can ask what has become of them.
+    pub(crate) async fn stop_sending(&self) -> OwnedRwLockWriteGuard<()> {
+        self.inner.stop_sending().await
     }
 }
 

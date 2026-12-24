@@ -24,7 +24,7 @@ use std::sync::Arc;
 use futures::stream::{self, BoxStream, FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{OwnedRwLockWriteGuard, RwLockReadGuard, watch};
 use usir_dm::delivery::MAX_CONTENT_LEN;
 use usir_types::archive::{Marks, MessageRecord, Mutation};
 use usir_types::matrix::{KeyRule, SentMessage, TimelineGap, check_encryptable, codes};
@@ -86,6 +86,9 @@ struct Attempt {
     /// The server may have it from an earlier one.
     may_be_there: bool,
 }
+
+/// Held for as long as one is under way ([`Inner::under_way`]).
+type UnderWay<'a> = RwLockReadGuard<'a, ()>;
 
 impl Inner {
     /// See [`super::Channels::send`].
@@ -227,7 +230,7 @@ impl Inner {
     /// `false` when there is none. Fails when that is to go later. One that
     /// does not go at all is out of the way of the others.
     pub(super) async fn send_next(&self, room: &RoomId) -> Result<bool> {
-        let Some(attempt) = self.begin(room).await? else {
+        let Some((attempt, _under_way)) = self.begin(room).await? else {
             return Ok(false);
         };
         let sent = self.request(room, &attempt).await;
@@ -235,9 +238,14 @@ impl Inner {
         Ok(true)
     }
 
+    /// See [`super::Channels::stop_sending`].
+    pub(super) async fn stop_sending(&self) -> OwnedRwLockWriteGuard<()> {
+        self.under_way.clone().write_owned().await
+    }
+
     /// The first message of `room` that waits, after the archive has that the
     /// server may have it from now on.
-    async fn begin(&self, room: &RoomId) -> Result<Option<Attempt>> {
+    async fn begin(&self, room: &RoomId) -> Result<Option<(Attempt, UnderWay<'_>)>> {
         let mut heard = self.heard.subscribe();
         loop {
             let _writing = self.writing.lock().await;
@@ -257,10 +265,14 @@ impl Inner {
                 return Err(error);
             };
             if work.outs[at].is_same_for(&self.device, self.clock.now()) {
+                let Ok(under_way) = self.under_way.try_read() else {
+                    drop((work, _writing));
+                    return pending().await;
+                };
                 let is_encrypted = matches!(rule, KeyRule::Community { .. });
                 let attempt = work.attempt(at, message, is_encrypted).await?;
                 work.finish().await?;
-                return Ok(Some(attempt));
+                return Ok(Some((attempt, under_way)));
             }
             if *heard.borrow() {
                 let text = "the server may have the message, and would not know it for the same";

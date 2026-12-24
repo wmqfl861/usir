@@ -18,7 +18,7 @@ impl Phone {
         alice
     }
 
-    async fn fills(&self, gap: &MessageId) {
+    pub(super) async fn fills(&self, gap: &MessageId) {
         self.channels.fill_gap(&self.room, gap).await.unwrap();
     }
 
@@ -138,6 +138,7 @@ async fn two_gaps_with_nothing_between_them_are_one() {
     bob.says("four").await;
     alice.sync().await;
     assert_eq!(alice.stands().await, stand(&["…", "one", "…", "four"], 2, None));
+    assert_eq!(alice.news().await, ["one", "four"]);
     // It is the same one.
     assert_eq!(alice.gap_after("one").await, gap);
     alice.fills(&gap).await;
