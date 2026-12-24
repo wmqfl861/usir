@@ -54,6 +54,12 @@ PY
 # other formats.
 photos() { find "$(xcrun simctl getenv "$simulator" SIMULATOR_SHARED_RESOURCES_DIRECTORY)/Media/DCIM" -iname '*.png' | wc -l; }
 
+# As if the user had allowed the app what it asks for.
+allow() {
+  xcrun simctl privacy "$simulator" grant microphone "$app"
+  xcrun simctl privacy "$simulator" grant photos-add "$app"
+}
+
 do_step() {
   local red green blue
   case "$1" in
@@ -84,8 +90,6 @@ do_step() {
   esac
 }
 
-xcrun simctl privacy "$simulator" grant microphone "$app"
-xcrun simctl privacy "$simulator" grant photos-add "$app"
 # As if the user had answered "Open in U社?" for links from simctl before.
 xcrun simctl spawn "$simulator" defaults write com.apple.launchservices.schemeapproval \
   'com.apple.CoreSimulator.CoreSimulatorBridge-->usir' "$app"
@@ -96,6 +100,14 @@ photos="$(photos)"
 test=$!
 done=0
 while kill -0 "$test" 2>/dev/null; do
+  # The test before this one took its app off the simulator, and what the user
+  # had allowed that app goes too, now and then only a while later. So until
+  # this app is there, again and again; afterwards it could end the app.
+  if ! grep -q 'simctl install' "$log"; then
+    allow
+    sleep 5
+    continue
+  fi
   step="$(grep -o "USIR_STEP $((done + 1)) [a-z-]*" "$log" 2>/dev/null | head -n 1 | cut -d ' ' -f 3 || true)"
   if [ -z "$step" ]; then
     sleep 0.5

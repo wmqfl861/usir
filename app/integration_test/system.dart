@@ -13,9 +13,12 @@ import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/voice.dart';
 
 /// [testWidgets] for what may fail with a [UsirError], which does not say by
-/// itself what is wrong.
+/// itself what is wrong, and for what may never end: on a phone a test has no
+/// limit of its own.
 void phoneTest(String what, Future<void> Function(WidgetTester tester) body) =>
-    testWidgets(what, (tester) async {
+    testWidgets(what, timeout: const Timeout(Duration(minutes: 10)), (
+      tester,
+    ) async {
       try {
         await body(tester);
       } on UsirError catch (error, trace) {
