@@ -151,6 +151,9 @@ pub(crate) struct KeyRules {
     in_space: Mutex<HashMap<OwnedRoomId, (String, HashSet<OwnedUserId>)>>,
     /// The rooms that somebody left, as syncs showed since the start.
     left: Mutex<HashSet<OwnedRoomId>>,
+    /// The peers of direct chats whose devices changed since the last call of
+    /// [`Self::take_changed_peers`].
+    changed_peers: Mutex<BTreeSet<OwnedUserId>>,
     pause: Arc<RotationPause>,
 }
 
@@ -209,6 +212,26 @@ impl KeyRules {
     /// rule that was not set yet when it happened.
     pub(crate) fn missed_leaving(&self, recipients: &Recipients) -> bool {
         recipients.space().is_some_and(|space| lock(&self.left).contains(space))
+    }
+
+    /// The accounts that the rules of direct chats name.
+    pub(crate) fn peers(&self) -> HashSet<OwnedUserId> {
+        let rooms = read(&self.rooms);
+        let peers = rooms.values().filter_map(|(_, recipients)| match recipients {
+            Some(Recipients::Peer { peer, .. }) => Some(peer.clone()),
+            Some(Recipients::Community { .. }) | None => None,
+        });
+        peers.collect()
+    }
+
+    /// Notes that the devices of `peers` changed.
+    pub(crate) fn note_changed_peers(&self, peers: BTreeSet<OwnedUserId>) {
+        lock(&self.changed_peers).extend(peers);
+    }
+
+    /// The peers noted since the last call.
+    pub(crate) fn take_changed_peers(&self) -> BTreeSet<OwnedUserId> {
+        std::mem::take(&mut *lock(&self.changed_peers))
     }
 
     /// Every room whose rule has recipients, with them.

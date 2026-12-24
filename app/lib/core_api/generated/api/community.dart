@@ -209,6 +209,11 @@ abstract class Community implements RustOpaqueInterface {
   /// Turns an application down, with `reason` for the applicant, who
   /// may apply again. For the owner and admins; an application that is
   /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The reason is not encrypted, here and for [`Self::remove_member`] and
+  /// [`Self::ban`], and nobody erases it: the phones of all members and the
+  /// servers involved get it, although the app shows it to that account
+  /// only, and the one of a ban to the owner and the admins.
   Future<void> rejectApplication({required String userId, String? reason});
 
   /// Removes a member from the community, with `reason` for them, at most
@@ -1467,7 +1472,8 @@ class JoinApplication {
   final String? displayName;
 
   /// The answer to the join question. It went with the application
-  /// unencrypted: the reviewers and the servers involved see it.
+  /// unencrypted: who sees it is with
+  /// [`crate::api::communities::CommunitiesApi::apply_to_community`].
   final String? answer;
 
   /// When the applicant applied, milliseconds since the Unix epoch.

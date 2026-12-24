@@ -30,6 +30,7 @@ const _codes = [
   CoreErrorCodes.fileNotWritten,
   CoreErrorCodes.secretLocked,
   CoreErrorCodes.secretLost,
+  CoreErrorCodes.otherServerUnreachable,
 ];
 
 void main() {

@@ -74,8 +74,9 @@ cd core
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
-cargo deny check                   # 安全公告要从 GitHub 下载，开发容器里只能跑 bans licenses sources
+cargo deny check                   # 安全公告下载不了时，只跑 cargo deny check bans licenses sources
 python3 ../tools/ci/core_deps.py   # 只有 usir-matrix 用 Matrix SDK、只有一份 SQLite、没有 ring 等规则
+python3 ../app/licenses/notices.py --check   # App 的许可页上核心库的那一份和依赖一致
 ```
 
 连开发服务器的测试单独编译，平常的 `cargo test` 不需要开发环境。它们跑 Matrix 一致性测试的真实一侧，并检查服务器上存的只有密文；每个测试都用新建的随机账号，因为开发环境的数据会留存：

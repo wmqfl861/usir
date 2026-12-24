@@ -14,7 +14,7 @@ use crate::channels::tests::in_words;
 use crate::test_phone::BOB;
 
 impl App {
-    fn user(&self) -> UserId {
+    pub(super) fn user(&self) -> UserId {
         self.login().device.matrix.session().unwrap().user_id
     }
 

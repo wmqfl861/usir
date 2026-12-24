@@ -113,6 +113,7 @@ void main() {
     Future<void> read() => readChat(tester, name: 'Alice', messages: const []);
     await backUp(tester, read: read);
     await backUpAfterLogOut(tester, read: read);
+    await writeContacts(tester, contacts: 5, communities: 2);
   });
 
   _onPhones('signs up with a Google account, starts over and deletes it', (

@@ -1162,6 +1162,7 @@ fn wire__crate__api__backup__BackupApi_export_contacts_impl(
                     &mut deserializer,
                 );
             let api_path = <String>::sse_decode(&mut deserializer);
+            let api_words = <crate::api::backup::ContactsWords>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::error::UsirError>(
@@ -1178,7 +1179,8 @@ fn wire__crate__api__backup__BackupApi_export_contacts_impl(
                         }
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok =
-                            crate::api::backup::BackupApi::export_contacts(&*api_that_guard, api_path).await?;
+                            crate::api::backup::BackupApi::export_contacts(&*api_that_guard, api_path, api_words)
+                                .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -13410,6 +13412,20 @@ impl SseDecode for crate::api::backup::ContactsReport {
     }
 }
 
+impl SseDecode for crate::api::backup::ContactsWords {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_contacts = <String>::sse_decode(deserializer);
+        let mut var_communities = <String>::sse_decode(deserializer);
+        return crate::api::backup::ContactsWords {
+            title: var_title,
+            contacts: var_contacts,
+            communities: var_communities,
+        };
+    }
+}
+
 impl SseDecode for crate::api::conversation::ConversationState {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -19234,6 +19250,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::backup::ContactsReport> for c
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::backup::ContactsWords {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.title.into_into_dart().into_dart(),
+            self.contacts.into_into_dart().into_dart(),
+            self.communities.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::backup::ContactsWords {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::backup::ContactsWords> for crate::api::backup::ContactsWords {
+    fn into_into_dart(self) -> crate::api::backup::ContactsWords {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::conversation::ConversationState {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -24079,6 +24112,15 @@ impl SseEncode for crate::api::backup::ContactsReport {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u32>::sse_encode(self.contacts, serializer);
         <u32>::sse_encode(self.communities, serializer);
+    }
+}
+
+impl SseEncode for crate::api::backup::ContactsWords {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.contacts, serializer);
+        <String>::sse_encode(self.communities, serializer);
     }
 }
 

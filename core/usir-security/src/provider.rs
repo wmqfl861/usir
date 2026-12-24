@@ -34,8 +34,7 @@
 //! over the record key as well in `provider/verification.rs`.
 //!
 //! Not here yet: rotating the key and restoring one that was rotated from its
-//! mnemonic, which need more steps from C2; the rotation notice; and
-//! [`IdentityEvent::DevicesChanged`], which C2 does not report yet.
+//! mnemonic, which need more steps from C2; and the rotation notice.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,7 +66,7 @@ use usir_types::{
 
 use crate::b64;
 use crate::canonical_json::Value;
-use crate::contacts::{self, Contact, Declared, Fetched, Signer};
+use crate::contacts::{self, Contact, Declared, Fetched, RootMemory, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey, VerifiedDeclaration};
 use crate::links::Site;
 use crate::mnemonic;
@@ -181,18 +180,27 @@ impl DeviceIdentity {
     }
 
     /// Takes one item of the sync loop: a record key that another device of
-    /// the account hands over. Any other item is only the occasion to look
-    /// whether one that came too early can be used by now: call this with
-    /// every item.
+    /// the account hands over, or that the devices of an account changed
+    /// ([`IdentityEvent::DevicesChanged`]). With any item this device also
+    /// looks whether a record key that came too early can be used by now: call
+    /// this with every one.
     ///
     /// Fails when the device's storage cannot be read or written; the item
     /// is lost then, and the record key comes with the recovery key or the
     /// recovery password.
     pub async fn handle(&self, item: &SyncItem) -> Result<()> {
-        match item {
-            SyncItem::ToDevice(event) if event.event_type == RECORD_KEY_MESSAGE => self.on_record_key(event).await,
-            _ => self.take_offered().await,
+        let whose_devices = match item {
+            SyncItem::ToDevice(event) if event.event_type == RECORD_KEY_MESSAGE => {
+                return self.on_record_key(event).await;
+            }
+            SyncItem::PeerDevices { user_id } => Some(user_id.clone()),
+            SyncItem::OwnDevices => Some(self.session_user()?),
+            _ => None,
+        };
+        if let Some(user_id) = whose_devices {
+            self.send(IdentityEvent::DevicesChanged { user_id });
         }
+        self.take_offered().await
     }
 
     fn send(&self, event: IdentityEvent) {
@@ -987,6 +995,26 @@ fn master_key_bytes(master_key: &MasterKey) -> Option<PublicKey> {
         .ok()?
         .try_into()
         .ok()
+}
+
+/// The link to `user` with `master_key`, which this device has registered for
+/// a chat with them. Asks no server, and needs no login. `None` when there is
+/// none that would open: for a key identity it takes the current key as well,
+/// which `archive` remembers with the declaration that the user accepted, and
+/// that has to be one of this master key.
+pub async fn kept_link(archive: &dyn Archive, user: &UserId, master_key: &MasterKey) -> Result<Option<String>> {
+    let current_key = match contacts::root_id(user) {
+        None => None,
+        Some(root) => {
+            let known = archive.record(MODULE, &root_record(root)).await?;
+            // One that cannot be read has no key to give.
+            let known = known.and_then(|known| read_stored::<RootMemory>(&known).ok());
+            known.and_then(|known| known.current_key_with(user, master_key))
+        }
+    };
+    // Without a current key this refuses a key identity.
+    let link = |master_key| Site::OFFICIAL.user_link(user.as_str(), &master_key, current_key.as_ref());
+    Ok(master_key_bytes(master_key).and_then(|key| link(key).ok()))
 }
 
 /// The account's master key as bytes, when this device holds its private keys

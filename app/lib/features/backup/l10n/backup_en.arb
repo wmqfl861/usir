@@ -134,5 +134,9 @@
   "backupKeyFileHistory": "It is a key file of this account. Import it to complete the record of how your key was replaced.",
   "backupImportedPart": "The file is damaged: nothing after the damaged part was imported.",
   "backupUnknownDeleted": "This account was deleted, so there is nowhere to import its messages.",
-  "backupBringOver": "From a backup file or from the server"
+  "backupBringOver": "From a backup file or from the server",
+  "backupContactsTitle": "Contacts and communities from U社, written down on {time}.\nOpen a link on a phone with U社 to find them again.",
+  "backupContactsPeople": "Contacts",
+  "backupContactsCommunities": "Communities",
+  "backupContactsNobody": "You have no contacts yet and are in no community, so there is nothing to write down."
 }
