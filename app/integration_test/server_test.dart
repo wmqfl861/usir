@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The app on the real core library and a real server, one of the
-// development environment (tools/dev/env.sh up): signs up in two ways, goes
-// through the three tabs, changes settings, logs out and deletes an account,
-// the same scenarios as in smoke_test.dart.
+// development environment (tools/dev/env.sh up): signs up in three ways, goes
+// through the three tabs, changes settings, logs out and deletes accounts, the
+// same scenarios as in smoke_test.dart.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -20,6 +20,7 @@ import 'package:usir_app/main.dart' show openCore;
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/delete_account.dart';
 import '../test/scenarios/email_sign_up.dart';
+import '../test/scenarios/google_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
@@ -60,6 +61,18 @@ void main() {
   testWidgets('signs up with a key identity and deletes it', (tester) async {
     await keySignUp(tester, core, server: devServer);
     await deleteKeyIdentity(tester);
+  });
+
+  testWidgets('signs up with a Google account and deletes it', (tester) async {
+    final person = 'me${DateTime.now().millisecondsSinceEpoch}';
+    await googleSignUp(
+      tester,
+      core,
+      browser: LoginInBrowser((page) => linkFromGoogle(page, person: person)),
+      server: devServer,
+      keepsRecoveryKey: false,
+    );
+    await deleteGoogleAccount(tester);
   });
 }
 

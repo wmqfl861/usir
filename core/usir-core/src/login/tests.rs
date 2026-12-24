@@ -346,7 +346,7 @@ async fn another_address_starts_another_login() {
     logins.send_code(NAME, &mail("bob"), None).await.unwrap_err();
     // She has typed her code in, and somebody goes back to log Bob in.
     let hers = logins.state().under_way.clone().unwrap();
-    let busy = hers.progress.lock().await;
+    let busy = hers.granted.lock().await;
     let logging_in = tokio::spawn({
         let logins = logins.clone();
         let code = alices.clone();

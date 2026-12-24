@@ -16,7 +16,7 @@ use usir_types::{Archive, ErrorKind, Result, UserId, UsirError};
 use super::file::{AccountFile, DeviceEntry, Entry, KeyToForget, PendingTakeover};
 use super::places::{Kind, Place};
 use super::{Inner, Known, LOGIN_IDENTITY, Login, LoginIdentity, Phase, Reason, State};
-use crate::login::codes;
+use crate::login::other_account;
 
 /// A login that is complete except for `account.json`.
 struct Entered {
@@ -44,11 +44,7 @@ impl State {
             known.server.name != server_name || user_id.is_some_and(|user_id| *user_id != known.user_id)
         };
         match self.account.as_ref().is_some_and(is_other) {
-            true => Err(UsirError::new(
-                ErrorKind::Conflict,
-                codes::OTHER_ACCOUNT,
-                "the login is for another account than the one on this phone",
-            )),
+            true => Err(other_account()),
             false => Ok(()),
         }
     }

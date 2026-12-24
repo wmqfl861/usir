@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use usir_core::account::{Known, LoginIdentity, Phase, Reason, State};
-use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
+use usir_core::login::{CodeSent, HumanCheck, LoginOutcome, ServicePrompt};
 use usir_core::online;
 use usir_types::{Clock, Timestamp, identity, server_api};
 
@@ -150,6 +150,15 @@ impl From<server_api::LoginMethod> for auth::LoginMethod {
     }
 }
 
+impl From<auth::LoginService> for server_api::LoginService {
+    fn from(service: auth::LoginService) -> Self {
+        match service {
+            auth::LoginService::Google => Self::Google,
+            auth::LoginService::Apple => Self::Apple,
+        }
+    }
+}
+
 impl From<auth::CodeAddress> for server_api::CodeAddress {
     fn from(address: auth::CodeAddress) -> Self {
         match address {
@@ -186,6 +195,15 @@ impl From<CodeSent> for auth::CodeSent {
         Self {
             valid_ms: ms(sent.valid_for),
             resend_after_ms: ms(sent.resend_after),
+        }
+    }
+}
+
+impl From<ServicePrompt> for auth::ServicePrompt {
+    fn from(prompt: ServicePrompt) -> Self {
+        Self {
+            nonce: prompt.nonce,
+            url: Some(prompt.url),
         }
     }
 }
@@ -291,7 +309,7 @@ pub(crate) mod tests {
     mod reauth;
     mod settings;
 
-    const SERVER: &str = "fake.usir.test";
+    pub(crate) const SERVER: &str = "fake.usir.test";
 
     /// A server and the phones of its accounts.
     pub(crate) struct World {

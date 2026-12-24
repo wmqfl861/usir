@@ -12,14 +12,17 @@ use usir_types::crypto::CrossSigningReset;
 use usir_types::error::codes as error_codes;
 use usir_types::error_codes::{
     USIR_AUTH_CODE_EXPIRED, USIR_AUTH_CODE_INVALID, USIR_AUTH_LOGIN_GUARD_INVALID, USIR_AUTH_LOGIN_GUARD_REQUIRED,
+    USIR_AUTH_OIDC_NONCE_MISMATCH, USIR_AUTH_REAUTH_WRONG_ACCOUNT,
 };
 use usir_types::identity::codes as identity_codes;
 use usir_types::secret_store::codes as store_codes;
 use usir_types::{Clock, CryptoGateway, ErrorKind, MasterKey};
 
 use super::*;
-use crate::account::Account;
-use crate::test_phone::{ALICE, KEY, World, alices_phone, by_mail, code_for, key_identity, keys_phone};
+use crate::account::{Account, Phase, Reason};
+use crate::test_phone::{
+    ALICE, BOB, KEY, World, alices_phone, by_mail, code_for, googles_phone, key_identity, keys_phone, sign_in, stands,
+};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -165,6 +168,106 @@ async fn only_deleting_the_account_takes_the_login_passphrase_as_well() {
     let code = code_for(&world, &reauth).await;
     reauth.verify_code(&code, None).await.unwrap();
     assert_eq!(errand.given().len(), 1);
+}
+
+const GOOGLE: LoginService = LoginService::Google;
+
+/// `person` goes to Google for `reauth`, and comes back with a link. How
+/// verifying with that ends.
+async fn go_to_google(world: &World, logins: &Logins, reauth: &Reauth, person: &str) -> Result<(), String> {
+    let prompt = reauth.start_service().await.unwrap();
+    let back = sign_in(world, &prompt, GOOGLE, person);
+    let answer = logins.service_answered(back).unwrap().unwrap();
+    assert_eq!(answer.email.as_deref(), Some(person));
+    reauth.verify_with_service(None).await.map_err(|refusal| refusal.code)
+}
+
+#[tokio::test]
+async fn the_google_account_verifies_its_user() {
+    let world = World::new();
+    let (_phone, _account, logins) = googles_phone(&world).await;
+    let errand = Errand::new(ReauthScope::Deactivate);
+    let reauth = logins.confirm(errand.clone()).await.unwrap().unwrap();
+    let email = Some(ALICE.to_owned());
+    assert_eq!(reauth.identity(), &LoginIdentity::Google { email });
+    for refused in [
+        reauth.send_code().await.err(),
+        reauth.verify_code("123456", None).await.err(),
+        reauth.verify_with_service(Some("a.b.c")).await.err(),
+    ] {
+        assert_eq!(refused.unwrap().kind, ErrorKind::InvalidInput);
+    }
+
+    // Another account there does not.
+    let refused = go_to_google(&world, &logins, &reauth, BOB).await;
+    assert_eq!(refused.unwrap_err(), USIR_AUTH_REAUTH_WRONG_ACCOUNT);
+    // The user has to start again after that.
+    let prompt = reauth.start_service().await.unwrap();
+    reauth.start_service().await.unwrap();
+    let late = world.server.sign_in(GOOGLE, ALICE, &prompt.nonce);
+    let refused = reauth.verify_with_service(Some(&late)).await.unwrap_err();
+    assert_eq!(refused.code, USIR_AUTH_OIDC_NONCE_MISMATCH);
+    assert_eq!(errand.given().len(), 0);
+    go_to_google(&world, &logins, &reauth, ALICE).await.unwrap();
+    assert_eq!(errand.given().len(), 1);
+
+    // With what a component of the phone gives as well.
+    let reauth = logins.confirm(errand.clone()).await.unwrap().unwrap();
+    let prompt = reauth.start_service().await.unwrap();
+    let token = world.server.sign_in(GOOGLE, ALICE, &prompt.nonce);
+    reauth.verify_with_service(Some(&token)).await.unwrap();
+    assert_eq!(errand.given().len(), 2);
+    // Nobody waits for a link once the page is closed.
+    let reauth = logins.confirm(errand.clone()).await.unwrap().unwrap();
+    let prompt = reauth.start_service().await.unwrap();
+    drop(reauth);
+    let back = sign_in(&world, &prompt, GOOGLE, ALICE);
+    assert!(logins.service_answered(back).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn nobody_goes_to_google_twice_for_one_thing() {
+    let world = World::new();
+    let (_phone, _account, logins) = googles_phone(&world).await;
+    let errand = Errand::new(ReauthScope::Deactivate);
+    let reauth = logins.confirm(errand.clone()).await.unwrap().unwrap();
+    errand.fail_with(UsirError::network("no answer"));
+    let failed = go_to_google(&world, &logins, &reauth, ALICE).await;
+    assert_eq!(failed.unwrap_err(), error_codes::NETWORK);
+    reauth.verify_with_service(None).await.unwrap();
+    let given = errand.given();
+    assert!(given.len() == 2 && given[0] == given[1]);
+
+    // Except when the server does not take the credential any more.
+    let reauth = logins.confirm(errand.clone()).await.unwrap().unwrap();
+    errand.fail_with(UsirError::new(
+        ErrorKind::Forbidden,
+        USIR_AUTH_REAUTH_INVALID,
+        "not this one",
+    ));
+    let failed = go_to_google(&world, &logins, &reauth, ALICE).await;
+    assert_eq!(failed.unwrap_err(), USIR_AUTH_OIDC_NONCE_MISMATCH);
+    go_to_google(&world, &logins, &reauth, ALICE).await.unwrap();
+    assert_eq!(errand.given().len(), 4);
+}
+
+#[tokio::test]
+async fn an_account_that_somebody_deletes_meanwhile_is_gone() {
+    let world = World::new();
+    let (_phone, account, logins) = googles_phone(&world).await;
+    // An Apple account without an address, as far as this phone knows.
+    let user_id = account.state().account.unwrap().user_id;
+    let reauth = Reauth {
+        logins: logins.clone(),
+        server: account.state().login.unwrap().server,
+        user_id,
+        identity: LoginIdentity::Apple { email: None },
+        operation: Box::new(Errand::new(ReauthScope::Deactivate)),
+        progress: Mutex::default(),
+    };
+    let deleted = || UsirError::new(ErrorKind::Forbidden, error_codes::M_USER_DEACTIVATED, "deleted");
+    reauth.verified(world.clock.now(), Err(deleted())).await.err().unwrap();
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::AccountDeleted)));
 }
 
 /// Another identity for an account that has one.
