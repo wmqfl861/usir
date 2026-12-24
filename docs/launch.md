@@ -41,6 +41,8 @@
 6. **短信服务商。** 能向中国大陆发验证码的，要报备签名和模板，要营业执照（[报告 13](verification/13-sms-mainland.md) 的“服务商的报备要求”）。另备三家运营商的测试卡，量到达率。
 7. **发信的服务**，给邮箱注册的人发验证码。在域名的 DNS 里加上它要的 SPF 和 DKIM，不然验证码会进垃圾箱。
 8. **三篇正文：** 使用规则、隐私说明、封号的理由和申诉，中英文都要，还有一个收申诉的邮箱。隐私说明必须写到的在[要点](privacy/points.md)里。没有隐私说明，两个商店都不收，谷歌的品牌验证也过不了。
+9. **儿童安全标准。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，还要指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。正文由项目方给，放在官网上。
+10. **在法国上架要的加密申报。** U社 用的加密算法不是手机系统自带的，苹果要看法国的申报文件（[苹果的说明](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)）。先不在法国上架，就不用办。
 
 ## 步骤
 
@@ -109,6 +111,7 @@ sudo bash install.sh --domain example.org --site-domain www.example.org \
 
 WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人装上 App 之前做完：** 手机在安装 App 的时候去官网核对关联文件，那时还没有的，链接和网页登录都打不开 App；安卓 14 和更旧的要等下一次更新 App 才再核对（[谷歌的说明](https://developer.android.com/training/app-links/verify-applinks)）。
 
+- 先做安卓的两把密钥，一把签安装包，一把签版本清单：项目方生成，放进 GitHub 的受保护环境，只有发布的流水线（WP9）用得到，另存一份（见最后的表）。
 - 常量：`push_vapid_public_key`（安装脚本打印的），`android_release_key`（给安卓的版本清单签名的公钥），`android_cert_sha256`（安装包的证书指纹，商店和官网的签名不同就两个都写），`apple_team_id`，还有 App 在浏览器里打开登录页时用的 `google_web_client_id`（网页的 OAuth 客户端的 ID）和 `apple_services_id`（Services ID）。
 - 安装脚本的 `--directory-url` 以官方目录为默认值（WP1），官网的自建说明里“还没有的功能”改掉推送网关和社群目录两条（WP10）。
 - `python3 tools/gen_constants.py --release` 通过，再加一版服务器，照第 2 步签名，在官方服务器上运行 `sudo usir-admin upgrade`。
@@ -134,11 +137,12 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 - 建社群、上架、在另一台手机上搜索到、加入、发消息；
 - 把账号和消息搬到另一台手机；
 - 举报一条消息，到后台里处理；
-- 在官网上注销一个账号。
+- 在官网上注销一个账号；
+- 安卓：从官网装旧的一版，在 App 里更新到新的一版；从商店版换到官网版，再换回来，聊天记录都在。
 
 ### 第 9 步：提交两个商店
 
-WP9 准备材料，项目方提交。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`。
+WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`。
 
 ### 第 10 步：开放注册
 
