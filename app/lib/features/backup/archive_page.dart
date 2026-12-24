@@ -28,6 +28,7 @@ class ArchivePage extends StatefulWidget {
 class _ArchivePageState extends State<ArchivePage> {
   final _load = UserAction();
   late final _info = widget.archive.info();
+  late final _missing = widget.archive.missing();
   List<ArchivedConversation>? _conversations;
 
   @override
@@ -67,18 +68,7 @@ class _ArchivePageState extends State<ArchivePage> {
       body: ListenableBuilder(
         listenable: _load,
         builder: (context, _) => switch ((_conversations, _load.error)) {
-          ([], _) => PagePlaceholder(
-            icon: Icons.inbox_outlined,
-            title: texts.backupArchiveEmpty,
-          ),
-          (final conversations?, _) => ContentWidth(
-            child: ListView.separated(
-              itemCount: conversations.length,
-              itemBuilder: (context, index) =>
-                  _row(context, conversations[index]),
-              separatorBuilder: (context, index) => const ListRowDivider(),
-            ),
-          ),
+          (final conversations?, _) => _contents(context, conversations),
           (_, final error?) => PageError(
             error: error,
             text: backupErrorText(context, error),
@@ -86,6 +76,63 @@ class _ArchivePageState extends State<ArchivePage> {
           ),
           _ => const PageLoading(),
         },
+      ),
+    );
+  }
+
+  /// The conversations, below what is not there of the file.
+  Widget _contents(
+    BuildContext context,
+    List<ArchivedConversation> conversations,
+  ) {
+    final texts = BackupLocalizations.of(context);
+    final notices = [
+      if (_missing.damaged)
+        NoticeCard(tone: Tone.warning, text: texts.backupArchivePart),
+      if (_missing.leftOut > 0)
+        NoticeCard(
+          tone: Tone.warning,
+          text: texts.backupArchiveLeftOut(_missing.leftOut),
+        ),
+      if (_missing.needsUpdate)
+        NoticeCard(
+          tone: Tone.warning,
+          title: texts.backupImportedUpdate,
+          text: texts.backupArchiveUpdate,
+        ),
+    ];
+    return ContentWidth(
+      child: CustomScrollView(
+        slivers: [
+          if (notices.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.all(Gaps.l),
+              sliver: SliverToBoxAdapter(
+                child: Column(spacing: Gaps.m, children: notices),
+              ),
+            ),
+          if (conversations.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: PagePlaceholder(
+                icon: Icons.inbox_outlined,
+                title: texts.backupArchiveEmpty,
+              ),
+            )
+          else ...[
+            SliverList.separated(
+              itemCount: conversations.length,
+              itemBuilder: (context, index) =>
+                  _row(context, conversations[index]),
+              separatorBuilder: (context, index) => const ListRowDivider(),
+            ),
+            SliverPadding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.paddingOf(context).bottom,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

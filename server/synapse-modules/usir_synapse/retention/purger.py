@@ -20,11 +20,16 @@ For each room listed by ``GET /_synapse/admin/v1/rooms``:
 - A space, of a dissolved community or of another server's that its last user here has
   left or was removed from: nothing. It has no messages, and a purge would take the
   removal from under a phone that has not seen it yet.
+- Any other room that nobody of this server has been in for months, such as a private chat
+  that was deleted: the whole room is deleted (``left``).
 - Otherwise, when the room's messages are purged by time (``policy``): what is older than
   ``now - keep`` goes, the messages of this server's own users included (``history``).
 
 A round asks Synapse only about the rooms where something came due (``hours``), unless it
-is a ``full`` one: the first after a start and one a day (``Retention.round``).
+is a ``full`` one: the first after a start and one a day (``Retention.round``). That one
+looks for the rooms that nobody is in any more, also among those that Synapse does not list:
+the rooms of other servers of which it knows no more than an invitation. ``hours`` has them,
+because the invitation came by there.
 
 Purges are tasks in Synapse. The round runs ``PARALLEL`` rooms at a time and waits for
 each task, so a round never loads Synapse with more than that many purges. Two, not
@@ -43,6 +48,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Protocol
 
 from synapse.http import RequestTimedOutError
@@ -53,6 +59,7 @@ from usir_synapse.common.rooms import RoomClass, RoomKind
 from usir_synapse.common.service import AdminApiError, RoomSummary
 from usir_synapse.retention.history import History
 from usir_synapse.retention.hours import Hours
+from usir_synapse.retention.left import LeftRooms, Verdict
 from usir_synapse.retention.policy import COMMUNITY_KINDS
 from usir_synapse.retention.rooms import RoomPolicies
 from usir_synapse.retention.store import Store
@@ -107,6 +114,8 @@ class RoundStats:
     kept: int = 0
     #: Copies of other servers' communities deleted.
     deleted: int = 0
+    #: Rooms deleted because nobody of this server is in them any more.
+    left: int = 0
     failed: int = 0
     took_ms: int = 0
     slowest_ms: int = 0
@@ -175,7 +184,7 @@ class _Round:
     listings: dict[str, _Listing | None] = field(default_factory=dict)
     #: Channels that their community does not list, and since when this server knows.
     unlisted: dict[str, int] = field(default_factory=dict)
-    #: Copies the round deleted.
+    #: Rooms the round deleted.
     deleted: set[str] = field(default_factory=set)
     #: Rooms that are not purged by time.
     kept: set[str] = field(default_factory=set)
@@ -230,6 +239,7 @@ class Purger:
         store: Store,
         hours: Hours,
         history: History,
+        left: LeftRooms,
         *,
         creator_of: Callable[[str], Awaitable[str]],
         delete_room: Callable[[str], Awaitable[None]],
@@ -246,6 +256,7 @@ class Purger:
         self._hours = hours
         self._creator_of = creator_of
         self._history = history
+        self._left = left
         self._delete_room = delete_room
         self._dissolved = dissolved
         self._on_dissolved = on_dissolved
@@ -267,17 +278,21 @@ class Purger:
         dissolved = await self._store.dissolved()
         await self._hours.load()
         state = _Round(dict(copies), dict(dissolved), full, started)
-        rooms = iter(listed)
+        work = [(summary.room_id, partial(self._room, summary)) for summary in listed]
+        if full:
+            others = self._hours.rooms() - {summary.room_id for summary in listed}
+            work += [(room_id, partial(self._invitation, room_id)) for room_id in others]
+        rooms = iter(work)
 
         async def lane() -> None:
-            for summary in rooms:  # shared: each room goes to one lane
+            for room_id, see_to in rooms:  # shared: each room goes to one lane
                 stats.rooms += 1
                 began = self._clock_ms()
                 try:
-                    await self._room(summary, stats, state)
+                    await see_to(stats, state)
                 except Exception as e:
                     stats.failed += 1
-                    self._hours.again(summary.room_id)
+                    self._hours.again(room_id)
                     failure, fault = failure_of(e)
                     if failure not in state.failures:
                         state.failures.add(failure)
@@ -309,15 +324,15 @@ class Purger:
         state: _Round,
     ) -> None:
         """Forget copies that are gone, dissolutions with no copy left, and the hours of
-        rooms that need none. Only rows that were there when the round started: ``copies``
-        may write new ones meanwhile."""
+        rooms that need none or are gone. Only rows that were there when the round started:
+        ``copies`` may write new ones meanwhile."""
         here = {summary.room_id for summary in listed} - state.deleted
         await self._store.forget_copies(room for room in copies if room not in here)
         left = {state.copies[room] for room in here if room in state.copies}
         await self._store.forget_dissolved(
             space for space in dissolved if space not in left and space not in here
         )
-        await self._hours.forget_others(here - state.kept)
+        await self._hours.forget(state.kept | state.deleted)
 
     async def _all_rooms(self) -> list[RoomSummary]:
         """Every room, listed before any is handled: the pages are offsets, which a
@@ -359,6 +374,14 @@ class Purger:
             elif await self._removed(room_id, creator, space_id, state):
                 await self._delete_copy(room_id, stats, state)
                 return
+        elif (
+            state.full
+            and summary.joined_local_members == 0
+            and await self._left.verdict(room_id) is Verdict.GOES
+        ):
+            await self._delete(room_id, state)
+            stats.left += 1
+            return
         if keep is None or space_id == room_id or await self._is_space(room, room_id):
             stats.kept += 1
             state.kept.add(room_id)
@@ -379,6 +402,17 @@ class Purger:
         if state.full:
             stats.stripped += await self._history.strip_fetched(room_id, before)
         await self._hours.purged(room_id, before)
+
+    async def _invitation(self, room_id: str, stats: RoundStats, state: _Round) -> None:
+        """A room of which Synapse knows no more than an invitation, or nothing any more."""
+        verdict = await self._left.verdict(room_id)
+        if verdict is Verdict.GOES:
+            await self._delete(room_id, state)
+            stats.left += 1
+            return
+        stats.kept += 1
+        if verdict is Verdict.STAYS:
+            state.kept.add(room_id)
 
     async def _is_space(self, room: RoomClass, room_id: str) -> bool:
         """Whether a room of no kind is a space: that of a community dissolved here."""
@@ -433,11 +467,14 @@ class Purger:
         await self._delete_copy(room_id, stats, state)
 
     async def _delete_copy(self, room_id: str, stats: RoundStats, state: _Round) -> None:
-        await self._delete_room(room_id)
+        await self._delete(room_id, state)
         stats.deleted += 1
+        await self._store.forget_copies([room_id])
+
+    async def _delete(self, room_id: str, state: _Round) -> None:
+        await self._delete_room(room_id)
         state.deleted.add(room_id)
         self._policies.forget(room_id)
-        await self._store.forget_copies([room_id])
 
     async def _take_out(self, room_id: str) -> None:
         """This server's users leave the room, which stays."""

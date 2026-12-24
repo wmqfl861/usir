@@ -87,13 +87,14 @@
 //!
 //! Both are messages in a channel of their own ([`ChannelKind::Files`] and
 //! [`ChannelKind::Announcement`]), which [`Community::group_files`] and
-//! [`Community::pinned_announcements`] pick out. Everything else goes
-//! through the conversation of that channel ([`Community::open_channel`]),
-//! by their message ID. Sending a file there uploads it
-//! (`NewContent::File`); the conversation brings a file to the phone, writes
-//! it out for another app, sends it on, and takes it back or deletes it,
-//! whatever [`MessageView::actions`] has. An announcement alerts everyone
-//! when it mentions them (`MentionTarget::Everyone`).
+//! [`Community::pinned_announcements`] pick out. What one of them answers
+//! shows only in the channel: here [`MessageView::quote`] is `None`.
+//! Everything else goes through the conversation of that channel
+//! ([`Community::open_channel`]), by their message ID. Sending a file there
+//! uploads it (`NewContent::File`); the conversation brings a file to the
+//! phone, writes it out for another app, sends it on, and takes it back or
+//! deletes it, whatever [`MessageView::actions`] has. An announcement alerts
+//! everyone when it mentions them (`MentionTarget::Everyone`).
 //!
 //! When there is no room for a file, sending it ends in
 //! `SendState::Failed` with `USIR_MEDIA_QUOTA_EXCEEDED`. Its parameters say
@@ -183,18 +184,18 @@
 //! the privacy notes say. In an open community nothing is checked, because
 //! nothing is handed over.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use flutter_rust_bridge::frb;
 use futures::stream::BoxStream;
 use usir_community::{Sent, Update};
 use usir_core::online::InUse;
-use usir_types::{CommunityRef, EventId, RoomId, ServerApi, UserId, UsirError};
+use usir_types::{CommunityRef, RoomId, ServerApi, UserId, UsirError};
 
 use crate::api::conversation::{Conversation, MessageView, MuteState};
 use crate::api::reports::{ReceivedReportListDiff, ReportPerson, ReportReason, ReportTarget, SentReport};
 use crate::api::task::{TaskHandle, TaskProgress};
-use crate::communities::{self, Batches, Told, reports};
+use crate::communities::{self, Batches, GroupFiles, Told, reports};
 use crate::conversation::Channel;
 use crate::core::{Core, Working};
 use crate::frb_generated::StreamSink;
@@ -1289,6 +1290,8 @@ pub struct Community {
     community: CommunityRef,
     /// As it was when the app opened it.
     opened: CommunityView,
+    /// Once the app wants to see them.
+    files: OnceLock<GroupFiles>,
     _asking_its_server: Working,
 }
 
@@ -1303,11 +1306,17 @@ impl Community {
             core,
             community,
             opened,
+            files: OnceLock::new(),
         })
     }
 
     fn space(&self) -> RoomId {
         self.community.space_id.clone()
+    }
+
+    fn files(&self) -> &GroupFiles {
+        let open = || GroupFiles::open(&self.core, &self.community);
+        self.files.get_or_init(open)
     }
 
     fn not_yet(&self) -> UsirError {
@@ -1668,7 +1677,7 @@ impl Community {
     /// fails. What is known of it besides the files is in
     /// [`Self::group_files_state`].
     pub fn group_files(&self, sink: StreamSink<Vec<GroupFileListDiff>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core.forward(self.files().list(), sink);
         Ok(())
     }
 
@@ -1677,7 +1686,7 @@ impl Community {
     /// fails. After an upload or a deletion the space follows within
     /// seconds.
     pub fn group_files_state(&self, sink: StreamSink<GroupFilesState>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core.watch(self.files().state(), GroupFilesState::clone, sink);
         Ok(())
     }
 
@@ -1694,9 +1703,14 @@ impl Community {
 
     /// The pinned announcements, the one pinned last first: those there are
     /// now, then all of them again after every change. Never fails. At most
-    /// 10. One that was taken back or deleted is not among them.
+    /// 10. One that was taken back or deleted is not among them, and one that
+    /// this phone does not have comes a moment later, from the server.
+    ///
+    /// None once the login is over: the phone keeps the messages, but not
+    /// which of them are pinned.
     pub fn pinned_announcements(&self, sink: StreamSink<Vec<MessageView>>) -> Result<(), UsirError> {
-        let _ = sink;
+        self.core
+            .forward(communities::pinned(&self.core, &self.community), sink);
         Ok(())
     }
 
@@ -1709,16 +1723,14 @@ impl Community {
     /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
     /// (`Conflict`) when 10 are pinned: one of them has to go first.
     pub async fn pin_announcement(&self, message_id: String) -> Result<(), UsirError> {
-        let (space, message) = (self.space(), EventId::new(message_id));
-        communities::ask(&self.core, |engine| async move { engine.pin(&space, &message).await }).await
+        communities::pin(&self.core, self.space(), message_id, true).await
     }
 
     /// Takes an announcement off the pinned ones, for everyone; the message
     /// stays. Does nothing for one that is not pinned. For the owner and
     /// admins, as [`Self::pin_announcement`].
     pub async fn unpin_announcement(&self, message_id: String) -> Result<(), UsirError> {
-        let (space, message) = (self.space(), EventId::new(message_id));
-        communities::ask(&self.core, |engine| async move { engine.unpin(&space, &message).await }).await
+        communities::pin(&self.core, self.space(), message_id, false).await
     }
 
     /// Turns the notifications of the community off or on. It is one setting

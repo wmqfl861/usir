@@ -3,8 +3,8 @@
 // The app on the real core library and a real server, one of the
 // development environment (tools/dev/env.sh up): signs up in three ways, keeps
 // a recovery key, goes through the three tabs, looks at the account, checks
-// its backup, changes settings, logs out and deletes accounts, the same
-// scenarios as in smoke_test.dart.
+// its backup, changes settings, sets up the encryption anew, logs out and
+// deletes accounts, the same scenarios as in smoke_test.dart.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -27,6 +27,7 @@ import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
 import '../test/scenarios/see_own_account.dart';
+import '../test/scenarios/start_over.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
 
@@ -68,7 +69,9 @@ void main() {
     await deleteKeyIdentity(tester);
   });
 
-  testWidgets('signs up with a Google account and deletes it', (tester) async {
+  testWidgets('signs up with a Google account, starts over and deletes it', (
+    tester,
+  ) async {
     final person = 'me${DateTime.now().millisecondsSinceEpoch}';
     await googleSignUp(
       tester,
@@ -76,6 +79,7 @@ void main() {
       browser: LoginInBrowser((page) => linkFromGoogle(page, person: person)),
       server: devServer,
     );
+    await startOver(tester);
     await deleteGoogleAccount(tester);
   });
 }

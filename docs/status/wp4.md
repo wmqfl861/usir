@@ -104,10 +104,10 @@
   - 格式：文件头 71 字节，密码规范化之后用 Argon2id 和 HKDF 派生，正文分块加密；解密之后是一个普通的 tar，别人照说明写得出读取工具。一处内容坏了只丢那一处：消息的内容由发它的人定，原来一条嵌套太深的消息就能让整份备份打不开。
   - 先认出是谁写的，再定导入什么。原来别人写一份、填上用户的账号，手机就照单全收，包括假的登记和以用户名义自动发出去的消息。现在只有种子或者交叉签名的主密钥是本人现在的才全部导入；更换密钥之前的只要会话、消息和房间密钥；别的只能作为只读存档打开。
   - `core/usir-security` 的 `password` 和 `backup`（`file`、`tar`、`body`、`origin`）：字节进、条目出，不碰文件和网络。Argon2id 用 RustCrypto 的 `argon2` 0.6.0，工作区加了这一项，开发构建里也让它优化：不优化时导出一次光派生就要 4.4 秒，优化之后 0.4 秒。
-  - 样例 `contracts/testvectors/backup/`：密码 34 条，文件头和分块 54 条，tar 65 条，各项内容 83 条，两套 Python 读法和 Rust 的结果一致。审核线程只照文字另写了一套读写程序，文件这一层的结果也一致。
+  - 样例 `contracts/testvectors/backup/`：密码 34 条，文件头和分块 54 条，tar 65 条，各项内容 85 条，两套 Python 读法和 Rust 的结果一致。审核线程只照文字另写了一套读写程序，文件这一层的结果也一致。
   - 威胁模型 `docs/threat-models/wp4-backup.md`。
   - 密钥文件就是只有清单和种子两项的备份文件，不另定格式。开发计划写的是另一种 JSON 文件 `usir-identity-v1`，服务器名和账号 ID 的 32 个字符写在密文外面。改成这样，格式、密码的规则、样例和评审都只有一套，恢复时给哪一种文件都行；文件多半放在网盘里，不知道密码的人也看不出是谁的账号。
-  - 把整个存档写进去、把读出来的并进存档，和面对面迁移，见下面各一条。还没有的：C1 的 `BackupApi` 的实现。
+  - 把整个存档写进去、把读出来的并进存档，面对面迁移，和 C1 的 `BackupApi`，见下面各一条。
 - 用户认可过的人换了主公钥，先问用户（评审线程看 WP6 的 #551 时提出）。常规账号和其他账号没有声明，主公钥换了，原来只有登记过私聊的会问；在社群里当面核对过、确认过的人，服务器给他换一套身份，批准时历史就交了出去。现在：
   - C2 的 `IdentityCheck` 加了 `accepted`：每个没有根 ID 的账号，用户最后认可的主公钥（`confirm_contact` 或者 `verify_in_person`），存在存档的 `identity` 模块里。现在用的不是它，结论就是“要确认”，私聊、邀请和批准照 `action` 做，都不用改。只是见过的不记，也不提示。
   - 同一个根 ID 在别的账号上时，`rechecked` 等记忆里的账号全部核对完再算，先核对哪一个都一样（评审线程对 #521 的建议 4）；记忆的四种记录的名字和写法有测试固定下来（建议 6）。
@@ -171,10 +171,25 @@
   - 威胁模型 `docs/threat-models/wp4-restore.md`，从服务器恢复的另外几种做法也写在里面。剩下的风险：没有比对就点“一样”的用户，把什么都给了出去；服务器能让核对做不成，拿不到密钥。
   - 记录密钥由 `usir-security` 接着交（`provider/verification.rs`，规则在 sealed-record.md“交给别的设备”）：C2 那边私钥一到，旧手机把它发给新手机，两部手机等它交接完才说好了，各最多一分钟，因为新手机接管以后旧手机就被登出了。对着开发环境的 Synapse 从头走过一遍：比对表情，旧手机关掉，新手机读得到每一条旧消息，打得开旧手机写的对方记录（`tests/devserver/from_server.rs`）。
   - 还没有的：C1 的页面函数（下一步第 1 条）。
+- 备份文件的导出、打开来看和再导出接进了核心库和 App（C1 `BackupApi` 的第一部分，`usir-core` 的 `backup_files.rs`、`backup_files/to_read.rs`、`online/backups.rs`，`usir-ffi` 的 `backup.rs`、`conversation/archived.rs`）：
+  - 导出不问服务器：登录着、登录结束了、账号注销了，手机上还留着聊天记录就导得出。登录着时带上账号的私钥和房间密钥；登录结束以后，常规账号的私钥已经跟着没有了，这时导出的只能打开来看，界面先说明；密钥身份的还能凭它登录。停下、写不下、账号中途从手机上删掉，都不留半份文件。
+  - 打开来看：读进缓存目录的 `reading/` 下单独的一个存档（iOS 上数据目录在共享的容器里，App 被冻住时占着那里的文件锁就会被系统结束），它的密钥只在内存里，最后一页关掉就删，App 中途被关掉的，下次启动时删。里面的会话和平常的会话用同一套代码，只是写不了、不联网；写文件的人填的头像地址不去取，不然谁打开过他会知道。
+  - 是不是自己写的，登录着的账号说了算：别人的、重置加密身份以前的都认得出来，换了账号再看就不算数了。手机上没有加密身份、服务器又问不到时当作认不出，照样打得开；页面要分得开“现在问不到”和“不是自己写的”，和从服务器恢复一起做。
+  - 文件里什么都可能有，谁都写得出来。测试里把记录和消息随便改坏，会话的列表和页面照样打开。找出一处：写不成日期的时间让整页打不开，现在这样的一行不要（backup.md，样例加两条）。威胁模型 `wp4-backup.md` 加了 T24、T25。
+  - 文件坏了、有几条读不出来、有新版本才认得的内容，存档的页面写在列表上面（`ReadOnlyArchive.missing()`）。
+  - 测试：`usir-core` 和 `usir-ffi` 里从登录走到文件，再从文件走到页面；`app/test/host_core/backup_test.dart` 从 Dart 调真的核心库，打开样例里的文件，翻看，再导出一份。
+  - 还没有的：导入到账号、面对面迁移、从服务器恢复（下一步第 1 条）。
+- 联系人的身份、用户的确认和当面扫码接进了核心库和 App（C1 `SecurityApi` 的 `contact_identity`、`confirm_contact`，`UsirApp::open_link` 的 `InPersonScan`；`usir-ffi` 的 `contacts.rs`）：
+  - 核对的结论、用户认可过的主公钥和私聊登记的那一把，怎样合成页面上的一种情形，写在一处，每一种都有测试。确认的是页面显示的那一个，中间又换过就不算，请用户重新看。确认以后，私聊和社群都照它继续，不用再问。
+  - 拉黑的人和还没有回答的请求，只给最近一次核对的结果，不问服务器，不然他的服务器看得出这部手机正在用。服务器不回答是错误，不说成对方没有加密身份：SDK 问不到对方的密钥时不报错，再问一次资料才分得出来（真实的核对和替身都这样改了）。社群的成员不给账号 ID。
+  - 对方刚重置完的几秒里显示“正在更新”，从这部手机第一次看到起满一分钟还对不上就是警告，中间关过 App 也接着算（identity.md“核对的结论”）。
+  - 从链接打开资料时，核心库比对链接里的账号、主公钥和当前密钥（links.md“从链接打开资料”）。当面扫码只认用户从谁的页面进来的那个人；声明的格式比这个版本新时，请用户先更新 App，但是主公钥对不上的仍然警告。
+  - 威胁模型：`wp4-identity.md` 加 T42、R22，`wp4-links.md` 的 T1、T17、T19 有了测试。
+  - 还没有的：当面扫码对不上时由核心库记住（R22，WP8 提出），要在 C1 里加一种警告的原因。
 
 ## 下一步
 
-1. C1 里归 WP4 的部分其余的实现：都要用账号，等 `usir-core` 把 C2 的客户端、存档和 `IdentityProvider` 组装起来（WP3）再接；接上时补 `wp4-links.md` 的 T1、T10、T19 剩下的测试。
+1. C1 里归 WP4 的部分其余的实现，按这个次序：从服务器恢复和旧手机验证的几个函数；导入到账号和面对面迁移（WP5 的私聊导入 `BackupImport` 已经有了，#1057）；当面扫码对不上时记住；更换密钥。移除设备、重新设置加密、检查 12 个词和密钥文件由 WP7 写，WP4 评审。
 2. `IdentityProvider` 的真实实现还差的：
    - 更换密钥，凭新助记词恢复更换过的身份：WP3 的 C2 方法有了（#560）。恢复时要带上账号 ID，更换过密钥的身份从种子算不出来。
    - 更换通知，设备变化的事件（C2 还不报）。
@@ -188,7 +203,7 @@
 ## 已经达到的验收标准
 
 - 第 1 条：Rust（`core/usir-security/tests/vectors.rs`）和 Python（参考实现，以及 `tools/tests/test_testvectors_wp4.py` 另写的复核）对账号 ID、签名、身份声明、更换链、持有证明、登录和二次验证的签名、第三方登录的随机数和链接的同一组样例给出相同的结果。WP1 的服务器对 `identity/key-login.json` 的 15 条样例跑过（#196），作为登录和二次验证的应答都和样例一致。官网的跳转页（WP10 的 `web/site/src/links.ts`）对 `links/links.json` 里 `web` 为真的 65 条给出相同的结果（`web/site/test/links.test.ts`，原样的和浏览器改写过的；真浏览器里的 `tests/e2e/wp10/browser/site.mjs`）。加密记录的样例 `sealed/sealed.json` 和备份文件的样例 `backup/` 各由 Python 的两套实现和 Rust（`usir-security` 的 `sealed`、`backup`）核对，结果一致。
-- 第 4 条的格式部分：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`）。App 里的显示还没做。
+- 第 4 条：任何一个字段改动、主公钥不符、主密钥的签名不对、链断开都核对失败并给出原因（样例 `identity/declarations.json` 的 `changed-*`、`master-key-mismatch`、`master-sig-*`、`chain-*`），联系人的页面上是警告或者“正在更新”（`core/usir-ffi/src/contacts/tests.rs`）。没有声明的密钥身份，当面扫码之前不能私聊（`core/usir-dm/tests/engine/peers.rs::a_key_identity_without_a_declaration_has_to_be_verified_in_person`）、不能邀请（`core/usir-community/src/engine/tests/identity.rs::a_key_identity_without_a_declaration_is_approved_only_after_meeting`），隔着网络比对过表情的仍然不能（`core/usir-types/src/identity.rs` 的 `verdicts_and_actions`）。
 
 ## 没有解决的问题
 

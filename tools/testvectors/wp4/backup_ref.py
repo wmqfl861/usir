@@ -245,6 +245,7 @@ def read_tar(data: bytes) -> list[tuple[str, bytes]]:
 VERSION = 1
 MAX_ITEM_BYTES = 8 * 1024 * 1024
 MAX_LINE_DEPTH = 127
+LAST_DATE = 8_640_000_000_000_000
 MANIFEST, IDENTITY, SECRETS = "manifest.json", "identity.json", "secrets.json"
 NUMBERED = re.compile(r"(room-keys|archive)/([0-9]{6})\.jsonl")
 ORDER = [MANIFEST, IDENTITY, SECRETS, "room-keys", "archive"]
@@ -278,7 +279,7 @@ def _read_manifest(content: bytes) -> dict[str, Any]:
     version, user_id, created = (manifest.get(name) for name in ("v", "user_id", "created_ts"))
     if _is_int(version) and version > VERSION:
         raise BackupError("unsupported_version")
-    if not (_is_int(version) and version == VERSION and _is_int(created) and created >= 0):
+    if not (_is_int(version) and version == VERSION and _is_int(created) and 0 <= created <= LAST_DATE):
         raise BackupError("malformed")
     try:
         ref.parse_account_id(user_id if isinstance(user_id, str) else "")

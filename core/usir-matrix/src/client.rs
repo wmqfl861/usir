@@ -1382,7 +1382,7 @@ impl MatrixGateway for MatrixClient {
         let devices = listed.into_iter().map(|device| LoggedInDevice {
             device_id: DeviceId::new(device.device_id.as_str()),
             display_name: device.display_name,
-            last_seen: device.last_seen_ts.map(|ts| Timestamp::from_millis(ts.0.into())),
+            last_seen: device.last_seen_ts.map(|ts| Timestamp::said_by_server(ts.0.into())),
         });
         Ok(devices.collect())
     }
@@ -2358,6 +2358,10 @@ impl CryptoGateway for MatrixClient {
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         self.own_user()?;
         recovery::default_key_id(&self.client).await
+    }
+
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        self.recovery()?.opens_a_key(secret).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {

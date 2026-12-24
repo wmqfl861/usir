@@ -96,11 +96,16 @@ pub(super) struct Account {
 
 impl Account {
     pub(super) fn owner(&self) -> Option<Owner> {
-        Some(Owner {
+        Some(self.owner_with(self.master_key?))
+    }
+
+    /// As [`Self::owner`], had this device the private keys of `master_key`.
+    pub(super) fn owner_with(&self, master_key: PublicKey) -> Owner {
+        Owner {
             user: self.user.clone(),
-            master_key: self.master_key?,
+            master_key,
             current_key: self.own.as_ref().map(|own| own.chain.current_key()),
-        })
+        }
     }
 
     /// The identity whose user signatures count on this device.

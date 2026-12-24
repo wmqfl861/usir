@@ -6,9 +6,10 @@
 //!
 //! [`SpaceState`] is the space as read from Matrix. [`compute`] turns it and
 //! the user's [`ChannelState`]s into a [`CommunityView`]: the community,
-//! its channels with how much history each shows, the unread total, the
-//! actions the user may take and the hints the view carries. [`members`]
-//! gives the member list; ordinary members get entries without account IDs.
+//! its channels with how much history each shows, the actions the user may
+//! take and the hints the view carries. [`members`] gives the member list;
+//! ordinary members get entries without account IDs. How many messages are
+//! unread is not in it: the archive counts those of every conversation.
 //! Every type here is plain data, serialisable for the archive's module
 //! records and for C1.
 
@@ -515,8 +516,6 @@ pub struct ChannelState {
     pub joined_at: Option<Timestamp>,
     /// How the user joined.
     pub joined_via: JoinedVia,
-    /// Unread messages.
-    pub unread: u32,
 }
 
 /// Why a channel shows only messages from joining on.
@@ -582,8 +581,6 @@ pub struct ChannelView {
     pub room: Option<RoomId>,
     /// Where the user is with it.
     pub access: ChannelAccess,
-    /// Unread messages.
-    pub unread: u32,
 }
 
 /// Which side does not deal with which, by a decision of an operator.
@@ -740,8 +737,6 @@ pub struct CommunityView {
     pub settings: Option<SettingsView>,
     /// The channels, in order.
     pub channels: Vec<ChannelView>,
-    /// Unread messages over the channels the user is in.
-    pub unread: u32,
     /// What the user may do now.
     pub actions: Vec<Action>,
     /// Admins: applications waiting for review, as many as [`applications`]
@@ -906,15 +901,9 @@ pub fn compute(
             kind: spec.kind,
             order: spec.order,
             room: room.cloned(),
-            unread: if matches!(access, ChannelAccess::Joined { .. }) {
-                own.map_or(0, |s| s.unread)
-            } else {
-                0
-            },
             access,
         });
     }
-    let unread = channel_views.iter().map(|c| c.unread).sum();
 
     let muted_until = space.muted_until(me, context.now);
     let situation = Situation {
@@ -1011,7 +1000,6 @@ pub fn compute(
             listing: space.listing.clone(),
         }),
         channels: channel_views,
-        unread,
         actions,
         applications,
         hints,
@@ -1411,12 +1399,11 @@ mod tests {
         }
     }
 
-    fn joined(via: JoinedVia, unread: u32) -> ChannelState {
+    fn joined(via: JoinedVia) -> ChannelState {
         ChannelState {
             membership: Some(Membership::Join),
             joined_at: Some(Timestamp::from_millis(2_000)),
             joined_via: via,
-            unread,
         }
     }
 
@@ -1542,17 +1529,16 @@ mod tests {
     }
 
     #[test]
-    fn a_member_sees_channels_unread_and_member_actions() {
+    fn a_member_sees_channels_and_member_actions() {
         let w = world("open", true);
         let space = space_of(&w);
         let mut rooms = BTreeMap::new();
-        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn, 3));
-        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Reconciler, 2));
+        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn));
+        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Reconciler));
         let view = compute(&reference(), &space, &w.alice, &rooms, &context());
         assert_eq!(view.name, "读书会");
         assert_eq!(view.state, CommunityState::Member);
         assert_eq!(view.role, Role::Member);
-        assert_eq!(view.unread, 5);
         let general = &view.channels[0];
         // Open communities are not encrypted: a join by the rule loses nothing.
         assert_eq!(
@@ -1585,7 +1571,7 @@ mod tests {
         ));
         let space = space_of(&w);
         let mut rooms = BTreeMap::new();
-        rooms.insert(RoomId::new("!f"), joined(JoinedVia::Invitation, 0));
+        rooms.insert(RoomId::new("!f"), joined(JoinedVia::Invitation));
         let view = compute(&reference(), &space, &w.alice, &rooms, &context());
         let access: BTreeMap<_, _> = view.channels.iter().map(|c| (c.key.as_str(), c.access)).collect();
         assert_eq!(
@@ -1682,8 +1668,8 @@ mod tests {
         let w = world("approval", true);
         let space = space_of(&w);
         let mut rooms = BTreeMap::new();
-        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn, 0));
-        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation, 0));
+        rooms.insert(RoomId::new("!g"), joined(JoinedVia::OnTheirOwn));
+        rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation));
         let view = compute(&reference(), &space, &w.alice, &rooms, &context());
         assert_eq!(
             view.channels[0].access,
@@ -1707,8 +1693,8 @@ mod tests {
             let w = world(mode, false);
             let space = space_of(&w);
             let mut rooms = BTreeMap::new();
-            rooms.insert(RoomId::new("!g"), joined(JoinedVia::Invitation, 0));
-            rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation, 0));
+            rooms.insert(RoomId::new("!g"), joined(JoinedVia::Invitation));
+            rooms.insert(RoomId::new("!a"), joined(JoinedVia::Invitation));
             let view = compute(&reference(), &space, &w.alice, &rooms, &context());
             assert!(matches!(
                 view.channels[0].access,

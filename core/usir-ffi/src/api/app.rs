@@ -26,7 +26,7 @@ use crate::api::settings::SettingsApi;
 use crate::api::updates::{InstalledApp, UpdatesApi};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
-use crate::session;
+use crate::{contacts, session};
 
 /// How the app was built and how it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -368,7 +368,7 @@ pub enum LinkTarget {
 /// The core library, opened once per app process.
 #[frb(opaque)]
 pub struct UsirApp {
-    core: Arc<Core>,
+    pub(crate) core: Arc<Core>,
 }
 
 impl UsirApp {
@@ -377,11 +377,13 @@ impl UsirApp {
     ///
     /// Also fails with `USIR_ARCHIVE_BUSY` (`Unavailable`) while another
     /// process holds the archive, or when the app before this one in the
-    /// same process has not let go of it for ten seconds, and with
+    /// same process has not let go of it for ten seconds, with
     /// `USIR_ARCHIVE_STORAGE_FULL` (`Conflict`) when the phone has no space
-    /// left. Nothing is wrong with the archive then: the app says why, tries
-    /// again when the user asks, and never offers to start over. An archive
-    /// that cannot be opened at all is no failure of this
+    /// left, and with `USIR_SECRET_STORE_LOCKED` (`Unavailable`) as long as
+    /// nobody has unlocked the phone since it was started. Nothing is wrong
+    /// with the archive or the login then: the app says why, tries again when
+    /// the user asks, and never offers to start over. An archive that cannot
+    /// be opened at all is no failure of this
     /// ([`SessionPhase::ArchiveUnavailable`]).
     pub async fn open(config: AppConfig, host: HostServices) -> Result<UsirApp, UsirError> {
         usir_platform::check_ready()?;
@@ -450,16 +452,17 @@ impl UsirApp {
     /// that is not complete or not right, with `USIR_LINK_NEWER_VERSION`
     /// (`Unsupported`) for the QR code of a new phone whose app is newer or
     /// older: the app asks the user to update both. The same code comes with
-    /// [`LinkEntry::InPersonScan`] when what the servers show of the contact
-    /// is in a format that this app does not know
-    /// (`WarningReason::UpdateNeeded`): the app asks the user to update it
-    /// and to scan again. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
+    /// [`LinkEntry::InPersonScan`] when the account does use the identity in
+    /// the code and only what it has published about it is in a format that
+    /// this app does not know (`WarningReason::UpdateNeeded`): the app asks
+    /// the user to update it and to scan again. With another identity it
+    /// stays the mismatch. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or
     /// member that the user came from is gone, and with
     /// `USIR_LOGIN_SERVICE_FAILED` (`Unavailable`) when the login service
     /// that the user is logging in with right now sent them back without an
     /// answer.
     pub async fn open_link(&self, link: String, entry: LinkEntry) -> Result<LinkTarget, UsirError> {
-        let came_in = match entry {
+        let came_in = match &entry {
             LinkEntry::InPersonScan { .. } => Entry::InPersonScan,
             LinkEntry::MigrationScan => Entry::MigrationScan,
             LinkEntry::Scan => Entry::Scan,
@@ -490,8 +493,16 @@ impl UsirApp {
                 server_name,
                 ask_first,
             }),
-            // Both need the account, which is not wired in yet.
-            Step::VerifyInPerson { .. } => Err(UsirError::unsupported("verifying in person is not implemented yet")),
+            Step::VerifyInPerson { user_id, scanned } => {
+                let contact = match entry {
+                    LinkEntry::InPersonScan { contact } => contact,
+                    _ => None,
+                };
+                let online = &self.core.online;
+                let verify = |modules| contacts::verify_in_person(modules, contact, user_id, scanned);
+                online.with(verify).await
+            }
+            // It needs the account, which is not wired in yet.
             Step::Migrate(_) => Err(UsirError::unsupported("moving to a new phone is not implemented yet")),
             Step::LoginCallback(callback) => Ok(match self.core.logins.service_answered(callback)? {
                 Some(ServiceAnswer { email }) => LinkTarget::LoginCallback { email },

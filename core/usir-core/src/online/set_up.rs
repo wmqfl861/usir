@@ -23,12 +23,17 @@ pub(super) struct Contact {
     /// How many times devices of the account had come or gone by then, or the
     /// user had changed something about its keys.
     pub(super) changes: u64,
+    /// How many times the user had come back to the app by then, or the phone
+    /// had got another network: what failed before may work now.
+    pub(super) returns: u64,
 }
 
 /// Has `identity` set up what it can, once this phone has the account and the
 /// server is there: then, once a day, and after a change of the account's
-/// devices or keys. Not while another phone is taking the account over, for
-/// that one does it then. Tells `says` how far it is.
+/// devices or keys. After a failure it tries again soon, and at once when the
+/// user is back: some of it needs a phone that is unlocked. Not while another
+/// phone is taking the account over, for that one does it then. Tells `says`
+/// how far it is.
 pub(super) async fn keep_set_up(
     identity: Arc<DeviceIdentity>,
     turn: Turn,
@@ -40,14 +45,12 @@ pub(super) async fn keep_set_up(
     if !turn.clone().comes().await {
         return;
     }
-    let mut pace = Pace::new(clock.now());
-    let mut changes = contact.borrow().changes;
+    let mut pace = Pace::new(clock.now(), *contact.borrow());
     while contact.changed().await.is_ok() {
-        let now = contact.borrow_and_update().changes;
-        if now == changes && !pace.is_due(clock.now()) || turn.ends() {
+        let now = *contact.borrow_and_update();
+        if !pace.is_due(clock.now(), now) || turn.ends() {
             continue;
         }
-        changes = now;
         let done = identity.set_up().await;
         match &done {
             Ok(set_up) => {
@@ -55,6 +58,6 @@ pub(super) async fn keep_set_up(
             }
             Err(e) => account.refused(turn.device(), e).await,
         }
-        pace.done(&done, clock.now());
+        pace.done(&done, clock.now(), now);
     }
 }

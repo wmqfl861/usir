@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+mod backups;
 mod channels;
 mod communities;
 mod devices;
 mod key_backup;
 mod modules;
 mod profile;
+mod reset;
 mod security;
 mod settings;
 

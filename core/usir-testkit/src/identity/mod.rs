@@ -1729,9 +1729,12 @@ impl FakeIdentity {
     async fn fetch(&self, user: &UserId, others_rechecked: bool) -> Result<Fetched> {
         let signer = self.signer().await?;
         let peer = self.crypto.fetch_peer_cross_signing(user).await?;
-        let declaration = match root_id_of(user) {
-            Some(_) => self.network.fetch(user)?,
-            None => None,
+        let is_key_identity = root_id_of(user).is_some();
+        // An account without a master key has one after all, perhaps, when its
+        // server does not answer.
+        let declaration = match is_key_identity || peer.master_key.is_none() {
+            true => self.network.fetch(user)?.filter(|_| is_key_identity),
+            false => None,
         };
         Ok(Fetched {
             master_key: peer.master_key,

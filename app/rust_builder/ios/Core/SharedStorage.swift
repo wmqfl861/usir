@@ -7,7 +7,7 @@ import Security
 /// with a sandbox each, and only the app group is in both (the entitlements
 /// of the two in `app/ios/`).
 public enum SharedStorage {
-  static let group = "group.org.usir.app"
+  static let group = "group.\(UsirConstants.appId)"
 
   /// The directory of the core library's data, which exists on return; for
   /// the app. No backup of the phone holds it, neither in iCloud nor on a

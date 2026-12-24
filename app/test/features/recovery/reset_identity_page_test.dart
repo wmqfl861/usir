@@ -259,5 +259,34 @@ void main() {
       expect(find.byType(ReplaceKeyPage), findsOneWidget);
       expect(find.byType(ResetIdentityPage), findsNothing);
     });
+
+    testWidgets('nobody can start it once somebody is known to have the key', (
+      tester,
+    ) async {
+      final phone = _phone(isKeyIdentity: true);
+      await _start(tester, phone);
+      phone.updateSecurity(
+        alerts: [SecurityAlert.keyLeaked, SecurityAlert.identityReplaced],
+      );
+      await settle(tester);
+      expect(key('reset.go'), findsNothing);
+      expect(find.text('有人换过这个账号的密钥'), findsOneWidget);
+      await tapOn(tester, key('alert.replaceKey'));
+      expect(find.byType(ReplaceKeyPage), findsOneWidget);
+      expect(find.byType(ResetIdentityPage), findsNothing);
+    });
+
+    testWidgets('it takes another key once the key was replaced', (
+      tester,
+    ) async {
+      final phone = _phone(isKeyIdentity: true);
+      phone.serverKeys[phone.session.value.userId!] = [1, phone.key!];
+      await _start(tester, phone);
+      await tapOn(tester, key('reset.go'));
+      await tapOn(tester, agree);
+      expect(find.textContaining('再更换一次密钥'), findsOneWidget);
+      expect(key('reset.replaceKey'), findsOneWidget);
+      _expectAsBefore(phone);
+    });
   });
 }

@@ -13,6 +13,7 @@
 //!
 //! `docs/adr/0028-sync-loop.md` has the reasons.
 
+mod backups;
 mod channels;
 mod communities;
 mod devices;
@@ -24,6 +25,7 @@ mod own_server;
 mod pace;
 mod present;
 mod profile;
+mod reset;
 mod rest;
 mod security;
 mod set_up;
@@ -41,6 +43,7 @@ use tokio::sync::{Mutex, watch};
 use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
+pub use self::backups::ForBackup;
 pub use self::communities::{Communities, InUse, Updates};
 pub use self::devices::AccountDevice;
 use self::modules::AtWork;

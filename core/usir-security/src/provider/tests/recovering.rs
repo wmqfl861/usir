@@ -14,16 +14,16 @@ use super::*;
 use crate::backup::codes::PASSWORD_WEAK;
 use crate::links::Link;
 
-type Real<'a> = Phone<'a, RealIdentityHarness>;
-type Message = (RoomId, EventId);
+pub(super) type Real<'a> = Phone<'a, RealIdentityHarness>;
+pub(super) type Message = (RoomId, EventId);
 
 /// A password as one keyboard types it, and as the phone reads it.
-const TYPED: &str = " Ｒecovery password of Alice ";
-const PASSWORD: &str = "Recovery password of Alice";
-const OTHER_PASSWORD: &str = "another password of Alice";
+pub(super) const TYPED: &str = " Ｒecovery password of Alice ";
+pub(super) const PASSWORD: &str = "Recovery password of Alice";
+pub(super) const OTHER_PASSWORD: &str = "another password of Alice";
 
 /// The phone of a new regular account, which has set up what it can.
-async fn alices_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> Real<'a> {
+pub(super) async fn alices_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> Real<'a> {
     let client = setup.server.logged_in_client(&regular("alice")).await;
     let phone = setup.phone_of(client, seed);
     phone.client.sync_once(Duration::ZERO).await.unwrap();
@@ -32,7 +32,7 @@ async fn alices_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, seed: u64) -> 
 }
 
 /// Another phone of the account of `phone`, which has nothing but the login.
-async fn new_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>, seed: u64) -> Real<'a> {
+pub(super) async fn new_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>, seed: u64) -> Real<'a> {
     let user = phone.user_id();
     let client = setup.server.logged_in_client(user.localpart().unwrap()).await;
     let new = setup.phone_of(client, seed);
@@ -42,7 +42,7 @@ async fn new_phone<'a>(setup: &Setup<'a, RealIdentityHarness>, phone: &Real<'_>,
 }
 
 /// What the user types on a new phone.
-fn typed(text: &str, phone: &Real<'_>) -> RecoverySecret {
+pub(super) fn typed(text: &str, phone: &Real<'_>) -> RecoverySecret {
     match phone.client.read_recovery_key(text).unwrap() {
         Some(key) => RecoverySecret::Key(key),
         None => passphrase(text),
@@ -52,7 +52,7 @@ fn typed(text: &str, phone: &Real<'_>) -> RecoverySecret {
 /// `secret` brings back on a new phone all that `phone` has: the identity
 /// that contacts know, the records of chats, a message that it writes now,
 /// and `earlier` ones.
-async fn brings_back(
+pub(super) async fn brings_back(
     setup: &Setup<'_, RealIdentityHarness>,
     phone: &Real<'_>,
     secret: &str,
@@ -78,7 +78,7 @@ async fn brings_back(
 }
 
 /// `secret` opens nothing of the account of `phone`.
-async fn opens_nothing(phone: &Real<'_>, secret: &str, what: &str) {
+pub(super) async fn opens_nothing(phone: &Real<'_>, secret: &str, what: &str) {
     let secret = typed(secret, phone);
     let wrong = matrix_codes::RECOVERY_SECRET_WRONG;
     assert_eq!(
@@ -92,11 +92,11 @@ async fn opens_nothing(phone: &Real<'_>, secret: &str, what: &str) {
     }
 }
 
-async fn known(phone: &Real<'_>) -> Option<KnownRecovery> {
+pub(super) async fn known(phone: &Real<'_>) -> Option<KnownRecovery> {
     phone.identity.known_recovery().await.unwrap()
 }
 
-fn has(has: Recovery) -> Option<KnownRecovery> {
+pub(super) fn has(has: Recovery) -> Option<KnownRecovery> {
     let remind_from = None;
     Some(KnownRecovery { has, remind_from })
 }
@@ -355,16 +355,21 @@ fn it_takes_the_identity_that_the_account_has() {
     let setup = Setup::new(&harness);
     block_on(async {
         let alice = alices_phone(&setup, 1450).await;
+        let keys = harness.keys(&alice.identity);
         let not_held = || (ErrorKind::Conflict, codes::CROSS_SIGNING_NOT_HELD.to_owned());
         for heard in [
             matrix_codes::CROSS_SIGNING_KEYS_MISSING,
             matrix_codes::CROSS_SIGNING_MISMATCH,
         ] {
-            harness.keys(&alice.identity).fail(Some(heard));
-            let error = alice.identity.set_recovery(PASSWORD).await.unwrap_err();
-            assert_eq!(code(error), not_held(), "{heard}");
+            harness.network.slow_down("set_secret");
+            let hears = async {
+                harness.network.slow_request().await;
+                keys.fail(Some(heard));
+            };
+            let (set, ()) = join(alice.identity.set_recovery(PASSWORD), hears).await;
+            assert_eq!(code(set.unwrap_err()), not_held(), "{heard}");
+            keys.fail(None);
         }
-        harness.keys(&alice.identity).fail(None);
         assert_eq!(known(&alice).await, None);
         assert!(alice.identity.own_link().await.unwrap().is_some());
 

@@ -5,6 +5,13 @@
 
 export type AccountState = "active" | "suspended" | "deactivated";
 
+/** What the owner of a suspended account reads in the app about why. */
+export interface Told {
+  /** One of the reasons of a report (reports.ts). */
+  reason?: string;
+  message?: string;
+}
+
 export interface Account {
   user_id: string;
   state: AccountState;
@@ -13,6 +20,7 @@ export interface Account {
   appeal_until_ts?: number;
   deactivated_ts?: number;
   note?: string;
+  told?: Told;
   tier: "low" | "standard";
   tier_upgrade_ts?: number;
 }

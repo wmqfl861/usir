@@ -38,7 +38,8 @@ pub enum Encryption {
     /// Nobody knows: there is no login, or this phone has none and has not
     /// reached the server since the app was opened.
     Unknown,
-    /// This phone is at it, without the user ([`DeviceIdentity::set_up`]).
+    /// This phone is at it, without the user ([`DeviceIdentity::set_up`]),
+    /// or has not finished what they began ([`DeviceIdentity::is_half_reset`]).
     SettingUp,
     /// It does.
     Ready,
@@ -112,9 +113,7 @@ impl Online {
     pub async fn set_recovery(&self, secret: &str) -> Result<()> {
         self.with(|modules| async move {
             let done = modules.identity.set_recovery(secret).await;
-            // When it failed, some of it may have worked all the same.
-            modules.keys_have_changed();
-            modules.security.look().await;
+            modules.keys_may_have_changed().await;
             done
         })
         .await
@@ -199,8 +198,7 @@ impl SecurityKeeper {
     /// to be there and it is time to.
     pub(super) async fn keep_asking(self: Arc<Self>) {
         let (mut contact, mut set_up) = (self.contact.clone(), self.set_up.clone());
-        let mut pace = Pace::new(self.clock.now());
-        let mut changes = contact.borrow().changes;
+        let mut pace = Pace::new(self.clock.now(), *contact.borrow());
         let mut was_held = false;
         loop {
             tokio::select! {
@@ -213,16 +211,16 @@ impl SecurityKeeper {
             // this phone gets while it holds the identity.
             let is_held = self.login.device.crypto.held_master_key().await;
             let is_held = is_held.is_ok_and(|held| held.is_some());
-            let has_changed = now.changes != changes || is_held && !was_held;
-            if now.times == 0 || !has_changed && !pace.is_due(self.clock.now()) {
+            let is_new = is_held && !was_held;
+            if now.times == 0 || !is_new && !pace.is_due(self.clock.now(), now) {
                 continue;
             }
-            (changes, was_held) = (now.changes, is_held);
+            was_held = is_held;
             let asked = self.ask().await;
             if let Err(refusal) = &asked {
                 self.account.refused(&self.login.device_id, refusal).await;
             }
-            pace.done(&asked, self.clock.now());
+            pace.done(&asked, self.clock.now(), now);
             self.look().await;
         }
     }
@@ -279,6 +277,7 @@ impl SecurityKeeper {
         Ok(Security {
             is_key_identity: self.is_key_identity,
             encryption: match is_held {
+                true if self.identity.is_half_reset().await? => Encryption::SettingUp,
                 true => Encryption::Ready,
                 false => self.missing(before.map(|before| before.encryption), set_up, is_elsewhere),
             },

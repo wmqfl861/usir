@@ -116,7 +116,7 @@ use crate::api::auth::{MnemonicLanguage, Reauth};
 use crate::api::task::TaskHandle;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
-use crate::security;
+use crate::{contacts, security};
 
 /// What the user should know about the safety of this account, and what
 /// they still have to do for it.
@@ -147,6 +147,11 @@ pub enum EncryptionState {
     /// account, or fetches that of a key identity with its key. That takes
     /// seconds, and it tries again when the network is back. Until then
     /// nothing encrypted is read or sent.
+    ///
+    /// Also while it finishes what [`SecurityApi::reset_identity`] began,
+    /// after the connection broke or the app was closed. Everything is read
+    /// and sent then, and until the server has the new copy of the keys, what
+    /// is new still goes into the old one, too.
     SettingUp,
     /// This phone holds it.
     Ready,
@@ -237,9 +242,9 @@ pub enum SecurityAlert {
     IdentityRebuilt,
     /// Somebody used a key that this key identity has replaced, and the
     /// server showed it to others: contacts who saw it are warned about
-    /// this account, and only meeting in person ends that. This phone has
-    /// put it right already, and replacing the key again does not help.
-    /// Goes away with [`SecurityApi::dismiss_alert`].
+    /// this account, and only meeting in person ends that. This phone puts
+    /// it right on its own, and replacing the key again does not help. Goes
+    /// away with [`SecurityApi::dismiss_alert`].
     OldKeyUsed,
     /// While the key was replaced, the keys of some earlier messages could
     /// not be fetched from the server, or will not be. What is on this phone
@@ -452,10 +457,13 @@ pub struct ContactIdentity {
     /// [`ContactIdentityState::Unproven`] the app shows both: verified in
     /// person, and not proven otherwise.
     pub verified_in_person: bool,
-    /// The link that the app passed along names another identity than the
-    /// servers show. The app warns, whatever `state` is: the link is old, or
-    /// it or the server is not honest. Asking the contact for a new link, or
-    /// meeting in person, settles it.
+    /// The link that the app passed along is not the one of this account with
+    /// the identity that the servers show: it names another identity or
+    /// another account, or is no link to an account at all. The app warns,
+    /// whatever `state` is: the link is old, or it or the server is not
+    /// honest. Asking the contact for a new link, or meeting in person,
+    /// settles it. Always `false` from [`SecurityApi::confirm_contact`],
+    /// which gets no link.
     pub link_mismatch: bool,
     /// What the user was shown, opaque, for
     /// [`SecurityApi::confirm_contact`]; `None` when there is nothing to
@@ -494,9 +502,11 @@ pub enum ContactIdentityState {
     /// the contact was before. The user confirms with
     /// [`SecurityApi::confirm_contact`] that this is them.
     Unconfirmed,
-    /// The contact is replacing its key, and what its server shows does not
-    /// fit together yet, which usually takes seconds. The app says so and
-    /// asks again a minute later; there is nothing to confirm.
+    /// The contact is making a new identity, and what its server shows does
+    /// not fit together yet, which usually takes seconds. The app says so and
+    /// asks again a minute later; there is nothing to confirm. What still
+    /// does not fit a minute after this phone first saw it is a
+    /// [`Self::Warning`], also when the app was closed in between.
     Updating,
     /// A key identity whose app has not published yet that the identity is
     /// its own, so only the servers vouch for it: the contact's, and this
@@ -519,9 +529,11 @@ pub enum WarningReason {
     /// What the servers show is in a format that this version of the app
     /// does not know. The contact may use a newer version, or somebody
     /// tampered with it: the app says both and asks the user to update it.
-    /// Before that, verifying in person fails as well, with
-    /// `USIR_LINK_NEWER_VERSION`. When there is no newer version, it is as
-    /// with [`Self::NotRight`].
+    /// Before that, verifying in person fails as well: with
+    /// `USIR_LINK_NEWER_VERSION` when the account uses the identity in the
+    /// code, so that nothing else is wrong with it, and otherwise with the
+    /// mismatch. When there is no newer version, it is as with
+    /// [`Self::NotRight`].
     UpdateNeeded,
     /// One of the keys that this key identity had replaced itself with two
     /// different ones, so it has leaked. The app adds that the identity this
@@ -827,11 +839,21 @@ impl SecurityApi {
     /// ([`Reauth`]), after which the core library does the rest; `None` when
     /// it is done already, as with a key identity. Fails with
     /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when `secret` is the one the
-    /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, and with
-    /// `USIR_CLIENT_INVALID_INPUT` without `secret` for a regular account.
+    /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, with
+    /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
+    /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
+    /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
+    /// or was replaced before.
+    ///
+    /// Once the server has taken the new identity, this phone does the rest
+    /// on its own, also after the network broke in between. When the app is
+    /// closed before that, `secret` is lost, and the user sets up another one
+    /// ([`SecurityAlert::RecoveryMissing`], which comes at once then).
     pub async fn reset_identity(&self, secret: Option<String>) -> Result<Option<Reauth>, UsirError> {
-        let _ = secret;
-        Err(self.not_yet())
+        let secret = secret.map(Zeroizing::new);
+        let secret = secret.as_ref().map(|secret| secret.as_str());
+        let reauth = self.core.online.reset_identity(&self.core.logins, secret).await?;
+        Ok(reauth.map(Reauth::new))
     }
 
     /// The devices logged in to this account, this phone first, then the
@@ -898,8 +920,9 @@ impl SecurityApi {
     /// a change. Asks the servers, which tells them that this phone looks at
     /// the account, so the app calls it when the user opens the page, not
     /// for every entry of a list. `link` is the link or the content of the
-    /// QR code that the user came from, if any: what it names is compared
-    /// too ([`ContactIdentity::link_mismatch`]).
+    /// QR code that the user came from, if any: the account, the identity
+    /// and, of a key identity, the current key in it are compared with what
+    /// the servers show ([`ContactIdentity::link_mismatch`]).
     ///
     /// Asks no server about an account that is blocked, or whose message
     /// request the user has not answered: the contact's server could tell
@@ -916,22 +939,27 @@ impl SecurityApi {
         contact: ContactRef,
         link: Option<String>,
     ) -> Result<ContactIdentity, UsirError> {
-        let _ = (contact, link);
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| contacts::identity(modules, contact, link)).await
     }
 
     /// The user confirms that the identity they were shown is the contact's:
     /// `shown` is [`ContactIdentity::shown`] of what they saw. Messages and
     /// invitations go to it from now on, and it is what later changes are
-    /// compared with. Gives the identity as it reads now. Fails with
-    /// `USIR_SECURITY_CHECK_CHANGED` and `USIR_SECURITY_NOT_CONFIRMABLE`.
+    /// compared with. Gives the identity as it reads now, and asks no server.
+    ///
+    /// Fails with `USIR_SECURITY_CHECK_CHANGED` when this phone has found
+    /// something else since, and with `USIR_SECURITY_NOT_CONFIRMABLE` when
+    /// that is nothing the user can confirm: the app shows the identity
+    /// anew. Fails with `USIR_CLIENT_NOT_FOUND` when the chat or member is
+    /// gone, or when this phone never checked the account.
     ///
     /// Verifying in person is stronger, and the app offers it next to this:
     /// each scans the QR code on the other's phone
     /// (`UsirApp::open_link` with `LinkEntry::InPersonScan`).
     pub async fn confirm_contact(&self, contact: ContactRef, shown: String) -> Result<ContactIdentity, UsirError> {
-        let _ = (contact, shown);
-        Err(self.not_yet())
+        let online = &self.core.online;
+        online.with(|modules| contacts::confirm(modules, contact, shown)).await
     }
 
     /// Whether these 12 words are the backup of this key identity, for the

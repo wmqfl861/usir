@@ -10,6 +10,7 @@ use serde_json::json;
 use usir_dm::codes;
 use usir_dm::engine::{ChatRequest, ChatState, NEVER_SERVER, StartChat};
 use usir_dm::events::{self, MARKER, Request};
+use usir_dm::view;
 use usir_testkit::matrix::{FakeMatrixClient, TIMELINE_LIMIT};
 use usir_types::archive::Mutation;
 use usir_types::error::codes as client_codes;
@@ -33,6 +34,12 @@ fn members(world: &mut World, phone: &Phone, room: &RoomId) -> Vec<(UserId, Memb
     let (client, room) = (phone.client(), room.clone());
     let members = world.call(async move { client.members(&room).await.unwrap() });
     members.into_iter().map(|m| (m.user_id, m.membership)).collect()
+}
+
+/// Whether `phone` keeps to itself that it looks at the account.
+fn hides_from(world: &mut World, phone: &Phone, user: &UserId) -> bool {
+    let (disk, user) = (phone.disk.clone(), user.clone());
+    world.call(async move { view::hides_from(&*disk, &user).await.unwrap() })
 }
 
 #[test]
@@ -600,6 +607,25 @@ fn before_the_user_answers_the_phone_does_not_react() {
 }
 
 #[test]
+fn a_phone_hides_from_who_waits_for_an_answer_and_who_gets_none() {
+    let mut world = World::new();
+    let (alice, bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    assert!(!hides_from(&mut world, &bob, &alice.user));
+    let chat = world.request(&alice, &bob);
+    assert!(hides_from(&mut world, &bob, &alice.user));
+    assert!(!hides_from(&mut world, &bob, &carol.user));
+    assert!(!hides_from(&mut world, &alice, &bob.user));
+    world.accept(&bob, &chat).unwrap();
+    assert!(!hides_from(&mut world, &bob, &alice.user));
+    for user in [&alice.user, &carol.user] {
+        world.block(&bob, user).unwrap();
+        assert!(hides_from(&mut world, &bob, user));
+        world.unblock(&bob, user).unwrap();
+        assert!(!hides_from(&mut world, &bob, user));
+    }
+}
+
+#[test]
 fn requests_of_both_sides_at_once_both_show() {
     let mut world = World::new();
     let (alice, bob) = (world.phone("alice"), world.phone("bob"));
@@ -610,6 +636,8 @@ fn requests_of_both_sides_at_once_both_show() {
     assert_eq!(alice.state(&of_bob), Some(ChatState::Incoming));
     assert_eq!(bob.state(&of_alice), Some(ChatState::Incoming));
     assert_eq!(bob.state(&of_bob), Some(ChatState::Requested));
+    // He has asked her himself, and she him.
+    assert!(!hides_from(&mut world, &alice, &bob.user));
     world.accept(&alice, &of_bob).unwrap();
     world.delete(&alice, &of_alice).unwrap();
     world.sync_all(&[&alice, &bob]);

@@ -10,7 +10,8 @@ use futures::future::join;
 use serde_json::{Value, json};
 use usir_testkit::matrix::FakeDevices;
 use usir_types::error_codes::USIR_AUTH_TAKEOVER_NOT_FOUND;
-use usir_types::{ErrorKind, SecretBytes};
+use usir_types::secret_store::codes::LOCKED;
+use usir_types::{ErrorKind, SecretAccess, SecretBytes};
 
 use super::*;
 use crate::SystemClock;
@@ -724,10 +725,21 @@ fn lose_secret(phone: &Phone, kind: &str) {
     futures::executor::block_on(phone.edge.secrets.delete(&name)).unwrap();
 }
 
-const DAMAGES: [Damage; 7] = [
+/// It is there, but the phone's hardware does not open it any more.
+fn seal_secret(phone: &Phone, kind: &str) {
+    phone.edge.secrets.lose(&phone.place(kind).1);
+}
+
+const DAMAGES: [Damage; 8] = [
     (
         "the archive's key is gone",
         |phone| lose_secret(phone, "archive"),
+        Reason::ArchiveKeyMissing,
+        true,
+    ),
+    (
+        "nobody can read the archive's key",
+        |phone| seal_secret(phone, "archive"),
         Reason::ArchiveKeyMissing,
         true,
     ),
@@ -872,8 +884,9 @@ async fn an_archive_that_cannot_be_read_now_opens_when_its_key_is_right_again() 
 #[tokio::test]
 async fn a_damaged_device_only_has_the_user_log_in_again() {
     type Damage = fn(&Phone);
-    let damages: [(&str, Damage); 4] = [
+    let damages: [(&str, Damage); 5] = [
         ("its secret is gone", |phone| lose_secret(phone, "matrix")),
+        ("nobody can read its secret", |phone| seal_secret(phone, "matrix")),
         ("its secret is damaged", |phone| {
             let (_, name) = phone.place("matrix");
             let damaged = SecretBytes::new(b"{}".to_vec());
@@ -907,6 +920,60 @@ async fn a_damaged_device_only_has_the_user_log_in_again() {
         phone.close(account).await;
         assert_eq!(stands(&phone.open().await), (Phase::SignedIn, None), "{what}");
     }
+}
+
+/// Such as before the user has unlocked the phone after a restart.
+#[tokio::test]
+async fn a_secret_that_cannot_be_read_yet_is_not_lost() {
+    for kind in ["archive", "matrix"] {
+        let world = World::new();
+        let (phone, account) = alices_phone(&world).await;
+        phone.close(account).await;
+        out_of_reach(&phone, kind).await;
+        let secrets: Arc<dyn SecretStore> = phone.edge.clone();
+        let kept = async || kept_login(phone.dir.path(), &secrets).await;
+        let (written, places) = (phone.written(), phone.places());
+
+        let refusal = phone.try_open().await.err().unwrap();
+        assert_eq!(refusal.code, LOCKED, "{kind}");
+        // For that only the secret of the device counts.
+        let refusal = kept().await.err().map(|refusal| refusal.code);
+        assert_eq!(refusal.as_deref(), (kind == "matrix").then_some(LOCKED));
+        assert_eq!((phone.written(), phone.places()), (written, places), "{kind}");
+
+        phone.edge.secrets.set_locked(false);
+        assert!(kept().await.unwrap().is_some(), "{kind}");
+        let account = phone.open().await;
+        assert_eq!(stands(&account), (Phase::SignedIn, None), "{kind}");
+        assert!(has_note(&account).await, "{kind}");
+        phone.close(account).await;
+        seal_secret(&phone, kind);
+        assert_eq!(kept().await.unwrap().is_none(), kind == "matrix");
+    }
+}
+
+/// Locks the phone, and nobody can read that secret until it is unlocked.
+async fn out_of_reach(phone: &Phone, kind: &str) {
+    let ((_, name), secrets) = (phone.place(kind), &phone.edge.secrets);
+    let secret = secrets.get(&name).await.unwrap().unwrap();
+    let access = SecretAccess::WhileUnlocked;
+    secrets.put_with_access(&name, secret, access).await.unwrap();
+    secrets.set_locked(true);
+}
+
+/// Then the server does not hear of it from this phone.
+#[tokio::test]
+async fn who_leaves_does_not_wait_until_a_secret_can_be_read() {
+    let world = World::new();
+    let (phone, account) = alices_phone(&world).await;
+    phone.close(account).await;
+    fs::write(phone.place("matrix").0.join(FakeDevices::FILE), "?").unwrap();
+    let account = phone.open().await;
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LogInAgain)));
+    out_of_reach(&phone, "matrix").await;
+    account.log_out(true).await.unwrap();
+    assert_eq!(stands(&account), (Phase::ReadOnly, Some(Reason::LoggedOut)));
+    assert!(has_note(&account).await);
 }
 
 #[tokio::test]

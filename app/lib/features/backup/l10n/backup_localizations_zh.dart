@@ -350,6 +350,17 @@ class BackupLocalizationsZh extends BackupLocalizations {
   String get backupArchiveEmpty => '里面没有聊天记录';
 
   @override
+  String get backupArchivePart => '文件坏了：坏掉的地方往后的都看不到。';
+
+  @override
+  String backupArchiveLeftOut(int count) {
+    return '有 $count 条读不出来，这里没有。';
+  }
+
+  @override
+  String get backupArchiveUpdate => '更新 App 以后，把这个文件再打开一次。';
+
+  @override
   String get backupAgain => '再导出一份';
 
   @override

@@ -144,6 +144,12 @@ pub mod codes {
     ///
     /// [`IdentityProvider::set_up_record_key`]: super::IdentityProvider::set_up_record_key
     pub const NO_RECORD_KEY: &str = "USIR_SECURITY_NO_RECORD_KEY";
+    /// The recovery key or password that is to go with a new cross-signing
+    /// identity opens what is there from before it. The server still has all
+    /// that was ever under it, and could show the old identity again to
+    /// whoever recovers with it (`sealed-record.md`, "重置加密身份"): ask for
+    /// another one (`InvalidInput`).
+    pub const RECOVERY_SECRET_REUSED: &str = "USIR_SECURITY_RECOVERY_SECRET_REUSED";
 }
 
 string_id!(
@@ -413,6 +419,18 @@ pub enum MasterKeyBinding {
     /// Another master key in a declaration with the same chain that is not
     /// newer than the accepted one: an old declaration shown again. Warn.
     Replayed,
+}
+
+impl MasterKeyBinding {
+    /// The result code of `identity.md` and the test vectors.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Accepted => "accepted",
+            Self::Changed => "changed",
+            Self::Replayed => "replayed",
+        }
+    }
 }
 
 /// What the identity declaration of a key identity's profile shows.
@@ -1077,9 +1095,10 @@ pub trait IdentityProvider: Send + Sync {
     /// warning; it refuses meanwhile.
     ///
     /// Fails with `Network` or `Unavailable` when the profile cannot be
-    /// fetched: that is not a missing declaration; the last result stays and
-    /// no event goes out. A result that differs from the previous check of
-    /// `user` also goes out as [`IdentityEvent::ContactChanged`].
+    /// fetched, for any account whose server does not answer: that is not a
+    /// missing declaration, nor a missing master key; the last result stays
+    /// and no event goes out. A result that differs from the previous check
+    /// of `user` also goes out as [`IdentityEvent::ContactChanged`].
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck>;
 
     /// The last check of `user` on this device, without asking any server,

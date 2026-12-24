@@ -21,7 +21,7 @@ use usir_types::{Archive, CommunityRef, ConversationId, IdentityProvider, JoinMo
 
 use super::*;
 use crate::SystemClock;
-use crate::test_phone::{BOB, by_mail};
+use crate::test_phone::{BOB, by_mail, keys_phone};
 
 impl App {
     /// The app on a phone of the account with that address, once it has set
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// The user types that in on this phone.
-    async fn recover(&self, recovery: &RecoverySecret) {
+    pub(super) async fn recover(&self, recovery: &RecoverySecret) {
         self.login().device.crypto.recover(recovery).await.unwrap();
         let modules = self.modules().await;
         modules.identity.receive_record_key(recovery).await.unwrap();
@@ -262,6 +262,30 @@ async fn a_new_account_gets_its_identity() {
     assert!(wait > day / 2 && wait < day * 2, "{wait:?}");
     modules.keys_have_changed();
     looked.changed().await.unwrap();
+}
+
+/// Only while the phone is unlocked its key signs anything, and that is when
+/// the user is back.
+#[tokio::test]
+async fn who_comes_back_has_their_identity_at_once() {
+    let world = World::new();
+    let (phone, account, _) = keys_phone(&world).await;
+    phone.close(account).await;
+    phone.edge.secrets.set_locked(true);
+    let app = App::open(&world, phone).await;
+    let set_up = app.modules().await.set_up;
+    // After so many failures it waits for an hour.
+    for _ in 0..280 {
+        time_goes_by(&world, Duration::from_secs(30)).await;
+    }
+    assert_eq!(*set_up.borrow(), None);
+
+    app.host.set_lifecycle(LifecycleState::Background);
+    app.shows(Connection::Connecting).await;
+    app.phone.edge.secrets.set_locked(false);
+    app.host.set_lifecycle(LifecycleState::Foreground);
+    let ((), wait) = takes(&world, TENTH, app.has_set_up(SetUp::Ready)).await;
+    assert!(wait < Duration::from_secs(30), "{wait:?}");
 }
 
 /// A phone that takes the account over does this when it has it, and the one

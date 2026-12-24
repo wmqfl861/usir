@@ -63,9 +63,10 @@ impl Inner {
 
         let file = held.clone().unwrap_or_default();
         let login = match (now.login.clone(), &file.account) {
-            // The server still has this phone.
+            // The server still has this phone. When that cannot be told now,
+            // the user leaves all the same.
             (None, Some(entry)) if now.reason == Some(Reason::LogInAgain) => match &entry.device {
-                Some(device) => self.open_device(&entry.server, device).await,
+                Some(device) => self.open_device(&entry.server, device).await.ok().flatten(),
                 None => None,
             },
             (login, _) => login,

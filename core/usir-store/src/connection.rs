@@ -10,6 +10,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use usir_types::archive::codes;
 use usir_types::{ErrorKind, Result, Rng, SecretBytes, UsirError};
@@ -174,6 +175,9 @@ fn configure(conn: &Connection, access: Access) -> rusqlite::Result<()> {
     // Sorting never leaves plaintext in a temporary file.
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     if access == Access::Read {
+        // The last one to close the file would move the log into it and remove
+        // the log.
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         return conn.pragma_update(None, "query_only", true);
     }
     // Lets the file shrink after deletions; takes effect only before the

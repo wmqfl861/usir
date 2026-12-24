@@ -28,8 +28,8 @@ use usir_testkit::identity::FakeDeclaration;
 use usir_testkit::platform::MemorySecretStore;
 use usir_types::archive::{ArchiveChange, ArchiveRow, ConversationRecord, Imported, MessageRecord, Mutation, Window};
 use usir_types::crypto::{
-    OwnCrossSigning, PeerCrossSigning, PrivateKeys, RecoveryKey, RecoveryOutcome, RecoverySecret, RecoveryState,
-    RoomKeysImported,
+    CrossSigningReset, OwnCrossSigning, PeerCrossSigning, PrivateKeys, ReauthCredential, RecoveryKey, RecoveryOutcome,
+    RecoverySecret, RecoveryState, RoomKeysImported,
 };
 use usir_types::error::codes as client_codes;
 use usir_types::identity::IdentityPublicKey;
@@ -70,6 +70,8 @@ struct Inner {
     dropping: HashSet<UserId>,
     /// Servers whose profiles cannot be fetched.
     unreachable: HashSet<String>,
+    /// Accounts whose profile the server does not show to strangers.
+    private: HashSet<UserId>,
     /// The request whose next answer takes many turns.
     slow: Option<&'static str>,
     /// The master keys that the next look at an account still shows.
@@ -132,6 +134,12 @@ impl Network {
         inner.master_keys.insert(public, key);
         inner.names.insert(shown(&public), name.clone());
         shown(&public)
+    }
+
+    /// What the fake server calls `master_key`, one that was shown.
+    fn name(&self, master_key: &MasterKey) -> MasterKey {
+        let name = self.lock().names.get(master_key).cloned();
+        name.expect("a master key that was shown")
     }
 
     /// `item` of the fake server as a provider gets it.
@@ -205,7 +213,8 @@ impl Network {
         self.lock().breaks.is_some()
     }
 
-    /// The request `name`, for which the server does `work`.
+    /// The request `name`, for which the server does `work`. Its answer takes
+    /// a while.
     async fn request<T>(&self, name: &'static str, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
         let broken = {
             let mut inner = self.lock();
@@ -217,7 +226,11 @@ impl Network {
             broken
         };
         match broken {
-            None => work.await,
+            None => {
+                let answer = work.await;
+                self.arrives(name).await;
+                answer
+            }
             Some((_, heard)) => {
                 if heard {
                     let _ = work.await;
@@ -292,6 +305,11 @@ impl Network {
             true => inner.unreachable.remove(server_name),
             false => inner.unreachable.insert(server_name.to_owned()),
         };
+    }
+
+    /// From now on the server refuses to show the profile of `user`.
+    pub(super) fn keep_private(&self, user: &UserId) {
+        self.lock().private.insert(user.clone());
     }
 }
 
@@ -544,6 +562,10 @@ impl CryptoGateway for Keys {
         })
     }
 
+    fn generate_recovery_key(&self) -> Result<RecoveryKey> {
+        self.device.generate_recovery_key()
+    }
+
     fn read_recovery_key(&self, text: &str) -> Result<Option<RecoveryKey>> {
         self.device.read_recovery_key(text)
     }
@@ -561,6 +583,11 @@ impl CryptoGateway for Keys {
     async fn default_recovery_key_id(&self) -> Result<Option<String>> {
         let key_id = self.device.default_recovery_key_id();
         self.network.request("default_recovery_key_id", key_id).await
+    }
+
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let opens = self.device.opens_recovery_key(secret);
+        self.network.request("opens_recovery_key", opens).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
@@ -682,6 +709,38 @@ impl CryptoGateway for Keys {
         self.device.accept_verification(id).await
     }
 
+    async fn create_default_recovery_key(&self, secret: &RecoverySecret) -> Result<()> {
+        let created = self.device.create_default_recovery_key(secret);
+        self.network.request("create_default_recovery_key", created).await
+    }
+
+    async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
+        self.network.arrives("start_cross_signing_reset").await;
+        let made = self.device.start_cross_signing_reset().await?;
+        Ok(self.network.master_key(&made))
+    }
+
+    async fn submit_cross_signing_reset(&self) -> Result<CrossSigningReset> {
+        let submitted = self.device.submit_cross_signing_reset();
+        self.network.request("submit_cross_signing_reset", submitted).await
+    }
+
+    async fn finish_cross_signing_reset(&self, credential: &ReauthCredential) -> Result<()> {
+        let finished = self.device.finish_cross_signing_reset(credential);
+        self.network.request("finish_cross_signing_reset", finished).await
+    }
+
+    async fn store_cross_signing_keys(&self, recovery: &RecoverySecret, master_key: &MasterKey) -> Result<()> {
+        let name = self.network.name(master_key);
+        let stored = self.device.store_cross_signing_keys(recovery, &name);
+        self.network.request("store_cross_signing_keys", stored).await
+    }
+
+    async fn discard_outbound_room_keys(&self) -> Result<()> {
+        self.network.arrives("discard_outbound_room_keys").await;
+        self.device.discard_outbound_room_keys().await
+    }
+
     async fn sign_with_device_key(&self, message: &str) -> Result<[u8; 64]> {
         self.network.arrives("sign_with_device_key").await;
         self.device.sign_with_device_key(message).await
@@ -703,23 +762,32 @@ pub(super) struct Profiles {
 #[async_trait]
 impl MatrixGateway for Profiles {
     async fn profile_field(&self, user: &UserId, field: &str) -> Result<Option<Json>> {
-        assert_eq!(field, DECLARATION_FIELD);
         let answer = {
             let inner = self.network.lock();
-            let server = user.server_name().expect("a user ID names its server");
-            if inner.unreachable.contains(server) {
+            let server = user.server_name();
+            if server.is_some_and(|server| inner.unreachable.contains(server)) {
                 Err(UsirError::new(
                     ErrorKind::Network,
                     client_codes::NETWORK,
                     "the profile's server could not be reached",
                 ))
+            } else if inner.private.contains(user) {
+                let message = "the profile is not for strangers";
+                Err(UsirError::new(ErrorKind::Forbidden, "M_FORBIDDEN", message))
             } else {
                 Ok(inner.profiles.get(user).cloned())
             }
         };
         let shown = async {
             self.network.arrives("profile_field").await;
-            answer
+            match field {
+                DECLARATION_FIELD => answer,
+                // The rest is with the fake server.
+                _ => {
+                    answer?;
+                    self.device.profile_field(user, field).await
+                }
+            }
         };
         self.network.request("profile_field", shown).await
     }
