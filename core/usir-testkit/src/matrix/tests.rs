@@ -238,8 +238,9 @@ fn senders_are_named_late() {
 }
 
 /// Nobody hears that the hidden member is there until a device asks for the
-/// whole list, as it does before a message, and then they read along. The
-/// device has them from then on, also when a later list leaves them out.
+/// whole list, as it does before a message or for whoever wants to know who
+/// has left, and then they read along. The device has them from then on, also
+/// when a later list leaves them out.
 #[test]
 fn hidden_members_come_with_the_whole_list() {
     let harness = FakeMatrixHarness::new();
@@ -258,11 +259,8 @@ fn hidden_members_come_with_the_whole_list() {
 
     let named = |events: Vec<RoomEvent>| events.into_iter().filter_map(|event| event.state_key);
     let has = |account: &TestAccount| {
-        let events = block_on(account.matrix.state_events(&room, "m.room.member")).unwrap();
-        let listed = block_on(account.matrix.members(&room)).unwrap().into_iter();
-        let listed: Vec<_> = listed.map(|member| member.user_id.to_string()).collect();
-        assert_eq!(named(events).collect::<BTreeSet<_>>(), listed.iter().cloned().collect());
-        listed.contains(&mallory.user_id.to_string())
+        let listed = block_on(account.matrix.members(&room)).unwrap();
+        listed.iter().any(|member| member.user_id == mallory.user_id)
     };
     let shown = sync(&alice).into_iter().filter_map(|item| match item {
         SyncItem::State(event) | SyncItem::Timeline(event) => event.state_key,
@@ -296,6 +294,9 @@ fn hidden_members_come_with_the_whole_list() {
     sync(&alice);
     assert!(has(&alice) && !has(&bob));
     assert_eq!(read(&send(&alice, &room, "for bob again")), "for bob again");
+    let events = block_on(alice.matrix.state_events(&room, "m.room.member")).unwrap();
+    let everybody = [&alice, &bob, &carol, &dave, &mallory].map(|account| account.user_id.to_string());
+    assert_eq!(named(events).collect::<BTreeSet<_>>(), everybody.into());
 }
 
 /// A device that does not hear that a member went still has them until it asks

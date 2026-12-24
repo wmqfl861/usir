@@ -2366,12 +2366,12 @@ pub async fn kicks_and_bans(harness: &dyn MatrixHarness) {
         membership_event(item, &room, &carol.user_id, "ban")
     })
     .await;
-    let members = alice.matrix.members(&room).await.expect("members");
+    let members = alice.matrix.complete_members(&room).await.expect("members");
     assert!(
         members
             .iter()
             .any(|m| m.user_id == carol.user_id && m.membership == Membership::Ban),
-        "the ban is in the member list"
+        "the ban is in the whole list"
     );
     let refused = alice
         .matrix
