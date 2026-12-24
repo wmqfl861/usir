@@ -2,3 +2,6 @@
 
 /* Instead of a page with a secret. */
 "SCREEN_IS_RECORDED" = "屏幕正在录制或投放，这一页先藏了起来，停止以后就会显示。";
+
+/* The notification about a message, as the server asks for it: contracts/events/push. */
+"NOTICE_NEW_MESSAGE" = "有新消息";
