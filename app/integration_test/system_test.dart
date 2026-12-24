@@ -123,43 +123,6 @@ void main() {
     await user('clear-pin');
   });
 
-  testWidgets('secrets, and a locked phone', (tester) async {
-    await loadCoreLibrary();
-    final dir = await coreDataDirectory();
-
-    /// The code that a self-check fails with, if it does. It also looks at
-    /// the secrets of the last one, which stay while the screen lock changes.
-    Future<String?> problem() async {
-      try {
-        await runSelfcheck(dir: dir);
-        return null;
-      } on UsirError catch (error) {
-        return error.code;
-      }
-    }
-
-    expect(await problem(), isNull);
-    await user('set-pin');
-    expect(await problem(), isNull);
-
-    // No link opens while the phone is locked, so nothing tells when that is
-    // done.
-    debugPrint('USIR_STEP ${++steps} lock');
-    String? locked;
-    for (var i = 0; i < 20 && locked == null; i++) {
-      locked = await problem();
-    }
-    expect(locked, 'USIR_SECRET_STORE_LOCKED');
-    await user('unlock');
-    expect(await problem(), isNull);
-    await user('clear-pin');
-    expect(await problem(), isNull);
-
-    await user('damage-secret');
-    expect(await problem(), 'USIR_SECRET_STORE_LOST');
-    expect(await problem(), isNull);
-  });
-
   testWidgets('a picture', (tester) async {
     var picture = system.pickPicture(limit: 1 << 20);
     await user('go-back');
@@ -259,6 +222,43 @@ void main() {
     expect(await networks.moveNext(), isTrue);
     expect(networks.current, isNot(NetworkKind.none));
     await networks.cancel();
+  });
+
+  testWidgets('secrets, and a locked phone', (tester) async {
+    await loadCoreLibrary();
+    final dir = await coreDataDirectory();
+
+    /// The code that a self-check fails with, if it does. It also looks at
+    /// the secrets of the last one, which stay while the screen lock changes.
+    Future<String?> problem() async {
+      try {
+        await runSelfcheck(dir: dir);
+        return null;
+      } on UsirError catch (error) {
+        return error.code;
+      }
+    }
+
+    expect(await problem(), isNull);
+    await user('set-pin');
+    expect(await problem(), isNull);
+
+    // No link opens while the phone is locked, so nothing tells when that is
+    // done.
+    debugPrint('USIR_STEP ${++steps} lock');
+    String? locked;
+    for (var i = 0; i < 20 && locked == null; i++) {
+      locked = await problem();
+    }
+    expect(locked, 'USIR_SECRET_STORE_LOCKED');
+    await user('unlock');
+    expect(await problem(), isNull);
+    await user('clear-pin');
+    expect(await problem(), isNull);
+
+    await user('damage-secret');
+    expect(await problem(), 'USIR_SECRET_STORE_LOST');
+    expect(await problem(), isNull);
   });
 }
 

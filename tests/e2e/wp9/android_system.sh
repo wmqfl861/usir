@@ -108,6 +108,10 @@ shows_green() {
     python3 -c 'import sys; sys.exit(sys.stdin.buffer.read().count(b"\0\xff\0\xff") < 1000)'
 }
 
+# The phone's own word on whether it takes a PIN to use it.
+is_locked() { grep -q 'deviceLocked=1' <<<"$(shell 'dumpsys trust')"; }
+is_unlocked() { ! is_locked; }
+
 # From the home screen: opened from the app, the list shows the app itself, still
 # running, and not the picture that the system keeps of it.
 recent_apps() {
@@ -145,10 +149,6 @@ lists_picture() {
 # The system holds this lock while a window keeps the screen on.
 stays_on() { grep -q 'SCREEN_BRIGHT_WAKE_LOCK.*WindowManager' <<<"$(shell 'dumpsys power')"; }
 goes_off() { ! stays_on; }
-
-# The phone's own word on whether it takes a PIN to use it.
-is_locked() { grep -q 'deviceLocked=1' <<<"$(shell 'dumpsys trust')"; }
-is_unlocked() { ! is_locked; }
 
 do_step() {
   case "$1" in
