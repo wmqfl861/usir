@@ -88,6 +88,16 @@ void main() {
     expect(core.pushApi.target, isNull);
   });
 
+  test('an answer of the phone after the end changes nothing', () async {
+    final push = PhonePush(MockUsirApp(session: signedIn));
+    await settle();
+    possible = ['google', 'unifiedPush'];
+    final asking = comeBack();
+    push.dispose();
+    await asking;
+    expect(push.ways.value.possible, [NoticeWay.google]);
+  });
+
   test('an account in use is registered', () async {
     final core = MockUsirApp(session: signedIn);
     final push = await start(core);

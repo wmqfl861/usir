@@ -72,8 +72,8 @@ class PhonePush {
 
   final UsirApp _core;
   final _tapped = StreamController<String>();
-  final _problem = ValueNotifier<NoticeProblem?>(null);
-  final _ways = ValueNotifier(const NoticeWays());
+  final _problem = _Shown<NoticeProblem?>(null);
+  final _ways = _Shown(const NoticeWays());
   late final StreamSubscription<Object?> _heard;
   late final StreamSubscription<SessionState> _session;
   late final AppLifecycleListener _lifecycle;
@@ -219,5 +219,24 @@ class PhonePush {
     } on UsirError {
       return true;
     }
+  }
+}
+
+/// What the pages see. An answer of the phone that comes after the end
+/// changes nothing any more.
+class _Shown<T> extends ValueNotifier<T> {
+  _Shown(super.value);
+
+  bool _disposed = false;
+
+  @override
+  set value(T value) {
+    if (!_disposed) super.value = value;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
