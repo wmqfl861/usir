@@ -253,6 +253,8 @@ void main() {
   });
 
   phoneTest('a code in front of the camera', (tester) async {
+    // An emulator's camera can stay dark. That is no reason to wait as long as a test may take.
+    const limit = Duration(minutes: 1);
     final camera = system.openCamera();
     var seen = Completer<String>();
     final codes = camera.codes.listen((text) {
@@ -266,13 +268,13 @@ void main() {
     );
     expect(camera.state.value, CameraState.starting);
     await user('allow-camera');
-    expect(await seen.future, 'usir://u#code');
+    expect(await seen.future.timeout(limit), 'usir://u#code');
     expect(camera.state.value, CameraState.running);
 
     // Others can use the camera while the app is away.
     await user('leave-camera');
     seen = Completer();
-    expect(await seen.future, 'usir://u#code');
+    expect(await seen.future.timeout(limit), 'usir://u#code');
 
     camera.close();
     await codes.cancel();

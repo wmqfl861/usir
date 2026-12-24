@@ -524,7 +524,7 @@ jobs:
   # checks itself and keeps its secrets in the keystore of that time, notices come while the
   # app is closed, and HTTPS works with the certificates and the kernel of that time
   # (docs/adr/0016-android-certificate-checks.md). mobile-build.yml has the same tests on
-  # Android 15.
+  # Android 16.
   android-7:
     name: the app on Android 7
     runs-on: ubuntu-24.04
