@@ -9,7 +9,8 @@
 //! its sync loop ([`online`]), and signing up and in with a key identity
 //! ([`keys`]), starting over with a new encryption identity ([`reset`]) and
 //! getting the old one back on a new phone ([`restoring`]), with that server,
-//! and whole apps ([`apps`], [`channels`], [`quiet`]) with both.
+//! and whole apps ([`apps`], [`channels`], [`quiet`]) and files ([`files`])
+//! with both.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -20,6 +21,7 @@
 mod account;
 mod apps;
 mod channels;
+mod files;
 mod keys;
 mod online;
 mod quiet;
@@ -42,6 +44,7 @@ use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::M_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityPublicKey, ReauthPurpose};
 use usir_types::matrix::{Device, Session};
+use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, ListingStatus, LoginGuard, LoginMethod,
@@ -49,7 +52,7 @@ use usir_types::server_api::{
     ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget,
     ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover,
 };
-use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, RoomId, ServerApi, Servers, Timestamp, UserId};
+use usir_types::{Clock, CommunityRef, EventId, JoinMode, Result, Rng, RoomId, ServerApi, Servers, Timestamp, UserId};
 
 /// A client that waits as long as the server says when that has had enough:
 /// all tests ask from one address, which counts as one phone.
@@ -119,6 +122,9 @@ patient! {
     async fn directory_categories(&self) -> Vec<DirectoryCategory>;
     async fn search_directory(&self, query: &DirectoryQuery) -> DirectoryPage;
     async fn listing_status(&self, space_id: &RoomId) -> ListingStatus;
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> MediaClaim;
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> ();
+    async fn release_media(&self, claim_id: &str) -> ();
     async fn media_usage(&self, community: Option<&CommunityRef>) -> MediaUsage;
     async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> CommunityMedia;
     async fn server_reachability(&self, server_name: &str) -> Reachability;
@@ -260,23 +266,6 @@ impl ServerHarness for SynapseHarness {
             retention_days: None,
         };
         there.create_community(&new, "request").await.expect("a community")
-    }
-
-    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String {
-        let token = &session.access_token;
-        let reserved = self.dev.post_json("/_matrix/media/v1/create", token, &json!({})).await;
-        let address = reserved.expect("an address")["content_uri"].clone();
-        let claim = json!({
-            "v": 1,
-            "mxc_uri": address,
-            "kind": "community",
-            "community": { "server_name": community.server_name, "space_id": community.space_id },
-            "channel_key": channel_key,
-            "size": size,
-        });
-        let claimed = self.dev.post_json("/_usir/client/v1/media/declare", token, &claim);
-        claimed.await.expect("a claim");
-        address.as_str().expect("an address").to_owned()
     }
 
     async fn pass(&self, duration: Duration) {

@@ -11,6 +11,7 @@
 //! [`ServerHarness::pass`] waits there.
 
 mod communities;
+mod media;
 mod reports;
 
 use std::fmt::Debug;
@@ -31,6 +32,7 @@ use usir_types::server_api::{
 use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, UserId};
 
 pub use self::communities::*;
+pub use self::media::*;
 pub use self::reports::*;
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
@@ -73,11 +75,6 @@ pub trait ServerHarness: Send + Sync {
     /// A community called `name` with one member, on another server that the
     /// one under test can reach.
     async fn community_elsewhere(&self, name: &str) -> CommunityRef;
-
-    /// The account of `session` says that it is about to upload a file of
-    /// `size` bytes for the channel `channel_key` of `community`, which
-    /// takes the space from then on: the address of the file.
-    async fn declare_file(&self, session: &Session, community: &CommunityRef, channel_key: &str, size: u64) -> String;
 
     /// `duration` passes.
     async fn pass(&self, duration: Duration);
@@ -144,8 +141,17 @@ macro_rules! server_conformance_tests {
             servers_know_whom_they_reach,
             the_directory_finds_listed_communities,
             the_owner_learns_what_the_directory_made_of_a_listing,
-            files_take_space,
             communities_need_a_login,
+            files_take_space,
+            a_file_goes_there_and_back,
+            an_encrypted_message_shows_several_files,
+            only_its_own_message_confirms_a_file,
+            a_file_is_given_up,
+            only_the_declared_file_gets_there,
+            an_address_is_for_one_file,
+            a_server_says_why_it_takes_no_file,
+            pictures_are_shown_by_their_events,
+            files_need_a_login,
             a_community_is_reported_with_its_messages,
             other_operators_get_a_report_only_if_the_user_wants,
             only_what_is_there_can_be_reported,

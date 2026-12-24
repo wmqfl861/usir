@@ -32,6 +32,7 @@
 
 mod communities;
 pub mod conformance;
+mod media;
 mod reports;
 
 #[cfg(test)]
@@ -51,6 +52,7 @@ use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::{M_FORBIDDEN, M_INVALID_PARAM, M_LIMIT_EXCEEDED, M_USER_DEACTIVATED, M_USER_SUSPENDED};
 use usir_types::error_codes::{self, *};
 use usir_types::identity::{IdentityPublicKey, MAX_ROTATIONS};
+use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
@@ -59,12 +61,15 @@ use usir_types::server_api::{
     ReportTarget, ServerAddress, ServerInfo, ServerLimits, ServerRetention, ServiceLogin, ServiceNonce, Suspension,
     Takeover, codes,
 };
-use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{
+    CommunityRef, DeviceId, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
+};
 
-pub use self::communities::{FakeDirectory, file_of};
+pub use self::communities::FakeDirectory;
+pub use self::media::file_of;
 pub use self::reports::TakenReport;
 use crate::identity;
-use crate::matrix::FakeMatrix;
+use crate::matrix::{FakeMatrix, FileLimits};
 
 const MINUTE: Duration = Duration::from_secs(60);
 /// How long most things count: codes, puzzles, nonces, credentials.
@@ -201,6 +206,8 @@ struct State {
     slow_to_delete: bool,
     relay: Option<Duration>,
     communities: communities::Communities,
+    /// How much the files of an account and of a community may take.
+    file_limits: FileLimits,
     /// Those that came in, the first one first.
     reports: Vec<TakenReport>,
 }
@@ -268,14 +275,14 @@ struct Guard {
 }
 
 /// The refusal with `code` of the registry, with these parameters.
-fn refused(code: &str, params: Value) -> UsirError {
+pub(crate) fn refused(code: &str, params: Value) -> UsirError {
     let info = error_codes::ALL.iter().find(|info| info.code == code);
     let status = info.expect("a code of the registry").http;
     answer(status, code, params)
 }
 
 /// What a server answered instead.
-fn answer(status: u16, code: &str, params: Value) -> UsirError {
+pub(crate) fn answer(status: u16, code: &str, params: Value) -> UsirError {
     let mut fields = match params {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -284,7 +291,7 @@ fn answer(status: u16, code: &str, params: Value) -> UsirError {
     UsirError::from_answer("fake server", status, &fields)
 }
 
-fn invalid_param() -> UsirError {
+pub(crate) fn invalid_param() -> UsirError {
     answer(400, M_INVALID_PARAM, json!({}))
 }
 
@@ -386,6 +393,7 @@ impl FakeServer {
                 slow_to_delete: false,
                 relay: Some(Duration::from_secs(3600)),
                 communities: communities::Communities::default(),
+                file_limits: FileLimits::default(),
                 reports: Vec::new(),
             })),
         }
@@ -1435,6 +1443,18 @@ impl ServerApi for FakeServerApi {
 
     async fn listing_status(&self, space_id: &RoomId) -> Result<ListingStatus> {
         self.listing(space_id)
+    }
+
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        self.declare(declaration)
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        self.confirm(claim_id, shown_by)
+    }
+
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        self.release(claim_id)
     }
 
     async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {

@@ -2,11 +2,11 @@
 
 //! What a server says about communities, its directory and other servers.
 
-use usir_types::media::InCommunity;
+use usir_types::media::{InCommunity, MediaClaim, MediaDeclaration, MediaUse};
 use usir_types::server_api::{
     CommunityPreview, DirectoryQuery, ListingRefusal, ListingState, ListingStatus, NewCommunity, Reachability, Usage,
 };
-use usir_types::{CommunityRef, JoinMode, RoomId};
+use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, RoomId};
 
 use super::*;
 
@@ -273,6 +273,88 @@ async fn a_category_has_a_name() {
     assert_eq!(names, [("en", "Learning"), ("zh-Hans", "\u{5b66}\u{4e60}")]);
 }
 
+fn picture(used_for: MediaUse) -> MediaDeclaration {
+    MediaDeclaration {
+        uri: MediaUri::parse("mxc://example.org/abc").unwrap(),
+        used_for,
+        size: 12,
+        media_type: Some("image/jpeg".to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn the_server_hears_what_a_file_is_for() {
+    let answer = json!({ "v": 1, "claim_id": "claim", "expires_ts": DATE_MS + 30_000 });
+    let (server, api) = answering(answer).await;
+    let community = json!({ "server_name": "example.org", "space_id": "!books:example.org" });
+    let in_the_community = |place| MediaUse::Community(book_club(), place);
+    let cases = [
+        (
+            in_the_community(InCommunity::Channel("general".to_owned())),
+            json!({ "kind": "community", "community": community, "channel_key": "general" }),
+        ),
+        (
+            in_the_community(InCommunity::Picture),
+            json!({ "kind": "community", "community": community }),
+        ),
+        (
+            in_the_community(InCommunity::MemberPicture),
+            json!({ "kind": "member", "community": community }),
+        ),
+        (MediaUse::DirectChat, json!({ "kind": "dm" })),
+        (MediaUse::Profile, json!({ "kind": "profile" })),
+    ];
+    for (used_for, mut expected) in cases {
+        let claim = MediaClaim {
+            id: "claim".to_owned(),
+            valid_for: Duration::from_secs(30),
+        };
+        assert_eq!(api.declare_media(&picture(used_for)).await.unwrap(), claim);
+        expected["v"] = json!(1);
+        expected["mxc_uri"] = json!("mxc://example.org/abc");
+        expected["size"] = json!(12);
+        expected["media_type"] = json!("image/jpeg");
+        assert_eq!(server.received().pop().unwrap().body, expected);
+    }
+    let encrypted = MediaDeclaration {
+        media_type: None,
+        ..picture(MediaUse::DirectChat)
+    };
+    api.declare_media(&encrypted).await.unwrap();
+    assert_eq!(server.received().pop().unwrap().body.get("media_type"), None);
+
+    for claim_id in [json!(""), json!("x".repeat(256)), Value::Null] {
+        let (_server, api) = answering(json!({ "v": 1, "claim_id": claim_id, "expires_ts": DATE_MS })).await;
+        assert_eq!(failure(api.declare_media(&encrypted).await), unwell());
+    }
+}
+
+#[tokio::test]
+async fn a_claim_is_confirmed_and_given_up() {
+    let (server, api) = answering(json!({ "v": 1 })).await;
+    let (room, event) = (RoomId::new("!general:example.org"), EventId::new("$picture"));
+    api.confirm_media("claim", Some((&room, &event))).await.unwrap();
+    api.confirm_media("claim", None).await.unwrap();
+    api.release_media("claim").await.unwrap();
+    assert_eq!(
+        paths(&server),
+        ["POST media/confirm", "POST media/confirm", "POST media/release"]
+    );
+    let bodies: Vec<_> = server.received().into_iter().map(|request| request.body).collect();
+    let the_event = json!({ "v": 1, "claim_id": "claim", "room_id": room, "event_id": event });
+    let nothing_else = json!({ "v": 1, "claim_id": "claim" });
+    assert_eq!(bodies, [the_event, nothing_else.clone(), nothing_else]);
+
+    let nobody = server.api(None);
+    for refused in [
+        nobody.confirm_media("claim", None).await,
+        nobody.release_media("claim").await,
+    ] {
+        assert_eq!(refused.unwrap_err(), UsirError::no_session());
+    }
+    assert_eq!(server.received().len(), 3);
+}
+
 fn file(claim: &str) -> Value {
     json!({
         "claim_id": claim, "mxc_uri": "mxc://example.org/abc", "size": 12, "user_id": "@ualice:example.org",
@@ -483,6 +565,7 @@ async fn all_about_communities_needs_a_login() {
             api.search_directory(&DirectoryQuery::default()).await.unwrap_err(),
             api.listing_status(&book_club().space_id).await.unwrap_err(),
             api.closing(&book_club().space_id).await.unwrap_err(),
+            api.declare_media(&picture(MediaUse::DirectChat)).await.unwrap_err(),
             api.media_usage(None).await.unwrap_err(),
             api.community_media(&book_club(), None).await.unwrap_err(),
             api.server_reachability("other.example.org").await.unwrap_err(),
@@ -506,6 +589,6 @@ async fn all_about_communities_needs_a_login() {
     }
     let received = server.received();
     let bearer = Some("Bearer s3cret".to_owned());
-    assert_eq!(received.len(), 9);
+    assert_eq!(received.len(), without.len());
     assert!(received.iter().all(|request| request.authorization == bearer));
 }

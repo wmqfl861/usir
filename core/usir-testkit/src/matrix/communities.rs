@@ -22,7 +22,7 @@ const LISTING: &str = "org.usir.community.listing";
 const MUTE: &str = "org.usir.community.mute";
 const MUTE_ALL: &str = "org.usir.community.mute_all";
 const ROLES: &str = "org.usir.community.roles";
-const STATUS: &str = "org.usir.community.status";
+pub(super) const STATUS: &str = "org.usir.community.status";
 pub(super) const CHANNEL: &str = "org.usir.channel";
 
 /// The channels of a new community: key, name and kind, in their order.
@@ -47,6 +47,13 @@ pub(crate) struct KnownCommunity {
     pub(crate) dissolves: Option<Timestamp>,
 }
 
+impl KnownCommunity {
+    /// Whether `user` is its owner or one of its admins.
+    pub(crate) fn is_managed_by(&self, user: &UserId) -> bool {
+        self.members.contains(user) && (self.owner == *user || self.admins.contains(user))
+    }
+}
+
 /// The rule of a space whose community lets people in this way.
 fn join_rule(mode: JoinMode) -> &'static str {
     match mode {
@@ -58,7 +65,7 @@ fn join_rule(mode: JoinMode) -> &'static str {
 
 impl Server {
     /// The community whose space `space` is; `None` when it is none.
-    fn community(&self, space: &RoomId) -> Option<KnownCommunity> {
+    pub(super) fn community(&self, space: &RoomId) -> Option<KnownCommunity> {
         let settings = self.state_content(space, SETTINGS, "")?;
         let text = |event_type: &str, field: &str| {
             let content = self.state_content(space, event_type, "")?;

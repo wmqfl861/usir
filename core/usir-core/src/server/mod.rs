@@ -28,6 +28,7 @@ use usir_security::account_id::is_server_name;
 use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
 use usir_types::error::codes::{M_NOT_FOUND, M_UNRECOGNIZED};
+use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
@@ -35,7 +36,9 @@ use usir_types::server_api::{
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
     ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
-use usir_types::{Clock, CommunityRef, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{
+    Clock, CommunityRef, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
+};
 use zeroize::Zeroizing;
 
 use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
@@ -512,6 +515,36 @@ impl ServerApi for HttpServer {
             path.push(space_id.as_str());
         }
         self.look_up::<communities::Listing, _>(step, url, MAX_ANSWER_BYTES)
+            .await
+    }
+
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        let (kind, community, channel_key) = communities::kind_of(&declaration.used_for);
+        let body = body([
+            ("mxc_uri", text(declaration.uri.as_str())),
+            ("kind", text(kind)),
+            ("community", community.map(|community| json!(community))),
+            ("channel_key", channel_key.and_then(text)),
+            ("size", Some(json!(declaration.size))),
+            ("media_type", declaration.media_type.as_deref().and_then(text)),
+        ]);
+        self.as_account::<communities::Claim, _>(Method::POST, "media/declare", Some(body))
+            .await
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        let body = body([
+            ("claim_id", text(claim_id)),
+            ("room_id", shown_by.and_then(|(room, _)| text(room.as_str()))),
+            ("event_id", shown_by.and_then(|(_, event)| text(event.as_str()))),
+        ]);
+        self.as_account::<wire::Done, _>(Method::POST, "media/confirm", Some(body))
+            .await
+    }
+
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        let body = body([("claim_id", text(claim_id))]);
+        self.as_account::<wire::Done, _>(Method::POST, "media/release", Some(body))
             .await
     }
 

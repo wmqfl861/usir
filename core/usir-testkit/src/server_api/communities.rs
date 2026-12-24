@@ -1,30 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a [`FakeServer`] says about communities, their files, the directory
-//! and other servers.
+//! What a [`FakeServer`] says about communities, the directory and other
+//! servers.
 //!
 //! Its own communities are rooms of its [`FakeMatrix`]: those that a test
 //! makes there count as well as those of [`ServerApi::create_community`],
 //! and the directory has those whose owner lists them. What is on other
-//! servers, what else the directory has and which files there are, a test
-//! says.
+//! servers and what else the directory has, a test says.
 
 use std::collections::BTreeSet;
 
-use usir_types::media::InCommunity;
 use usir_types::server_api::{
-    Closing, CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage,
-    DirectoryQuery, ListingState, ListingStatus, MediaUsage, MemberUsage, NewCommunity, Reachability, Usage,
+    Closing, CommunityCard, CommunityPreview, DirectoryCategory, DirectoryPage, DirectoryQuery, ListingState,
+    ListingStatus, NewCommunity, Reachability,
 };
-use usir_types::{CommunityRef, EventId, JoinMode, MediaUri, ReportReason, RoomId};
+use usir_types::{CommunityRef, JoinMode, ReportReason, RoomId};
 
 use super::*;
 use crate::matrix::KnownCommunity;
 
 /// How many communities the directory gives in one page.
 const DIRECTORY_PAGE: usize = 20;
-/// How many files the server gives in one page.
-const MEDIA_PAGE: usize = 100;
 
 /// How long the server believes what it found out about another one.
 const FRESH: Duration = MINUTE;
@@ -48,10 +44,6 @@ pub(super) struct Communities {
     directory: Option<FakeDirectory>,
     /// What the directory made of communities, where a test says so.
     listings: BTreeMap<RoomId, ListingStatus>,
-    /// The files of each community, by the names of their entries.
-    files: BTreeMap<RoomId, BTreeMap<String, CommunityFile>>,
-    /// How much the files of an account and of a community may take.
-    file_limits: (u64, u64),
 }
 
 impl Default for Communities {
@@ -74,8 +66,6 @@ impl Default for Communities {
                 cards: Vec::new(),
             }),
             listings: BTreeMap::new(),
-            files: BTreeMap::new(),
-            file_limits: (2 << 30, 10 << 30),
         }
     }
 }
@@ -182,20 +172,6 @@ impl FakeServer {
             Some(status) => listings.insert(space.clone(), status),
             None => listings.remove(space),
         };
-    }
-
-    /// Test control: `file` is one of the files of the community whose space
-    /// is `space`.
-    pub fn add_file(&self, space: &RoomId, file: CommunityFile) {
-        let mut state = self.lock();
-        let files = state.communities.files.entry(space.clone()).or_default();
-        files.insert(file.claim_id.clone(), file);
-    }
-
-    /// Test control: how many bytes the files of each account and of each
-    /// community may take.
-    pub fn set_file_limits(&self, account: u64, community: u64) {
-        self.lock().communities.file_limits = (account, community);
     }
 }
 
@@ -457,66 +433,6 @@ impl FakeServerApi {
         })
     }
 
-    pub(super) fn usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
-        self.as_account(|state, _, user, _| {
-            if community.is_some_and(|community| !is_room(&community.space_id)) {
-                return Err(invalid_param());
-            }
-            let (account, of_one) = state.communities.file_limits;
-            let files = &state.communities.files;
-            let own = files
-                .values()
-                .flat_map(BTreeMap::values)
-                .filter(|file| file.user_id == *user);
-            Ok(MediaUsage {
-                account: Usage {
-                    used: own.map(|file| file.size).sum(),
-                    limit: account,
-                },
-                community: community.map(|community| Usage {
-                    used: files
-                        .get(&community.space_id)
-                        .map_or(0, |files| files.values().map(|file| file.size).sum()),
-                    limit: of_one,
-                }),
-            })
-        })
-    }
-
-    pub(super) fn media(&self, community: &CommunityRef, cursor: Option<&str>) -> Result<CommunityMedia> {
-        self.as_account(|state, _, user, _| {
-            if !is_room(&community.space_id) {
-                return Err(invalid_param());
-            }
-            let known = self.server.matrix.community(&community.space_id);
-            let manages = known.is_some_and(|known| {
-                known.members.contains(user) && (known.owner == *user || known.admins.contains(user))
-            });
-            if !manages {
-                return Err(answer(403, M_FORBIDDEN, json!({})));
-            }
-            let none = BTreeMap::new();
-            let files = state.communities.files.get(&community.space_id).unwrap_or(&none);
-            let mut members: BTreeMap<UserId, u64> = BTreeMap::new();
-            for file in files.values() {
-                *members.entry(file.user_id.clone()).or_default() += file.size;
-            }
-            let mut rest = files
-                .iter()
-                .filter(|(id, _)| cursor.is_none_or(|cursor| id.as_str() > cursor));
-            let page: Vec<CommunityFile> = rest.by_ref().take(MEDIA_PAGE).map(|(_, file)| file.clone()).collect();
-            let last = page.last().map(|file| file.claim_id.clone());
-            Ok(CommunityMedia {
-                next_cursor: rest.next().and(last),
-                files: page,
-                members: members
-                    .into_iter()
-                    .map(|(user_id, used)| MemberUsage { user_id, used })
-                    .collect(),
-            })
-        })
-    }
-
     pub(super) fn reachability(&self, server_name: &str) -> Result<Reachability> {
         self.as_account(|state, now, _, _| {
             if !is_server_name(server_name) {
@@ -541,25 +457,5 @@ impl FakeServerApi {
                 last_failure_ago: tried.last_failure.map(ago),
             })
         })
-    }
-}
-
-/// A file of `user` with `size` bytes, for [`FakeServer::add_file`]:
-/// `name` tells it from the others of the community, and gives the order of
-/// the list. It is in the channel `channel_key` with a message.
-///
-/// # Panics
-///
-/// Panics when `name` cannot be in the address of a file.
-pub fn file_of(user: &UserId, name: &str, channel_key: &str, size: u64, uploaded: Timestamp) -> CommunityFile {
-    CommunityFile {
-        claim_id: name.to_owned(),
-        uri: MediaUri::parse(&format!("mxc://{}/{name}", user.server_name().unwrap_or("a.server")))
-            .expect("the address of a file"),
-        used_for: InCommunity::Channel(channel_key.to_owned()),
-        size,
-        user_id: user.clone(),
-        uploaded,
-        event_id: Some(EventId::new(format!("${name}"))),
     }
 }

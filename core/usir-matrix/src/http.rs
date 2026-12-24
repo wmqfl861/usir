@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What matrix-sdk sends its requests with. It takes a client of ours, which
-//! does two things:
+//! What the requests go with. matrix-sdk takes a client of ours for its own,
+//! which does two things:
 //!
 //! - It finds out that a connection is dead. When a phone changes to another
 //!   network, or a network forgets a connection that was quiet for a while,
@@ -16,6 +16,8 @@
 //!   `Client::sync_once` does not. Until then the sync can be given up, and
 //!   afterwards it cannot: the server gives most of a sync only once, and the
 //!   SDK writes down that it has it before anybody else has seen it.
+//!
+//! Files go with others ([`for_uploads`], [`for_downloads`]).
 
 use std::error::Error;
 use std::iter;
@@ -25,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::future::{Either, select};
-use matrix_sdk::reqwest::{self, retry, tls};
+use matrix_sdk::reqwest::{self, redirect, retry, tls};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 use usir_types::{Result, UsirError};
@@ -38,6 +40,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ASK_AFTER: Duration = Duration::from_secs(15);
 const SAY_WITHIN: Duration = Duration::from_secs(10);
 
+/// How long it has while a file goes there. The question waits behind what has
+/// been written of the file, which is as much as the server takes in before it
+/// has looked at any: with ours 1 MiB, for which a slow network needs more
+/// than a minute.
+const SAY_WITHIN_AN_UPLOAD: Duration = Duration::from_secs(90);
+
 /// How long a connection stays open for the next request. Longer than a sync
 /// waits for news, or each would need a new one.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -47,6 +55,31 @@ pub(crate) fn client(waiting: Arc<Waiting>) -> Result<reqwest::Client> {
     builder(waiting, ASK_AFTER, SAY_WITHIN)
         .build()
         .map_err(|_| UsirError::internal("http: no client"))
+}
+
+/// The client for files that go to the server. This one and the next have
+/// connections of their own, so that nothing else waits behind the bytes of a
+/// file. A request may take as long as it does.
+pub(crate) fn for_uploads() -> Result<reqwest::Client> {
+    of_files(SAY_WITHIN_AN_UPLOAD)
+        .build()
+        .map_err(|_| UsirError::internal("http: no client for uploads"))
+}
+
+/// The client for files that come from the server. It finds out sooner than
+/// the one for uploads that a connection is dead.
+pub(crate) fn for_downloads() -> Result<reqwest::Client> {
+    of_files(SAY_WITHIN)
+        .build()
+        .map_err(|_| UsirError::internal("http: no client for downloads"))
+}
+
+fn of_files(say_within: Duration) -> reqwest::ClientBuilder {
+    builder(Arc::default(), ASK_AFTER, say_within)
+        // What unpacks an answer does not say how long it is.
+        .no_gzip()
+        // The homeserver has them itself.
+        .redirect(redirect::Policy::none())
 }
 
 /// What keeps others out of the connection is as in the SDK's own client
@@ -160,7 +193,7 @@ impl Attempt<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::future::pending;
 
     use bytes::Bytes;
@@ -172,28 +205,36 @@ mod tests {
 
     const MOMENT: Duration = Duration::from_millis(100);
 
-    type Connection = h2::server::Connection<TcpStream, Bytes>;
+    pub(crate) type Connection = h2::server::Connection<TcpStream, Bytes>;
+
+    /// How many bytes the server takes in before it has looked at any. This is
+    /// what Go does, and so Caddy, which stands in front of our servers.
+    const WINDOW: u32 = 1 << 20;
 
     /// A homeserver that speaks HTTP/2 without TLS, until this is dropped.
-    struct Homeserver {
-        url: String,
+    pub(crate) struct Homeserver {
+        pub(crate) url: String,
         _connections: JoinSet<()>,
     }
 
     impl Homeserver {
         /// Does `serve` with every connection, which it counts.
-        async fn new<F>(serve: impl Fn(usize, Connection) -> F + Clone + Send + 'static) -> Self
+        pub(crate) async fn new<F>(serve: impl Fn(usize, Connection) -> F + Clone + Send + 'static) -> Self
         where
             F: Future<Output = ()> + Send + 'static,
         {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
+            let mut settings = h2::server::Builder::new();
+            settings
+                .initial_window_size(WINDOW)
+                .initial_connection_window_size(WINDOW);
             let mut connections = JoinSet::new();
             connections.spawn(async move {
                 let mut connections = JoinSet::new();
                 for number in 0.. {
                     let (socket, _) = listener.accept().await.unwrap();
-                    let connection = h2::server::handshake(socket).await.unwrap();
+                    let connection = settings.handshake(socket).await.unwrap();
                     connections.spawn(serve(number, connection));
                 }
             });
@@ -216,6 +257,15 @@ mod tests {
         builder.http2_prior_knowledge().build().unwrap()
     }
 
+    /// The clients for uploads and for downloads, to be used with such a
+    /// server.
+    pub(crate) fn clients_for_files() -> [reqwest::Client; 2] {
+        [SAY_WITHIN_AN_UPLOAD, SAY_WITHIN].map(|say_within| {
+            let builder = of_files(say_within);
+            builder.http2_prior_knowledge().build().unwrap()
+        })
+    }
+
     async fn ask(client: &reqwest::Client, server: &Homeserver) -> reqwest::Result<u16> {
         let answer = client.get(&server.url).send().await?;
         Ok(answer.status().as_u16())
@@ -224,10 +274,14 @@ mod tests {
     /// reqwest names what is not as it is by default.
     #[test]
     fn nobody_gets_into_the_connection() {
-        let settings = format!("{:?}", builder(Arc::default(), ASK_AFTER, SAY_WITHIN));
-        assert!(settings.contains("tls_version_min: Version(Tls1_2)"), "{settings}");
-        for looser in ["danger", "tls_version_max", "redirect_policy", "proxies"] {
-            assert!(!settings.contains(looser), "{settings}");
+        let own = format!("{:?}", builder(Arc::default(), ASK_AFTER, SAY_WITHIN));
+        let of_files = format!("{:?}", of_files(SAY_WITHIN_AN_UPLOAD));
+        assert!(!own.contains("redirect_policy"), "{own}");
+        for settings in [own, of_files] {
+            assert!(settings.contains("tls_version_min: Version(Tls1_2)"), "{settings}");
+            for looser in ["danger", "tls_version_max", "proxies"] {
+                assert!(!settings.contains(looser), "{settings}");
+            }
         }
     }
 
