@@ -13,10 +13,10 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, MessageRecord, Mutation, Window, codes,
-    draft_record,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, Imported, Marks, MessageRecord, Mutation, Window,
+    codes, draft_record,
 };
-use usir_types::{Archive, ConversationId, ErrorKind, MessageId, Timestamp, UserId};
+use usir_types::{Archive, ConversationId, ErrorKind, EventId, MessageId, Timestamp, UserId};
 
 /// Opens archives for the suite.
 #[async_trait]
@@ -35,6 +35,8 @@ macro_rules! archive_conformance_tests {
             insert_message_keeps_the_first,
             put_message_replaces,
             windows_are_oldest_first,
+            messages_are_found_by_their_event,
+            messages_are_found_by_their_stamp,
             commit_is_all_or_nothing,
             unread_counts,
             settings_and_records,
@@ -46,6 +48,7 @@ macro_rules! archive_conformance_tests {
             exports_leave_out_what_stays_on_the_phone,
             imports_add_only_what_is_missing,
             imports_skip_what_does_not_belong,
+            imports_know_a_message_by_its_event,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {
@@ -79,6 +82,14 @@ fn message(conversation: &str, id: &str, at: i64, body: &str) -> MessageRecord {
         timestamp: Timestamp::from_millis(at),
         event_id: None,
         content: json!({ "body": body }),
+    }
+}
+
+/// The message `id` that is the event `event` on the server.
+fn event_message(conversation: &str, id: &str, at: i64, event: &str) -> MessageRecord {
+    MessageRecord {
+        event_id: Some(EventId::new(event)),
+        ..message(conversation, id, at, id)
     }
 }
 
@@ -237,6 +248,21 @@ pub async fn windows_are_oldest_first(harness: &dyn ArchiveHarness) {
     assert_eq!(ids(&after), ["m3", "m4"]);
     let everything = archive.messages(&c, Window::Latest { limit: 100 }).await.unwrap();
     assert_eq!(ids(&everything), ["m1", "m2", "m3", "m4", "m5"]);
+    let all = ["m1", "m2", "m3", "m4", "m5"];
+    let later: [(i64, usize, &[&str]); 7] = [
+        (0, 9, &all),
+        (0, 2, &all[..2]),
+        (20, 9, &all[2..]),
+        (29, 1, &all[2..3]),
+        (30, 9, &all[4..]),
+        (50, 9, &[]),
+        (i64::MAX, 9, &[]),
+    ];
+    for (position, limit, expected) in later {
+        let position = Timestamp::from_millis(position);
+        let since = archive.messages(&c, Window::Since { position, limit }).await.unwrap();
+        assert_eq!(ids(&since), expected, "{limit} since {position:?}");
+    }
 
     let missing = archive
         .messages(
@@ -252,6 +278,97 @@ pub async fn windows_are_oldest_first(harness: &dyn ArchiveHarness) {
         .messages(&ConversationId::new("x"), Window::Latest { limit: 1 })
         .await;
     assert_eq!(no_conversation.unwrap_err().kind, ErrorKind::NotFound);
+}
+
+/// A message is found by its event, whether that is its ID, as with those of
+/// others, or not, as with one that had its ID before it was sent.
+pub async fn messages_are_found_by_their_event(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    let find = async |conversation: &str, event: &str| {
+        let conversation = ConversationId::new(conversation);
+        archive
+            .message_of_event(&conversation, &EventId::new(event))
+            .await
+            .unwrap()
+    };
+    let (theirs, own) = (event_message("a", "$1", 1, "$1"), event_message("a", "own", 2, "$2"));
+    let waiting = message("a", "waiting", 3, "not sent yet");
+    archive
+        .commit(vec![
+            Mutation::PutConversation(conversation("a", 1)),
+            Mutation::PutConversation(conversation("b", 1)),
+            Mutation::InsertMessage(theirs.clone()),
+            Mutation::InsertMessage(own.clone()),
+            Mutation::InsertMessage(waiting.clone()),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(find("a", "$1").await, Some(theirs));
+    assert_eq!(find("a", "$2").await, Some(own));
+    for (conversation, event) in [("a", "$3"), ("a", "own"), ("b", "$1"), ("b", "$2"), ("c", "$1")] {
+        assert_eq!(find(conversation, event).await, None, "{event} in {conversation}");
+    }
+
+    // The server has it now, at another place in the timeline.
+    let sent = event_message("a", "waiting", 5, "$3");
+    archive.commit(vec![Mutation::PutMessage(sent.clone())]).await.unwrap();
+    assert_eq!(find("a", "$3").await, Some(sent));
+    let gone = Mutation::DeleteMessage {
+        conversation: ConversationId::new("a"),
+        id: MessageId::new("waiting"),
+    };
+    archive.commit(vec![gone]).await.unwrap();
+    assert_eq!(find("a", "$3").await, None);
+}
+
+/// Every message with a stamp is found by it, in the order of the timeline.
+pub async fn messages_are_found_by_their_stamp(harness: &dyn ArchiveHarness) {
+    let archive = harness.open().await;
+    let find = async |conversation: &str, stamp: &str| {
+        let conversation = ConversationId::new(conversation);
+        let found = archive.messages_stamped(&conversation, stamp).await.unwrap();
+        found.iter().map(|m| m.id.to_string()).collect::<Vec<_>>()
+    };
+    let stamped = |conversation: &str, id: &str, at: i64, stamp: &str| {
+        let mut message = message(conversation, id, at, id);
+        let marks = Marks {
+            stamp: Some(stamp.to_owned()),
+            ..Marks::default()
+        };
+        assert!(message.set_marks(&marks));
+        message
+    };
+    let mut odd = message("a", "odd", 1, "");
+    odd.content = json!(["one", { "stamp": "one" }]);
+    let mut commit = vec![
+        Mutation::PutConversation(conversation("a", 1)),
+        Mutation::PutConversation(conversation("b", 1)),
+        Mutation::InsertMessage(message("a", "plain", 1, "one")),
+        Mutation::InsertMessage(odd),
+    ];
+    let marked = [
+        stamped("a", "2", 5, "one"),
+        stamped("a", "1", 9, "one"),
+        stamped("a", "3", 2, "one"),
+        stamped("a", "4", 3, "two"),
+        stamped("b", "5", 3, "one"),
+    ];
+    commit.extend(marked.map(Mutation::InsertMessage));
+    archive.commit(commit).await.unwrap();
+    assert_eq!(find("a", "one").await, ["3", "2", "1"]);
+    assert_eq!(find("a", "two").await, ["4"]);
+    assert_eq!(find("b", "one").await, ["5"]);
+    assert_eq!(find("b", "two").await, [""; 0]);
+    assert_eq!(find("c", "one").await, [""; 0]);
+
+    // It goes by what the message says now.
+    let changed = vec![
+        Mutation::PutMessage(stamped("a", "2", 5, "two")),
+        Mutation::PutMessage(message("a", "4", 3, "without one")),
+    ];
+    archive.commit(changed).await.unwrap();
+    assert_eq!(find("a", "one").await, ["3", "1"]);
+    assert_eq!(find("a", "two").await, ["2"]);
 }
 
 /// A commit that fails part-way changes nothing and notifies nobody.
@@ -781,4 +898,47 @@ pub async fn imports_skip_what_does_not_belong(harness: &dyn ArchiveHarness) {
     assert_eq!(exported(archive.as_ref(), 10).await.len(), 2);
     assert_eq!(archive.setting("device.a").await.unwrap(), None);
     assert_eq!(archive.records("identity", "").await.unwrap(), []);
+}
+
+/// A message of a channel that the archive has under another ID is not taken
+/// in once more: this account sent it, and one of the two phones had it from
+/// the server.
+pub async fn imports_know_a_message_by_its_event(harness: &dyn ArchiveHarness) {
+    let direct = ConversationRecord {
+        kind: ConversationKind::Direct,
+        ..conversation("direct", 1)
+    };
+    for (there, comes) in [("$1", "own"), ("own", "$1")] {
+        let archive = harness.open().await;
+        archive
+            .commit(vec![
+                Mutation::PutConversation(conversation("a", 1)),
+                Mutation::PutConversation(conversation("b", 1)),
+                Mutation::PutConversation(direct.clone()),
+                Mutation::InsertMessage(event_message("a", there, 1, "$1")),
+                Mutation::InsertMessage(event_message("direct", there, 1, "$1")),
+            ])
+            .await
+            .unwrap();
+        let rows = vec![
+            ArchiveRow::Message(event_message("a", comes, 2, "$1")),
+            ArchiveRow::Message(event_message("a", "another", 2, "$2")),
+            ArchiveRow::Message(event_message("b", comes, 2, "$1")),
+            ArchiveRow::Message(event_message("direct", comes, 2, "$1")),
+        ];
+        let done = archive.import(rows).await.unwrap();
+        assert_eq!(done, Imported { added: 3, skipped: 0 });
+        let of = async |conversation: &str| {
+            let latest = Window::Latest { limit: 9 };
+            archive
+                .messages(&ConversationId::new(conversation), latest)
+                .await
+                .unwrap()
+        };
+        assert_eq!(ids(&of("a").await), [there, "another"]);
+        assert_eq!(ids(&of("b").await), [comes]);
+        // There the IDs are the same on both, and the server, which says what
+        // the events are, takes nothing away.
+        assert_eq!(ids(&of("direct").await), [there, comes]);
+    }
 }

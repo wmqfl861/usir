@@ -517,8 +517,12 @@ async fn a_channel_stays_to_be_read() {
     assert_eq!(pane.shows("$2", is_named).await.actions.len(), 3);
 
     bob.api.leave_community(id.clone()).await.unwrap();
-    let is_out = |state: &ConversationState| state.no_send == Some(NoSendReason::NotInChannel);
-    assert_eq!(state.shows(is_out).await.unread, 1);
+    // Nothing there waits to be read any more.
+    let is_out = |state: &ConversationState| {
+        let counts = (state.unread, state.unread_mentions);
+        (&state.no_send, counts) == (&Some(NoSendReason::NotInChannel), (0, 0))
+    };
+    state.shows(is_out).await;
     let left = pane.shows("$1", |view| view.actions == [MessageAction::Forward]).await;
     assert_eq!(left.sender, shown.sender);
     let own = pane.shows("$2", |_| true).await;
@@ -537,7 +541,7 @@ async fn a_channel_stays_to_be_read() {
     let page = bob.opens(&id).await;
     let again = page.open_channel("general".to_owned()).await.unwrap();
     let window = again.open_window(WindowStart::Latest).await.unwrap();
-    assert_eq!(window.place().first_unread.as_deref(), Some("$1"));
+    assert_eq!(window.place().first_unread, None);
     assert!(his.message("$1").await.is_ok());
     assert_eq!(his.message("$4").await.unwrap_err().code, NOT_FOUND);
 

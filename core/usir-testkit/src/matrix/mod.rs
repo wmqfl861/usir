@@ -128,7 +128,7 @@ pub use devices::FakeDevices;
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -151,7 +151,7 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, NUDGE, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
+    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
     SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes,
     is_plain_to_device_type, rooms_left, target_account,
 };
@@ -160,7 +160,7 @@ use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
-    RoomCreation, RoomId, SecretBytes, Timestamp, UserId, UsirError,
+    RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::broadcast::Subscribers;
@@ -324,6 +324,8 @@ struct Server {
     gaps_refused: u64,
     /// Test control: see [`FakeMatrix::fix_names`].
     names_are_fixed: bool,
+    /// Test control: see [`FakeMatrix::withhold_identity`].
+    withheld_identities: BTreeSet<UserId>,
 }
 
 #[derive(Default)]
@@ -420,6 +422,10 @@ struct Device {
     /// knocked on itself. They stay known after a leave. A key backup restore
     /// covers these.
     known_rooms: BTreeSet<RoomId>,
+    /// The rooms that its syncs showed its account in. Like the real client's
+    /// store it does not go back when the device is opened again, unlike
+    /// [`Stand::followed`].
+    joined_rooms: BTreeSet<RoomId>,
     /// The rooms that its syncs showed its account out of, each with how much
     /// of the timeline the device has: up to the end of the membership. An
     /// invite or a knock takes the place of that.
@@ -433,6 +439,8 @@ struct Device {
     /// client does: those it asked for or sent something to, and the members
     /// of the encrypted rooms that its syncs showed it.
     acquainted: BTreeSet<UserId>,
+    /// Who hears of the room keys it gets ([`MatrixGateway::room_keys`]).
+    room_keys: Subscribers<Vec<(RoomId, RoomKeyId)>>,
 }
 
 /// What a device has of the members of a room besides what its syncs brought.
@@ -482,6 +490,10 @@ struct Room {
     state: BTreeMap<(String, String), StateEntry>,
     /// Members that never get the room keys.
     withheld: BTreeSet<UserId>,
+    /// Test control: the members whose devices get the room keys late, with
+    /// those on their way: for which device, of which session, and from
+    /// which message index on.
+    late: BTreeMap<UserId, BTreeMap<(DeviceId, usize), u32>>,
     /// Accounts of whose member events from a position on only the whole list
     /// tells ([`FakeMatrix::hide_member`]).
     hidden: BTreeMap<UserId, usize>,
@@ -498,6 +510,9 @@ struct Room {
     outbound: BTreeMap<(UserId, DeviceId), usize>,
     /// The key bundles of history invites that no device has taken yet.
     bundles: Vec<KeyBundle>,
+    /// Which part of the timeline each request for what is missing went over,
+    /// and whose it was ([`FakeMatrix::pages_of`]).
+    pages: Vec<(UserId, Range<usize>)>,
 }
 
 /// One event of a room's timeline, as the server keeps it.
@@ -565,6 +580,7 @@ impl Room {
             members,
             state: BTreeMap::new(),
             withheld: BTreeSet::new(),
+            late: BTreeMap::new(),
             hidden: BTreeMap::new(),
             unlisted: BTreeSet::new(),
             timeline: Vec::new(),
@@ -572,6 +588,7 @@ impl Room {
             sessions: Vec::new(),
             outbound: BTreeMap::new(),
             bundles: Vec::new(),
+            pages: Vec::new(),
         }
     }
 
@@ -603,14 +620,15 @@ impl Room {
     /// The session and index of the next message from `device`, whose room
     /// key goes to the devices marked in `recipients`; `fresh` is the key
     /// of a new session when [`Self::needs_new_session`] said so. The
-    /// identity with `master_key` has signed the device.
+    /// identity with `master_key` has signed the device. Also the devices
+    /// that did not have the key before.
     fn encrypt(
         &mut self,
         device: &(UserId, DeviceId),
         master_key: Option<MasterKey>,
         recipients: &[((UserId, DeviceId), bool)],
         fresh: Option<[u8; 32]>,
-    ) -> Megolm {
+    ) -> (Megolm, Vec<(UserId, DeviceId)>) {
         if let Some(public_key) = fresh {
             self.sessions.push(FakeSession {
                 public_key,
@@ -628,17 +646,26 @@ impl Room {
         session.sender_master_key = session.sender_master_key.take().or(master_key);
         let index = session.next_index;
         session.next_index += 1;
-        for (recipient, gets_key) in recipients {
-            if *gets_key {
-                session.holders.entry(recipient.clone()).or_insert(index);
-                session.keyed.insert(recipient.clone());
+        let mut new_holders = Vec::new();
+        for (recipient, _) in recipients.iter().filter(|(_, gets_key)| *gets_key) {
+            session.keyed.insert(recipient.clone());
+            if session.holders.contains_key(recipient) {
+                continue;
+            }
+            let (user, device_id) = recipient;
+            if let Some(on_their_way) = self.late.get_mut(user) {
+                on_their_way.entry((device_id.clone(), position)).or_insert(index);
+            } else {
+                session.holders.insert(recipient.clone(), index);
+                new_holders.push(recipient.clone());
             }
         }
-        Megolm {
+        let megolm = Megolm {
             session: position,
             index,
             sender_device: device.1.clone(),
-        }
+        };
+        (megolm, new_holders)
     }
 
     /// Whether the event at `position` is a member event that the server
@@ -692,11 +719,6 @@ impl Room {
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
         let (event_type, content, encryption) = match &stored.megolm {
-            None if self.encrypted && stored.state_key.is_none() && !is_never_encrypted(&stored.event_type) => (
-                "m.room.encrypted".to_owned(),
-                json!({ "algorithm": MEGOLM }),
-                EventEncryption::UnableToDecrypt,
-            ),
             None => (
                 stored.event_type.clone(),
                 stored.content.clone(),
@@ -716,6 +738,7 @@ impl Room {
                         EventEncryption::Decrypted {
                             sender_device,
                             sender_master_key,
+                            room_key: RoomKeyId::new(session.id()),
                         },
                     )
                 } else {
@@ -733,7 +756,7 @@ impl Room {
             sender: stored.sender.clone(),
             event_type,
             state_key: stored.state_key.clone(),
-            origin_server_ts: stored.origin_server_ts,
+            origin_server_ts: Timestamp::said_by_server(stored.origin_server_ts.as_millis()),
             content,
             encryption,
             replaces: stored.replaces.map(|position| {
@@ -805,11 +828,6 @@ impl Room {
             *seen = (*seen).max(ts);
         }
     }
-}
-
-/// Whether messages of this type go in the clear in an encrypted room, too.
-fn is_never_encrypted(event_type: &str) -> bool {
-    matches!(event_type, REDACTION | NUDGE)
 }
 
 /// Whether `event` is the member event of `user`.
@@ -1149,7 +1167,7 @@ impl Server {
     /// the room's state, from a sync that showed its account in the room.
     fn creation(&self, me: &(UserId, DeviceId), room: &RoomId) -> Result<Option<RoomCreation>> {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
-        let has = |device: &Device| device.stand.followed.contains(room) || device.left_rooms.contains_key(room);
+        let has = |device: &Device| device.joined_rooms.contains(room) || device.left_rooms.contains_key(room);
         if !device.is_some_and(has) {
             return Ok(None);
         }
@@ -1388,7 +1406,11 @@ impl Server {
                     .needs_new_session(&me, &keyed_now)
                     .then(|| fake_public_key(self.next()));
                 let master_key = self.master_key(sender).filter(|_| self.cross_signed(sender, device));
-                Some(self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh))
+                let (megolm, new_holders) = self.room_mut(room_id)?.encrypt(&me, master_key, &devices, fresh);
+                for holder in &new_holders {
+                    self.tell_of_keys(holder, room_id, [megolm.session]);
+                }
+                Some(megolm)
             }
             _ => None,
         };
@@ -1495,6 +1517,8 @@ impl Server {
         let messages_again = std::mem::take(&mut device.messages_again);
         let followed = std::mem::replace(&mut device.stand.followed, joined.clone());
         device.stand.followed.extend(followed.intersection(&deleted).cloned());
+        device.joined_rooms.retain(|room| deleted.contains(room));
+        device.joined_rooms.extend(joined.iter().cloned());
         // The sync asks for the identities of the members it shows before it
         // gives out their messages.
         for member in self.fellow_members(&joined) {
@@ -1695,32 +1719,40 @@ impl Server {
         let Some(device) = account.and_then(|account| account.devices.get(&me.1)) else {
             return true;
         };
-        let Stand {
-            synced,
-            followed,
-            other_devices,
-        } = &device.stand;
-        !synced
+        !device.stand.synced
             || !device.inbox.is_empty()
             || !device.verifications.is_empty()
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
-            || *other_devices != self.other_devices(me)
-            || asks_for_rooms && followed.iter().any(|room| self.deleted_rooms.contains_key(room))
+            || device.stand.other_devices != self.other_devices(me)
+            || asks_for_rooms && self.gone_from(device).next().is_some()
     }
 
-    /// The rooms that `me` still has the account in although the server has
-    /// deleted them. From now on it has them as left.
+    /// The rooms that the server has deleted and `device` still has the account
+    /// in, with those whose end is told once more because nobody stored it.
+    fn gone_from<'a>(&'a self, device: &'a Device) -> impl Iterator<Item = &'a RoomId> {
+        let rooms = device.joined_rooms.union(&device.stand.followed);
+        rooms.filter(|room| self.deleted_rooms.contains_key(room))
+    }
+
+    /// Tells `me` of [these rooms](Self::gone_from). From now on it has them as
+    /// left.
     fn gone_rooms(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
-        let deleted: BTreeSet<RoomId> = self.deleted_rooms.keys().cloned().collect();
-        let Some(device) = self.device_mut(me) else {
-            return Vec::new();
-        };
-        let (gone, followed) = std::mem::take(&mut device.stand.followed)
-            .into_iter()
-            .partition::<BTreeSet<_>, _>(|room| deleted.contains(room));
-        device.stand.followed = followed;
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        let gone = device.into_iter().flat_map(|device| self.gone_from(device));
+        let gone: Vec<RoomId> = gone.cloned().collect();
+        for room in &gone {
+            self.have_as_left(room, me);
+        }
         gone.into_iter().map(|room_id| SyncItem::Gone { room_id }).collect()
+    }
+
+    /// The device `me` has the deleted `room` as left.
+    fn have_as_left(&mut self, room: &RoomId, me: &(UserId, DeviceId)) {
+        if let Some(device) = self.device_mut(me) {
+            device.stand.followed.remove(room);
+            device.joined_rooms.remove(room);
+        }
     }
 
     /// The accounts that are in or invited to an encrypted room of `rooms`.
@@ -1757,6 +1789,7 @@ impl Server {
         let EventEncryption::Decrypted {
             sender_device: Some(device),
             sender_master_key,
+            ..
         } = &mut event.encryption
         else {
             return;
@@ -1770,10 +1803,42 @@ impl Server {
         }
     }
 
-    /// `me` has asked for the identity of `user` or sent it something.
+    /// `me` has asked for the identity of `user` or sent it something. It
+    /// can tell by now who sent it the keys that it has from that account.
     fn acquaint(&mut self, me: &(UserId, DeviceId), user: &UserId) {
-        if let Some(device) = self.device_mut(me) {
-            device.acquainted.insert(user.clone());
+        if self.withheld_identities.contains(user) {
+            return;
+        }
+        let is_new = self
+            .device_mut(me)
+            .is_some_and(|device| device.acquainted.insert(user.clone()));
+        if !is_new {
+            return;
+        }
+        let by_user = |room: &Room| -> BTreeSet<usize> {
+            let theirs = room.timeline.iter().filter(|event| event.sender == *user);
+            theirs
+                .filter_map(|event| Some(event.megolm.as_ref()?.session))
+                .filter(|&session| room.sessions[session].holders.contains_key(me))
+                .collect()
+        };
+        let sessions = self.rooms.iter().map(|(id, room)| (id.clone(), by_user(room)));
+        let sessions: Vec<(RoomId, BTreeSet<usize>)> = sessions.collect();
+        for (room, sessions) in sessions {
+            self.tell_of_keys(me, &room, sessions);
+        }
+    }
+
+    /// Whoever listens at `device` hears of the keys of `sessions` in `room`,
+    /// by their positions ([`MatrixGateway::room_keys`]).
+    fn tell_of_keys(&mut self, device: &(UserId, DeviceId), room: &RoomId, sessions: impl IntoIterator<Item = usize>) {
+        let there = self.rooms.get(room).map_or(&[][..], |room| &room.sessions);
+        let keys = sessions.into_iter().filter_map(|position| there.get(position));
+        let keys: Vec<(RoomId, RoomKeyId)> = keys
+            .map(|session| (room.clone(), RoomKeyId::new(session.id())))
+            .collect();
+        if let Some(device) = self.device_mut(device).filter(|_| !keys.is_empty()) {
+            device.room_keys.send(&keys);
         }
     }
 
@@ -1828,7 +1893,7 @@ impl Server {
                 _ => None,
             })
         };
-        let brought = if device.stand.followed.contains(room) {
+        let brought = if device.joined_rooms.contains(room) {
             waiting().unwrap_or(known.timeline.len())
         } else {
             device.left_rooms.get(room).copied().unwrap_or(0)
@@ -2089,21 +2154,22 @@ impl Server {
     /// `device` joins `room` it was invited to: as the SDK does, it takes a
     /// key bundle from the account that invited it, if a sync has shown it
     /// the invite (so it knows who that was).
-    fn take_key_bundle(&mut self, room: &RoomId, device: &(UserId, DeviceId)) -> Result<()> {
+    fn take_key_bundle(&mut self, room_id: &RoomId, device: &(UserId, DeviceId)) -> Result<()> {
         let key = ("m.room.member".to_owned(), device.0.as_str().to_owned());
-        let inviter = match self.room(room)?.state.get(&key) {
+        let inviter = match self.room(room_id)?.state.get(&key) {
             Some(entry) if entry.content["membership"] == "invite" => entry.sender.clone(),
             _ => return Ok(()),
         };
-        if self.is_waiting(device, room) {
+        if self.is_waiting(device, room_id) {
             return Ok(());
         }
         let now = self.clock.now();
-        let room = self.room_mut(room)?;
+        let room = self.room_mut(room_id)?;
         let (taken, kept): (Vec<KeyBundle>, Vec<KeyBundle>) = std::mem::take(&mut room.bundles)
             .into_iter()
             .partition(|b| b.inviter == inviter && b.invitee == device.0 && b.devices.contains(&device.1));
         room.bundles = kept;
+        let mut got = BTreeSet::new();
         for bundle in taken {
             for (position, first) in bundle.sessions {
                 let session = &mut room.sessions[position];
@@ -2111,8 +2177,10 @@ impl Server {
                 *held = (*held).min(first);
                 let seen = session.seen.entry(device.clone()).or_insert(now);
                 *seen = (*seen).max(now);
+                got.insert(position);
             }
         }
+        self.tell_of_keys(device, room_id, got);
         Ok(())
     }
 
@@ -2265,6 +2333,7 @@ impl FakeMatrix {
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
                 names_are_fixed: false,
+                withheld_identities: BTreeSet::new(),
             })),
             changed: Arc::default(),
         }
@@ -2385,6 +2454,18 @@ impl FakeMatrix {
         self.lock().gaps_refused += 1;
     }
 
+    /// Test control: what `user` has asked for so far of what was missing of
+    /// `room` ([`MatrixGateway::fill_gap`]): for each request the events that it
+    /// went over, the oldest first, whether or not the account gets to see
+    /// them.
+    pub fn pages_of(&self, room: &RoomId, user: &UserId) -> Result<Vec<Vec<EventId>>> {
+        let server = self.lock();
+        let room = server.room(room)?;
+        let pages = room.pages.iter().filter(|(asked_by, _)| asked_by == user);
+        let events = |page: &Range<usize>| room.timeline[page.clone()].iter().map(|event| event.event_id.clone());
+        Ok(pages.map(|(_, page)| events(page).collect()).collect())
+    }
+
     /// Test control: `user` is like an account of another server that has
     /// nobody in the rooms `user` knocks on or is invited to: that server
     /// does not see the answer to a knock, so no sync tells `user` when one
@@ -2417,6 +2498,42 @@ impl FakeMatrix {
     pub fn withhold_room_keys(&self, room: &RoomId, user: &UserId) -> Result<()> {
         self.lock().room_mut(room)?.withheld.insert(user.clone());
         Ok(())
+    }
+
+    /// Test control: from now on the room keys of `room` are on their way to
+    /// the devices of `user` until [`Self::deliver_room_keys`], while its
+    /// messages come at once.
+    pub fn delay_room_keys(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        self.lock().room_mut(room)?.late.entry(user.clone()).or_default();
+        Ok(())
+    }
+
+    /// Test control: the room keys that are on their way to the devices of
+    /// `user` arrive ([`Self::delay_room_keys`]), and the later ones come in
+    /// time again.
+    pub fn deliver_room_keys(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        let mut server = self.lock();
+        let there = server.room_mut(room)?;
+        for ((device, position), first) in there.late.remove(user).unwrap_or_default() {
+            let device = (user.clone(), device);
+            server.room_mut(room)?.sessions[position]
+                .holders
+                .insert(device.clone(), first);
+            server.tell_of_keys(&device, room, [position]);
+        }
+        Ok(())
+    }
+
+    /// Test control: as long as the identity of `user` is `withheld`, the
+    /// server does not answer when a device asks for it. A device that does
+    /// not know it yet cannot tell who signed the devices of `user`.
+    pub fn withhold_identity(&self, user: &UserId, withheld: bool) {
+        let withheld_identities = &mut self.lock().withheld_identities;
+        if withheld {
+            withheld_identities.insert(user.clone());
+        } else {
+            withheld_identities.remove(user);
+        }
     }
 
     /// Test control: the server replaces the cross-signing identity and the
@@ -2717,12 +2834,40 @@ impl FakeMatrix {
             index: 0,
             sender_device: claimed.device_id.clone(),
         };
+        for device in &devices {
+            server.tell_of_keys(device, room, [megolm.session]);
+        }
         let event = Outgoing {
             event_type,
             state_key: None,
             content,
         };
         server.store_event(room, &claimed.user_id, event, Some(megolm), &devices)
+    }
+
+    /// Test control: shows the message `event` of `room` once more, as
+    /// another event, as a dishonest server can with what it has seen.
+    /// Returns the ID of that.
+    pub fn replay_message(&self, room: &RoomId, event: &EventId) -> Result<EventId> {
+        let mut server = self.lock();
+        let devices = server.devices_in(room)?;
+        let there = server.room(room)?;
+        let position = there.positions.get(event).ok_or_else(|| not_found("event not found"))?;
+        let StoredEvent {
+            sender,
+            event_type,
+            content,
+            megolm,
+            ..
+        } = &there.timeline[*position];
+        let (sender, event_type) = (sender.clone(), event_type.clone());
+        let (content, megolm) = (content.clone(), megolm.clone());
+        let again = Outgoing {
+            event_type: &event_type,
+            state_key: None,
+            content,
+        };
+        server.store_event(room, &sender, again, megolm, &devices)
     }
 }
 
@@ -3083,10 +3228,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         if server.deleted_rooms.contains_key(room) {
-            // From now on the device has the room as left.
-            if let Some(device) = server.device_mut(&holder) {
-                device.stand.followed.remove(room);
-            }
+            server.have_as_left(room, &holder);
             return Ok(());
         }
         let (me, _) = holder;
@@ -3202,6 +3344,45 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(found)
     }
 
+    async fn look_again(&self, event: &RoomEvent) -> Result<RoomEvent> {
+        let mut server = self.server.lock();
+        let me = self.me(&server)?;
+        if !server.knows_room(&event.room_id, &me.0, &me.1) {
+            return Err(not_found("the room is not known here"));
+        }
+        let room = server.room(&event.room_id)?;
+        let position = room.positions.get(&event.event_id).copied();
+        // Of a deleted message the fake has nothing left to open.
+        let position = position.filter(|&position| !room.is_deleted(position));
+        let Some(position) = position.filter(|_| event.encryption != EventEncryption::Plain) else {
+            return Ok(event.clone());
+        };
+        let mut now = room.event_for(&event.room_id, position, &me);
+        server.name_sender(&me, &mut now);
+        let EventEncryption::Decrypted { sender_master_key, .. } = &now.encryption else {
+            return Ok(event.clone());
+        };
+        if event.encryption == EventEncryption::UnableToDecrypt {
+            server.room_mut(&event.room_id)?.note_seen(&event.event_id, &me);
+            return Ok(now);
+        }
+        let encryption = if sender_master_key.is_some() {
+            now.encryption
+        } else {
+            event.encryption.clone()
+        };
+        Ok(RoomEvent {
+            encryption,
+            ..event.clone()
+        })
+    }
+
+    fn room_keys(&self) -> BoxStream<'static, Vec<(RoomId, RoomKeyId)>> {
+        let mut server = self.server.lock();
+        let device = self.me(&server).ok().and_then(|me| server.device_mut(&me));
+        device.map_or_else(|| stream::pending().boxed(), |device| device.room_keys.subscribe([]))
+    }
+
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
         let rule = self.lock().key_rules.get(room).cloned();
         let mut server = self.server.lock();
@@ -3220,6 +3401,7 @@ impl MatrixGateway for FakeMatrixClient {
         // As Synapse, which counts events that it then leaves out because
         // the account may not see them, and those that were deleted.
         let first = gap.end.saturating_sub(limit.clamp(1, 1000)).max(gap.first);
+        server.room_mut(room)?.pages.push((me.0.clone(), first..gap.end));
         let asked = server.room(room)?;
         let seen: Vec<usize> = (first..gap.end)
             .filter(|position| asked.visible_to(&me.0, *position) && !asked.is_deleted(*position))
@@ -3235,8 +3417,21 @@ impl MatrixGateway for FakeMatrixClient {
         if let Some(KeyRule::Direct { peer, .. }) = rule {
             events.retain(|event| event.sender == me.0 || event.sender == peer);
         }
-        let left = (gap.first < first).then(|| Gap { end: first, ..gap }.to_text());
+        // As Synapse, which says that there is no more only once nothing
+        // comes. Before the creation of the room there is nothing.
+        let is_all = first == gap.end || seen.first() == Some(&0);
+        let left = (!is_all).then(|| Gap { end: first, ..gap }.to_text());
         Ok(GapPage { events, left })
+    }
+
+    fn join_gaps(&self, earlier: &TimelineGap, later: &TimelineGap) -> Option<TimelineGap> {
+        let (earlier, later) = (Gap::from_text(earlier)?, Gap::from_text(later)?);
+        let both = Gap {
+            refused: earlier.refused.min(later.refused),
+            first: earlier.first,
+            end: later.end,
+        };
+        Some(both.to_text())
     }
 
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>> {
@@ -3398,6 +3593,12 @@ impl MatrixGateway for FakeMatrixClient {
             return Err(UsirError::invalid_input(
                 "change membership with invite, join and leave",
             ));
+        }
+        // A state that is there already makes no new event, as on Synapse.
+        let key = (event.event_type.clone(), event.state_key.clone());
+        let same = server.room(room)?.state.get(&key);
+        if let Some(same) = same.filter(|same| same.sender == me && same.content == event.content) {
+            return Ok(same.event_id.clone());
         }
         if event.event_type == "m.room.encryption" {
             server.room_mut(room)?.encrypted = true;
@@ -4302,6 +4503,10 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .forge_message(room, &target(claimed), "m.room.message", content)
             .expect("an encrypted room")
+    }
+
+    async fn replay_message(&self, _sender: &conformance::TestAccount, room: &RoomId, event: &EventId) -> EventId {
+        self.server.replay_message(room, event).expect("the message exists")
     }
 
     async fn delete_room(&self, _member: &conformance::TestAccount, room: &RoomId) {

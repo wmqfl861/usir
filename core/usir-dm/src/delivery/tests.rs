@@ -6,10 +6,10 @@
 
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
-use usir_types::EventId;
 use usir_types::archive::TimelineNote;
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::transport::MAX_FRAME_LEN;
+use usir_types::{EventId, RoomKeyId};
 
 use super::*;
 use crate::frame::{self, Gap, Msg, MsgKind, Recall};
@@ -71,6 +71,7 @@ fn room_event(content: Value, event_id: &str, device: &str) -> RoomEvent {
         encryption: EventEncryption::Decrypted {
             sender_device: Some(DeviceId::new(device)),
             sender_master_key: None,
+            room_key: RoomKeyId::new("session"),
         },
         replaces: None,
     }

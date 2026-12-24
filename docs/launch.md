@@ -41,7 +41,11 @@
 6. **短信服务商。** 能向中国大陆发验证码的，要报备签名和模板，要营业执照（[报告 13](verification/13-sms-mainland.md) 的“服务商的报备要求”）。另备三家运营商的测试卡，量到达率。
 7. **发信的服务**，给邮箱注册的人发验证码；缺安全更新、有新的举报时，也由它给你们写信。在域名的 DNS 里加上它要的 SPF 和 DKIM，不然验证码会进垃圾箱。
 8. **三篇正文：** 使用规则、隐私说明、封号的理由和申诉，中英文都要，还有一个收申诉的邮箱。隐私说明必须写到的在[要点](privacy/points.md)里。没有隐私说明，两个商店都不收，谷歌的品牌验证也过不了。
-9. **儿童安全标准。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，还要指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。正文由项目方给，放在官网上。
+9. **儿童安全标准。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，还要指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。官网上有写好的草稿（`web/site/content/` 的 `zh/child-safety.md` 和 `en/child-safety.md`），怎样举报、收到以后能做什么都照 App 和后台现在的样子写了，请项目方看过，再定下面几样，最好和法律意见一起问：
+   - 不允许的几条要不要改；
+   - 多快处理；
+   - 核实以后向哪个机构报告。谷歌要求有这样的流程，报给美国的 NCMEC 或者当地的机构（[同一条规定的全文](https://support.google.com/googleplay/android-developer/answer/9878809)），看运营主体在哪里；
+   - 联系人是谁，用哪个邮箱。谷歌有事也找他，他要说得清怎样处理这类内容。
 10. **在法国上架要的加密申报。** U社 用的加密算法不是手机系统自带的，苹果要看法国的申报文件（[苹果的说明](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)）。先不在法国上架，就不用办。
 
 ## 步骤
@@ -122,10 +126,10 @@ WP9、WP1、WP10 和集成值守改，项目方签名、升级。**在任何人�
 
 项目方给正文，WP10 放上去。
 
-- 三篇正文合并进 `web/site/content/`，去掉 `draft`。不用等服务器的下一版：把仓库取到官方服务器上（`git clone https://github.com/wmqfl861/usir`），运行 `sudo /opt/usir/bin/publish-site --text usir/web/site/content`（[官网](../server/deploy/README.md#官网)）。
+- 三篇正文和儿童安全标准合并进 `web/site/content/`，去掉 `draft`。不用等服务器的下一版：把仓库取到官方服务器上（`git clone https://github.com/wmqfl861/usir`），运行 `sudo /opt/usir/bin/publish-site --text usir/web/site/content`（[官网](../server/deploy/README.md#官网)）。
 - 然后在 Google Cloud 里申请品牌验证，要先在 Search Console 里证明域名是自己的（[谷歌的说明](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)）。没有通过之前，用谷歌账号登录的人看到的是网址，不是 App 的名字。
 
-做完的样子：官网的使用规则、隐私说明和申诉三页上都没有“草稿”。
+做完的样子：官网的使用规则、隐私说明、申诉和儿童安全标准四页上都没有“草稿”。
 
 ### 第 8 步：在真的手机上走一遍
 
@@ -142,7 +146,7 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 
 ### 第 9 步：提交两个商店
 
-WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`。
+WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/privacy`，注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
 
 ### 第 10 步：开放注册
 

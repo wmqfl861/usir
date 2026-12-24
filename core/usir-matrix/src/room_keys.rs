@@ -2,9 +2,13 @@
 
 //! Room keys that leave this device other than to the devices of a room, and
 //! those that come from a file: the key of a reported message (ADR 0003),
-//! and every room key for a backup file (C7 `backup.md`).
+//! and every room key for a backup file (C7 `backup.md`). Also who hears of
+//! the room keys that this device gets.
+
+use std::sync::{Mutex, PoisonError};
 
 use futures::StreamExt;
+use futures::channel::mpsc;
 use futures::stream::{self, BoxStream};
 use hkdf::Hkdf;
 use matrix_sdk_base::BaseClient;
@@ -17,7 +21,7 @@ use serde_json::Value;
 use sha2::Sha256;
 use usir_types::crypto::RoomKeysImported;
 use usir_types::matrix::codes;
-use usir_types::{ErrorKind, Result, SecretBytes, UsirError};
+use usir_types::{ErrorKind, Result, RoomId, RoomKeyId, SecretBytes, UsirError};
 use zeroize::Zeroizing;
 
 use crate::history;
@@ -28,6 +32,47 @@ use crate::recovery::store_error;
 const INDEX: std::ops::Range<usize> = 1..5;
 const RATCHET: std::ops::Range<usize> = 5..133;
 const PUBLIC_KEY: std::ops::RangeFrom<usize> = 133..;
+
+/// Room keys with their rooms.
+type Keys = Vec<(RoomId, RoomKeyId)>;
+
+/// Who wants to hear of the room keys that this device gets, and of those of
+/// which it has learned whose they are
+/// ([`usir_types::MatrixGateway::room_keys`]).
+///
+/// [`crate::stores::KeyRuleCryptoStore`] tells them, because matrix-sdk stores
+/// a key in both cases. It has such a stream too, but that one leaves out what
+/// a slow reader has not read in time.
+#[derive(Default)]
+pub(crate) struct Arrivals(Mutex<Vec<mpsc::UnboundedSender<Keys>>>);
+
+impl Arrivals {
+    pub(crate) fn subscribe(&self) -> BoxStream<'static, Keys> {
+        let (listener, keys) = mpsc::unbounded();
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(listener);
+        keys.boxed()
+    }
+
+    /// The keys `keys` are stored.
+    pub(crate) fn tell(&self, keys: &Keys) {
+        if keys.is_empty() {
+            return;
+        }
+        let mut listeners = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        listeners.retain(|listener| listener.unbounded_send(keys.clone()).is_ok());
+    }
+}
+
+/// What [`Arrivals::tell`] tells of `sessions`.
+pub(crate) fn names(sessions: &[InboundGroupSession]) -> Keys {
+    let name = |session: &InboundGroupSession| {
+        (
+            RoomId::new(session.room_id().as_str()),
+            RoomKeyId::new(session.session_id()),
+        )
+    };
+    sessions.iter().map(name).collect()
+}
 
 /// Whether `session_id` is the ID of the session with the key `session_key`:
 /// the public key that signs its messages, in unpadded base64.

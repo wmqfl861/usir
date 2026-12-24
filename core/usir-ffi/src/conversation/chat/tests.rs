@@ -141,7 +141,7 @@ fn messages(items: &[TimelineItem]) -> Vec<&MessageView> {
 
 #[tokio::test]
 async fn what_the_two_say_shows_on_both_phones() {
-    use MessageAction::{Forward, Quote as Answer, Recall};
+    use MessageAction::{Forward, Quote as Answer, Recall, Report};
     let two = Two::talk().await;
     let [(hers, mut on_hers), (his, mut on_his)] = two.opened().await;
     // The note of the request is the first message.
@@ -181,7 +181,7 @@ async fn what_the_two_say_shows_on_both_phones() {
         sender: from_her,
         outgoing: false,
         sending: None,
-        actions: vec![Answer, Forward],
+        actions: vec![Answer, Forward, Report],
         ..expected
     };
     assert_eq!(*messages(&items)[0], came);
@@ -558,13 +558,13 @@ fn the_app_says_how_far_a_message_is() {
 
 #[test]
 fn the_app_offers_what_the_user_can_do_with_a_message() {
-    use MessageAction::{AllowServer, Forward, Quote as Answer, Recall, SendNow};
+    use MessageAction::{AllowServer, Forward, Quote as Answer, Recall, Report, SendNow};
     let failed = SendState::Failed {
         error: UsirError::unsupported(""),
     };
     let gone = [Answer, Forward, Recall];
     for (sending, may) in [
-        (None, &[Answer, Forward][..]),
+        (None, &[Answer, Forward, Report][..]),
         (Some(SendState::Sent), &gone),
         (Some(SendState::Delivered), &gone),
         (Some(SendState::NotReceived), &gone),
@@ -584,7 +584,7 @@ fn the_app_offers_what_the_user_can_do_with_a_message() {
         assert_eq!(offered(&text("Hi"), false), without(&[Answer, SendNow]), "{sending:?}");
         // Nobody knows what one from a later version says.
         let unknown = offered(&MessageContent::Unknown, true);
-        assert_eq!(unknown, without(&[Answer, Forward]), "{sending:?}");
+        assert_eq!(unknown, without(&[Answer, Forward, Report]), "{sending:?}");
         let by = crate::api::conversation::RecalledBy::Sender;
         assert_eq!(offered(&MessageContent::Recalled { by }, true), []);
     }

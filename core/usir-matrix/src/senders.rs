@@ -41,7 +41,19 @@ impl Senders {
             });
             sessions.map(|session_id| (*room, session_id))
         });
-        let decrypted: HashSet<(&MatrixRoomId, &str)> = decrypted.collect();
+        Self::of_keys(store, decrypted.collect(), to_device).await
+    }
+
+    /// Who sent this device the key `session_id` of `room`.
+    pub(crate) async fn of_key(store: &DynCryptoStore, room: &MatrixRoomId, session_id: &str) -> Result<Self> {
+        Self::of_keys(store, HashSet::from([(room, session_id)]), &[]).await
+    }
+
+    async fn of_keys(
+        store: &DynCryptoStore,
+        decrypted: HashSet<(&MatrixRoomId, &str)>,
+        to_device: &[ProcessedToDeviceEvent],
+    ) -> Result<Self> {
         let mut sessions = HashMap::new();
         for (room, session_id) in decrypted {
             let session = store

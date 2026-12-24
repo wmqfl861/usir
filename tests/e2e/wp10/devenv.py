@@ -469,6 +469,48 @@ def admin_session(server, base):
     raise SystemExit("set-up step failed: admin session: no cookie")
 
 
+def handed_to(base, cookie, source_report_id, tries=60):
+    """The copy that a server has of another one's report, waiting for the hand-over; None
+    when none came."""
+    for _ in range(tries):
+        st, res = req(base, "GET", ADMIN + "/reports?origin=inbound", cookie=cookie)
+        for item in res.get("items", []) if st == 200 else []:
+            path = f"{ADMIN}/reports/{item['report_id']}"
+            st2, res2 = req(base, "GET", path, cookie=cookie)
+            if st2 == 200 and res2["report"].get("source_report_id") == source_report_id:
+                return res2["report"]
+        time.sleep(0.5)
+    return None
+
+
+def directory_rows(table):
+    """The rows of a table of the directory's database, one JSON object a line."""
+    return psql(
+        "directory-db",
+        "directory",
+        "directory",
+        f"SELECT row_to_json(t)::text FROM {table} t",  # noqa: S608
+    )
+
+
+def in_directory_queue(source_report_ids, tries=60):
+    """The directory's queued reports with these IDs on the servers they come from, once
+    all are there."""
+    found = {}
+    for _ in range(tries):
+        found = {}
+        for line in directory_rows("reports").splitlines():
+            line = line.strip()
+            if line.startswith("{"):
+                row = json.loads(line)
+                if row["source_report_id"] in source_report_ids:
+                    found[row["source_report_id"]] = row
+        if len(found) == len(source_report_ids):
+            break
+        time.sleep(0.5)
+    return found
+
+
 def megolm_session(room_id, contents):
     """A new Megolm session with one message per content, a plain text for a string,
     made in the hs1 container (megolm_sender.py; the container has ``cryptography``).

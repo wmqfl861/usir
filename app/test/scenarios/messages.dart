@@ -2,9 +2,9 @@
 
 // What people do with messages in the conversation that is open, one step of
 // one of them at a time: write one, find what somebody else wrote, answer it,
-// take one back. Private chats and channels have the same page. Run against
-// the mock core (test/) and by two people on two real servers
-// (integration_test/).
+// take one back, begin to report one (the rest is in reports.dart). Private
+// chats and channels have the same page. Run against the mock core (test/) and
+// by two people on two real servers (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,6 +79,18 @@ Future<void> takeMessageBack(WidgetTester tester, String text) async {
 /// Finds the [line] that stands in the place of a message that was taken back.
 Future<void> findTakenBack(WidgetTester tester, {required String line}) async {
   await pumpUntilFound(tester, find.text(line));
+  await tester.pumpAndSettle();
+}
+
+/// Begins to report the message [text] of somebody else.
+Future<void> startToReport(WidgetTester tester, String text) =>
+    _choose(tester, text, Icons.flag_outlined);
+
+/// Picks the message [text] in the conversation that is open for that.
+Future<void> pickMessage(WidgetTester tester, String text) async {
+  await findMessage(tester, text);
+  // All of its row takes the tap there.
+  await tester.tapAt(tester.getCenter(_bubble(text)));
   await tester.pumpAndSettle();
 }
 

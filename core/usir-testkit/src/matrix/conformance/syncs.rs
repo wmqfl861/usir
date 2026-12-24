@@ -240,6 +240,31 @@ pub async fn an_unstored_first_sync_comes_again(harness: &dyn MatrixHarness) {
     }
 }
 
+/// The state of its rooms a device has as soon as a sync has brought it. An
+/// app that ended before it stored anything finds it there when it is opened
+/// again, also without a network.
+pub async fn the_state_of_rooms_outlives_an_unstored_sync(harness: &dyn MatrixHarness) {
+    let alice = harness.new_account().await;
+    let topic = |text: &str| StateEvent::new("m.room.topic", json!({ "topic": text }));
+    let room = plain_room(&alice, vec![topic("before")]).await;
+    let phone = harness.new_device(&alice).await;
+    first_items_of(harness, &phone, &room).await;
+    let known = async |phone: &TestAccount| {
+        let topics = phone.matrix.state_events(&room, "m.room.topic").await;
+        let topics = topics.expect("the state events of the room");
+        let texts: Vec<Value> = topics.iter().map(|event| event.content["topic"].clone()).collect();
+        let creation = phone.matrix.room_creation(&room).await.expect("proven");
+        (texts, creation.map(|creation| creation.creator))
+    };
+    let brought = (vec![json!("before")], Some(alice.user_id.clone()));
+    assert_eq!(known(&phone).await, brought);
+
+    let phone = harness.reopen(phone).await;
+    let changed = alice.matrix.send_state(&room, topic("after")).await;
+    changed.expect("send state");
+    assert_eq!(known(&phone).await, brought, "as of the last sync");
+}
+
 /// Whoever subscribes after a sync can be given what it brought.
 pub async fn syncs_can_be_given_out_once_more(harness: &dyn MatrixHarness) {
     let alice = harness.new_account().await;
