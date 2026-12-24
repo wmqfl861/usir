@@ -105,8 +105,8 @@ jobs:
           retention-days: 30
 
   sign:
-    # app/release/app_release.py looks for this name.
-    name: sign
+    # app/release/app_release.py looks for "sign", and passes over the trials.
+    name: ${{ inputs.trial && 'sign (trial)' || 'sign' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -121,6 +121,7 @@ jobs:
           path: ${{ runner.temp }}/unsigned
       - name: sign
         env:
+          NAME: usir-${{ needs.build.outputs.version }}
           SUMS: ${{ needs.build.outputs.sums }}
           ANDROID_APP_KEY: ${{ secrets.ANDROID_APP_KEY }}
           ANDROID_APP_KEY_PASSWORD: ${{ secrets.ANDROID_APP_KEY_PASSWORD }}
@@ -128,7 +129,8 @@ jobs:
           ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
         run: |
           (cd "$RUNNER_TEMP/unsigned" && sha256sum --check --strict <<<"$SUMS")
-          app/android/sign_release.sh ${{ inputs.trial && '--trial' || '' }} "$RUNNER_TEMP/signed" "$RUNNER_TEMP"/unsigned/*
+          app/android/sign_release.sh ${{ inputs.trial && '--trial' || '' }} "$RUNNER_TEMP/signed" \
+            "$RUNNER_TEMP/unsigned/$NAME.apk" "$RUNNER_TEMP/unsigned/$NAME.aab"
       - uses: actions/upload-artifact@v6
         with:
           name: signed

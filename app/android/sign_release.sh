@@ -60,7 +60,7 @@ fi
 # certificate <keytool's way to name what has it>...: its SHA-256, as AA:BB:...
 certificate() {
   local printed
-  printed="$(keytool "$@")"
+  printed="$(keytool "$@")" || fail "keytool $*: ${printed%%$'\n'*}"
   sed -n 's/^.*SHA256: \([0-9A-F:]*\)$/\1/p' <<<"$printed" | sort -u
 }
 app="$(certificate -list -v -keystore "$work/ANDROID_APP_KEY" -storepass:env ANDROID_APP_KEY_PASSWORD -alias usir)"
@@ -71,6 +71,8 @@ echo "the one for uploads: $upload"
 
 for package in "$@"; do
   name="$(basename "$package")"
+  # It goes into the line at the end, which has to say one thing only.
+  [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || fail "$(printf 'a package has a strange name: %q' "$name")"
   out="$signed/$name"
   case "$name" in
     *.apk)

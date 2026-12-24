@@ -40,13 +40,17 @@ App 的一版怎样从 `main` 变成签过名的安装包。为什么这样做�
 ## 每一版
 
 1. **WP9 开 PR**：`app/pubspec.yaml` 的 `version` 加大，`+` 后面的数也要加大；`release.json` 写上这一版的说明，中英文都要，各不超过 500 个字。合并。
-2. **集成值守触发流水线**，在 `main` 上：
+2. **集成值守触发流水线**，在 `main` 上，等这个提交的检查和手机编译（mobile-build）都通过了以后：
 
    ```sh
    gh api -X POST repos/wmqfl861/usir/actions/workflows/app-release.yml/dispatches -f ref=main -F 'inputs[trial]=false'
    ```
-3. **安全评审看过上一版以来的改动**：`git log -p app-v<上一版>..origin/main -- app core contracts`。
-4. **项目方批准签名。** GitHub 发邮件，也可以在这次运行的页面上按 Review deployments。签好以后，安装包和还没有签名的 `release.json` 放在发布页 `app-v<版本>` 上，标着 Pre-release。
+3. **安全评审看过上一版以来的改动**，从上一版看到这次运行的那个提交，看完在自己的线程里写下是哪个提交：
+
+   ```sh
+   git log -p app-v<上一版>..<提交> -- .github/workflows/app-release.yml app core contracts tools
+   ```
+4. **项目方批准签名。** GitHub 发邮件，也可以在这次运行的页面上按 Review deployments。批准之前核对：这次运行的页面上写的提交，就是安全评审写下的那一个。签好以后，安装包和还没有签名的 `release.json` 放在发布页 `app-v<版本>` 上，标着 Pre-release。
 5. **集成值守和安全评审各自核对**：`git fetch --tags origin main && python3 app/release/app_release.py check <版本>`。集成值守把它给出的一行发给项目方，安全评审在自己的线程里写下核对码。
 6. **项目方签清单**，照[每次发布：签名](../../tools/release/README.md#每次发布签名约两分钟)，打开签安卓版本的密钥。
 7. **放上官网**：把签好的一行存成 `release.json`，和发布页上的 `usir-<版本>.apk` 一起放到官方服务器上，运行 `sudo /opt/usir/bin/publish-site --android-release release.json --android-package usir-<版本>.apk`。官网先核对签名、摘要和证书，不对就不放。装着官网版的手机一天之内看到更新。

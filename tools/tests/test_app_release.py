@@ -4,6 +4,7 @@ what is compared before somebody signs it."""
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -208,9 +209,12 @@ def test_the_website_does_not_go_back(repo, signed, monkeypatch):
 
 
 class GitHub:
-    """What ``gh`` answers about a release, its run and the log of its job with the keys."""
+    """What ``gh`` answers about a release, its run and the log of its job with the keys. Somebody
+    has made a trial with the same commit since."""
 
     def __init__(self, repo, versions):
+        workflow = yaml.safe_load((REPO / f".github/workflows/{app_release.WORKFLOW}").read_text())
+        self.of_a_trial, self.of_a_release = re.findall("'([^']+)'", workflow["jobs"]["sign"]["name"])
         self.commit = repo.git("rev-parse", "HEAD")
         self.page = versions
         self.log = [f"signed usir-1.0.0.aab {'1' * 64} 99 bytes"]
@@ -225,9 +229,11 @@ class GitHub:
         if "release download app-v1.0.0" in asked:
             return json.dumps(self.page)
         if asked.endswith(f"runs?branch=main&status=success&head_sha={self.commit}"):
-            return json.dumps({"workflow_runs": [{"id": 5}]})
+            return json.dumps({"workflow_runs": [{"id": 8}, {"id": 5}]})
+        if asked.endswith("/runs/8/jobs"):
+            return json.dumps({"jobs": [{"id": 9, "name": self.of_a_trial}]})
         if asked.endswith("/runs/5/jobs"):
-            return json.dumps({"jobs": [{"id": 6, "name": "build"}, {"id": 7, "name": "sign"}]})
+            return json.dumps({"jobs": [{"id": 6, "name": "build"}, {"id": 7, "name": self.of_a_release}]})
         assert asked.endswith("/jobs/7/logs"), asked
         return "\n".join(f"2026-12-24T06:00:00.0000000Z {line}" for line in ["sign", *self.log, "done"])
 

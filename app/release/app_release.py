@@ -43,6 +43,9 @@ WORKFLOW = "app-release.yml"
 PUBSPEC = "app/pubspec.yaml"
 ABOUT = "app/release/release.json"
 CONSTANTS = "contracts/constants.yaml"
+#: What is looked through before a release is signed: the packages are made of it, and the
+#: pipeline that gets to see the keys and writes the log that this check goes by is made of it too.
+REVIEWED = (f".github/workflows/{WORKFLOW}", "app", "core", "contracts", "tools")
 #: What Google Play takes, the least of all places where these are shown.
 MAX_NOTES = 500
 
@@ -257,6 +260,7 @@ def signed_there(commit: str) -> dict[str, Signed]:
     for one in runs["workflow_runs"]:
         jobs = json.loads(run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{one['id']}/jobs"))["jobs"]
         for job in jobs:
+            # In a trial, whose keys are made up, it has another name.
             if job["name"] == "sign":
                 log = run("gh", "api", f"repos/{REPOSITORY}/actions/jobs/{job['id']}/logs")
                 lines = re.findall(r"^\S+ signed (\S+) ([0-9a-f]{64}) (\d+) bytes$", log, re.MULTILINE)
@@ -304,7 +308,7 @@ def check(name: str, now_ms: int) -> str:
     if last := newest(earlier):
         lines += [
             f"what has changed since {last}:",
-            f"    git log --oneline {last}..{tag} -- app core contracts",
+            f"    git log --oneline {last}..{tag} -- {' '.join(REVIEWED)}",
         ]
     return "\n".join([*lines, to_sign(found)])
 
