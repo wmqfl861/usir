@@ -415,16 +415,19 @@ jobs:
   # upgrades to the next release: about 12 minutes. The releases are signed, with keys
   # made for the run (tools/release/trial_release.py).
   # The second and the third machine have one core and 2 GB, the least
-  # server/deploy/README.md gives. All four systems that the script supports. On a
-  # failure the script prints the machines' logs itself.
+  # server/deploy/README.md gives. Among them the machines run all five systems that the
+  # script supports, two on arm64. On a failure the script prints the machines' logs itself.
   two-servers:
-    name: two servers (${{ matrix.systems }})
-    runs-on: ubuntu-24.04
+    name: two servers (${{ matrix.systems }}, ${{ matrix.machine }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        systems: ["ubuntu:24.04 ubuntu:22.04", "debian:13 debian:12"]
+        include:
+          - {systems: "ubuntu:26.04 ubuntu:24.04", machine: x86_64, runner: ubuntu-24.04}
+          - {systems: "debian:13 debian:12", machine: x86_64, runner: ubuntu-24.04}
+          - {systems: "ubuntu:26.04 ubuntu:22.04", machine: arm64, runner: ubuntu-24.04-arm}
     steps:
       - uses: actions/checkout@v6
       - name: pull Docker Hub images anonymously through mirror.gcr.io
