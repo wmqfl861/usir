@@ -75,15 +75,14 @@ impl Server {
     }
 
     /// Fails when this server has nothing of `user` and theirs does not answer
-    /// it, or is none that anybody knows. A server keeps the keys of whoever
-    /// is in a room with one of its own accounts.
+    /// it: also any whose name ends with `.invalid`, which none can have. A
+    /// server keeps the keys of whoever is in a room with one of its own
+    /// accounts.
     pub(super) fn has_answer_of(&self, user: &UserId) -> Result<()> {
-        let is_from_here = |user: &UserId| {
-            let has_its_name = user.server_name() == Some(self.name.as_str());
-            has_its_name && !self.unanswered.contains(user)
-        };
-        let own = || self.accounts.keys().filter(|account| is_from_here(account));
-        if is_from_here(user) || own().any(|account| self.are_together(account, user)) {
+        let is_nowhere = |user: &UserId| user.server_name().is_some_and(|name| name.ends_with(".invalid"));
+        let is_out_of_reach = |user: &UserId| self.unanswered.contains(user) || is_nowhere(user);
+        let mut own = self.accounts.keys().filter(|account| !is_out_of_reach(account));
+        if !is_out_of_reach(user) || own.any(|account| self.are_together(account, user)) {
             return Ok(());
         }
         Err(UsirError::new(

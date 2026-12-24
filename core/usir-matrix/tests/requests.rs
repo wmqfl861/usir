@@ -30,7 +30,9 @@ use usir_types::matrix::{
     codes,
 };
 use usir_types::room_creation::created_room_id;
-use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError};
+use usir_types::{
+    CryptoGateway, DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError,
+};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;

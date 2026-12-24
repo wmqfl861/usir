@@ -1007,13 +1007,13 @@ pub async fn an_account_whose_server_does_not_answer_is_unknown(harness: &dyn Ma
     unknown(alice.crypto.fetch_peer_cross_signing(&bob).await.expect_err("fetched"));
     unknown(alice.crypto.peer_cross_signing(&bob).await.expect_err("an identity"));
     unknown(alice.matrix.devices(&bob).await.expect_err("devices"));
-    let phone = DeviceTarget {
+    let phone = [DeviceTarget {
         user_id: bob.clone(),
         device_id: DeviceId::new("PHONE"),
-    };
+    }];
     let sent = alice
         .matrix
-        .send_to_device("org.usir.test.note", &[phone], &key, json!({}));
+        .send_to_device("org.usir.test.note", &phone, &key, json!({}));
     unknown(sent.await.expect_err("sent to a phone"));
 
     let chat = encrypted_room(harness, &alice, &[]).await;
@@ -1029,9 +1029,7 @@ pub async fn an_account_whose_server_does_not_answer_is_unknown(harness: &dyn Ma
     let community = encrypted_room(harness, &alice, &[]).await;
     set_rule(harness, &alice, &community, its_own_space(&community)).await;
     let since = Timestamp::UNIX_EPOCH;
-    let invited = alice
-        .matrix
-        .invite_with_history(&community, &bob, since, Some(&key));
+    let invited = alice.matrix.invite_with_history(&community, &bob, since, Some(&key));
     unknown(invited.await.expect_err("invited"));
 
     // This server answers, and there is no such account on it.
