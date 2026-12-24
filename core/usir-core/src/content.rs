@@ -5,6 +5,10 @@
 //! it.
 
 use serde_json::Value;
+use usir_types::UserId;
+
+/// Whom a message mentions, for whatever notifies them.
+pub const MENTIONS: &str = "m.mentions";
 
 /// How many characters of a text a preview has. A line shows fewer.
 const PREVIEW_CHARS: usize = 200;
@@ -58,6 +62,18 @@ impl Preview {
             _ => Self::Unknown,
         }
     }
+}
+
+/// Whether a message mentions `user` by name.
+pub fn names(content: &Value, user: &UserId) -> bool {
+    let users = content[MENTIONS]["user_ids"].as_array();
+    users.is_some_and(|users| users.iter().any(|named| named.as_str() == Some(user.as_str())))
+}
+
+/// Whether a message mentions everyone. Only one of the owner or an admin
+/// does, whatever others write.
+pub fn names_everyone(content: &Value) -> bool {
+    content[MENTIONS]["room"] == true
 }
 
 /// Whether the app can show an image, by what its sender says about it: the

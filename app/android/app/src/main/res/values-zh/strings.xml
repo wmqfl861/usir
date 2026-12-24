@@ -3,6 +3,8 @@
     <string name="notice_channel_messages">消息</string>
     <string name="notice_new_message">有新消息</string>
     <string name="notice_nudge">叫你上线</string>
+    <string name="notice_mention">有人 @ 你</string>
+    <string name="notice_mention_by">%1$s @ 你</string>
     <string name="notice_image">[图片]</string>
     <string name="notice_voice">[语音]</string>
     <string name="notice_video">[视频]</string>

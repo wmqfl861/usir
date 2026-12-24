@@ -24,6 +24,12 @@ class Notice internal constructor(json: JSONObject) {
     /** Whether the user is to hear of the message at all. */
     val isNews: Boolean = json.getBoolean("is_news")
 
+    /** The number of unread messages for the app's icon; null when it stays as it is. */
+    val badge: Int? = if (json.has("badge")) json.getInt("badge") else null
+
+    /** For how many of them the notification stands. */
+    val number: Int = json.optInt("number")
+
     /** The language that the user has chosen for the app, as a tag; null follows the phone. */
     val language: String? = json.textOf("language")
 
@@ -35,6 +41,9 @@ class Notice internal constructor(json: JSONObject) {
 
     /** Who wrote the message, where [title] does not say it. */
     val sender: String? = json.textOf("sender")
+
+    /** Whether the message mentions the user. */
+    val mentionsMe: Boolean = json.getBoolean("mentions_me")
 
     /** What came: `message`, `nudge`, `text`, `image`, `voice`, `video` or `file`. */
     val kind: String = json.getString("kind")

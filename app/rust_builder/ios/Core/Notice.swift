@@ -12,6 +12,13 @@ public struct Notice: Decodable {
   /// message.
   public let outcome: String
 
+  /// Whether the user is to hear of the message at all.
+  public let isNews: Bool
+
+  /// The number of unread messages for the app's icon; nil when it stays as it
+  /// is.
+  public let badge: Int?
+
   /// The language that the user has chosen for the app, as a tag; nil follows
   /// the phone.
   public let language: String?
@@ -24,6 +31,9 @@ public struct Notice: Decodable {
 
   /// Who wrote the message, where `title` does not say it.
   public let sender: String?
+
+  /// Whether the message mentions the user.
+  public let mentionsMe: Bool
 
   /// What came: `message`, `nudge`, `text`, `image`, `voice`, `video` or
   /// `file`.
@@ -39,6 +49,8 @@ public struct Notice: Decodable {
     let limit = UInt32(max(0, limit) * 1000)
     let answer = usir_notice(try SharedStorage.location().path, room, event, limit)
     defer { usir_notice_free(answer) }
-    return try JSONDecoder().decode(Notice.self, from: Data(String(cString: answer).utf8))
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return try decoder.decode(Notice.self, from: Data(String(cString: answer).utf8))
   }
 }

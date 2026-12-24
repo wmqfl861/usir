@@ -10,8 +10,8 @@ some, or when the time that the phone gives for it is over. Then the phone looks
 come.
 
 For the notice itself the phone fetches the message. Here every message in the channel is the
-same text of the same member, whose name the phone does not know, and every one in the chat asks
-the user to come online.
+same text of the same member, whose name the phone does not know, and mentions the account when
+its ID begins with "$mention". Every one in the chat asks the user to come online.
 
 An emulator on this computer finds it at 10.0.2.2. The test brings the news and sees what the
 phone does:
@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 CHANNEL = "!channel:a.usir.test"
 CHAT = "!chat:a.usir.test"
+ANNA = "@anna:a.usir.test"
 CAROL = "@carol:a.usir.test"
 SYNC = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 NOTICES = "/_matrix/client/v3/notifications"
@@ -96,8 +97,10 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(404, {"errcode": "M_NOT_FOUND", "error": ""})
             return
         now = int(time.time() * 1000)
-        fields = {"event_id": event, "room_id": room, "origin_server_ts": now}
-        self.answer(200, MESSAGES[room] | fields)
+        message = MESSAGES[room] | {"event_id": event, "room_id": room, "origin_server_ts": now}
+        if event.startswith("$mention"):
+            message["content"] = message["content"] | {"m.mentions": {"user_ids": [ANNA]}}
+        self.answer(200, message)
 
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("Content-Length", 0)))

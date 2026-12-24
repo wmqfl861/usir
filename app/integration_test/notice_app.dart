@@ -3,7 +3,8 @@
 // An app that does nothing but notices, for tests/e2e/wp9/ios_notice.sh: the
 // app's own PhonePush, with an account on the mock core library. It writes
 // down what it hears, one line each, in the file heard.txt in the app's
-// directory for temporary files.
+// directory for temporary files. Every message that it hears of is one more
+// that the user has not read, until they open !away:usir.test.
 
 import 'dart:io';
 
@@ -29,7 +30,10 @@ void main() {
   );
   core.pushApi.onScreen.add('!seen:usir.test');
   final push = PhonePush(core);
-  push.tapped.listen((room) => _note('tapped $room'));
+  push.tapped.listen((room) {
+    _note('tapped $room');
+    if (room == '!away:usir.test') core.pushApi.unread.value = 0;
+  });
   push.problem.addListener(() => _note('problem ${push.problem.value?.name}'));
   core.pushApi.state().listen((state) => _note('way ${state.way}'));
   runApp(const ColoredBox(color: Color(0xFF2E7D32)));
@@ -39,6 +43,7 @@ class _Push extends MockPushApi {
   @override
   Future<bool> received({required String roomId, required String eventId}) {
     _note('signal $roomId');
+    if (!onScreen.contains(roomId)) unread.value++;
     return super.received(roomId: roomId, eventId: eventId);
   }
 }
