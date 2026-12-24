@@ -281,10 +281,9 @@ async fn a_backup_needs_the_account_at_hand() {
     let world = World::new();
     let dir = tempfile::tempdir().unwrap();
     let app = App::set_up(&world, ALICE).await;
-    let rest = app.online.rest();
-    rest.stop().await.unwrap();
+    let rests = app.online.resting.rest().await.unwrap();
     assert_eq!(app.why_no_backup().await, codes::CLOSED);
-    rest.go_on().await;
+    drop(rests);
 
     let path = dir.path().join("a.usir");
     let backup = app.online.for_backup().await.unwrap();

@@ -17,24 +17,37 @@
 //! The public part says that there is a key identity here, and whose. It is
 //! stored after the seed and deleted after it. So a seed alone is nobody's:
 //! the app was stopped before anybody could use it.
+//!
+//! While the user replaces the key, there are two seeds. The next one waits
+//! in the other of two places ([`Place`]), and what goes with it in the field
+//! `next` of the public part ([`Next`]). Once the server has taken it, writing
+//! the public part once makes it the current one ([`accept_next`]): at no
+//! moment do the two parts not belong together, and the phone may be locked.
+//! The field `unfinished` is there from that moment until the account has a
+//! new encryption identity as well ([`finish_replacing`]).
 
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
+use usir_types::error_codes::USIR_AUTH_KEY_CHAIN_FULL;
 use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, OwnKeyIdentity, codes};
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, UserId, UsirError};
+use usir_types::{ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, Timestamp, UserId, UsirError};
 
 use crate::account_id::{self, AccountIdError};
 use crate::canonical_json::{self, Object, Value};
+use crate::declaration::{self, DeclarationError};
 use crate::mnemonic::Language;
 use crate::own_chain::{self, OwnChain};
 use crate::seed::{IdentitySeed, SEED_BYTES};
 use crate::signed::has_fields;
+use crate::signing::PublicKey;
 use crate::{b64, contacts};
 
 /// The name of the public part in the platform's secure storage.
 pub(crate) const SECRET_NAME: &str = "identity.key";
 /// The name of the seed there.
 pub(crate) const SEED_NAME: &str = "identity.seed";
+/// The other place for a seed.
+pub(crate) const SECOND_SEED_NAME: &str = "identity.seed.2";
 
 /// In version 1 the seed was in front of the JSON. No phone of a user has it:
 /// that was before the first release.
@@ -43,6 +56,11 @@ const SEED_VERSION: u8 = 1;
 const FIELDS: [&str; 3] = ["chain", "key", "user_id"];
 const NEW: &str = "new";
 const NEW_FIELDS: [&str; 2] = ["backed_up", "language"];
+const NEXT: &str = "next";
+const NEXT_FIELDS: [&str; 4] = ["backed_up", "language", "statement", "submitted"];
+/// In which place the seed of the current key is, when that is the second.
+const SEED: &str = "seed";
+const UNFINISHED: &str = "unfinished";
 
 /// The public part of this device's key identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,15 +107,19 @@ pub(crate) struct New {
 }
 
 impl New {
-    fn to_json(self) -> Value {
-        Value::Object(Object::from([
+    fn to_fields(self) -> Object {
+        Object::from([
             ("backed_up".to_owned(), Value::Bool(self.backed_up)),
             ("language".to_owned(), Value::from(word_list(self.language).name())),
-        ]))
+        ])
     }
 
     fn from_json(json: &Value) -> Option<Self> {
         let object = json.as_object().filter(|object| has_fields(object, &NEW_FIELDS, &[]))?;
+        Self::from_fields(object)
+    }
+
+    fn from_fields(object: &Object) -> Option<Self> {
         let Value::Bool(backed_up) = *object.get("backed_up")? else {
             return None;
         };
@@ -106,6 +128,75 @@ impl New {
             .into_iter()
             .find(|language| word_list(*language).name() == name)?;
         Some(Self { language, backed_up })
+    }
+}
+
+/// The key that is about to replace the current one, without its seed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Next {
+    /// The chain up to this key. The current key has signed the last step, and
+    /// does so only once: what is sent again is the same.
+    pub(crate) chain: OwnChain,
+    pub(crate) new: New,
+    /// The server may have taken it. There is no way back then, and only the
+    /// server says which of the two keys counts.
+    pub(crate) submitted: bool,
+}
+
+impl Next {
+    fn to_json(&self) -> Value {
+        let mut object = self.new.to_fields();
+        let statement = self.chain.statements().last().expect("the step to this key");
+        object.insert("statement".to_owned(), statement.clone());
+        object.insert("submitted".to_owned(), Value::Bool(self.submitted));
+        Value::Object(object)
+    }
+
+    /// Reads what is to replace the current key of `own`.
+    fn from_json(json: &Value, own: &Own) -> Option<Self> {
+        let object = json
+            .as_object()
+            .filter(|object| has_fields(object, &NEXT_FIELDS, &[]))?;
+        let Value::Bool(submitted) = *object.get("submitted")? else {
+            return None;
+        };
+        let statement = object.get("statement")?;
+        let new_key = declaration::verify_rotation(statement).ok()?.new_key;
+        Some(Self {
+            chain: extended(own, statement, &new_key).ok()?,
+            new: New::from_fields(object)?,
+            submitted,
+        })
+    }
+}
+
+/// The chain of `own` with one step more, `statement`, to `new_key`.
+fn extended(own: &Own, statement: &Value, new_key: &PublicKey) -> std::result::Result<OwnChain, DeclarationError> {
+    let steps = own.chain.statements().iter().chain([statement]).cloned();
+    own_chain::verify_own_chain(&Value::Array(steps.collect()), own.user_id.as_str(), new_key)
+}
+
+/// Where the seed of a key is. The key that replaces another one is in the
+/// other place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    First,
+    Second,
+}
+
+impl Place {
+    fn name(self) -> &'static str {
+        match self {
+            Self::First => SEED_NAME,
+            Self::Second => SECOND_SEED_NAME,
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::First => Self::Second,
+            Self::Second => Self::First,
+        }
     }
 }
 
@@ -149,6 +240,38 @@ impl OwnKey {
         RecoveryPassphrase::new(std::mem::take(&mut *passphrase)).map(RecoverySecret::Passphrase)
     }
 
+    /// The same key identity with the key of `seed` in place of this one, which
+    /// signs that at `now`. The user is shown its words in `language` until
+    /// they have a backup.
+    ///
+    /// Fails with [`USIR_AUTH_KEY_CHAIN_FULL`] when the key was replaced as
+    /// often as that can be.
+    pub(crate) fn successor(&self, seed: IdentitySeed, language: MnemonicLanguage, now: Timestamp) -> Result<Self> {
+        let failed = |error: &dyn std::fmt::Display| UsirError::internal(format!("no step to a new key: {error}"));
+        let new_key = seed.identity_key().public_key();
+        let statement = declaration::rotation_statement(&self.seed.identity_key(), &new_key, now);
+        let statement = statement.map_err(|error| failed(&error))?;
+        let chain = extended(&self.own, &statement, &new_key).map_err(|error| match error {
+            DeclarationError::ChainTooLong => UsirError::new(
+                ErrorKind::Forbidden,
+                USIR_AUTH_KEY_CHAIN_FULL,
+                "the key was replaced as often as it can be",
+            ),
+            error => failed(&error),
+        })?;
+        Ok(Self {
+            own: Own {
+                user_id: self.own.user_id.clone(),
+                chain,
+            },
+            seed,
+            new: Some(New {
+                language,
+                backed_up: false,
+            }),
+        })
+    }
+
     /// The key identity on this device; `None` when there is none.
     ///
     /// Fails with `KEY_IDENTITY_UNREADABLE` when nobody can read it any more,
@@ -156,27 +279,74 @@ impl OwnKey {
     /// and with [`LOCKED`](store_codes::LOCKED) while the phone is locked.
     /// Whatever else the secure storage fails with may pass as well.
     pub(crate) async fn read(secrets: &dyn SecretStore) -> Result<Option<Self>> {
-        let Some(Public { own, new }) = Public::read(secrets).await? else {
+        let Some(Public { own, new, place, .. }) = Public::read(secrets).await? else {
             return Ok(None);
         };
-        let seed = read_seed(secrets).await?;
-        let seed = seed.filter(|seed| seed.identity_key().public_key() == own.chain.current_key());
-        let seed = seed.ok_or_else(unreadable)?;
-        Ok(Some(Self { own, seed, new }))
+        Self::with_seed(secrets, place, own, new).await.map(Some)
     }
 
-    /// Stores it in place of what there is.
+    /// The key that is about to replace the one on this device, which has
+    /// [`Self::new`]; `None` when none is. Fails as [`Self::read`] does.
+    pub(crate) async fn read_next(secrets: &dyn SecretStore) -> Result<Option<Self>> {
+        let Some(Public { own, next, place, .. }) = Public::read(secrets).await? else {
+            return Ok(None);
+        };
+        let Some(Next { chain, new, .. }) = next else {
+            return Ok(None);
+        };
+        let user_id = own.user_id;
+        let own = Own { user_id, chain };
+        Self::with_seed(secrets, place.other(), own, Some(new)).await.map(Some)
+    }
+
+    async fn with_seed(secrets: &dyn SecretStore, place: Place, own: Own, new: Option<New>) -> Result<Self> {
+        let seed = read_seed(secrets, place).await?;
+        let seed = seed.filter(|seed| seed.identity_key().public_key() == own.chain.current_key());
+        let seed = seed.ok_or_else(unreadable)?;
+        Ok(Self { own, seed, new })
+    }
+
+    /// Stores it in place of what there is. Of the same key, a key that is
+    /// about to replace it stays.
     pub(crate) async fn store(&self, secrets: &dyn SecretStore) -> Result<()> {
-        match Public::read(secrets).await? {
-            Some(_) => store_seed(secrets, &self.seed).await?,
+        let before = Public::read(secrets).await?;
+        let place = before.as_ref().map_or(Place::First, |before| before.place);
+        match &before {
+            Some(_) => put_missing_seed(secrets, place, &self.seed).await?,
             // Whatever seed there may be is nobody's.
-            None => put_seed(secrets, &self.seed).await?,
+            None => put_seed(secrets, place, &self.seed).await?,
         }
+        let before = before.filter(|before| before.own == self.own);
         let public = Public {
             own: self.own.clone(),
             new: self.new,
+            unfinished: before.as_ref().is_some_and(|before| before.unfinished),
+            next: before.and_then(|before| before.next),
+            place,
         };
-        secrets.put(SECRET_NAME, public.to_secret()).await
+        public.write(secrets).await
+    }
+
+    /// Has this key, a [successor](Self::successor) of the one on this device,
+    /// wait there to replace it.
+    pub(crate) async fn store_as_next(&self, secrets: &dyn SecretStore) -> Result<()> {
+        let before = Public::read(secrets).await?.ok_or_else(|| wrong("a key to replace"))?;
+        let new = self.new.ok_or_else(|| wrong("a new key"))?;
+        let steps = self.own.chain.keys().split_last().map(|(_, keys)| keys);
+        if before.own.user_id != self.own.user_id || steps != Some(before.own.chain.keys()) {
+            return Err(wrong("a key that goes with the one it replaces"));
+        }
+        // Whatever seed there may be is nobody's: no key waits.
+        if before.next.is_some() {
+            return Err(wrong("one key at a time"));
+        }
+        put_seed(secrets, before.place.other(), &self.seed).await?;
+        let next = Some(Next {
+            chain: self.own.chain.clone(),
+            new,
+            submitted: false,
+        });
+        Public { next, ..before }.write(secrets).await
     }
 }
 
@@ -185,6 +355,16 @@ impl OwnKey {
 pub(crate) struct Public {
     pub(crate) own: Own,
     pub(crate) new: Option<New>,
+    /// The key that is about to replace the current one. No key that is `new`
+    /// itself has one.
+    pub(crate) next: Option<Next>,
+    /// The current key has taken the place of another one here, and the
+    /// account's encryption identity is still the one from before. Whoever has
+    /// the other key has that as well, so this device holds back everything
+    /// that would go there, whatever else it has lost or cannot ask.
+    pub(crate) unfinished: bool,
+    /// Where the seed of the current key is.
+    place: Place,
 }
 
 impl Public {
@@ -202,11 +382,18 @@ impl Public {
             ("key".to_owned(), Value::from(self.own.current_key().as_str())),
             ("chain".to_owned(), Value::Array(self.own.chain.statements().to_vec())),
         ]);
-        object.extend(self.new.map(|new| (NEW.to_owned(), new.to_json())));
+        object.extend(self.new.map(|new| (NEW.to_owned(), Value::Object(new.to_fields()))));
+        object.extend(self.next.as_ref().map(|next| (NEXT.to_owned(), next.to_json())));
+        object.extend((self.place == Place::Second).then(|| (SEED.to_owned(), Value::Integer(2))));
+        object.extend(self.unfinished.then(|| (UNFINISHED.to_owned(), Value::Bool(true))));
         let text = Value::Object(object)
             .to_canonical()
             .expect("a chain that passed its checks is canonical JSON");
         SecretBytes::new([&[VERSION], text.as_bytes()].concat())
+    }
+
+    async fn write(&self, secrets: &dyn SecretStore) -> Result<()> {
+        secrets.put(SECRET_NAME, self.to_secret()).await
     }
 
     /// Reads the secret back, checking that its parts belong together.
@@ -219,10 +406,20 @@ impl Public {
         let public = canonical_json::parse(std::str::from_utf8(text).ok()?).ok()?;
         let object = public
             .as_object()
-            .filter(|object| has_fields(object, &FIELDS, &[NEW]))?;
+            .filter(|object| has_fields(object, &FIELDS, &[NEW, NEXT, SEED, UNFINISHED]))?;
         let new = match object.get(NEW) {
             Some(new) => Some(New::from_json(new)?),
             None => None,
+        };
+        let place = match object.get(SEED) {
+            Some(Value::Integer(2)) => Place::Second,
+            Some(_) => return None,
+            None => Place::First,
+        };
+        let unfinished = match object.get(UNFINISHED) {
+            Some(Value::Bool(true)) => true,
+            Some(_) => return None,
+            None => false,
         };
         let user_id = UserId::new(object.get("user_id")?.as_str()?);
         let current_key = b64::decode_array(object.get("key")?.as_str()?)?;
@@ -234,41 +431,132 @@ impl Public {
             own_chain::verify_own_chain(chain, user_id.as_str(), &current_key).ok()?
         };
         let own = Own { user_id, chain };
-        Some(Self { own, new })
+        let next = match object.get(NEXT) {
+            Some(_) if new.is_some() => return None,
+            Some(next) => Some(Next::from_json(next, &own)?),
+            None => None,
+        };
+        Some(Self {
+            own,
+            new,
+            next,
+            unfinished,
+            place,
+        })
     }
 }
 
-/// The seed on this device; `None` when there is none. Fails as
-/// [`OwnKey::read`] does.
-async fn read_seed(secrets: &dyn SecretStore) -> Result<Option<IdentitySeed>> {
-    let secret = get(secrets, SEED_NAME).await?;
+/// Changes what this device knows of the key `next` that is about to replace
+/// the one it has. `false`, and nothing changes, when that is another key or
+/// none by now. The phone may be locked.
+pub(crate) async fn change_next(
+    secrets: &dyn SecretStore,
+    next: &PublicKey,
+    change: impl FnOnce(&mut Next) + Send,
+) -> Result<bool> {
+    let Some((mut public, mut waits)) = waiting(secrets, next).await? else {
+        return Ok(false);
+    };
+    change(&mut waits);
+    public.next = Some(waits);
+    public.write(secrets).await.map(|()| true)
+}
+
+/// Makes the key `next` the one of the key identity on this device, now that
+/// the server has taken it: whoever has the one before is locked out. From now
+/// on [`Public::unfinished`]. `false`, and nothing changes, when that is
+/// another key or none by now, as when this was done before. The phone may be
+/// locked.
+pub(crate) async fn accept_next(secrets: &dyn SecretStore, next: &PublicKey) -> Result<bool> {
+    let Some((mut public, waits)) = waiting(secrets, next).await? else {
+        return Ok(false);
+    };
+    public.own.chain = waits.chain;
+    public.place = public.place.other();
+    public.unfinished = true;
+    public.write(secrets).await.map(|()| true)
+}
+
+/// The account has the encryption identity that goes with the current key: it
+/// is not [`Public::unfinished`] any more. The phone may be locked.
+pub(crate) async fn finish_replacing(secrets: &dyn SecretStore) -> Result<()> {
+    match Public::read(secrets).await? {
+        Some(mut public) if public.unfinished => {
+            public.unfinished = false;
+            public.write(secrets).await
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Drops the key `next`, which is not to replace the one on this device any
+/// more. `false`, and nothing changes, when that is another key or none.
+pub(crate) async fn drop_next(secrets: &dyn SecretStore, next: &PublicKey) -> Result<bool> {
+    let Some((public, _)) = waiting(secrets, next).await? else {
+        return Ok(false);
+    };
+    public.write(secrets).await?;
+    secrets.delete(public.place.other().name()).await.map(|()| true)
+}
+
+/// Deletes the seed of the key that was replaced, or of one that never took
+/// its place. Does nothing while a key waits there.
+pub(crate) async fn delete_replaced_seed(secrets: &dyn SecretStore) -> Result<()> {
+    match Public::read(secrets).await? {
+        Some(Public { next: None, place, .. }) => secrets.delete(place.other().name()).await,
+        _ => Ok(()),
+    }
+}
+
+/// The public part without the key `next`, which waits there, and that key.
+async fn waiting(secrets: &dyn SecretStore, next: &PublicKey) -> Result<Option<(Public, Next)>> {
+    let Some(mut public) = Public::read(secrets).await? else {
+        return Ok(None);
+    };
+    let waits = public.next.take().filter(|waits| waits.chain.current_key() == *next);
+    Ok(waits.map(|waits| (public, waits)))
+}
+
+/// The seed in `place`; `None` when there is none. Fails as [`OwnKey::read`]
+/// does.
+async fn read_seed(secrets: &dyn SecretStore, place: Place) -> Result<Option<IdentitySeed>> {
+    let secret = get(secrets, place.name()).await?;
     secret.map(|secret| seed_from_secret(&secret)).transpose()
 }
 
-/// Makes `seed` the one of the key identity on this device. When it is that
+/// Makes `seed` the one of the current key on this device. When it is that
 /// already, it is not written again: it can be the only copy that there is.
 pub(crate) async fn store_seed(secrets: &dyn SecretStore, seed: &IdentitySeed) -> Result<()> {
-    match read_seed(secrets).await {
+    let public = Public::read(secrets).await?;
+    let place = public.map_or(Place::First, |public| public.place);
+    put_missing_seed(secrets, place, seed).await
+}
+
+/// Puts `seed` into `place`, unless it is there.
+async fn put_missing_seed(secrets: &dyn SecretStore, place: Place, seed: &IdentitySeed) -> Result<()> {
+    match read_seed(secrets, place).await {
         Ok(Some(stored)) if stored == *seed => Ok(()),
         Err(error) if error.code != codes::KEY_IDENTITY_UNREADABLE => Err(error),
-        _ => put_seed(secrets, seed).await,
+        _ => put_seed(secrets, place, seed).await,
     }
 }
 
-async fn put_seed(secrets: &dyn SecretStore, seed: &IdentitySeed) -> Result<()> {
+async fn put_seed(secrets: &dyn SecretStore, place: Place, seed: &IdentitySeed) -> Result<()> {
     // At its full size at once, so that growing leaves no copy behind.
     let mut bytes = Vec::with_capacity(1 + SEED_BYTES);
     bytes.push(SEED_VERSION);
     bytes.extend_from_slice(seed.expose());
     let secret = SecretBytes::new(bytes);
     secrets
-        .put_with_access(SEED_NAME, secret, SecretAccess::WhileUnlocked)
+        .put_with_access(place.name(), secret, SecretAccess::WhileUnlocked)
         .await
 }
 
-/// Deletes the key identity, whatever can be read of it.
+/// Deletes the key identity, whatever can be read of it, and the key that was
+/// to replace its own.
 pub(crate) async fn delete(secrets: &dyn SecretStore) -> Result<()> {
     secrets.delete(SEED_NAME).await?;
+    secrets.delete(SECOND_SEED_NAME).await?;
     secrets.delete(SECRET_NAME).await
 }
 
@@ -315,17 +603,20 @@ fn unreadable() -> UsirError {
     )
 }
 
+/// Whoever calls checks for `what` first.
+fn wrong(what: &str) -> UsirError {
+    UsirError::internal(format!("replacing the key takes {what}"))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
 
     use async_trait::async_trait;
     use usir_testkit::block_on;
     use usir_testkit::platform::MemorySecretStore;
-    use usir_types::Timestamp;
 
     use super::*;
-    use crate::declaration;
 
     fn seed(byte: u8) -> IdentitySeed {
         IdentitySeed::from_bytes([byte; SEED_BYTES])
@@ -372,6 +663,82 @@ pub(crate) mod tests {
         let access = secrets.access(name).unwrap();
         let changed = secrets.put_with_access(name, SecretBytes::new(bytes), access);
         changed.await.unwrap();
+    }
+
+    /// The names of the secrets that are changed in a secure storage, where
+    /// only so many changes work.
+    struct Changes<'a> {
+        store: &'a MemorySecretStore,
+        made: Mutex<Vec<String>>,
+        most: usize,
+    }
+
+    impl<'a> Changes<'a> {
+        fn new(store: &'a MemorySecretStore) -> Self {
+            Self::at_most(usize::MAX, store)
+        }
+
+        fn at_most(most: usize, store: &'a MemorySecretStore) -> Self {
+            let made = Mutex::default();
+            Self { store, made, most }
+        }
+
+        fn made(&self) -> Vec<String> {
+            self.made.lock().unwrap().clone()
+        }
+
+        fn make(&self, name: &str) -> Result<()> {
+            let mut made = self.made.lock().unwrap();
+            if made.len() == self.most {
+                return Err(UsirError::internal("the app was stopped"));
+            }
+            made.push(name.to_owned());
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl SecretStore for Changes<'_> {
+        async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
+            self.store.get(name).await
+        }
+
+        async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
+            self.make(name)?;
+            self.store.put_with_access(name, secret, access).await
+        }
+
+        async fn delete(&self, name: &str) -> Result<()> {
+            self.make(name)?;
+            self.store.delete(name).await
+        }
+    }
+
+    fn now() -> Timestamp {
+        Timestamp::from_millis(1_797_465_600_000)
+    }
+
+    /// The key `byte`, which is to replace `key`.
+    fn successor(key: &OwnKey, byte: u8) -> OwnKey {
+        key.successor(seed(byte), MnemonicLanguage::English, now()).unwrap()
+    }
+
+    /// What a phone knows of the keys on it: the current one and the next.
+    async fn both(secrets: &dyn SecretStore) -> [Option<PublicKey>; 2] {
+        let of = |key: Option<OwnKey>| {
+            key.map(|key| {
+                assert_eq!(key.seed.identity_key().public_key(), key.own.chain.current_key());
+                key.own.chain.current_key()
+            })
+        };
+        [
+            of(OwnKey::read(secrets).await.unwrap()),
+            of(OwnKey::read_next(secrets).await.unwrap()),
+        ]
+    }
+
+    fn public_key(byte: u8) -> PublicKey {
+        seed(byte).identity_key().public_key()
     }
 
     #[test]
@@ -532,38 +899,21 @@ pub(crate) mod tests {
     /// is not written over. One that nobody can read any more is replaced.
     #[test]
     fn the_seed_is_written_only_when_it_has_to_be() {
-        struct Writes(MemorySecretStore, AtomicUsize);
-
-        #[async_trait]
-        impl SecretStore for Writes {
-            async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
-                self.0.get(name).await
-            }
-
-            async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
-                self.1.fetch_add(usize::from(name == SEED_NAME), Ordering::Relaxed);
-                self.0.put_with_access(name, secret, access).await
-            }
-
-            async fn delete(&self, name: &str) -> Result<()> {
-                self.0.delete(name).await
-            }
-        }
-
         block_on(async {
             let key = rotated();
-            let secrets = Writes(MemorySecretStore::new(), AtomicUsize::new(0));
-            let written = || secrets.1.load(Ordering::Relaxed);
+            let store = MemorySecretStore::new();
+            let secrets = Changes::new(&store);
+            let written = || secrets.made().iter().filter(|name| *name == SEED_NAME).count();
             key.store(&secrets).await.unwrap();
             assert_eq!(written(), 1);
             key.store(&secrets).await.unwrap();
             store_seed(&secrets, &key.seed).await.unwrap();
             assert_eq!(written(), 1);
-            secrets.0.lose(SEED_NAME);
+            store.lose(SEED_NAME);
             store_seed(&secrets, &key.seed).await.unwrap();
             assert_eq!(written(), 2);
             assert!(OwnKey::read(&secrets).await.unwrap().is_some());
-            change(&secrets.0, SEED_NAME, |bytes| bytes[0] = 2).await;
+            change(&store, SEED_NAME, |bytes| bytes[0] = 2).await;
             let error = key.store(&secrets).await.unwrap_err();
             assert_eq!((error.code.as_str(), written()), (codes::KEY_IDENTITY_NEWER, 2));
         });
@@ -580,6 +930,232 @@ pub(crate) mod tests {
                 delete(&secrets).await.unwrap();
                 assert_eq!(secrets.names(), [""; 0]);
                 delete(&secrets).await.unwrap();
+            }
+        });
+    }
+
+    /// Until the server has taken it, the key that is to replace another one
+    /// is there besides it, and can be dropped.
+    #[test]
+    fn a_new_key_waits_next_to_the_one_it_replaces() {
+        block_on(async {
+            for key in [unrotated(1), rotated()] {
+                let current = key.own.chain.current_key();
+                let secrets = phone_with(&key).await;
+                let next = successor(&key, 5);
+                next.store_as_next(&secrets).await.unwrap();
+                assert_eq!(both(&secrets).await, [Some(current), Some(public_key(5))]);
+                assert_eq!(secrets.names(), [SECRET_NAME, SEED_NAME, SECOND_SEED_NAME]);
+                assert_eq!(secrets.access(SECOND_SEED_NAME), Some(SecretAccess::WhileUnlocked));
+                let read = OwnKey::read_next(&secrets).await.unwrap().unwrap();
+                assert_eq!((&read.own, read.new), (&next.own, next.new));
+                assert!(OwnKey::read(&secrets).await.unwrap().unwrap().new.is_none());
+
+                // There is one at a time, and only of this key identity.
+                for other in [successor(&key, 6), successor(&unrotated(7), 6)] {
+                    let error = other.store_as_next(&secrets).await.unwrap_err();
+                    assert_eq!(error.kind, ErrorKind::Internal);
+                }
+
+                // What is known of it can be told on a locked phone.
+                secrets.set_locked(true);
+                let set = |next: &mut Next| {
+                    next.new.backed_up = true;
+                    next.submitted = true;
+                };
+                assert!(!change_next(&secrets, &public_key(6), set).await.unwrap());
+                assert!(change_next(&secrets, &public_key(5), set).await.unwrap());
+                let known = Public::read(&secrets).await.unwrap().unwrap().next.unwrap();
+                assert_eq!((known.new.backed_up, known.submitted), (true, true));
+                assert_eq!(known.chain, next.own.chain);
+                secrets.set_locked(false);
+
+                // Another login with the same key changes nothing about it.
+                key.store(&secrets).await.unwrap();
+                assert_eq!(Public::read(&secrets).await.unwrap().unwrap().next, Some(known));
+
+                assert!(!drop_next(&secrets, &public_key(6)).await.unwrap());
+                assert!(drop_next(&secrets, &public_key(5)).await.unwrap());
+                assert_eq!(both(&secrets).await, [Some(current), None]);
+                assert_eq!(secrets.names(), [SECRET_NAME, SEED_NAME]);
+                assert!(!drop_next(&secrets, &public_key(5)).await.unwrap());
+                assert!(!accept_next(&secrets, &public_key(5)).await.unwrap());
+            }
+        });
+    }
+
+    /// One change makes the new key the current one, on a locked phone too:
+    /// stopped at any point, this phone has the one or the other.
+    #[test]
+    fn a_new_key_takes_the_place_of_the_other_at_once() {
+        block_on(async {
+            let mut key = rotated();
+            let secrets = phone_with(&key).await;
+            // Again and again: each in the place of the one before the last.
+            for byte in 3..6 {
+                let next = successor(&key, byte);
+                next.store_as_next(&secrets).await.unwrap();
+                secrets.set_locked(true);
+                let changes = Changes::new(&secrets);
+                assert!(accept_next(&changes, &public_key(byte)).await.unwrap());
+                assert!(!accept_next(&changes, &public_key(byte)).await.unwrap());
+                assert_eq!(changes.made(), [SECRET_NAME]);
+                secrets.set_locked(false);
+                assert_eq!(both(&secrets).await, [Some(public_key(byte)), None]);
+                assert_eq!(secrets.names().len(), 3);
+                delete_replaced_seed(&secrets).await.unwrap();
+                delete_replaced_seed(&secrets).await.unwrap();
+                assert_eq!(both(&secrets).await, [Some(public_key(byte)), None]);
+                let place = if byte % 2 == 1 { SECOND_SEED_NAME } else { SEED_NAME };
+                assert_eq!(secrets.names(), [SECRET_NAME, place]);
+
+                let read = OwnKey::read(&secrets).await.unwrap().unwrap();
+                assert_eq!(read.own.chain.keys().len(), usize::from(byte));
+                assert_eq!(read.own.user_id, key.own.user_id);
+                assert!(read.new.is_none());
+                // A seed that nobody can read any more comes back there.
+                secrets.lose(place);
+                store_seed(&secrets, &seed(byte)).await.unwrap();
+                read.store(&secrets).await.unwrap();
+                assert_eq!(both(&secrets).await, [Some(public_key(byte)), None]);
+                assert_eq!(secrets.names(), [SECRET_NAME, place]);
+                key = read;
+
+                // Until the account has what goes with it, everybody can tell.
+                let is_unfinished = || async { Public::read(&secrets).await.unwrap().unwrap().unfinished };
+                assert!(is_unfinished().await);
+                secrets.set_locked(true);
+                let changes = Changes::new(&secrets);
+                finish_replacing(&changes).await.unwrap();
+                finish_replacing(&changes).await.unwrap();
+                assert_eq!(changes.made(), [SECRET_NAME]);
+                assert!(!is_unfinished().await);
+                secrets.set_locked(false);
+            }
+            delete(&secrets).await.unwrap();
+            assert_eq!(secrets.names(), [""; 0]);
+        });
+    }
+
+    /// Wherever the app is stopped, the current key is there, and the other
+    /// one is whole or nobody's.
+    #[test]
+    fn a_new_key_is_there_or_it_is_not() {
+        block_on(async {
+            let current = Some(public_key(2));
+            for most in 0..=2 {
+                let secrets = phone_with(&rotated()).await;
+                let next = successor(&rotated(), 5);
+                let stored = next.store_as_next(&Changes::at_most(most, &secrets)).await;
+                assert_eq!(stored.is_ok(), most == 2);
+                let next = (most == 2).then(|| public_key(5));
+                assert_eq!(both(&secrets).await, [current, next]);
+                if next.is_none() {
+                    // What it left does not keep another one out.
+                    successor(&rotated(), 6).store_as_next(&secrets).await.unwrap();
+                    assert_eq!(both(&secrets).await, [current, Some(public_key(6))]);
+                }
+            }
+            for most in 0..=2 {
+                let secrets = phone_with(&rotated()).await;
+                successor(&rotated(), 5).store_as_next(&secrets).await.unwrap();
+                let dropped = drop_next(&Changes::at_most(most, &secrets), &public_key(5)).await;
+                assert_eq!(dropped.is_ok(), most == 2);
+                let next = (most == 0).then(|| public_key(5));
+                assert_eq!(both(&secrets).await, [current, next]);
+                delete_replaced_seed(&secrets).await.unwrap();
+                assert_eq!(secrets.names().len(), 2 + usize::from(most == 0));
+            }
+        });
+    }
+
+    /// Only the current key makes the next one, and not without end.
+    #[test]
+    fn a_chain_has_64_steps() {
+        let keys = |byte: u8| IdentitySeed::from_bytes([byte; SEED_BYTES]).identity_key();
+        let steps = (1..=64).map(|byte| {
+            let next = keys(byte + 1).public_key();
+            declaration::rotation_statement(&keys(byte), &next, now()).unwrap()
+        });
+        let mut key = unrotated(1);
+        let user_id = key.own.user_id.clone();
+        let steps = Value::Array(steps.collect());
+        key.own.chain = own_chain::verify_own_chain(&steps, user_id.as_str(), &public_key(65)).unwrap();
+        key.seed = seed(65);
+        let error = key.successor(seed(66), MnemonicLanguage::English, now()).unwrap_err();
+        assert_eq!(
+            (error.kind, error.code.as_str()),
+            (ErrorKind::Forbidden, USIR_AUTH_KEY_CHAIN_FULL)
+        );
+    }
+
+    #[test]
+    fn a_new_key_that_does_not_belong_there_is_refused() {
+        type Edit<'a> = &'a dyn Fn(&mut Object);
+        fn next(object: &mut Object) -> &mut Object {
+            match object.get_mut(NEXT) {
+                Some(Value::Object(next)) => next,
+                next => panic!("no next key: {next:?}"),
+            }
+        }
+        let set = |object: &mut Object, name: &str, value: Value| drop(object.insert(name.to_owned(), value));
+        let from_another = successor(&unrotated(1), 5).own.chain.statements()[0].clone();
+        block_on(async {
+            let edits: [Edit<'_>; 10] = [
+                // A step from another key, and one that nobody signed.
+                &|object| set(next(object), "statement", from_another.clone()),
+                &|object| match next(object).get_mut("statement") {
+                    Some(Value::Object(statement)) => set(statement, "ts", Value::Integer(0)),
+                    statement => panic!("no statement: {statement:?}"),
+                },
+                // Less than goes with it, more, or something else.
+                &|object| drop(next(object).remove("submitted")),
+                &|object| set(next(object), "submitted", Value::Integer(0)),
+                &|object| set(next(object), "more", Value::Bool(true)),
+                &|object| set(object, NEXT, Value::Bool(true)),
+                // Places there are not, and a key that has not logged in yet.
+                &|object| set(object, SEED, Value::Integer(1)),
+                &|object| set(object, SEED, Value::Integer(3)),
+                &|object| set(object, UNFINISHED, Value::Bool(false)),
+                &|object| {
+                    let language = MnemonicLanguage::English;
+                    let new = New {
+                        language,
+                        backed_up: true,
+                    };
+                    set(object, NEW, Value::Object(new.to_fields()));
+                },
+            ];
+            for (n, edit) in edits.into_iter().enumerate() {
+                let secrets = phone_with(&rotated()).await;
+                successor(&rotated(), 5).store_as_next(&secrets).await.unwrap();
+                change(&secrets, SECRET_NAME, |bytes| {
+                    let text = std::str::from_utf8(&bytes[1..]).unwrap();
+                    let Ok(Value::Object(mut object)) = canonical_json::parse(text) else {
+                        panic!("no object: {text}");
+                    };
+                    edit(&mut object);
+                    let text = Value::Object(object).to_canonical().unwrap();
+                    *bytes = [&[VERSION], text.as_bytes()].concat();
+                })
+                .await;
+                let codes = errors(&secrets).await.map(|error| error.unwrap().code);
+                assert_eq!(codes, [codes::KEY_IDENTITY_UNREADABLE; 2], "edit {n}");
+            }
+
+            // The seed of another key, or none.
+            for other in [Some(seed(6)), None] {
+                let secrets = phone_with(&rotated()).await;
+                successor(&rotated(), 5).store_as_next(&secrets).await.unwrap();
+                match other {
+                    Some(other) => put_seed(&secrets, Place::Second, &other).await.unwrap(),
+                    None => secrets.delete(SECOND_SEED_NAME).await.unwrap(),
+                }
+                let error = OwnKey::read_next(&secrets).await.unwrap_err();
+                assert_eq!(error.code, codes::KEY_IDENTITY_UNREADABLE);
+                // The current one is as good as before.
+                assert!(OwnKey::read(&secrets).await.unwrap().is_some());
+                assert!(drop_next(&secrets, &public_key(5)).await.unwrap());
             }
         });
     }

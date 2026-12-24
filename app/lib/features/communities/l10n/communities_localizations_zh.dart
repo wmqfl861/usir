@@ -485,6 +485,23 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
       '建立这个社群的服务账号不该有自己的设备，现在却多了一台：可能有人用它登录了，也可能是服务器编出来的。App 不给它密钥，加密的消息它读不到。';
 
   @override
+  String get communitiesOutsiders => '频道里有不在社群里的账号';
+
+  @override
+  String get communitiesOutsidersText =>
+      '成员列表里没有它们。App 不给它们密钥，加密的消息它们读不到。可能是服务器还没有把退出的人移出频道，也可能是服务器把它们放进来的。一直这样的话，请问问服务器的运营者。';
+
+  @override
+  String communitiesOutsidersMore(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '还有 $count 个账号',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get communitiesClosing => '社群正在关闭';
 
   @override
@@ -499,6 +516,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
 
   @override
   String get communitiesClosingInside => '现在谁也不能发言和改设置，以前的内容还能看。';
+
+  @override
+  String get communitiesClosingWhy => '看原因和怎样申诉';
 
   @override
   String get communitiesClosingOutside => '现在不能加入，也不能申请。';

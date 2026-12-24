@@ -17,11 +17,13 @@ use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::config::{RequestConfig, StoreConfig, SyncSettings};
 use matrix_sdk::deserialized_responses::{RawAnySyncOrStrippedState, TimelineEvent};
 use matrix_sdk::encryption::identities::UserIdentity;
+use matrix_sdk::reqwest::{self, Method, RequestBuilder};
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_account_data};
 use matrix_sdk::ruma::api::client::device::delete_device;
 use matrix_sdk::ruma::api::client::filter::{Filter, FilterDefinition, LazyLoadOptions, RoomEventFilter};
 use matrix_sdk::ruma::api::client::keys::get_keys;
+use matrix_sdk::ruma::api::client::media::create_mxc_uri;
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
 use matrix_sdk::ruma::api::client::membership::joined_rooms;
 use matrix_sdk::ruma::api::client::message::{get_message_events, send_message_event};
@@ -68,11 +70,12 @@ use usir_types::matrix::{
     StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceReport, check_encryptable, codes as matrix_codes,
     rooms_left, target_account,
 };
+use usir_types::media::{MediaDownload, MediaStream};
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation;
 use usir_types::verification::{DeviceVerification, VerificationRequest};
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, MessageId, PushRules, Pushers, Result,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, MediaUri, MessageId, PushRules, Pushers, Result,
     RoomCreation, RoomId, RoomKeyId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
@@ -85,6 +88,7 @@ use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key
 use crate::lists::{Lists, Told, Who, is_brought};
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery, store_error};
+use crate::request::{address, unreadable};
 use crate::reset::{self, PendingReset};
 use crate::room_keys::{self, Arrivals};
 use crate::senders::{Timeline, stored_identity};
@@ -92,7 +96,7 @@ use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
 use crate::syncs::{Stand, Syncs};
 use crate::verification::{self, SecretRequests, Verifier};
-use crate::{push_rules, pushers, uia};
+use crate::{media, push_rules, pushers, uia};
 
 /// How long a request may take, with its answer. That a connection is dead
 /// shows long before (`http`); this is for an answer that comes slowly.
@@ -249,6 +253,9 @@ pub struct MatrixClient {
     pending_reset: AsyncMutex<Option<PendingReset>>,
     /// The sync that waits for the server.
     waiting: Arc<Waiting>,
+    /// What files go to the server with, and what they come with.
+    uploads: reqwest::Client,
+    downloads: reqwest::Client,
 }
 
 /// What a sync has to know of those before it. Whoever syncs holds it.
@@ -368,7 +375,23 @@ impl MatrixClient {
             verifier: Arc::new(verifier),
             pending_reset: AsyncMutex::new(None),
             waiting,
+            uploads: http::for_uploads()?,
+            downloads: http::for_downloads()?,
         })
+    }
+
+    /// A request of the account for a file, with one of the two clients.
+    fn for_file(
+        &self,
+        client: &reqwest::Client,
+        method: Method,
+        api: [&str; 2],
+        path: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<RequestBuilder> {
+        let token = self.client.access_token().ok_or_else(UsirError::no_session)?;
+        let url = address(self.client.homeserver().as_str(), api, path, query)?;
+        Ok(client.request(method, url).bearer_auth(token))
     }
 
     fn recovery(&self) -> Result<Recovery<'_>> {
@@ -2160,6 +2183,28 @@ impl MatrixGateway for MatrixClient {
             Err(e) if never_connected(&e) => Err(not_sent(sdk("nudge", e))),
             Err(e) => Err(sdk("nudge", e)),
         }
+    }
+
+    async fn reserve_media(&self) -> Result<MediaUri> {
+        let step = "reserve an address";
+        self.own_user()?;
+        let reserved = self.client.send(create_mxc_uri::v1::Request::default()).await;
+        let reserved = reserved.map_err(|e| http_error(step, &e))?;
+        MediaUri::parse(reserved.content_uri.as_str()).ok_or_else(|| unreadable(step))
+    }
+
+    async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        let path = ["upload", to.server_name(), to.media_id()];
+        let request = self.for_file(&self.uploads, Method::PUT, ["media", "v3"], &path, &[])?;
+        media::upload(request, media_type, size, bytes).await
+    }
+
+    async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
+        let path = ["media", "download", from.server_name(), from.media_id()];
+        // Whoever has the address of a file that is still to come asks again.
+        let at_once = [("timeout_ms", "0")];
+        let request = self.for_file(&self.downloads, Method::GET, ["client", "v1"], &path, &at_once)?;
+        media::download(request).await
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {

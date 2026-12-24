@@ -9,10 +9,11 @@
 //! called, and made after [`StoredKey::store`].
 
 use serde_json::Value as Json;
+use usir_types::error_codes::{USIR_AUTH_KEY_ROTATION_INVALID, USIR_AUTH_KEY_SIGNATURE_INVALID};
 use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, ReauthPurpose, codes as identity_codes};
 #[cfg(any(doc, test))]
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{ErrorKind, Result, Rng, SecretStore, Timestamp, UserId, UsirError};
+use usir_types::{ErrorKind, Result, Rng, SecretStore, ServerApi, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
 use crate::backup::body::{BackupIdentity, BackupSecrets, Front};
@@ -239,6 +240,25 @@ impl StoredKey {
     pub fn is_in(&self, front: &Front) -> bool {
         let identity = front.identity.as_ref();
         front.user_id == *self.user_id() && identity.is_some_and(|identity| identity.seed == self.0.seed)
+    }
+}
+
+/// Why `server` did not take a signature that a key made when the clock of
+/// this phone was at `now`: `error`, or [`CLOCK_WRONG`](codes::CLOCK_WRONG)
+/// when that is the reason.
+pub fn why_refused(error: UsirError, server: &dyn ServerApi, now: Timestamp) -> UsirError {
+    let is_off = |there| !key_login::is_in_time(now, there);
+    match error.code.as_str() {
+        USIR_AUTH_KEY_SIGNATURE_INVALID | USIR_AUTH_KEY_ROTATION_INVALID
+            if server.server_time().is_some_and(is_off) =>
+        {
+            UsirError::new(
+                ErrorKind::Conflict,
+                codes::CLOCK_WRONG,
+                "the clock of this phone is too far from the server's",
+            )
+        }
+        _ => error,
     }
 }
 

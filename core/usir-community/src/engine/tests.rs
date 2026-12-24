@@ -52,6 +52,7 @@ mod manage;
 mod members;
 mod origin;
 mod outside;
+mod outsiders;
 mod people;
 mod pictures;
 mod pins;

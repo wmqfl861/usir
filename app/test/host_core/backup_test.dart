@@ -3,9 +3,8 @@
 // BackupApi against the core library built for this machine (`cargo build
 // -p usir-ffi` in core/ first), without an account and without a server: a
 // file is opened, read and written once more. What only an account can do
-// has its tests in core/usir-ffi/ and core/usir-core/. What is not
-// implemented yet says so, and the streams of its tasks cannot be reached
-// before that. A key file is opened in security_test.dart.
+// has its tests in core/usir-ffi/ and core/usir-core/. A key file is opened
+// in security_test.dart.
 @Tags(['host-core'])
 library;
 
@@ -30,15 +29,16 @@ final _vectors = File('../contracts/testvectors/backup/file.json');
 const _user = '@krimxj7okfvp6ybt7wjz2nqrmze2p2eia:hs1.usir.test';
 const _created = 1797465600000;
 
+/// The QR code of a new phone, one of those in the test vectors of links.
+const _migrationCode =
+    'usir://m#1/@uavoakkg7ukj2yunv:hs2.usir.test/ZYXWVUTSRQPONMLK/'
+    'mGWPHkXub8zI7gx_sj3vc-QG9H2niutEZL-MpXRoS0Q/'
+    'P-1urrCSQcTvsxcx5C_hRmMg4eA-r5uLFfv_OOwuZZc/BAoAAAfHOA';
+
 Matcher _fails(String code, ErrorKind kind) => throwsA(
   isA<UsirError>()
       .having((e) => e.code, 'code', code)
       .having((e) => e.kind, 'kind', kind),
-);
-
-final _throwsUnsupported = _fails(
-  'USIR_CLIENT_UNSUPPORTED',
-  ErrorKind.unsupported,
 );
 
 /// What the messages of a conversation of [archive] say.
@@ -158,16 +158,21 @@ void main() {
         words: const ContactsWords(title: '', contacts: '', communities: ''),
       ),
       () => backup.restoreFromServer(secret: _password),
+      () => backup.sendToNewPhone(link: _migrationCode),
     ]) {
       await expectLater(
         needsAccount(),
         _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
       );
     }
-    await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
+    // This phone is taking no account over.
+    await expectLater(
+      backup.receiveFromOldPhone(),
+      _fails('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+    );
     await expectLater(
       backup.sendToNewPhone(link: 'usir://m#'),
-      _throwsUnsupported,
+      _fails('USIR_LINK_MALFORMED', ErrorKind.invalidInput),
     );
     expect(File(path).existsSync(), isFalse);
   });

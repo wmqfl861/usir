@@ -201,10 +201,9 @@ async fn a_new_phone_lacks_the_keys() {
     begun.next().await.unwrap();
     world.server.set_info(|info| info.retention.dm_days = Some(7));
     takes(&world, SECOND, begun.next()).await.0.unwrap();
-    let rest = new.online.rest();
-    in_time(&world, rest.stop()).await.unwrap();
+    let rests = in_time(&world, new.online.resting.rest()).await.unwrap();
     all_rest().await;
-    rest.go_on().await;
+    drop(rests);
     new.has_set_up(SetUp::NotHeld).await;
     assert_eq!(heard.last(), lacks);
     assert_eq!(heard.stages(), [Encryption::Unknown, Encryption::NotHeld]);
@@ -339,7 +338,7 @@ async fn the_user_hears_what_is_wrong_with_the_identity() {
     app.modules().await.archive.commit(vec![used]).await.unwrap();
     goes_by(&world, Duration::from_secs(30)).await;
     heard.is(|now| now.concerns == [Concern::OldKeyUsed]).await;
-    app.online.old_key_use_was_read().await.unwrap();
+    app.online.was_read(Concern::OldKeyUsed).await.unwrap();
     heard.is(|now| now.concerns.is_empty()).await;
 
     let mut phone = app.close().await;

@@ -20,7 +20,7 @@ pub(super) const STANDING_RECORD: &str = "standing";
 impl DeviceIdentity {
     /// How the account's own identity stands, by what this device knows: this
     /// asks no server. Look again after every sync, after
-    /// [`Self::set_up`] and after [`Self::old_key_use_was_read`].
+    /// [`Self::set_up`] and after [`Self::was_read`].
     pub async fn standing(&self) -> Result<Standing> {
         let user = self.session_user()?;
         let is_key_identity = contacts::root_id(&user).is_some();
@@ -46,10 +46,19 @@ impl DeviceIdentity {
         if current_key.as_ref().is_some_and(|key| notes.is_leaked(key)) {
             concerns.push(Concern::KeyLeaked);
         }
-        if notes.has_news_of_an_old_key() {
-            concerns.push(Concern::OldKeyUsed);
-        }
+        let news = self.news().await?;
+        concerns.extend(
+            [
+                (notes.has_news_of_an_old_key(), Concern::OldKeyUsed),
+                (news.rebuilt, Concern::IdentityRebuilt),
+                (news.lost, Concern::EarlierMessagesLost),
+                (news.needs_update, Concern::UpdateNeeded),
+            ]
+            .into_iter()
+            .filter_map(|(is_there, concern)| is_there.then_some(concern)),
+        );
         concerns.sort_unstable();
+        concerns.dedup();
 
         let held = held.as_ref().and_then(master_key_bytes);
         let may_be_shown = held.is_some_and(|master_key| match &current_key {
@@ -75,10 +84,15 @@ impl DeviceIdentity {
         }
     }
 
-    /// The user has read about [`Concern::OldKeyUsed`]: it goes away until
-    /// somebody does it again.
-    pub async fn old_key_use_was_read(&self) -> Result<()> {
-        self.note(Notes::told).await
+    /// The user has read about `concern`. What has happened goes away until it
+    /// happens again; what still is so stays.
+    pub async fn was_read(&self, concern: Concern) -> Result<()> {
+        match concern {
+            Concern::OldKeyUsed => self.note(Notes::told).await,
+            Concern::IdentityRebuilt => self.tell(|news| news.rebuilt = false, None).await,
+            Concern::EarlierMessagesLost => self.tell(|news| news.lost = false, None).await,
+            Concern::KeyLeaked | Concern::IdentityReplaced | Concern::KeyUnreadable | Concern::UpdateNeeded => Ok(()),
+        }
     }
 
     pub(super) async fn notes(&self) -> Result<Notes> {

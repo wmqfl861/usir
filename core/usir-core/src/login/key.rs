@@ -9,12 +9,10 @@
 //! the user has a backup of it. Every other one is of an account that is
 //! there, or of none: the 12 words of a wallet pass for a mnemonic too.
 
-use usir_security::key_login;
-use usir_security::stored_key::{StoredKey, codes};
-use usir_types::error_codes::USIR_AUTH_KEY_SIGNATURE_INVALID;
+use usir_security::stored_key::{StoredKey, codes, why_refused};
 use usir_types::identity::codes as identity_codes;
 use usir_types::server_api::{ChallengeAnswer, KeyLogin, LoginMethod, LoginResult};
-use usir_types::{ErrorKind, Result, ServerApi, Timestamp, UsirError};
+use usir_types::{ErrorKind, Result, ServerApi, UsirError};
 
 use super::{Logins, cancelled, is_deleted};
 
@@ -141,21 +139,6 @@ impl Logins {
         };
         let answer = server.verify_key(&login).await;
         answer.map_err(|error| why_refused(error, server, now))
-    }
-}
-
-/// Why `server` did not take a signature that a key made when the clock of
-/// this phone was at `now`: `error`, or [`CLOCK_WRONG`](codes::CLOCK_WRONG)
-/// when that is the reason.
-pub(crate) fn why_refused(error: UsirError, server: &dyn ServerApi, now: Timestamp) -> UsirError {
-    let is_off = |there| !key_login::is_in_time(now, there);
-    match error.code.as_str() {
-        USIR_AUTH_KEY_SIGNATURE_INVALID if server.server_time().is_some_and(is_off) => UsirError::new(
-            ErrorKind::Conflict,
-            codes::CLOCK_WRONG,
-            "the clock of this phone is too far from the server's",
-        ),
-        _ => error,
     }
 }
 

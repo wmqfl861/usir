@@ -34,12 +34,12 @@ use crate::api::app::NetworkKind;
 use crate::api::communities::{CommunityListDiff, NewCommunity};
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, ChangeEffect, ChannelAccess, ChannelKind, Community,
-    CommunityAction, CommunityChange, CommunityHint, CommunityRole, CommunityState, CommunityView, FileUploaders,
-    GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState, ListingStatus,
-    MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
+    CommunityAction, CommunityChange, CommunityClosing, CommunityHint, CommunityRole, CommunityState, CommunityView,
+    FileUploaders, GroupFileListDiff, InviteBatch, JoinApplication, JoinMode, ListingRefusal, ListingState,
+    ListingStatus, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff, WaitingMember,
 };
 use crate::api::conversation::{MessageContent, MessageView};
-use crate::api::reports::{ReceivedReport, ReceivedReportListDiff};
+use crate::api::reports::{ReceivedReport, ReceivedReportListDiff, ReportReason};
 
 const CHANNELS: [&str; 3] = ["announcements", "files", "general"];
 
@@ -543,6 +543,29 @@ async fn people_come_and_go() {
     out.until(|people| people.is_empty()).await;
 }
 
+/// The list of members does not have them. Ordinary members see no account
+/// IDs, so they hear only that there is somebody.
+#[tokio::test]
+async fn somebody_is_only_in_a_channel() {
+    let Two {
+        world,
+        id,
+        alice,
+        bob,
+        room,
+    } = Two::meet_in("general").await;
+    let carol = App::of(&world, "carol").await;
+    world
+        .matrix
+        .force_join(&room, &UserId::new(carol.user.clone()))
+        .unwrap();
+    for (app, user_ids) in [(&alice, vec![carol.user]), (&bob, Vec::new())] {
+        let hint = CommunityHint::Outsiders { user_ids };
+        let warns = app.sees(&id, |view| view.hints.contains(&hint));
+        world.meanwhile(Duration::from_secs(20), warns).await;
+    }
+}
+
 /// The app of the one who let them in may be gone.
 #[tokio::test]
 async fn an_admin_invites_those_who_wait() {
@@ -799,6 +822,47 @@ async fn a_community_that_is_being_closed_says_until_when() {
     assert_eq!(preview.dissolves_at_ms, None);
     asks().await.unwrap();
     bob.is(&id, CommunityState::Applied).await;
+}
+
+/// Why the operator closes it is between them and the owner.
+#[tokio::test]
+async fn only_the_owner_gets_to_know_why_a_community_is_being_closed() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会", JoinMode::Open).await;
+    bob.api.join_community(id.clone()).await.unwrap();
+    let (hers, his) = (alice.opens(&id).await, bob.opens(&id).await);
+    let space = named(&id).unwrap().space_id;
+    assert_eq!(hers.closing().await.unwrap(), None);
+
+    let nothing_told = CommunityClosing {
+        since_ms: world.clock.now().as_millis(),
+        reason: None,
+        message: None,
+    };
+    let until = Timestamp::from_millis(1_798_070_400_000);
+    world.server.close_community(&space, Some(until)).unwrap();
+    assert_eq!(hers.closing().await.unwrap(), Some(nothing_told.clone()));
+
+    let (reason, words) = (usir_types::ReportReason::Scam, "刷单的广告。\n三次了。");
+    world.server.tell_owner(&space, Some(reason), Some(words));
+    let told = CommunityClosing {
+        reason: Some(ReportReason::Scam),
+        message: Some(words.to_owned()),
+        ..nothing_told
+    };
+    assert!(!format!("{told:?}").contains(words), "a log does not show them");
+    // She still gets to know it when her account is suspended for it.
+    for suspended in [false, true] {
+        world.suspend(&UserId::new(alice.user.clone()), suspended);
+        assert_eq!(hers.closing().await.unwrap().as_ref(), Some(&told));
+    }
+    assert_eq!(his.closing().await.unwrap(), None);
+
+    world.server.close_community(&space, None).unwrap();
+    assert_eq!(hers.closing().await.unwrap(), None);
+    world.server.set_reachable(false);
+    assert_eq!(hers.closing().await.unwrap_err().kind, ErrorKind::Network);
 }
 
 /// Another phone has taken over: what this one kept is there to read.

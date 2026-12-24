@@ -103,9 +103,14 @@ impl App {
         peer.shows_chat(&chat, |view| view.state == ChatState::Incoming).await;
         peer.accept(&chat).await;
         for app in [self, peer] {
-            app.shows_chat(&chat, |view| view.state == ChatState::Active).await;
+            app.is_active(&chat).await;
         }
         chat
+    }
+
+    /// Waits until both sides have agreed to `chat`.
+    pub(super) async fn is_active(&self, chat: &ConversationId) {
+        self.shows_chat(chat, |view| view.state == ChatState::Active).await;
     }
 
     async fn accept(&self, chat: &ConversationId) {
@@ -115,7 +120,7 @@ impl App {
         accepted.await.unwrap();
     }
 
-    async fn send(&self, chat: &ConversationId, body: &str) {
+    pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
         let Value::Object(content) = json!({ "msgtype": "m.text", "body": body }) else {
             unreachable!()
         };
@@ -126,7 +131,7 @@ impl App {
     }
 
     /// Waits until the messages of `chat` are these.
-    async fn says(&self, chat: &ConversationId, bodies: &[&str]) {
+    pub(super) async fn says(&self, chat: &ConversationId, bodies: &[&str]) {
         let what = format!("{} does not have {bodies:?}", self.user());
         eventually(&what, async || {
             let archive = self.account.state().archive.unwrap();

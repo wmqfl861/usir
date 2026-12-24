@@ -101,8 +101,9 @@ pub struct Imported {
     /// There is something in the backup that only a later version of the app
     /// can read: update it and import the backup once more.
     pub needs_update: bool,
-    /// The messages of direct chats that were still waiting to be sent, and
-    /// wait for the user now.
+    /// The messages of direct chats that were not sent, and wait for the user
+    /// now. Those of the old phone that it was still about to send are not
+    /// among them: this phone sends them by itself.
     pub unsent: u64,
     /// The backup is not whole, which the user has accepted: this is what
     /// comes before the damage.

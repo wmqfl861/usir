@@ -921,7 +921,57 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'Everybody is taken out, the channels are closed, and the messages and group files on the server are deleted. If the community is in the directory, it leaves it. What the members have on their phones stays.';
 
   @override
+  String get adminDissolveAppeal =>
+      'If you want to appeal, do not dissolve it yourself: an appeal cannot bring a dissolved community back.';
+
+  @override
   String get adminDissolveKnow => 'I know that this cannot be undone';
+
+  @override
+  String get adminClosingTitle => 'Why it is being closed';
+
+  @override
+  String get adminClosingAsking => 'Asking the server why';
+
+  @override
+  String get adminClosingSince => 'Closing since';
+
+  @override
+  String get adminClosingReason => 'Reason';
+
+  @override
+  String get adminClosingNoReason =>
+      'The operator gave none. You can ask them.';
+
+  @override
+  String get adminClosingWords => 'What the operator wrote to you';
+
+  @override
+  String get adminClosingAppeal => 'You can appeal';
+
+  @override
+  String adminClosingAppealOfficial(String until) {
+    return 'Write to us before $until. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before. The address and what to write are on our website.';
+  }
+
+  @override
+  String adminClosingAppealOwn(String until) {
+    return 'We do not run this server, so ask its operator before $until. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before.';
+  }
+
+  @override
+  String get adminClosingAppealKeep =>
+      'Do not dissolve the community yourself before then: an appeal cannot bring a dissolved community back.';
+
+  @override
+  String get adminClosingAppealHow => 'Reasons and how to appeal';
+
+  @override
+  String get adminClosingOver => 'It is not being closed any more';
+
+  @override
+  String get adminClosingOverText =>
+      'The operator of its server has called it off. The community works as before.';
 
   @override
   String get adminUnconfirmed =>

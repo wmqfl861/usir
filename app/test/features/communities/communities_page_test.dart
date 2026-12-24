@@ -11,6 +11,7 @@ import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/communities_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/community_row.dart';
@@ -271,6 +272,29 @@ void main() {
     expect(key('channels.serviceDevice'), findsOneWidget);
     await tapOn(tester, key('channels.profile'));
     expect(key('profile.serviceDevice'), findsOneWidget);
+  });
+
+  testWidgets('warns of accounts that are only in a channel', (tester) async {
+    await pumpPage(
+      tester,
+      signedIn(
+        TestCommunities(
+          views: [
+            communityIn(
+              const CommunityState.member(),
+              hints: const [CommunityHint.outsiders(userIds: [])],
+            ),
+          ],
+        ),
+      ),
+      const CommunitiesPage(),
+    );
+    await tapOn(tester, row(hiking));
+    expect(key('channels.outsiders'), findsOneWidget);
+    await tapOn(tester, key('channels.profile'));
+    final notice = tester.widget<NoticeCard>(key('profile.outsiders'));
+    // An ordinary member sees no account IDs.
+    expect(notice.text, endsWith('请问问服务器的运营者。'));
   });
 
   testWidgets('says which communities are being closed', (tester) async {

@@ -172,7 +172,7 @@ use crate::flows::{self, Batch, Reporter, Sent, Step};
 use crate::invites::{self, InviteDecision, ListedChannel, Membership, PlannedInvite, Waiting};
 use crate::ops::{Changes, Unheard};
 use crate::retry::{RetryPolicy, with_retries};
-use crate::roles::Action;
+use crate::roles::{Action, Role};
 use crate::view::{
     self, Application, BannedAccount, ChannelAccess, ChannelState, CommunityState, CommunityView, Context, Hint,
     JoinedVia, MemberEntry, SpaceMember, SpaceState, StateEntry, WaitingMember, earlier,
@@ -435,6 +435,10 @@ struct Followed {
     /// The service account showed a device with encryption keys since the
     /// start ([`KeyRuleAlert::CreatorDevice`]).
     service_device: bool,
+    /// Who was in which channel for a while without being in the space, by
+    /// the alerts since the start ([`KeyRuleAlert::OutsideCommunity`]). They
+    /// come once, so this keeps whether the account is in the channel now.
+    outsiders: BTreeMap<(RoomId, UserId), bool>,
 }
 
 impl Followed {
@@ -460,6 +464,7 @@ impl Followed {
             asked: Asked::default(),
             lost: BTreeSet::new(),
             service_device: false,
+            outsiders: BTreeMap::new(),
         }
     }
 
@@ -504,9 +509,48 @@ impl Followed {
         if self.service_device {
             view.hints.push(Hint::ServiceDevice);
         }
+        view.hints.extend(self.outsiders_hint(view.role));
         view.nickname = self.profile.wanted.displayname.clone();
         view.own_avatar = self.profile.wanted.avatar_url.clone();
         view
+    }
+
+    /// Tells of those who are in a channel that the account is in as well,
+    /// and not in the community.
+    fn outsiders_hint(&self, role: Role) -> Option<Hint> {
+        let joined = |room: &RoomId| {
+            let channel = self.channels.get(room);
+            channel.is_some_and(|channel| channel.membership == Some(Membership::Join))
+        };
+        let there = self.outsiders.iter().filter(|(_, there)| **there);
+        let outsiders: BTreeSet<&UserId> = there
+            .filter(|((room, user), _)| joined(room) && !is_in(self.space.membership_of(user)))
+            .map(|((_, user), _)| user)
+            .collect();
+        if outsiders.is_empty() {
+            return None;
+        }
+        let user_ids = if role.is_admin() {
+            outsiders.into_iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        Some(Hint::Outsiders { user_ids })
+    }
+
+    /// Who is in `channel` by now, of those that were outsiders there;
+    /// `there` tells of an account, and says nothing of those it does not
+    /// know. Tells whether anything changed.
+    fn note_outsiders(&mut self, channel: &RoomId, there: impl Fn(&UserId) -> Option<bool>) -> bool {
+        let mut is_news = false;
+        for ((room, user), is_there) in &mut self.outsiders {
+            if room == channel
+                && let Some(now) = there(user)
+            {
+                is_news |= std::mem::replace(is_there, now) != now;
+            }
+        }
+        is_news
     }
 
     fn refuse(&mut self, unheard: Vec<Unheard>) {
@@ -776,6 +820,11 @@ impl Inner {
 /// `m.room.member` event.
 fn membership(content: &Value) -> Option<Membership> {
     serde_json::from_value(content.get("membership")?.clone()).ok()
+}
+
+/// Whether an account with this membership is in the room, or invited to it.
+fn is_in(membership: Option<Membership>) -> bool {
+    matches!(membership, Some(Membership::Join | Membership::Invite))
 }
 
 /// What sending invitations in one community needs, read under the lock.
@@ -1945,7 +1994,7 @@ impl Engine {
     async fn on_members(&self, room: &RoomId) -> Result<Vec<Update>> {
         let own = |f: &Followed| f.space.membership_of(&self.me);
         if self.lock().followed.get(room).and_then(own) != Some(Membership::Join) {
-            return Ok(Vec::new());
+            return self.look_for_outsiders(room).await;
         }
         let members = self.members_here(room).await?;
         let mut is_news = false;
@@ -2038,6 +2087,9 @@ impl Engine {
             if joined && (self.matrix.key_rule(room).is_none() || event.event_type == "m.room.encryption") {
                 self.ensure_key_rule(room).await;
             }
+            if event.event_type == "m.room.member" {
+                return Ok(self.on_member_of_channel(space, event));
+            }
             return Ok(self.on_pinned(space, event));
         }
         let Some(m) = membership(&event.content) else {
@@ -2060,6 +2112,46 @@ impl Engine {
         }
         self.persist(space).await?;
         Ok(vec![Update::Changed(space.clone())])
+    }
+
+    /// Somebody else came into a channel or is out of it. Who is in the
+    /// community goes by the space; this counts for those who are only here.
+    fn on_member_of_channel(&self, space: &RoomId, event: &RoomEvent) -> Vec<Update> {
+        let there = |user: &UserId| {
+            let is_theirs = event.state_key.as_deref() == Some(user.as_str());
+            is_theirs.then(|| is_in(membership(&event.content)))
+        };
+        let mut inner = self.lock();
+        let followed = inner.followed.get_mut(space);
+        let is_news = followed.is_some_and(|f| f.note_outsiders(&event.room_id, there));
+        is_news.then(|| Update::Changed(space.clone())).into_iter().collect()
+    }
+
+    /// The device has all members of `channel` anew: some may have come or
+    /// gone without a word of it in a sync.
+    async fn look_for_outsiders(&self, channel: &RoomId) -> Result<Vec<Update>> {
+        let noted = |f: &Followed| f.outsiders.keys().any(|(room, _)| room == channel);
+        let space = {
+            let inner = self.lock();
+            let space = inner.channel_of.get(channel);
+            space
+                .filter(|space| inner.followed.get(space).is_some_and(noted))
+                .cloned()
+        };
+        let Some(space) = space else {
+            return Ok(Vec::new());
+        };
+        let members = self.member_events(channel).await?;
+        if members.is_empty() {
+            // They did not come in time.
+            return Ok(Vec::new());
+        }
+        let here = members.iter().filter(|event| is_in(membership(&event.content)));
+        let here: BTreeSet<&str> = here.filter_map(|event| event.state_key.as_deref()).collect();
+        let mut inner = self.lock();
+        let followed = inner.followed.get_mut(&space);
+        let is_news = followed.is_some_and(|f| f.note_outsiders(channel, |user| Some(here.contains(user.as_str()))));
+        Ok(is_news.then_some(Update::Changed(space)).into_iter().collect())
     }
 
     /// Whether the member is out of a channel by `event` for good, as for the
@@ -2288,11 +2380,17 @@ impl Engine {
             return Vec::new();
         };
         let mut updates = Vec::new();
-        if matches!(alert, KeyRuleAlert::CreatorDevice { .. })
-            && let Some(f) = inner.followed.get_mut(&space)
-            && !std::mem::replace(&mut f.service_device, true)
-        {
-            updates.push(Update::Changed(space.clone()));
+        if let Some(f) = inner.followed.get_mut(&space) {
+            let is_news = match alert {
+                KeyRuleAlert::CreatorDevice { .. } => !std::mem::replace(&mut f.service_device, true),
+                KeyRuleAlert::OutsideCommunity { user_id, .. } => {
+                    f.outsiders.insert((room.clone(), user_id.clone()), true) != Some(true)
+                }
+                KeyRuleAlert::ExtraMember { .. } | KeyRuleAlert::PeerKeyChanged { .. } => false,
+            };
+            if is_news {
+                updates.push(Update::Changed(space.clone()));
+            }
         }
         let alert = alert.clone();
         updates.push(Update::Alert { space, alert });
@@ -2764,9 +2862,8 @@ impl Engine {
             let Some(f) = inner.followed.get_mut(space) else {
                 return Ok(Err(gone()));
             };
-            let in_space = matches!(there, Some(Membership::Join | Membership::Invite));
             let is = f.space.members.get(user);
-            if !in_space && just_invited.is_none_or(|j| j.before.as_ref() != is) {
+            if !is_in(there) && just_invited.is_none_or(|j| j.before.as_ref() != is) {
                 return Ok(Err(gone()));
             }
             let invitee = Invitee {
@@ -3074,7 +3171,6 @@ impl Engine {
                 let mut read = read_space(space, &state);
                 // Whoever gets the room keys shows, also when the server does
                 // not name them here.
-                let is_in = |membership| matches!(membership, Some(Membership::Join | Membership::Invite));
                 for member in self.members_here(space).await.unwrap_or_default() {
                     let user = UserId::new(member.state_key.as_str());
                     if is_in(membership(&member.content)) && !is_in(read.membership_of(&user)) {

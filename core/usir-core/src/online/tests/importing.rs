@@ -36,7 +36,7 @@ struct Importing {
 impl App {
     /// The app on a new phone of the account with that address, which another
     /// phone still has.
-    async fn on_a_new_phone(world: &World, email: &str) -> Self {
+    pub(super) async fn on_a_new_phone(world: &World, email: &str) -> Self {
         let app = Self::open(world, Phone::new(world)).await;
         world.log_in(&app.account, email).await.unwrap();
         app.shows(Connection::Connected).await;
@@ -63,7 +63,7 @@ impl App {
         Importing { job, heard }
     }
 
-    fn its_archive(&self) -> Arc<usir_store::SqlArchive> {
+    pub(super) fn its_archive(&self) -> Arc<usir_store::SqlArchive> {
         self.account.state().archive.unwrap()
     }
 }
@@ -114,7 +114,7 @@ impl Importing {
 }
 
 /// Messages of a channel that take several megabytes.
-fn many_messages() -> (ConversationId, Vec<Mutation>) {
+pub(super) fn many_messages() -> (ConversationId, Vec<Mutation>) {
     let channel = ConversationId::new("channel/!room:fake.usir.test");
     let mut all = vec![Mutation::PutConversation(ConversationRecord {
         id: channel.clone(),
@@ -136,7 +136,7 @@ fn many_messages() -> (ConversationId, Vec<Mutation>) {
     (channel, all)
 }
 
-async fn count(archive: &dyn Archive, channel: &ConversationId) -> usize {
+pub(super) async fn count(archive: &dyn Archive, channel: &ConversationId) -> usize {
     let latest = Window::Latest { limit: 10_000 };
     archive.messages(channel, latest).await.unwrap().len()
 }

@@ -15,6 +15,8 @@ use usir_core::account::{Account, Parts};
 use usir_core::login::Logins;
 use usir_core::{Host, HttpServers, KeyBackup, MatrixDevices, Online, OsRng, PhoneFile, SystemClock, backup_files};
 use usir_notify::push::{Gateway, Registration};
+use usir_p2p::local::{LanConnector, LanTimeouts};
+use usir_types::transport::LocalConnector;
 use usir_types::{AppLifecycle, Clock, LifecycleState, NetworkState, Rng, RoomId, SecretStore, ServerApi, UsirError};
 use usir_update::{Installed, Updates};
 
@@ -45,6 +47,8 @@ pub(crate) struct Core {
     /// `online.with` for a call, `online.follow` for a stream, which
     /// [`Self::forward`] hands to the app.
     pub(crate) online: Online,
+    /// Reaches another phone in the same local network.
+    pub(crate) nearby: Arc<dyn LocalConnector>,
     /// The conversations whose pages are open.
     pub(crate) on_screen: OnScreen,
     /// The settings that belong to the phone.
@@ -72,18 +76,25 @@ impl Core {
         usir_core::install_tls_provider();
         let data_dir = PathBuf::from(&host.data_dir);
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let rng: Arc<dyn Rng> = Arc::new(OsRng);
+        let nearby = LanConnector::new(clock.clone(), rng.clone(), LanTimeouts::default());
         let parts = Parts {
             servers: Arc::new(HttpServers::new(clock.clone())?),
             devices: Arc::new(MatrixDevices::new(clock.clone())),
             secrets: secret_store(&data_dir),
-            rng: Arc::new(OsRng),
+            rng,
             data_dir,
             clock,
         };
-        Self::assemble(config, host, parts).await
+        Self::assemble(config, host, parts, Arc::new(nearby)).await
     }
 
-    pub(crate) async fn assemble(config: AppConfig, host: HostServices, parts: Parts) -> Result<Self, UsirError> {
+    pub(crate) async fn assemble(
+        config: AppConfig,
+        host: HostServices,
+        parts: Parts,
+        nearby: Arc<dyn LocalConnector>,
+    ) -> Result<Self, UsirError> {
         let (servers, secrets, clock) = (parts.servers.clone(), parts.secrets.clone(), parts.clock.clone());
         let rng = parts.rng.clone();
         let phone_file = PhoneFile::open(&parts.data_dir).await?;
@@ -107,6 +118,7 @@ impl Core {
             updates: OnceCell::new(),
             phone,
             online,
+            nearby,
             on_screen: OnScreen::default(),
             phone_file,
             clock,

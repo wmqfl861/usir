@@ -204,7 +204,12 @@ def test_gradle_asks_the_mirror_of_maven_central_first() -> None:
             for i in reads:
                 assert "cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/" in steps[i + 1]["run"]
                 found.append((path.name, name))
-    assert found == [("e2e-nightly.yml", "app"), ("licenses.yml", "app"), ("mobile-build.yml", "android")]
+    assert found == [
+        ("e2e-nightly.yml", "app"),
+        ("licenses.yml", "app"),
+        ("mobile-build.yml", "android"),
+        ("store-pictures.yml", "android"),
+    ]
 
 
 def _own_network(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, str]:

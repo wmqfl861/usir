@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The icons of the app in the Android and the iOS project, and what the
-// phones show while the app starts. The pictures are drawn from
+// The icons of the app in the Android and the iOS project and in Google Play,
+// and what the phones show while the app starts. The pictures are drawn from
 // `lib/design/app_mark.dart`: `flutter test --update-goldens` writes them,
 // and without it this test fails when one of them is not what it should be.
 // Android's drawings and the colours of both projects are written by hand,
@@ -9,7 +9,6 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,6 +59,8 @@ void main() {
   _icon('$set/AppIcon.png', _full, side: 1024, isOpaque: true);
   _icon('$set/AppIcon-dark.png', _dark, side: 1024);
   _icon('$set/AppIcon-tinted.png', _tinted, side: 1024, isOpaque: true);
+  // Google Play rounds the corners as well, but wants an alpha channel.
+  _icon('../docs/stores/google/icon.png', _full, side: 512);
 
   test('iOS finds every icon', () {
     final images = _images('$set/Contents.json');
@@ -183,38 +184,20 @@ void _icon(
   Rect shown = AppIcon.square,
   bool isOpaque = false,
 }) => testWidgets('is the icon in $path', (tester) async {
-  await tester.runAsync(() async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder)
-      ..scale(side / shown.width)
-      ..translate(-shown.left, -shown.top);
-    draw(canvas);
-    final picture = recorder.endRecording();
-    final image = await picture.toImage(side, side);
-    picture.dispose();
-    final pixels = await pixelsOf(image);
-    image.dispose();
-
-    final file = File(path);
-    if (autoUpdateGoldenFiles) {
-      file.writeAsBytesSync(encodePng(pixels, width: side, isOpaque: isOpaque));
-      return;
-    }
-    final bytes = file.readAsBytesSync();
-    expect(hasAlpha(bytes), !isOpaque);
-    final codec = await ui.instantiateImageCodec(bytes);
-    final stored = (await codec.getNextFrame()).image;
-    expect((stored.width, stored.height), (side, side));
-    final found = await pixelsOf(stored);
-    stored.dispose();
-    codec.dispose();
-    // Not a matcher, which would print all of them.
-    var differ = 0;
-    for (var i = 0; i < pixels.length; i++) {
-      if (pixels[i] != found[i]) differ++;
-    }
-    expect(differ, 0, reason: 'run it again with --update-goldens');
-  });
+  await tester.runAsync(
+    () => expectPicture(
+      path,
+      (canvas) {
+        canvas
+          ..scale(side / shown.width)
+          ..translate(-shown.left, -shown.top);
+        draw(canvas);
+      },
+      width: side,
+      height: side,
+      isOpaque: isOpaque,
+    ),
+  );
 });
 
 List<Map<String, Object?>> _images(String path) => [

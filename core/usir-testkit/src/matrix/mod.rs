@@ -103,9 +103,13 @@
 //! the backup keys and the requests for room keys that other devices of the
 //! account send, and the trust that one device alone notes in another.
 //!
+//! Files wait at their addresses, and go with the messages that show them,
+//! as on a U社 server (`media.rs`). One of another server is there when a
+//! test puts it there ([`FakeMatrix::put_file`]).
+//!
 //! Events fetched by ID follow the history visibility as Synapse applies
 //! it. Not simulated: federation (test that with the local development
-//! environment), media, earlier messages in the timeline of a member who just
+//! environment), earlier messages in the timeline of a member who just
 //! joined or of a new device (they are all in the gap), what happened between
 //! leaving a room and joining it again since the last sync (not even in a
 //! gap), key bundles that arrive after joining, push (the server keeps the
@@ -121,6 +125,7 @@ pub mod conformance;
 mod devices;
 mod lists;
 mod logins;
+mod media;
 mod peers;
 mod reports;
 mod secrets;
@@ -131,9 +136,12 @@ mod verification;
 
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
+pub(crate) use media::FileLimits;
+pub use media::{FILES_WAIT, LARGEST_FILE};
 pub use sending::MESSAGE_IDS_KEPT;
 pub use signals::{NUDGE_WINDOW, NUDGES};
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut, Range};
 use std::pin::pin;
@@ -162,6 +170,7 @@ use usir_types::matrix::{
     Session, StateEvent, SyncItem, SyncPosition, TimelineGap, ToDeviceEvent, ToDeviceReport, codes as matrix_codes,
     is_plain_to_device_type, rooms_left, target_account,
 };
+use usir_types::media::{MediaDownload, MediaStream, MediaUri};
 use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::verification::{DeviceVerification, VerificationRequest};
@@ -316,6 +325,7 @@ struct Server {
     takeovers: BTreeMap<UserId, logins::PendingTakeover>,
     network: logins::Network,
     rooms: BTreeMap<RoomId, Room>,
+    files: media::Files,
     /// Since when, and how often since then, an account has nudged another.
     nudges: BTreeMap<(UserId, UserId), (Timestamp, usize)>,
     uia_sessions: HashMap<String, uia::UiaSession>,
@@ -347,6 +357,8 @@ struct Server {
     suspended: BTreeSet<UserId>,
     /// Test control: see [`FakeMatrix::set_server_answers`].
     unanswered: BTreeSet<UserId>,
+    /// Test control: see [`FakeMatrix::derivations`].
+    derivations: Cell<usize>,
     mishaps: sending::Mishaps,
 }
 
@@ -2435,6 +2447,7 @@ impl FakeMatrix {
                 takeovers: BTreeMap::new(),
                 network: logins::Network::default(),
                 rooms: BTreeMap::new(),
+                files: media::Files::default(),
                 nudges: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
@@ -2449,6 +2462,7 @@ impl FakeMatrix {
                 names_are_fixed: false,
                 withheld_identities: BTreeSet::new(),
                 suspended: BTreeSet::new(),
+                derivations: Cell::new(0),
             })),
             changed: Arc::default(),
         }
@@ -2594,6 +2608,12 @@ impl FakeMatrix {
     /// change it (Synapse's `enable_set_displayname: false`).
     pub fn fix_names(&self) {
         self.lock().names_are_fixed = true;
+    }
+
+    /// Test control: how often the devices made a secret storage key from a
+    /// passphrase so far, which takes a real phone a second or so each time.
+    pub fn derivations(&self) -> usize {
+        self.lock().derivations.get()
     }
 
     /// Test control: the server does not take the gaps that it gave out so
@@ -3999,6 +4019,7 @@ impl MatrixGateway for FakeMatrixClient {
             content: json!({ "redacts": event }),
             sent_as: Some((me.1.clone(), MessageId::new(format!("redact-{event}")))),
         };
+        server.files.delete_shown_by(event);
         let devices = server.devices_in(room)?;
         server.store_event(room, &me.0, deletion, None, &devices)?;
         server.answers_message()
@@ -4008,6 +4029,18 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let (me, _) = self.in_good_standing(&server)?;
         server.nudge(room, &me)
+    }
+
+    async fn reserve_media(&self) -> Result<MediaUri> {
+        self.reserve()
+    }
+
+    async fn upload_media(&self, to: &MediaUri, media_type: &str, size: u64, bytes: MediaStream) -> Result<()> {
+        self.upload(to, media_type, size, bytes).await
+    }
+
+    async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
+        self.download(from)
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {

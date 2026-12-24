@@ -58,6 +58,13 @@ def test_runtimes_without_an_iphone_are_skipped() -> None:
     assert (runtime["version"], device["udid"]) == ("18.4", "C")
 
 
+def test_a_size_is_what_the_name_ends_with() -> None:
+    runtime, device = pick(RUNTIMES, DEVICES, "18.5", "Pro")
+    assert (runtime["version"], device["udid"]) == ("18.5", "A")
+    with pytest.raises(LookupError):
+        pick(RUNTIMES, DEVICES, "18.5", "Pro Max")
+
+
 def test_no_iphone_at_all_is_an_error() -> None:
     with pytest.raises(LookupError):
         pick(RUNTIMES, {}, "18.5")

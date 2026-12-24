@@ -25,9 +25,9 @@ use crate::account::{Account, State};
 pub enum Present {
     /// No account, or one whose archive cannot be opened.
     Nothing,
-    /// An account that is not logged in, or for which everything rests
-    /// ([`Online::rest`]). What this phone has of it can be read, and stays as
-    /// it is.
+    /// An account that is not logged in, or for which everything rests, as
+    /// while a backup comes in. What this phone has of it can be read, and
+    /// stays as it is.
     Kept(Kept),
     /// An account that is logged in, with what works for it.
     AtWork(Modules),

@@ -22,7 +22,7 @@ use usir_types::identity::IdentityProvider as _;
 use usir_types::verification::{DeviceVerification, VerificationState};
 use usir_types::{DeviceId, Result};
 
-use super::{DeviceIdentity, lock};
+use super::{DeviceIdentity, lock, rotation_under_way};
 
 /// How long the old phone tries to send the record key, and how long the new
 /// one waits for it: as long as they wait for any other message of each other.
@@ -49,8 +49,16 @@ impl DeviceIdentity {
     /// meanwhile, and its archive with it. The verification itself does not:
     /// the app can keep it as long as it likes.
     ///
+    /// Fails besides with `Unavailable` [`KEY_ROTATION_UNDER_WAY`] on the
+    /// phone of a key identity that has replaced its key, until this holds the
+    /// encryption identity that goes with the present one: it makes that by
+    /// itself ([`Self::set_up_with`]), and the other phone may only have the
+    /// one from before.
+    ///
     /// [`CryptoGateway::request_verification`]: usir_types::CryptoGateway::request_verification
+    /// [`KEY_ROTATION_UNDER_WAY`]: usir_types::matrix::codes::KEY_ROTATION_UNDER_WAY
     pub async fn request_verification(self: &Arc<Self>) -> Result<Arc<dyn DeviceVerification>> {
+        self.check_takes_no_replaced_keys().await?;
         let keys = self.crypto.request_verification().await?;
         Ok(self.with_the_record_key(keys, false))
     }
@@ -63,8 +71,18 @@ impl DeviceIdentity {
     ///
     /// [`CryptoGateway::accept_verification`]: usir_types::CryptoGateway::accept_verification
     pub async fn accept_verification(self: &Arc<Self>, id: &str) -> Result<Arc<dyn DeviceVerification>> {
+        self.check_takes_no_replaced_keys().await?;
         let keys = self.crypto.accept_verification(id).await?;
         Ok(self.with_the_record_key(keys, true))
+    }
+
+    /// See [`Self::request_verification`].
+    async fn check_takes_no_replaced_keys(&self) -> Result<()> {
+        let own = self.public().await?.map(|public| public.own);
+        match own.is_some_and(|own| own.is_rotated()) && self.crypto.held_master_key().await?.is_none() {
+            true => Err(rotation_under_way()),
+            false => Ok(()),
+        }
     }
 
     fn with_the_record_key(

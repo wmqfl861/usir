@@ -137,23 +137,17 @@ enum Stored {
 }
 
 impl DeviceIdentity {
+    /// Whether the logged-in account is this device's key identity, whose seed
+    /// opens its secret storage.
+    pub(super) async fn is_key_identitys(&self) -> Result<bool> {
+        Ok(self.account().await?.own.is_some())
+    }
+
     /// See [`IdentityProvider::set_up_record_key`](super::IdentityProvider::set_up_record_key).
-    pub(super) async fn make_record_key(&self, recovery: Option<&RecoverySecret>) -> Result<()> {
+    /// `recovery` opens the account's secret storage.
+    pub(super) async fn make_record_key(&self, recovery: &RecoverySecret) -> Result<()> {
         let mut memory = self.record_key.lock().await;
         let account = self.account().await?;
-        let of_the_seed;
-        let recovery = match (&account.own, recovery) {
-            (Some(_), _) => {
-                of_the_seed = self.own_key().await?.recovery()?;
-                &of_the_seed
-            }
-            (None, Some(recovery)) => recovery,
-            (None, None) => {
-                return Err(UsirError::invalid_input(
-                    "only a key identity's device opens secret storage itself",
-                ));
-            }
-        };
         if self.take_stored(&mut memory, &account, recovery).await? {
             return Ok(());
         }
@@ -228,7 +222,7 @@ impl DeviceIdentity {
     /// this one: it holds the account's identity and cannot open its secret
     /// storage. The device of a key identity can.
     pub(super) async fn waits_for_record_key(&self) -> Result<bool> {
-        if self.account().await?.own.is_some() {
+        if self.is_key_identitys().await? {
             return Ok(false);
         }
         match self.record_key(None).await {

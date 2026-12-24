@@ -18,7 +18,7 @@ import 'task.dart';
 part 'community.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `files`, `not_yet`, `open`, `shown`, `space`, `start`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Community>>
 abstract class Community implements RustOpaqueInterface {
@@ -67,6 +67,16 @@ abstract class Community implements RustOpaqueInterface {
   /// Changes nothing twice: for what is so already, it gives
   /// [`ChangeEffect::Applied`] at once.
   Future<ChangeEffect> change({required CommunityChange change});
+
+  /// Why the operator of its server is closing the community, for its
+  /// owner; see "While a community is being closed" above. The app asks
+  /// when the owner wants to know, also while the operator has suspended
+  /// their account; nothing is pushed. When it will be dissolved the app
+  /// has from [`CommunityView::dissolves_at_ms`].
+  ///
+  /// `None` when nobody is closing it (any more), for everybody but the
+  /// owner, and from a server that is too old to tell.
+  Future<CommunityClosing?> closing();
 
   /// Sends the channel invitations that the members `user_ids` of the
   /// waiting list still wait for, with the earlier messages as
@@ -831,6 +841,35 @@ sealed class CommunityChange with _$CommunityChange {
   const factory CommunityChange.dissolve() = CommunityChange_Dissolve;
 }
 
+/// What the operator of its server tells the owner of a community that they
+/// are closing ([`Community::closing`]).
+class CommunityClosing {
+  /// Since when, milliseconds since the Unix epoch.
+  final PlatformInt64 sinceMs;
+
+  /// Which rule the community broke, as the operator says; `None` when
+  /// they named none.
+  final ReportReason? reason;
+
+  /// What the operator wrote to the owner; `None` when they wrote nothing.
+  /// To be shown like `AccountSuspension::message`.
+  final String? message;
+
+  const CommunityClosing({required this.sinceMs, this.reason, this.message});
+
+  @override
+  int get hashCode => sinceMs.hashCode ^ reason.hashCode ^ message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CommunityClosing &&
+          runtimeType == other.runtimeType &&
+          sinceMs == other.sinceMs &&
+          reason == other.reason &&
+          message == other.message;
+}
+
 @freezed
 sealed class CommunityHint with _$CommunityHint {
   const CommunityHint._();
@@ -893,6 +932,18 @@ sealed class CommunityHint with _$CommunityHint {
   /// app closes; at every start the app sets the channels' key rules
   /// anew, and the warning comes again while the device is there.
   const factory CommunityHint.serviceDevice() = CommunityHint_ServiceDevice;
+
+  /// Somebody is in an encrypted channel without being in the community,
+  /// since ten minutes or more: the server has not taken them out of it
+  /// after they left, or let them in there. The list of members does not
+  /// have them, and they get no keys, so they cannot read what the members
+  /// write. It is about the channels that the user is in, and goes when
+  /// nobody like that is there any more.
+  const factory CommunityHint.outsiders({
+    /// Their accounts, for the owner and admins; empty for the others,
+    /// who see no account IDs.
+    required List<String> userIds,
+  }) = CommunityHint_Outsiders;
 }
 
 /// Who invited the current user to a community.

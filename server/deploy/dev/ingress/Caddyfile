@@ -37,6 +37,9 @@
 	# Clients that connect to 127.0.0.1 send no SNI and get this server's
 	# certificate: verify it against the server name.
 	default_sni {$USIR_SERVER_NAME}
+	# At its start Caddy clears the storage of empty folders. In a new one that can be the
+	# folder that it has just made for its certificate, which then comes a minute late.
+	storage_clean_interval off
 	log {
 		level ERROR
 		include tls

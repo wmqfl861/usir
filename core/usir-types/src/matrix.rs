@@ -1802,9 +1802,10 @@ pub trait MatrixGateway: Send + Sync {
         Err(UsirError::unsupported("upload_media"))
     }
 
-    /// Asks the account's server for a file, which it gets from the one that
-    /// has it. Returns when the first bytes come. As with
-    /// [`Self::upload_media`] nothing here ends a download that takes long.
+    /// Asks the account's server for a file. Returns when the first bytes
+    /// come, and those of a file on another server only come when the own one
+    /// has got all of it from there. As with [`Self::upload_media`] nothing
+    /// here ends a download that takes long.
     ///
     /// Anybody can have put anything there. Whoever asks for an encrypted file
     /// finds out from its message whether it is the right one; about any other
@@ -1813,7 +1814,9 @@ pub trait MatrixGateway: Send + Sync {
     /// Fails
     /// - with `NotFound` when there is no such file (any more);
     /// - with `Unavailable` when the server that has it cannot be reached, and
-    ///   with that and `M_NOT_YET_UPLOADED` when it is still to come.
+    ///   with that and `M_NOT_YET_UPLOADED` when it is still to come;
+    /// - with `RateLimited` when the own server gets no more files from others
+    ///   for this phone for now.
     async fn download_media(&self, from: &MediaUri) -> Result<MediaDownload> {
         let _ = from;
         Err(UsirError::unsupported("download_media"))

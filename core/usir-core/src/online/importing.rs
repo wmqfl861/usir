@@ -62,7 +62,7 @@ impl Online {
             origin,
             accept_damaged,
             session,
-            signals: Signals::new(&self.account, &self.host, &self.open, &self.resting),
+            signals: self.signals(),
             resting: self.resting.clone(),
             secrets: self.account.secrets(),
             clock: self.clock.clone(),

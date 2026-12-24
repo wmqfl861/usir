@@ -19,7 +19,9 @@
 //!   connection broke ([`setting_up`]);
 //! - an account comes back from the server, with its recovery key, its
 //!   recovery password, its mnemonic or the old phone ([`from_server`]);
-//! - an account moves to another phone face to face ([`moving`]).
+//! - an account moves to another phone face to face ([`moving`]);
+//! - a key identity gets another key in the place of the one that somebody
+//!   else may have, and everything is made anew with it ([`replacing`]).
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -31,6 +33,7 @@
 mod chat;
 mod from_server;
 mod moving;
+mod replacing;
 mod setting_up;
 
 use std::sync::Arc;
@@ -51,7 +54,7 @@ use usir_types::identity::{
     ScannedIdentity, Unsealed,
 };
 use usir_types::matrix::SyncItem;
-use usir_types::{Clock, CryptoGateway, DeviceId, MatrixGateway, Rng, RoomId, UserId};
+use usir_types::{Clock, CryptoGateway, DeviceId, ErrorKind, MatrixGateway, Result, Rng, RoomId, UserId};
 
 /// How long one step may take: federation between the two servers takes a
 /// few seconds.
@@ -333,15 +336,21 @@ impl World {
     /// A login with the key identity on `phone`, a registration when
     /// `register`: C3 `key/challenge` and `key/verify`, the login result.
     async fn key_login(&self, phone: &Phone, register: bool) -> Value {
+        let login = self.try_key_login(phone, register).await;
+        login.unwrap_or_else(|error| panic!("a login with the key: {error}"))
+    }
+
+    /// [`Self::key_login`], and what the server says when it lets nobody in.
+    async fn try_key_login(&self, phone: &Phone, register: bool) -> Result<Value> {
         let own = phone.identity.own_key_identity().await.expect("the key identity");
         let key = own.expect("a key identity").current_key;
-        let asked = auth(&phone.server, "/key/challenge", &json!({ "v": 1 })).await;
+        let asked = auth(&phone.server, "/key/challenge", "", &json!({ "v": 1 })).await?;
         let challenge = URL_SAFE_NO_PAD.decode(asked["challenge"].as_str().expect("challenge"));
         let challenge = challenge.expect("base64url").try_into().expect("32 bytes");
         let signature = phone.identity.sign_key_login(&challenge).await.expect("sign");
         let mut body = json!({ "v": 1, "public_key": key.as_str(), "signature": signature });
         if register {
-            let puzzle = auth(&phone.server, "/challenge", &json!({ "v": 1, "method": "key" })).await;
+            let puzzle = auth(&phone.server, "/challenge", "", &json!({ "v": 1, "method": "key" })).await?;
             let solved = self.fakes.post_json("/_fake/pow", "", &puzzle["params"]).await;
             body["challenge"] = json!({
                 "challenge_id": puzzle["challenge_id"],
@@ -350,22 +359,22 @@ impl World {
         } else {
             body["login_only"] = json!(true);
         }
-        auth(&phone.server, "/key/verify", &body).await
+        auth(&phone.server, "/key/verify", "", &body).await
     }
 }
 
-/// Posts to a C3 login endpoint, which takes no access token, and again after
-/// the wait that a refusal names: every test asks from one address, which the
-/// server gives a budget.
-async fn auth(server: &DevServer, path: &str, body: &Value) -> Value {
+/// Posts to a C3 login endpoint, most of which take no access token, and again
+/// after the wait that a refusal names: every test asks from one address, which
+/// the server gives a budget.
+async fn auth(server: &DevServer, path: &str, access_token: &str, body: &Value) -> Result<Value> {
     let path = format!("{AUTH}{path}");
     for _ in 0..ATTEMPTS {
-        match server.post_json(&path, "", body).await {
-            Err(error) if error.is_retryable() => {
+        match server.post_json(&path, access_token, body).await {
+            Err(error) if error.kind == ErrorKind::RateLimited => {
                 let wait = error.retry_after_ms.map_or(SYNC_TIMEOUT, Duration::from_millis);
                 DevClock.sleep(wait).await;
             }
-            answer => return answer.unwrap_or_else(|error| panic!("{path}: {error}")),
+            answer => return answer,
         }
     }
     panic!("{path}: refused {ATTEMPTS} times");

@@ -17,9 +17,10 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::channel::oneshot;
-use futures::future::{Either, FutureExt as _, Shared, select};
+use futures::future::{BoxFuture, Either, FutureExt as _, Shared, select};
 use futures::stream::{BoxStream, StreamExt as _};
 use usir_types::error::codes as client_codes;
 use usir_types::transport::codes as transport_codes;
@@ -37,7 +38,7 @@ mod old_phone;
 
 pub use new_phone::NewPhone;
 pub(crate) use new_phone::Recognized;
-pub use old_phone::{OldPhone, Rest};
+pub use old_phone::OldPhone;
 
 use frame::{Frame, StopReason};
 use hello::Role;
@@ -65,6 +66,27 @@ pub mod codes {
     /// It broke off: the connection is gone, or the other phone could not go
     /// on (`Network`). The next time takes only what is missing.
     pub const INTERRUPTED: &str = "USIR_BACKUP_MIGRATION_INTERRUPTED";
+}
+
+/// Everything else in the core library of a phone.
+#[async_trait]
+pub trait Rest: Send + Sync {
+    /// Catches up with the server a last time, for ten seconds at most, and
+    /// then stops whatever changes the archive or sends messages: the sync
+    /// loop, the direct chats and everything that waits to be sent. The new
+    /// phone goes on with it, and what works there must not go by a half of
+    /// what comes. Fails only when it cannot stop. It may be given up at any
+    /// point, when the migration ends meanwhile.
+    async fn stop(&self) -> Result<()>;
+
+    /// Starts all of it again, after [`Self::stop`], also when that failed or
+    /// was given up.
+    async fn go_on(&self);
+
+    /// Completes when this phone cannot go on with the migration any more, and
+    /// says why: its login is over, or the app is leaving. That ends the
+    /// migration.
+    async fn over(&self) -> UsirError;
 }
 
 /// Which part of the content is on its way.
@@ -149,14 +171,15 @@ pub struct Migration {
 }
 
 impl Migration {
-    /// Runs one until its end, which it shows on the page.
-    fn start<F>(run: impl FnOnce(Arc<Page>, Cancelled) -> F) -> Self
+    /// Runs one until its end, which it shows on the page. That shows `first`
+    /// until then, or nothing. It ends as well when `rest` says so.
+    fn start<F>(first: Option<State>, rest: Arc<dyn Rest>, run: impl FnOnce(Arc<Page>, Halt) -> F) -> Self
     where
         F: Future<Output = Result<Imported>> + Send + 'static,
     {
-        let page = Arc::new(Page::default());
-        let (going, cancelled) = oneshot::channel();
-        let running = run(page.clone(), Cancelled(cancelled.shared()));
+        let page = Arc::new(Page::new(first));
+        let (going, stopped) = oneshot::channel();
+        let running = run(page.clone(), Halt::new(stopped, rest));
         let its_page = page.clone();
         tokio::spawn(async move {
             its_page.show(match running.await {
@@ -170,7 +193,8 @@ impl Migration {
         }
     }
 
-    /// Where it stands: the present state first, then every change. Ends after
+    /// Where it stands: the present state first, then every change. On the new
+    /// phone it begins with the QR code, as soon as there is one. Ends after
     /// [`State::Done`] or [`State::Failed`].
     pub fn states(&self) -> BoxStream<'static, State> {
         self.page.states()
@@ -193,19 +217,28 @@ impl Migration {
     }
 }
 
-/// Completes once the user has stopped the migration.
+/// Completes once this phone stops the migration: the user wants that, or the
+/// phone cannot go on. Has what the other phone hears, and what this one shows.
 #[derive(Clone)]
-struct Cancelled(Shared<oneshot::Receiver<()>>);
+struct Halt(Shared<BoxFuture<'static, (StopReason, UsirError)>>);
 
-impl Cancelled {
-    /// What `work` gives, unless the user stops it before.
+impl Halt {
+    /// The user stops it by dropping the other end of `stopped`.
+    fn new(stopped: oneshot::Receiver<()>, rest: Arc<dyn Rest>) -> Self {
+        let halt = async move {
+            match select(stopped, rest.over()).await {
+                Either::Left(_) => (StopReason::Cancelled, cancelled("the user stopped it")),
+                Either::Right((error, _)) => (StopReason::Failed, error),
+            }
+        };
+        Self(halt.boxed().shared())
+    }
+
+    /// What `work` gives, unless this phone stops before.
     async fn or<T>(&self, work: impl Future<Output = T>) -> Result<T, Ended> {
         match select(pin!(work), self.0.clone()).await {
             Either::Left((done, _)) => Ok(done),
-            Either::Right(_) => Err(Ended::Here {
-                tell: StopReason::Cancelled,
-                error: cancelled("the user stopped it"),
-            }),
+            Either::Right(((tell, error), _)) => Err(Ended::Here { tell, error }),
         }
     }
 }
@@ -222,7 +255,8 @@ struct Page {
 
 #[derive(Debug)]
 struct Shown {
-    state: State,
+    /// `None` as long as there is nothing to show.
+    state: Option<State>,
     subscribers: Vec<UnboundedSender<State>>,
 }
 
@@ -239,19 +273,17 @@ impl fmt::Debug for Question {
     }
 }
 
-impl Default for Page {
-    fn default() -> Self {
+impl Page {
+    fn new(first: Option<State>) -> Self {
         Self {
             shown: Mutex::new(Shown {
-                state: State::Connecting,
+                state: first,
                 subscribers: Vec::new(),
             }),
             question: Mutex::default(),
         }
     }
-}
 
-impl Page {
     fn show(&self, state: State) {
         let mut shown = lock(&self.shown);
         shown
@@ -260,14 +292,16 @@ impl Page {
         if state.is_last() {
             shown.subscribers.clear();
         }
-        shown.state = state;
+        shown.state = Some(state);
     }
 
     fn states(&self) -> BoxStream<'static, State> {
         let mut shown = lock(&self.shown);
         let (subscriber, states) = unbounded();
-        let _ = subscriber.unbounded_send(shown.state.clone());
-        if !shown.state.is_last() {
+        if let Some(state) = &shown.state {
+            let _ = subscriber.unbounded_send(state.clone());
+        }
+        if !shown.state.as_ref().is_some_and(State::is_last) {
             shown.subscribers.push(subscriber);
         }
         states.boxed()

@@ -79,22 +79,44 @@ Future<void> suspend(
   String userId, {
   required String reason,
   required String message,
-}) => _operate('PUT', userId, {
+}) => _operate('PUT', _suspensionOf(userId), {
   'v': 1,
   'told': {'reason': reason, 'message': message},
 });
 
 /// The operator lifts that again.
-Future<void> endSuspension(String userId) => _operate('DELETE', userId);
+Future<void> endSuspension(String userId) =>
+    _operate('DELETE', _suspensionOf(userId));
 
-Future<void> _operate(String method, String userId, [Object? body]) async {
+/// The operator closes the community [communityId], which gives the same to
+/// its owner.
+Future<void> closeCommunity(
+  String communityId, {
+  required String reason,
+  required String message,
+}) => _operate('POST', _closureOf(communityId), {
+  'v': 1,
+  'told': {'reason': reason, 'message': message},
+});
+
+/// The operator takes that back.
+Future<void> endClosing(String communityId) =>
+    _operate('DELETE', _closureOf(communityId));
+
+String _suspensionOf(String userId) =>
+    'accounts/${Uri.encodeComponent(userId)}/suspension';
+
+/// The console knows a community by the ID of its space, with which that of the
+/// app ends (`CommunityRef` of core/usir-types).
+String _closureOf(String communityId) {
+  final space = communityId.substring(communityId.indexOf('/') + 1);
+  return 'communities/${Uri.encodeComponent(space)}/closure';
+}
+
+Future<void> _operate(String method, String path, [Object? body]) async {
   final client = HttpClient();
   try {
-    final account = Uri.encodeComponent(userId);
-    final request = await client.openUrl(
-      method,
-      Uri.parse('$_console/accounts/$account/suspension'),
-    );
+    final request = await client.openUrl(method, Uri.parse('$_console/$path'));
     final session = Platform.environment['USIR_DEV_OPERATOR'];
     request.headers
       ..set(HttpHeaders.cookieHeader, 'usir_admin_session=$session')

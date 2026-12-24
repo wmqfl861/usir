@@ -27,15 +27,18 @@ use serde_json::{Map, Value, json};
 use usir_security::account_id::is_server_name;
 use usir_security::b64;
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::M_UNRECOGNIZED;
+use usir_types::error::codes::{M_NOT_FOUND, M_UNRECOGNIZED};
+use usir_types::media::{MediaClaim, MediaDeclaration};
 use usir_types::server_api::{
-    Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
+    Challenge, ChallengeAnswer, Closing, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, FoundServer, KeyChallenge, KeyLogin, ListingStatus, LoginGuard,
     LoginMethod, LoginResult, LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof,
     ReauthScope, ReauthSigner, ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt,
     ReportTarget, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Suspension, Takeover, codes,
 };
-use usir_types::{Clock, CommunityRef, ErrorKind, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError};
+use usir_types::{
+    Clock, CommunityRef, ErrorKind, EventId, Result, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
+};
 use zeroize::Zeroizing;
 
 use self::http::{Answer, Http, MAX_ANSWER_BYTES, Request};
@@ -515,6 +518,36 @@ impl ServerApi for HttpServer {
             .await
     }
 
+    async fn declare_media(&self, declaration: &MediaDeclaration) -> Result<MediaClaim> {
+        let (kind, community, channel_key) = communities::kind_of(&declaration.used_for);
+        let body = body([
+            ("mxc_uri", text(declaration.uri.as_str())),
+            ("kind", text(kind)),
+            ("community", community.map(|community| json!(community))),
+            ("channel_key", channel_key.and_then(text)),
+            ("size", Some(json!(declaration.size))),
+            ("media_type", declaration.media_type.as_deref().and_then(text)),
+        ]);
+        self.as_account::<communities::Claim, _>(Method::POST, "media/declare", Some(body))
+            .await
+    }
+
+    async fn confirm_media(&self, claim_id: &str, shown_by: Option<(&RoomId, &EventId)>) -> Result<()> {
+        let body = body([
+            ("claim_id", text(claim_id)),
+            ("room_id", shown_by.and_then(|(room, _)| text(room.as_str()))),
+            ("event_id", shown_by.and_then(|(_, event)| text(event.as_str()))),
+        ]);
+        self.as_account::<wire::Done, _>(Method::POST, "media/confirm", Some(body))
+            .await
+    }
+
+    async fn release_media(&self, claim_id: &str) -> Result<()> {
+        let body = body([("claim_id", text(claim_id))]);
+        self.as_account::<wire::Done, _>(Method::POST, "media/release", Some(body))
+            .await
+    }
+
     async fn media_usage(&self, community: Option<&CommunityRef>) -> Result<MediaUsage> {
         let step = "media/usage";
         let mut url = self.url(step)?;
@@ -580,6 +613,23 @@ impl ServerApi for HttpServer {
             // The server is older than this interface.
             Err(error) if error.code == M_UNRECOGNIZED => Ok(None),
             standing => standing,
+        }
+    }
+
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        if !communities::is_space(space_id) {
+            return Err(UsirError::invalid_input("not the ID of a space"));
+        }
+        let mut url = self.url("communities")?;
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.push(space_id.as_str()).push("closure");
+        }
+        let closing = self.look_up::<standing::Closed, _>("communities/closure", url, MAX_ANSWER_BYTES);
+        match closing.await {
+            // Nobody is closing it, or it is not the account's; or the server
+            // is older than this interface.
+            Err(error) if [M_NOT_FOUND, M_UNRECOGNIZED].contains(&error.code.as_str()) => Ok(None),
+            closing => closing.map(Some),
         }
     }
 }

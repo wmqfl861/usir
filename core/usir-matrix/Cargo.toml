@@ -37,7 +37,7 @@ base64.workspace = true
 bytes.workspace = true
 getrandom.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 
 [features]
 # Integration tests against the local development server

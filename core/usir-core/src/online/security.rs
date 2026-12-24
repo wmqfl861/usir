@@ -130,11 +130,10 @@ impl Online {
         .await
     }
 
-    /// The user has read about [`Concern::OldKeyUsed`]
-    /// ([`DeviceIdentity::old_key_use_was_read`]).
-    pub async fn old_key_use_was_read(&self) -> Result<()> {
+    /// The user has read about `concern` ([`DeviceIdentity::was_read`]).
+    pub async fn was_read(&self, concern: Concern) -> Result<()> {
         self.with(|modules| async move {
-            modules.identity.old_key_use_was_read().await?;
+            modules.identity.was_read(concern).await?;
             modules.security.look().await;
             Ok(())
         })

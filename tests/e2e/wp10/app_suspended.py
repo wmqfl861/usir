@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Somebody whose account is suspended finds out why in the app (AC12, R10-06, R10-09).
+"""Somebody whose community is closed, and then their account suspended, finds out why in
+the app (AC12, R10-06, R10-09).
 
     python3 tests/e2e/wp10/app_suspended.py
 
 tests/e2e/wp7/app.sh runs it at its end: it needs the development environment, Flutter, the
 core library for this machine and what that script sets up for the way to hs1. Runs
 app/integration_test/suspended_test.dart with a session of the operator of hs1, from a
-one-time login link, which is not printed. accounts.py goes through what the servers refuse
-and tell; here the app and its core library ask, and show the words of the operator.
+one-time login link, which is not printed. closure.py and accounts.py go through what the
+servers refuse and tell; here the app and its core library ask, and show the words of the
+operator.
 """
 
 # Runs the flutter command that the shell finds, with fixed arguments.
