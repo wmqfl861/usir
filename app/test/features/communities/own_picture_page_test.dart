@@ -85,7 +85,7 @@ void main() {
     await tapOn(tester, key('community.picture'));
     // The others see that of the account.
     expect(picturesShown(tester), [portrait]);
-    expect(find.textContaining('大家看到的是你的全局头像'), findsOneWidget);
+    expect(find.textContaining('大家看到的是你账号的头像'), findsOneWidget);
     await choosePicture(tester, files[seaside]!);
     expect(cuttingFor(tester), AvatarKind.person);
     await usePicture(tester);
@@ -93,7 +93,7 @@ void main() {
     expect(first, isNotNull);
     expect(find.textContaining('头像换好了'), findsOneWidget);
     expect(picturesShown(tester), [first]);
-    expect(find.textContaining('别处还是你的全局头像'), findsOneWidget);
+    expect(find.textContaining('别处还是你账号的头像'), findsOneWidget);
     expect(core.phone.profile.value!.avatar, portrait);
 
     await choosePicture(tester, files[portrait]!, wish: '换一张');

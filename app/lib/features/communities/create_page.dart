@@ -12,6 +12,7 @@ import '../../shell/core_values.dart';
 import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../messages/nameless_note.dart';
 import 'community_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
@@ -286,11 +287,15 @@ class _RetentionPageState extends State<_RetentionPage> {
       heading: texts.communitiesNewRetention,
       intro: texts.communitiesRetentionText,
       actions: [
-        UsirButton(
-          key: const Key('create.now'),
-          label: texts.communitiesCreate,
-          busy: _create.running,
-          onPressed: readOnly ? null : () => _onCreate(days),
+        NamelessNote(
+          text: texts.communitiesOwnNameless(memberName(context, null)),
+          readOnly: readOnly || _create.running,
+          child: UsirButton(
+            key: const Key('create.now'),
+            label: texts.communitiesCreate,
+            busy: _create.running,
+            onPressed: readOnly ? null : () => _onCreate(days),
+          ),
         ),
       ],
       children: [

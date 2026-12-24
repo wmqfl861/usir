@@ -40,9 +40,10 @@ void main() {
     Widget page = page,
     Future<void> Function(WidgetTester tester)? act,
     Size size = phone,
+    String? ownName = '小雨',
   }) => pageGolden(
     name,
-    core: () => signedIn(of?.call() ?? TestCommunities()),
+    core: () => signedIn(of?.call() ?? TestCommunities(), ownName: ownName),
     page: () => page,
     act: act,
     size: size,
@@ -89,6 +90,12 @@ void main() {
       preview: previewOf(joinMode: JoinMode.open, members: 5000),
     ),
   );
+  // As every new account comes here.
+  picture(
+    'preview_nameless',
+    of: () => TestCommunities(preview: previewOf(joinMode: JoinMode.open)),
+    ownName: null,
+  );
   picture(
     'preview_unreachable',
     of: () => TestCommunities(error: MockCommunityErrors.remoteUnreachable),
@@ -126,12 +133,31 @@ void main() {
     expect(belowPage, findsOneWidget);
   });
 
+  testWidgets('lets an account without a name choose one first', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      preview: previewOf(joinMode: JoinMode.open),
+    );
+    final core = signedIn(communities, ownName: null);
+    await pumpPage(tester, core, page);
+    expect(find.textContaining('看到的是“没有名字的成员”'), findsOneWidget);
+    expect(canTap(tester, key('preview.enter')), isTrue);
+    await tapOn(tester, key('nameless.choose'));
+    await typeInto(tester, key('name.field'), '小雨');
+    await tapOn(tester, key('name.save'));
+    expect(core.phone.profile.value!.name, '小雨');
+    expect(key('nameless'), findsNothing);
+    await tapOn(tester, key('preview.enter'));
+    expect(communities.state, isA<CommunityState_Member>());
+  });
+
   testWidgets('applies with an answer, which it asks for', (tester) async {
     final communities = TestCommunities(preview: previewOf(question: question));
     await pumpPage(tester, signedIn(communities), page);
     expect(find.text(question), findsOneWidget);
     expect(find.textContaining('回答不加密'), findsOneWidget);
-    expect(find.textContaining('昵称和账号 ID'), findsOneWidget);
+    expect(find.textContaining('名字和账号 ID'), findsOneWidget);
     expect(canTap(tester, key('preview.enter')), isFalse);
     await typeInto(tester, key('preview.answer'), '   ');
     expect(canTap(tester, key('preview.enter')), isFalse);
