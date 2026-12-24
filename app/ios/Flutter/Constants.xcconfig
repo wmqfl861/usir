@@ -3,3 +3,6 @@
 
 // Domain of the official website, used in user and community links. A placeholder.
 WEBSITE_DOMAIN = usir.example
+
+// Android application id and iOS bundle identifier of the app. A placeholder.
+APP_ID = org.usir.app

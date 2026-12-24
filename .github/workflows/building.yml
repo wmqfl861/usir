@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Once a month: does docs/building.md still lead to an app? The other pipelines build it
+# every day, but on GitHub's machines, which have the Android SDK and much else already,
+# and nobody would notice there that something on the way is gone or has moved.
+
+name: building
+
+on:
+  schedule:
+    - cron: "23 2 5 * *" # 10:23 China Standard Time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: building-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      - run: tests/e2e/wp9/building.sh
+
+  report:
+    name: report
+    needs: android
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open an issue for WP9
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues" \
+            -f title="照编译文档编不出 App：$(date -u +%Y-%m-%d)" \
+            -f body="每月在一台全新的机器上照 docs/building.md 编一次安卓的 App，这次没有编成。多半是文档里下载的东西换了地方，或者新版本不一样了。运行记录：$RUN_URL" \
+            -f "labels[]=wp9"

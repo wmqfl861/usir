@@ -87,4 +87,6 @@ flutter test integration_test/measure_test.dart -d <模拟器>     # 测量 App 
 
 安卓有两种版本。命令里写了 `--dart-define=USIR_WEBSITE=true` 的是官网版，App 自己检查和安装更新；不写的是应用商店版，里面没有这段代码，也没有安装应用的权限。页面用 `lib/platform/updates.dart` 的 `isFromWebsite` 分辨。为什么这样分，见 [ADR 0032](../docs/adr/0032-updates-of-the-website-app.md)；`android/check_release.sh` 核对编好的包是哪一种。
 
+从一台什么都没装的电脑开始，编出来装到自己的手机上，步骤见 [docs/building.md](../docs/building.md)。包名写在 `contracts/constants.yaml` 的 `app_id`，两个平台的工程都从那里取。
+
 Android 的构建必须带 `--target-platform`，只支持 `android-arm64` 和 `android-x64`。iOS 只能在 macOS 上编，模拟器只支持 Apple 芯片。手机上的编译和自检在 CI 的 mobile-build 流水线里跑，可以在 GitHub 上手动触发，只选一个平台。
