@@ -1269,6 +1269,12 @@ abstract class ConversationLocalizations {
   /// **'这台手机现在只能查看，不能发送。'**
   String get conversationReadOnly;
 
+  /// In place of the field for writing while the operator of the user's server has suspended the account. What others write still comes.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器的运营者暂停了你的账号，现在不能发送。'**
+  String get conversationSuspended;
+
   /// In place of the field for writing.
   ///
   /// In zh, this message translates to:

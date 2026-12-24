@@ -32,6 +32,7 @@ use usir_types::{Clock, DeviceId, Result, Timestamp, UserId};
 use super::channels;
 use super::communities::{self, Communities};
 use super::profile::ProfileKeeper;
+use super::quiet::QuietKeeper;
 use super::security::SecurityKeeper;
 use super::set_up::{Contact, Restoring, keep_set_up};
 use super::signals::Session;
@@ -78,6 +79,8 @@ pub struct Modules {
     pub suspended: bool,
     /// How the account shows to others.
     pub(super) profile: Arc<ProfileKeeper>,
+    /// What the user does not want to hear of.
+    pub(super) quiet: Arc<QuietKeeper>,
     /// Who the account is, and who the others are.
     pub identity: Arc<DeviceIdentity>,
     /// How far this phone is with the encryption of the account, which it
@@ -310,6 +313,10 @@ impl AtWork {
         let profile = ProfileKeeper::new(user_id.clone(), login.clone(), archive.clone(), clock.clone());
         let profile = Arc::new(profile.await);
         others.spawn(profile.clone().keep_up(contact.subscribe(), work.account.clone()));
+        let quiet = QuietKeeper::new(login.clone(), archive.clone(), clock.clone(), contact.subscribe());
+        let quiet = Arc::new(quiet.await);
+        others.spawn(quiet.clone().follow(turn.clone(), communities.clone()));
+        others.spawn(quiet.clone().keep_telling(turn.clone(), work.account.clone()));
         let read_again = READ_AGAIN.saturating_mul(1 << course.unread.min(16));
         let mut at_work = Self {
             read_again: clock.now().saturating_add(read_again.min(LONGEST_READ_AGAIN)),
@@ -334,6 +341,7 @@ impl AtWork {
                 server_info,
                 suspended,
                 profile,
+                quiet,
                 identity,
                 set_up,
                 security,
@@ -373,6 +381,9 @@ impl AtWork {
     /// A sync is over and has brought `items`.
     pub(super) fn take(&mut self, items: Vec<SyncItem>) {
         self.has_devices |= items.contains(&SyncItem::OwnDevices);
+        if items.contains(&SyncItem::PushRules) {
+            self.modules.quiet.has_other_rules();
+        }
         // They want to know of every one.
         let saved = self.modules.chats.synced().boxed();
         let is_first = std::mem::take(&mut self.is_first);
@@ -403,6 +414,7 @@ impl AtWork {
             contact.changes += u64::from(has_devices);
             contact.returns += u64::from(has_returned);
         });
+        self.modules.quiet.has_synced();
     }
 
     /// Whether they have to be made anew: the direct chats could not be read,

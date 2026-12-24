@@ -153,10 +153,10 @@ abstract class AccountLocalizations {
   /// **'{ways}：只能登录已有账号，不能注册新的。'**
   String accountOnlyLogInWith(String ways);
 
-  /// At the bottom of the first page, above the links to the two texts.
+  /// At the bottom of the first page, above the links to the two texts. The age is the one in the rules of use.
   ///
   /// In zh, this message translates to:
-  /// **'继续即表示你同意使用规则，并且看过隐私说明。'**
+  /// **'继续即表示你已满 16 岁，同意使用规则，看过隐私说明。'**
   String get accountTerms;
 
   /// Link to the rules of use on the website.
@@ -170,6 +170,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'隐私说明'**
   String get accountPrivacy;
+
+  /// Link to the page on the website that answers the usual questions and says how to write to the makers of the app.
+  ///
+  /// In zh, this message translates to:
+  /// **'帮助和联系'**
+  String get accountHelp;
 
   /// Notice on the first page after a takeover from another phone ended early.
   ///

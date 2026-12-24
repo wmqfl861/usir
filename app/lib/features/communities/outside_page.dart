@@ -296,7 +296,7 @@ class CommunityStanding extends StatelessWidget {
               community.serverName,
             ),
           },
-          texts.communitiesBlockedText,
+          texts.communitiesBlockedText(texts.communitiesJoinAgain),
           if (wasIn) texts.communitiesKept,
         ],
       ),

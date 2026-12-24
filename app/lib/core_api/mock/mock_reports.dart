@@ -531,6 +531,7 @@ class MockReportsApi with MockOpaque implements ReportsApi {
     required bool forward,
   }) async {
     if (error case final error?) throw error;
+    _requirePeer(target);
     return _recipients(target, forward: forward);
   }
 
@@ -553,10 +554,7 @@ class MockReportsApi with MockOpaque implements ReportsApi {
         messages.length + (noteOf == null ? 0 : 1) > maxMessages) {
       throw MockErrors.invalidInput;
     }
-    if (report.target case OperatorReportTarget_Chat(:final chatId)
-        when _chat(chatId).alerts.contains(ChatAlert.peerChoiceNeeded)) {
-      throw MockChatErrors.identityUnconfirmed;
-    }
+    _requirePeer(report.target);
     if (noteOf != null) {
       final chat = _chat(noteOf);
       if (chat.request?.note == null) throw MockErrors.notFound;
@@ -588,6 +586,15 @@ class MockReportsApi with MockOpaque implements ReportsApi {
       recipients: recipients,
       messages: evidence,
     );
+  }
+
+  /// Nobody can be reported in a private chat before the user has said which
+  /// account it is with.
+  void _requirePeer(OperatorReportTarget target) {
+    if (target case OperatorReportTarget_Chat(:final chatId)
+        when _chat(chatId).alerts.contains(ChatAlert.peerChoiceNeeded)) {
+      throw MockChatErrors.identityUnconfirmed;
+    }
   }
 
   List<OperatorRecipient> _recipients(

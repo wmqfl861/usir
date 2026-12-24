@@ -826,7 +826,7 @@ fn sort_by_room(items: &mut [SyncItem], me: &UserId) {
         SyncItem::ToDevice(_) => (4, None),
         SyncItem::Gone { .. } => (5, None),
         SyncItem::KeyRuleAlert(_) => (6, None),
-        SyncItem::OwnDevices | SyncItem::PeerDevices { .. } => (7, None),
+        SyncItem::OwnDevices | SyncItem::PushRules | SyncItem::PeerDevices { .. } => (7, None),
     });
 }
 

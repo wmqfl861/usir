@@ -14,7 +14,7 @@ use crate::test_phone::BOB;
 
 /// A notification tells of `event`, which this phone does not have yet.
 async fn tell_of(archive: &SqlArchive, event: &str) {
-    let message = Announcement::new(&[0; 32], &"!room".into(), &event.into(), false);
+    let message = Announcement::new(&[0; 32], &"!room".into(), &event.into(), false, None);
     Announced::beside(archive.dir()).add(&message).await.unwrap();
 }
 

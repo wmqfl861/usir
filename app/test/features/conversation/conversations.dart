@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/chats.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
@@ -224,13 +225,13 @@ void _forwardNowhere(
 /// Shows [page] of the app in Chinese, on top of another page, at
 /// [pictureTime]. It runs on a [FakeSystem], which the test gets with
 /// [systemOf].
-Future<void> pumpPage(WidgetTester tester, Widget page) =>
+Future<void> pumpPage(WidgetTester tester, Widget page, {UsirApp? core}) =>
     withClock(Clock.fixed(pictureTime), () async {
       await tester.pumpWidget(
         UsirShell(
           // A new state every time.
           key: UniqueKey(),
-          core: MockUsirApp(),
+          core: core ?? MockUsirApp(),
           system: FakeSystem(),
           locale: const Locale('zh'),
           home: Scaffold(

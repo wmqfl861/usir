@@ -91,9 +91,15 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   }) async {
     final error = previewErrors[communityId];
     if (error != null) throw error;
+    final community = _communities[communityId];
+    // The community's server shows it to anybody, also to somebody from a
+    // server that it does not deal with.
+    if (community?.current.state case CommunityState_Blocked(:final block)
+        when block != CommunityBlock.serverThere) {
+      throw MockCommunityErrors.blocked(block);
+    }
     final preview = previews[communityId];
     if (preview != null) return preview;
-    final community = _communities[communityId];
     if (community == null) throw MockCommunityErrors.notFound;
     final view = community.current;
     if (view.state is CommunityState_Dissolved) {

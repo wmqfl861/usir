@@ -38,6 +38,9 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesPending => 'Not joined yet';
 
   @override
+  String get communitiesEnded => 'No longer a member';
+
+  @override
   String get communitiesPast => 'Past communities';
 
   @override
@@ -272,8 +275,14 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   }
 
   @override
-  String get communitiesBlockedText =>
-      'Nobody in the community removed you. You can join again once the block is lifted.';
+  String communitiesBlockedText(String again) {
+    return 'Nobody in the community removed you. You can join again once the block is lifted. Tap “$again” to try.';
+  }
+
+  @override
+  String communitiesBlockedBefore(String server) {
+    return 'You are not a member any more because $server stopped dealing with your server. Whether that is still so shows only when you join.';
+  }
 
   @override
   String get communitiesKept =>

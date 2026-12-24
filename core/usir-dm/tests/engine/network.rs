@@ -222,7 +222,11 @@ fn room_of(item: &SyncItem) -> Option<&RoomId> {
         | SyncItem::Knocked { room_id }
         | SyncItem::Members { room_id }
         | SyncItem::RoomAccountData { room_id, .. } => Some(room_id),
-        SyncItem::KeyRuleAlert(_) | SyncItem::OwnDevices | SyncItem::PeerDevices { .. } | SyncItem::ToDevice(_) => None,
+        SyncItem::KeyRuleAlert(_)
+        | SyncItem::OwnDevices
+        | SyncItem::PushRules
+        | SyncItem::PeerDevices { .. }
+        | SyncItem::ToDevice(_) => None,
     }
 }
 
@@ -762,6 +766,10 @@ impl PushRules for Network {
     async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()> {
         self.pass(Call::RemovePushRule, self.matrix.remove_push_rule(kind, id))
             .await
+    }
+
+    async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>> {
+        unused()
     }
 }
 

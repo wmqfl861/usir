@@ -118,6 +118,10 @@ jobs:
           [ -z "${one:-}" ] || echo "::error::tests/e2e/wp7/app.sh failed (WP7)"
           [ -z "${two:-}" ] || echo "::error::tests/e2e/wp8/app.sh failed (WP8)"
           exit $(( ${one:-0} | ${two:-0} ))
+      # Last, because hs1 answers nobody meanwhile.
+      - name: the members of a community without the server of its owner (WP6)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: tests/e2e/wp6/owner_server_away.sh
       - name: server logs
         if: failure()
         run: docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color

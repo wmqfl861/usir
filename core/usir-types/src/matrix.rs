@@ -1039,6 +1039,13 @@ pub enum SyncItem {
     /// soon after its login; [`MatrixGateway::logged_in_devices`] has the
     /// others as well.
     OwnDevices,
+    /// The push rules of the account have changed, by this device or another
+    /// one: [`PushRules::synced_push_rules`](crate::PushRules::synced_push_rules)
+    /// has them as they are now. The first sync of a new device brings this
+    /// when there are some of the app's.
+    ///
+    /// It is lost when the app ends before anybody has it.
+    PushRules,
     /// A device of another account came or went. Only of an account that the
     /// [`KeyRule::Direct`] of a room names, not of the thousands of people in
     /// a community. As with [`SyncItem::OwnDevices`], only devices that show

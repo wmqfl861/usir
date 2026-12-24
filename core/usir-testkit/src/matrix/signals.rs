@@ -11,7 +11,7 @@ use serde_json::{Map, json};
 use usir_types::error_codes::USIR_DM_NUDGE_LIMIT_EXCEEDED;
 use usir_types::matrix::NUDGE;
 use usir_types::push::{PushRule, PushRuleKind};
-use usir_types::{PushRules, Result, RoomId, UserId, UsirError};
+use usir_types::{DeviceId, MatrixGateway, PushRules, Result, RoomId, UserId, UsirError};
 
 use super::{Account, FakeMatrix, FakeMatrixClient, Outgoing, Server, forbidden};
 
@@ -23,8 +23,17 @@ pub const NUDGES: usize = 3;
 pub const NUDGE_WINDOW: Duration = Duration::from_secs(60 * 60);
 
 impl Account {
-    fn drop_push_rule(&mut self, kind: PushRuleKind, id: &str) {
+    /// Whether there was one.
+    fn drop_push_rule(&mut self, kind: PushRuleKind, id: &str) -> bool {
+        let before = self.push_rules.len();
         self.push_rules.retain(|(rule, _)| rule.kind != kind || rule.id != id);
+        self.push_rules.len() != before
+    }
+
+    /// Those that are on.
+    fn push_rules_in_use(&self) -> Vec<PushRule> {
+        let on = self.push_rules.iter().filter(|(_, on)| *on);
+        on.map(|(rule, _)| rule.clone()).collect()
     }
 }
 
@@ -56,6 +65,31 @@ impl Server {
         Ok(())
     }
 
+    /// Whether the next sync of `me` tells that the push rules of the account
+    /// have changed. A first one does when there are any.
+    pub(super) fn has_other_push_rules(&self, me: &(UserId, DeviceId)) -> bool {
+        let Some(account) = self.accounts.get(&me.0) else {
+            return false;
+        };
+        let stand = account.devices.get(&me.1).map(|device| &device.stand);
+        match stand {
+            Some(stand) if stand.synced => stand.push_rule_changes != account.push_rule_changes,
+            _ => !account.push_rules_in_use().is_empty(),
+        }
+    }
+
+    /// A sync of `me` brings the push rules of the account as they are now.
+    pub(super) fn sync_push_rules(&mut self, me: &(UserId, DeviceId)) {
+        let Some(account) = self.accounts.get_mut(&me.0) else {
+            return;
+        };
+        let (rules, changes) = (account.push_rules_in_use(), account.push_rule_changes);
+        if let Some(device) = account.devices.get_mut(&me.1) {
+            device.push_rules = Some(rules);
+            device.stand.push_rule_changes = changes;
+        }
+    }
+
     /// Whether the server takes `room` for a direct chat: it is encrypted,
     /// of no type, and marked as one by whoever created it.
     fn is_direct_chat(&self, room: &RoomId) -> bool {
@@ -84,28 +118,31 @@ impl FakeMatrix {
     /// Test control: the push rules of the app that are on for `user`.
     pub fn push_rules_of(&self, user: &UserId) -> Vec<PushRule> {
         let server = self.lock();
-        let rules = server
-            .accounts
-            .get(user)
-            .into_iter()
-            .flat_map(|account| &account.push_rules);
-        rules.filter(|(_, on)| *on).map(|(rule, _)| rule.clone()).collect()
+        let account = server.accounts.get(user);
+        account.map(Account::push_rules_in_use).unwrap_or_default()
+    }
+
+    /// Test control: how often the push rules of the app have changed for
+    /// `user`. Writing one that is there already counts as well.
+    pub fn push_rule_changes_of(&self, user: &UserId) -> u64 {
+        let server = self.lock();
+        server.accounts.get(user).map_or(0, |account| account.push_rule_changes)
     }
 
     /// Test control: another app of `user` switches the push rule of `kind`
     /// with the name `id` off. Whether there is one.
     pub fn switch_push_rule_off(&self, user: &UserId, kind: PushRuleKind, id: &str) -> bool {
         let mut server = self.lock();
-        let rules = server
-            .accounts
-            .get_mut(user)
-            .into_iter()
-            .flat_map(|account| &mut account.push_rules);
-        let mut found = false;
-        for (_, on) in rules.filter(|(rule, _)| rule.kind == kind && rule.id == id) {
-            (*on, found) = (false, true);
-        }
-        found
+        let Some(account) = server.accounts.get_mut(user) else {
+            return false;
+        };
+        let mut rules = account.push_rules.iter_mut();
+        let Some((_, on)) = rules.find(|(rule, _)| rule.kind == kind && rule.id == id) else {
+            return false;
+        };
+        *on = false;
+        account.push_rule_changes += 1;
+        true
     }
 }
 
@@ -113,26 +150,43 @@ impl FakeMatrix {
 impl PushRules for FakeMatrixClient {
     async fn push_rule(&self, kind: PushRuleKind, id: &str) -> Result<Option<PushRule>> {
         PushRule::check_id(kind, id)?;
-        let user = self.me(&self.server.lock())?.0;
-        let mut rules = self.server.push_rules_of(&user).into_iter();
-        Ok(rules.find(|rule| rule.kind == kind && rule.id == id))
+        self.server.over_network(|| {
+            let user = self.me(&self.server.lock())?.0;
+            let mut rules = self.server.push_rules_of(&user).into_iter();
+            Ok(rules.find(|rule| rule.kind == kind && rule.id == id))
+        })
     }
 
     async fn set_push_rule(&self, rule: &PushRule) -> Result<()> {
         rule.check()?;
-        let mut server = self.server.lock();
-        let (user, _) = self.me(&server)?;
-        let account = server.accounts.entry(user).or_default();
-        account.drop_push_rule(rule.kind, &rule.id);
-        account.push_rules.push((rule.clone(), true));
-        Ok(())
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            let account = server.accounts.entry(user).or_default();
+            account.drop_push_rule(rule.kind, &rule.id);
+            account.push_rules.push((rule.clone(), true));
+            account.push_rule_changes += 1;
+            Ok(())
+        })
     }
 
     async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()> {
         PushRule::check_id(kind, id)?;
-        let mut server = self.server.lock();
-        let (user, _) = self.me(&server)?;
-        server.accounts.entry(user).or_default().drop_push_rule(kind, id);
-        Ok(())
+        self.server.over_network(|| {
+            let mut server = self.server.lock();
+            let (user, _) = self.me(&server)?;
+            let account = server.accounts.entry(user).or_default();
+            account.push_rule_changes += u64::from(account.drop_push_rule(kind, id));
+            Ok(())
+        })
+    }
+
+    async fn synced_push_rules(&self) -> Result<Option<Vec<PushRule>>> {
+        // The phone knows, whether or not the login still counts.
+        let session = self.session().ok_or_else(UsirError::no_session)?;
+        let server = self.server.lock();
+        let account = server.accounts.get(&session.user_id);
+        let device = account.and_then(|account| account.devices.get(&session.device_id));
+        Ok(device.and_then(|device| device.push_rules.clone()))
     }
 }

@@ -16,6 +16,7 @@ use usir_types::clock::timeout;
 use usir_types::{Archive, CommunityRef, ConversationId, Result, RoomId};
 
 use super::present::{Present, changes_only};
+use super::quiet::QuietRooms;
 use super::{Announced, Connection, Online};
 
 /// How long to look for the conversation of a room that is not there yet.
@@ -96,11 +97,11 @@ impl Online {
         }
     }
 
-    /// How many messages are unread in all conversations together, with those
-    /// that notifications told of and that are not here yet ([`Announced`]):
-    /// now, and whenever that is something else. Also when it is the same
-    /// again, and a notification may have put another number on the app's icon
-    /// since.
+    /// How many messages are unread in all conversations together that the user
+    /// has not muted, with those that notifications told of and that are not
+    /// here yet ([`Announced`]): now, and whenever that is something else. Also
+    /// when it is the same again, and a notification may have put another
+    /// number on the app's icon since.
     pub fn unread(&self) -> BoxStream<'static, u32> {
         let forgotten = self.forgotten.clone();
         let counts = self.follow(move |present| match present.archive() {
@@ -164,10 +165,11 @@ fn unread_in(archive: Arc<SqlArchive>, forgotten: watch::Receiver<u64>) -> BoxSt
     let counts = |changes: Vec<Vec<ArchiveChange>>| {
         let mut changes = changes.iter().flatten();
         let is_count = |change: &ArchiveChange| {
-            matches!(
-                change,
-                ArchiveChange::UnreadChanged { .. } | ArchiveChange::ConversationDeleted { .. }
-            )
+            QuietRooms::are_in(change)
+                || matches!(
+                    change,
+                    ArchiveChange::UnreadChanged { .. } | ArchiveChange::ConversationDeleted { .. }
+                )
         };
         ready(changes.any(is_count).then_some(()))
     };
