@@ -120,10 +120,11 @@ jobs:
   report:
     name: report
     needs: [rust, servers, packages]
-    # A job that ran into its time limit ends as cancelled, not failed.
+    # A job that ran into its time limit ends as cancelled, not failed. Whoever tries this on
+    # a branch sees it there.
     if: >-
-      ${{ !cancelled() && (needs.rust.result != 'success' || needs.servers.result != 'success'
-      || needs.packages.result != 'success') }}
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.rust.result != 'success'
+      || needs.servers.result != 'success' || needs.packages.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
