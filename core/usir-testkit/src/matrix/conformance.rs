@@ -4005,7 +4005,10 @@ pub async fn app_secrets_in_secret_storage(harness: &dyn MatrixHarness) {
         .expect("the stored value");
     assert_eq!(read.expose(), replaced.expose());
     let key_id = default_key_id(harness, &alice).await;
-    assert_eq!(copy_key_ids(harness, &alice, RECORD_KEY).await, [key_id.clone()]);
+    assert_eq!(
+        copy_key_ids(harness, &alice, RECORD_KEY).await,
+        std::slice::from_ref(&key_id)
+    );
 
     // A copy that nobody can read is not the same as none. It is replaced as
     // any other one is.
