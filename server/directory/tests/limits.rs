@@ -245,7 +245,10 @@ async fn a_slow_pull_holds_up_only_its_own_place() {
     .await;
     let submit = async |seed: i64| {
         let s = space(HS1, seed);
-        let result = dir.store.submit(HS1, &s.id, dir.clock.now_ms(), 100).await;
+        let result = dir
+            .store
+            .submit(HS1, &s.id, dir.clock.now_ms(), 100, None)
+            .await;
         assert_eq!(result.expect("submit"), SubmitResult::Queued);
         dir.clock.advance(1);
         s

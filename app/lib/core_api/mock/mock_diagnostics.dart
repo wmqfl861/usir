@@ -35,6 +35,13 @@ abstract final class MockDiagnosticsErrors {
     message: 'the account in this app was not made for a test (mock core)',
   );
 
+  /// The other phone does not answer.
+  static const nobodyThere = UsirError(
+    kind: ErrorKind.unavailable,
+    code: 'USIR_DIAGNOSTICS_NOBODY_THERE',
+    message: 'the other phone does not answer (mock core)',
+  );
+
   /// The server sends messages at once or not at all.
   static const nothingLater = UsirError(
     kind: ErrorKind.unsupported,
@@ -54,6 +61,9 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
 
   /// How far the test of the notices is.
   NoticeTest notices = const NoticeTest.none();
+
+  /// The phones that wait to be connected to, by the ID of the test account.
+  final Map<String, TestNetwork> waiting = {};
 
   /// What [measureNotices] gives.
   List<Measurement> arrived = const [];
@@ -137,6 +147,40 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
     if (notices is NoticeTest_None) notices = const NoticeTest.prepared();
   }
 
+  /// The ID of the account for the tests, whenever there is one.
+  static const accountId = '@k7f2m9q4x8w3n6r5t1y0z2b4c6d8f1g3:chat.example.org';
+
+  void _needsAccount() {
+    if (notices is NoticeTest_None) throw MockErrors.noSession;
+  }
+
+  @override
+  Future<String?> testAccount() async =>
+      notices is NoticeTest_None ? null : accountId;
+
+  @override
+  Future<MeasurementTask> waitForPhones({required TestNetwork network}) async {
+    _needsAccount();
+    return _start('waits in ${network.name}');
+  }
+
+  @override
+  Future<TestNetwork> meetPhone({required String userId}) async {
+    _needsAccount();
+    _failIfRunning();
+    if (!userId.startsWith('@')) throw MockErrors.invalidInput;
+    return waiting[userId] ?? (throw MockDiagnosticsErrors.nobodyThere);
+  }
+
+  @override
+  Future<MeasurementTask> measureDirect({
+    required String userId,
+    required int rounds,
+  }) async {
+    _needsAccount();
+    return _start('$userId, $rounds rounds');
+  }
+
   @override
   Future<void> startNoticeTest({
     required NoticeTestWay way,
@@ -145,7 +189,7 @@ class MockDiagnosticsApi with MockOpaque implements DiagnosticsApi {
     String? inviteCode,
   }) async {
     _failIfRunning();
-    if (notices is NoticeTest_None) throw MockErrors.noSession;
+    _needsAccount();
     _askServer(inviteCode);
     final over = clock.now().add(Duration(minutes: minutes + 15));
     notices = NoticeTest.started(

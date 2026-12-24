@@ -136,6 +136,7 @@ pub fn router(state: AppState) -> Router {
             get(admin::report).put(admin::resolve_report),
         )
         .route("/admin/v1/review_queue", get(admin::review_queue))
+        .route("/admin/v1/waiting", get(admin::waiting))
         .route(
             "/admin/v1/keywords",
             get(admin::keywords).put(admin::set_keywords),
@@ -396,13 +397,21 @@ async fn submit(
         .submissions_by_server
         .check_name(server_name)
         .map_err(ApiError::limit_exceeded)?;
+    // What the caller hears while the pull is still to come.
+    let later = || (StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response();
+    // With a free place it is pulled right away, so that the caller hears what came of
+    // it; a slow pull finishes in the background. Without one the worker does it.
+    let place = state.pulls.take(caller);
+    let lease_ms = place.as_ref().map(|_| state.worker.lease_ms());
     let now = state.clock.now_ms();
-    match state
+    let pending = state.limits.pending_per_server;
+    let claimed = match state
         .store
-        .submit(server_name, space_id, now, state.limits.pending_per_server)
+        .submit(server_name, space_id, now, pending, lease_ms)
         .await?
     {
-        SubmitResult::Queued => {}
+        SubmitResult::Claimed(claimed) => claimed,
+        SubmitResult::Queued => return Ok(later()),
         SubmitResult::Removed => return Err(ApiError::rejected(REASON_REMOVED)),
         SubmitResult::ServerRejected => return Err(ApiError::rejected(REASON_SERVER_REJECTED)),
         SubmitResult::TooManyPending => {
@@ -410,23 +419,15 @@ async fn submit(
                 u64::try_from(state.pending_retry_ms).unwrap_or(0),
             ));
         }
-    }
-    // What the caller hears while the pull is still to come.
-    let later = || (StatusCode::ACCEPTED, Json(json!({"v": 1}))).into_response();
-    // Pull right away so that the caller hears what came of it; a slow pull
-    // finishes in the background. Without a free place the worker does it.
-    let Some(place) = state.pulls.take(caller) else {
-        return Ok(later());
     };
     let worker = state.worker.clone();
-    let (s, r) = (server_name.to_owned(), space_id.to_owned());
     let pull = tokio::spawn(async move {
         let _place = place;
-        worker.process_now(&s, &r).await
+        worker.process(claimed).await
     });
     let wait = Duration::from_millis(state.server.submit_wait_ms);
     match tokio::time::timeout(wait, pull).await {
-        Ok(Ok(Ok(Some(processed)))) => match processed.answer() {
+        Ok(Ok(Ok(processed))) => match processed.answer() {
             Ok(result) => {
                 let body = Json(json!({"v": 1, "result": result}));
                 return Ok((StatusCode::ACCEPTED, body).into_response());

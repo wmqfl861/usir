@@ -92,6 +92,23 @@ export function chosenServer() {
   return home ? installedServer(home.replace(/\/+$/, "")) : devServer("hs1");
 }
 
+/**
+ * What the overview asks the directory, in a backend with an assertion key. In the dev
+ * environment hs1 has one too, but the directory answers hs2's backend only, so on hs1 the
+ * browser stops the call (directory.mjs looks at that) and complains about it.
+ */
+export const WAITING = "http://127.0.0.1:8092/admin/v1/waiting";
+
+/** Whether a request that ``recordRequests`` wrote down is that call. */
+export function asksDirectory(request) {
+  return request.origin + request.path === WAITING;
+}
+
+/** Whether a message in the browser's console is about that call. */
+export function saysStopped(message) {
+  return message.text().includes(WAITING) || message.location().url === WAITING;
+}
+
 /** A fresh one-time login link; kept in memory only. */
 export function newLink(server) {
   const found = server.admin("link", "--name", "e2e").match(/https?:\/\/\S+#link=\S+/);

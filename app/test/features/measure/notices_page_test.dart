@@ -254,15 +254,20 @@ void main() {
   });
 
   testWidgets('says why a test cannot be made here', (tester) async {
-    await pumpPage(tester, newCore(const NoticeTest.none()), _page(_kit()));
+    final kit = _kit(phoneSettings: '出厂');
+    await pumpPage(tester, newCore(const NoticeTest.none()), _page(kit));
     for (final (refusal, words) in [
       (MockDiagnosticsErrors.accountInUse, '不是测试用的'),
-      (MockDiagnosticsErrors.nothingLater, '不能定时发消息'),
       (MockErrors.offline, '连不上 $_server'),
     ]) {
       core.diagnosticsApi.refusal = refusal;
       await tapOn(tester, key('measure.prepare'));
       expect(find.textContaining(words), findsOneWidget);
     }
+    core.diagnosticsApi.refusal = null;
+    await tapOn(tester, key('measure.prepare'));
+    core.diagnosticsApi.refusal = MockDiagnosticsErrors.nothingLater;
+    await tapOn(tester, key('measure.start'));
+    expect(find.textContaining('不能定时发消息'), findsOneWidget);
   });
 }

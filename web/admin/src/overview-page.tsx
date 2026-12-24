@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The first page: what waits on this server (open reports, suspended accounts), what it
-// blocks, which listed communities the directory has not got, which communities are being
-// closed, what will soon be kept for less time, how registering is set, who is logged in
-// to this backend, and its version.
-// The counts are those of each list's first page; each links to its page. A list that
-// cannot be read says so and leaves the others.
+// The first page: what waits on this server (open reports, suspended accounts), and in the
+// directory where this backend manages it (communities to review, open reports); what the
+// server blocks, which listed communities the directory has not got, which communities are
+// being closed, what will soon be kept for less time, how registering is set, who is logged
+// in to this backend, and its version.
+// The counts of this server are those of each list's first page; each links to its page. A
+// list that cannot be read says so and leaves the others.
 
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -12,6 +13,7 @@ import type { AdminApi } from "./api.ts";
 import { CLOSING_PATH, ClosingNotice } from "./closing-communities.tsx";
 import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
+import type { DirectoryApi, DirectoryWaiting } from "./directory.ts";
 import type { ClosingCommunity, Listed } from "./governance.ts";
 import { Logins } from "./logins.tsx";
 import type { Go } from "./places.ts";
@@ -32,6 +34,9 @@ import type { Updates } from "./updates.ts";
 
 export interface OverviewPageProps {
   api: AdminApi;
+  directory: DirectoryApi;
+  /** Whether this backend manages the directory; null while that is being asked. */
+  hasDirectory: boolean | null;
   /** Read by the frame, which shows a missing security update on every page. */
   updates: Read<Updates>;
   readUpdates: () => void;
@@ -69,6 +74,22 @@ const COUNTS: readonly Count[] = [
   },
 ];
 
+/** The directory's, after this server's own reports: it counts them itself. */
+const DIRECTORY_COUNTS = [
+  {
+    name: "directory_review",
+    label: O.directoryReview,
+    queue: "review",
+    page: "directory/review",
+  },
+  {
+    name: "directory_reports",
+    label: O.directoryReports,
+    queue: "reports",
+    page: "directory/reports",
+  },
+] as const;
+
 interface FirstPage {
   items: unknown[];
   next_cursor?: string;
@@ -80,6 +101,8 @@ const shown = ({ needs }: Count, read: Read<FirstPage>): boolean =>
 
 export function OverviewPage({
   api,
+  directory,
+  hasDirectory,
   updates,
   readUpdates,
   onSessionEnded,
@@ -87,6 +110,7 @@ export function OverviewPage({
   onNavigate,
 }: OverviewPageProps) {
   const [counts, setCounts] = useState<Read<FirstPage>[]>(COUNTS.map(() => null));
+  const [waiting, setWaiting] = useState<Read<DirectoryWaiting>>(null);
   const [closing, setClosing] = useState<Read<Listed<ClosingCommunity>>>(null);
   const [config, setConfig] = useState<Read<Config>>(null);
   const [sessions, setSessions] = useState<Read<OpenSessions>>(null);
@@ -95,11 +119,15 @@ export function OverviewPage({
   // An ended session still leaves the page.
   const { fail } = useFailure(onSessionEnded, adminNotice);
 
-  useEffect(() => {
+  /** Reads with `get` until the function that this returns is called. */
+  const reading = (
+    from: AdminApi | DirectoryApi,
+    all: (get: <T>(path: string, set: (read: Read<T>) => void) => void) => void,
+  ) => {
     let cancelled = false;
-    const get = <T,>(path: string, set: (read: Read<T>) => void) => {
+    all(<T,>(path: string, set: (read: Read<T>) => void) => {
       set(null);
-      api.call<T>("GET", path).then(
+      from.call<T>("GET", path).then(
         (value) => {
           if (!cancelled) {
             set({ value });
@@ -112,19 +140,32 @@ export function OverviewPage({
           }
         },
       );
-    };
-    COUNTS.forEach(({ path }, at) => {
-      get<FirstPage>(path, (now) =>
-        setCounts((current) => current.map((read, i) => (i === at ? now : read))),
-      );
     });
-    get(CLOSING_PATH, setClosing);
-    get("/config", setConfig);
-    get(SESSIONS_PATH, setSessions);
     return () => {
       cancelled = true;
     };
-  }, [api, round]);
+  };
+
+  useEffect(
+    () =>
+      reading(api, (get) => {
+        COUNTS.forEach(({ path }, at) => {
+          get<FirstPage>(path, (now) =>
+            setCounts((current) => current.map((read, i) => (i === at ? now : read))),
+          );
+        });
+        get(CLOSING_PATH, setClosing);
+        get("/config", setConfig);
+        get(SESSIONS_PATH, setSessions);
+      }),
+    [api, round],
+  );
+
+  useEffect(
+    () =>
+      hasDirectory === true ? reading(directory, (get) => get("/waiting", setWaiting)) : undefined,
+    [directory, hasDirectory, round],
+  );
 
   const go = (page: PagePath, label: string) => (
     <a
@@ -138,27 +179,36 @@ export function OverviewPage({
     </a>
   );
 
+  const line = <T,>(
+    { name, label, page }: { name: string; label: string; page: PagePath },
+    read: Read<T>,
+    count: (value: T) => string,
+  ) => (
+    <li key={name} data-count={name}>
+      <span>{label}</span>
+      <strong>
+        {read === null ? C.loading : "failed" in read ? O.unavailable : count(read.value)}
+      </strong>
+      {go(page, O.open)}
+    </li>
+  );
+  const own = COUNTS.map((entry, at) => {
+    const read = counts[at] ?? null;
+    return !shown(entry, read)
+      ? null
+      : line(entry, read, (first) => O.count(first.items.length, first.next_cursor !== undefined));
+  });
+
   return (
     <>
       <p class="hint">{O.intro}</p>
       <ul class="counts">
-        {COUNTS.map((entry, at) => {
-          const { name, label, page } = entry;
-          const read = counts[at] ?? null;
-          return !shown(entry, read) ? null : (
-            <li key={name} data-count={name}>
-              <span>{label}</span>
-              <strong>
-                {read === null
-                  ? C.loading
-                  : "failed" in read
-                    ? O.unavailable
-                    : O.count(read.value.items.length, read.value.next_cursor !== undefined)}
-              </strong>
-              {go(page, O.open)}
-            </li>
-          );
-        })}
+        {own.slice(0, 1)}
+        {hasDirectory === true &&
+          DIRECTORY_COUNTS.map((entry) =>
+            line(entry, waiting, (now) => O.count(now[entry.queue].count, false)),
+          )}
+        {own.slice(1)}
       </ul>
       <ClosingNotice read={closing} open={go("communities", CLOSING_TEXT.open)} />
       {config !== null && "value" in config && (

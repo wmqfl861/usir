@@ -142,6 +142,25 @@ async fn listing_loop() {
     dir.finish().await;
 }
 
+/// Whoever submits hears at once what came of it, also while the worker looks for
+/// submissions all the time: it does not take one that is being pulled for its caller.
+#[tokio::test]
+async fn the_worker_leaves_submissions_to_those_who_wait() {
+    let hs1 = FakeHomeserver::start(HS1).await;
+    let dir = TestDirectory::with_homeservers(&[&hs1], "[recheck]\ntick_ms = 1\n").await;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(dir.worker.clone().run(stopped));
+    for seed in 1..=20 {
+        let s = space(HS1, seed);
+        hs1.list(&s, card(&s, "围棋社", "", "games", &["围棋"], 1));
+        assert_eq!(dir.submit(HS1, &s.id).await, result("taken"), "no. {seed}");
+    }
+    stop.send(true).expect("stop");
+    worker.await.expect("worker");
+    assert_eq!(hs1.requests(), 20);
+    dir.finish().await;
+}
+
 /// Acceptance 2: the directory only uses what it pulls from the community's
 /// server, and a server cannot list a space created on another server.
 #[tokio::test]
@@ -607,7 +626,7 @@ async fn changes_reach_submissions_that_are_on_their_way() {
         .await
         .expect("lock");
     let (store, id) = (dir.store.clone(), a.id.clone());
-    let submission = tokio::spawn(async move { store.submit(HS1, &id, START_MS, 10).await });
+    let submission = tokio::spawn(async move { store.submit(HS1, &id, START_MS, 10, None).await });
     eventually("the submission waits", async || waiting(1).await).await;
     let store = dir.store.clone();
     let refusal = tokio::spawn(async move {

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/diagnostics.dart';
 import '../../design/design.dart';
+import '../common/common.dart';
 import 'l10n/measure_localizations.dart';
 import 'measurement_log.dart';
 
@@ -17,7 +18,8 @@ const _limits = {
   'archive_page': Duration(milliseconds: 100),
 };
 
-/// What [results] say, one row for each step.
+/// What [results] say, one row for each step; for direct connections how many
+/// there were comes first.
 class StepRows extends StatelessWidget {
   const StepRows({super.key, required this.results});
 
@@ -28,9 +30,39 @@ class StepRows extends StatelessWidget {
   Widget build(BuildContext context) => Section(
     title: MeasureLocalizations.of(context).measureResults,
     children: [
-      for (final step in StepSummary.of(results)) _StepRow(step: step),
+      if (DirectSummary.of(results) case final summary?)
+        ..._directRows(context, summary),
+      for (final step in StepSummary.of(results))
+        // The connections that failed are in the rows above.
+        if (step.step != 'p2p') _StepRow(step: step),
     ],
   );
+
+  static List<Widget> _directRows(BuildContext context, DirectSummary summary) {
+    final texts = MeasureLocalizations.of(context);
+    final limit = _limitText(context, DirectSummary.limit);
+    return [
+      for (final (title, count) in [
+        (texts.measureSumDirect, summary.direct),
+        (texts.measureSumRelayed, summary.relayed),
+        (texts.measureSumInTime(limit), summary.inTime),
+      ])
+        SectionRow(
+          title: title,
+          value: texts.measureSumOf(count, summary.attempts),
+        ),
+      if (summary.failed > 0)
+        SectionRow(
+          title: texts.measureSumFailed,
+          value: texts.measureSumOf(summary.failed, summary.attempts),
+          subtitle: _reasons(texts, summary.errors),
+          trailing: Icon(
+            Icons.error_outline,
+            color: UsirColors.of(context).warning,
+          ),
+        ),
+    ];
+  }
 }
 
 class _StepRow extends StatelessWidget {
@@ -79,17 +111,20 @@ class _StepRow extends StatelessWidget {
 
   String _failures(MeasureLocalizations texts) => texts.measureFailed(
     step.attempts - step.times.length,
-    step.errors.length == 1
-        ? errorName(texts, step.errors.keys.single)
-        : [
-            for (final MapEntry(key: error, value: count)
-                in step.errors.entries)
-              texts.measureReasonTimes(errorName(texts, error), count),
-          ].join(texts.measureReasonComma),
+    _reasons(texts, step.errors),
   );
 
   static const _families = {'ipv4': 'IPv4', 'ipv6': 'IPv6'};
 }
+
+/// What went wrong; how often, too, when it was more than one thing.
+String _reasons(MeasureLocalizations texts, Map<String, int> errors) =>
+    errors.length == 1
+    ? errorName(texts, errors.keys.single)
+    : [
+        for (final MapEntry(key: error, value: count) in errors.entries)
+          texts.measureReasonTimes(errorName(texts, error), count),
+      ].join(texts.measureReasonComma);
 
 extension on String {
   String? get nullIfEmpty => isEmpty ? null : this;
@@ -158,14 +193,22 @@ String stepName(MeasureLocalizations texts, String step) => switch (step) {
   'notice_google' => wayName(texts, NoticeTestWay.google),
   'notice_unified_push' => wayName(texts, NoticeTestWay.unifiedPush),
   'notice_own_connection' => wayName(texts, NoticeTestWay.ownConnection),
+  'p2p_answer' => texts.measureStepP2pAnswer,
+  'p2p_candidates' => texts.measureStepP2pCandidates,
+  'p2p_handshake' => texts.measureStepP2pHandshake,
+  'p2p_direct' => texts.measureStepP2pDirect,
+  'p2p_relayed' => texts.measureStepP2pRelayed,
+  'p2p_direct_rtt' => texts.measureStepP2pDirectRtt,
+  'p2p_relayed_rtt' => texts.measureStepP2pRelayedRtt,
   // A step that is newer than this page.
   _ => step,
 };
 
-/// Why a step failed, from the word in `Measurement.error`.
+/// Why a step failed, from the word in `Measurement.error`. The codes are
+/// those of `usir_types::transport`.
 String errorName(MeasureLocalizations texts, String error) => switch (error) {
   'dns' => texts.measureErrorDns,
-  'timeout' => texts.measureErrorTimeout,
+  'timeout' || CoreErrorCodes.timeout => texts.measureErrorTimeout,
   'refused' => texts.measureErrorRefused,
   'reset' => texts.measureErrorReset,
   'closed' => texts.measureErrorClosed,
@@ -174,6 +217,9 @@ String errorName(MeasureLocalizations texts, String error) => switch (error) {
   'unreachable' => texts.measureErrorUnreachable,
   'answer' => texts.measureErrorAnswer,
   'missing' => texts.measureErrorMissing,
+  'USIR_P2P_CONNECT_FAILED' => texts.measureErrorNoPath,
+  'USIR_P2P_PEER_LEFT' => texts.measureErrorPeerLeft,
+  'USIR_P2P_UNREACHABLE' => texts.measureErrorPeerUnreachable,
   _ when error.startsWith('http_') => texts.measureErrorHttp(
     error.substring('http_'.length),
   ),
