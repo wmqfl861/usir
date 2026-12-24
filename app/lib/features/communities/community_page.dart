@@ -115,16 +115,19 @@ class _CommunityPageState extends State<CommunityPage> {
     builder: (context, community) => community.state is CommunityState_Member
         ? Channels(community: community, channel: widget.channel)
         : ReadOnlyValue(
-            builder: (context, readOnly) => OutsidePage(
-              community: community,
-              readOnly: readOnly,
-              join: _join,
-              leave: _leave,
-              block: _block,
-              onAccept: _onAccept,
-              onDecline: _onDecline,
-              onBlock: _onBlock,
-              onWithdraw: _onWithdraw,
+            builder: (context, readOnly) => LoggedInValue(
+              builder: (context, loggedIn) => OutsidePage(
+                community: community,
+                readOnly: readOnly,
+                loggedIn: loggedIn,
+                join: _join,
+                leave: _leave,
+                block: _block,
+                onAccept: _onAccept,
+                onDecline: _onDecline,
+                onBlock: _onBlock,
+                onWithdraw: _onWithdraw,
+              ),
             ),
           ),
   );

@@ -22,8 +22,8 @@ class NotificationsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final texts = MeLocalizations.of(context);
     final push = PhoneNotices.pushOf(context);
-    return ReadOnlyValue(
-      builder: (context, readOnly) => CoreValue<Settings>(
+    return LoggedInValue(
+      builder: (context, loggedIn) => CoreValue<Settings>(
         stream: (core) => core.settings().settings(),
         builder: (context, settings) {
           if (settings == null) {
@@ -32,7 +32,7 @@ class NotificationsPage extends StatelessWidget {
               body: const PageLoading(),
             );
           }
-          final content = _content(context, settings, readOnly: readOnly);
+          final content = _content(context, settings, loggedIn: loggedIn);
           if (push == null) {
             return UsirPage(title: texts.meNotifications, children: [content]);
           }
@@ -67,7 +67,7 @@ class NotificationsPage extends StatelessWidget {
   static Widget _content(
     BuildContext context,
     Settings settings, {
-    required bool readOnly,
+    required bool loggedIn,
   }) {
     final texts = MeLocalizations.of(context);
     return SettingChoices<NotificationContent>(
@@ -86,12 +86,12 @@ class NotificationsPage extends StatelessWidget {
         ),
       ],
       value: settings.notificationContent,
-      onChange: readOnly
-          ? null
-          : (value) =>
+      onChange: loggedIn
+          ? (value) =>
                 CoreScope.of(context)
                     .settings()
-                    .setNotificationContent(value: value),
+                    .setNotificationContent(value: value)
+          : null,
     );
   }
 }

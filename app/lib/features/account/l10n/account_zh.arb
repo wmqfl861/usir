@@ -857,7 +857,7 @@
   },
   "accountSuspendedNotNow": "这一步要改你在服务器上的公开资料，联系人才认得新的密钥。账号暂停的时候，服务器不让改。等暂停解除以后再来。",
   "@accountSuspendedNotNow": {
-    "description": "In place of replacing the key, or setting up encryption again, of an account that is suspended: why that does not work now. The heading is the name of the step"
+    "description": "In place of setting up the encryption of a key identity again, while the account is suspended: why that does not work now. The heading is the name of the step"
   },
   "accountSuspendedWhy": "看账号为什么被暂停",
   "@accountSuspendedWhy": {

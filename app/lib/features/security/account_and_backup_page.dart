@@ -2,10 +2,8 @@
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/auth.dart';
 import '../../core_api/generated/api/security.dart';
-import '../../core_api/session.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
 import '../../shell/core_scope.dart';
@@ -34,55 +32,49 @@ class AccountAndBackupPage extends StatelessWidget {
   const AccountAndBackupPage({super.key});
 
   @override
-  Widget build(BuildContext context) => CoreValue(
-    stream: (core) => core.sessionState(),
-    builder: (context, session) => CoreValue(
+  Widget build(BuildContext context) => LoggedInValue(
+    builder: (context, loggedIn) => CoreValue(
       stream: (core) => core.security().securityState(),
       builder: (context, security) => LoginGuardValue(
-        builder: (context, login) => _page(context, session, security, login),
+        builder: (context, login) => UsirPage(
+          title: SecurityLocalizations.of(context).securityAccount,
+          banner: const AccountBanner(withAlerts: false),
+          children: [
+            if (security != null && _alertsOf(security).isNotEmpty)
+              _AlertSection(_alertsOf(security)),
+            ?LoginGuardWarning.of(login),
+            if (login.login case final identity?)
+              _LoginSection(
+                identity: identity,
+                state: login,
+                loggedIn: loggedIn,
+              ),
+            // Without a login there is nothing to bring back, and the key of
+            // a key identity has left the phone.
+            if (loggedIn && security != null) ...[
+              if (security.encryption == EncryptionState.settingUp)
+                _SettingUpNotice(
+                  // A new account is not reminded before it has its keys.
+                  isAgain: security.alerts.contains(
+                    SecurityAlert.recoveryMissing,
+                  ),
+                ),
+              ...security.keyIdentity
+                  ? [
+                      _IdentityBackupSection(
+                        canSave: !security.alerts.contains(
+                          SecurityAlert.keyUnreadable,
+                        ),
+                      ),
+                      _ReplaceKeySection(security.keyReplacement),
+                    ]
+                  : _recovery(context, security),
+            ],
+          ],
+        ),
       ),
     ),
   );
-
-  static Widget _page(
-    BuildContext context,
-    SessionState? session,
-    SecurityState? security,
-    LoginGuardState login,
-  ) {
-    final loggedIn = session?.isLoggedIn ?? true;
-    return UsirPage(
-      title: SecurityLocalizations.of(context).securityAccount,
-      banner: const AccountBanner(withAlerts: false),
-      children: [
-        if (security != null && _alertsOf(security).isNotEmpty)
-          _AlertSection(_alertsOf(security)),
-        ?LoginGuardWarning.of(login),
-        if (login.login case final identity?)
-          _LoginSection(identity: identity, state: login, loggedIn: loggedIn),
-        // Without a login there is nothing to bring back, and the key of a key
-        // identity has left the phone.
-        if (loggedIn && security != null) ...[
-          if (security.encryption == EncryptionState.settingUp)
-            _SettingUpNotice(
-              // A new account is not reminded before it has its keys.
-              isAgain: security.alerts.contains(SecurityAlert.recoveryMissing),
-            ),
-          ...security.keyIdentity
-              ? [
-                  _IdentityBackupSection(
-                    canSave: !security.alerts.contains(
-                      SecurityAlert.keyUnreadable,
-                    ),
-                  ),
-                  if (!(session?.isSuspended ?? false))
-                    _ReplaceKeySection(security.keyReplacement),
-                ]
-              : _recovery(context, security),
-        ],
-      ],
-    );
-  }
 
   /// Those that this page does not speak of further down.
   static List<SecurityAlert> _alertsOf(SecurityState security) => [

@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/design/design.dart';
 import 'package:usir_app/features/communities/channels_page.dart';
 import 'package:usir_app/features/communities/community_page.dart';
@@ -272,6 +273,19 @@ void main() {
       await tapOn(tester, key('outside.block'));
       expect(agree, findsNothing);
     });
+
+    testWidgets('can be blocked by a suspended account', (tester) async {
+      final chats = _Chats();
+      final communities = TestCommunities(preview: previewOf())
+        ..receiveInvitation(hiking, by: inviter);
+      final core = signedIn(communities, chats: chats)
+        ..phone.suspend(MockPhone.suspension());
+      await pumpPage(tester, core, page);
+      await tapOn(tester, key('outside.block'));
+      await tapOn(tester, agree);
+      expect(chats.blocked, hasLength(1));
+      expect(communities.state, isNull);
+    });
   });
 
   testWidgets('withdraws an application, which can be sent again', (
@@ -365,6 +379,29 @@ void main() {
     expect(find.byType(StatusBanner), findsOneWidget);
     expect(canTap(tester, key('outside.accept')), isFalse);
     expect(canTap(tester, key('outside.decline')), isFalse);
+  });
+
+  testWidgets('a suspended account can decline and withdraw', (tester) async {
+    /// The page while the user is in [state].
+    Future<TestCommunities> open(CommunityState state) async {
+      final communities = TestCommunities(views: [communityIn(state)]);
+      final core = signedIn(communities)..phone.suspend(MockPhone.suspension());
+      await pumpPage(tester, core, page);
+      return communities;
+    }
+
+    final invited = await open(const CommunityState.invited());
+    expect(canTap(tester, key('outside.accept')), isFalse);
+    await tapOn(tester, key('outside.decline'));
+    await tapOn(tester, agree);
+    expect(invited.state, isNull);
+
+    final applied = await open(const CommunityState.applied());
+    await tapOn(tester, key('outside.withdraw'));
+    await tapOn(tester, agree);
+    expect(applied.state, isA<CommunityState_Left>());
+    // The way back in has to wait.
+    expect(canTap(tester, key('outside.again')), isFalse);
   });
 
   testWidgets('cuts what an invitation says to what servers allow', (

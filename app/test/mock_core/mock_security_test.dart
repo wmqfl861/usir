@@ -694,16 +694,9 @@ void main() {
       expect(state(), KeyReplacement.none);
     });
 
-    test('waits for the end of a suspension', () async {
+    test('goes on while the account is suspended', () async {
       phone.suspend(MockPhone.suspension());
-      await expectLater(prepare(), _throwsSuspended);
-      phone.suspend(null);
-      final key = await prepare();
-      phone.suspend(MockPhone.suspension());
-      await expectLater(security.replaceKey(), _throwsSuspended);
-      expect(await security.newKey(), same(key));
-      expect(state(), KeyReplacement.prepared);
-      phone.suspend(null);
+      await prepare();
       await (await security.replaceKey()).wait();
       expect(state(), KeyReplacement.none);
     });

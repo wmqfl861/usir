@@ -16,7 +16,6 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_task.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
-import 'package:usir_app/features/account/read_only_page.dart';
 import 'package:usir_app/features/backup/export_backup_page.dart';
 import 'package:usir_app/features/keys/key_backup_page.dart';
 import 'package:usir_app/features/keys/key_words_page.dart';
@@ -418,30 +417,6 @@ void main() {
     await goBack(tester);
     await tapOn(tester, _done);
     expect(find.byType(ReplaceKeyPage), findsNothing);
-  });
-
-  testWidgets('waits for the end of a suspension', (tester) async {
-    for (final (state, heading) in [
-      (KeyReplacement.none, '更换密钥'),
-      (KeyReplacement.prepared, '更换密钥'),
-      (KeyReplacement.underWay, '密钥换到一半'),
-    ]) {
-      final core = _core(state: state, isBackedUp: true);
-      core.phone.suspend(MockPhone.suspension());
-      await showCore(tester, core, const ReplaceKeyPage());
-      expect(find.text(heading), findsOneWidget, reason: state.name);
-      _expectText('账号暂停的时候，服务器不让改');
-      for (final step in [_make, _open, _go, _drop]) {
-        expect(step, findsNothing, reason: state.name);
-      }
-      await tapOn(tester, key('suspended.why'));
-      expect(find.byType(ReadOnlyPage), findsOneWidget);
-      core.phone.suspend(null);
-      await settle(tester);
-      expect(find.byType(ReadOnlyPage), findsNothing);
-      expect(key('suspended.why'), findsNothing);
-      expect(_stateOf(core), state);
-    }
   });
 
   testWidgets('says that the app should be updated first', (tester) async {

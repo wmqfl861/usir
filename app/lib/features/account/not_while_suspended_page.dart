@@ -8,10 +8,10 @@ import '../common/common.dart';
 import 'l10n/account_localizations.dart';
 import 'read_only_page.dart';
 
-/// In place of a step that gives a key identity another key or other
-/// encryption keys, while the account is suspended: the profile says which
-/// ones count, and the server lets nobody change it who is suspended. Says so,
-/// and leads to why the account is.
+/// In place of setting up the encryption of a key identity again, while the
+/// account is suspended: the profile says which identity is its own, and the
+/// server lets nobody change it who is suspended. Says so, and leads to why
+/// the account is.
 class NotWhileSuspendedPage extends StatelessWidget {
   const NotWhileSuspendedPage({super.key, required this.heading});
 

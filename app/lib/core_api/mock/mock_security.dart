@@ -1472,7 +1472,6 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
     required MnemonicLanguage language,
   }) async {
     _key();
-    phone.requireStanding();
     _throwIfUnderWay();
     if (replacementKey != null) throw MockSecurityErrors.keyIdentityExists;
     phone.updateSecurity(keyReplacement: KeyReplacement.prepared);
@@ -1505,7 +1504,6 @@ class MockSecurityApi with MockOpaque implements SecurityApi {
   /// having been told.
   @override
   Future<TaskHandle> replaceKey() async {
-    phone.requireStanding();
     final next = replacementKey;
     if (next == null) throw MockErrors.notFound;
     if (!next.isBackedUp) throw MockSecurityErrors.backupUnchecked;

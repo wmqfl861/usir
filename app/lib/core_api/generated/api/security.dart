@@ -243,10 +243,8 @@ abstract class SecurityApi implements RustOpaqueInterface {
   /// Fails with `USIR_SECURITY_KEY_IDENTITY_EXISTS` while a new key waits
   /// ([`Self::new_key`]), with `USIR_MATRIX_KEY_ROTATION_UNDER_WAY` while
   /// one is being put in place, with `USIR_SECURITY_NO_KEY_IDENTITY` for a
-  /// regular account, with `M_USER_SUSPENDED` while the account is
-  /// suspended, as [`Self::reset_identity`] does, and with
-  /// `USIR_AUTH_KEY_CHAIN_FULL` when the key was replaced 64 times, after
-  /// which only a new account helps.
+  /// regular account, and with `USIR_AUTH_KEY_CHAIN_FULL` when the key was
+  /// replaced 64 times, after which only a new account helps.
   Future<NewKey> prepareKeyReplacement({required MnemonicLanguage language});
 
   /// Logs another device out. What is on it stays there: the messages, the

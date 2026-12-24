@@ -188,17 +188,18 @@ void main() {
     expect(find.byType(ReplaceKeyPage), findsOneWidget);
     await goBack(tester);
 
-    // Whoever is logged out does not go on with it, nor does an account that
-    // is suspended.
-    for (final reason in [
-      SessionReason.accountSuspended,
-      SessionReason.deviceGone,
-    ]) {
-      core.phone.endSession(reason);
-      await settle(tester);
-      expect(replacement, findsNothing, reason: reason.name);
-      expect(key('banner.readOnly'), findsOneWidget, reason: reason.name);
-    }
+    // A suspension stops nothing of it: somebody else may have the old key,
+    // and the account may be suspended for what they did.
+    core.phone.suspend(MockPhone.suspension());
+    await settle(tester);
+    expect(replacement, findsOneWidget);
+    expect(key('banner.readOnly'), findsNothing);
+
+    // Whoever is logged out does not go on with it.
+    core.phone.endSession(SessionReason.deviceGone);
+    await settle(tester);
+    expect(replacement, findsNothing);
+    expect(key('banner.readOnly'), findsOneWidget);
   });
 
   testWidgets('says what is urgent before that the account is suspended', (

@@ -1065,7 +1065,7 @@ abstract class AccountLocalizations {
   /// **'看理由和申诉的办法'**
   String get accountAppealHow;
 
-  /// In place of replacing the key, or setting up encryption again, of an account that is suspended: why that does not work now. The heading is the name of the step
+  /// In place of setting up the encryption of a key identity again, while the account is suspended: why that does not work now. The heading is the name of the step
   ///
   /// In zh, this message translates to:
   /// **'这一步要改你在服务器上的公开资料，联系人才认得新的密钥。账号暂停的时候，服务器不让改。等暂停解除以后再来。'**

@@ -65,8 +65,7 @@ class AccountBanner extends StatelessWidget {
     if (session?.phase == SessionPhase.readOnly && !isSuspended) {
       return _readOnly(context, session?.reason);
     }
-    // Which only goes on once the suspension is over.
-    if (security?.keyReplacement == KeyReplacement.underWay && !isSuspended) {
+    if (security?.keyReplacement == KeyReplacement.underWay) {
       return StatusBanner(
         key: const Key('banner.keyReplacement'),
         text: texts.accountNoticeKeyReplacement,

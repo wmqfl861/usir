@@ -131,14 +131,14 @@ pub enum SessionReason {
     /// Unlike with all others the login goes on: the phone stays in touch
     /// with the server, and hears within a few minutes when the suspension is
     /// over. The user can log out, move to another phone, export a backup,
-    /// see to the phones and to how they log in, delete the account, leave
-    /// communities and private chats, and take their messages back. Whatever
-    /// reaches others fails with `M_USER_SUSPENDED`, and what waited to be
-    /// sent goes by itself once the suspension is over. Two things would stop
-    /// half-way, because the server refuses their last step: replacing the
-    /// key of a key identity (`SecurityApi::prepare_key_replacement`), and
-    /// setting up its encryption again (`SecurityApi::reset_identity`). The
-    /// app does not offer them meanwhile, and they fail as well.
+    /// see to the phones and to how they log in, replace the key of a key
+    /// identity, delete the account, leave communities and private chats,
+    /// block others, and take their messages back. Whatever reaches others
+    /// fails with `M_USER_SUSPENDED`, and what waited to be sent goes by
+    /// itself once the suspension is over. Setting up the encryption of a key
+    /// identity again (`SecurityApi::reset_identity`) would stop half-way,
+    /// because the server refuses its last step: the app does not offer that
+    /// meanwhile, and it fails as well.
     AccountSuspended,
     /// The takeover ended before it was completed, because the app was
     /// closed for too long, or the user stopped the login on the old phone or

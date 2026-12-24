@@ -297,7 +297,7 @@ void main() {
     expect(_opens(tester, 'account.guard'), isTrue);
   });
 
-  testWidgets('a suspended account has all but another key', (tester) async {
+  testWidgets('a suspended account has it all', (tester) async {
     final phone = MockPhone.regular()..suspend(MockPhone.suspension());
     await showOn(tester, phone, page());
     expect(key('banner.readOnly'), findsOneWidget);
@@ -305,20 +305,16 @@ void main() {
       expect(_opens(tester, row), isTrue, reason: row);
     }
 
-    // The profile has to say which key counts, and cannot meanwhile.
     final other = MockPhone.keyIdentity()..suspend(MockPhone.suspension());
     await showOn(tester, other, page());
     for (final row in [
       'account.checkWords',
       'account.checkFile',
       'account.saveFile',
+      'account.replaceKey',
     ]) {
       expect(_opens(tester, row), isTrue, reason: row);
     }
-    expect(key('account.replaceKey'), findsNothing);
-    other.suspend(null);
-    await settle(tester);
-    expect(key('account.replaceKey'), findsOneWidget);
   });
 
   testWidgets('an account that can only be read has nothing to set', (

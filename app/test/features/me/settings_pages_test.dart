@@ -224,4 +224,19 @@ void main() {
     await tapOn(tester, key('language.english'));
     expect(settingsOf(phone).language, AppLanguage.english);
   });
+
+  testWidgets('a suspended account can change its settings', (tester) async {
+    final phone = MockPhone.regular()..suspend(MockPhone.suspension());
+    await showOn(tester, phone, const PrivacyPage());
+    for (final name in ['neverServer', 'hideIp', 'nudges', 'fromCommunities']) {
+      final (_, canChange) = switchIn(tester, key('privacy.$name'));
+      expect(canChange, isTrue, reason: name);
+    }
+    await showOn(tester, phone, const NotificationsPage());
+    await tapOn(tester, key('notifications.senderAndText'));
+    expect(
+      settingsOf(phone).notificationContent,
+      NotificationContent.senderAndText,
+    );
+  });
 }

@@ -1141,13 +1141,13 @@ impl Phone {
         chats
     }
 
-    /// Whether the account's server has a relay.
     /// How often the engine has said that the server refuses something
     /// because the account is suspended.
     pub fn refusals(&self) -> usize {
         self.refusals.load(Ordering::SeqCst)
     }
 
+    /// Whether the account's server has a relay.
     pub fn has_relay(&self) -> bool {
         self.relay.load(Ordering::SeqCst)
     }
