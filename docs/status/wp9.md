@@ -1,7 +1,7 @@
 # WP9 消息提醒、平台集成与发布
 
 - 阶段：第一阶段（到 G1）
-- 更新时间：2026-12-23
+- 更新时间：2026-12-24
 
 ## 做到哪一步
 
@@ -90,6 +90,14 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 - 测试：`tests/e2e/wp9/android_system.sh` 在模拟器上点链接、看截屏和最近任务、输密码、选图、把图片存进相册、存取文件、打开文件、扫码、录一段再放出来、断网，每次手机编译都跑，模拟器的相机对着 `pictures.py` 画的二维码。`tests/e2e/wp9/ios_system.sh` 在 iOS 模拟器上试链接、录音、存进相册、剪贴板、网络和打开文件。`app/test/platform/` 里是 Dart 的一半。
 - 还没有：谷歌和苹果登录的系统组件，Android 上把登录结果直接还给 App 的 Auth Tab。这两样现在都答“没有”，页面会给出别的办法。
 
+从官网安装的安卓 App 会自己检查和安装更新了（R08-15），页面由 WP7 做。做法和理由见 [ADR 0032](../adr/0032-updates-of-the-website-app.md)，威胁和剩下的风险见 [wp9-updates](../threat-models/wp9-updates.md)。
+
+- 编译时写了 `--dart-define=USIR_WEBSITE=true` 的是官网版；不写的是商店版，里面没有这段代码，也没有安装应用的权限，由 `app/android/check_release.sh` 核对。
+- 核心库的 `core/usir-update` 每天看一次官网上签过名的[版本清单](../../contracts/formats/android-release.md)，下载新的安装包，断了接着下，核对过才交出去。官网的构建和它读同一份测试向量。
+- Dart 的一半是 `app/lib/platform/updates.dart` 的 `AppUpdates`，给页面用的有：有没有新版本（`newest`），现在就看一次（`look`），下载并安装（`update`），下载了多少（`progress`）。原生的一半是 `app/android/app/src/website/` 里的 `UpdateChannel.kt`，只把 U社 自己的安装包交给系统。
+- 仓库里的发布公钥是占位的，它的私钥谁都算得出来，测试用它签清单。换成正式的以后，`android_update.sh` 要先把常量换回占位的再编。
+- 测试：`tests/e2e/wp9/android_update.sh` 在模拟器上从版本 1 更新到版本 2，中途断一次；另外试两个冒充的包，换了包名的 App 不交，换了签名的系统不收。
+
 ## 下一步
 
 1. iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
@@ -97,7 +105,7 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 3. 通知写上会话的名字和内容预览，等通知读得到存档（WP3）。同时加上“某某叫你上线”（#897）：事件是 `org.usir.dm.nudge`，不加密，内容不用看；只在一对一的私聊里、发的人就是登记的对方时显示，名字用本机登记的；私聊不在进行中、对方被拉黑、开关关着（存档的 `privacy.accept_nudges` 是 false，没有这一项算开着）、App 在前台，都不显示。
 4. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里，在国内的安卓手机上量三条路，写验证报告 12。
 5. 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
-6. 安卓安装包的发布：给安装包和版本清单签名的流水线（先跑 `tools/gen_constants.py --release`，还有占位的常量就不发），`contracts/constants.yaml` 里的三个常量（安卓发布公钥、安装包的证书指纹、苹果的 Team ID），换签名密钥的测试向量。WP10 的官网下载页（#638）等着用，不急。
+6. 安卓安装包的发布：给安装包和版本清单签名的流水线，先跑 `tools/gen_constants.py --release`，还有占位的常量就不发；清单不签将来的时间。`contracts/constants.yaml` 里还差两个常量（安装包的证书指纹、苹果的 Team ID）。WP10 的官网下载页（#638）等着用，不急。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
 

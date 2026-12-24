@@ -15,6 +15,8 @@ import { checkSignature, type JsonObject, PUBLIC_KEY, parseSigned, SIGNATURE } f
 const LIST_CTX = "usir:android-release:v1";
 const NEXT_KEY_CTX = "usir:release-key-rotation:v1";
 const MAX_NEXT_KEYS = 16;
+/** The app reads no more of a list than this. */
+const MAX_BYTES = 64 * 1024;
 /** The languages that the notes must have: the website's own. */
 const NOTES = { zh: "zh-Hans", en: "en" } as const;
 
@@ -108,12 +110,18 @@ function currentKey(list: JsonObject, trusted: string): string {
 
 /** The list, checked like the app does and for what the page shows; or a ReleaseError. */
 export function readRelease(text: string, trusted: string): AndroidRelease {
+  if (Buffer.byteLength(text) > MAX_BYTES) {
+    throw new ReleaseError("the list is longer than 64 KiB");
+  }
   const list = parseSigned(text);
   checkSignature(list, LIST_CTX, currentKey(list, trusted));
   checkVersion(list);
   const versionCode = field(list, "version_code", isCount, "a version code");
   if (field(list, "min_version_code", isCount, "a version code") > versionCode) {
     throw new ReleaseError("min_version_code asks for a version that is not there yet");
+  }
+  if (list.has("min_sdk")) {
+    field(list, "min_sdk", isCount, "an API level");
   }
   const address = field(list, "url", matches(/^https:\/\/[^\s]+$/), "an https address");
   const url = URL.canParse(address) ? new URL(address) : null;
@@ -127,8 +135,11 @@ export function readRelease(text: string, trusted: string): AndroidRelease {
     throw new ReleaseError("url is on the website, but not /android/usir-<version_name>.apk");
   }
   const notes = field(list, "notes", isObject, "an object");
-  const note = (language: keyof typeof NOTES): string =>
-    field(notes, NOTES[language], isText(4000), "a text of at most 4000 characters");
+  const note = (language: string): string =>
+    field(notes, language, isText(4000), "a text of at most 4000 characters");
+  for (const language of notes.keys()) {
+    note(language); // the app refuses the whole list for one bad note, whatever its language
+  }
   return {
     versionCode,
     versionName,
@@ -136,7 +147,7 @@ export function readRelease(text: string, trusted: string): AndroidRelease {
     file,
     sha256: field(list, "sha256", matches(/^[0-9a-f]{64}$/), "a SHA-256 in lower-case hex"),
     size: field(list, "size", isCount, "a number of bytes"),
-    notes: { zh: note("zh"), en: note("en") },
+    notes: { zh: note(NOTES.zh), en: note(NOTES.en) },
     ts: field(list, "ts", isTime, "a time"),
   };
 }

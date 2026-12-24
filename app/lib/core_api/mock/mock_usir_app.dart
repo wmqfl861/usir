@@ -15,6 +15,7 @@ import '../generated/api/push.dart';
 import '../generated/api/reports.dart';
 import '../generated/api/security.dart';
 import '../generated/api/settings.dart';
+import '../generated/api/updates.dart';
 import 'mock_auth.dart';
 import 'mock_backup.dart';
 import 'mock_chats.dart';
@@ -26,6 +27,7 @@ import 'mock_reports.dart';
 import 'mock_security.dart';
 import 'mock_settings.dart';
 import 'mock_support.dart';
+import 'mock_updates.dart';
 
 /// The errors of links that [MockUsirApp.openLink] throws besides those of
 /// every module ([MockErrors]) and [MockSecurityErrors].
@@ -71,6 +73,7 @@ class MockUsirApp with MockOpaque implements UsirApp {
     MockBackupApi? backup,
     MockPushApi? push,
     MockDiagnosticsApi? diagnostics,
+    this.updatesApi,
   }) : assert(
          session == null || phone == null,
          'the phone has a session of its own',
@@ -160,6 +163,9 @@ class MockUsirApp with MockOpaque implements UsirApp {
   final MockBackupApi backupApi;
   final MockPushApi pushApi;
   final MockDiagnosticsApi diagnosticsApi;
+
+  /// There are none, unless a test wants the app from the website.
+  final MockUpdatesApi? updatesApi;
 
   @override
   String coreVersion() => version;
@@ -278,4 +284,8 @@ class MockUsirApp with MockOpaque implements UsirApp {
 
   @override
   DiagnosticsApi diagnostics() => diagnosticsApi;
+
+  @override
+  Future<UpdatesApi> updates({required InstalledApp installed}) async =>
+      updatesApi ?? (throw MockErrors.unsupported);
 }

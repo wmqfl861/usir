@@ -1,0 +1,6 @@
+<!-- What only the app from the website has. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- To have the system install an update that the app has brought
+         (UpdateChannel.kt). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+</manifest>

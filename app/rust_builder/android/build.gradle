@@ -59,4 +59,7 @@ cargokit {
     // core/usir-ffi, relative to this file.
     manifestDir = "../../../core/usir-ffi"
     libname = "usir_ffi"
+    // The updates that only the app from the website brings itself, see
+    // android/build.gradle.kts of the app.
+    features = rootProject.ext.fromWebsite ? "website" : ""
 }

@@ -51,6 +51,11 @@
       "type": "integer",
       "minimum": 1
     },
+    "min_sdk": {
+      "description": "The API level of Android that the package needs. A phone below it is not offered this version.",
+      "type": "integer",
+      "minimum": 1
+    },
     "notes": {
       "description": "What is new: plain text, one item to a line. The app shows English to a reader whose language is not there.",
       "type": "object",

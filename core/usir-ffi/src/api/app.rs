@@ -23,6 +23,7 @@ use crate::api::push::PushApi;
 use crate::api::reports::ReportsApi;
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::api::settings::SettingsApi;
+use crate::api::updates::{InstalledApp, UpdatesApi};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 use crate::session;
@@ -572,6 +573,12 @@ impl UsirApp {
     #[frb(sync)]
     pub fn push(&self) -> PushApi {
         PushApi::new(self.core.clone())
+    }
+
+    /// Updates of the app `installed`, which the app from the website brings
+    /// itself. Fails with `USIR_CLIENT_UNSUPPORTED` in every other.
+    pub async fn updates(&self, installed: InstalledApp) -> Result<UpdatesApi, UsirError> {
+        UpdatesApi::new(self.core.clone(), installed).await
     }
 
     /// Measurements for diagnostics, without any message content.
