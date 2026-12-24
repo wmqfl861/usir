@@ -5,6 +5,12 @@
 
 ## 做到哪一步
 
+登录以后，手机自己把账号的加密身份建好（PR #MMM）：注册完不用做别的，就能和别人私聊。做法见 [ADR 0029](../adr/0029-modules-follow-the-login.md) 第 11 条。
+
+- 同步循环（`core/usir-core/src/online/set_up.rs`）在第一次同步以后、每天、自己的设备或者密钥有变化时，调用 WP4 的 `DeviceIdentity::set_up`；没有连上就隔 1 分钟到 1 小时再试；换手机时只由拿着账号的那一台做。
+- 做到哪一步在 `Modules::set_up` 里，WP4 接 C1 `SecurityApi` 时用。
+- 测试：`core/usir-core/src/online/tests/modules.rs` 的 `a_new_account_gets_its_identity`、`only_the_phone_that_has_the_account_sets_it_up`；两台真的开发服务器上的两个 App（`core/usir-core/tests/devserver/apps.rs`）也都由自己建好，不再由测试代劳。
+
 App 在哪一刻被停掉，同步带来的东西都不丢（PR #NNN）。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md) 第 6 到 8 条。
 
 - 接口（C2，`core/usir-types/src/matrix.rs`）：`position`、`taken`、`repeat`。用的人都存好了，才告诉设备“到这里都收下了”；App 重开以后，没有收下的再来一次。
@@ -19,7 +25,7 @@ App 在哪一刻被停掉，同步带来的东西都不丢（PR #NNN）。做法
 - C1 的 `PushApi::place_of`、`PushApi::badge` 和 `SettingsApi::server` 是真的了（`online/notices.rs`、`online/own_server.rs`）。
 - `online.rest()` 让全部停下、再接着做，WP4 的面对面迁移用它。
 - 测试：`core/usir-core/src/online/tests/modules.rs`（假服务器，用手拨的钟，模块都是真的），`core/usir-core/tests/devserver/apps.rs`（两个完整的 App 各在一台真的开发服务器上：请求私聊，互发消息，一起进一个社群，一方关掉再打开），`core/usir-ffi/src/session.rs` 经 C1 走一遍。
-- 还没有接上的，见 ADR 0029 的“剩下的缺口”：登录以后建立交叉签名、发声明、放好记录密钥（等 WP4 的函数），C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
+- 还没有接上的：C1 的 `ChatsApi` 和 `CommunitiesApi`（WP5、WP6 写）。
 
 同步循环（PR #844）：开着 App 就连着自己的服务器，断了自己接上，没有人看的时候停下。做法和理由见 [ADR 0028](../adr/0028-sync-loop.md)。
 

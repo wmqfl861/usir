@@ -12,6 +12,7 @@ use serde_json::Value;
 use usir_community::Role;
 use usir_dm::delivery::Path;
 use usir_dm::engine::{ChatChange, ChatState, ChatView, MessageProgress, StartChat};
+use usir_security::provider::SetUp;
 use usir_types::archive::{Mutation, Window};
 use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
@@ -20,22 +21,22 @@ use usir_types::{Archive, CommunityRef, ConversationId, IdentityProvider, JoinMo
 
 use super::*;
 use crate::SystemClock;
-use crate::test_phone::BOB;
+use crate::test_phone::{BOB, by_mail};
 
 impl App {
-    /// The app on a phone of the account with that address, connected, once
-    /// it is set up who the account is.
+    /// The app on a phone of the account with that address, once it has set
+    /// itself up.
     async fn set_up(world: &World, email: &str) -> Self {
-        Self::set_up_with_recovery(world, email).await.0
-    }
-
-    /// The same, and what the user wrote down for the next phone.
-    async fn set_up_with_recovery(world: &World, email: &str) -> (Self, RecoverySecret) {
         let app = Self::open(world, Phone::new(world)).await;
         world.log_in(&app.account, email).await.unwrap();
-        app.shows(Connection::Connected).await;
+        app.has_set_up(SetUp::Ready).await;
+        app
+    }
+
+    /// The same, and what the user has written down for the next phone.
+    async fn set_up_with_recovery(world: &World, email: &str) -> (Self, RecoverySecret) {
+        let app = Self::set_up(world, email).await;
         let crypto = app.login().device.crypto;
-        crypto.bootstrap_cross_signing().await.unwrap();
         let recovery = RecoverySecret::Key(crypto.generate_recovery_key().unwrap());
         crypto.enable_recovery(&recovery).await.unwrap();
         let identity = app.modules().await.identity;
@@ -43,11 +44,18 @@ impl App {
         (app, recovery)
     }
 
+    /// Waits until the phone has set itself up as far as that.
+    async fn has_set_up(&self, how_far: SetUp) {
+        let now = self.modules().await.set_up;
+        eventually(move || *now.borrow() == Some(how_far)).await;
+    }
+
     /// The user types that in on this phone.
     async fn recover(&self, recovery: &RecoverySecret) {
         self.login().device.crypto.recover(recovery).await.unwrap();
-        let identity = self.modules().await.identity;
-        identity.receive_record_key(recovery).await.unwrap();
+        let modules = self.modules().await;
+        modules.identity.receive_record_key(recovery).await.unwrap();
+        modules.keys_have_changed();
     }
 
     /// What works for the account now.
@@ -225,6 +233,66 @@ async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
 /// Whether the other side has confirmed all messages of `app` in `chat`.
 async fn has_receipts(app: &App, chat: &ConversationId) -> bool {
     waiting(app, chat).await.is_empty()
+}
+
+/// Until the account has an identity that has signed this phone, others take
+/// it for one that somebody else may have logged in.
+#[tokio::test]
+async fn a_new_account_gets_its_identity() {
+    let world = World::new();
+    let granted = world.grant(ALICE).await;
+    let (server, user) = (world.server.matrix(), &granted.user_id);
+    // It arrives, and the phone does not hear of that.
+    server.lose_next_identity_answer(user).unwrap();
+    let app = App::open(&world, Phone::new(&world)).await;
+    let entered = app.account.enter(&world.address(), &granted, &by_mail(ALICE)).await;
+    entered.unwrap();
+    let ((), wait) = takes(&world, SECOND, app.has_set_up(SetUp::Ready)).await;
+    assert!(wait >= Duration::from_secs(60), "{wait:?}");
+    let own = app.login().device.crypto.own_cross_signing().await.unwrap();
+    assert!(own.has_private_keys && own.device_signed, "{own:?}");
+    assert_eq!(server.shown_identity(user), own.master_key);
+
+    // It looks again once a day, and at once when the user says so.
+    let modules = app.modules().await;
+    let mut looked = modules.set_up.clone();
+    looked.mark_unchanged();
+    let (changed, wait) = takes(&world, Duration::from_secs(600), looked.changed()).await;
+    changed.unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    assert!(wait > day / 2 && wait < day * 2, "{wait:?}");
+    modules.keys_have_changed();
+    looked.changed().await.unwrap();
+}
+
+/// A phone that takes the account over does this when it has it, and the one
+/// before not any more.
+#[tokio::test]
+async fn only_the_phone_that_has_the_account_sets_it_up() {
+    let world = World::new();
+    let (old, recovery) = App::set_up_with_recovery(&world, ALICE).await;
+    let mut looked = old.modules().await.set_up;
+    looked.mark_unchanged();
+    let new = App::open(&world, Phone::new(&world)).await;
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.shows(Connection::Connected).await;
+    eventually(|| old.account.state().new_phone.is_some()).await;
+    all_rest().await;
+    assert!(!looked.has_changed().unwrap());
+
+    // The new one gives up, and another comes.
+    new.account.log_out(false).await.unwrap();
+    looked.changed().await.unwrap();
+    world.log_in(&new.account, ALICE).await.unwrap();
+    new.shows(Connection::Connected).await;
+    let set_up = new.modules().await.set_up;
+    all_rest().await;
+    assert_eq!(*set_up.borrow(), None);
+    new.account.complete_takeover().await.unwrap();
+    // Only the user has what opens the identity that the account has.
+    new.has_set_up(SetUp::NotHeld).await;
+    new.recover(&recovery).await;
+    new.has_set_up(SetUp::Ready).await;
 }
 
 #[tokio::test]

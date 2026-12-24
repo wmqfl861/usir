@@ -10,11 +10,11 @@ use futures::stream::{BoxStream, pending};
 use usir_community::Role;
 use usir_core::online::{Connection, Place, Present};
 use usir_dm::engine::{ChatChange, ChatState, ChatView, StartChat};
+use usir_security::provider::SetUp;
 use usir_testkit::block_on;
 use usir_types::archive::Window;
 use usir_types::clock::timeout;
-use usir_types::crypto::RecoverySecret;
-use usir_types::{Archive, ConversationId, IdentityProvider};
+use usir_types::{Archive, ConversationId};
 
 use super::account::Phone;
 use super::online::App;
@@ -35,8 +35,7 @@ async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
 }
 
 impl App {
-    /// The app of a new account on `server`, which is set up like after
-    /// signing up.
+    /// The app of a new account on `server`, once it has set itself up.
     async fn of_new_account(phone: &Phone, server: &SynapseHarness) -> Self {
         let app = Self::open(phone).await;
         let login = server.dev.login().await.unwrap();
@@ -49,15 +48,10 @@ impl App {
             valid_for: Duration::from_secs(120),
         };
         phone.enter(&app.account, &granted).await;
-        app.shows(Connection::Connected).await;
-        let crypto = app.account.state().login.unwrap().device.crypto;
-        crypto.bootstrap_cross_signing().await.unwrap();
-        let recovery = RecoverySecret::Key(crypto.generate_recovery_key().unwrap());
-        crypto.enable_recovery(&recovery).await.unwrap();
-        let set_up = app
-            .online
-            .with(|modules| async move { modules.identity.set_up_record_key(Some(&recovery)).await });
-        set_up.await.unwrap();
+        let set_up = app.online.with(|modules| async move { Ok(modules.set_up) });
+        let set_up = set_up.await.unwrap();
+        let is_ready = async || *set_up.borrow() == Some(SetUp::Ready);
+        eventually("the phone does not set itself up", is_ready).await;
         app
     }
 

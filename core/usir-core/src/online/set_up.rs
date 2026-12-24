@@ -24,19 +24,20 @@ const FIRST_WAIT: Duration = Duration::from_secs(60);
 /// The longest of these waits.
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
-/// What the syncs have to tell whoever waits for the server.
+/// What those who wait for the server go by.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Contact {
-    /// How many times everything up to then was here.
+    /// How many times the server was there, and everything up to then here.
     pub(super) times: u64,
-    /// How many times devices of the account had come or gone by then.
-    pub(super) devices: u64,
+    /// How many times devices of the account had come or gone by then, or the
+    /// user had changed something about its keys.
+    pub(super) changes: u64,
 }
 
 /// Has `identity` set up what it can, once this phone has the account and the
-/// server is there: then, once a day, and when devices of the account have
-/// come or gone. Not while another phone is taking the account over, for that
-/// one does it then. Tells `says` how far it is.
+/// server is there: then, once a day, and after a change of the account's
+/// devices or keys. Not while another phone is taking the account over, for
+/// that one does it then. Tells `says` how far it is.
 pub(super) async fn keep_set_up(
     identity: Arc<DeviceIdentity>,
     turn: Turn,
@@ -49,13 +50,13 @@ pub(super) async fn keep_set_up(
         return;
     }
     let (mut due, mut failures) = (clock.now(), 0);
-    let mut devices = contact.borrow().devices;
+    let mut changes = contact.borrow().changes;
     while contact.changed().await.is_ok() {
-        let now = contact.borrow_and_update().devices;
-        if now == devices && clock.now() < due || turn.ends() {
+        let now = contact.borrow_and_update().changes;
+        if now == changes && clock.now() < due || turn.ends() {
             continue;
         }
-        devices = now;
+        changes = now;
         let pause = match identity.set_up().await {
             Ok(set_up) => {
                 says.send_replace(Some(set_up));

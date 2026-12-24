@@ -72,6 +72,16 @@ pub struct Modules {
     pub chats: Engine,
     /// The communities. They wait for that as well.
     pub communities: Communities,
+    contact: watch::Sender<Contact>,
+}
+
+impl Modules {
+    /// The user has changed something about the keys of the account, or has
+    /// brought them to this phone: it sets up at once what follows from that,
+    /// and [`Modules::set_up`] tells how far it is.
+    pub fn keys_have_changed(&self) {
+        self.contact.send_modify(|contact| contact.changes += 1);
+    }
 }
 
 /// The modules of a login at work.
@@ -90,8 +100,8 @@ pub(super) struct AtWork {
     to_identity: Outbox<Arc<[SyncItem]>>,
     to_chats: Outbox<Saved>,
     to_communities: Outbox<Arc<[SyncItem]>>,
-    contact: watch::Sender<Contact>,
-    /// Whether devices of the account have come or gone since that.
+    /// Whether devices of the account have come or gone since the last
+    /// [`Contact`].
     has_devices: bool,
     clock: Arc<dyn Clock>,
 }
@@ -219,7 +229,6 @@ impl AtWork {
             to_identity,
             to_chats,
             to_communities,
-            contact,
             has_devices: false,
             clock: clock.clone(),
             modules: Modules {
@@ -231,6 +240,7 @@ impl AtWork {
                 set_up,
                 chats,
                 communities,
+                contact,
             },
         };
         at_work.catch_up();
@@ -271,9 +281,9 @@ impl AtWork {
     /// that can go on.
     pub(super) fn connected(&mut self) {
         let has_devices = std::mem::take(&mut self.has_devices);
-        self.contact.send_modify(|contact| {
+        self.modules.contact.send_modify(|contact| {
             contact.times += 1;
-            contact.devices += u64::from(has_devices);
+            contact.changes += u64::from(has_devices);
         });
     }
 
