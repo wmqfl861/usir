@@ -11,9 +11,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
+import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 const _me = '@me:usir.test';
@@ -914,6 +916,60 @@ void main() {
     await _apply(community, const CommunityChange.dissolve());
     expect(community.current.state, const CommunityState.dissolved(atMs: _now));
     expect(community.current.dissolvesAtMs, isNull);
+  });
+
+  test('only the owner gets to know why it is being closed', () async {
+    const words = '群里有三个人冒充客服收押金。';
+    for (final role in CommunityRole.values) {
+      final community = role == CommunityRole.owner
+          ? await _mine(JoinMode.approval)
+          : await _theirs(role);
+      expect(await community.closing(), isNull);
+      community.close(
+        dissolvesAtMs: _later,
+        reason: ReportReason.scam,
+        message: words,
+      );
+      expect(
+        await community.closing(),
+        role == CommunityRole.owner
+            ? const CommunityClosing(
+                sinceMs: _now,
+                reason: ReportReason.scam,
+                message: words,
+              )
+            : isNull,
+        reason: '$role',
+      );
+    }
+  });
+
+  test('the owner reads what the operator says last', () async {
+    final community = await _mine(JoinMode.approval)
+      ..close(dissolvesAtMs: _later);
+    expect(await community.closing(), const CommunityClosing(sinceMs: _now));
+    community.close(dissolvesAtMs: _later, reason: ReportReason.spam);
+    expect(
+      await community.closing(),
+      const CommunityClosing(sinceMs: _now, reason: ReportReason.spam),
+    );
+
+    // One that is too old says nothing.
+    community.tellsWhyItCloses = false;
+    expect(await community.closing(), isNull);
+    community.tellsWhyItCloses = true;
+
+    community.closingError = MockErrors.offline;
+    await expectLater(community.closing(), throwsA(MockErrors.offline));
+    community.closingError = null;
+
+    // Taken back, there is nothing to say any more; nor once it is over.
+    community.close(dissolvesAtMs: null);
+    expect(await community.closing(), isNull);
+    community
+      ..close(dissolvesAtMs: _later)
+      ..out(const CommunityState.dissolved(atMs: _later));
+    expect(await community.closing(), isNull);
   });
 
   test('members still report and leave while it is being closed', () async {

@@ -8,9 +8,9 @@
 //! `client-auth.yaml`: signing up and logging in, the takeover, the second
 //! verification, and the relay; those about communities, how much their
 //! files take, the directory and other servers ([`communities`]); the
-//! reports to the operators ([`reports`]); and whether the operator has
-//! suspended the account ([`standing`]). Declaring files follows with the
-//! module that needs it.
+//! reports to the operators ([`reports`]); and why the operator has
+//! suspended the account or is closing one of its communities
+//! ([`standing`]). Declaring files follows with the module that needs it.
 //! The real implementation is `usir_core::server`, the fake
 //! `usir_testkit::server_api`.
 //!
@@ -67,7 +67,7 @@ pub use communities::{
 pub use reports::{
     DirectMessage, Evidence, EvidenceResult, NewReport, OperatorKind, ReportOperator, ReportReceipt, ReportTarget,
 };
-pub use standing::Suspension;
+pub use standing::{Closing, Suspension};
 
 /// Client codes of [`Servers`], never sent by a server.
 pub mod codes {
@@ -560,6 +560,16 @@ pub trait ServerApi: Send + Sync {
     /// reported it. A suspended account may ask as well. Needs a login.
     async fn suspension(&self) -> Result<Option<Suspension>> {
         Err(UsirError::unsupported("suspension"))
+    }
+
+    /// What the operator of this server tells the account about closing its
+    /// community whose space is `space_id`. `None` while nobody is closing
+    /// it, when it belongs to another account, and from a server that is too
+    /// old to tell. Never says who reported it. A suspended account may ask
+    /// as well. Needs a login.
+    async fn closing(&self, space_id: &RoomId) -> Result<Option<Closing>> {
+        let _ = space_id;
+        Err(UsirError::unsupported("closing"))
     }
 }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The scenarios of the communities on the mock core. The same ones run with
-// two people on two real servers (integration_test/two_people_test.dart).
+// The scenarios of the communities on the mock core. The same ones run on real
+// servers: with two people (integration_test/two_people_test.dart), and with
+// an operator who closes one (integration_test/suspended_test.dart).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:usir_app/core_api/demo/demo_directory.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/directory.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
@@ -83,6 +85,26 @@ void main() {
     await joinByLink(tester, name: name, asksFirst: true);
     await takeNickname(tester, nickname: '小本');
     await findMember(tester, nickname: '小本');
+  });
+
+  testWidgets('somebody reads why their community is being closed', (
+    tester,
+  ) async {
+    const reason = ReportReason.scam;
+    const message = '说好免费的，去了要交钱。\n要申诉就写信给我。';
+    final owner = MockUsirApp(phone: MockPhone.regular());
+    await _show(tester, owner);
+    await makeCommunity(tester, name: '周末爬山', mode: JoinMode.open);
+    final made = owner.communitiesApi.communities.single;
+    final community = await _community(owner, made.communityId);
+    community.close(
+      dissolvesAtMs: dissolution,
+      reason: reason,
+      message: message,
+    );
+    await readWhyClosing(tester, reason: reason, message: message);
+    community.close(dissolvesAtMs: null);
+    await learnThatItStays(tester);
   });
 
   testWidgets('people find a community in the public directory', (

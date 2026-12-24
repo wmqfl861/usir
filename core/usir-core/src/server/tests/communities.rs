@@ -564,6 +564,7 @@ async fn all_about_communities_needs_a_login() {
             api.directory_categories().await.unwrap_err(),
             api.search_directory(&DirectoryQuery::default()).await.unwrap_err(),
             api.listing_status(&book_club().space_id).await.unwrap_err(),
+            api.closing(&book_club().space_id).await.unwrap_err(),
             api.declare_media(&picture(MediaUse::DirectChat)).await.unwrap_err(),
             api.media_usage(None).await.unwrap_err(),
             api.community_media(&book_club(), None).await.unwrap_err(),
@@ -588,6 +589,6 @@ async fn all_about_communities_needs_a_login() {
     }
     let received = server.received();
     let bearer = Some("Bearer s3cret".to_owned());
-    assert_eq!(received.len(), 9);
+    assert_eq!(received.len(), without.len());
     assert!(received.iter().all(|request| request.authorization == bearer));
 }
