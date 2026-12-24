@@ -114,6 +114,7 @@
 mod calls;
 mod channels;
 mod gaps;
+mod import;
 mod incoming;
 mod jobs;
 mod link;
@@ -159,9 +160,10 @@ use jobs::Done;
 use state::Core;
 
 pub use crate::chat::{ChatAlert, ChatRequest, ChatState, OtherAccount};
+pub use import::BackupImport;
 pub use link::LinkConfig;
 pub use progress::{MessageProgress, Progress, WaitsFor};
-pub(crate) use state::BLOCK_PREFIX;
+pub(crate) use state::Entry;
 
 /// The setting "never through the server" of the direct chats that have no
 /// choice of their own, a boolean. It is `false` until the user sets it, and
@@ -499,8 +501,10 @@ impl Engine {
         .await
     }
 
-    /// Tries a message again that the server refused ([`Progress::Failed`]),
-    /// and those behind it. Does nothing for a message that went meanwhile.
+    /// Lets a message go that came with a backup file
+    /// ([`WaitsFor::FromBackup`]), or tries one again that the server refused
+    /// ([`Progress::Failed`]), and those behind it. Does nothing for a message
+    /// that went meanwhile.
     /// Fails with `USIR_CLIENT_NOT_FOUND` for anything but a message of this
     /// side, and as [`Engine::send`] does when no message can be sent.
     pub async fn send_now(&self, chat: &ConversationId, message: &MessageId) -> Result<()> {

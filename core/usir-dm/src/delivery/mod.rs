@@ -54,6 +54,7 @@
 //!   epoch above. What the peer never confirmed gets new sequence numbers in
 //!   the new epoch and is sent once more, with the same IDs and clocks.
 
+mod backup;
 mod outgoing;
 mod seqs;
 mod timeline;
@@ -67,6 +68,7 @@ use serde_json::{Map, Value};
 use usir_types::archive::{MessageRecord, Mutation, RecalledBy};
 use usir_types::{ConversationId, DeviceId, EventId, MessageId, Result, Rng, RoomId, Timestamp, UserId, UsirError};
 
+pub(crate) use backup::{Found, Saved};
 pub use seqs::{MAX_GAPS, SeqSet, ack_covers, ack_is_valid};
 pub(crate) use wire::is_uuid_v7;
 pub use wire::{IncomingMsg, IncomingRecall, ack_content, ack_from_content};
@@ -79,6 +81,9 @@ use wire::{MAX_JSON_INT, Numbered, check_content, check_reply_to, dm_fields, wit
 
 /// The module name of the archive records of direct chats.
 pub const RECORD_MODULE: &str = "dm";
+
+/// How the keys of [`Delivery::record_key`] begin.
+pub(crate) const DELIVERY_PREFIX: &str = "delivery/";
 
 /// The type of the room events that carry messages through the server (C4).
 pub const MSG: &str = "org.usir.dm.msg";
@@ -213,6 +218,9 @@ pub enum OutgoingState {
     /// Waiting for a path: no channel, and the server may not be used or has
     /// not taken it yet.
     Pending,
+    /// It came with a backup file and waits for the user, who says whether it
+    /// goes ([`Delivery::let_go`]).
+    FromBackup,
     /// On its way; not confirmed yet.
     Sent,
     /// The server dropped it before the peer fetched it ("not received by the
@@ -342,6 +350,36 @@ struct State {
     /// nothing from an earlier run is taken for the current channel or post.
     channels: u64,
     posts: u64,
+    /// A backup added something, and nobody has compared that with the
+    /// messages in the archive yet ([`Delivery::compare`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_backup: bool,
+}
+
+impl State {
+    /// Nothing sent or received yet.
+    fn new(device: DeviceId, epoch: u64) -> Self {
+        Self {
+            device,
+            epoch,
+            numbers: Numbers::default(),
+            clock: 0,
+            earliest: 0,
+            ends: Ends::default(),
+            hold: false,
+            peer_acked: 0,
+            peer_device: None,
+            peer_epoch: None,
+            received: SeqSet::default(),
+            owes_receipt: false,
+            server_brought: false,
+            outgoing: Vec::new(),
+            redactions: Vec::new(),
+            channels: 0,
+            posts: 0,
+            from_backup: false,
+        }
+    }
 }
 
 /// The open channel.
@@ -372,25 +410,7 @@ impl Delivery {
     /// does not reuse the numbers of its earlier install. Nothing goes through
     /// the server before [`Delivery::set_server_use`].
     pub fn new(chat: Chat, config: DeliveryConfig, now: Timestamp) -> Self {
-        let state = State {
-            device: chat.device.clone(),
-            epoch: millis(now),
-            numbers: Numbers::default(),
-            clock: 0,
-            earliest: 0,
-            ends: Ends::default(),
-            hold: false,
-            peer_acked: 0,
-            peer_device: None,
-            peer_epoch: None,
-            received: SeqSet::default(),
-            owes_receipt: false,
-            server_brought: false,
-            outgoing: Vec::new(),
-            redactions: Vec::new(),
-            channels: 0,
-            posts: 0,
-        };
+        let state = State::new(chat.device.clone(), millis(now));
         Self::with_state(chat, config, state)
     }
 
@@ -437,7 +457,13 @@ impl Delivery {
     /// The key of the record that holds this chat's state, in module
     /// [`RECORD_MODULE`].
     pub fn record_key(conversation: &ConversationId) -> String {
-        format!("delivery/{conversation}")
+        format!("{DELIVERY_PREFIX}{conversation}")
+    }
+
+    /// The chat whose state is under `key`, when that is a
+    /// [`Self::record_key`].
+    pub(crate) fn chat_of(key: &str) -> Option<ConversationId> {
+        key.strip_prefix(DELIVERY_PREFIX).map(ConversationId::new)
     }
 
     /// The key of the record with the [`OutgoingStatus`] of one of this
@@ -649,7 +675,7 @@ impl Delivery {
         self.messages().any(|(entry, _)| match entry.slot {
             Slot::NotReceived => true,
             Slot::Pending => !entry.is_for(self.server),
-            Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer => false,
+            Slot::Posting { .. } | Slot::OnChannel(_) | Slot::OnServer | Slot::FromBackup => false,
         })
     }
 
@@ -843,11 +869,13 @@ impl Delivery {
                 return step;
             }
             self.state.redactions.push(event.clone());
-        } else if let Some(message) = entry.and_then(Outgoing::message_mut) {
-            if !note_copy(&mut message.paths, &mut message.events, event) {
+        } else if let Some(entry) = entry.filter(|entry| entry.message().is_some()) {
+            let noted = |message: &mut Message| note_copy(&mut message.paths, &mut message.events, event);
+            if !entry.message_mut().is_some_and(noted) {
                 return step;
             }
             self.touched.insert(record.id.clone());
+            self.let_out(&record.id, &mut step);
         } else if let Some(mut status) = status {
             if note_copy(&mut status.paths, &mut status.events, event) {
                 step.mutations.push(self.set_status(&record.id, Some(&status)));
@@ -943,6 +971,24 @@ impl Delivery {
             self.finish(&mut step);
         }
         step
+    }
+
+    /// The user wants the message `id` to go, which came with a backup file.
+    /// Does nothing for any other.
+    pub fn let_go(&mut self, id: &MessageId) -> Step {
+        let mut step = Step::default();
+        self.let_out(id, &mut step);
+        self.finish(&mut step);
+        step
+    }
+
+    fn let_out(&mut self, id: &MessageId, step: &mut Step) {
+        let from_backup = |entry: &&mut Outgoing| entry.id == *id && entry.slot == Slot::FromBackup;
+        if let Some(entry) = self.state.outgoing.iter_mut().find(from_backup) {
+            entry.slot = Slot::Pending;
+            self.touched.insert(id.clone());
+            self.flush(step, false);
+        }
     }
 
     /// Sends what waits on the best path there is.
@@ -1420,7 +1466,7 @@ impl Delivery {
     /// the state.
     fn finish(&mut self, step: &mut Step) {
         debug_assert!(
-            self.state.outgoing.iter().all(|e| e.is_waiting() || e.seq.is_some()),
+            self.state.outgoing.iter().all(|e| !e.is_on_a_way() || e.seq.is_some()),
             "whatever a path got has a number"
         );
         for id in std::mem::take(&mut self.touched) {

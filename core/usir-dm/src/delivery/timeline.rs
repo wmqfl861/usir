@@ -45,6 +45,13 @@ struct Line {
 }
 
 impl Ends {
+    /// Takes the line that says that the chat has started from a backup, when
+    /// this phone has none. The archive gets the line itself with the
+    /// messages of the backup.
+    pub(super) fn add_start(&mut self, backup: Self) {
+        self.started = self.started.take().or(backup.started);
+    }
+
     /// Makes room for a message at `place`.
     pub(super) fn make_room(&mut self, place: u64) {
         if let Some(started) = self.started.as_mut().filter(|line| line.at >= place) {

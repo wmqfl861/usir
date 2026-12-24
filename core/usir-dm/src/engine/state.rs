@@ -4,6 +4,7 @@
 //! owes the network start and end.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -44,13 +45,85 @@ const LOOK_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 /// phone yet.
 const ONCE_MORE: Duration = Duration::from_secs(60 * 60);
 
-const INVITE_PREFIX: &str = "invite/";
-const REQUEST_PREFIX: &str = "request/";
-const LEAVING_PREFIX: &str = "leaving/";
-pub(crate) const BLOCK_PREFIX: &str = "block/";
-const DECLINED_PREFIX: &str = "declined/";
-const KNOWN_PREFIX: &str = "known/";
-const LATER_PREFIX: &str = "later/";
+/// Something that the archive keeps as a record of the module.
+pub(crate) trait Entry: Serialize + for<'de> Deserialize<'de> {
+    /// How the keys of these records begin.
+    const PREFIX: &'static str;
+
+    /// The rest of the key.
+    fn suffix(&self) -> String;
+
+    /// The key.
+    fn record_key(&self) -> String {
+        format!("{}{}", Self::PREFIX, self.suffix())
+    }
+
+    /// The value.
+    fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("the record serializes")
+    }
+
+    /// Reads a value; `None` for one that a later version of the app wrote.
+    fn from_bytes(value: &[u8]) -> Option<Self> {
+        serde_json::from_slice(value).ok()
+    }
+}
+
+impl Entry for Invite {
+    const PREFIX: &'static str = "invite/";
+
+    fn suffix(&self) -> String {
+        self.room_id.to_string()
+    }
+}
+
+impl Entry for Waiting {
+    const PREFIX: &'static str = "request/";
+
+    fn suffix(&self) -> String {
+        format!("{}/{}", self.room_id, self.sender)
+    }
+}
+
+impl Entry for Leaving {
+    const PREFIX: &'static str = "leaving/";
+
+    fn suffix(&self) -> String {
+        self.room_id.to_string()
+    }
+}
+
+impl Entry for Block {
+    const PREFIX: &'static str = "block/";
+
+    fn suffix(&self) -> String {
+        self.user.to_string()
+    }
+}
+
+impl Entry for Declined {
+    const PREFIX: &'static str = "declined/";
+
+    fn suffix(&self) -> String {
+        self.user.to_string()
+    }
+}
+
+impl Entry for Known {
+    const PREFIX: &'static str = "known/";
+
+    fn suffix(&self) -> String {
+        self.user.to_string()
+    }
+}
+
+impl Entry for Later {
+    const PREFIX: &'static str = "later/";
+
+    fn suffix(&self) -> String {
+        format!("{}/{}", self.chat, self.event)
+    }
+}
 
 /// Something the archive keeps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -230,22 +303,22 @@ impl Core {
                 self.chats.insert(chat.id(), chat);
             }
         }
-        for invite in self.read::<Invite>(INVITE_PREFIX).await? {
+        for invite in self.read::<Invite>().await? {
             self.invites.insert(invite.room_id.clone(), invite);
         }
-        for waiting in self.read::<Waiting>(REQUEST_PREFIX).await? {
+        for waiting in self.read::<Waiting>().await? {
             self.requests.insert(waiting.key(), waiting);
         }
-        for declined in self.read::<Declined>(DECLINED_PREFIX).await? {
+        for declined in self.read::<Declined>().await? {
             self.declined.insert(declined.user.clone(), declined);
         }
-        for leaving in self.read::<Leaving>(LEAVING_PREFIX).await? {
+        for leaving in self.read::<Leaving>().await? {
             self.leaving.insert(leaving.room_id.clone(), leaving);
         }
-        for block in self.read::<Block>(BLOCK_PREFIX).await? {
+        for block in self.read::<Block>().await? {
             self.blocks.insert(block.user.clone(), block);
         }
-        for known in self.read::<Known>(KNOWN_PREFIX).await? {
+        for known in self.read::<Known>().await? {
             self.known.insert(known.user.clone(), known);
         }
         for chat in self.chats.values() {
@@ -254,7 +327,7 @@ impl Core {
                 *first = since.min(*first);
             }
         }
-        for later in self.read::<Later>(LATER_PREFIX).await? {
+        for later in self.read::<Later>().await? {
             self.later.insert(later.key(), later);
         }
         self.read_settings().await?;
@@ -289,12 +362,12 @@ impl Core {
         Ok(())
     }
 
-    async fn read<T: for<'de> Deserialize<'de>>(&self, prefix: &str) -> Result<Vec<T>> {
-        let records = self.deps.archive.records(RECORD_MODULE, prefix).await?;
+    async fn read<T: Entry>(&self) -> Result<Vec<T>> {
+        let records = self.deps.archive.records(RECORD_MODULE, T::PREFIX).await?;
         // What a later version of the app wrote is left for that version.
         Ok(records
             .into_iter()
-            .filter_map(|(_, bytes)| serde_json::from_slice(&bytes).ok())
+            .filter_map(|(_, value)| T::from_bytes(&value))
             .collect())
     }
 
@@ -319,20 +392,20 @@ impl Core {
                         mutations.extend(self.forget_delivery(id).await?);
                     }
                 },
-                Kept::Invite(room) => mutations.push(record(INVITE_PREFIX, room, self.invites.get(room))),
+                Kept::Invite(room) => mutations.push(record(room, self.invites.get(room))),
                 Kept::Request(room, sender) => {
                     let key = (room.clone(), sender.clone());
                     let name = format!("{room}/{sender}");
-                    mutations.push(record(REQUEST_PREFIX, &name, self.requests.get(&key)));
+                    mutations.push(record(&name, self.requests.get(&key)));
                 }
-                Kept::Leaving(room) => mutations.push(record(LEAVING_PREFIX, room, self.leaving.get(room))),
-                Kept::Block(user) => mutations.push(record(BLOCK_PREFIX, user, self.blocks.get(user))),
-                Kept::Declined(user) => mutations.push(record(DECLINED_PREFIX, user, self.declined.get(user))),
-                Kept::Known(user) => mutations.push(record(KNOWN_PREFIX, user, self.known.get(user))),
+                Kept::Leaving(room) => mutations.push(record(room, self.leaving.get(room))),
+                Kept::Block(user) => mutations.push(record(user, self.blocks.get(user))),
+                Kept::Declined(user) => mutations.push(record(user, self.declined.get(user))),
+                Kept::Known(user) => mutations.push(record(user, self.known.get(user))),
                 Kept::Later(id, event) => {
                     let key = (id.clone(), event.clone());
                     let name = format!("{id}/{event}");
-                    mutations.push(record(LATER_PREFIX, &name, self.later.get(&key)));
+                    mutations.push(record(&name, self.later.get(&key)));
                 }
             }
         }
@@ -544,7 +617,7 @@ impl Core {
                 if !self.looks_for(peer) {
                     return None;
                 }
-                let registered = self.registered(peer)?.master_key.clone();
+                let registered = self.registered(peer)?.master_key;
                 remote.find_phones(peer.clone(), registered).boxed()
             }
             Task::Post(id) => {
@@ -843,12 +916,12 @@ impl Core {
     }
 }
 
-/// The record `prefix` + `name` with `value`, or its removal.
-fn record<T: Serialize>(prefix: &str, name: impl std::fmt::Display, value: Option<&T>) -> Mutation {
+/// The record whose key ends in `suffix` with `value`, or its removal.
+fn record<T: Entry>(suffix: impl Display, value: Option<&T>) -> Mutation {
     Mutation::SetRecord {
         module: RECORD_MODULE.to_owned(),
-        key: format!("{prefix}{name}"),
-        value: value.map(|value| serde_json::to_vec(value).expect("the record serializes")),
+        key: format!("{}{suffix}", T::PREFIX),
+        value: value.map(Entry::to_bytes),
     }
 }
 

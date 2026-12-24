@@ -373,6 +373,15 @@ pub(super) fn with_fields(mut content: Map<String, Value>, fields: Value) -> Val
     Value::Object(content)
 }
 
+/// Takes the content of a message in the archive apart again: its clock, the
+/// message that it answers, and what [`with_fields`] got.
+pub(super) fn split_fields(content: &Value) -> Option<(u64, Option<MessageId>, Map<String, Value>)> {
+    let mut content = content.as_object()?.clone();
+    let fields = content.remove(DM_KEY)?;
+    let reply_to = fields.get("reply_to").and_then(Value::as_str).map(MessageId::new);
+    Some((fields.get("clock")?.as_u64()?, reply_to, content))
+}
+
 /// The content of the to-device message `org.usir.dm.ack` about the direct
 /// chat `room_id`.
 pub fn ack_content(room_id: &RoomId, ack: &Ack) -> Value {

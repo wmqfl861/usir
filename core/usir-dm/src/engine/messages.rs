@@ -630,6 +630,10 @@ impl Core {
             return Ok(());
         }
         let (peer, now) = (self.may_send(id)?.peer.clone(), self.now());
+        // As for one that the user writes now: whether it waits for a
+        // channel.
+        self.align_ways(id, true);
+        self.deliver(id, |line, _| line.let_go(message));
         for task in [Task::FindPhones(peer), Task::Post(id.clone())] {
             if !self.tasks.is_running(&task) {
                 self.tasks.start_over(&task, now);

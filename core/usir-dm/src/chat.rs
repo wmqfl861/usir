@@ -99,6 +99,11 @@ pub(crate) struct Registration {
     /// declaration that were accepted with the master key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<(ChainEnd, i64)>,
+    /// The user met the peer, or confirmed this identity when asked about
+    /// it. Without that it is only what a server showed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmed: bool,
+    /// When the user did; otherwise when this account first saw it.
     pub updated: Timestamp,
 }
 
@@ -109,8 +114,34 @@ impl Registration {
         Some(Self {
             master_key: check.master_key.clone()?,
             declared: accepted_declaration(check),
+            confirmed: false,
             updated: now,
         })
+    }
+
+    /// The one of two registrations of the same account that counts, as
+    /// after the import of a backup.
+    ///
+    /// What the user confirmed counts for more than what a server showed. Of
+    /// two that the user confirmed it is the later one. Of two others it is
+    /// the one seen first: when the peer has another identity now, the user
+    /// is asked, whether the backup or this phone saw it first.
+    pub fn or(self, other: Self) -> Self {
+        let declared = |registration: &Self| registration.declared.as_ref().map(|(_, ts)| *ts);
+        let weight = |registration: &Self| {
+            let at = registration.updated.as_millis();
+            let time = if registration.confirmed { at } else { at.saturating_neg() };
+            (registration.confirmed, time)
+        };
+        let (mut more, less) = if weight(&other) > weight(&self) {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        if more.master_key == less.master_key && declared(&more) < declared(&less) {
+            more.declared = less.declared;
+        }
+        more
     }
 }
 
@@ -403,6 +434,40 @@ impl Chat {
         PeerRecord::new(self.room_id.clone(), self.peer.clone(), &self.registration)
     }
 
+    /// Goes by `registration` from now on. Gives whether that is another
+    /// identity than before.
+    pub fn go_by(&mut self, registration: Registration) -> bool {
+        let is_new = self.registration.master_key != registration.master_key;
+        if is_new {
+            // The devices of the other identity do not count.
+            self.requested.clear();
+        }
+        self.registration = registration;
+        // Until now no request went out.
+        self.looked = None;
+        self.record_due = self.state != ChatState::Incoming;
+        is_new
+    }
+
+    /// Takes in what a backup has of the same chat. What this phone has
+    /// stays, but a request that waits here gives way to what became of it
+    /// on the other phone.
+    pub fn take_in(&mut self, mut theirs: Self) {
+        let waits = |chat: &Self| matches!(chat.state, ChatState::Requested | ChatState::Incoming);
+        if waits(self) && !waits(&theirs) {
+            std::mem::swap(self, &mut theirs);
+        }
+        let registration = self.registration.clone().or(theirs.registration);
+        if registration != self.registration {
+            self.go_by(registration);
+        }
+        self.name = self.name.take().or(theirs.name);
+        self.display_name = self.display_name.take().or(theirs.display_name);
+        self.never_server = self.never_server.or(theirs.never_server);
+        self.hide_ip = self.hide_ip.or(theirs.hide_ip);
+        self.last_activity = self.last_activity.max(theirs.last_activity);
+    }
+
     /// What `members` of the room mean for the chat, seen by `me`.
     ///
     /// The server makes the member list. What it says of the peer only ends
@@ -534,6 +599,7 @@ mod tests {
         let registration = Registration {
             master_key: MasterKey::new("key"),
             declared: None,
+            confirmed: false,
             updated: Timestamp::UNIX_EPOCH,
         };
         let change = |state, accepted, mine: Option<Membership>, theirs: Option<Membership>| {

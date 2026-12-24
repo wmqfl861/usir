@@ -354,11 +354,8 @@ impl Core {
         }
         // The identity the user already knows this account by, if any: when
         // it is another one now, the request shows that.
-        let registration = self
-            .registered(&sender)
-            .cloned()
-            .or_else(|| Registration::from_check(check, self.now()));
-        let Some(registration) = registration else {
+        let registered = self.registered(&sender);
+        let Some(registration) = registered.or_else(|| Registration::from_check(check, self.now())) else {
             return;
         };
         let older = keys_where(&self.chats, |chat| {
