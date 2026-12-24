@@ -64,7 +64,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 提 PR 之前先跑 `tools/check.sh`：它按改动挑出 CI 会跑的流水线，在本机跑这些流水线的检查。
 
-`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属、SPDX 许可标识、架构决定记录的编号和文档之间的链接，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
+`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属、SPDX 许可标识、架构决定记录的编号、文档之间的链接和文档里的表格，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
 
 主干上一次跑一个、等一个，PR 接连合并时，GitHub 会丢掉中间那几次运行。所以主干上的运行不只看自己那次合并，而是看从上一次通过的提交以来的全部改动：最新一次通过，就说明到这里的主干都查过；没有通过时，后面的运行会把同样的检查再跑一遍，直到修好。
 
@@ -86,7 +86,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | mobile-build | 合并到主干且改动了 `core/` 或 `app/`，每晚，或手动触发 | 在 Android 模拟器和 iOS 模拟器上跑核心库的自检和接 Mock 核心的冒烟测试。Android 上还让系统各做一次云备份和换机迁移，核对带不走 App 的文件（`tests/e2e/wp9/android_backup.sh`），打开测量 App 量一遍（`app/integration_test/measure_test.dart`），把界面要用的手机功能走一遍（点链接、存取文件、验证机主、扫码、录音这些，`tests/e2e/wp9/android_system.sh`；iOS 模拟器上能试的少一些，`tests/e2e/wp9/ios_system.sh`），让核心库连七台证书有好有坏的 HTTPS 服务器（`tests/e2e/wp9/android_https.sh`），让官网版的 App 从旧的一版更新到新的一版（`tests/e2e/wp9/android_update.sh`）。安装包编得慢，只在每晚和手动触发时编，改了打包的 PR 合并前在自己的分支上手动触发一次：Android 两种架构的商店版和 arm64 的官网版，核对里面有联网的权限和核心库按名字找的类，只有官网版带着更新自己的那一份（`app/android/check_release.sh`）；给测试者用的测量 App（附件 `measuring-app`，只有 arm64，签名是临时的）；iOS 模拟器的包和不签名的真机构建，核对它调用的函数里苹果点名的那几类都在隐私清单里写了原因（`app/ios/check_privacy.py`）。iPhone 怎样提醒新消息（`tests/e2e/wp9/ios_notice.sh`）也只在这时候试。主干上失败时建一条 issue |
 | store-pictures | 手动触发 | 给两个商店截 App 的图：在安卓模拟器和 iPhone 模拟器上打开 App 自己的页面，中英文各六张，是运行的附件。提交新版本之前跑（[说明](docs/stores/README.md#截图图标和宣传图)） |
 | building | 每月 5 日，或手动触发 | 照 [docs/building.md](docs/building.md) 的“安卓”一节，在一台什么都没装的 Ubuntu 24.04 容器里从取源码做到编出安装包（`tests/e2e/wp9/building.sh`），约 17 分钟。改了那一节的命令，合并前手动跑一次。编不成时建一条 issue |
-| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；整个任务约四十分钟。另外几个任务并行，各用自己的机器：WP1 的 5000 人社群模拟（验证 14），约四十分钟；用一键安装脚本装一台服务器，在浏览器里打开它的后台；在两组全新的系统上各装两台服务器；整个 App 在安卓模拟器上对着真的服务器走一遍。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败或者到了时限时自动建一条 issue，由集成值守分诊 |
+| e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；整个任务约四十分钟。另外几个任务并行，各用自己的机器：WP1 的 5000 人社群模拟（验证 14），约四十分钟；用一键安装脚本装一台服务器，在浏览器里打开它的后台；在两组全新的系统上各装两台服务器；整个 App 在安卓模拟器上对着真的服务器走一遍；在 Android 7.0 的模拟器上（App 支持的最旧的一版，内核也旧）跑核心库的自检、接 Mock 核心的冒烟测试、App 关着时的通知，再连那七台 HTTPS 服务器。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败或者到了时限时自动建一条 issue，由集成值守分诊 |
 | server-release | 合并到主干，且加了一版服务器或放进了签好的清单；另外每天一次 | 把那一版的代码包放进 GitHub 的 Release，建一条 issue 等签名，过了一天还没有签就每天在那里提醒；签好的那一版去掉“预发布”。失败时建一条 issue。项目方还没有密钥时什么也不做。之后怎样签，见 [tools/release/README.md](tools/release/README.md) |
 | app-release | 手动触发 | 编安卓的两种安装包（官网的 `.apk`，上传到 Google Play 的 `.aab`），在另一台机器上签名，写好更新清单，放上 GitHub 的发布页。签名的密钥在受保护的环境 `app-release` 里，每次都要项目方批准。默认只试一遍：任何分支都行，密钥当场做，什么都不发布。怎样发一版，见 [app/release/README.md](app/release/README.md) |
 | advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么。锁文件里的 npm 包和 Dart 包、`requirements*.txt` 里和 Synapse、Sygnal 两个镜像里的 Python 包，用 `tools/ci/advisories.py` 查 GitHub 的公告库，每个锁文件或镜像各建一条。后面这两种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
@@ -95,7 +95,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 在 CI 里起开发环境或装服务器的任务（server 的 devserver 和 install、integration、e2e-nightly），拉镜像之前先跑 `tools/dev/ci-docker-mirror.sh`。GitHub 的运行器自带 Docker Hub 的凭据，Docker Hub 拒绝它们时所有拉取都失败（`incorrect username or password`，接着是 `toomanyrequests: too many failed login attempts`）。这个脚本让运行器的 Docker 退出 Docker Hub 的登录（运行器的用户和 root 都退出，因为安装脚本经 sudo 用 Docker）、匿名拉取，并先经 Google 的 Docker Hub 镜像站 `mirror.gcr.io` 拉。镜像都按摘要固定，内容一样；镜像站没有的照旧从 Docker Hub 拉。新加这样的任务也照做。
 
-Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many Requests`，缓存里还没有的库就下载不到，安卓编不过。所以运行 Gradle 的任务（mobile-build 的 android、licenses、e2e-nightly 的 app）先放好 `tools/ci/maven-mirror.init.gradle`：Gradle 先向谷歌的镜像要，镜像没有的照旧向 Maven Central 要。它只用在流水线里，不写进 App 的 Gradle 文件，因为国内连不上谷歌的地址。新加这样的任务也照做。
+Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many Requests`，缓存里还没有的库就下载不到，安卓编不过。所以运行 Gradle 的任务（mobile-build 的 android、licenses、e2e-nightly 的 app 和 android-7）先放好 `tools/ci/maven-mirror.init.gradle`：Gradle 先向谷歌的镜像要，镜像没有的照旧向 Maven Central 要。它只用在流水线里，不写进 App 的 Gradle 文件，因为国内连不上谷歌的地址。新加这样的任务也照做。
 
 编 Rust 的任务从缓存里最新的一份开始，里面只有第三方的库（`tools/ci/prune_cargo_target.py`）。只有主干写缓存，而且只在编了缓存里没有的库时才存下一份：全部缓存一共只能放 10 GB，存得勤了，会把别的挤掉。安卓编译时 Gradle 下载的库也这样存（`tools/ci/gradle-downloads.sh`）。手机编译有测试失败时也存，不然直到下一次通过，每一轮都要重新编、重新下载。
 

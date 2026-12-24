@@ -3,6 +3,8 @@
 //! The rooms of the chats: what the server says about them, their key rules,
 //! and leaving them.
 
+use std::time::Duration;
+
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
 use usir_types::archive::TimelineNote;
@@ -12,7 +14,7 @@ use usir_types::{ConversationId, ErrorKind, RoomId, Timestamp, UserId, UsirError
 use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatRequest, ChatState, candidates, has_left, others};
+use crate::chat::{Change, Chat, ChatRequest, ChatState, Place, candidates, has_left, others};
 use crate::events::{PEER_RECORD, POLICY, RECALL, RECEIPT, REQUEST, is_server_blocked};
 
 fn is_membership(event: &RoomEvent, membership: &str) -> bool {
@@ -325,6 +327,11 @@ impl Core {
         }) = request
         {
             self.deliver(id, |line, _| line.begin(&note, own, sent));
+            // The user wrote it, or saw it before they answered.
+            let at = self.lines[id].earliest().saturating_sub(Duration::from_millis(1));
+            if let Some(chat) = self.chats.get_mut(id) {
+                chat.read_up_to(Place { at, id: note.id });
+            }
         }
         let accepted_by = if own { peer } else { self.me.clone() };
         self.deliver(id, |line, _| line.note_started(&accepted_by, at));

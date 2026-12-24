@@ -41,6 +41,10 @@ community directory there (ADR 0024) must take what this server's backend signs,
 that, and must find this server's listings. The website there (ADR 0025) must answer at
 the addresses that the app registers, and be about this server.
 
+Room on the disk and the days of the certificates are judged as the backend's overview
+judges them, and so are the letters to the operator (usir_synapse/governance/condition.py).
+What needs somebody there is a note: the server works today.
+
 Services meant for this host alone (Caddy's health check, PostgreSQL, Synapse, the
 relay's statistics and command line, the push gateway, the directory) must answer on
 127.0.0.1 only, and PostgreSQL must want the password there: every program on the host reaches
@@ -438,6 +442,51 @@ def release_check(settings: dict[str, Any]) -> None:
     what = "有安全更新" if latest.security > own.release else "有新版本"
     newest = f"第 {latest.release} 版（{latest.date}）"
     mention(f"{what}：{newest}，这台是{here}。升级：sudo usir-admin upgrade")
+
+
+# ---- the disk and the certificates ----------------------------------------------------
+
+#: Synapse's files, the uploads among them (compose.yaml).
+DATA = "/data"
+
+
+def condition_checks() -> None:
+    from usir_synapse.governance import condition
+
+    disk = condition.read_disk(("/", DATA))
+    if disk is None:
+        mention("看不出磁盘还剩多少")
+    else:
+        room = f"磁盘还剩 {condition.size(disk.free)}，一共 {condition.size(disk.total)}"
+        if disk.left(condition.LOW) < 1:
+            mention(f"{room}。满了以后数据库会停下来，README.md 的“磁盘、备份和证书”写着怎么办")
+        else:
+            report(True, room)
+    domains = [name for name in (DOMAIN, PUSH_DOMAIN, DIRECTORY_DOMAIN, SITE_DOMAIN) if name]
+    now = int(time.time() * 1000)
+    late = {}
+    # One that is not there is a failed check already.
+    for name, certificate in condition.read_certificates(list(dict.fromkeys(domains))).items():
+        expires = f"{name} 的证书 {condition.day_of(certificate.expires_ts)}（UTC）到期"
+        if certificate.late(now):
+            late[name] = expires
+        else:
+            report(True, f"{expires}，到期以前会自己续")
+    for name, expires in late.items():
+        mention(f"{expires}，早就该续了，还没有续上")
+        refused = refusal(name)
+        if refused is None:
+            note("入口代理的日志里没有写为什么。在安装目录里运行 docker compose logs ingress 看全部的")
+        else:
+            note(f"Let's Encrypt 没有签发：{refused[0]}")
+            note(refused[1])
+    if late:
+        # Caddy waits longer after every refusal, up to six hours, and what it logged of the
+        # last one is said here until then. It begins anew when it starts.
+        note(
+            "改好以后在安装目录里运行 docker compose restart ingress，入口代理马上再申请一次，"
+            "过一分钟再运行自检。不运行的话，最久要等六小时"
+        )
 
 
 # ---- the push gateway -----------------------------------------------------------------
@@ -1286,6 +1335,7 @@ def main(argv: list[str]) -> int:
         log_checks((raw.decode("utf-8", "replace") for raw in sys.stdin.buffer), own)
     else:
         report(False, "没有拿到各容器的日志：请用 selfcheck.sh 运行")
+    condition_checks()
     if failures:
         # Again at the end: the list is long.
         print(f"{len(failures)} 项没通过：", flush=True)

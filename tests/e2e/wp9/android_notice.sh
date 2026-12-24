@@ -48,11 +48,15 @@ python3 "$here/homeserver.py" "$port" a-token >"$homeserver_log" 2>&1 &
 homeserver=$!
 cleanup() {
   kill "$homeserver" || true
-  shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null || true
+  wake_up || true
   timeout 10 "$adb" -s "$serial" uninstall "$package" </dev/null >/dev/null || true
 }
 trap cleanup EXIT
 
+wake_up() {
+  shell "dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP
+    su 0 sh -c 'echo usir-test >/sys/power/wake_unlock' 2>/dev/null" >/dev/null
+}
 outcome() { shell 'logcat -d -v raw -s usir-push:I' | grep -v '^-' || true; }
 has_outcome() { [ -n "$(outcome)" ]; }
 is_running() { [ -n "$(shell "pidof $package")" ]; }
@@ -241,12 +245,15 @@ until_true 20 say private "Garden|Birds|New message|$(number 1)" "Garden|Birds|S
   connection_fails 'no notification of its own for the mention'
 
 falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
+# Only Android is to sleep. When the processor of an emulator with Android 7 does too, no
+# message wakes it up, and the computer does not get through to it any more.
+shell "su 0 sh -c 'echo usir-test >/sys/power/wake_lock'"
 # Android without Google's part does not fall asleep like that by itself.
 shell 'dumpsys deviceidle enable deep; dumpsys battery unplug; input keyevent SLEEP' >/dev/null
 until_true 30 falls_asleep || fail 'the phone does not fall asleep'
 sleep 10
 message 'while the phone sleeps'
-shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
+wake_up
 
 network() { shell "su 0 svc wifi $1; su 0 svc data $1"; }
 lose_network() {

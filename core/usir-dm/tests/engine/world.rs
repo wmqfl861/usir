@@ -234,6 +234,21 @@ impl World {
         })
     }
 
+    /// From now on the server has a key backup of the account of `phone`, to
+    /// which every sync adds.
+    pub fn back_up_keys(&mut self, phone: &Phone) {
+        let (client, secret) = (phone.client.clone(), self.recovery[&phone.user].clone());
+        self.call(async move { client.reset_key_backup(&secret).await.unwrap() });
+    }
+
+    /// `phone` gets the room keys from that backup, as after the user typed
+    /// the recovery key on a new phone. It has to have synced.
+    pub fn restore_keys(&mut self, phone: &Phone) {
+        let client = phone.client.clone();
+        let restored = self.call(async move { client.restore_room_keys_from_backup().await.unwrap() });
+        assert!(restored > 0);
+    }
+
     /// The account of `device` gets a new identity, which vouches for this
     /// device alone.
     pub fn reset_identity(&mut self, device: &Arc<FakeMatrixClient>) {
@@ -339,16 +354,23 @@ impl World {
         self.call(async move { disk.export(after.as_ref(), limit).await.unwrap() })
     }
 
-    /// The app of `phone` takes in the rows of a backup, as usir-security
-    /// does it: a few at a time, those of the direct chats through the
-    /// engine's own [`BackupImport`], and the messages last. The engine does
-    /// not run meanwhile.
+    /// The app of `phone` takes in the rows of a backup. The engine does not
+    /// run meanwhile.
     pub fn import(&mut self, phone: &mut Phone, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
         self.close(phone);
-        let archive: Arc<dyn Archive> = phone.disk.clone();
+        let imported = self.import_to(&phone.disk, rows, from);
+        self.open(phone);
+        imported
+    }
+
+    /// The rows of a backup come to `disk`, as usir-security does it: a few at
+    /// a time, those of the direct chats through the engine's own
+    /// [`BackupImport`], and the messages last.
+    pub fn import_to(&mut self, disk: &Arc<Disk>, rows: &[ArchiveRow], from: ImportSource) -> ModuleImported {
+        let archive: Arc<dyn Archive> = disk.clone();
         let direct_chats = BackupImport::new(archive.clone(), Arc::new(self.clock.clone()));
         let rows = rows.to_vec();
-        let imported = self.call(async move {
+        self.call(async move {
             let mut imported = ModuleImported::default();
             for rows in rows.chunks(ROWS_AT_ONCE) {
                 let is_message = |row: &ArchiveRow| matches!(row, ArchiveRow::Message(_));
@@ -362,9 +384,7 @@ impl World {
                 }
             }
             imported
-        });
-        self.open(phone);
-        imported
+        })
     }
 
     /// The user of `old` gets a new phone, which has nothing yet. The server
@@ -1134,6 +1154,14 @@ impl World {
         let keys = records.into_iter().map(|(key, _)| key);
         keys.filter(|key| key != "device" && key != "record_key").collect()
     }
+
+    /// Whether the phone has had the first sync of its login.
+    pub fn has_synced(&mut self, phone: &Phone) -> bool {
+        let disk = phone.disk.clone();
+        let record = self.call(async move { disk.record("dm", "device").await.unwrap() });
+        let this: Value = record.map_or(Value::Null, |record| serde_json::from_slice(&record).unwrap());
+        this == json!({ "device": phone.session.device_id, "has_synced": true })
+    }
 }
 
 impl Phone {
@@ -1290,11 +1318,10 @@ pub fn text(body: &str) -> Map<String, Value> {
 /// The text of a message, or [`RECALLED`].
 pub fn body_of(message: &MessageRecord) -> String {
     if message.recalled_by() == Some(RecalledBy::Sender) {
-        assert_eq!(
-            message.content,
-            json!({ "org.usir.recalled": "sender" }),
-            "nothing else is left"
-        );
+        let mut left = message.clone();
+        left.content = json!({ "org.usir.recalled": "sender" });
+        assert!(left.set_marks(&message.marks()));
+        assert_eq!(message, &left, "nothing else is left");
         return RECALLED.to_owned();
     }
     message.content["body"].as_str().expect("a text message").to_owned()

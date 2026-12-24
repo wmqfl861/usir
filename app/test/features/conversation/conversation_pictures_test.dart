@@ -167,6 +167,37 @@ void main() {
     size: const Size(360, 1080),
   );
 
+  // A backup brought the first one to this phone. The next ones the server
+  // still had.
+  pageGolden(
+    'conversation_handed_over',
+    page: () => conversationPage(
+      MockConversation(
+        'chat',
+        items: [
+          item(incoming('1', '周六还去爬山吗？', ago: _hour * 4)),
+          item(
+            incoming(
+              '2',
+              '我想早一点出发。',
+              ago: _hour * 4 - _minute,
+              unproven: UnprovenReason.handedOver,
+            ),
+          ),
+          item(
+            outgoing(
+              '3',
+              '好，七点见。',
+              ago: _hour * 3,
+              unproven: UnprovenReason.handedOver,
+            ),
+          ),
+          item(incoming('4', '我到车站了。')),
+        ],
+      ),
+    ),
+  );
+
   pageGolden(
     'conversation_channel',
     page: () => conversationPage(

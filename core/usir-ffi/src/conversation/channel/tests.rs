@@ -8,7 +8,7 @@ use usir_community::HistoryAccess;
 use usir_community::Role;
 use usir_community::view::{SettingsView, SinceJoinedReason};
 use usir_testkit::clock::ManualClock;
-use usir_types::archive::{ConversationKind, ConversationRecord, Marks, Mutation, RecalledBy, Unreadable};
+use usir_types::archive::{ConversationKind, ConversationRecord, Doubt, Marks, Mutation, RecalledBy, Unreadable};
 use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::{JoinMode, Timestamp};
 
@@ -19,7 +19,7 @@ use crate::api::community::{
     ChannelAccess as Access, Community, CommunityChange, CommunityState as State, CommunityView as Page,
     JoinMode as Join,
 };
-use crate::api::conversation::{QuotedMessage, UnreadableReason, UnvouchedReason};
+use crate::api::conversation::{QuotedMessage, UnprovenReason, UnreadableReason, UnvouchedReason};
 use crate::conversation::tests::Pane;
 use crate::session::tests::{Phone as TestPhone, Screen, World};
 

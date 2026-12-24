@@ -349,6 +349,8 @@ impl Core {
 
         self.load_lines(&conversations).await?;
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
+            // Keys may have come while nobody listened.
+            self.look_back(&id);
             self.take_up_later(&id);
             self.rules_due.insert(id.clone());
             self.refresh(&id).await;
@@ -419,8 +421,11 @@ impl Core {
                 }
                 Kept::Found(room) => mutations.push(record(room, self.found.get(room))),
                 Kept::Device => {
-                    let device = self.device.clone();
-                    mutations.push(record("", Some(&ThisDevice { device })));
+                    let this = ThisDevice {
+                        device: self.device.clone(),
+                        has_synced: !self.awaits_first_sync,
+                    };
+                    mutations.push(record("", Some(&this)));
                 }
                 Kept::RecordKey => mutations.push(record("", self.record_key.as_ref())),
             }

@@ -598,6 +598,46 @@ export const OVERVIEW_TEXT = {
   waitingOpen: "去看，或者收回",
 } as const;
 
+/**
+ * The disk, the backups and the certificates (condition.tsx). What to do about them is also
+ * in the letter to the operator (usir_synapse/governance/texts/condition_email.zh.txt).
+ */
+export const CONDITION_TEXT = {
+  needs: "这台服务器有事要你处理",
+  title: "磁盘、备份和证书",
+  hint: "磁盘快满了、几天没有做成备份、证书该续的时候没有续上，都会写在这一页的最上面；安装时留了邮箱、设了邮件服务器的，也会收到邮件。",
+  how: "怎样处理",
+  disk: (free: string, total: string) => `磁盘还剩 ${free}，一共 ${total}。`,
+  diskFull: "磁盘马上就满。",
+  diskFullWhy: "满了以后数据库会停下来，谁也用不了这台服务器，请今天就处理。",
+  diskLow: "磁盘快满了。",
+  diskLowWhy: "满了以后数据库会停下来，谁也用不了这台服务器，请在那以前处理。",
+  diskRun: "在服务器上运行下面这条，看看是什么占了地方：",
+  diskCommand: "sudo du -xh --max-depth=2 /opt/usir | sort -h | tail",
+  diskHint:
+    "backups 里是备份，复制到别的机器上以后，旧的可以删掉。data/synapse 里是用户上传的文件，data/postgres 里是消息：这两样多的，请把服务器的磁盘加大，也可以在“存储额度”页把额度改小，在“保留期”页把保存期改短。",
+  certificate: (name: string, time: string) => `${name} 的证书 ${time} 到期，到期以前会自己续。`,
+  notRenewed: (name: string, time: string) => `${name} 的证书 ${time} 到期，该续的时候没有续上。`,
+  certificateLate: "证书没有续上。",
+  certificateWhy:
+    "下面的证书早就该续了，入口代理到现在还没有续上。到期以后，App 和别的服务器都连不上那个域名：",
+  expires: (name: string, time: string) => `${name}：${time} 到期`,
+  certificateRun:
+    "多半是域名的 A 记录改了，或者防火墙没有放行 TCP 80 和 443。在服务器上运行自检，它会说出这次为什么不成，改好以后怎样马上再试一次：",
+  certificateCommand: "sudo /opt/usir/bin/selfcheck",
+  backup: (time: string) => `最近一次备份是 ${time} 做的。`,
+  backupNever: "还没有做过备份。",
+  backupUnwatched: "可调数值 governance.backup_days 是 0，所以没有做成时不提醒。",
+  backupLate: "好几天没有做成备份了。",
+  backupWhy: "服务器坏了、数据被误删了，要靠备份才找得回来。",
+  backupRun: "在服务器上运行下面这条做一次，做不成时它会说出原因：",
+  backupCommand: "sudo /opt/usir/bin/backup --keep 7",
+  backupDaily: "要每天自动做，新建文件 /etc/cron.d/usir-backup，里面写一行：",
+  backupCron: "30 3 * * * root /opt/usir/bin/backup --keep 7 >>/var/log/usir-backup.log",
+  backupHint:
+    "做好的备份在这台服务器的 /opt/usir/backups 里，还要复制到别的机器上。用别的办法备份的，比如云服务商的快照，在“可调数值”页把 governance.backup_days 改成 0，就不再提醒。",
+} as const;
+
 /** Who is logged in to the backend, and the end of every login (logins.tsx). */
 export const LOGINS_TEXT = {
   title: "登录着后台的",

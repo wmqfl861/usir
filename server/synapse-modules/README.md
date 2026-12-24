@@ -265,10 +265,11 @@ usir-admin -c /data/homeserver.yaml call GET /reports            # 任何后台�
 
 ### 给运营者的邮件（`mail.py`）
 
-`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有两种，中文和英文都在同一封里：
+`auth.operator_email` 是运营者的邮箱，可以不写；写了就要有 `auth.email`，信从那里的邮件服务器发出。它和 `auth.updates` 互不相干，有一个就行。寄到那里的有三种，中文和英文都在同一封里：
 
 - 缺安全更新，每个安全更新一封，见上一节。
 - 有新的举报，每天最多一封，只写有几条、最早的一条是哪天收到的；“伤害未成年人”的写明有几条，不等到第二天，离上一封有 6 小时就发（需求 R10-11，`governance/letters.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 14 条）。后台同时管着社群目录的，另写目录里几条在等。可调数值 `governance.report_emails` 设成 `false` 就不发。
+- 磁盘快满了、几天没有做成备份、证书没有续上（需求 R10-11，`governance/condition.py`，[ADR 0007](../../docs/adr/0007-admin-console.md) 的第 17 条）。同一件事没有处理好的，每周再说一次。只有写明 `governance.watch_host` 的服务器才看，值是这台机器的入口代理有证书的域名，由安装脚本写；备份的时间由 `bin/backup` 记在 `usir_governance_meta` 里。可调数值 `governance.condition_emails` 设成 `false` 就不发，`governance.backup_days` 是几天算没有备份，0 是不看。
 
 别的子包要写信给运营者，用公共部分的钩子：`await ctx.hooks.write_to_operator(标题, 正文)`，邮件服务器没有收下就报错。没有留邮箱时谁也不登记它，所以先看 `owners` 是不是空的。邮件不加密，标题和正文里都不能有账号、名字和内容。
 

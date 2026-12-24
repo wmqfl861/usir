@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # C3: /_usir/admin/v1 endpoints owned by WP10 (reports, accounts, communities, media,
-# blocked servers and communities, announcements, governance log, directory assertion).
+# blocked servers and communities, announcements, governance log, the server's condition,
+# directory assertion).
 openapi: 3.1.0
 info:
   title: U社 admin API - governance
-  version: 0.13.0
+  version: 0.14.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -988,6 +989,30 @@ paths:
         '400': {$ref: 'common.yaml#/components/responses/BadRequest'}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
+  /_usir/admin/v1/condition:
+    get:
+      operationId: getServerCondition
+      summary: Whether the server's disk, backups and certificates need the operator
+      description: >
+        What stops a server some day unless somebody looks after it, as it is now: how much
+        room is left on the disk, when bin/backup made the last backup, and until when the
+        certificates are good that the ingress proxy shows. The server can put none of them
+        right by itself. needs names those that the operator has to do something about; the
+        server writes to the operator about the same ones (the tunable
+        governance.condition_emails).
+
+        Only a server that install.sh set up watches all this (governance option
+        watch_host); any other answers with empty needs and nothing else. What the server
+        could not read is missing from the answer, and needs nobody. A database that is on a
+        disk of its own is not seen from here.
+      responses:
+        '200':
+          description: The condition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerCondition'}
+        '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
+      x-usir-errors: [USIR_ADMIN_SESSION_REQUIRED, USIR_ADMIN_SESSION_INVALID]
   /_usir/admin/v1/directory_assertion:
     post:
       operationId: createDirectoryAssertion
@@ -1402,6 +1427,67 @@ components:
         entry: {$ref: '#/components/schemas/BlockedServerEntry'}
         note: {$ref: '#/components/schemas/Note'}
         blocked_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+    ServerCondition:
+      type: object
+      required: [v, needs]
+      properties:
+        v: {$ref: 'common.yaml#/components/schemas/V'}
+        disk:
+          type: object
+          description: >
+            Of the disks that the uploads and the containers are on, the one that will be
+            full first.
+          required: [free_bytes, total_bytes]
+          properties:
+            free_bytes:
+              type: integer
+              minimum: 0
+              description: What the server can still write.
+            total_bytes: {type: integer, minimum: 1}
+        backup:
+          type: object
+          required: [days]
+          properties:
+            made_ts:
+              $ref: 'common.yaml#/components/schemas/TsMs'
+              description: >
+                When bin/backup made the last one, also when an upgrade had it make one.
+                Absent when it has made none that this server knows of.
+            days:
+              type: integer
+              minimum: 0
+              maximum: 365
+              description: >
+                The tunable governance.backup_days: for how many days the server may be
+                without a new one. With 0 it never says that one is missing.
+        certificates:
+          type: array
+          description: >
+            One for each name that install.sh set up: this server's own, and on the official
+            server those of the push gateway, the community directory and the website.
+          items:
+            type: object
+            required: [name, expires_ts, late]
+            properties:
+              name: {type: string, minLength: 1, maxLength: 253}
+              expires_ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
+              late:
+                type: boolean
+                description: >
+                  Less than a sixth of the time is left for which it was issued. The ingress
+                  proxy renews a certificate when there is a third, so it has failed to.
+        needs:
+          type: array
+          description: >
+            The most urgent first; empty while all is well. disk_full: less than 5% of the
+            disk is left, and less than 5 GB. disk_low: less than 15%, and less than 20 GB.
+            certificate_late: one of the certificates is late. backup_late: the last backup
+            is more than backup.days ago, and so is the day on which this server first
+            looked, counted anew after a restore. New values may be added.
+          items:
+            type: string
+            pattern: '^[a-z][a-z_]{0,31}$'
+            examples: [disk_full, disk_low, certificate_late, backup_late]
     Action:
       type: object
       description: An entry of the governance log.

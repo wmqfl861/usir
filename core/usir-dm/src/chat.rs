@@ -3,16 +3,18 @@
 //! One direct chat as the archive keeps it, and the decisions about it that
 //! need no I/O.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use usir_types::archive::{ConversationKind, ConversationRecord};
+use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
 use usir_types::identity::{self, ChainEnd, ContactAction, DeclarationStatus, IdentityCheck, IdentityVerdict};
 use usir_types::matrix::{KeyRule, Member, Membership, TimelineGap};
 use usir_types::{
-    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, Result, RoomId, Timestamp, UserId, UsirError,
+    CommunityRef, ConversationId, DeviceId, DeviceKey, MasterKey, MessageId, Result, RoomId, Timestamp, UserId,
+    UsirError,
 };
 
+use crate::delivery::DeliveryConfig;
 use crate::events::{Note, PeerRecord, Policy};
 
 /// The version of [`Chat`] in the archive.
@@ -24,6 +26,10 @@ const MAX_OTHERS: usize = 20;
 /// How many characters of the name of such an account a chat has: as many as
 /// Synapse takes for a display name.
 const MAX_NAME_CHARS: usize = 256;
+
+/// How many messages that came late a chat notes ([`Chat::came_late`]). A
+/// peer can send any number.
+const LATE_KEPT: usize = 100;
 
 /// Stands for the peer of a chat while nobody can tell which account that is
 /// ([`ChatAlert::PeerChoiceNeeded`]). No account has this ID.
@@ -274,6 +280,63 @@ pub(crate) struct Watcher {
     pub answered: bool,
 }
 
+/// The time before a chat came to this phone, or before the account came back
+/// to it. What the two wrote then does not come from their phones: the server
+/// has the messages of the last days, and the key backup of the account most
+/// of the keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Past {
+    /// When it came.
+    pub until: Timestamp,
+    /// The last message that the user had seen by then, as a backup says that
+    /// ended before it brought all up to that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_to: Option<Place>,
+    /// This phone could not open all of it. The key may still come.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lacks_keys: bool,
+}
+
+impl Past {
+    /// The one of a chat that comes `now`.
+    pub fn before(now: Timestamp) -> Self {
+        Self {
+            until: now,
+            read_to: None,
+            lacks_keys: false,
+        }
+    }
+
+    /// Whether the server can still have something of that time.
+    pub fn is_on_server(&self, now: Timestamp, config: &DeliveryConfig) -> bool {
+        now <= self.until.saturating_add(config.server_retention)
+    }
+
+    /// Whether a message is of that time that came to the server `at`, by the
+    /// server's clock.
+    pub fn covers(&self, at: Timestamp, config: &DeliveryConfig) -> bool {
+        at <= self.until.saturating_add(config.max_clock_lead)
+    }
+}
+
+/// A place among the messages of a chat. Those of the same time are in the
+/// order of their IDs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Place {
+    pub at: Timestamp,
+    pub id: MessageId,
+}
+
+impl Place {
+    /// Where the archive has `message`.
+    pub fn of(message: &MessageRecord) -> Self {
+        Self {
+            at: message.timestamp,
+            id: message.id.clone(),
+        }
+    }
+}
+
 /// A direct chat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
@@ -350,9 +413,12 @@ pub(crate) struct Chat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reseal: bool,
     /// This phone found the chat on the server, and lacks what was in it
-    /// before. A backup that comes later brings that.
+    /// before, but for the last days. A backup that comes later brings that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_found: bool,
+    /// The time before the chat came to this phone, if it did not start here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub past: Option<Past>,
     /// This chat's own choice for "never through the server"; `None` follows
     /// the default of all chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,6 +455,15 @@ pub(crate) struct Chat {
     /// When the user last asked the peer to come online.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nudged: Vec<Timestamp>,
+    /// The last message that the user has seen, on this phone or on one
+    /// before it. What the peer wrote behind it is unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_to: Option<Place>,
+    /// Messages in front of that one which came later, so that they are
+    /// unread, too, and where they are: the peer's phone had no network, or
+    /// its clock is behind.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub came_late: BTreeMap<MessageId, Timestamp>,
     pub last_activity: Timestamp,
 }
 
@@ -433,6 +508,7 @@ impl Chat {
             record_unread: false,
             reseal: false,
             is_found: false,
+            past: None,
             never_server: None,
             hide_ip: None,
             policy,
@@ -444,6 +520,8 @@ impl Chat {
             watcher: None,
             gaps: Vec::new(),
             nudged: Vec::new(),
+            read_to: None,
+            came_late: BTreeMap::new(),
         }
     }
 
@@ -470,6 +548,38 @@ impl Chat {
         chat.reseal = is_lost;
         chat.is_found = true;
         chat
+    }
+
+    /// The user has seen the messages up to `place`. Gives whether some of
+    /// them were new.
+    pub fn read_up_to(&mut self, place: Place) -> bool {
+        let count = self.came_late.len();
+        self.came_late.retain(|late, at| (*at, late) > (place.at, &place.id));
+        let is_further = self.read_to.as_ref() < Some(&place);
+        if is_further {
+            self.read_to = Some(place);
+        }
+        is_further || self.came_late.len() < count
+    }
+
+    /// Whether the user has seen the message at `place`.
+    pub fn has_read(&self, place: &Place) -> bool {
+        self.read_to.as_ref() >= Some(place) && !self.came_late.contains_key(&place.id)
+    }
+
+    /// A message came to `place`, which is unread.
+    pub fn note_unread(&mut self, place: Place) {
+        if self.read_to.as_ref() >= Some(&place) && self.came_late.len() < LATE_KEPT {
+            self.came_late.insert(place.id, place.at);
+        }
+    }
+
+    /// There is nothing to read at `place` any more. Gives whether there was
+    /// something unread.
+    pub fn note_gone(&mut self, place: &Place) -> bool {
+        let was_unread = !self.has_read(place);
+        self.came_late.remove(&place.id);
+        was_unread
     }
 
     /// The members of the room say that a chat from before this phone is in
@@ -638,6 +748,11 @@ impl Chat {
         if told(&self.peer_policy) < told(&theirs.peer_policy) {
             self.peer_policy = theirs.peer_policy;
         }
+        if let Some(past) = &mut self.past {
+            past.read_to = past.read_to.take().max(theirs.read_to.clone());
+        }
+        self.read_to = self.read_to.take().max(theirs.read_to);
+        self.came_late.extend(theirs.came_late);
         self.last_activity = self.last_activity.max(theirs.last_activity);
     }
 
@@ -1022,6 +1137,60 @@ mod tests {
                 assert_eq!(chat, expected, "{here:?} {there:?} {ours:?} {theirs:?}");
             }
         }
+    }
+
+    fn place(at: i64, id: &str) -> Place {
+        Place {
+            at: Timestamp::from_millis(at),
+            id: MessageId::new(id),
+        }
+    }
+
+    #[test]
+    fn a_chat_takes_in_what_the_user_has_seen_on_the_other_phone() {
+        for (here, there) in [(2, 5), (5, 2)] {
+            let of = |last, late: &str| Chat {
+                read_to: Some(place(last, "last")),
+                came_late: [(MessageId::new(late), Timestamp::from_millis(1))].into(),
+                ..chat(ChatState::Active, registered("key", 1, false), 1)
+            };
+            let (mut ours, theirs) = (of(here, "here"), of(there, "there"));
+            ours.past = Some(Past::before(Timestamp::from_millis(9)));
+            ours.take_in(theirs);
+            assert_eq!(ours.read_to, Some(place(5, "last")));
+            let past = ours.past.clone().expect("there still");
+            assert_eq!(past.read_to, Some(place(there, "last")));
+            assert_eq!(ours.came_late.len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_chat_notes_what_came_in_front_of_what_the_user_has_seen() {
+        let mut chat = chat(ChatState::Active, registered("key", 1, false), 1);
+        // Nothing is in front of what they have not seen.
+        chat.note_unread(place(1, "a"));
+        assert!(chat.came_late.is_empty() && !chat.has_read(&place(1, "a")));
+        assert!(chat.read_up_to(place(5, "b")));
+        for (at, id, has_read) in [(4, "c", true), (5, "b", true), (5, "c", false), (6, "a", false)] {
+            assert_eq!(chat.has_read(&place(at, id)), has_read);
+            chat.note_unread(place(at, id));
+        }
+        assert!(!chat.has_read(&place(4, "c")));
+        assert_eq!(chat.came_late.len(), 2, "those behind are unread anyway");
+
+        assert!(!chat.read_up_to(place(4, "b")), "that is in front of all of them");
+        assert!(chat.read_up_to(place(4, "c")));
+        assert!(!chat.read_up_to(place(4, "c")));
+        assert_eq!(chat.read_to, Some(place(5, "b")));
+        assert!(chat.note_gone(&place(5, "b")));
+        assert!(!chat.note_gone(&place(5, "b")));
+        assert!(chat.note_gone(&place(6, "a")));
+
+        // A peer can send any number of them.
+        for late in 0..=LATE_KEPT {
+            chat.note_unread(place(4, &late.to_string()));
+        }
+        assert_eq!(chat.came_late.len(), LATE_KEPT);
     }
 
     /// The phone knows such a chat from the server alone.

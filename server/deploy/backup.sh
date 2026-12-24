@@ -58,8 +58,9 @@ FORMAT=usir-server-backup-1
 # With directory.dump or data/site/given, for servers that have the community directory
 # or the website; all others stay with the format that versions before it read too.
 FORMAT_OFFICIAL=usir-server-backup-2
-# Room left on a disk after the dump or the backup, in KiB.
-MARGIN_KB=102400
+# Room left on a disk after the dump or the backup, in KiB: enough for the database to go
+# on until somebody has made more, also where the disk is written to by others meanwhile.
+MARGIN_KB=1048576
 # How long a backup waits for another one to finish, in seconds.
 LOCK_WAIT=3600
 # The owners and groups a restore keeps: root and those that install.sh gives
@@ -486,10 +487,10 @@ free_kb() {
 # need_space DIR KIB WHAT: KIB and MARGIN_KB free on the disk of DIR. A disk
 # that the database is on must not fill up.
 need_space() {
-  local free need=$(($2 + MARGIN_KB))
+  local free
   free=$(free_kb "$1")
-  [ "$free" -ge "$need" ] ||
-    die "$1 所在的磁盘只剩 $((free / 1024)) MB，$3要 $((need / 1024)) MB。清出空间，或者用 --to 写到别的磁盘"
+  [ "$free" -ge $(($2 + MARGIN_KB)) ] ||
+    die "$1 所在的磁盘只剩 $((free / 1024)) MB。$3要 $(($2 / 1024)) MB，另外要留 $((MARGIN_KB / 1024)) MB，不然数据库会写不进去。清出空间，或者用 --to 写到别的磁盘"
 }
 
 # Before the dumps: the size of the tables without their indexes, more than the
@@ -618,6 +619,17 @@ prune() {
   done
 }
 
+# note_backup SECONDS: when the last backup is from, for the backend's overview and the
+# letters to the operator, which say when there was none for days
+# (usir_synapse/governance/condition.py). The backup itself is made by now: without the
+# table, on a server older than it, or without the database, this is only a note.
+note_backup() {
+  psql_value "INSERT INTO usir_governance_meta (name, value)
+    VALUES ('backup', '{\"made_ts\": ${1}000}')
+    ON CONFLICT (name) DO UPDATE SET value = excluded.value" >/dev/null ||
+    warn "备份做好了，只是没有记进数据库（见上面）：后台和给运营者的邮件不知道有这一次"
+}
+
 backup() {
   # A restore stopped half way: the files of the backup, an empty database
   # (start_database would make one). A backup of that would verify, hold no
@@ -670,6 +682,7 @@ backup() {
   write_archive "$PARTIAL"
   mv -T "$PARTIAL" "$DEST/$name"
   PARTIAL=""
+  note_backup "$now"
   rm -rf "$STAGE"
   STAGE=""
   prune

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use usir_testkit::platform::SeededRng;
-use usir_types::archive::{ImportSource, TimelineNote};
+use usir_types::archive::{Doubt, ImportSource, Marks, TimelineNote};
 use usir_types::matrix::{EventEncryption, RoomEvent};
 use usir_types::transport::MAX_FRAME_LEN;
 use usir_types::{EventId, RoomKeyId};
@@ -1135,6 +1135,52 @@ fn a_backup_and_the_state_of_this_phone_come_together() {
     assert_eq!(inserted(&stored)[0].timestamp, at(101));
 }
 
+/// Both ends of the messages, as `step` writes them, and whether it takes the
+/// last line away.
+fn ends_in(step: &Step) -> (Option<Timestamp>, Option<Timestamp>, bool) {
+    let line = |note: TimelineNote| {
+        let mut lines = step.mutations.iter().filter_map(|mutation| match mutation {
+            Mutation::PutMessage(record) if record.note().as_ref() == Some(&note) => Some(record.timestamp),
+            _ => None,
+        });
+        lines.next_back()
+    };
+    let is_deleted = |mutation: &Mutation| matches!(mutation, Mutation::DeleteMessage { .. });
+    (
+        line(TimelineNote::ChatStarted),
+        line(TimelineNote::PeerLeft),
+        step.mutations.iter().any(is_deleted),
+    )
+}
+
+#[test]
+fn the_lines_of_a_backup_fit_what_this_phone_has() {
+    let rng = SeededRng::new(89);
+    let mut old = alice();
+    let _ = old.begin(&note(at(100), &rng), true, at(100));
+    let active = saved(&old.note_started(&bob_chat().me, at(150)));
+    let over = saved(&old.note_over(TimelineNote::PeerLeft, &bob_chat().me, at(160)));
+    // This phone found the chat on the server and has no line.
+    let found = saved(&send(&mut alice(), "x", at(120), &rng).1);
+    let fit = |ours: &Saved, theirs: &Saved, places: &[Timestamp], is_over| {
+        let (mut alice, _) = imported(Some(ours), theirs, ImportSource::File, at(200));
+        let step = alice.fit_lines(places, is_over);
+        (ends_in(&step), saved(&step))
+    };
+    // They are where the archive has them, unless a message is in the way.
+    assert_eq!(fit(&found, &over, &[], true).0, (None, None, false));
+    assert_eq!(fit(&found, &over, &[at(151), at(160)], true).0, (None, None, false));
+    let (moved, now) = fit(&found, &over, &[at(120), at(170)], true);
+    assert_eq!(moved, (Some(at(119)), Some(at(170)), false));
+    // Its own lines stay where they are.
+    assert_eq!(fit(&now, &over, &[at(120), at(170)], true).0, (None, None, false));
+
+    // The chat goes on: the end that the backup has is none.
+    let (moved, now) = fit(&active, &over, &[at(151), at(170)], false);
+    assert_eq!(moved, (None, None, true));
+    assert_eq!(fit(&now, &active, &[at(151), at(170)], false).0, (None, None, false));
+}
+
 /// The new phone deletes what the old one still had to.
 #[test]
 fn the_copies_of_what_the_user_took_back_come_with_a_backup() {
@@ -1284,19 +1330,25 @@ fn what_the_peer_confirmed_to_the_other_phone_has_arrived() {
         ..status_with(OutgoingState::Delivered, &[Path::Direct])
     };
     let mut waits = saved(&step);
+    let ours = status_in(&step, &alice_chat().conversation, &record.id).unwrap();
     let arrived = OutgoingStatus {
         paths: paths(&[Path::Direct, Path::Server]),
         ..theirs.clone()
     };
-    assert_eq!(waits.confirm(&record.id, theirs.clone()), Some(arrived));
+    let now = waits.confirm(&record.id, ours.clone(), theirs.clone());
+    assert_eq!(now, Some(arrived.clone()));
     assert!(!waits.has(&record.id));
-    assert_eq!(waits.confirm(&record.id, theirs.clone()), None);
+    assert_eq!(waits.confirm(&record.id, arrived.clone(), theirs.clone()), None);
+    // This phone has it from the server.
+    let from_server = status_with(OutgoingState::Sent, &[Path::Server]);
+    let now = waits.confirm(&record.id, from_server, theirs.clone());
+    assert_eq!(now, Some(arrived));
 
     // One that has a number here goes on: the peer would wait for the number.
     let mut phone = loaded(&saved(&step), at(2));
     phone.channel_opened(Path::Direct);
     let mut under_way = saved(&phone.channel_closed());
-    assert_eq!(under_way.confirm(&record.id, theirs), None);
+    assert_eq!(under_way.confirm(&record.id, ours, theirs), None);
     assert!(under_way.has(&record.id));
 }
 
@@ -2471,7 +2523,17 @@ fn a_peer_that_tells_its_settings_gets_the_recalls_again() {
     let [again] = recall_posts(&step).try_into().unwrap();
     assert_eq!(again.content, post.content);
     assert!(posts(&step).is_empty(), "the message is in the room");
-    alice.recall_sent(again.attempt, at(4));
+
+    // One that has not left goes to that phone anyway. When the server has it
+    // already, but not answered, it may have come there too early.
+    assert!(alice.peer_told_settings().actions.is_empty());
+    alice.post_begins(again.attempt);
+    let [once_more] = recall_posts(&alice.peer_told_settings()).try_into().unwrap();
+    assert_eq!(once_more.content, post.content);
+    assert_eq!(alice.recall_sent(again.attempt, at(4)), Step::default());
+    assert_eq!(alice.recalling().map(|post| post.attempt), Some(once_more.attempt));
+    alice.recall_sent(once_more.attempt, at(4));
+    assert_eq!(alice.recalling(), None);
 
     // A receipt ends that.
     alice.on_ack(&ack_for(T0 as u64, &[1, 2, 3]), Path::Server, at(5));
@@ -2649,5 +2711,77 @@ fn a_recall_of_an_unknown_message_is_placed_like_a_message() {
     for (bob, clock) in [(&mut later, 60 * 60 * 1000 + 1), (&mut bob, 2)] {
         bob.channel_opened(Path::Direct);
         assert_eq!(msgs(&send(bob, "x", at(2), &rng).1)[0].clock, (T0 + clock) as u64);
+    }
+}
+
+/// A message with this clock that the server has from before this phone.
+fn from_then(clock: Timestamp, rng: &SeededRng) -> IncomingMsg {
+    let id = MessageId::generate(clock, rng);
+    let fields = json!({ "v": 1, "id": id, "seq": 9, "epoch": T0, "clock": millis(clock) });
+    let content = json!({ "msgtype": "m.text", "body": "earlier", "org.usir.recalled": "sender", DM_KEY: fields });
+    from_room(content, "$then", "EARLIERPHONE")
+}
+
+#[test]
+fn what_was_written_before_this_phone_counts_for_nothing() {
+    let rng = SeededRng::new(100);
+    let mut alice = alice();
+    let before = alice.summary();
+    let conversation = alice.chat().conversation.clone();
+    let mut own = Vec::new();
+    for (is_own, chat) in [(true, alice_chat()), (false, bob_chat())] {
+        let msg = from_then(at(5), &rng);
+        let id = msg.id.clone();
+        let step = alice.on_past(msg, is_own, at(6));
+        assert!(step.actions.is_empty(), "{:?}", step.actions);
+        let [message] = inserted(&step).try_into().expect("one message");
+        let marks = Marks {
+            doubt: Some(Doubt::HandedOver),
+            ..Marks::default()
+        };
+        assert_eq!((&message.sender, message.timestamp), (&chat.me, at(5)));
+        assert_eq!((message.marks(), message.recalled_by()), (marks, None));
+        assert_eq!(message.content["body"], "earlier");
+        // Of its own messages a phone knows the copies from the status.
+        assert_eq!(message.event_id.is_none(), is_own);
+        let status = OutgoingStatus {
+            events: vec![EventId::new("$then")],
+            ..status_with(OutgoingState::Sent, &[Path::Server])
+        };
+        assert_eq!(status_in(&step, &conversation, &id), is_own.then_some(status.clone()));
+        let came_on = record(&step, &Delivery::incoming_key(&conversation, &id, Path::Server));
+        assert_eq!(came_on.is_some(), !is_own);
+        own.extend(is_own.then(|| found(&message, Some(status))));
+    }
+    // The peer hears of none of them, and none goes out again: not on a
+    // channel, and not after an import either.
+    assert_eq!(alice.summary(), before);
+    let step = alice.compare(own);
+    assert_eq!((step.mutations.len(), alice.unconfirmed().count()), (1, 0));
+    alice.set_server_use(ServerUse::Everything);
+    let step = alice.channel_opened(Path::Direct);
+    assert_eq!((step.actions.len(), hellos(&step)), (1, vec![before]));
+    // What the user writes next comes behind them.
+    let (_, step) = send(&mut alice, "x", at(1), &rng);
+    assert_eq!(inserted(&step)[0].timestamp, at(6));
+}
+
+#[test]
+fn what_was_written_before_this_phone_goes_where_it_belongs() {
+    const LEAD: i64 = 5 * 60 * 1000;
+    let rng = SeededRng::new(101);
+    let mut alice = alice();
+    alice.begin(&note(at(100), &rng), true, at(100));
+    for (clock, came, place) in [
+        (at(200), at(DAY), at(200)),
+        (at(200 + LEAD), at(200), at(200 + LEAD)),
+        // The server had it before its clock says that it was written.
+        (at(201 + LEAD), at(200), at(200)),
+        // Nothing comes before the note.
+        (at(50), at(200), at(101)),
+        (at(201 + LEAD), at(50), at(101)),
+    ] {
+        let step = alice.on_past(from_then(clock, &rng), false, came);
+        assert_eq!(inserted(&step)[0].timestamp, place, "{clock:?} {came:?}");
     }
 }

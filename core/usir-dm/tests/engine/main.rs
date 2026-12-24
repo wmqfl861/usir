@@ -18,6 +18,7 @@ mod network;
 mod notes;
 mod nudges;
 mod origin;
+mod past;
 mod peers;
 mod random;
 mod recalls;

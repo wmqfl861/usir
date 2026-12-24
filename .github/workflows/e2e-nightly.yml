@@ -7,8 +7,9 @@
 # configuration baseline. Beside it, each on a runner of its own, the resources
 # job runs WP1's simulation of a community of 5000 members, the installed job
 # opens the back end of a server that the one-step script set up, the
-# two-servers jobs run that script on fresh machines, and the app job runs the
-# whole app on an Android emulator against a dev environment of its own.
+# two-servers jobs run that script on fresh machines, the app job runs the
+# whole app on an Android emulator against a dev environment of its own, and the
+# android-7 job tries the app on the oldest Android that it is for.
 
 name: e2e-nightly
 
@@ -519,14 +520,90 @@ jobs:
         if: always()
         run: tools/ci/android-emulator.sh stop
 
+  # The oldest Android that the app is for, 7.0 (WP9): the app starts, the core library
+  # checks itself and keeps its secrets in the keystore of that time, notices come while the
+  # app is closed, and HTTPS works with the certificates and the kernel of that time
+  # (docs/adr/0016-android-certificate-checks.md). mobile-build.yml has the same tests on
+  # Android 15.
+  android-7:
+    name: the app on Android 7
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_NET_RETRY: "10"
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+          java -version
+      # Both caches are those of mobile-build.yml, which fills them.
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ github.run_id }}
+          restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
+      - name: Google's mirror of Maven Central for Gradle
+        run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
+      - name: dependencies
+        working-directory: app
+        run: flutter pub get
+      - name: start the emulator
+        timeout-minutes: 20
+        env:
+          ANDROID_EMULATOR_API: "24"
+          ANDROID_EMULATOR_IMAGE: default
+          EMULATOR_MEMORY: "2048"
+        run: tools/ci/android-emulator.sh start
+      - name: self-check
+        timeout-minutes: 30
+        working-directory: app
+        run: ../tools/ci/device-test.sh emulator-5554 integration_test/selfcheck_test.dart "$RUNNER_TEMP/selfcheck.log"
+      - name: smoke test
+        timeout-minutes: 15
+        working-directory: app
+        run: ../tools/ci/device-test.sh emulator-5554 integration_test/smoke_test.dart "$RUNNER_TEMP/smoke.log"
+      - name: notice test
+        timeout-minutes: 15
+        run: tests/e2e/wp9/android_notice.sh emulator-5554
+      # The last one: it adds certificate authorities.
+      - name: HTTPS test
+        timeout-minutes: 15
+        run: tests/e2e/wp9/android_https.sh emulator-5554 "$RUNNER_TEMP/https.log"
+      - name: test logs
+        if: always()
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/https.log"
+      - name: emulator log
+        if: failure() || cancelled()
+        run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
+      - name: stop the emulator
+        if: always()
+        run: tools/ci/android-emulator.sh stop
+
   report:
     name: report
-    needs: [devserver, resources, installed, two-servers, app]
+    needs: [devserver, resources, installed, two-servers, app, android-7]
     # A job that ran into its time limit ends as cancelled, not failed.
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && (needs.devserver.result != 'success'
       || needs.resources.result != 'success' || needs.installed.result != 'success'
-      || needs.two-servers.result != 'success' || needs.app.result != 'success') }}
+      || needs.two-servers.result != 'success' || needs.app.result != 'success'
+      || needs.android-7.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -536,7 +613,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}，一键安装的后台 ${{ needs.installed.result }}，两台全新的机器 ${{ needs.two-servers.result }}，安卓模拟器上的 App ${{ needs.app.result }}
+          RESULTS: 端到端套件 ${{ needs.devserver.result }}，5000 人的模拟 ${{ needs.resources.result }}，一键安装的后台 ${{ needs.installed.result }}，两台全新的机器 ${{ needs.two-servers.result }}，安卓模拟器上的 App ${{ needs.app.result }}，安卓 7 上的 App ${{ needs.android-7.result }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/issues" \
             -f title="每晚端到端测试失败：$(date -u +%Y-%m-%d)" \

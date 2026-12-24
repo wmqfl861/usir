@@ -472,12 +472,15 @@ impl Archive for SqlArchive {
 
     async fn import(&self, rows: Vec<ArchiveRow>) -> Result<Imported> {
         self.commits()?
-            .run(move |tx, _, changes| {
-                let mut skipped = 0;
+            .run(move |tx, moves, changes| {
+                let (mut skipped, mut better) = (0, Vec::new());
                 for row in rows {
-                    if !row.is_carried() || !add(tx, row, changes).map_err(|e| error("import", &e))? {
+                    if !row.is_carried() || !add(tx, row, &mut better, changes).map_err(|e| error("import", &e))? {
                         skipped += 1;
                     }
+                }
+                for copy in better {
+                    apply(tx, Mutation::PutMessage(copy), moves, changes)?;
                 }
                 Ok(Imported {
                     added: changes.len() as u64,
@@ -1040,8 +1043,14 @@ fn take_carried(
 }
 
 /// Adds `row` unless there is something in its place; `false` when it is of
-/// a conversation that is not there.
-fn add(tx: &Connection, row: ArchiveRow, changes: &mut Vec<ArchiveChange>) -> rusqlite::Result<bool> {
+/// a conversation that is not there. What is to take the place of a message
+/// goes into `better`.
+fn add(
+    tx: &Connection,
+    row: ArchiveRow,
+    better: &mut Vec<MessageRecord>,
+    changes: &mut Vec<ArchiveChange>,
+) -> rusqlite::Result<bool> {
     let change = match row {
         ArchiveRow::Setting { key, value } => tx
             .prepare_cached("INSERT INTO archive_setting (key, value) VALUES (?1, ?2) ON CONFLICT DO NOTHING")?
@@ -1075,13 +1084,20 @@ fn add(tx: &Connection, row: ArchiveRow, changes: &mut Vec<ArchiveChange>) -> ru
             let Some(key) = key_of(tx, &record.conversation)? else {
                 return Ok(false);
             };
-            let is_there = match &record.event_id {
-                Some(event) if is_channel(tx, key)? => {
-                    message_of_event(tx, key, &record.conversation, event)?.is_some()
-                }
-                _ => false,
+            let there = match &record.event_id {
+                Some(event) if is_channel(tx, key)? => message_of_event(tx, key, &record.conversation, event)?,
+                _ => None,
             };
-            (!is_there && insert_message(tx, key, &record)?).then(|| added(record))
+            if there.is_none() && insert_message(tx, key, &record)? {
+                Some(added(record))
+            } else {
+                let there = match there {
+                    None => message(tx, key, &record.conversation, &record.id)?,
+                    there => there,
+                };
+                better.extend(there.and_then(|there| there.better_copy(record)));
+                None
+            }
         }
     };
     changes.extend(change);

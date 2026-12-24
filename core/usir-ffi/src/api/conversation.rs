@@ -464,8 +464,9 @@ pub enum UnprovenReason {
     /// backup after a change of phones. So this phone cannot check who wrote
     /// the message. All of the history from before this phone was there is
     /// like that, and the app says so once, where the messages after it
-    /// begin, not at every one. Only in the channels of encrypted
-    /// communities.
+    /// begin, not at every one. In a private chat, too, where a few of them
+    /// can stand between messages that this phone could check, because the
+    /// phone that wrote those sent them once more.
     HandedOver,
 }
 

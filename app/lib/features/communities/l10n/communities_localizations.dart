@@ -1203,6 +1203,12 @@ abstract class CommunitiesLocalizations {
   /// **'下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。'**
   String get communitiesFilesHandedOver;
 
+  /// A line in the list of files, the newest of which come first: below the last of those that the line before this one is about.
+  ///
+  /// In zh, this message translates to:
+  /// **'从这里往下的文件，App 又能核实是谁上传的了。'**
+  String get communitiesFilesHandedOverTo;
+
   /// On a group file that came with an old backup file.
   ///
   /// In zh, this message translates to:
