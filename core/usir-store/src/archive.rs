@@ -1036,9 +1036,13 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         // Without opening the file, and so without taking the lock away.
         let inode = fs::metadata(config.dir.join(FILE_NAME)).unwrap().ino();
-        let locks = fs::read_to_string("/proc/locks").unwrap();
         let (owner, range) = (format!(" {} ", std::process::id()), format!(":{inode} 1073741826 "));
-        locks.lines().any(|lock| lock.contains(&owner) && lock.contains(&range))
+        // The kernel gives the list piece by piece: while other tests take
+        // and leave their locks, one that is there can be missing.
+        (0..20).any(|_| {
+            let locks = fs::read_to_string("/proc/locks").unwrap();
+            locks.lines().any(|lock| lock.contains(&owner) && lock.contains(&range))
+        })
     }
 
     /// Without its lock, another process could take the log of the commits
