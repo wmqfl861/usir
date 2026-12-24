@@ -35,7 +35,9 @@ abstract class ReportsApi implements RustOpaqueInterface {
   ///
   /// Fails with `USIR_CLIENT_INVALID_INPUT`, with nothing sent, for a
   /// comment that is too long, for more than 20 messages, and for a
-  /// message or a note of the user's own.
+  /// message or a note of the user's own; and with
+  /// `USIR_CHAT_IDENTITY_UNCONFIRMED` for a private chat in which the user
+  /// has to choose the peer first (`ChatAlert::PeerChoiceNeeded`).
   Future<OperatorReceipt> submit({required OperatorReport report});
 }
 

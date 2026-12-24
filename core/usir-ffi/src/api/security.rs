@@ -426,7 +426,9 @@ pub enum ContactRef {
         member_id: String,
     },
     /// The peer of a private chat, whether the chat shows its account ID or
-    /// not.
+    /// not. With `ChatAlert::PeerChoiceNeeded` it has none, and the calls
+    /// fail with `USIR_CHAT_IDENTITY_UNCONFIRMED`: the user chooses the peer
+    /// first (`Conversation::choose_peer`).
     Chat {
         /// The chat.
         chat_id: String,

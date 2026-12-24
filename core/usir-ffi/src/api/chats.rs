@@ -35,8 +35,11 @@
 //!   or it has not set up encryption yet: the two look the same, and
 //!   nothing could be encrypted to either.
 //! - `USIR_CHAT_IDENTITY_UNCONFIRMED` (`Conflict`): the peer's identity
-//!   changed since this phone last accepted it. The app shows the change,
-//!   and calls again once the user has confirmed it (`SecurityApi`).
+//!   changed since this phone last accepted it, or the user has not said yet
+//!   who the peer of a restored chat is ([`ChatAlert::PeerUnconfirmed`],
+//!   [`ChatAlert::PeerChoiceNeeded`]). The app shows that, and calls again
+//!   once the user has confirmed the identity (`SecurityApi`) or chosen the
+//!   peer ([`Conversation::choose_peer`]).
 //! - `USIR_CHAT_IDENTITY_UPDATING` (`Unavailable`): the peer is changing its
 //!   identity key, and what its server shows does not fit together yet,
 //!   which usually takes seconds. The app says that the peer is updating

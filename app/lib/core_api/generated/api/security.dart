@@ -570,7 +570,9 @@ sealed class ContactRef with _$ContactRef {
   }) = ContactRef_Member;
 
   /// The peer of a private chat, whether the chat shows its account ID or
-  /// not.
+  /// not. With `ChatAlert::PeerChoiceNeeded` it has none, and the calls
+  /// fail with `USIR_CHAT_IDENTITY_UNCONFIRMED`: the user chooses the peer
+  /// first (`Conversation::choose_peer`).
   const factory ContactRef.chat({
     /// The chat.
     required String chatId,
