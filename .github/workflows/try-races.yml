@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An experiment, not to be merged: the tests against the development servers, again and
+# again on several machines, to find those that fail now and then.
+name: try races
+
+on:
+  push:
+    branches: ["claude/wp0-try-races-*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: short
+
+jobs:
+  core:
+    name: core ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4]
+    env:
+      USIR_DEV_DIRECTORY_IMAGE: /tmp/usir-dev-directory.tar
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: system libraries
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
+      # Docker Hub rejects the runners' own credentials at times; its images
+      # come anonymously and through Google's mirror of it (see the script).
+      - name: pull Docker Hub images anonymously through mirror.gcr.io
+        run: tools/dev/ci-docker-mirror.sh
+      # The release build of the directory takes a minute and a half, so its image is kept,
+      # by all that it is built from (server/directory/Dockerfile.dockerignore).
+      - id: directory
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/usir-dev-directory.tar
+          key: dev-directory-${{ hashFiles('server/directory/Dockerfile*', 'server/directory/rust-toolchain.toml', 'server/directory/Cargo.toml', 'server/directory/Cargo.lock', 'server/directory/migrations/**', 'server/directory/src/**', 'core/usir-types/src/error_codes.rs', 'core/usir-types/src/constants.rs') }}
+      - name: build the tests and the library, and start the dev environment meanwhile
+        id: ready
+        # The core library for the app in the same build as the tests: on its own it has other
+        # features and another profile, and the Matrix SDK would be compiled once more.
+        run: |
+          tools/dev/env.sh up > "$RUNNER_TEMP/up.log" 2>&1 &
+          (cd core && cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib --test devserver) || built=$?
+          wait $! || started=$?
+          cat "$RUNNER_TEMP/up.log"
+          exit $(( ${built:-0} | ${started:-0} ))
+      - name: rounds
+        run: |
+          bad=0
+          for round in 1 2 3 4 5 6 7 8; do
+            # Later more at once, for a busier machine.
+            at_once=2
+            [ "$round" -le 5 ] || at_once=4
+            # The relay of the dev environment has forty ports, and the tests leave their
+            # channels open: each keeps its port for ten minutes.
+            [ "$round" = 1 ] || docker restart $(docker ps -q --filter name=turn) > /dev/null
+            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            log="$RUNNER_TEMP/round.log"
+            if (cd core && ../tools/ci/cargo_test.py $at_once --workspace --locked --features usir-matrix/devserver --test devserver) > "$log" 2>&1; then
+              echo "ROUND $round ($at_once at once): ok"
+            else
+              bad=1
+              echo "ROUND $round ($at_once at once): $(grep -oE '\S+: test \S+ \.\.\. FAILED' "$log" | tr '\n' ' ')"
+              cat "$log"
+              docker compose -f server/deploy/dev/compose.yaml --profile check logs --no-color --since "$since" |
+                grep -E 'synapse\.access\.http|device list update|handling received PDU|Deleting devices|new_account|ERROR|WARNING|^directory' || true
+            fi
+          done
+          exit $bad
