@@ -18,6 +18,7 @@ import {
   JSON_TYPE,
   NOT_FOUND,
   PACKAGE_TYPE,
+  PNG_TYPE,
   resolve,
 } from "../tools/rules.ts";
 import { createSiteServer } from "../tools/serve.ts";
@@ -37,6 +38,7 @@ const FILES = [
   ".well-known/apple-app-site-association",
   "android/release.json",
   "android/usir-1.2.0.apk",
+  "preview.png",
 ];
 const has = (file: string) => FILES.includes(file);
 
@@ -48,6 +50,9 @@ const NOTHING_THERE = [
   "/android/../android/usir-1.2.0.apk",
   "/android/usir-..apk",
   "/en/android/release.json",
+  "/preview",
+  "/preview.jpg",
+  "/en/preview.png",
   "/u/",
   "/u.html",
   "/U",
@@ -97,6 +102,11 @@ describe("resolve", () => {
       file: "android/usir-1.2.0.apk",
       type: PACKAGE_TYPE,
     });
+  });
+
+  it("serves the picture of the previews as one", () => {
+    const answer = { status: 200, file: "preview.png", type: PNG_TYPE };
+    expect(resolve("/preview.png", has)).toEqual(answer);
   });
 
   it.each(NOTHING_THERE)("%s is not found", (path) => {
