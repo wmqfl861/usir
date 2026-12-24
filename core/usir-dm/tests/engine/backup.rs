@@ -13,7 +13,7 @@ use usir_dm::delivery::OutgoingState;
 use usir_dm::engine::{Block, ChatAlert, ChatState, HIDE_IP, NEVER_SERVER, Progress, Registered, WaitsFor};
 use usir_dm::view::ChatRow;
 use usir_types::archive::{ArchiveRow, ImportSource, MessageRecord, ModuleImported, RecalledBy};
-use usir_types::{Archive, ConversationId, CryptoGateway, MessageId, RoomId};
+use usir_types::{Archive, ConversationId, CryptoGateway, MatrixGateway, MessageId, RoomId};
 
 use crate::world::{Phone, RECALLED, World, room_of, said, start, start_with, talking, through_server, waiting};
 
@@ -630,6 +630,7 @@ fn whom_to_hide_the_address_from_holds_for_all_chats_with_a_peer() {
         world.set_default(&alice, HIDE_IP, default);
         let second = world.chat(&bob, &alice);
         assert_eq!(alice.view(&second).unwrap().settings.hide_ip_on, default);
+        world.set_online(&alice, false);
         world.import(&mut alice, &rows, ImportSource::File);
         let [first, second] = [&first, &second].map(|chat| alice.view(chat).unwrap().settings);
         assert!(first.hide_ip_on && second.hide_ip_on, "{choice}");
@@ -684,22 +685,29 @@ fn what_the_server_took_while_the_app_wrote_the_backup_goes_on_or_is_taken_back(
         let rows = backup_with(&mut world, &alice, "delivery/", |world| {
             message = world.send(&alice, &chat, "Hello").ok();
         });
-        let keys = alice.client();
-        let keys: Vec<_> = world.call(async move { keys.export_room_keys().await.unwrap().collect().await });
+        let message = message.unwrap();
+        let [copy] = &world.copies(&alice, &chat, &message)[..] else {
+            panic!("the server has one copy");
+        };
+        let old = alice.client();
+        let keys: Vec<_> = world.call(async move { old.export_room_keys().await.unwrap().collect().await });
         let mut alice = world.blank_phone(alice, &[]);
         world.import(&mut alice, &rows, ImportSource::File);
         assert_eq!(world.progress(&alice, &chat), [FROM_BACKUP]);
-        if takes_back {
-            world.recall(&alice, &chat, &message.unwrap()).unwrap();
-        }
-        // The backup has the keys as well, so that the phone can read the
-        // copy on the server.
         let client = alice.client();
-        world.call(async move { client.import_room_keys(keys).await.unwrap() });
+        if takes_back {
+            // The phone cannot read the copy, but the file says which it is.
+            world.recall(&alice, &chat, &message).unwrap();
+        } else {
+            // A sync shows it.
+            world.call(async move { client.import_room_keys(keys).await.unwrap() });
+        }
         world.sync(&alice);
         let sent = if takes_back { vec![] } else { vec![Progress::Sent] };
         assert_eq!(world.progress(&alice, &chat), sent);
-        assert_eq!(world.on_server(&alice, &chat).is_empty(), takes_back);
+        let (client, room, copy) = (bob.client(), room_of(&chat), copy.clone());
+        let on_server = world.call(async move { client.event(&room, &copy).await });
+        assert_eq!(on_server.is_err(), takes_back, "{on_server:?}");
     }
 }
 

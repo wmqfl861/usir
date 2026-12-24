@@ -1101,6 +1101,23 @@ fn the_copies_of_what_the_user_took_back_come_with_a_backup() {
         alice.redacted(&copy(attempt));
         assert_eq!(alice.owed_redaction(), None, "once");
     }
+    // The same backup once more changes nothing.
+    let once_more = recalled.clone();
+    let (merged, _) = Saved::merge(
+        Some(recalled.clone()),
+        once_more,
+        &BTreeSet::new(),
+        ImportSource::File,
+        at(3),
+    );
+    let (twice, _) = Saved::merge(
+        Some(merged.clone()),
+        recalled,
+        &BTreeSet::new(),
+        ImportSource::File,
+        at(4),
+    );
+    assert_eq!(twice, merged);
 }
 
 /// The peer gets those anyway, also when a channel came and went since.
@@ -1133,11 +1150,16 @@ fn what_comes_with_a_backup_gets_a_number_of_this_phone() {
     let (_, ours) = send(&mut this, "ours", at(1), &rng);
     old.set_server_use(ServerUse::Everything);
     let (_, step) = send(&mut old, "theirs", at(2), &rng);
-    let theirs = took(&mut old, posts(&step)[0].1, at(2));
-    let (mut alice, _) = imported(Some(&saved(&ours)), &saved(&theirs), ImportSource::File, at(3));
+    took(&mut old, posts(&step)[0].1, at(2));
+    old.set_server_use(ServerUse::Nothing);
+    let (waits, theirs) = sent(&mut old, at(3), &rng);
+    let (mut alice, _) = imported(Some(&saved(&ours)), &saved(&theirs), ImportSource::File, at(4));
     let step = alice.channel_opened(Path::Direct);
     let sent: Vec<_> = msgs(&step).into_iter().map(|msg| (msg.seq, msg.clock)).collect();
     assert_eq!(sent, [(1, millis(at(1))), (2, millis(at(2)))]);
+    // The other phone may have sent it since, so the peer has to hear of it.
+    take_back(&mut alice, &waits);
+    assert_eq!(alice.unconfirmed_recalls().collect::<Vec<_>>(), [&waits.id]);
 }
 
 /// Two phones of Alice had the same message, and each did something with it.
@@ -1276,7 +1298,9 @@ fn messages_beside_the_state_of_a_backup_wait_for_the_user() {
         assert_eq!(status(&alice, id).as_ref(), Some(&expected));
     }
     // They go in the order in which they were written.
-    alice.let_go(&waits.id);
+    let step = alice.let_go(&waits.id);
+    let now = status_in(&step, &conversation, &waits.id);
+    assert_eq!(now, Some(status_with(OutgoingState::Pending, &[])));
     alice.let_go(&first.id);
     let step = alice.channel_opened(Path::Direct);
     assert_eq!(

@@ -25,9 +25,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::json;
-use usir_types::archive::{
-    ArchiveRow, ConversationKind, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation,
-};
+use usir_types::archive::{ArchiveRow, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation};
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use super::Block;
@@ -68,9 +66,7 @@ impl ModuleImport for BackupImport {
         let mut imported = ModuleImported::default();
         for row in rows {
             let is_taken = match row {
-                ArchiveRow::Record { module, key, value } if module == RECORD_MODULE => {
-                    import.record(key, value).await?
-                }
+                ArchiveRow::Record { key, value, .. } => import.record(key, value).await?,
                 ArchiveRow::Conversation(record) => {
                     let waiting = import.conversation(record).await?;
                     imported.unsent += waiting.unwrap_or_default();
@@ -253,11 +249,7 @@ impl Import<'_> {
     /// Takes in a chat. Gives how many of its messages wait for the user;
     /// `None` for one that this phone does not take.
     async fn conversation(&mut self, theirs: ConversationRecord) -> Result<Option<u64>> {
-        let Some(room) = theirs
-            .room_id
-            .as_ref()
-            .filter(|_| theirs.kind == ConversationKind::Direct)
-        else {
+        let Some(room) = &theirs.room_id else {
             return Ok(None);
         };
         // One that the user deleted on this phone stays gone.

@@ -238,7 +238,7 @@ impl Delivery {
         let Found { id, message, status } = found;
         let is_taken_back = message.as_ref().is_some_and(|message| message.recalled_by().is_some());
         let Some(place) = self.state.outgoing.iter().position(|entry| entry.id == id) else {
-            if let Some(message) = message.filter(|_| !is_taken_back) {
+            if let Some(message) = message {
                 self.take_up(&message, status);
             }
             return;
@@ -264,7 +264,7 @@ impl Delivery {
     }
 
     /// Nothing says what became of `message`: the user decides whether it
-    /// goes.
+    /// goes. Nothing is left to go of one that was taken back.
     fn take_up(&mut self, message: &MessageRecord, status: Option<OutgoingStatus>) {
         let Some((clock, reply_to, content)) = split_fields(&message.content) else {
             return;

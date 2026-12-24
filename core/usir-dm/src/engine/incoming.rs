@@ -193,7 +193,7 @@ impl Core {
             request: ChatRequest {
                 note: request.note,
                 source: request.source,
-                at: self.now(),
+                at: self.comes_after(&sender),
             },
             policy: request.policy,
             failed: self.failed_checks(&sender),
@@ -206,6 +206,18 @@ impl Core {
             self.forget_request(&room, &sender);
         }
         self.match_halves(&room).await;
+    }
+
+    /// The time of a request of `sender` that comes now. It is later than
+    /// those of the others that are here, also when one sync brought them all.
+    fn comes_after(&self, sender: &UserId) -> Timestamp {
+        let waiting = self.requests.values().filter(|waiting| waiting.sender == *sender);
+        let shown = self.chats.values().filter(|chat| is_open(chat, sender));
+        let others = waiting
+            .map(|waiting| &waiting.request)
+            .chain(shown.filter_map(|chat| chat.request.as_ref()));
+        let after = others.map(|request| request.at + Duration::from_millis(1));
+        after.fold(self.now(), Ord::max)
     }
 
     fn failed_checks(&self, sender: &UserId) -> Option<FailedChecks> {
@@ -358,14 +370,21 @@ impl Core {
         let Some(registration) = registered.or_else(|| Registration::from_check(check, self.now())) else {
             return;
         };
-        let older = keys_where(&self.chats, |chat| {
-            chat.peer == sender && chat.state == ChatState::Incoming && !chat.accepted
-        });
-        for id in older {
-            self.set_aside(&id);
-        }
         self.forget_invite(&room);
         self.forget_request(&room, &sender);
+        // Only the last request of an account shows, whichever of them was
+        // checked first.
+        let open = keys_where(&self.chats, |chat| is_open(chat, &sender));
+        let came = |id| self.chats[id].request.as_ref().map(|request| request.at);
+        if open.iter().filter_map(came).any(|at| at > checked.request.at) {
+            self.set_aside(room, sender);
+            return;
+        }
+        for id in open {
+            if let Some(chat) = self.remove(&id) {
+                self.set_aside(chat.room_id, chat.peer);
+            }
+        }
         let mut request = checked.request;
         request.source = request.source.filter(|_| member.is_some());
         let (state, policy) = (ChatState::Incoming, self.new_policy());
@@ -411,6 +430,11 @@ impl Core {
     pub fn requests_until(&self) -> Option<Timestamp> {
         self.requests.values().map(Waiting::until).min()
     }
+}
+
+/// Whether `chat` is a request of `sender` that the user did not answer yet.
+fn is_open(chat: &Chat, sender: &UserId) -> bool {
+    chat.peer == *sender && chat.state == ChatState::Incoming && !chat.accepted
 }
 
 /// The oldest entries beyond `each` of those that are the `same`, and beyond

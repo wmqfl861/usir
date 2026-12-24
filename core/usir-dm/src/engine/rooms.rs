@@ -368,20 +368,17 @@ impl Core {
         self.leaving.insert(room, leaving);
     }
 
-    /// Takes a request out of the list whose place another one of the same
-    /// account takes.
-    pub fn set_aside(&mut self, id: &ConversationId) {
-        if let Some(chat) = self.remove(id) {
-            let room = chat.room_id;
-            self.unsaved.insert(Kept::Leaving(room.clone()));
-            let leaving = Leaving {
-                room_id: room.clone(),
-                invited: None,
-                unanswered: Some(chat.peer),
-                taken_back: None,
-            };
-            self.leaving.insert(room, leaving);
-        }
+    /// Leaves the room of a request of `peer` once the user answered the
+    /// later one that shows in its place.
+    pub fn set_aside(&mut self, room: RoomId, peer: UserId) {
+        self.unsaved.insert(Kept::Leaving(room.clone()));
+        let leaving = Leaving {
+            room_id: room.clone(),
+            invited: None,
+            unanswered: Some(peer),
+            taken_back: None,
+        };
+        self.leaving.insert(room, leaving);
     }
 
     /// The requests of `peer` that were set aside.
