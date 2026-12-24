@@ -22,12 +22,14 @@ const CONVERSATIONS: [&str; 4] = ["b", "a", "Ä", "!room:hs1.usir.test"];
 const MESSAGES: [&str; 6] = ["m1", "m10", "m2", "M2", "é", "\u{10ffff}"];
 const KEYS: [&str; 9] = ["", "a", "a%", "a_", "a_b", "ab", "b", "é", "\u{10ffff}"];
 /// What the keys start with: kinds that backup files take along, kinds that
-/// they do not, and one that no archive takes.
-const RECORDS: [(&str, &str); 5] = [
+/// they do not, one of these about conversations, and one that no archive
+/// takes.
+const RECORDS: [(&str, &str); 6] = [
     ("dm", "known/"),
     ("dm", "out/"),
     ("community", "space/"),
     ("community", "device/"),
+    ("conversation", "draft/"),
     ("dm", "no_such/"),
 ];
 const SETTINGS: [&str; 3] = ["privacy.", "device.", "no_such."];

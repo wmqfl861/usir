@@ -33,9 +33,11 @@ usir-p2p.workspace = true
 # usir-core.
 usir-community.workspace = true
 usir-security.workspace = true
+async-trait.workspace = true
 # What the private chats show, which is all in the archive, and what the calls
 # of their engine take.
 usir-dm.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 zeroize.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
@@ -48,7 +50,6 @@ futures.workspace = true
 rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
-async-trait.workspace = true
 tempfile.workspace = true
 usir-testkit.workspace = true
 

@@ -18,9 +18,8 @@
 //! [`Archive::import`] takes them, except those that say whom messages go to:
 //! a module that has such rows takes them in itself ([`ModuleImport`]).
 //!
-//! Still to add by WP3: attachments and their keys, drafts, caches of
-//! communities and members, opening an archive read-only, and the size
-//! statistics.
+//! Still to add by WP3: attachments and their keys, caches of communities
+//! and members, opening an archive read-only, and the size statistics.
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -109,10 +108,18 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "device/", false),
     record("community", "report/", true),
     record("community", "space/", true),
+    // What the user has begun to write in a conversation (WP8).
+    record("conversation", "draft/", false),
     // The account's server (WP3), and how the account shows there (WP7).
     record("server", "info", false),
     record("profile", "own", false),
 ];
+
+/// The module and the key of the record with what the user has begun to write
+/// in `conversation`. It goes away with the conversation.
+pub fn draft_record(conversation: &ConversationId) -> (&'static str, String) {
+    ("conversation", format!("draft/{conversation}"))
+}
 
 /// The row of [`RECORD_KINDS`] for the record `key` of `module`.
 pub fn record_kind(module: &str, key: &str) -> Option<&'static RecordKind> {
@@ -316,7 +323,8 @@ pub enum Window {
 pub enum Mutation {
     /// Adds a conversation or replaces it.
     PutConversation(ConversationRecord),
-    /// Deletes a conversation with its messages and unread count.
+    /// Deletes a conversation with its messages, its unread count and what
+    /// the user has begun to write there ([`draft_record`]).
     DeleteConversation(ConversationId),
     /// Adds a message unless its conversation already has one with this ID;
     /// a message that arrives on two paths is kept once.
