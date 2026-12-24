@@ -64,7 +64,7 @@
   "reportsTakeOut": "Take it out",
   "reportsRequestGone": "The request or the note in it cannot be found any more. It may have been withdrawn. You can try again without the note.",
   "reportsMessageGone": "One of the messages that you chose cannot be found any more. Choose others and try again.",
-  "reportsTooManyMessages": "A report can include up to 20 messages, and an edited one counts as two. Take some out and try again.",
+  "reportsTooManyMessages": "A report can include up to 20 messages. Take some out and try again.",
   "reportsTooManyToday": "You have sent too many reports today. Try again tomorrow.",
   "reportsSuspended": "The operator of your server has suspended your account. You cannot send reports.",
   "reportsNobodyKnows": "The server did not answer, so the app does not know whether it has the report. It does no harm to send it again.",
