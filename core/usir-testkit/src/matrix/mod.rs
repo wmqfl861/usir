@@ -3149,8 +3149,9 @@ impl FakeMatrixClient {
         let server = self.server.lock();
         server.network.reach()?;
         let me = self.me(&server)?;
-        let asks_for_rooms = self.lock().room_list.is_due(server.clock.now());
-        Ok(server.has_news(&me, asks_for_rooms))
+        let state = self.lock();
+        let asks_for_rooms = state.room_list.is_due(server.clock.now());
+        Ok(!state.replaced.is_empty() || server.has_news(&me, asks_for_rooms))
     }
 
     /// Waits at most `timeout`, by the clock of the server, until that has

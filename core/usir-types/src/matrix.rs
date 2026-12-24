@@ -982,7 +982,8 @@ pub enum SyncItem {
     /// again. The device asks the server for all of it when somebody needs
     /// it, because the syncs do not name everybody. By that list goes who gets
     /// the room keys, and it can have accounts that no sync has shown. Comes
-    /// after all other items but the alerts.
+    /// after all other items but the alerts. A sync that waits for news ends
+    /// when a list has come that somebody asked for.
     ///
     /// It is lost when the app ends before anybody has it. So whoever starts
     /// with a list of their own reads this one first.
@@ -1240,7 +1241,9 @@ pub trait MatrixGateway: Send + Sync {
     }
 
     /// Runs one sync: waits at most `timeout` for news, processes the
-    /// response and returns its items. Every subscriber gets the same items.
+    /// response and returns its items. A list of members that comes meanwhile
+    /// is news as well ([`SyncItem::Members`]). Every subscriber gets the same
+    /// items.
     ///
     /// The first sync of a new device has the rooms the account is in, its
     /// open invites and knocks, and the rooms that others removed or banned

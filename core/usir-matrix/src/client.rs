@@ -642,10 +642,17 @@ impl MatrixClient {
                 Some(_) if has_news => (Duration::ZERO, limit),
                 Some(_) => (timeout, limit),
             };
-            let settings = SyncSettings::default().timeout(timeout).filter(what_syncs_bring(limit));
-            // Its type is too deep for the compiler.
-            let sync: BoxFuture<'_, _> = Box::pin(self.client.sync_once(settings));
-            (unlisted, sync.await)
+            let sync = |timeout| -> BoxFuture<'_, _> {
+                let settings = SyncSettings::default().timeout(timeout).filter(what_syncs_bring(limit));
+                // Its type is too deep for the compiler.
+                Box::pin(self.client.sync_once(settings))
+            };
+            // A list that has come, or comes meanwhile, is news as well.
+            let response = match self.waiting.run_until(self.lists.news(), sync(timeout)).await {
+                Some(response) => response,
+                None => sync(Duration::ZERO).await,
+            };
+            (unlisted, response)
         });
         let Some((unlisted, response)) = answered.await else {
             return Err(UsirError::new(
