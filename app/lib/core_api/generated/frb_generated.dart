@@ -30103,8 +30103,16 @@ class SecurityApiImpl extends RustOpaque implements SecurityApi {
   /// ([`Reauth`]), after which the core library does the rest; `None` when
   /// it is done already, as with a key identity. Fails with
   /// `USIR_SECURITY_RECOVERY_SECRET_REUSED` when `secret` is the one the
-  /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, and with
-  /// `USIR_CLIENT_INVALID_INPUT` without `secret` for a regular account.
+  /// account has now, with `USIR_SECURITY_PASSWORD_WEAK`, with
+  /// `USIR_CLIENT_INVALID_INPUT` for a regular account without `secret` and
+  /// for a key identity with one, and with `USIR_CLIENT_UNSUPPORTED` for a
+  /// key identity whose key somebody else has ([`SecurityAlert::KeyLeaked`])
+  /// or was replaced before.
+  ///
+  /// Once the server has taken the new identity, this phone does the rest
+  /// on its own, also after the network broke in between. When the app is
+  /// closed before that, `secret` is lost, and the user sets up another one
+  /// ([`SecurityAlert::RecoveryMissing`], which comes at once then).
   Future<Reauth?> resetIdentity({String? secret}) => RustLib.instance.api
       .crateApiSecuritySecurityApiResetIdentity(that: this, secret: secret);
 

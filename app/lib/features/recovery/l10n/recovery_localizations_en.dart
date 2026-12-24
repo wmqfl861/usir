@@ -166,4 +166,8 @@ class RecoveryLocalizationsEn extends RecoveryLocalizations {
   @override
   String get recoveryResetRowText =>
       'If somebody else may have the encryption keys';
+
+  @override
+  String get recoveryResetReplaced =>
+      'This account has replaced its key before, so encryption cannot be set up anew by itself. Replace the key once more: that brings new encryption keys with it.';
 }

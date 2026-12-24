@@ -26,7 +26,8 @@
 //! What this device does on its own after the login is in
 //! `provider/set_up.rs`; what it found out about its own identity that the
 //! user has to hear in `provider/standing.rs`; the recovery key or password
-//! of a regular account in `provider/recovery.rs`; what goes into a backup
+//! of a regular account in `provider/recovery.rs`; how it starts over with a
+//! new cross-signing identity in `provider/reset.rs`; what goes into a backup
 //! besides the archive, and what comes from one, in `provider/backup.rs`; how
 //! the account's two phones know each other face to face in
 //! `provider/migration.rs`; how an old phone that verifies a new one hands
@@ -82,6 +83,7 @@ mod backup;
 mod migration;
 mod record_key;
 mod recovery;
+mod reset;
 mod set_up;
 mod standing;
 mod verification;
@@ -91,6 +93,8 @@ pub(crate) use backup::KeysTaken;
 pub use backup::kept_front;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
 pub use recovery::{KnownRecovery, Recovery};
+use reset::NewIdentity;
+pub use reset::{PendingReset, ResetStarted};
 pub use set_up::SetUp;
 
 pub use crate::standing::{Concern, Standing};
@@ -131,8 +135,11 @@ pub struct DeviceIdentity {
     setting_up: AsyncMutex<()>,
     /// One at a time: a change of what [`Self::standing`] goes by.
     noting: AsyncMutex<()>,
-    /// One at a time: asking what recovers the account, and setting it.
+    /// One at a time: asking what recovers the account, and setting it. Taken
+    /// after [`Self::setting_up`].
     recovering: AsyncMutex<()>,
+    /// The new identity of a reset that is not finished.
+    resetting: Mutex<Option<NewIdentity>>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
 }
 
@@ -168,6 +175,7 @@ impl DeviceIdentity {
             setting_up: AsyncMutex::default(),
             noting: AsyncMutex::default(),
             recovering: AsyncMutex::default(),
+            resetting: Mutex::default(),
             subscribers: Mutex::default(),
         }
     }

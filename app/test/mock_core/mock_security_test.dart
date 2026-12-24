@@ -218,10 +218,28 @@ void main() {
     // The other phones hold the identity from before.
     expect((await security.devices()).map((d) => d.verified), [true, false]);
 
-    // The key of a key identity signs for it.
+    // The key of a key identity signs for it, and opens it.
     final keyIdentity = MockUsirApp(phone: MockPhone.keyIdentity());
+    await expectLater(
+      keyIdentity.security().resetIdentity(secret: _password),
+      _throwsUsir('USIR_CLIENT_INVALID_INPUT', ErrorKind.invalidInput),
+    );
     expect(await keyIdentity.security().resetIdentity(), isNull);
     expect(keyIdentity.phone.encryptionIdentity, 2);
+  });
+
+  test('only a new key helps when somebody has the key', () async {
+    final leaked = MockPhone.keyIdentity()
+      ..updateSecurity(alerts: [SecurityAlert.keyLeaked]);
+    final replaced = MockPhone.keyIdentity(key: 1);
+    replaced.serverKeys[replaced.session.value.userId!] = [0, 1];
+    for (final phone in [leaked, replaced]) {
+      await expectLater(
+        MockUsirApp(phone: phone).security().resetIdentity(),
+        _throwsUsir('USIR_CLIENT_UNSUPPORTED', ErrorKind.unsupported),
+      );
+      expect(phone.encryptionIdentity, 1);
+    }
   });
 
   test('lists the phones and logs others out', () async {

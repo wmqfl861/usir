@@ -17,7 +17,7 @@ use usir_types::error::codes;
 use usir_types::{ErrorKind, LifecycleState, Result, UserId, UsirError};
 
 use super::{Modules, Online};
-use crate::account::State;
+use crate::account::{Account, State};
 
 /// What there is of the account on this phone.
 #[derive(Clone)]
@@ -92,27 +92,15 @@ impl Online {
         F: Future<Output = Result<T>>,
         W: FnOnce(Modules) -> F,
     {
-        let (mut view, account, lifecycle) = (self.view(), self.account.clone(), self.host.lifecycle());
-        async move {
-            let modules = loop {
-                match view.now() {
-                    Some(Present::AtWork(modules)) => break modules,
-                    Some(_) if view.is_logged_in() => return Err(UsirError::closed("everything rests")),
-                    Some(_) => return Err(UsirError::no_session()),
-                    None if view.changed().await => {}
-                    None => return Err(closing()),
-                }
-            };
-            let device = modules.login.device_id.clone();
-            let done = tokio::select! {
-                biased;
-                done = work(modules) => done,
-                _ = view.modules.changed() => Err(cut_short(*lifecycle.borrow())),
-            };
-            if let Err(refusal) = &done {
-                account.refused(&device, refusal).await;
-            }
-            done
+        self.calls().with(work)
+    }
+
+    /// The same for what makes its calls later.
+    pub(super) fn calls(&self) -> Calls {
+        Calls {
+            view: self.view(),
+            account: self.account.clone(),
+            lifecycle: self.host.lifecycle(),
         }
     }
 
@@ -149,6 +137,48 @@ impl Online {
             modules: self.modules.clone(),
             rests: self.resting.is_wanted(),
         }
+    }
+}
+
+/// [`Online::with`] without the app: this does not hold on to it either, and
+/// fails once it is closed.
+#[derive(Clone)]
+pub(super) struct Calls {
+    view: View,
+    account: Account,
+    lifecycle: watch::Receiver<LifecycleState>,
+}
+
+impl Calls {
+    pub(super) async fn with<T, F, W>(self, work: W) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+        W: FnOnce(Modules) -> F,
+    {
+        let Self {
+            mut view,
+            account,
+            lifecycle,
+        } = self;
+        let modules = loop {
+            match view.now() {
+                Some(Present::AtWork(modules)) => break modules,
+                Some(_) if view.is_logged_in() => return Err(UsirError::closed("everything rests")),
+                Some(_) => return Err(UsirError::no_session()),
+                None if view.changed().await => {}
+                None => return Err(closing()),
+            }
+        };
+        let device = modules.login.device_id.clone();
+        let done = tokio::select! {
+            biased;
+            done = work(modules) => done,
+            _ = view.modules.changed() => Err(cut_short(*lifecycle.borrow())),
+        };
+        if let Err(refusal) = &done {
+            account.refused(&device, refusal).await;
+        }
+        done
     }
 }
 
@@ -210,6 +240,7 @@ fn closing() -> UsirError {
 }
 
 /// Sees what there is of the account.
+#[derive(Clone)]
 struct View {
     account: watch::Receiver<State>,
     modules: watch::Receiver<Option<Modules>>,

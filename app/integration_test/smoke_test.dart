@@ -2,8 +2,8 @@
 
 // The smoke test of an app build on the Android emulator and the iOS
 // simulator: on the mock core, sign up in three ways, keep a recovery key, go
-// through the three tabs, look at the account, change settings, log out and
-// delete accounts, the same scenarios as in test/.
+// through the three tabs, look at the account, change settings, set up the
+// encryption anew, log out and delete accounts, the same scenarios as in test/.
 //
 //   flutter test integration_test/smoke_test.dart -d <device>
 
@@ -22,6 +22,7 @@ import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
 import '../test/scenarios/see_own_account.dart';
+import '../test/scenarios/start_over.dart';
 import '../test/support/mock_browser.dart';
 
 void main() {
@@ -50,9 +51,12 @@ void main() {
     await deleteKeyIdentity(tester);
   });
 
-  testWidgets('signs up with a Google account and deletes it', (tester) async {
+  testWidgets('signs up with a Google account, starts over and deletes it', (
+    tester,
+  ) async {
     final core = MockUsirApp();
     await googleSignUp(tester, core, browser: mockBrowser(core));
+    await startOver(tester);
     await deleteGoogleAccount(tester);
   });
 }

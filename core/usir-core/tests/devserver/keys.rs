@@ -23,13 +23,13 @@ use super::*;
 
 const PASSWORD: &str = "a boat on the lake";
 
-fn logins(account: &Account, server: &Arc<SynapseHarness>) -> Logins {
+pub(super) fn logins(account: &Account, server: &Arc<SynapseHarness>) -> Logins {
     Logins::new(account, server.clone(), Arc::new(SystemClock))
 }
 
 /// Makes a key on the phone of `account`, and a backup of it: its words, and
 /// a file on `path`.
-async fn new_key(account: &Account, server_name: &str, path: PathBuf) -> (UserId, String) {
+pub(super) async fn new_key(account: &Account, server_name: &str, path: PathBuf) -> (UserId, String) {
     let language = MnemonicLanguage::ChineseSimplified;
     let user = account
         .create_key(server_name, language)

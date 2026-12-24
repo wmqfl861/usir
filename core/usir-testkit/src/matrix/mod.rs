@@ -2683,6 +2683,12 @@ impl FakeMatrix {
         self.lock().key_backup(user, version)
     }
 
+    /// Test control: whether key backup version `version` of `user` holds a
+    /// room key that opens `event` in `room`.
+    pub fn is_backed_up(&self, user: &UserId, version: &str, room: &RoomId, event: &EventId) -> Result<bool> {
+        self.lock().is_backed_up(user, version, room, event)
+    }
+
     /// Test control: key backup version `version` of `user` is deleted, as
     /// another client of the account could; `M_NOT_FOUND` when the server
     /// has no such version. Its number is not given again.
@@ -4101,6 +4107,12 @@ impl CryptoGateway for FakeMatrixClient {
         let server = self.server.lock();
         let (me, _) = self.me(&server)?;
         Ok(server.default_key_id(&me))
+    }
+
+    async fn opens_recovery_key(&self, secret: &RecoverySecret) -> Result<bool> {
+        let server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.opens_recovery_key(&me, secret)
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {

@@ -144,6 +144,12 @@ pub mod codes {
     ///
     /// [`IdentityProvider::set_up_record_key`]: super::IdentityProvider::set_up_record_key
     pub const NO_RECORD_KEY: &str = "USIR_SECURITY_NO_RECORD_KEY";
+    /// The recovery key or password that is to go with a new cross-signing
+    /// identity opens what is there from before it. The server still has all
+    /// that was ever under it, and could show the old identity again to
+    /// whoever recovers with it (`sealed-record.md`, "重置加密身份"): ask for
+    /// another one (`InvalidInput`).
+    pub const RECOVERY_SECRET_REUSED: &str = "USIR_SECURITY_RECOVERY_SECRET_REUSED";
 }
 
 string_id!(
