@@ -1458,7 +1458,7 @@ abstract class CommunityAdminLocalizations {
   /// Row: when the operator began to close the community.
   ///
   /// In zh, this message translates to:
-  /// **'关闭的时间'**
+  /// **'开始关闭的时间'**
   String get adminClosingSince;
 
   /// Row: which rule the community broke, as the operator says.
@@ -1488,13 +1488,13 @@ abstract class CommunityAdminLocalizations {
   /// How the owner of a community on the official server appeals, and until when: a date and a time.
   ///
   /// In zh, this message translates to:
-  /// **'请在 {until} 以前写信来申诉，过了就解散，收不回来。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。'**
+  /// **'请在 {until} 以前写信来申诉，过了就解散，不能恢复。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。'**
   String adminClosingAppealOfficial(String until);
 
   /// How the owner of a community on a self-hosted server appeals, and until when: a date and a time.
   ///
   /// In zh, this message translates to:
-  /// **'这台服务器不是我们运营的，请在 {until} 以前直接找它的运营者，过了就解散，收不回来。申诉成立的，社群恢复原样。'**
+  /// **'这台服务器不是我们运营的，请在 {until} 以前直接找它的运营者，过了就解散，不能恢复。申诉成立的，社群恢复原样。'**
   String adminClosingAppealOwn(String until);
 
   /// After adminClosingAppealOfficial and adminClosingAppealOwn: what not to do while the owner can still appeal.

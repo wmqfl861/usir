@@ -41,13 +41,16 @@ class AccountLocalizationsZh extends AccountLocalizations {
   }
 
   @override
-  String get accountTerms => '继续即表示你同意使用规则，并且看过隐私说明。';
+  String get accountTerms => '继续即表示你已满 16 岁，同意使用规则，看过隐私说明。';
 
   @override
   String get accountRules => '使用规则';
 
   @override
   String get accountPrivacy => '隐私说明';
+
+  @override
+  String get accountHelp => '帮助和联系';
 
   @override
   String get accountTakeoverEnded => '上次的登录没有做完，已经取消。账号还在原来的手机上，那边一切照旧。';

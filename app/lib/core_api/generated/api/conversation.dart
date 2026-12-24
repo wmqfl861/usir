@@ -138,7 +138,8 @@ abstract class Conversation implements RustOpaqueInterface {
   Future<void> setMentionAlerts({required bool enabled});
 
   /// Turns the notifications off or on: of the private chat, or of the
-  /// whole community that the channel is in.
+  /// whole community that the channel is in. That counts at once, also
+  /// without a network: the server gets it as soon as it can be reached.
   Future<void> setMuted({required bool muted});
 
   /// What the app shows besides the messages: the current state first,

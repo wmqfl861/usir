@@ -283,8 +283,8 @@ abstract class Community implements RustOpaqueInterface {
 
   /// Turns the notifications of the community off or on. It is one setting
   /// for all its channels, the same that [`Conversation::set_muted`] of any
-  /// of them changes. Fails with `M_FORBIDDEN` for somebody who is not a
-  /// member.
+  /// of them changes, and goes without a network as that does. Fails with
+  /// `M_FORBIDDEN` for somebody who is not a member.
   Future<void> setMuted({required bool muted});
 
   /// Gives the user a nickname in this community, 1 to 64 characters, or

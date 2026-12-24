@@ -805,7 +805,9 @@ def connections(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "attempts": len(group),
             "direct": sum(e["step"] == "p2p_direct" for e in group),
             "relayed": sum(e["step"] == "p2p_relayed" for e in group),
-            "in_time": sum(e["ok"] and e["ms"] <= CONNECTED_WITHIN_MS for e in group),
+            "in_time": sum(
+                e["ok"] and e["ms"] is not None and e["ms"] <= CONNECTED_WITHIN_MS for e in group
+            ),
             "errors": count_errors(group),
         }
         for label, group in groups.items()

@@ -226,7 +226,7 @@
   "adminDissolveKnow": "I know that this cannot be undone",
   "adminClosingTitle": "Why it is being closed",
   "adminClosingAsking": "Asking the server why",
-  "adminClosingSince": "Closed on",
+  "adminClosingSince": "Closing since",
   "adminClosingReason": "Reason",
   "adminClosingNoReason": "The operator gave none. You can ask them.",
   "adminClosingWords": "What the operator wrote to you",

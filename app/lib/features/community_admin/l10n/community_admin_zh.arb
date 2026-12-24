@@ -1115,7 +1115,7 @@
   "@adminClosingAsking": {
     "description": "On the page adminClosingTitle, until the server has answered."
   },
-  "adminClosingSince": "关闭的时间",
+  "adminClosingSince": "开始关闭的时间",
   "@adminClosingSince": {
     "description": "Row: when the operator began to close the community."
   },
@@ -1135,7 +1135,7 @@
   "@adminClosingAppeal": {
     "description": "Title of the note about appealing against the closing of a community."
   },
-  "adminClosingAppealOfficial": "请在 {until} 以前写信来申诉，过了就解散，收不回来。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。",
+  "adminClosingAppealOfficial": "请在 {until} 以前写信来申诉，过了就解散，不能恢复。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。",
   "@adminClosingAppealOfficial": {
     "description": "How the owner of a community on the official server appeals, and until when: a date and a time.",
     "placeholders": {
@@ -1145,7 +1145,7 @@
       }
     }
   },
-  "adminClosingAppealOwn": "这台服务器不是我们运营的，请在 {until} 以前直接找它的运营者，过了就解散，收不回来。申诉成立的，社群恢复原样。",
+  "adminClosingAppealOwn": "这台服务器不是我们运营的，请在 {until} 以前直接找它的运营者，过了就解散，不能恢复。申诉成立的，社群恢复原样。",
   "@adminClosingAppealOwn": {
     "description": "How the owner of a community on a self-hosted server appeals, and until when: a date and a time.",
     "placeholders": {

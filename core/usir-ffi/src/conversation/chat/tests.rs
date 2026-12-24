@@ -462,8 +462,33 @@ async fn a_chat_that_is_over_stays_to_be_read_until_it_is_deleted() {
     assert_eq!(code(hers.save_draft(Some(draft)).await), NOT_FOUND);
     assert_eq!(hers.draft().await.unwrap(), None);
     assert_eq!(code(hers.send(write("Hey")).await), NOT_FOUND);
+    assert_eq!(code(hers.set_muted(true).await), NOT_FOUND);
     let again = Chat::open(two.alice.core.clone(), two.id.clone()).await;
     assert_eq!(code(again), NOT_FOUND);
+}
+
+/// That shows at once, whether or not the server is there.
+#[tokio::test]
+async fn a_chat_is_muted_on_its_page_and_in_the_list() {
+    let two = Two::talk().await;
+    let (hers, his) = (two.open(&two.alice).await, two.open(&two.bob).await);
+    let (mut state, mut list) = (Screen::of(hers.state()), two.alice.list());
+    let is = |muted| MuteState { muted, mentions: None };
+    state.shows(|state| state.mute == is(false)).await;
+    two.world.server.set_reachable(false);
+    for muted in [true, false, true] {
+        hers.set_muted(muted).await.unwrap();
+        state.shows(|state| state.mute == is(muted)).await;
+        list.shows(|list| list[0].muted == muted).await;
+    }
+    // It is hers alone.
+    assert_eq!(Screen::of(his.state()).shows(|_| true).await.mute, is(false));
+
+    // Whoever may only read the chats sees it as well.
+    two.alice.core.account.log_out(true).await.unwrap();
+    let is_over = |state: &ConversationState| state.no_send == Some(NoSendReason::AccountReadOnly);
+    assert_eq!(state.shows(is_over).await.mute, is(true));
+    assert_eq!(code(hers.set_muted(false).await), NO_SESSION);
 }
 
 #[tokio::test]
@@ -927,6 +952,6 @@ async fn only_what_the_app_can_send_goes() {
     for message in [to_all, write(" ")] {
         assert_eq!(code(hers.send(message).await), INVALID_INPUT);
     }
-    assert_eq!(code(hers.set_muted(true).await), UNSUPPORTED);
+    assert_eq!(code(hers.set_mention_alerts(true).await), UNSUPPORTED);
     assert_eq!(code(hers.delete("1".to_owned()).await), UNSUPPORTED);
 }

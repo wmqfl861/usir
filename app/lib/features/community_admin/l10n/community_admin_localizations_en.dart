@@ -934,7 +934,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminClosingAsking => 'Asking the server why';
 
   @override
-  String get adminClosingSince => 'Closed on';
+  String get adminClosingSince => 'Closing since';
 
   @override
   String get adminClosingReason => 'Reason';

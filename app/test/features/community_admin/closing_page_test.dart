@@ -86,7 +86,7 @@ void main() {
       _page,
     );
     expect(find.textContaining('2026年7月8日 14:30 解散'), findsOneWidget);
-    expect(_row('关闭的时间', '2026年7月1日 14:30'), findsOneWidget);
+    expect(_row('开始关闭的时间', '2026年7月1日 14:30'), findsOneWidget);
     expect(_row('理由', '诈骗'), findsOneWidget);
     // Their words are by themselves, below a title that says whose they are,
     // and nothing in them can be tapped.
@@ -108,7 +108,7 @@ void main() {
     expect(_said, findsOneWidget);
 
     await pumpPage(tester, signedIn(_closing()), _page);
-    expect(_row('关闭的时间', '2026年7月1日 14:30'), findsOneWidget);
+    expect(_row('开始关闭的时间', '2026年7月1日 14:30'), findsOneWidget);
     expect(asksThem, findsOneWidget);
     expect(_said, findsNothing);
 
@@ -117,7 +117,7 @@ void main() {
     old.inside.tellsWhyItCloses = false;
     await pumpPage(tester, signedIn(old), _page);
     expect(asksThem, findsOneWidget);
-    expect(find.text('关闭的时间'), findsNothing);
+    expect(find.text('开始关闭的时间'), findsNothing);
     expect(_said, findsNothing);
     expect(_appeal, findsOneWidget);
   });

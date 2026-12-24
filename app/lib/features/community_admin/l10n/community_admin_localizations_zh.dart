@@ -862,7 +862,7 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
   String get adminClosingAsking => '正在问服务器为什么';
 
   @override
-  String get adminClosingSince => '关闭的时间';
+  String get adminClosingSince => '开始关闭的时间';
 
   @override
   String get adminClosingReason => '理由';
@@ -878,12 +878,12 @@ class CommunityAdminLocalizationsZh extends CommunityAdminLocalizations {
 
   @override
   String adminClosingAppealOfficial(String until) {
-    return '请在 $until 以前写信来申诉，过了就解散，收不回来。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。';
+    return '请在 $until 以前写信来申诉，过了就解散，不能恢复。申诉成立的，社群恢复原样。地址和要写的内容都在官网上。';
   }
 
   @override
   String adminClosingAppealOwn(String until) {
-    return '这台服务器不是我们运营的，请在 $until 以前直接找它的运营者，过了就解散，收不回来。申诉成立的，社群恢复原样。';
+    return '这台服务器不是我们运营的，请在 $until 以前直接找它的运营者，过了就解散，不能恢复。申诉成立的，社群恢复原样。';
   }
 
   @override

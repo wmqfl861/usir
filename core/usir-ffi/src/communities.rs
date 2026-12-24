@@ -25,6 +25,7 @@ pub(crate) use self::invites::{Batches, Told, start as invites};
 pub(crate) use self::live::{applications, banned, known, list, members, view, waiting, watch_server};
 pub(crate) use self::pinned::{pin, pinned};
 pub(crate) use self::shown::same_names;
+pub(crate) use self::unread::mute_of;
 use crate::api::{communities, community, directory};
 use crate::core::Core;
 
