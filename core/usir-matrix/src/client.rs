@@ -1718,9 +1718,14 @@ impl MatrixGateway for MatrixClient {
     async fn fill_gap(&self, room: &RoomId, gap: &TimelineGap, limit: usize) -> Result<GapPage> {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;
-        let gap = Gap::from_text(gap).ok_or_else(|| UsirError::invalid_input("not a gap of a timeline"))?;
-        let mut options = MessagesOptions::backward().from(gap.from.as_str());
-        options.to = gap.to.clone();
+        // Without a token the server begins with the latest event.
+        let (from, to) = match Gap::from_text(gap) {
+            Some(gap) => (Some(gap.from), gap.to),
+            None if *gap == TimelineGap::whole_timeline() => (None, None),
+            None => return Err(UsirError::invalid_input("not a gap of a timeline")),
+        };
+        let mut options = MessagesOptions::backward().from(from.as_deref());
+        options.to = to.clone();
         options.limit = u32::try_from(limit).unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE).into();
         let page = sdk_room
             .messages(options)
@@ -1742,11 +1747,10 @@ impl MatrixGateway for MatrixClient {
             .filter_map(|event| convert::room_event(&room_id, event, &senders))
             .collect();
         // Nothing comes before the creation of the room.
-        let end = page
-            .end
-            .filter(|end| *end != gap.from && events.first().is_none_or(|event| event.event_type != "m.room.create"));
+        let is_all = events.first().is_some_and(|event| event.event_type == "m.room.create");
+        let end = page.end.filter(|end| Some(end) != from.as_ref() && !is_all);
         events.retain(|event| self.shows(event, &own_user));
-        let left = end.map(|from| Gap { from, to: gap.to }.to_text());
+        let left = end.map(|from| Gap { from, to }.to_text());
         Ok(GapPage { events, left })
     }
 

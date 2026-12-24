@@ -16,6 +16,8 @@
 //! - A request that its sender takes back goes away on the other server, too.
 //! - A nudge has the server wake the phone of a peer who wants that, and no
 //!   other (item 16).
+//! - A phone that logged in before the user picked the backup file gets what
+//!   it passed over from its server once more (item 3).
 //! - When the operator of one side's server puts a third account into the
 //!   room, both conversations say so and take in none of its messages (item
 //!   18).
@@ -30,14 +32,18 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::task::JoinHandle;
 use usir_core::HttpServers;
 use usir_dm::delivery::{DM_KEY, OutgoingState, OutgoingStatus, Path, RECORD_MODULE};
-use usir_dm::engine::{ACCEPT_NUDGES, ChatAlert, ChatState, Deps, Engine, LinkConfig, Progress, StartChat};
+use usir_dm::engine::{
+    ACCEPT_NUDGES, BackupImport, ChatAlert, ChatState, Deps, Engine, LinkConfig, Progress, StartChat,
+};
 use usir_dm::view::{self, ChatView};
 use usir_p2p::MatrixSignaling;
 use usir_p2p::webrtc::{OwnRelay, WebRtcConnector};
 use usir_security::provider::DeviceIdentity;
 use usir_testkit::archive::MemoryArchive;
 use usir_testkit::platform::{ManualConnectivity, ManualLifecycle, MemorySecretStore};
-use usir_types::archive::{MessageRecord, Mutation, TimelineNote, Window};
+use usir_types::archive::{
+    ArchiveRow, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation, TimelineNote, Window,
+};
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::IdentityProvider;
 use usir_types::matrix::{DeviceTarget, NUDGE};
@@ -305,10 +311,74 @@ fn both_conversations_tell_of_a_third_account() {
     });
 }
 
+/// The user logs in on a new phone, and only then picks the file with what
+/// the old one had. What the new phone passed over in between comes from its
+/// server again.
+#[test]
+fn what_came_before_an_import_comes_from_the_server_again() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let alice = App::new(&world, &world.first).await;
+        let bob = App::new(&world, &world.second).await;
+        let chat = start_chat(&alice, &bob, false).await;
+        let id = alice.send(&chat, "from the old phone").await;
+        alice.delivered(&chat, &id).await;
+        let rows = alice.archive.export(None, 1_000).await.expect("the backup");
+        let room_keys = alice.phone.matrix.export_room_keys().await.expect("the room keys");
+        let room_keys = room_keys.collect().await;
+
+        let (old, recovery) = (alice.phone.clone(), alice.recovery.clone());
+        drop(alice);
+        let login = old.server.login_as(old.id.localpart().expect("a name")).await;
+        let new = world.device(&old.server, login.expect("log in again")).await;
+        new.matrix
+            .recover(&recovery)
+            .await
+            .expect("the identity of the account");
+        old.matrix.log_out().await.expect("log the old phone out");
+        let id = bob.send(&chat, "to the new phone").await;
+        bob.until_progress(&chat, &[Progress::Sent]).await;
+        let event = bob.outgoing(&chat, &id).await.events.remove(0);
+        let comes = |item: &SyncItem| matches!(item, SyncItem::Timeline(it) if it.event_id == event).then_some(());
+        new.until("the message", comes).await;
+        new.reads(&room_of(&chat), &event, "to the new phone").await;
+
+        // It would send the message again once it heard of the new phone.
+        let away = bob.goes_away().await;
+        new.matrix.import_room_keys(room_keys).await.expect("the room keys");
+        let archive = imported(rows).await;
+        let alice = App::open(&world, new, recovery, archive).await;
+        alice
+            .shows(&chat, &[NOTE, "from the old phone", "to the new phone"])
+            .await;
+        drop(away);
+        assert_eq!(bob.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
+        let id = alice.send(&chat, "from the new phone").await;
+        assert_eq!(alice.delivered(&chat, &id).await, BTreeSet::from([Path::Server]));
+    });
+}
+
+/// The archive of a new phone that took in the `rows` of a file.
+async fn imported(rows: Vec<ArchiveRow>) -> MemoryArchive {
+    let archive = Arc::new(MemoryArchive::new());
+    let (chats, others) = rows.into_iter().partition(|row| match row {
+        ArchiveRow::Record { module, .. } => module == RECORD_MODULE,
+        ArchiveRow::Conversation(_) => true,
+        _ => false,
+    });
+    let import = BackupImport::new(archive.clone(), Arc::new(DevClock));
+    let taken = import.import(chats, ImportSource::File).await.expect("the chats");
+    assert_eq!(taken, ModuleImported::default());
+    archive.import(others).await.expect("the messages");
+    drop(import);
+    Arc::into_inner(archive).expect("nothing else has it")
+}
+
 /// The app on one phone, closed at first. It syncs for as long as it is
 /// there.
 struct App {
     phone: Arc<Phone>,
+    recovery: RecoverySecret,
     archive: Arc<MemoryArchive>,
     lifecycle: Arc<ManualLifecycle>,
     engine: Engine,
@@ -326,9 +396,16 @@ impl Drop for App {
 impl App {
     /// The app of a new account on `server`, whose relay its channels use.
     async fn new(world: &World, server: &DevServer) -> Self {
-        let phone = Arc::new(world.phone(server).await);
+        let phone = world.phone(server).await;
+        let recovery = RecoverySecret::Key(phone.matrix.generate_recovery_key().expect("a recovery key"));
+        phone.matrix.enable_recovery(&recovery).await.expect("secret storage");
+        Self::open(world, phone, recovery, MemoryArchive::new()).await
+    }
+
+    /// The app on `phone`, with what is in `archive`.
+    async fn open(world: &World, phone: Phone, recovery: RecoverySecret, archive: MemoryArchive) -> Self {
+        let (phone, archive) = (Arc::new(phone), Arc::new(archive));
         let (matrix, clock) = (phone.matrix.clone(), Arc::new(DevClock));
-        let archive = Arc::new(MemoryArchive::new());
         let rng = Arc::new(SeededRng::new(world.next.fetch_add(1, Ordering::SeqCst)));
         let identity = Arc::new(DeviceIdentity::new(
             matrix.clone(),
@@ -339,8 +416,6 @@ impl App {
             rng.clone(),
         ));
         // It seals what the account notes about its peers.
-        let recovery = RecoverySecret::Key(matrix.generate_recovery_key().expect("a recovery key"));
-        matrix.enable_recovery(&recovery).await.expect("secret storage");
         let record_key = identity.set_up_record_key(Some(&recovery)).await;
         record_key.expect("a record key");
 
@@ -349,7 +424,7 @@ impl App {
         let connectivity = Arc::new(ManualConnectivity::default());
         let own_server = ServerAddress {
             name: phone.id.server_name().expect("a server name").to_owned(),
-            url: server.homeserver_url().to_owned(),
+            url: phone.server.homeserver_url().to_owned(),
         };
         let servers = HttpServers::new(clock.clone()).expect("a client for the servers");
         let own_server = servers.open(&own_server, Some(&phone.token()));
@@ -397,6 +472,7 @@ impl App {
         let runs = tokio::spawn(async move { runner.run().await.expect("the engine runs") });
         Self {
             phone,
+            recovery,
             archive,
             lifecycle,
             engine,
