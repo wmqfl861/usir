@@ -2,16 +2,13 @@
 
 //! Everything rests while somebody else sees to what the modules go by, one
 //! at a time ([`Resting::rest`]): while a backup is taken in, or while the
-//! messages of the account go to another phone ([`Rest`]), so that none is
-//! sent or taken in here that the other phone does not get. And it rests
-//! while the system keeps the app suspended ([`Online::rest_in_background`]).
+//! account goes from one phone to another (`moving.rs`). And it rests while
+//! the system keeps the app suspended ([`Online::rest_in_background`]).
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
-use usir_security::migration::Rest;
 use usir_types::{LifecycleState, Result, UsirError};
 
 use super::Online;
@@ -116,37 +113,7 @@ impl Rests {
     }
 }
 
-/// Has everything rest while the account goes to another phone.
-struct Stops {
-    resting: Arc<Resting>,
-    rests: Mutex<Option<Rests>>,
-}
-
-#[async_trait]
-impl Rest for Stops {
-    async fn stop(&self) -> Result<()> {
-        let mut rests = self.rests.lock().await;
-        if rests.is_none() {
-            *rests = Some(self.resting.rest().await?);
-        }
-        Ok(())
-    }
-
-    async fn go_on(&self) {
-        *self.rests.lock().await = None;
-    }
-}
-
 impl Online {
-    /// Stops the syncs and the modules, and starts them again, at the latest
-    /// when it is dropped.
-    pub fn rest(&self) -> Arc<dyn Rest> {
-        Arc::new(Stops {
-            resting: self.resting.clone(),
-            rests: Mutex::default(),
-        })
-    }
-
     /// Has everything rest before the system suspends the app, which has
     /// left the screen: some seconds later nothing goes on any more, and
     /// nothing is written until the app is in front again. For iOS, which

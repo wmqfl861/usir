@@ -17,7 +17,7 @@ use usir_types::{ErrorKind, Result, UsirError};
 use super::frame::{Frame, StopReason};
 use super::hello::{COMMIT_BYTES, HANDSHAKE_BYTES, Role};
 use super::line::{Ended, Line};
-use super::{ANSWER_LIMIT, Cancelled, HELLO_LIMIT, Migration, Page, Stage, State, digits, end, not_nearby, refused};
+use super::{ANSWER_LIMIT, HELLO_LIMIT, Halt, Migration, Page, Rest, Stage, State, digits, end, not_nearby, refused};
 use crate::backup::codes as backup_codes;
 use crate::backup::import::{Import, Imported};
 use crate::links::{MigrationCode, Site};
@@ -46,6 +46,9 @@ pub struct NewPhone {
     /// Takes in what belongs to the direct chats, while nothing else of that
     /// module runs.
     pub direct_chats: Arc<dyn ModuleImport>,
+    /// Everything else: it has stopped before anything comes in, and goes on
+    /// with that.
+    pub rest: Arc<dyn Rest>,
     /// How links are written.
     pub site: Site<'static>,
 }
@@ -77,14 +80,16 @@ impl NewPhone {
     /// codes that somebody else used up or three times wrong digits, and with
     /// [`INTERRUPTED`](super::codes::INTERRUPTED) when it breaks off.
     pub fn receive(self) -> Migration {
-        Migration::start(|page, cancelled| async move { self.run(&page, &cancelled).await })
+        Migration::start(None, self.rest.clone(), |page, halt| async move {
+            self.run(&page, &halt).await
+        })
     }
 
-    async fn run(self, page: &Page, cancelled: &Cancelled) -> Result<Imported> {
+    async fn run(self, page: &Page, halt: &Halt) -> Result<Imported> {
         let me = self.identity.this_device()?;
         for _ in 0..MAX_SPOILED {
             let channel = loop {
-                match self.show_code(&me, page, cancelled).await {
+                match self.show_code(&me, page, halt).await {
                     Ok(Shown::Used(channel)) => break Some(channel),
                     Ok(Shown::Expired) => {}
                     Ok(Shown::Spoiled) => break None,
@@ -100,7 +105,7 @@ impl NewPhone {
             };
             page.show(State::Connecting);
             let line = Line::new(transport, self.identity.clock().clone());
-            let commit = match cancelled.or(self.meet(&line, &me, &handshake_hash)).await.flatten() {
+            let commit = match halt.or(self.meet(&line, &me, &handshake_hash)).await.flatten() {
                 Ok(commit) => commit,
                 Err(ended) => {
                     let of_this_phone = matches!(&ended, Ended::Here { tell, .. } if *tell != StopReason::NotOwn);
@@ -111,9 +116,13 @@ impl NewPhone {
                     continue;
                 }
             };
-            let taking = self.take(&line, &handshake_hash, commit, page);
-            let taken = cancelled.or(taking).await.flatten();
+            let mut stopped = false;
+            let taking = self.take(&line, &handshake_hash, commit, page, &mut stopped);
+            let taken = halt.or(taking).await.flatten();
             page.stop_asking();
+            if stopped {
+                self.rest.go_on().await;
+            }
             return match taken {
                 Ok(imported) => match line.finish(Some(Frame::Done(imported)), DONE_LIMIT).await {
                     None => Ok(imported),
@@ -127,8 +136,8 @@ impl NewPhone {
     }
 
     /// Shows a QR code until somebody uses it, or it is too old.
-    async fn show_code(&self, me: &DeviceTarget, page: &Page, cancelled: &Cancelled) -> Result<Shown, Ended> {
-        let listening = cancelled.or(self.connector.listen(me.clone())).await?;
+    async fn show_code(&self, me: &DeviceTarget, page: &Page, halt: &Halt) -> Result<Shown, Ended> {
+        let listening = halt.or(self.connector.listen(me.clone())).await?;
         let listening = listening.map_err(not_nearby)?;
         let code = MigrationCode::of_invite(me, &listening.invite())
             .map_err(|error| UsirError::internal(format!("no QR code for this phone: {error}")))?;
@@ -138,7 +147,7 @@ impl NewPhone {
             device_id: me.device_id.clone(),
             expires: clock.now().saturating_add(CODE_LIFE),
         });
-        let waited = cancelled.or(timeout(&**clock, CODE_LIFE, listening.accepted())).await;
+        let waited = halt.or(timeout(&**clock, CODE_LIFE, listening.accepted())).await;
         // The code goes with the page. Somebody may have connected just now.
         listening.cancel().await;
         let accepted = listening.accepted().await;
@@ -174,17 +183,24 @@ impl NewPhone {
     }
 
     /// Takes in what the old phone sends, once this one knows it for sure.
+    /// `stopped` tells whether the rest of this phone has to go on after it.
     async fn take(
         &self,
         line: &Line,
         handshake: &[u8; HANDSHAKE_BYTES],
         commit: Option<[u8; COMMIT_BYTES]>,
         page: &Page,
+        stopped: &mut bool,
     ) -> Result<Imported, Ended> {
         if let Some(commit) = commit {
             self.compare_digits(line, handshake, &commit, page).await?;
+            page.show(State::Connecting);
         }
         let old_phone = Recognized(());
+        // Before the old phone does: what others send while neither of them
+        // listens is lost to both.
+        *stopped = true;
+        self.rest.stop().await?;
         line.send(&Frame::Ready).await?;
         let Frame::Start { about_bytes } = line.receive_within(ANSWER_LIMIT).await? else {
             return Err(Ended::Wrong("no start"));

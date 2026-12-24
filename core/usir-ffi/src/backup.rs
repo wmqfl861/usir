@@ -28,6 +28,8 @@ use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::task::{TaskReporter, cancelled_error};
 
+pub(crate) mod migration;
+
 /// What a task gives once it has ended well.
 pub(crate) type Given<T> = Arc<Mutex<Option<T>>>;
 

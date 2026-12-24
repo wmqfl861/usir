@@ -28,6 +28,7 @@
 #![allow(clippy::disallowed_methods, reason = "it measures real time")]
 
 use std::fs::File;
+use std::future::pending;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
@@ -57,7 +58,7 @@ use usir_types::archive::{
 use usir_types::identity::{IdentityProvider as _, MnemonicLanguage};
 use usir_types::{
     Archive, ConversationId, EventId, MatrixGateway as _, MessageId, Result, Rng as _, SecretBytes, SecretStore as _,
-    Timestamp, UserId,
+    Timestamp, UserId, UsirError,
 };
 
 const CONVERSATIONS: usize = 200;
@@ -322,6 +323,7 @@ async fn receive(dir: &Path) {
         connector: connector(),
         identity: phone_of_two(&archive).await,
         direct_chats: Arc::new(NoChats),
+        rest: Arc::new(NothingElse),
         site: Site::OFFICIAL,
     };
     follow(new.receive(), "接收").await;
@@ -340,7 +342,7 @@ async fn send(dir: &Path, link: &str) {
     follow(old.send(code), "发送").await;
 }
 
-/// Everything else on the old phone.
+/// Everything else on a phone.
 struct NothingElse;
 
 #[async_trait]
@@ -350,6 +352,10 @@ impl Rest for NothingElse {
     }
 
     async fn go_on(&self) {}
+
+    async fn over(&self) -> UsirError {
+        pending().await
+    }
 }
 
 async fn follow(migration: Migration, what: &str) {

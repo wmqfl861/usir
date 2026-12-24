@@ -208,12 +208,11 @@ async fn the_user_reads_the_code_somewhere_else() {
     let held = app.holds().await;
     let reauth = app.starts_over(NEW).await;
     let code = code_for(&world, &reauth).await;
-    let rest = app.online.rest();
-    takes(&world, TENTH, rest.stop()).await.0.unwrap();
+    let rests = takes(&world, TENTH, app.online.resting.rest()).await.0.unwrap();
     let refused = reauth.verify_code(&code, None).await.unwrap_err();
     assert_eq!(refused.code, error_codes::CLOSED);
     assert_eq!(app.holds().await, held);
-    rest.go_on().await;
+    drop(rests);
     // The code was good.
     reauth.verify_code("", None).await.unwrap();
     assert_ne!(app.holds().await, held);

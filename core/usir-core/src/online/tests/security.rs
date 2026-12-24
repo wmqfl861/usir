@@ -201,10 +201,9 @@ async fn a_new_phone_lacks_the_keys() {
     begun.next().await.unwrap();
     world.server.set_info(|info| info.retention.dm_days = Some(7));
     takes(&world, SECOND, begun.next()).await.0.unwrap();
-    let rest = new.online.rest();
-    in_time(&world, rest.stop()).await.unwrap();
+    let rests = in_time(&world, new.online.resting.rest()).await.unwrap();
     all_rest().await;
-    rest.go_on().await;
+    drop(rests);
     new.has_set_up(SetUp::NotHeld).await;
     assert_eq!(heard.last(), lacks);
     assert_eq!(heard.stages(), [Encryption::Unknown, Encryption::NotHeld]);
