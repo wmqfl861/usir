@@ -88,6 +88,8 @@ usage() {
   --operator-email EMAIL  有安全更新时，服务器给这个地址发一封邮件。要有 --smtp-host；给空的值（""）就去掉
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
+  --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
+                          只给跑“推送到达”测量的测试服务器用，正式服务器不用；给空的值（""）就关掉，默认关
   --directory-url URL     社群目录的地址。给了才能在 App 里搜索社群、把社群上架
   --from DIR|URL          从本机目录或网址取签名的清单和代码包，而不是 GitHub；签名照样核对。连不上
                           GitHub 的机器，在别处下载好拷过去就能装
@@ -444,7 +446,7 @@ parse_args() {
         --site-domain | --site-google-client-id | --site-apple-client-id | \
         --push-domain | --push-app-id | --push-apns-key-file | \
         --push-apns-key-id | --push-apns-team-id | --push-endpoints | --push-contact | \
-        --operator-email | --update-check)
+        --operator-email | --update-check | --delayed-events)
         [ $# -ge 2 ] || die "$1 后面要跟一个值" 2
         ARG[$1]=$2
         shift 2
@@ -631,7 +633,10 @@ email_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}$ ]]; }
 load_update_settings() {
   UPDATE_CHECK=$(pick --update-check USIR_UPDATE_CHECK yes)
   OPERATOR_EMAIL=$(pick --operator-email USIR_OPERATOR_EMAIL)
+  DELAYED_EVENTS=$(pick --delayed-events USIR_DELAYED_EVENTS)
   case $UPDATE_CHECK in yes | no) ;; *) die "--update-check 只能是 yes 或 no" 2 ;; esac
+  [ -z "$DELAYED_EVENTS" ] || [[ $DELAYED_EVENTS =~ ^[0-9]+[smhdwy]?$ ]] ||
+    die "--delayed-events 要是一段时长，比如 2d、12h、30m（数字后面可带 s/m/h/d/w/y）：$DELAYED_EVENTS" 2
   [ -z "$OPERATOR_EMAIL" ] || email_address "$OPERATOR_EMAIL" ||
     die "--operator-email 要是一个邮箱地址：$OPERATOR_EMAIL" 2
   if [ -z "$SMTP_HOST" ] || [ "$UPDATE_CHECK" = no ]; then
@@ -1518,7 +1523,7 @@ update_url() {
 }
 
 write_server_yaml() {
-  local email="" sms="" google="" apple="" directory="" directory_admin="" updates="" old_keys
+  local email="" sms="" google="" apple="" directory="" directory_admin="" updates="" old_keys delayed=""
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1580,6 +1585,14 @@ write_server_yaml() {
         # Signs what the backend shows the directory's admin API.
         directory_assertion_key_path: /run/usir/directory_assertion_key"
   fi
+  if [ -n "$DELAYED_EVENTS" ]; then
+    delayed="
+# Scheduled sending (MSC4140): a key identity can ask the server to send an event
+# up to this far ahead. Only for a test server that runs the push-arrival
+# measurement (install.sh --delayed-events); a production server does not need it
+# and the app never uses it there.
+max_event_delay_duration: \"$DELAYED_EVENTS\""
+  fi
   cat >"$file.new" <<EOF
 # SPDX-License-Identifier: AGPL-3.0-only
 #
@@ -1592,7 +1605,7 @@ server_name: "$DOMAIN"
 public_baseurl: "https://$DOMAIN/"
 signing_key_path: "/data/$DOMAIN.signing.key"
 macaroon_secret_key_path: /run/usir/macaroon_secret_key
-form_secret_path: /run/usir/form_secret$old_keys
+form_secret_path: /run/usir/form_secret$old_keys$delayed
 
 database:
   name: psycopg2
@@ -1843,6 +1856,7 @@ write_env() {
     printf "USIR_MAIL_FROM='%s'\n" "$MAIL_FROM"
     printf "USIR_OPERATOR_EMAIL='%s'\n" "$OPERATOR_EMAIL"
     printf "USIR_UPDATE_CHECK='%s'\n" "$UPDATE_CHECK"
+    printf "USIR_DELAYED_EVENTS='%s'\n" "$DELAYED_EVENTS"
     printf "USIR_GOOGLE_CLIENT_IDS='%s'\n" "$GOOGLE_CLIENT_IDS"
     printf "USIR_APPLE_CLIENT_IDS='%s'\n" "$APPLE_CLIENT_IDS"
     printf "USIR_SMS_URL='%s'\n" "$SMS_URL"
