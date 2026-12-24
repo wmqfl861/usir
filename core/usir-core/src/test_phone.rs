@@ -166,6 +166,7 @@ impl Edge {
 #[async_trait]
 impl SecretStore for Edge {
     async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
+        self.step(&format!("get {name}")).await?;
         self.secrets.get(name).await
     }
 
@@ -329,6 +330,10 @@ impl Phone {
         let stopped = Arc::new(Mutex::new(None));
         let (mut left, at) = (n, Arc::clone(&stopped));
         self.set_hook(move |step| {
+            // Reading changes nothing.
+            if step.starts_with("get ") {
+                return Then::GoOn;
+            }
             if left > 0 {
                 left -= 1;
                 return Then::GoOn;

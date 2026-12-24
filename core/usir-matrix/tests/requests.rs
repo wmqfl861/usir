@@ -6,9 +6,12 @@
 //! message that never left, a login sends the client nowhere else, no message
 //! leaves in the clear because the server hides that a room is encrypted, a
 //! sync can be given up as long as nothing of the answer is there, rooms
-//! that the server's list no longer has are gone, and members whom only the
-//! whole list of a room names are known.
+//! that the server's list no longer has are gone, a sync brings no more than
+//! this device needs, what it leaves out of a new room can be had in full,
+//! members whom only the whole list of a room names are known, and a list
+//! that comes late or not at all does no harm.
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,13 +19,18 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use serde_json::json;
+use matrix_sdk::reqwest::Url;
+use serde_json::{Value, json};
 use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{CreateRoom, KeyRule, Membership, Session, SyncItem, codes};
-use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
+use usir_types::matrix::{
+    CreateRoom, GapPage, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, TimelineGap,
+    codes,
+};
+use usir_types::room_creation::created_room_id;
+use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;
@@ -432,6 +440,10 @@ impl Signal {
 
     fn is_set(&self) -> bool {
         *self.0.lock().expect("signal")
+    }
+
+    fn clear(&self) {
+        *self.0.lock().expect("signal") = false;
     }
 
     /// Waits for [`Self::set`], but not forever, so that a failure shows.
@@ -887,6 +899,212 @@ fn rooms_missing_from_the_servers_list_are_gone() {
     });
 }
 
+const ALICE: &str = "@alice:example.org";
+const BOB: &str = "@bob:example.org";
+const MALLORY: &str = "@mallory:example.org";
+
+/// The event `id` with which `user` came to the room or left it.
+fn member(user: &str, id: &str, membership: &str) -> Value {
+    json!({
+        "type": "m.room.member", "state_key": user, "sender": user, "event_id": id, "room_id": "!room:example.org",
+        "origin_server_ts": 1, "content": { "membership": membership },
+    })
+}
+
+/// What a sync says of the room when nobody has written: how many are in it,
+/// and who came or left.
+fn changes(there: u32, members: &[Value]) -> Value {
+    json!({
+        "summary": { "m.joined_member_count": there, "m.invited_member_count": 0 },
+        "timeline": { "events": members, "limited": false, "prev_batch": "p1" },
+    })
+}
+
+/// The answer to a sync that ends at `token` and says of the room what `news`
+/// has.
+fn sync_with(token: &str, news: Value) -> String {
+    json!({ "next_batch": token, "rooms": { "join": { "!room:example.org": news } } }).to_string()
+}
+
+/// The room is new to the account, and the server says how many are `there`.
+fn came_to_the_room(there: u32) -> String {
+    sync_with("s1", changes(there, &[member(ALICE, "$alice", "join")]))
+}
+
+fn no_news(token: &str) -> String {
+    json!({ "next_batch": token }).to_string()
+}
+
+/// A question that a server gets from the client.
+struct Question {
+    answer: Mutex<(u16, String)>,
+    asked: Mutex<Vec<Url>>,
+    /// The server has it.
+    is_there: Signal,
+    /// It answers.
+    goes_on: Signal,
+}
+
+impl Question {
+    /// The server fails at it.
+    fn new() -> Self {
+        let question = Self {
+            answer: Mutex::new((502, r#"{"errcode":"M_UNKNOWN","error":"Bad Gateway"}"#.to_owned())),
+            asked: Mutex::default(),
+            is_there: Signal::default(),
+            goes_on: Signal::default(),
+        };
+        question.goes_on.set();
+        question
+    }
+
+    /// The server has `request`, and answers with what it has now, which it
+    /// may only say later.
+    fn answers(&self, request: &str) -> (u16, String) {
+        let answer = self.answer.lock().expect("the answer").clone();
+        let path = request.split(' ').nth(1).expect("a path");
+        let url = Url::parse("http://localhost").and_then(|server| server.join(path));
+        self.asked.lock().expect("the questions").push(url.expect("an address"));
+        self.is_there.set();
+        self.goes_on.wait();
+        answer
+    }
+
+    /// From now on the answer is `body`.
+    fn gets(&self, status: u16, body: String) {
+        *self.answer.lock().expect("the answer") = (status, body);
+    }
+
+    fn times(&self) -> usize {
+        self.asked.lock().expect("the questions").len()
+    }
+}
+
+/// A homeserver with one room, for a client that asks who is in it, or what
+/// was there before.
+struct Members {
+    sync: Arc<Question>,
+    /// For all members.
+    list: Arc<Question>,
+    /// For a single one.
+    one: Arc<Question>,
+    /// For what was there before.
+    page: Arc<Question>,
+    clock: Arc<ManualClock>,
+    client: MatrixClient,
+    _server: TestServer,
+    _dir: tempfile::TempDir,
+}
+
+impl Members {
+    async fn new() -> Self {
+        let [sync, list, one, page] = [(); 4].map(|()| Arc::new(Question::new()));
+        let (to_sync, to_list, to_one, to_page) = (sync.clone(), list.clone(), one.clone(), page.clone());
+        let writes = move |request: &str, stream: &mut TcpStream| {
+            let (status, body) = if request.contains("/members") {
+                to_list.answers(request)
+            } else if request.contains("/state/m.room.member/") {
+                to_one.answers(request)
+            } else if request.contains("/messages") {
+                to_page.answers(request)
+            } else if request.contains("/sync") {
+                to_sync.answers(request)
+            } else if request.contains("/join") {
+                (200, r#"{"room_id":"!room:example.org"}"#.to_owned())
+            } else if request.contains("/keys/upload") {
+                (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#.to_owned())
+            } else {
+                (404, NOT_FOUND.to_owned())
+            };
+            stream.write_all(written(status, &body).as_bytes())
+        };
+        let server = TestServer::writing(Arc::new(writes), "/");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let clock = Arc::new(ManualClock::default());
+        let config = MatrixConfig::new(&server.url, dir.path()).with_clock(clock.clone());
+        let client = client_with(config).await;
+        Self {
+            sync,
+            list,
+            one,
+            page,
+            clock,
+            client,
+            _server: server,
+            _dir: dir,
+        }
+    }
+
+    fn room() -> RoomId {
+        RoomId::new("!room:example.org")
+    }
+
+    /// The whole list that the server has from now on.
+    fn has(&self, members: &[Value]) {
+        self.list.gets(200, json!({ "chunk": members }).to_string());
+    }
+
+    /// Waits until the client asks for the whole list.
+    async fn asked(&self) {
+        let list = Arc::clone(&self.list);
+        let waits = tokio::task::spawn_blocking(move || list.is_there.wait());
+        waits.await.expect("wait for the client");
+        assert!(self.list.is_there.is_set(), "the client does not ask");
+        self.list.is_there.clear();
+    }
+
+    /// Takes a sync in.
+    async fn takes(&self, answer: String) -> Vec<SyncItem> {
+        self.sync.gets(200, answer);
+        self.client.sync_once(Duration::ZERO).await.expect("sync")
+    }
+
+    /// Takes a sync in. Whether it says that there is another list.
+    async fn syncs(&self, answer: String) -> bool {
+        let items = self.takes(answer).await;
+        let of_lists = items.iter().filter(|item| match item {
+            SyncItem::Members { room_id } => {
+                assert_eq!(*room_id, Self::room());
+                true
+            }
+            _ => false,
+        });
+        match of_lists.count() {
+            0 => false,
+            1 => true,
+            more => panic!("told {more} times"),
+        }
+    }
+
+    /// Who is in the room for whoever wants to know that.
+    async fn there(&self) -> Result<Vec<String>, UsirError> {
+        let members = self.client.members(&Self::room()).await?.into_iter();
+        let members = members.filter(|member| member.membership == Membership::Join);
+        Ok(members.map(|member| member.user_id.to_string()).collect())
+    }
+
+    /// The IDs of the member events for whoever wants to have all.
+    async fn everybody(&self) -> BTreeMap<String, String> {
+        let events = self.client.state_events(&Self::room(), "m.room.member").await;
+        let events = events.expect("the member events").into_iter();
+        let events = events.map(|event| (event.state_key.expect("an account"), event.event_id.to_string()));
+        events.collect()
+    }
+
+    /// The membership of `user` for whoever wants to know that of them alone.
+    async fn membership(&self, user: &str) -> Result<Option<Value>, UsirError> {
+        let content = self.client.state(&Self::room(), "m.room.member", user).await?;
+        Ok(content.map(|content| content["membership"].clone()))
+    }
+}
+
+fn ids(events: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let events = events.iter();
+    events
+        .map(|(user, id)| ((*user).to_owned(), (*id).to_owned()))
+        .collect()
+}
+
 /// A server can name a member in no sync, and still have the room keys go to
 /// them: by the whole list, for which the client asks before a message. The
 /// next sync says that there is another list, once, and the client has them
@@ -894,93 +1112,443 @@ fn rooms_missing_from_the_servers_list_are_gone() {
 /// that they left.
 #[test]
 fn members_that_only_the_whole_list_names_are_known() {
-    const ALICE: &str = "@alice:example.org";
-    const MALLORY: &str = "@mallory:example.org";
-    const JOINED: &str = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
-        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$alice","sender":"@alice:example.org",
-         "origin_server_ts":1,"content":{"membership":"join"}}
-    ],"limited":false,"prev_batch":"p1"}}}}}"#;
-    const LIMITED: &str = r#"{"next_batch":"s2","rooms":{"join":{"!room:example.org":{"timeline":
-        {"events":[],"limited":true,"prev_batch":"p2"}}}}}"#;
-    const LEFT: &str = r#"{"next_batch":"s3","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
-        {"type":"m.room.member","state_key":"@mallory:example.org","event_id":"$left","sender":"@mallory:example.org",
-         "origin_server_ts":3,"content":{"membership":"leave"}}
-    ],"limited":false,"prev_batch":"p3"}}}}}"#;
-    const NO_NEWS: &str = r#"{"next_batch":"s4"}"#;
-    const BOTH: &str = r#"{"chunk":[
-        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$alice","sender":"@alice:example.org",
-         "room_id":"!room:example.org","origin_server_ts":1,"content":{"membership":"join"}},
-        {"type":"m.room.member","state_key":"@mallory:example.org","event_id":"$hidden","sender":"@mallory:example.org",
-         "room_id":"!room:example.org","origin_server_ts":2,"content":{"membership":"join"}}
-    ]}"#;
-    const ONLY_ALICE: &str = r#"{"chunk":[
-        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$alice","sender":"@alice:example.org",
-         "room_id":"!room:example.org","origin_server_ts":1,"content":{"membership":"join"}}
-    ]}"#;
-
     usir_testkit::block_on(async {
-        let script = Arc::new(Mutex::new((JOINED, BOTH)));
-        let script_of_server = Arc::clone(&script);
-        let answers = move |request: &str| {
-            let (sync, list) = *script_of_server.lock().expect("the script");
-            if request.contains("/members") {
-                (200, list)
-            } else if request.contains("/sync") {
-                (200, sync)
-            } else if request.contains("/keys/upload") {
-                (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#)
-            } else {
-                (404, NOT_FOUND)
+        let test = Members::new().await;
+        let alice = member(ALICE, "$alice", "join");
+        test.has(&[alice.clone(), member(MALLORY, "$hidden", "join")]);
+        let complete = async || {
+            let members = test.client.complete_members(&Members::room()).await;
+            let members = members.expect("the whole list").into_iter();
+            let there = members.filter(|member| member.membership == Membership::Join);
+            (there.count(), test.list.times())
+        };
+        let only_alice = Ok(vec![ALICE.to_owned()]);
+        let both = Ok([ALICE, MALLORY].map(ToOwned::to_owned).to_vec());
+
+        assert!(!test.syncs(came_to_the_room(1)).await);
+        assert_eq!((test.there().await, test.list.times()), (only_alice.clone(), 0));
+        assert_eq!(complete().await, (2, 1));
+        assert!(test.syncs(no_news("s2")).await);
+        assert_eq!(complete().await, (2, 1), "nothing can be missing");
+        assert!(!test.syncs(no_news("s3")).await);
+
+        let limited = |token: &str, there: u32| {
+            let mut news = changes(there, &[]);
+            news["timeline"]["limited"] = json!(true);
+            sync_with(token, news)
+        };
+        assert!(!test.syncs(limited("s4", 2)).await);
+        assert_eq!((test.there().await, test.everybody().await.len()), (both.clone(), 2));
+        assert_eq!(test.list.times(), 1, "the syncs tell of every change");
+        assert!(!test.syncs(limited("s5", 1)).await);
+        assert_eq!((test.there().await, test.list.times()), (both, 2), "one too many");
+        assert!(test.syncs(limited("s6", 1)).await);
+        test.has(&[alice]);
+        assert_eq!(complete().await, (2, 3), "for a message that does not do");
+        assert!(test.syncs(no_news("s7")).await);
+        let left = changes(1, &[member(MALLORY, "$left", "leave")]);
+        assert!(!test.syncs(sync_with("s8", left)).await);
+        assert_eq!((test.there().await, test.list.times()), (only_alice, 3));
+    });
+}
+
+/// The syncs name only those who have written. Whoever wants to know who is
+/// in the room gets the whole list when the server says that there are more,
+/// and whoever wants to know who has left or is banned gets it in any case,
+/// once. Of a single one the client asks for that one.
+#[test]
+fn whoever_needs_all_members_gets_them() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let all = [
+            member(ALICE, "$alice", "join"),
+            member(BOB, "$bob", "join"),
+            member(MALLORY, "$mallory", "ban"),
+        ];
+        test.has(&all);
+        assert!(!test.syncs(came_to_the_room(2)).await);
+        test.one.gets(200, r#"{"membership":"join"}"#.to_owned());
+        assert_eq!(test.membership(BOB).await, Ok(Some(json!("join"))));
+        test.one.gets(404, NOT_FOUND.to_owned());
+        assert_eq!(test.membership("@nobody:example.org").await, Ok(None));
+        assert_eq!(test.membership(ALICE).await, Ok(Some(json!("join"))));
+        assert_eq!((test.one.times(), test.list.times()), (2, 0));
+        test.one.gets(502, "{}".to_owned());
+        assert!(test.membership(BOB).await.is_err());
+
+        let both = Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec());
+        assert_eq!((test.there().await, test.list.times()), (both.clone(), 1));
+        assert!(test.syncs(no_news("s2")).await);
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("ban"))));
+        assert_eq!(test.membership("@nobody:example.org").await, Ok(None));
+        assert_eq!(test.one.times(), 3);
+
+        // As many as the server says, which says nothing about the others.
+        let test = Members::new().await;
+        test.has(&all);
+        let both_wrote = changes(2, &all[..2]);
+        assert!(!test.syncs(sync_with("s1", both_wrote)).await);
+        assert_eq!((test.there().await, test.list.times()), (both, 0));
+        let ids = ids(&[(ALICE, "$alice"), (BOB, "$bob"), (MALLORY, "$mallory")]);
+        for _ in 0..2 {
+            assert_eq!((test.everybody().await, test.list.times()), (ids.clone(), 1));
+        }
+    });
+}
+
+/// The server has written the list when a sync tells of somebody who left,
+/// and the list comes after that. They must not be back: they would get the
+/// next room keys.
+#[test]
+fn a_late_list_does_not_bring_back_who_has_left() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let list = [ALICE, BOB, MALLORY].map(|user| member(user, "$list", "join"));
+        test.has(&list);
+        assert!(!test.syncs(came_to_the_room(3)).await);
+        test.list.goes_on.clear();
+        let (everybody, ()) = futures::join!(test.everybody(), async {
+            test.asked().await;
+            let left = changes(2, &[member(MALLORY, "$left", "leave")]);
+            assert!(!test.syncs(sync_with("s2", left)).await);
+            test.list.goes_on.set();
+        });
+        assert_eq!(everybody, ids(&[(ALICE, "$list"), (BOB, "$list"), (MALLORY, "$left")]));
+        assert_eq!(test.there().await, Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec()));
+        assert!(test.syncs(no_news("s3")).await);
+        assert_eq!(test.list.times(), 1);
+    });
+}
+
+/// The server has written the list when the account leaves the room and comes
+/// back. Whoever left in between, no sync says, so the client asks again.
+#[test]
+fn a_list_from_before_the_account_came_back_does_not_count() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        test.has(&[ALICE, BOB, MALLORY].map(|user| member(user, "$list", "join")));
+        assert!(!test.syncs(came_to_the_room(3)).await);
+        test.list.goes_on.clear();
+        let (everybody, ()) = futures::join!(test.everybody(), async {
+            test.asked().await;
+            let mut back = member(ALICE, "$back", "join");
+            back["unsigned"] = json!({ "replaces_state": "$away" });
+            assert!(!test.syncs(sync_with("s2", changes(2, &[back.clone()]))).await);
+            test.has(&[back, member(BOB, "$list", "join")]);
+            test.list.goes_on.set();
+        });
+        assert_eq!(everybody, ids(&[(ALICE, "$back"), (BOB, "$list")]));
+        assert_eq!(test.list.times(), 2);
+    });
+}
+
+/// Before a sync has brought a room that the account came to, nothing would
+/// go with the list of its members. Whoever wants it gets it after that one.
+#[test]
+fn the_list_of_a_new_room_comes_after_the_sync_that_brings_it() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        test.has(&[ALICE, BOB].map(|user| member(user, "$list", "join")));
+        test.client.join(&Members::room()).await.expect("join");
+        assert_eq!(test.everybody().await, BTreeMap::new());
+        assert!(!test.syncs(no_news("s0")).await);
+        assert_eq!(test.list.times(), 0);
+
+        assert!(!test.syncs(came_to_the_room(2)).await);
+        test.asked().await;
+        assert_eq!(test.everybody().await, ids(&[(ALICE, "$list"), (BOB, "$list")]));
+        assert!(test.syncs(no_news("s2")).await);
+        assert_eq!(test.list.times(), 1);
+    });
+}
+
+/// Who left the room while the account was not in it, no sync says. What the
+/// client has from before does not count once a sync has brought the room
+/// again, however many it knows.
+#[test]
+fn who_left_while_the_account_was_away_is_not_there() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let all = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
+        assert!(!test.syncs(sync_with("s1", changes(3, &all))).await);
+        assert_eq!(test.there().await.expect("the members").len(), 3);
+        let left = json!({ "timeline": { "events": [member(ALICE, "$out", "leave")] } });
+        let left = json!({ "next_batch": "s2", "rooms": { "leave": { Members::room().as_str(): left } } });
+        assert!(!test.syncs(left.to_string()).await);
+        test.client.join(&Members::room()).await.expect("join");
+        assert_eq!(test.there().await, Ok([BOB, MALLORY].map(ToOwned::to_owned).to_vec()));
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("join"))));
+        assert_eq!((test.list.times(), test.one.times()), (0, 0));
+        let back = member(ALICE, "$back", "join");
+        let mut news = changes(2, std::slice::from_ref(&back));
+        news["timeline"]["limited"] = json!(true);
+        assert!(!test.syncs(sync_with("s3", news)).await);
+
+        assert_eq!(test.membership(ALICE).await, Ok(Some(json!("join"))));
+        assert_eq!(test.one.times(), 0);
+        test.one.gets(200, r#"{"membership":"leave"}"#.to_owned());
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("leave"))));
+        let peer = UserId::new(BOB);
+        let rule = KeyRule::Direct {
+            peer,
+            master_key: MasterKey::new("bob's"),
+        };
+        test.client
+            .set_key_rule(&Members::room(), rule)
+            .await
+            .expect("set the key rule");
+        let out = member(MALLORY, "$left", "leave");
+        test.has(&[back, all[1].clone(), out]);
+        assert_eq!(test.takes(no_news("s4")).await, [], "mallory is not in this chat");
+        test.asked().await;
+
+        let both = Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec());
+        assert_eq!((test.there().await, test.list.times()), (both, 1));
+        assert_eq!(test.membership(MALLORY).await, Ok(Some(json!("leave"))));
+        assert_eq!(test.one.times(), 1);
+        assert!(test.syncs(no_news("s5")).await);
+    });
+}
+
+/// Without an answer readers go on with what is here. The client asks again
+/// after a sync, but not all the time, and a sync tells when the list has
+/// come.
+#[test]
+fn a_list_that_does_not_come_can_come_later() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        // The SDK does not try this again by itself.
+        test.list
+            .gets(403, r#"{"errcode":"M_FORBIDDEN","error":"Not now"}"#.to_owned());
+        assert!(!test.syncs(came_to_the_room(2)).await);
+        let after = async |seconds: u64| {
+            test.clock.advance(Duration::from_secs(seconds));
+            assert!(!test.syncs(no_news("s2")).await);
+        };
+        let only_alice = ids(&[(ALICE, "$alice")]);
+        assert_eq!(test.everybody().await, only_alice);
+        // The second pause is twice as long.
+        for (almost, asked) in [(29, 1), (59, 2)] {
+            test.asked().await;
+            assert_eq!(test.there().await.expect_err("the answer").kind, ErrorKind::Forbidden);
+            assert_eq!(test.everybody().await, only_alice);
+            after(almost).await;
+            assert_eq!(test.everybody().await, only_alice);
+            assert_eq!(test.list.times(), asked);
+            if asked == 2 {
+                test.has(&[ALICE, BOB].map(|user| member(user, "$list", "join")));
             }
-        };
-        let server = TestServer::new(Arc::new(answers), "/members");
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let client = client(&server, &dir).await;
-        let room = RoomId::new("!room:example.org");
-        // Whether this sync says that there is another list.
-        let sync = async |answer: &'static str| {
-            script.lock().expect("the script").0 = answer;
-            let items = client.sync_once(Duration::ZERO).await.expect("sync");
-            let of_lists = items.iter().filter(|item| match item {
-                SyncItem::Members { room_id } => {
-                    assert_eq!(*room_id, room);
-                    true
-                }
-                _ => false,
+            after(1).await;
+        }
+        test.asked().await;
+        assert_eq!(test.there().await, Ok([ALICE, BOB].map(ToOwned::to_owned).to_vec()));
+        assert!(test.syncs(no_news("s3")).await);
+        assert_eq!(test.everybody().await, ids(&[(ALICE, "$list"), (BOB, "$list")]));
+        assert_eq!(test.list.times(), 3);
+    });
+}
+
+/// Nobody who only reads waits for long. The question goes on without them,
+/// until the app has the syncs stop.
+#[test]
+fn a_list_can_come_after_nobody_waits_for_it_any_more() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        test.has(&[ALICE, BOB].map(|user| member(user, "$list", "join")));
+        assert!(!test.syncs(came_to_the_room(2)).await);
+        test.list.goes_on.clear();
+        let only_alice = ids(&[(ALICE, "$alice")]);
+        let (everybody, ()) = futures::join!(test.everybody(), async {
+            test.asked().await;
+            assert_eq!(test.clock.pending_sleeps(), 1);
+            test.clock.advance(Duration::from_secs(10));
+        });
+        assert_eq!(everybody, only_alice);
+        // Whoever comes later has waited already.
+        assert_eq!(test.everybody().await, only_alice);
+        assert_eq!(test.list.times(), 1);
+
+        // It is not asked for again before a sync shows that the server is
+        // there.
+        test.client.interrupt_sync();
+        assert!(!test.syncs(no_news("s2")).await);
+        test.asked().await;
+        assert_eq!(test.list.times(), 2);
+        assert!(!test.syncs(no_news("s3")).await);
+        test.list.goes_on.set();
+        let all = ids(&[(ALICE, "$list"), (BOB, "$list")]);
+        assert_eq!((test.everybody().await, test.list.times()), (all, 2));
+        assert!(test.syncs(no_news("s4")).await);
+    });
+}
+
+/// Somebody who is in a channel without being in the space of its community
+/// is reported after a while. Before that the client gets to know who is in
+/// the space: a new phone has heard of hardly anybody there. It asks for that
+/// one list by itself, not for those of all channels.
+#[test]
+fn nobody_is_a_stranger_before_the_list_of_the_space_is_there() {
+    const SERVICE: &str = "@service:example.org";
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let space = RoomId::new("!space:example.org");
+        let made = json!({ "room_version": "12" });
+        let channel = created_room_id(&UserId::new(SERVICE), Timestamp::from_millis(1), &made).expect("an ID");
+        let created = json!({
+            "type": "m.room.create", "state_key": "", "sender": SERVICE, "event_id": "$created",
+            "origin_server_ts": 1, "content": made,
+        });
+        let [alice, bob, mallory] = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
+        let first = json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                space.as_str(): changes(2, std::slice::from_ref(&alice)),
+                channel.as_str(): changes(3, &[created, alice.clone(), bob.clone(), mallory]),
+            } },
+        });
+        test.has(&[alice, bob]);
+        let strangers = async |answer: String| {
+            let items = test.takes(answer).await.into_iter();
+            let strangers = items.filter_map(|item| match item {
+                SyncItem::KeyRuleAlert(KeyRuleAlert::OutsideCommunity { user_id, .. }) => Some(user_id.to_string()),
+                _ => None,
             });
-            of_lists.count()
+            strangers.collect::<Vec<_>>()
         };
-        // Who is in the room for all this device has, and how often it has
-        // asked for the whole list.
-        let known = async || {
-            let members = client.members(&room).await.expect("the members").into_iter();
-            let members = members.filter(|member| member.membership == Membership::Join);
-            let members: Vec<_> = members.map(|member| member.user_id.to_string()).collect();
-            let events = client.state_events(&room, "m.room.member").await.expect("their events");
-            let events = events.into_iter().filter(|event| event.content["membership"] == "join");
-            let mut named: Vec<_> = events.filter_map(|event| event.state_key).collect();
-            named.sort();
-            assert_eq!(named, members);
-            (members, server.requests())
+        let nobody: [String; 0] = [];
+
+        assert_eq!(strangers(first.to_string()).await, nobody);
+        let rule = KeyRule::Community { space: space.clone() };
+        test.client
+            .set_key_rule(&channel, rule)
+            .await
+            .expect("set the key rule");
+        assert_eq!(strangers(no_news("s2")).await, nobody);
+        test.asked().await;
+        assert_eq!(test.client.members(&space).await.expect("the members").len(), 2);
+        let of_the_space = |url: &Url| url.path().contains("space");
+        assert!(test.list.asked.lock().expect("the questions").iter().all(of_the_space));
+
+        assert_eq!(strangers(no_news("s3")).await, nobody);
+        test.clock.advance(OUTSIDE_COMMUNITY_AFTER);
+        assert_eq!(test.list.times(), 1);
+        assert_eq!(strangers(no_news("s4")).await, [MALLORY]);
+        assert_eq!(test.list.times(), 3, "both once more, before anybody hears of it");
+    });
+}
+
+/// Of a room that is new to this device a sync gives the latest events by
+/// their place in the room, and the token before them goes by when the server
+/// got them: what it fetched from another server can be on either side
+/// (#1135). So the client asks from the end of the sync on, and gives what the
+/// sync did not. Between two syncs the token is right.
+#[test]
+fn what_a_new_room_lacks_is_all_that_its_sync_did_not_give() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let message = |id: &str| {
+            json!({
+                "type": "m.room.message", "sender": BOB, "event_id": id, "room_id": "!room:example.org",
+                "origin_server_ts": 1, "content": { "msgtype": "m.text", "body": "Hi" },
+            })
         };
-        let only_alice = vec![ALICE.to_owned()];
-        let both = vec![ALICE.to_owned(), MALLORY.to_owned()];
+        let limited = |token: &str, events: &[Value]| {
+            let timeline = json!({ "events": events, "limited": true, "prev_batch": format!("before {token}") });
+            sync_with(token, json!({ "timeline": timeline }))
+        };
+        let gap_of = async |answer: String| match test.takes(answer).await.into_iter().next() {
+            Some(SyncItem::Gap { gap, .. }) => gap,
+            other => panic!("no gap ahead of everything: {other:?}"),
+        };
+        // The next page, from the latest event back: the places it is asked
+        // between, what comes of it, and what is left.
+        let fill = async |gap: &TimelineGap, end: Option<&str>, events: &[Value]| {
+            let answer = json!({ "start": "s", "end": end, "chunk": events });
+            test.page.gets(200, answer.to_string());
+            let page = test.client.fill_gap(&Members::room(), gap, 100).await;
+            let GapPage { events, left } = page.expect("fill the gap");
+            let asked = test.page.asked.lock().expect("the pages");
+            let url = asked.last().expect("a page");
+            let of_url = |name: &str| {
+                let mut pairs = url.query_pairs().filter(|(this, _)| this == name);
+                pairs.next().map(|(_, value)| value.into_owned())
+            };
+            let events: Vec<String> = events.iter().map(|event| event.event_id.to_string()).collect();
+            ((of_url("from"), of_url("to")), events, left)
+        };
+        let from = |token: &str, to: Option<&str>| (Some(token.to_owned()), to.map(ToOwned::to_owned));
 
-        assert_eq!(sync(JOINED).await, 0);
-        assert_eq!(known().await, (only_alice.clone(), 0));
-        client.complete_members(&room).await.expect("the whole list");
-        assert_eq!(known().await, (both.clone(), 1));
-        assert_eq!(sync(NO_NEWS).await, 1);
-        client.complete_members(&room).await.expect("the same list");
-        assert_eq!(known().await, (both.clone(), 1), "nothing can be missing");
-        assert_eq!(sync(NO_NEWS).await, 0);
+        let came = member(ALICE, "$5", "join");
+        let gap = gap_of(limited("s1", &[message("$3"), came.clone()])).await;
+        // The server has fetched one more in the meantime.
+        let (places, events, left) = fill(&gap, Some("e1"), &[came, message("$4")]).await;
+        assert_eq!((places, events), (from("s1", None), vec!["$4".to_owned()]));
+        let left = left.expect("there is more");
+        let (places, events, left) = fill(&left, Some("e2"), &[message("$3")]).await;
+        assert_eq!((places, events), (from("e1", None), Vec::new()));
+        let left = left.expect("there is more");
+        let (places, events, left) = fill(&left, None, &[message("$2"), message("$1")]).await;
+        assert_eq!(places, from("e2", None));
+        assert_eq!((events, left), (vec!["$1".to_owned(), "$2".to_owned()], None));
 
-        assert_eq!(sync(LIMITED).await, 0);
-        script.lock().expect("the script").1 = ONLY_ALICE;
-        client.complete_members(&room).await.expect("another list");
-        assert_eq!(known().await, (both, 2));
-        assert_eq!(sync(NO_NEWS).await, 1);
-        assert_eq!(sync(LEFT).await, 0);
-        assert_eq!(known().await, (only_alice, 2));
+        let gap = gap_of(limited("s2", &[message("$8")])).await;
+        let (places, events, _) = fill(&gap, None, &[message("$7"), message("$6")]).await;
+        assert_eq!(places, from("before s2", Some("s1")));
+        assert_eq!(events, ["$6", "$7"]);
+    });
+}
+
+/// Of a large room a sync names only those who have written, and it brings
+/// more messages than Synapse gives by itself, so that there is no gap after
+/// every short absence. The first sync and the one after a failure are short:
+/// over a slow network the next one could fail as well. Nothing asks for what
+/// nobody shows.
+#[test]
+fn a_sync_brings_what_this_device_needs() {
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let sync = async |answer: (u16, String)| {
+            test.sync.gets(answer.0, answer.1);
+            let outcome = test.client.sync_once(Duration::ZERO).await;
+            let asked = test.sync.asked.lock().expect("the syncs");
+            let url = asked.last().expect("a sync");
+            let filter = url
+                .query_pairs()
+                .find(|(name, _)| name == "filter")
+                .expect("a filter")
+                .1;
+            let filter: Value = serde_json::from_str(&filter).expect("read the filter");
+            let limit = filter["room"]["timeline"]["limit"].clone();
+            let all_but_limit = json!({
+                "presence": { "types": [] },
+                "room": {
+                    "ephemeral": { "types": [] },
+                    "state": { "lazy_load_members": true },
+                    "timeline": { "limit": limit },
+                },
+            });
+            assert_eq!(filter, all_but_limit);
+            (outcome.is_ok(), limit)
+        };
+        let broken = || (502, NOT_FOUND.to_owned());
+        assert_eq!(sync(broken()).await, (false, json!(10)));
+        assert_eq!(sync((200, no_news("s1"))).await, (true, json!(10)));
+        assert_eq!(sync((200, no_news("s2"))).await, (true, json!(50)));
+        assert_eq!(sync(broken()).await, (false, json!(50)));
+        assert_eq!(sync(broken()).await, (false, json!(10)));
+        assert_eq!(sync((200, no_news("s3"))).await, (true, json!(10)));
+
+        // One that the app gives up says nothing about the network.
+        test.sync.is_there.clear();
+        test.sync.goes_on.clear();
+        let there = Arc::clone(&test.sync);
+        let (given_up, ()) = futures::join!(test.client.sync_once(Duration::ZERO), async {
+            let begun = tokio::task::spawn_blocking(move || there.is_there.wait());
+            begun.await.expect("wait for the client");
+            test.client.interrupt_sync();
+        });
+        assert_eq!(given_up.expect_err("nobody answers").kind, ErrorKind::Cancelled);
+        test.sync.goes_on.set();
+        assert_eq!(sync((200, no_news("s4"))).await, (true, json!(50)));
     });
 }
