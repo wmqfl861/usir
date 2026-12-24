@@ -55,11 +55,12 @@ Matcher _fails(ErrorKind kind, [String? code]) => throwsA(
 void main() {
   setUpAll(loadHostCore);
 
+  late Directory dir;
   late UsirApp core;
-  setUp(() async {
-    final dir = await Directory.systemTemp.createTemp('usir-host-core-');
-    addTearDown(() => dir.delete(recursive: true));
-    core = await UsirApp.open(
+
+  /// Starts the app that has its files in [dir].
+  Future<UsirApp> open() async {
+    final core = await UsirApp.open(
       config: const AppConfig(appVersion: '0.0.0', locale: 'zh-Hans'),
       host: HostServices(
         dataDir: dir.path,
@@ -69,6 +70,13 @@ void main() {
       ),
     );
     addTearDown(core.dispose);
+    return core;
+  }
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('usir-host-core-');
+    addTearDown(() => dir.delete(recursive: true));
+    core = await open();
   });
 
   test('the streams start with what is known without an account', () async {
@@ -148,6 +156,48 @@ void main() {
     }
   });
 
+  test('the settings of the phone stay without an account', () async {
+    const both = Settings(
+      neverServer: false,
+      hideIp: false,
+      acceptNudges: true,
+      requestsFromCommunities: true,
+      notificationContent: NotificationContent.nameOnly,
+      language: AppLanguage.english,
+      appLock: true,
+    );
+    final settings = core.settings();
+    final shown = expectLater(
+      settings.settings().timeout(_wait),
+      emitsThrough(both),
+    );
+    await settings.setLanguage(value: AppLanguage.english);
+    await settings.setAppLock(value: true);
+    await shown;
+    // The app starts again.
+    final again = await open();
+    expect(await again.settings().settings().first.timeout(_wait), both);
+  });
+
+  test('the settings of an account need one', () async {
+    final settings = core.settings();
+    for (final call in <Future<void> Function()>[
+      () => settings.setNeverServer(value: true),
+      () => settings.setHideIp(value: true),
+      () => settings.setAcceptNudges(value: false),
+      () => settings.setRequestsFromCommunities(value: false),
+      () => settings.setNotificationContent(
+        value: NotificationContent.senderAndText,
+      ),
+      () => settings.markAnnouncementRead(announcementId: 'x', updatedAtMs: 1),
+    ]) {
+      await expectLater(
+        call(),
+        _fails(ErrorKind.unauthorized, 'USIR_CLIENT_NO_SESSION'),
+      );
+    }
+  });
+
   test('the other functions fail as the caller can catch', () async {
     final auth = core.auth();
     final settings = core.settings();
@@ -160,18 +210,8 @@ void main() {
       auth.loginGuard,
       () => auth.setLoginGuard(passphrase: 'correct horse'),
       auth.removeLoginGuard,
-      () async => settings.setNeverServer(value: true),
-      () async => settings.setHideIp(value: true),
-      () async => settings.setAcceptNudges(value: false),
-      () async => settings.setRequestsFromCommunities(value: false),
-      () async =>
-          settings.setNotificationContent(value: NotificationContent.nameOnly),
-      () async => settings.setLanguage(value: AppLanguage.english),
-      () async => settings.setAppLock(value: true),
       () async => settings.setName(name: 'x'),
       () async => settings.setAvatar(path: 'x'),
-      () async =>
-          settings.markAnnouncementRead(announcementId: 'x', updatedAtMs: 1),
       settings.storageUse,
       () => settings.clearFiles(
         conversationIds: ['x'],

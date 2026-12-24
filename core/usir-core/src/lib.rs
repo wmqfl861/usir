@@ -12,9 +12,10 @@
 //! server modules ([`HttpServers`]), the devices ([`MatrixDevices`]),
 //! [`puzzle`], and for computers a secret store (`FileSecretStore`); the
 //! account on this phone ([`account`]); the login ([`login`]); the backup of
-//! a new key identity ([`KeyBackup`]); and what goes on while somebody is
-//! logged in ([`online`]): the sync loop, which goes by what the app says
-//! about the phone ([`Host`]), the private chats and the communities.
+//! a new key identity ([`KeyBackup`]); the settings of the phone
+//! ([`PhoneFile`]); and what goes on while somebody is logged in ([`online`]):
+//! the sync loop, which goes by what the app says about the phone ([`Host`]),
+//! the private chats and the communities.
 
 pub mod account;
 pub mod backup_files;
@@ -24,6 +25,7 @@ mod host;
 mod key_backup;
 pub mod login;
 pub mod online;
+mod phone_file;
 mod platform;
 pub mod puzzle;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -37,6 +39,7 @@ pub use devices::MatrixDevices;
 pub use host::Host;
 pub use key_backup::KeyBackup;
 pub use online::Online;
+pub use phone_file::{Language, PhoneFile, PhoneSettings};
 pub use platform::{OsRng, SystemClock, install_tls_provider};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use secret_files::FileSecretStore;

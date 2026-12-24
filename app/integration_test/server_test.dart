@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The app on the real core library and a real server, one of the
-// development environment (tools/dev/env.sh up): signs up in two ways and
-// goes through the three tabs, the same scenarios as in smoke_test.dart.
+// development environment (tools/dev/env.sh up): signs up in two ways, goes
+// through the three tabs, changes settings and logs out, the same scenarios
+// as in smoke_test.dart.
 //
 // tests/e2e/wp7/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: the device must
@@ -16,6 +17,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/main.dart' show openCore;
 
+import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/key_sign_up.dart';
 import '../test/scenarios/log_out.dart';
@@ -34,7 +36,9 @@ void main() {
     }
   });
 
-  testWidgets('signs up with an email address, and logs out', (tester) async {
+  testWidgets('signs up with an email address, uses the app and logs out', (
+    tester,
+  ) async {
     final address = 'me${DateTime.now().millisecondsSinceEpoch}@example.org';
     await emailSignUp(
       tester,
@@ -44,6 +48,7 @@ void main() {
       code: () => codeFromMail(address),
       isWhole: false,
     );
+    await changeSettings(tester);
     await logOutAndDelete(tester);
   });
 

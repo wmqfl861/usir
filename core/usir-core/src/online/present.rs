@@ -8,7 +8,8 @@ use std::future::{pending, ready};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use futures::stream::{BoxStream, unfold};
+use futures::future::Either;
+use futures::stream::{BoxStream, select, unfold};
 use futures::{Stream, StreamExt};
 use tokio::sync::watch;
 use usir_store::SqlArchive;
@@ -140,6 +141,35 @@ impl Online {
             rests: self.resting.is_wanted(),
         }
     }
+}
+
+/// What `says` has now, and whenever that changes.
+pub(super) fn values<T: Clone + Send + Sync + 'static>(mut says: watch::Receiver<T>) -> BoxStream<'static, T> {
+    says.mark_changed();
+    let next = |mut says: watch::Receiver<T>| async {
+        says.changed().await.ok()?;
+        let now = says.borrow_and_update().clone();
+        Some((now, says))
+    };
+    unfold(says, next).boxed()
+}
+
+/// Both in one: how they are once each has said it, and then whenever one of
+/// them says something else.
+pub(super) fn together<A, B>(one: BoxStream<'static, A>, other: BoxStream<'static, B>) -> BoxStream<'static, (A, B)>
+where
+    A: Clone + Send + 'static,
+    B: Clone + Send + 'static,
+{
+    let mut now = (None, None);
+    let both = select(one.map(Either::Left), other.map(Either::Right)).filter_map(move |news| {
+        match news {
+            Either::Left(news) => now.0 = Some(news),
+            Either::Right(news) => now.1 = Some(news),
+        }
+        ready(now.0.clone().zip(now.1.clone()))
+    });
+    both.boxed()
 }
 
 /// Leaves out what is the same as the one before it.

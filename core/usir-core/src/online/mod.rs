@@ -19,6 +19,7 @@ mod notices;
 mod own_server;
 mod present;
 mod rest;
+mod settings;
 mod signals;
 mod syncing;
 #[cfg(test)]
@@ -27,7 +28,7 @@ mod tests;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 use usir_security::migration::Rest;
 use usir_types::{Clock, Rng};
 
@@ -35,8 +36,10 @@ pub use self::communities::{Communities, InUse};
 use self::modules::AtWork;
 pub use self::modules::Modules;
 pub use self::notices::Place;
+pub use self::own_server::OwnServer;
 pub use self::present::{Kept, Present};
 use self::rest::Resting;
+pub use self::settings::{AccountSetting, AccountSettings, NotificationContent, Settings};
 use self::signals::{Session, Signals, Stand};
 use self::syncing::Course;
 use crate::account::Account;
@@ -65,6 +68,8 @@ pub struct Online {
     account: Account,
     modules: watch::Receiver<Option<Modules>>,
     resting: Arc<Resting>,
+    /// Held by whoever writes down what the user has seen.
+    marking: Mutex<()>,
     clock: Arc<dyn Clock>,
     open: watch::Sender<bool>,
 }
@@ -97,6 +102,7 @@ impl Online {
             account: account.clone(),
             modules,
             resting: Arc::new(resting),
+            marking: Mutex::default(),
             clock,
             open,
         }
