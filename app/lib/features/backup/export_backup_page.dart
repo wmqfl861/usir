@@ -262,17 +262,24 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     SecurityState? security,
   ) {
     if (security == null) return null;
+    final reason = session?.reason;
+    // A suspended account is still logged in.
+    final isOver =
+        session?.phase == SessionPhase.readOnly &&
+        reason != SessionReason.accountSuspended;
     if (!security.keyIdentity) {
+      // Its keys go with the login.
+      if (isOver) return texts.backupOnlyReadLoggedOut;
       return security.encryption == EncryptionState.notHeld
           ? texts.backupOnlyReadNotHeld
           : null;
     }
-    // The key leaves the phone when the account does. It stays while only
-    // the login has to be done again, or the account is suspended.
+    // The key leaves this phone when the user ends the login here. However
+    // else that ends, it stays: this may be the only phone that has it.
     final isGone =
-        session?.phase == SessionPhase.readOnly &&
-        session?.reason != SessionReason.logInAgain &&
-        session?.reason != SessionReason.accountSuspended;
+        isOver &&
+        (reason == SessionReason.loggedOut ||
+            reason == SessionReason.accountDeleted);
     return isGone || security.alerts.contains(SecurityAlert.keyUnreadable)
         ? texts.backupOnlyReadNoKey
         : null;

@@ -30,19 +30,20 @@
 //! # The messages that go with it
 //!
 //! The user picks the messages that show what it is about, at most 20 and
-//! none of their own; one that was edited, as other Matrix apps can, counts
-//! as two. A community that the user was never in is reported without any.
-//! The app says before the report goes that the operators can then read
-//! these messages, with the pictures, voice messages and files in them, and
-//! no others: where they are end-to-end encrypted, the phone hands over a
-//! key for each of them that opens nothing else. Of a message in a private
-//! chat that no server has it hands over the text, and of a picture or a file
-//! in it the name.
+//! none of their own. When another Matrix app edits a message, what it said
+//! before and what it says now are two messages, and each goes along only if
+//! the user picks it. A community that the user was never in is reported
+//! without any. The app says before the report goes that the operators can
+//! then read these messages, with the pictures, voice messages and files in
+//! them, and no others: where they are end-to-end encrypted, the phone hands
+//! over a key for each of them that opens nothing else. Of a message in a
+//! private chat that no server has it hands over the text, and of a picture
+//! or a file in it the name.
 //!
 //! # Errors
 //!
 //! Besides those of every module (`USIR_CLIENT_*`; `USIR_CLIENT_NOT_FOUND`
-//! is a chat, a message or a note that is not there):
+//! is a chat, a channel, a message or a note that is not there):
 //!
 //! - `USIR_GOVERNANCE_TARGET_INVALID` (`InvalidInput`): the account's server
 //!   takes no report of this, for example of a community that does not
@@ -372,8 +373,9 @@ pub struct EvidenceCheck {
 pub enum EvidenceResult {
     /// The server has the message as well: they read what was sent.
     Verified,
-    /// The message was taken back, or the key does not open what the server
-    /// has. They see that the user named it, and not what it said.
+    /// The message was taken back, or the server has nothing that a key from
+    /// this phone opens. They see that the user named it, and not what it
+    /// said.
     Failed,
     /// The server does not have it (any more): the same.
     NotFound,

@@ -90,8 +90,9 @@ enum EvidenceResult {
   /// The server has the message as well: they read what was sent.
   verified,
 
-  /// The message was taken back, or the key does not open what the server
-  /// has. They see that the user named it, and not what it said.
+  /// The message was taken back, or the server has nothing that a key from
+  /// this phone opens. They see that the user named it, and not what it
+  /// said.
   failed,
 
   /// The server does not have it (any more): the same.

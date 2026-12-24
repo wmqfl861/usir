@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from advisories import read_pip
 from changes import load_config, select
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -415,6 +416,53 @@ def test_apt_runs_only_for_what_the_runner_image_lacks() -> None:
     ]
     assert [line for line in lines if "apt-get" in line and "||" not in line] == []
     assert [line for line in lines if "--with-deps" in line] == []
+
+
+def test_a_job_that_can_change_the_repository_installs_only_what_is_locked() -> None:
+    """Whatever it installs runs within reach of a token that can push to main."""
+    jobs, installed = [], set()
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for name, job in workflow["jobs"].items():
+            if job.get("permissions", workflow["permissions"]).get("contents") != "write":
+                continue
+            jobs.append((path.name, name))
+            lines = [line.strip() for step in job["steps"] for line in step.get("run", "").splitlines()]
+            installed |= {line for line in lines if re.search(r"\b(apt-get|cargo|dart|flutter|npm|npx|pip)\b", line)}
+    assert jobs == [("app-release.yml", "page"), ("server-release.yml", "publish")]
+    assert installed == {"pip install -r tools/release/requirements-locked.txt"}
+
+
+def test_only_the_job_that_signs_sees_a_key() -> None:
+    """The keys of the app are secrets of an environment. What runs next to them can take them,
+    so that is GitHub's own actions and one step of ours, and no other job asks for a secret."""
+    with_secrets = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            asks = re.search(r"\$\{\{[^}]*\bsecrets\b", yaml.safe_dump(job, width=float("inf")))
+            if asks or "environment" in job or "secrets" in job:
+                with_secrets.append((path.name, name))
+    assert with_secrets == [("app-release.yml", "sign")]
+    job = yaml.safe_load((WORKFLOWS / "app-release.yml").read_text(encoding="utf-8"))["jobs"]["sign"]
+    uses = [step.get("uses", step.get("name")) for step in job["steps"]]
+    assert [re.sub("@.*", "", used) for used in uses] == [
+        "actions/checkout",
+        "actions/download-artifact",
+        "sign",
+        "actions/upload-artifact",
+    ]
+    scripts = re.findall(r"\S+\.(?:sh|py)\b", job["steps"][2]["run"])
+    assert scripts == ["app/android/sign_release.sh"]
+
+
+def test_the_locked_packages_are_the_ones_that_the_tests_run_with() -> None:
+    files = ("requirements.txt", "release/requirements-locked.txt")
+    texts = [(ROOT / "tools" / name).read_text(encoding="utf-8") for name in files]
+    assert "\n--require-hashes\n" in texts[1]
+    usual, locked = (dict(read_pip(text)) for text in texts)
+    both = usual.keys() & locked.keys()
+    assert both == {"canonicaljson", "pynacl", "pyyaml"}
+    assert {name: locked[name] for name in both} == {name: usual[name] for name in both}
 
 
 def test_every_tracked_component_file_selects_a_pipeline() -> None:

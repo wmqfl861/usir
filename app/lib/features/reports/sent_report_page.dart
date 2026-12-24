@@ -146,7 +146,7 @@ class _SentState extends State<_Sent> {
 
   /// Reports the community to the operators, with the message that this
   /// report is about.
-  void _onInstead() => openPage<void>(
+  void _onOperators() => openPage<void>(
     context,
     OperatorReportPage(
       subject: ReportedCommunity.of(widget.community),
@@ -190,10 +190,17 @@ class _SentState extends State<_Sent> {
     final community = widget.community;
     final report = widget.report;
     final (:tone, :title, :text) = report.status(context);
+    final unanswered = report.state == SentReportState.unanswered;
     // The owner has nobody above them to report their own community to.
-    final instead =
-        report.state == SentReportState.unanswered &&
-        community.role != CommunityRole.owner;
+    final toOperators = community.role == CommunityRole.owner
+        ? null
+        : UsirButton(
+            key: const Key('report.instead'),
+            label: texts.reportsCommunityRow,
+            rank: ButtonRank.plain,
+            expand: false,
+            onPressed: _onOperators,
+          );
     return AdminPage(
       community: community,
       title: texts.reportsMine,
@@ -203,19 +210,12 @@ class _SentState extends State<_Sent> {
           key: const Key('report.status'),
           tone: tone,
           title: title,
-          text: instead ? '$text\n${texts.reportsInstead}' : text,
-          actions: [
-            if (instead)
-              UsirButton(
-                key: const Key('report.instead'),
-                label: texts.reportsCommunityRow,
-                rank: ButtonRank.plain,
-                expand: false,
-                onPressed: _onInstead,
-              ),
-          ],
+          text: unanswered && toOperators != null
+              ? '$text\n${texts.reportsInstead}'
+              : text,
+          actions: [if (unanswered) ?toOperators],
         ),
-        if (report.state != SentReportState.unanswered)
+        if (!unanswered)
           for (final ReportRecipient(:person, :delivery) in report.recipients)
             if (delivery case ReportDelivery_HeldBack(:final error))
               HeldBackCard(
@@ -224,6 +224,15 @@ class _SentState extends State<_Sent> {
                 person: person,
                 error: error,
               ),
+        // Only the operators can do more than take somebody out.
+        if (report.reason == ReportReason.minors && !unanswered)
+          if (toOperators case final button?)
+            NoticeCard(
+              key: const Key('report.minors'),
+              title: texts.reportsMinorsOperators,
+              text: texts.reportsMinorsOperatorsText,
+              actions: [button],
+            ),
         Section(
           title: texts.reportsGoesTo,
           children: [

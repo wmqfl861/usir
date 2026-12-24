@@ -3,6 +3,8 @@
 @TestOn('linux')
 library;
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -144,6 +146,22 @@ void main() {
     expect(_member(communities, 'mute')!.mutedUntilMs, isNull);
     expect(find.text('已经解除禁言'), findsOneWidget);
     expect(_offered(tester), ['mute', 'remove']);
+  });
+
+  testWidgets('says what was done when the list knows it before', (
+    tester,
+  ) async {
+    final communities = _communities(viewer: CommunityRole.admin);
+    await pumpPage(tester, signedIn(communities), _page('mute'));
+    final answer = communities.inside.answer = Completer<void>();
+    await withClock(Clock.fixed(pictureTime), () async {
+      await tapOn(tester, key('member.unmute'));
+    });
+    expect(key('member.unmute'), findsNothing);
+    expect(find.text('已经解除禁言'), findsNothing);
+    answer.complete();
+    await settle(tester);
+    expect(find.text('已经解除禁言'), findsOneWidget);
   });
 
   testWidgets('makes an admin and takes the role away, each after a question', (

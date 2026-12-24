@@ -2,7 +2,8 @@
 
 //! The messages that a sync left out. A sync gives only the latest few
 //! events of each room, so a phone that was away for long gets the rest from
-//! the server page by page, the latest first.
+//! the server page by page, the latest first. In the same way it gets what
+//! came before a backup brought the chat ([`super::import`]).
 //!
 //! While that goes well, the peer gets no receipt through the server: it
 //! would send everything again that the receipt does not name, although the

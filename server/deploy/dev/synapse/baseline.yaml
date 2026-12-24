@@ -14,6 +14,7 @@
 # of 30 channels in a row, not into one.
 # Version 5 (WP1, fourth phase): no search index.
 # Version 6 (WP10, fourth phase): no addresses for rooms.
+# Version 7 (WP10, fourth phase): when a token was used last is gone after a day.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -52,6 +53,14 @@ user_directory:
 update_user_directory_from_worker: usir-no-user-directory
 presence:
   enabled: false
+
+# ---- When somebody was here ----------------------------------------------------
+# For each access token Synapse keeps when it was used last and from which address, by
+# default for 28 days, also when the token is void and the account deleted. The address is
+# only ever that of the ingress proxy, and when a device was there last stands in the list
+# of devices as well, which goes with the device. The module deletes on which days an
+# account was here (usir_synapse/common/visits.py), for which there is no setting.
+user_ips_max_age: 1d
 
 # ---- No search on the server ---------------------------------------------------
 # Synapse would copy the words of every message that is not encrypted, and every

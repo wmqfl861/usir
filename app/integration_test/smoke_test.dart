@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 import '../test/scenarios/change_settings.dart';
+import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/google_sign_up.dart';
@@ -43,8 +44,9 @@ void main() {
   });
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
-    await keySignUp(tester, MockUsirApp());
+    final words = await keySignUp(tester, MockUsirApp());
     await seeOwnCode(tester);
+    await checkWords(tester, words);
     await deleteKeyIdentity(tester);
   });
 

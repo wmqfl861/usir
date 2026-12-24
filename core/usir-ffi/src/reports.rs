@@ -3,17 +3,21 @@
 //! What C1 hands in to the operators of servers ([`crate::api::reports`]),
 //! as the account's server takes it, and what that answers.
 
+use usir_community::ChannelView;
 use usir_core::online::Modules;
 use usir_dm::delivery::is_copy;
 use usir_dm::engine::ChatState;
 use usir_dm::view::ChatView;
-use usir_types::archive::MessageRecord;
+use usir_types::archive::{Doubt, MessageRecord};
+use usir_types::crypto::MessageKey;
 use usir_types::error::ErrorParams;
 use usir_types::matrix::RoomEvent;
-use usir_types::matrix::codes::EVENT_NOT_AS_SHOWN;
+use usir_types::matrix::codes::{EVENT_NOT_AS_SHOWN, ROOM_KEY_INDEX_UNAVAILABLE};
 use usir_types::server_api::reports::{MAX_COMMENT, MAX_DIRECT_BODY, MAX_EVIDENCE};
 use usir_types::server_api::{DirectMessage, Evidence};
-use usir_types::{Archive, ErrorKind, MessageId, RoomId, Timestamp, UsirError, server_api};
+use usir_types::{
+    Archive, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UsirError, server_api,
+};
 
 use crate::api::reports;
 use crate::chats;
@@ -32,7 +36,9 @@ pub(crate) async fn recipients(
 ) -> Result<Vec<reports::OperatorRecipient>, UsirError> {
     let asked = core.online.with(|modules| async move {
         let target = match target {
-            reports::OperatorReportTarget::Community { community_id, .. } => community(&community_id)?,
+            reports::OperatorReportTarget::Community { community_id, .. } => {
+                server_api::ReportTarget::Community(named(&community_id)?)
+            }
             reports::OperatorReportTarget::Chat { chat_id, .. } => Chat::read(&modules, chat_id).await?.target(),
         };
         modules.login.server.report_operators(&target, forward).await
@@ -66,13 +72,12 @@ pub(crate) async fn submit(
     let handed_in = core.online.with(|modules| async move {
         let (target, cited) = match target {
             reports::OperatorReportTarget::Community { community_id, messages } => {
-                let target = community(&community_id)?;
-                if !messages.is_empty() {
-                    return Err(UsirError::unsupported(
-                        "messages of channels cannot go with a report yet",
-                    ));
+                let community = Community::read(&modules, named(&community_id)?).await;
+                let mut cited = Vec::with_capacity(messages.len());
+                for message in messages {
+                    cited.push(community.message(message).await?);
                 }
-                (target, Vec::new())
+                (server_api::ReportTarget::Community(community.community), cited)
             }
             reports::OperatorReportTarget::Chat {
                 chat_id,
@@ -116,16 +121,116 @@ pub(crate) async fn submit(
     })
 }
 
-fn community(community_id: &str) -> Result<server_api::ReportTarget, UsirError> {
-    Ok(server_api::ReportTarget::Community(named(community_id)?))
-}
-
 /// What the user picked for a report, as the server takes it.
 struct Cited {
     /// The message; `None` for the note of a request, which is none yet.
     id: Option<String>,
     /// One message.
     evidence: Evidence,
+}
+
+/// A community that the user reports.
+struct Community<'a> {
+    modules: &'a Modules,
+    community: CommunityRef,
+    /// Its channels: none when the user was never in it.
+    channels: Vec<ChannelView>,
+}
+
+impl<'a> Community<'a> {
+    async fn read(modules: &'a Modules, community: CommunityRef) -> Self {
+        let view = modules.communities.engine().await.view(&community.space_id);
+        Self {
+            modules,
+            community,
+            channels: view.map(|view| view.channels).unwrap_or_default(),
+        }
+    }
+
+    /// A message of somebody else in one of the channels. The operators go by
+    /// the server's copy, and get the key that opens it if it is encrypted.
+    /// When there is none any more, they only learn that the user named it.
+    async fn message(&self, message: reports::ChannelMessage) -> Result<Cited, UsirError> {
+        let reports::ChannelMessage {
+            channel,
+            message_id: id,
+        } = message;
+        let channel = self.channels.iter().find(|known| known.key == channel);
+        let room_id = channel.and_then(|channel| channel.room.clone());
+        let room_id = room_id.ok_or_else(|| UsirError::not_found("no such channel"))?;
+        let conversation = ConversationId::of_channel(&room_id);
+        let archive = &self.modules.archive;
+        let message = archive.message(&conversation, &MessageId::new(id.as_str())).await?;
+        let message = message.ok_or_else(no_message)?;
+        if message.sender == self.modules.user_id {
+            return Err(UsirError::invalid_input("nobody reports a message of their own"));
+        }
+        let event = message.event_id.clone().ok_or_else(no_message)?;
+        let is_open = message.marks().doubt == Some(Doubt::NotEncrypted);
+        let keys = match is_open || message.recalled_by().is_some() {
+            true => None,
+            false => self.keys(&room_id, &event, &message).await?,
+        };
+        let evidence = match keys {
+            Some(messages) => Evidence::Encrypted { room_id, messages },
+            None => Evidence::Plain {
+                room_id,
+                events: vec![event],
+            },
+        };
+        Ok(Cited { id: Some(id), evidence })
+    }
+
+    /// The key of `message`, which is `event` in `room`: `None` when there is
+    /// nothing that it would open, because the server has the message
+    /// unencrypted or does not have it any more.
+    async fn keys(
+        &self,
+        room: &RoomId,
+        event: &EventId,
+        message: &MessageRecord,
+    ) -> Result<Option<Vec<MessageKey>>, UsirError> {
+        let device = &self.modules.login.device;
+        let is_it = |copy: &RoomEvent| is_message(copy, message);
+        let refused = match device
+            .crypto
+            .message_keys(room, std::slice::from_ref(event), &is_it)
+            .await
+        {
+            Ok(keys) => return Ok(Some(keys)),
+            Err(refused) => refused,
+        };
+        let differs_there = match refused.kind {
+            _ if [EVENT_NOT_AS_SHOWN, ROOM_KEY_INDEX_UNAVAILABLE].contains(&refused.code.as_str()) => true,
+            ErrorKind::InvalidInput => false,
+            // Either the server does not show it, or this phone does not have
+            // the key.
+            ErrorKind::NotFound => match device.matrix.event(room, event).await {
+                Ok(_) => true,
+                Err(error) if error.kind == ErrorKind::NotFound => false,
+                Err(error) => return Err(error),
+            },
+            _ => return Err(refused),
+        };
+        match differs_there {
+            true => Err(differs(message.id.to_string())),
+            false => Ok(None),
+        }
+    }
+}
+
+/// Whether `event`, as the server shows it now, is `message`, which the
+/// archive has of a channel.
+fn is_message(event: &RoomEvent, message: &MessageRecord) -> bool {
+    let mut copy = MessageRecord {
+        sender: event.sender.clone(),
+        content: event.content.clone(),
+        ..message.clone()
+    };
+    copy.remove_marks();
+    let mut kept = message.clone();
+    kept.remove_marks();
+    copy == kept
 }
 
 /// A private chat that the user reports.
@@ -162,7 +267,7 @@ impl<'a> Chat<'a> {
         let Modules { archive, login, .. } = self.modules;
         let message = archive.message(&self.view.id, &MessageId::new(id.as_str())).await?;
         let message = message.filter(|message| !message.is_note());
-        let message = message.ok_or_else(|| UsirError::not_found("no such message"))?;
+        let message = message.ok_or_else(no_message)?;
         if message.sender != self.view.peer {
             return Err(UsirError::invalid_input(
                 "only messages of the other account can be reported",
@@ -225,6 +330,10 @@ fn direct(ts: Timestamp, body: &str) -> Evidence {
     }])
 }
 
+fn no_message() -> UsirError {
+    UsirError::not_found("no such message")
+}
+
 fn differs(message_id: String) -> UsirError {
     let error = UsirError::new(
         ErrorKind::Conflict,
@@ -272,7 +381,7 @@ mod tests {
     use usir_core::SystemClock;
     use usir_types::archive::{Mutation, RecalledBy, TimelineNote};
     use usir_types::error_codes::USIR_GOVERNANCE_TARGET_INVALID;
-    use usir_types::{Clock, CommunityRef, ConversationId, EventId, JoinMode, UserId};
+    use usir_types::{Clock, JoinMode, UserId};
 
     use super::*;
     use crate::api::chats::{ChatTarget, ChatsApi, NewChat};
@@ -404,7 +513,7 @@ mod tests {
             (about("读书会".to_owned()), ErrorKind::InvalidInput),
             (commented(1001), ErrorKind::InvalidInput),
             (with(21), ErrorKind::InvalidInput),
-            (with(20), ErrorKind::Unsupported),
+            (with(20), ErrorKind::NotFound),
             (chat(20, true), ErrorKind::InvalidInput),
             (chat(20, false), ErrorKind::NotFound),
             (chat(0, true), ErrorKind::NotFound),
