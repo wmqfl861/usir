@@ -137,8 +137,8 @@ connection_fails() {
 }
 # stand_in <extras>: PushStandIn.kt says what it does with which.
 stand_in() { shell "am broadcast -n $package/.PushStandIn $1" >/dev/null; }
-# log_in <whether the notifications may say who wrote what>
-log_in() { stand_in "--es server http://10.0.2.2:$port --es token a-token --ez shows_all $1"; }
+# log_in <whether the notifications may say who wrote what> [<a login that the homeserver has ended>]
+log_in() { stand_in "--es server http://10.0.2.2:$port --es token ${2:-a-token} --ez shows_all $1"; }
 
 echo '== where pushes find the phone'
 leave
@@ -187,6 +187,14 @@ grep -q strangers "$homeserver_log" && fail 'any app can say where pushes find t
 
 stand_in '--ez withdraw true'
 until_true 20 eval '! runs_daily_job' || connection_fails 'something still looks after the registration'
+
+# The account may be on another phone by now, and this one with somebody else.
+finds_phone_at first
+gets_registered 30 first 'once more'
+log_in false ended
+until_true 60 eval '! runs_daily_job' || connection_fails 'the homeserver still hears of a login that is over'
+echo 'nothing looks after a login that is over'
+log_in false
 
 echo "== the app's own connection"
 expected='a message: read'
@@ -284,6 +292,7 @@ notices private
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
+until_true 20 eval '! runs_daily_job' || connection_fails 'something starts the connection again'
 echo 'the connection ended with the login'
 tap_notice 叫你上线
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'

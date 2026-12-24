@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import org.usir.app.push.Arrival
-import org.usir.app.push.ConnectionService
 import org.usir.app.push.NoticeWay
 import org.usir.app.push.Registrar
 import org.usir.core.CoreLibrary
@@ -49,8 +48,11 @@ class PushStandIn : BroadcastReceiver() {
                     check(logIn(data, server, token, showsAll = intent.getBooleanExtra("shows_all", false)))
                 }
                 address != null -> DistributorStandIn.findsPhoneAt(app, address)
-                intent.getBooleanExtra("withdraw", false) -> Registrar.unregister(app)
-                intent.getBooleanExtra("connect", false) -> ConnectionService.start(app)
+                intent.getBooleanExtra("withdraw", false) -> DistributorStandIn.withdraw(app)
+                intent.getBooleanExtra("connect", false) -> {
+                    NoticeWay.choose(app, NoticeWay.OWN_CONNECTION.label)
+                    Registrar.register(app, vapidKey = "of the test")
+                }
             }
             pending.finish()
         }
@@ -103,6 +105,11 @@ class DistributorStandIn : BroadcastReceiver() {
             )
             NoticeWay.choose(context, NoticeWay.UNIFIED_PUSH.label)
             Registrar.register(context, vapidKey = "of the test")
+        }
+
+        fun withdraw(context: Context) {
+            Registrar.unregister(context)
+            kept(context).edit().clear().apply()
         }
 
         private fun answer(context: Context) =

@@ -113,9 +113,10 @@ pub(crate) fn signal_json(secrets: &dyn SecretStore, push: &[u8]) -> Option<Stri
 /// the calling thread for `limit_ms` at most, which gets to know how it ended:
 ///
 /// - `done`: the server knows.
-/// - `not_wanted`: nobody is logged in, or not any more, or the app itself has
-///   not registered this login yet. That is for the app alone to begin: while
-///   an account is being taken over the other phone still gets its messages.
+/// - `signed_out`: nobody is logged in, or not any more.
+/// - `not_wanted`: the app itself has not registered this login yet. That is
+///   for the app alone to begin: while an account is being taken over the other
+///   phone still gets its messages.
 /// - `refused`: the push gateway does not send to that address. The app tells
 ///   the user once it is opened.
 /// - `failed`: worth another try later.
@@ -130,7 +131,7 @@ pub(crate) fn register(data_dir: &str, secrets: &Arc<dyn SecretStore>, address: 
     }
     let tell = async || {
         let Some(login) = kept_login(Path::new(data_dir), secrets).await? else {
-            return Ok("not_wanted");
+            return Ok("signed_out");
         };
         let device = &login.session.device_id;
         if !PushKeys::are_of(&**secrets, device).await? {
@@ -144,7 +145,7 @@ pub(crate) fn register(data_dir: &str, secrets: &Arc<dyn SecretStore>, address: 
     let limit = Duration::from_millis(limit_ms.into());
     let ended = run(async || timeout(&SystemClock, limit, tell()).await?);
     ended.unwrap_or_else(|e| match e.kind {
-        ErrorKind::Unauthorized => "not_wanted",
+        ErrorKind::Unauthorized => "signed_out",
         _ => "failed",
     })
 }
@@ -412,7 +413,7 @@ mod tests {
 
         // Nobody is logged in, and then the app has not registered them yet:
         // what it left of an earlier login does not count.
-        assert_eq!(register(FIRST), "not_wanted");
+        assert_eq!(register(FIRST), "signed_out");
         log_in(data_dir, &secrets, &url, "token", false).unwrap();
         assert_eq!(register(FIRST), "not_wanted");
         make_push_keys(&*secrets, "EARLIER").unwrap();
@@ -443,7 +444,7 @@ mod tests {
 
         // The login is over.
         log_in(data_dir, &secrets, &url, "ended", false).unwrap();
-        assert_eq!(register(FIRST), "not_wanted");
+        assert_eq!(register(FIRST), "signed_out");
         assert_eq!(addresses(), [SECOND]);
     }
 

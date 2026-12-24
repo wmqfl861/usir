@@ -59,10 +59,10 @@ enum class Registration {
     /** The server knows. */
     DONE,
 
-    /**
-     * Nobody is logged in, or the app itself has not registered this login yet: before that no
-     * push is to come.
-     */
+    /** Nobody is logged in, or not any more. */
+    SIGNED_OUT,
+
+    /** The app itself has not registered this login yet: before that no push is to come. */
     NOT_WANTED,
 
     /** The push gateway does not send to that push service. The app tells the user once it is open. */
@@ -89,6 +89,7 @@ object Notices {
         CoreLibrary.load(context)
         return when (register(CoreLibrary.dataDirectory(context).path, address, limitMs)) {
             "done" -> Registration.DONE
+            "signed_out" -> Registration.SIGNED_OUT
             "not_wanted" -> Registration.NOT_WANTED
             "refused" -> Registration.REFUSED
             else -> Registration.FAILED

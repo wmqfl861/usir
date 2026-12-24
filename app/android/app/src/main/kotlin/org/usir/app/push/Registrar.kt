@@ -114,6 +114,7 @@ internal object Registrar {
         val address = kept(context).getString(ADDRESS, null)
         val end = address?.let { Notices.register(context, it, TELL_WITHIN_MS) } ?: Registration.NOT_WANTED
         Log.i(TAG, "the server hears of the address: ${end.name.lowercase()}")
+        if (end == Registration.SIGNED_OUT) RegistrationJob.cancel(context)
         then(end != Registration.FAILED)
     }
 
@@ -159,6 +160,7 @@ class RegistrationJob : JobService() {
             jobs(context).schedule(job.build())
         }
 
+        /** Until the app registers again: the server is not to hear every day from a phone whose login is over. */
         fun cancel(context: Context) {
             jobs(context).cancel(RENEW)
             jobs(context).cancel(TELL)
