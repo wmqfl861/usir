@@ -6,7 +6,7 @@ The one-step installer sets up a U社 server on a fresh Linux server: Synapse wi
 
 ## What you need {#requirements}
 
-- A server running Debian 12 or 13, or Ubuntu 22.04 or 24.04, on x86_64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
+- A server running Debian 12 or 13, or Ubuntu 22.04, 24.04 or 26.04, on x86_64 or arm64, with a fixed public IPv4 address and at least 1 CPU core, 2 GB of memory and 20 GB of disk, see [The minimum](#minimum).
 - A domain name as the server name, such as `chat.example.org`. It is part of every account ID on the server and cannot be changed after installing.
 - DNS: an A record pointing the domain at the server's public IPv4 address. Add an AAAA record only if the server has IPv6; otherwise phones on IPv6 cannot connect.
 - These ports open in the firewall or the cloud provider's security group:
@@ -442,4 +442,4 @@ By default the server software writes no address of anyone connecting into recor
 - Notifications: self-hosted servers send them through the push gateway run by the project team, so you do not need your own; that gateway is still being set up.
 - The community directory: the one run by the project team is not online yet. Until it is, people on a self-hosted server can neither search for communities nor list their own; they invite others with links and QR codes.
 - The relay cannot be reached over TLS yet. Some networks check whether port 443 carries TLS; phones there cannot reach the relay when they get no direct connection. What goes through the relay is end-to-end encrypted all the same.
-- Nobody has tried it on a server in mainland China or on an arm64 server yet.
+- Nobody has tried it on a server in mainland China yet.

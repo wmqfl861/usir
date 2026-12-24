@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # One-click install of a U社 server on a fresh Debian 12/13 or Ubuntu
-# 22.04/24.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
+# 22.04/24.04/26.04 machine, and its upgrade: `usir-admin upgrade` runs the copy of it
 # that the installation keeps, <home>/bin/upgrade (with no options it keeps
 # those of the last run). When the version changes it first makes a backup
 # (backup.sh) into <home>/backups/before-upgrade. With --restore it puts a
@@ -918,8 +918,8 @@ check_machine() {
     OS_CODENAME=$(. /etc/os-release && echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")
   fi
   case "$OS_ID $OS_VERSION" in
-    "debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04") ;;
-    *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
+    "debian 12" | "debian 13" | "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04") ;;
+    *) warn "只在 Debian 12、13 和 Ubuntu 22.04、24.04、26.04 上测过，这台是 ${OS_ID:-未知} ${OS_VERSION}" ;;
   esac
   local tool
   for tool in curl tar ip getent base64 od sed awk flock realpath; do

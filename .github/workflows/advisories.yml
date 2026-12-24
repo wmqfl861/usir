@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Daily look for security holes that became known in what main uses:
+# Daily look for security holes that became known in what main uses, and for repairs of
+# the compiler and the engine that are in the app:
 #
 #   rust     advisories against the locked Rust dependencies. The core and directory
 #            pipelines make the same check, but only when a change triggers them: on
 #            quiet days nobody would hear of a new advisory, and then it turns an
 #            unrelated PR red.
 #   servers  security updates of the programs that a server runs next to our own code:
-#            Synapse, PostgreSQL, Caddy, HAProxy, coturn, Valkey, Sygnal
-#            (tools/ci/upstreams.py).
+#            Synapse, PostgreSQL, Caddy, HAProxy, coturn, Valkey, Sygnal; and the
+#            repairs of Rust and Flutter (tools/ci/upstreams.py).
 #   packages advisories about the npm and Dart packages in the lock files and the Python
 #            packages in the images of Synapse and Sygnal (tools/ci/advisories.py).
 #
@@ -119,10 +120,11 @@ jobs:
   report:
     name: report
     needs: [rust, servers, packages]
-    # A job that ran into its time limit ends as cancelled, not failed.
+    # A job that ran into its time limit ends as cancelled, not failed. Whoever tries this on
+    # a branch sees it there.
     if: >-
-      ${{ !cancelled() && (needs.rust.result != 'success' || needs.servers.result != 'success'
-      || needs.packages.result != 'success') }}
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.rust.result != 'success'
+      || needs.servers.result != 'success' || needs.packages.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -159,7 +161,7 @@ jobs:
             report '依赖的安全公告检查没有跑完' '检查之前的步骤失败了，请集成值守看一下。'
           fi
           if [ "$SERVERS" != success ]; then
-            report '服务器组件的安全更新没有查完' '有一个组件的上游没有问到，或者回答读不懂（见运行记录里的 error），请集成值守看一下。'
+            report '服务器组件的安全更新没有查完' '有一个组件的上游没有问到，或者回答读不懂（见运行记录里的 error），请集成值守看一下。Rust 和 Flutter 也在这一步查。'
           fi
           if [ "$PACKAGES" != success ]; then
             report '依赖包的安全公告没有查完' '有一个锁文件或镜像没有查成（见运行记录里的 error），请集成值守看一下。'
