@@ -33,6 +33,7 @@ from usir_synapse.auth.sms import (
     parse_sms_config,
     reauth_sms,
 )
+from usir_synapse.common.deliveries import CONNECT, MESSAGE
 from usir_synapse.common.service import HttpResponse
 from usir_synapse.common.testing import resolve
 
@@ -216,12 +217,24 @@ def test_the_webhook_posts_json() -> None:
 
 
 @pytest.mark.parametrize(
-    "http", [Recorder(code=500), Recorder(code=302), Recorder(error=OSError(CN))]
+    ("http", "step", "detail"),
+    [
+        (Recorder(code=500), MESSAGE, "HTTP 500"),
+        (Recorder(code=402), MESSAGE, "HTTP 402"),
+        (Recorder(code=302), MESSAGE, "HTTP 302"),
+        (Recorder(error=OSError(CN)), CONNECT, "OSError"),
+        # Only this number. Anybody can make one up, so it says nothing about the provider.
+        (Recorder(code=400), None, "HTTP 400"),
+        (Recorder(code=422), None, "HTTP 422"),
+    ],
 )
-def test_a_provider_that_does_not_take_it(http: Recorder, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_provider_that_does_not_take_it(
+    http: Recorder, step: str | None, detail: str, caplog: pytest.LogCaptureFixture
+) -> None:
     sender = WebhookSender(parse_sms_config(SMS), http)
-    with caplog.at_level(logging.INFO), pytest.raises(DeliveryFailedError):
+    with caplog.at_level(logging.INFO), pytest.raises(DeliveryFailedError) as raised:
         resolve(sender.send(Sms(CN, "【U社】验证码 123456", "code", "123456")))
+    assert (raised.value.step, raised.value.detail) == (step, detail)
     assert "SMS provider" in caplog.text
     assert CN not in caplog.text and "123456" not in caplog.text
 
