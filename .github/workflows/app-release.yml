@@ -9,9 +9,11 @@
 #   sign   signs them once the project owner has approved it: the keys are in
 #          the environment app-release. Nothing runs here but the JDK, Android's
 #          build tools and app/android/sign_release.sh
-#   page   puts them on a page of GitHub, with the list in which the app from
-#          the website looks for updates. No app takes that list before the
-#          project owner has signed it, on a computer of their own
+#   list   writes the list in which the app from the website looks for updates.
+#          No app takes it before the project owner has signed it, on a
+#          computer of their own
+#   page   puts all of it on a page of GitHub. It is the only one that can write
+#          to the repository, and runs nothing of others
 #
 # A trial does the same on any branch with keys that it makes up, and publishes
 # nothing. The packages for iPhones are not here yet: they need Apple's
@@ -58,7 +60,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: pip install -r tools/requirements.txt
+      - run: pip install -r tools/release/requirements-locked.txt
       - id: version
         name: what is to be released
         run: app/release/app_release.py ${{ inputs.trial && '--trial' || '' }} version | tee -a "$GITHUB_OUTPUT"
@@ -138,17 +140,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  page:
-    name: page
-    needs: [build, sign]
+  list:
+    name: list
+    needs: sign
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: write # the page and its tag
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
@@ -157,15 +156,41 @@ jobs:
         with:
           name: signed
           path: ${{ runner.temp }}/signed
-      - run: pip install -r tools/requirements.txt
+      - run: pip install -r tools/release/requirements-locked.txt
       - name: the list
         run: app/release/app_release.py ${{ inputs.trial && '--trial' || '' }} list "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: list
+          path: ${{ runner.temp }}/signed/release.json
+          if-no-files-found: error
+          retention-days: 7
+
+  page:
+    name: page
+    if: ${{ !inputs.trial }}
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the page and its tag
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@v7
+        with:
+          name: list
+          path: ${{ runner.temp }}/signed
       - name: the page
-        if: ${{ !inputs.trial }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
+          VERSION="$(jq -er .version_name "$RUNNER_TEMP/signed/release.json")"
           {
             jq -r '.notes["zh-Hans"], "", .notes.en, ""' app/release/release.json
             echo "\`usir-$VERSION.apk\` 是官网的安装包。\`usir-$VERSION.aab\` 只用来上传到 Google Play，手机装不了。"
