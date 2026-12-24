@@ -4,7 +4,7 @@
 
 本地运行前先 `tools/dev/env.sh up`。主干上的全量端到端测试每晚由 `e2e-nightly` 流水线运行，失败时自动建 issue，由集成值守分诊。
 
-每晚的流水线先起开发环境、跑冒烟测试，再在同一个环境里依次跑各工作包的套件，每个套件一步，只要环境起来了就跑，冒烟测试失败也不影响。先跑宽松限速下的套件，然后换成配置基线的限速（`USIR_DEV_LIMITS=baseline tools/dev/env.sh up`，重启两台服务器，模块在内存里的计数随之清零），再跑测量基线的套件。另有五个任务用别的运行器，和它们并行：`resources` 跑 WP1 的 5000 人社群模拟（下表的 `wp1/resources.py` 和 `wp1/federation_burst.py`），用自己的一套开发环境，一开始就是配置基线的限速；`installed` 用一键安装脚本装一台服务器，在浏览器里打开它的后台（下表 `wp10/browser/settings.mjs` 的第二行）；`two-servers` 在全新的机器上做一键部署的验收（下表的 `wp1/two_servers.sh`），两组系统各用一台运行器；`app` 让整个 App 在安卓模拟器上对着一套自己的开发环境走一遍（下表的 `wp7/android_app.sh` 和 `wp8/android_app.sh`）；`android-7` 不用开发环境，在 Android 7.0 的模拟器上跑核心库的自检、接 Mock 核心的冒烟测试，再跑下表的 `wp9/android_notice.sh` 和 `wp9/android_https.sh`，因为 App 最低支持到这一版，那里的内核和证书也旧。要把新的套件接进去，告诉集成值守怎么运行它、需要什么环境和哪种限速、大约多久，以及它会用掉哪些限额（例如每个地址的验证码数）。现在接入的有：
+每晚的流水线先起开发环境、跑冒烟测试，再在同一个环境里依次跑各工作包的套件，每个套件一步，只要环境起来了就跑，冒烟测试失败也不影响。先跑宽松限速下的套件，然后换成配置基线的限速（`USIR_DEV_LIMITS=baseline tools/dev/env.sh up`，重启两台服务器，模块在内存里的计数随之清零），再跑测量基线的套件。另有五个任务用别的运行器，和它们并行：`resources` 跑 WP1 的 5000 人社群模拟（下表的 `wp1/resources.py` 和 `wp1/federation_burst.py`），用自己的一套开发环境，一开始就是配置基线的限速；`installed` 用一键安装脚本装一台服务器，在浏览器里打开它的后台（下表 `wp10/browser/settings.mjs` 的第二行）；`two-servers` 在全新的机器上做一键部署的验收（下表的 `wp1/two_servers.sh`），三组系统各用一台运行器，其中一台是 arm64 的；`app` 让整个 App 在安卓模拟器上对着一套自己的开发环境走一遍（下表的 `wp7/android_app.sh` 和 `wp8/android_app.sh`）；`android-7` 不用开发环境，在 Android 7.0 的模拟器上跑核心库的自检、接 Mock 核心的冒烟测试，再跑下表的 `wp9/android_notice.sh` 和 `wp9/android_https.sh`，因为 App 最低支持到这一版，那里的内核和证书也旧。要把新的套件接进去，告诉集成值守怎么运行它、需要什么环境和哪种限速、大约多久，以及它会用掉哪些限额（例如每个地址的验证码数）。现在接入的有：
 
 | 套件 | 运行方式 | 说明 |
 | --- | --- | --- |
