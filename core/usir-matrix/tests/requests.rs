@@ -24,8 +24,11 @@ use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{CreateRoom, KeyRule, Membership, Session, SyncItem, codes};
-use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
+use usir_types::matrix::{
+    CreateRoom, KeyRule, KeyRuleAlert, Membership, OUTSIDE_COMMUNITY_AFTER, Session, SyncItem, codes,
+};
+use usir_types::room_creation::created_room_id;
+use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, Timestamp, UserId, UsirError};
 
 const VERSIONS: &str =
     r#"{"versions":["v1.1","v1.2","v1.3","v1.4","v1.5","v1.6","v1.7","v1.8","v1.9","v1.10","v1.11","v1.12"]}"#;
@@ -1286,6 +1289,62 @@ fn a_list_can_come_after_nobody_waits_for_it_any_more() {
         let all = ids(&[(ALICE, "$list"), (BOB, "$list")]);
         assert_eq!((test.everybody().await, test.list.times()), (all, 2));
         assert!(test.syncs(no_news("s4")).await);
+    });
+}
+
+/// Somebody who is in a channel without being in the space of its community
+/// is reported after a while. Before that the client gets to know who is in
+/// the space: a new phone has heard of hardly anybody there. It asks for that
+/// one list by itself, not for those of all channels.
+#[test]
+fn nobody_is_a_stranger_before_the_list_of_the_space_is_there() {
+    const SERVICE: &str = "@service:example.org";
+    usir_testkit::block_on(async {
+        let test = Members::new().await;
+        let space = RoomId::new("!space:example.org");
+        let made = json!({ "room_version": "12" });
+        let channel = created_room_id(&UserId::new(SERVICE), Timestamp::from_millis(1), &made).expect("an ID");
+        let created = json!({
+            "type": "m.room.create", "state_key": "", "sender": SERVICE, "event_id": "$created",
+            "origin_server_ts": 1, "content": made,
+        });
+        let [alice, bob, mallory] = [ALICE, BOB, MALLORY].map(|user| member(user, "$joined", "join"));
+        let first = json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                space.as_str(): changes(2, std::slice::from_ref(&alice)),
+                channel.as_str(): changes(3, &[created, alice.clone(), bob.clone(), mallory]),
+            } },
+        });
+        test.has(&[alice, bob]);
+        let strangers = async |answer: String| {
+            test.sync.gets(200, answer);
+            let items = test.client.sync_once(Duration::ZERO).await.expect("sync").into_iter();
+            let strangers = items.filter_map(|item| match item {
+                SyncItem::KeyRuleAlert(KeyRuleAlert::OutsideCommunity { user_id, .. }) => Some(user_id.to_string()),
+                _ => None,
+            });
+            strangers.collect::<Vec<_>>()
+        };
+        let nobody: [String; 0] = [];
+
+        assert_eq!(strangers(first.to_string()).await, nobody);
+        let rule = KeyRule::Community { space: space.clone() };
+        test.client
+            .set_key_rule(&channel, rule)
+            .await
+            .expect("set the key rule");
+        assert_eq!(strangers(no_news("s2")).await, nobody);
+        test.asked().await;
+        assert_eq!(test.client.members(&space).await.expect("the members").len(), 2);
+        let of_the_space = |url: &Url| url.path().contains("space");
+        assert!(test.list.asked.lock().expect("the questions").iter().all(of_the_space));
+
+        assert_eq!(strangers(no_news("s3")).await, nobody);
+        test.clock.advance(OUTSIDE_COMMUNITY_AFTER);
+        assert_eq!(test.list.times(), 1);
+        assert_eq!(strangers(no_news("s4")).await, [MALLORY]);
+        assert_eq!(test.list.times(), 3, "both once more, before anybody hears of it");
     });
 }
 

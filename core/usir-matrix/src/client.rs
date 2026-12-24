@@ -1169,13 +1169,20 @@ impl MatrixClient {
     }
 
     /// Compares the members of `channel` with those of `space`: the alerts
-    /// about accounts that have not been in `space` for a while.
+    /// about accounts that have not been in `space` for a while. Somebody who
+    /// has not written shows only with the whole list of `channel`, which
+    /// this device gets before it sends there, or when somebody reads it.
     async fn outside_alerts(
         &self,
         channel: &Room,
         space: &Room,
         creators: &BTreeSet<OwnedUserId>,
     ) -> Result<Vec<KeyRuleAlert>> {
+        // Everybody that this device has not heard of there would be outside.
+        if !self.lists.has(space, Who::There).await? {
+            self.lists.miss(space);
+            return Ok(Vec::new());
+        }
         let room_id = RoomId::new(channel.room_id().as_str());
         let outside = self.outside(channel.room_id(), space.room_id(), creators).await?;
         let mut settled = self.outsiders().compared(&room_id, &outside, self.now());
