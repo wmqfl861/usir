@@ -98,6 +98,7 @@ check_policy() {
   fi
   step "decision records" python3 tools/ci/adr_numbers.py
   step "links between the documents" python3 tools/ci/doc_links.py
+  step "tables of the documents" python3 tools/ci/doc_tables.py
   step "trace table" python3 tools/ci/trace_table.py validate
 }
 
