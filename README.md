@@ -4,7 +4,7 @@ U社是一个基于 Matrix 的社群管理系统：手机 App（iOS 和 Android�
 
 本仓库包含全部代码：Rust 核心库、Flutter App、Synapse 模块、目录服务、管理后台和官网，以及它们之间的接口约定。开发按工作包分工进行，规范见 [CONTRIBUTING.md](CONTRIBUTING.md)，每个文件归哪个工作包见 [OWNERS.yaml](OWNERS.yaml)。
 
-许可证是 [AGPL-3.0](LICENSE)。贡献协议见 [CLA.md](CLA.md)，正式文本确定之前暂不接受外部贡献。
+许可证是 [AGPL-3.0](LICENSE)。贡献协议见 [CLA.md](CLA.md)，正式文本确定之前暂不接受外部贡献。发现了安全漏洞，照 [SECURITY.md](SECURITY.md) 私下告诉我们，不要写进 issue（how to report a vulnerability in private）。
 
 ## 目录
 
