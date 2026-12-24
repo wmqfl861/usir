@@ -22,6 +22,7 @@
 | `ci/install-flutter.sh` | CI 装 `app/.flutter-version` 的 Flutter，按写死的 SHA-256 核对下载的包 |
 | `ci/prune_cargo_target.py` | CI 存 Rust 的编译结果之前，清掉以后用不上的：我们自己的代码，锁文件里已经没有的旧版本 |
 | `ci/android-emulator.sh` | CI 在 Linux 运行器上开 KVM，启动和关闭无界面的 Android 模拟器 |
+| `ci/mobile-packages.sh` | 手机编译（mobile-build）这一次要不要连安装包一起编：每晚和手动触发时编，合并以后只在依赖或者打包的文件变了的时候编 |
 | `release/` | 发布的签名：项目方用的网页 `sign.html`（存在自己的电脑上打开，不联网），服务器代码包的 `server_package.py`，从加一版到签好的 `server_release.py`，测试安装和升级用的 `trial_release.py` 和 `check_upgrade.sh`。谁做什么见 [release/README.md](release/README.md) |
 | `dev/env.sh` | 本地开发环境：`up`、`down`、`reset`、`ps`、`logs`、`smoke`、`ca` |
 | `dev/stale.py` | `env.sh up` 用它找出启动以后文件又变过的服务，重启它们 |
