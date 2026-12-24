@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package org.usir.app.push
+
+import android.app.BroadcastOptions
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.os.Build
+import java.util.UUID
+
+/**
+ * Web pushes by way of a UnifiedPush distributor: an app of the user's choice that stays
+ * connected to its push service for all the others
+ * (https://unifiedpush.org/developers/spec/android/, version AND_3). It answers, and delivers,
+ * to [UnifiedPushReceiver].
+ */
+internal object UnifiedPush {
+    private const val DISTRIBUTOR = "org.unifiedpush.android.distributor"
+
+    /** The distributors on this phone, by package. */
+    fun distributors(context: Context): List<String> =
+        context.packageManager
+            .queryBroadcastReceivers(Intent("$DISTRIBUTOR.REGISTER"), 0)
+            .map { it.activityInfo.packageName }
+            .distinct()
+
+    /** Asks a distributor for the address of this phone. Whether there is one to ask. */
+    fun register(
+        context: Context,
+        vapidKey: String,
+    ): Boolean {
+        val here = distributors(context)
+        val kept = kept(context)
+        val before = kept.getString("distributor", null)
+        val distributor = before?.takeIf(here::contains) ?: here.firstOrNull() ?: return false
+        // The same token gets the same address again; an address is bound to one VAPID key.
+        val token =
+            token(context)?.takeIf { distributor == before && vapidKey == kept.getString("vapid", null) }
+                ?: UUID.randomUUID().toString()
+        kept
+            .edit()
+            .putString("distributor", distributor)
+            .putString("token", token)
+            .putString("vapid", vapidKey)
+            .apply()
+        val name = context.applicationInfo.loadLabel(context.packageManager).toString()
+        send(context, "REGISTER") {
+            // It may have been stopped since the phone was started.
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            putExtra("vapid", vapidKey)
+            putExtra("message", name)
+        }
+        return true
+    }
+
+    /** Gives the address up, if there is one. */
+    fun unregister(context: Context) {
+        if (token(context) == null) return
+        send(context, "UNREGISTER") {}
+        forget(context)
+    }
+
+    /** The distributor has ended the registration. */
+    fun forget(context: Context) = kept(context).edit().clear().apply()
+
+    /** Without this the distributor sends the message again. */
+    fun acknowledge(
+        context: Context,
+        id: String,
+    ) = send(context, "MESSAGE_ACK") { putExtra("id", id) }
+
+    /** What the distributor names the registration by, if there is one. */
+    fun token(context: Context): String? = kept(context).getString("token", null)
+
+    private fun kept(context: Context): SharedPreferences =
+        context.getSharedPreferences("unified_push", Context.MODE_PRIVATE)
+
+    private fun send(
+        context: Context,
+        action: String,
+        extras: Intent.() -> Unit,
+    ) {
+        val intent =
+            Intent("$DISTRIBUTOR.$action")
+                .setPackage(kept(context).getString("distributor", null) ?: return)
+                .putExtra("token", token(context))
+                .apply(extras)
+        // Tells the distributor which app it is.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+            context.sendBroadcast(intent, null, options.toBundle())
+        } else {
+            val self = Intent(context, UnifiedPushReceiver::class.java)
+            intent.putExtra("pi", PendingIntent.getBroadcast(context, 0, self, PendingIntent.FLAG_IMMUTABLE))
+            context.sendBroadcast(intent)
+        }
+    }
+}

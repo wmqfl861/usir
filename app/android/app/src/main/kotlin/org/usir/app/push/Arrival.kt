@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package org.usir.app.push
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.util.Log
+import org.usir.core.Notices
+import java.util.concurrent.Executors
+
+/** For logs: they say neither which room or message a push is about nor where the phone is reached. */
+internal const val TAG = "usir-push"
+
+/**
+ * What happens with a push. The app gets it while it is in front; otherwise the core library
+ * reads the message, without Flutter, and a notification says that there is one.
+ */
+internal object Arrival {
+    /** Android gives a receiver ten seconds, also when it has to wait for others. */
+    private const val READ_WITHIN_MS = 8_000L
+
+    /** One after the other: together they would need the memory of all. */
+    private val queue = Executors.newSingleThreadExecutor()
+
+    /** Takes [push], the encrypted body, and ends [receiver] when it is done with it. */
+    fun take(
+        context: Context,
+        push: ByteArray,
+        receiver: BroadcastReceiver.PendingResult,
+    ) {
+        val until = SystemClock.elapsedRealtime() + READ_WITHIN_MS
+        queue.execute {
+            try {
+                val signal = Notices.signal(context, push)
+                if (signal == null) {
+                    // From before the last login, or not from the push gateway.
+                    Log.i(TAG, "not for this account")
+                } else if (!PushChannel.handToApp(signal)) {
+                    val left = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+                    val notice = Notices.read(context, signal.room, signal.event, left.toInt())
+                    Log.i(TAG, "a message: ${notice.outcome}")
+                    MessageNotice.show(context, signal.room)
+                }
+            } finally {
+                receiver.finish()
+            }
+        }
+    }
+}
+
+/** Google Play services deliver here ([GooglePush]). */
+class GooglePushReceiver : BroadcastReceiver() {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
+        val push = intent.getByteArrayExtra("rawData") ?: return
+        Arrival.take(context.applicationContext, push, goAsync())
+    }
+}
+
+/** The distributor answers and delivers here ([UnifiedPush]). */
+class UnifiedPushReceiver : BroadcastReceiver() {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
+        // Any app can send this. Only the distributor knows the token, and only who knows the
+        // account's registration can make a push that opens.
+        val token = UnifiedPush.token(context) ?: return
+        if (intent.getStringExtra("token") != token) return
+        intent.getStringExtra("id")?.let { UnifiedPush.acknowledge(context, it) }
+        when (intent.action) {
+            "$CONNECTOR.MESSAGE" -> {
+                val push = intent.getByteArrayExtra("bytesMessage") ?: return
+                Arrival.take(context.applicationContext, push, goAsync())
+            }
+            "$CONNECTOR.NEW_ENDPOINT" ->
+                intent.getStringExtra("endpoint")?.let { PushChannel.tellApp("address", "address" to it) }
+            "$CONNECTOR.UNREGISTERED" -> {
+                UnifiedPush.forget(context)
+                PushChannel.tellApp("withdrawn")
+            }
+            "$CONNECTOR.REGISTRATION_FAILED" -> {
+                val reason = intent.getStringExtra("reason")?.takeIf(Regex("[A-Z_]{1,50}")::matches)
+                Log.w(TAG, "the distributor gives out no address: ${reason ?: "no reason"}")
+                PushChannel.tellApp("none")
+            }
+        }
+    }
+
+    private companion object {
+        const val CONNECTOR = "org.unifiedpush.android.connector"
+    }
+}
