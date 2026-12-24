@@ -22,7 +22,7 @@ use usir_types::{MatrixGateway, RoomId, Timestamp};
 use super::*;
 use crate::api::app::NetworkKind;
 use crate::api::chats::{ChatState, ChatSummary, MessagePath, PreviewKind};
-use crate::api::conversation::{Mention, MentionTarget, QuotedMessage, WindowEdge};
+use crate::api::conversation::{Mention, MentionTarget, QuotedMessage, UnprovenReason, WindowEdge};
 use crate::api::reports::{OperatorReport, OperatorReportTarget, ReportReason, ReportsApi};
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::chats::tests::active_chat;

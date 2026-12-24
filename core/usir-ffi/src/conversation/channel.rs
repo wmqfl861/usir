@@ -25,7 +25,7 @@ use usir_core::channels::{self, Channels, Outgoing, OutgoingState, Start};
 use usir_core::content::{names, names_everyone};
 use usir_core::online::{Communities, Connection, InUse, Kept, Modules, Present, QuietRooms, changes_only};
 use usir_store::SqlArchive;
-use usir_types::archive::{Archive, ArchiveChange, Doubt, MessageRecord, Window as Part};
+use usir_types::archive::{Archive, ArchiveChange, MessageRecord, Window as Part};
 use usir_types::error::codes;
 use usir_types::{
     Clock, CommunityRef, ConversationId, ErrorKind, EventId, MessageId, RoomId, Timestamp, UserId, UsirError,
@@ -41,7 +41,7 @@ use crate::api::community::CommunityRole;
 use crate::api::conversation::{
     ConversationState, Draft, GapState, HistoryStart, Mention, MentionTarget, MessageAction, MessageContent,
     MessageSender, MessageView, MuteState, NewContent, NewMessage, NoSendReason, Quote, SendState, TimelineItem,
-    UnprovenReason, WaitReason, WindowStart,
+    WaitReason, WindowStart,
 };
 use crate::communities;
 use crate::core::Core;

@@ -32,8 +32,8 @@ use super::{Backend, draft, not_here};
 use crate::api::chats::ChatAlert;
 use crate::api::conversation::{
     ConversationState, Draft, HistoryStart, MessageAction, MessageContent, MessageSender, MessageView, MuteState,
-    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, UnprovenReason,
-    WaitReason, WindowStart,
+    NewContent, NewMessage, NoSendReason, Quote, RoomAccount, SendState, TimelineItem, TimelineNote, WaitReason,
+    WindowStart,
 };
 use crate::chats::{is_muted, mark};
 use crate::core::{Core, Working};
