@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Files of other servers (``usir_synapse.common.remote_files``): whose allowance counts, how
-long one may take, room on the disk.
+"""Files between servers (``usir_synapse.common.remote_files``): whose allowance counts, how
+long one may take, room on the disk, and the queue of those that are sent.
 
 Synapse's own methods run here, over connections in memory, so these tests also tell whether
 an upgrade changed what the module relies on. ``tests/integration/test_remote_files.py``
@@ -17,15 +17,24 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from synapse.api.errors import RequestSendFailed
 from synapse.api.ratelimiting import Ratelimiter
-from synapse.config.ratelimiting import RatelimitSettings
+from synapse.config.ratelimiting import FederationRatelimitSettings, RatelimitSettings
 from synapse.federation.transport import client as transport_client
 from synapse.http.matrixfederationclient import MatrixFederationHttpClient
-from synapse.logging.context import ContextRequest, LoggingContext, run_in_background
+from synapse.logging.context import (
+    ContextRequest,
+    LoggingContext,
+    PreserveLoggingContext,
+    make_deferred_yieldable,
+    run_in_background,
+)
 from synapse.media import media_repository
 from synapse.module_api.errors import SynapseError
 from synapse.util.async_helpers import Linearizer
 from synapse.util.clock import Clock
+from synapse.util.ratelimitutils import FederationRateLimiter
+from twisted.internet.defer import Deferred
 from twisted.internet.error import ConnectionLost
 from twisted.internet.testing import MemoryReactorClock, StringTransport
 from twisted.python.failure import Failure
@@ -33,7 +42,15 @@ from twisted.web._newclient import HTTP11ClientProtocol, Request
 from twisted.web.http_headers import Headers
 
 from usir_synapse.common import remote_files
-from usir_synapse.common.remote_files import AT_ONCE, LOOK_EVERY, METHODS, READ_S, ROOM, RemoteFiles
+from usir_synapse.common.remote_files import (
+    AT_ONCE,
+    LOOK_EVERY,
+    METHODS,
+    READ_S,
+    ROOM,
+    SENT_AT_ONCE,
+    RemoteFiles,
+)
 
 MB = 1024 * 1024
 ALICE, BOB = "@alice:hs1.usir.test", "@bob:hs1.usir.test"
@@ -58,6 +75,8 @@ class Fetch:
         self.outcome: Any = None
         #: Set once Synapse asks the other server for it.
         self.connection: HTTP11ClientProtocol | None = None
+        #: What Synapse waits for when the other server takes its time to answer at all.
+        self.silence: Deferred[None] | None = None
 
     def answer(self) -> Any:
         """The other server's headers."""
@@ -101,6 +120,28 @@ class Fetch:
         """The status the app gets for it."""
         return self.outcome.code if isinstance(self.outcome, SynapseError) else None
 
+    @property
+    def timed_out(self) -> bool:
+        return isinstance(self.outcome, RequestSendFailed)
+
+
+def request_of(requester: str | None, url: str) -> PreserveLoggingContext:
+    """While Synapse works on this request, which ends some time later."""
+    request = ContextRequest(
+        request_id="GET-1",
+        ip_address=ADDRESS,
+        site_tag="8008",
+        requester=requester,
+        authenticated_entity=requester,
+        method="GET",
+        url=url,
+        protocol="1.1",
+        user_agent="",
+    )
+    return PreserveLoggingContext(
+        LoggingContext(name="GET-1", server_name="hs1.usir.test", request=request)
+    )
+
 
 class Server:
     """What Synapse's media repository uses to fetch files, with ``RemoteFiles`` around it."""
@@ -119,7 +160,10 @@ class Server:
         async def send_request(client: Any, request: Any, **_: Any) -> Any:
             # The client itself: so the minute for an answer is what it always was.
             assert client is self.client and client.default_timeout_seconds == MINUTE
-            return self.waiting[request.path].answer()
+            fetch = self.waiting[request.path]
+            if fetch.silence is not None:
+                await make_deferred_yieldable(fetch.silence)
+            return fetch.answer()
 
         monkeypatch.setattr(MatrixFederationHttpClient, "_send_request", send_request)
         monkeypatch.setattr(
@@ -129,30 +173,34 @@ class Server:
             key="rc_remote_media_downloads", per_second=MB, burst_count=ALLOWANCE
         )
         self.allowance = Ratelimiter(store=None, clock=clock, cfg=settings)  # type: ignore[arg-type]
-        hs = SimpleNamespace(
+        limits = FederationRatelimitSettings(reject_limit=1000)  # baseline.yaml
+        requests = FederationRateLimiter("hs1.usir.test", clock, limits)
+        self.hs = SimpleNamespace(
+            hostname="hs1.usir.test",
             get_federation_http_client=lambda: self.client,
+            get_federation_ratelimiter=lambda: requests,
             get_clock=lambda: clock,
-            config=SimpleNamespace(media=SimpleNamespace(media_store_path="/data/media_store")),
+            config=SimpleNamespace(
+                media=SimpleNamespace(media_store_path="/data/media_store"),
+                ratelimiting=SimpleNamespace(rc_federation=limits),
+            ),
         )
-        RemoteFiles(SimpleNamespace(api=SimpleNamespace(_hs=hs))).install()  # type: ignore[arg-type]
+        RemoteFiles(SimpleNamespace(api=SimpleNamespace(_hs=self.hs))).install()  # type: ignore[arg-type]
 
-    def fetch(self, account: str | None, size: int = MB, counted_by: str = ADDRESS) -> Fetch:
+    def fetch(
+        self,
+        account: str | None,
+        size: int = MB,
+        counted_by: str = ADDRESS,
+        silent: bool = False,
+    ) -> Fetch:
         """As the media repository does it for a request of this account."""
         fetch = Fetch(self.method == "federation_get_file", size)
+        if silent:
+            fetch.silence = Deferred()
         path = f"/file/{len(self.waiting)}"
         self.waiting[path] = fetch
-        request = ContextRequest(
-            request_id="GET-1",
-            ip_address=ADDRESS,
-            site_tag="8008",
-            requester=account,
-            authenticated_entity=account,
-            method="GET",
-            url="/",
-            protocol="1.1",
-            user_agent="",
-        )
-        with LoggingContext(name="GET-1", server_name="hs1.usir.test", request=request):
+        with request_of(account, "/"):
             done = run_in_background(
                 getattr(self.client, self.method),
                 "hs2.usir.test",
@@ -171,18 +219,27 @@ class Server:
 
     def close(self) -> None:
         """The other server hangs up on what a test left under way."""
-        while left := [fetch for fetch in self.waiting.values() if fetch.outcome is None]:
-            for fetch in left:
-                if fetch.connection is not None:
+        for _ in self.waiting:  # as one ends, one that waited for its turn may start
+            for fetch in self.waiting.values():
+                if fetch.silence is not None and not fetch.silence.called:
+                    fetch.silence.callback(None)
+                if fetch.outcome is None and fetch.connection is not None:
                     fetch.connection.connectionLost(Failure(ConnectionLost()))
             self.reactor.advance(0)
 
 
 @pytest.fixture(params=METHODS)
-def server(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
+def server(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> Iterator[Server]:
     server = Server(monkeypatch, request.param)
     yield server
     server.close()
+    # Synapse complains there when a request's log context gets mixed up with another's.
+    complaints = [r.getMessage() for r in caplog.records if r.name == "synapse.logging.context"]
+    assert complaints == []
 
 
 def test_a_file_arrives(server: Server) -> None:
@@ -251,7 +308,61 @@ def test_a_dead_connection_is_noticed_after_a_minute(server: Server) -> None:
     server.reactor.advance(MINUTE - 1)
     assert fetch.outcome is None
     server.reactor.advance(1)
-    assert type(fetch.outcome).__name__ == "RequestSendFailed"
+    assert fetch.timed_out
+
+
+def test_slow_files_do_not_hold_up_the_others(server: Server) -> None:
+    """Whoever opens a channel with a few of them still sees its pictures."""
+
+    def a_minute(files: list[Fetch]) -> None:
+        for _ in range(2):
+            server.reactor.advance(MINUTE / 2)
+            for file in files:
+                file.send(500)
+
+    def slow_files() -> list[Fetch]:
+        files = [server.fetch(ALICE, 5000) for _ in range(AT_ONCE)]
+        for file in files:
+            file.start()
+        return files
+
+    first = slow_files()
+    picture = server.fetch(ALICE)
+    assert picture.connection is None
+    a_minute(first)
+    picture.send_all()
+    assert picture.arrived
+    # So many go on after their minute, and not more.
+    others = slow_files()
+    a_minute(first + others)
+    assert all(file.timed_out for file in others)
+    for _ in range(3):
+        a_minute(first)
+    for file in first:
+        file.finish()
+        assert file.arrived
+    # There is room again.
+    more = slow_files()
+    for _ in range(5):
+        a_minute(more)
+    for file in more:
+        file.finish()
+        assert file.arrived
+
+
+def test_a_silent_server_does_not_hold_up_the_others(server: Server) -> None:
+    files = [server.fetch(ALICE, silent=True) for _ in range(2 * AT_ONCE)]
+    picture = server.fetch(ALICE)
+    server.reactor.advance(MINUTE)
+    server.reactor.advance(MINUTE)
+    picture.send_all()
+    assert picture.arrived
+    # It answers at last: those that were given up are not read.
+    for file in files:
+        assert file.silence is not None
+        file.silence.callback(None)
+    server.reactor.advance(0)
+    assert [file.timed_out for file in files] == [False] * AT_ONCE + [True] * AT_ONCE
 
 
 def test_a_file_that_does_not_come_to_an_end(server: Server) -> None:
@@ -264,7 +375,7 @@ def test_a_file_that_does_not_come_to_an_end(server: Server) -> None:
         server.reactor.advance(MINUTE / 4)
         waited += MINUTE / 4
     assert waited == READ_S
-    assert type(fetch.outcome).__name__ == "RequestSendFailed"
+    assert fetch.timed_out
 
 
 # -- room on the disk ------------------------------------------------------------------------
@@ -293,6 +404,29 @@ def test_a_file_stops_when_the_room_is_gone(server: Server) -> None:
         fetch.send(MB)
     assert fetch.refused == 429
     assert len(fetch.stream.getvalue()) < LOOK_EVERY
+
+
+# -- files that are sent ---------------------------------------------------------------------
+
+
+def test_files_that_are_sent_have_a_queue_of_their_own(server: Server) -> None:
+    """Synapse works on three requests of another server at a time, and a file takes long."""
+    queue = server.hs.get_federation_ratelimiter()
+
+    def asked(url: str) -> tuple[Any, Any]:
+        with request_of(None, url):
+            turn = queue.ratelimit("hs2.usir.test")
+            return turn, turn.__enter__()
+
+    files = [asked(f"/_matrix/federation/v1/media/download/{n}") for n in range(SENT_AT_ONCE)]
+    files.append(asked("/_matrix/federation/v1/media/thumbnail/1?width=96&height=96"))
+    others = [asked("/_matrix/federation/v1/user/keys/query") for _ in range(4)]
+    server.reactor.advance(1)  # more than ten in a second wait half a second first
+    assert [begun.called for _, begun in files] == [True] * SENT_AT_ONCE + [False]
+    assert [begun.called for _, begun in others] == [True] * 3 + [False]
+    files[0][0].__exit__(None, None, None)  # it is sent
+    server.reactor.advance(1)
+    assert files[-1][1].called and not others[-1][1].called
 
 
 # -- the log ---------------------------------------------------------------------------------

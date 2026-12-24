@@ -132,7 +132,9 @@ rc_message: {per_second: 2, burst_count: 400}
 # logged in again within 40 seconds, the other server fetched each new device
 # list at once, up to 86 requests in flight; with the default three of its ten
 # joins failed (verification 14, finding 5). Only the queue is longer: a waiting
-# request takes little memory, and the work still runs three at a time.
+# request takes little memory, and the work still runs three at a time. Files that
+# the other server fetches are not among the three: they take as long as the line
+# needs, and wait in a queue of their own (usir_synapse/common/remote_files.py).
 rc_federation: {reject_limit: 1000}
 # rc_room_creation keeps the default: ordinary accounts can only create DM
 # rooms, and the service account is exempt.
