@@ -81,30 +81,36 @@ impl Online {
     /// modules end before `work` does; that stops where it is then. When
     /// `work` fails because the server says that the login is over, it is over
     /// here as well.
-    pub async fn with<T, F>(&self, work: impl FnOnce(Modules) -> F) -> Result<T>
+    ///
+    /// What this gives does not hold on to the app: a task that goes on by
+    /// itself ends when the app closes.
+    pub fn with<T, F, W>(&self, work: W) -> impl Future<Output = Result<T>> + use<T, F, W>
     where
         F: Future<Output = Result<T>>,
+        W: FnOnce(Modules) -> F,
     {
-        let mut view = self.view();
-        let modules = loop {
-            match view.now() {
-                Some(Present::AtWork(modules)) => break modules,
-                Some(_) if view.is_logged_in() => return Err(UsirError::closed("everything rests")),
-                Some(_) => return Err(UsirError::no_session()),
-                None if view.changed().await => {}
-                None => return Err(closing()),
+        let (mut view, account) = (self.view(), self.account.clone());
+        async move {
+            let modules = loop {
+                match view.now() {
+                    Some(Present::AtWork(modules)) => break modules,
+                    Some(_) if view.is_logged_in() => return Err(UsirError::closed("everything rests")),
+                    Some(_) => return Err(UsirError::no_session()),
+                    None if view.changed().await => {}
+                    None => return Err(closing()),
+                }
+            };
+            let device = modules.login.device_id.clone();
+            let done = tokio::select! {
+                biased;
+                done = work(modules) => done,
+                _ = view.modules.changed() => Err(UsirError::closed("what works for the account has ended")),
+            };
+            if let Err(refusal) = &done {
+                account.refused(&device, refusal).await;
             }
-        };
-        let device = modules.login.device_id.clone();
-        let done = tokio::select! {
-            biased;
-            done = work(modules) => done,
-            _ = view.modules.changed() => Err(UsirError::closed("what works for the account has ended")),
-        };
-        if let Err(refusal) = &done {
-            self.account.refused(&device, refusal).await;
+            done
         }
-        done
     }
 
     /// Follows something of the account for as long as the app is open,

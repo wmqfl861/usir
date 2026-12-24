@@ -25,7 +25,7 @@ use crate::test_phone::BOB;
 impl App {
     /// The app on a phone of the account with that address, connected, once
     /// it is set up who the account is.
-    async fn set_up(world: &World, email: &str) -> Self {
+    pub(super) async fn set_up(world: &World, email: &str) -> Self {
         Self::set_up_with_recovery(world, email).await.0
     }
 
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// What works for the account now.
-    async fn modules(&self) -> Modules {
+    pub(super) async fn modules(&self) -> Modules {
         self.online.with(|modules| async { Ok(modules) }).await.unwrap()
     }
 
@@ -115,7 +115,7 @@ impl Chats {
 }
 
 /// Lets time go by until `so`.
-async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
+pub(super) async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
     for _ in 0..2000 {
         if so().await {
             return;
@@ -126,8 +126,8 @@ async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn() -> F) {
 }
 
 /// A step of the time that goes by.
-const TENTH: Duration = Duration::from_millis(100);
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const TENTH: Duration = Duration::from_millis(100);
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 
 async fn time_goes_by(world: &World, step: Duration) {
     world.clock.advance(step);
@@ -136,7 +136,7 @@ async fn time_goes_by(world: &World, step: Duration) {
 
 /// Lets time go by in such steps until `call` is done, and gives how long
 /// that took.
-async fn takes<T>(world: &World, step: Duration, call: impl Future<Output = T>) -> (T, Duration) {
+pub(super) async fn takes<T>(world: &World, step: Duration, call: impl Future<Output = T>) -> (T, Duration) {
     let before = world.clock.now();
     let time = async {
         loop {
@@ -247,7 +247,7 @@ async fn two_accounts_chat_with_each_other() {
 }
 
 impl App {
-    async fn create_community(&self) -> CommunityRef {
+    pub(super) async fn create_community(&self) -> CommunityRef {
         let new = NewCommunity {
             name: "Book club".to_owned(),
             description: None,

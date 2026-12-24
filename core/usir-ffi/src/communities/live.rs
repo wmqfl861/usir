@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the app sees of the communities: how they are now, and again
+//! whenever something of it changes, whoever logs in and out.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::ready;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::stream::{BoxStream, once, unfold};
+use futures::{FutureExt, StreamExt};
+use usir_community::{Engine, KeptCommunities, Update};
+use usir_core::online::{Communities, Kept, Present};
+use usir_types::{Clock, CommunityRef, RoomId, Timestamp};
+
+use crate::api::communities::CommunityListDiff;
+use crate::api::community::{
+    ApplicationListDiff, BannedAccount, BannedListDiff, CommunityState, CommunityView, JoinApplication, MemberEntry,
+    MemberListDiff, WaitingListDiff, WaitingMember,
+};
+use crate::core::Core;
+use crate::lists::{ListChange, batches};
+
+/// The changes of each of these lists as C1 has them.
+macro_rules! list_diffs {
+    ($($diff:ident: $item:ident),+ $(,)?) => {$(
+        impl From<ListChange<$item>> for $diff {
+            fn from(change: ListChange<$item>) -> Self {
+                match change {
+                    ListChange::Reset { items } => Self::Reset { items },
+                    ListChange::Insert { index, item } => Self::Insert { index, item },
+                    ListChange::Update { index, item } => Self::Update { index, item },
+                    ListChange::Remove { index } => Self::Remove { index },
+                }
+            }
+        }
+    )+};
+}
+
+list_diffs! {
+    CommunityListDiff: CommunityView,
+    MemberListDiff: MemberEntry,
+    ApplicationListDiff: JoinApplication,
+    WaitingListDiff: WaitingMember,
+    BannedListDiff: BannedAccount,
+}
+
+/// How long until an archive is read again that could not be.
+const READ_AGAIN: Duration = Duration::from_secs(10);
+
+/// The communities of whichever account is on this phone, those first that
+/// it is a member of.
+pub(crate) fn list(core: &Core) -> BoxStream<'static, Vec<CommunityListDiff>> {
+    let clock = core.clock.clone();
+    core.online.follow(move |present| {
+        let states = match present {
+            Present::Nothing => once(ready(Vec::new())).boxed(),
+            Present::Kept(kept) => from_archive(kept, &clock, |communities, now| {
+                in_order(communities.communities(now).into_iter().map(Into::into))
+            }),
+            Present::AtWork(modules) => all_of(modules.communities),
+        };
+        batches(states, |view| &view.community_id).boxed()
+    })
+}
+
+/// Reads again only those that have changed.
+fn all_of(communities: Communities) -> BoxStream<'static, Vec<CommunityView>> {
+    let mut views: BTreeMap<RoomId, CommunityView> = BTreeMap::new();
+    at_work(communities, move |engine, news| {
+        match news {
+            None => {
+                let all = engine.communities().into_iter();
+                views = all.map(|view| (view.community.space_id.clone(), view.into())).collect();
+            }
+            Some(updates) => {
+                let changed: BTreeSet<_> = updates.iter().filter_map(changed_one).collect();
+                for space in changed {
+                    match engine.view(space) {
+                        Some(view) => drop(views.insert(space.clone(), view.into())),
+                        None => drop(views.remove(space)),
+                    }
+                }
+            }
+        }
+        Some(in_order(views.values().cloned()))
+    })
+}
+
+/// Those first that the account is a member of, then the others, each by
+/// name.
+fn in_order(views: impl Iterator<Item = CommunityView>) -> Vec<CommunityView> {
+    let mut views: Vec<CommunityView> = views.collect();
+    views.sort_by(|one, other| {
+        let place = |view: &CommunityView| view.state != CommunityState::Member;
+        place(one)
+            .cmp(&place(other))
+            .then_with(|| one.name.cmp(&other.name))
+            .then_with(|| one.community_id.cmp(&other.community_id))
+    });
+    views
+}
+
+/// One community: `opened` is how it was when the app opened it. Once it goes
+/// off the list the account is out of it, and nothing more comes.
+pub(crate) fn view(core: &Core, community: &CommunityRef, opened: CommunityView) -> BoxStream<'static, CommunityView> {
+    // Nothing is left of it after the last one.
+    let shown = Some((one(core, community), opened, true));
+    unfold(shown, |shown| async {
+        let (mut views, last, is_first) = shown?;
+        loop {
+            match views.next().await? {
+                Some(now) if is_first || now != last => return Some((now.clone(), Some((views, now, false)))),
+                Some(_) => {}
+                None => return Some((out_of(last), None)),
+            }
+        }
+    })
+    .boxed()
+}
+
+/// How a community shows of which there is nothing any more.
+fn out_of(view: CommunityView) -> CommunityView {
+    CommunityView {
+        link: None,
+        state: CommunityState::Left,
+        invited_by: None,
+        since_ms: None,
+        reason: None,
+        mute: None,
+        actions: Vec::new(),
+        applications: 0,
+        ..view
+    }
+}
+
+/// One community as the list has it now, if it does.
+pub(crate) async fn known(core: &Core, community: &CommunityRef) -> Option<CommunityView> {
+    one(core, community).next().await.flatten()
+}
+
+/// One community of the list; `None` while it is not in it.
+pub(super) fn one(core: &Core, community: &CommunityRef) -> BoxStream<'static, Option<CommunityView>> {
+    let (space, clock) = (community.space_id.clone(), core.clock.clone());
+    core.online.follow(move |present| {
+        let space = space.clone();
+        match present {
+            Present::Nothing => once(ready(None)).boxed(),
+            Present::Kept(kept) => from_archive(kept, &clock, move |communities, now| {
+                communities.view(&space, now).map(Into::into)
+            }),
+            Present::AtWork(modules) => of_one(modules.communities, space, |engine, space| {
+                engine.view(space).map(Into::into)
+            }),
+        }
+    })
+}
+
+/// Has the phone ask for as long as this goes on whether the server of the
+/// community answers, which its view then says.
+pub(crate) fn watch_server(core: &Core, community: &CommunityRef) -> impl Future<Output = ()> + Send + use<> {
+    let space = community.space_id.clone();
+    let watching = core.online.follow(move |present| {
+        let space = space.clone();
+        let watching = async move {
+            if let Present::AtWork(modules) = present {
+                modules.communities.watch_server(&space).await;
+            }
+        };
+        watching.into_stream()
+    });
+    watching.collect()
+}
+
+/// The members of one community, as the user may see them.
+pub(crate) fn members(core: &Core, community: &CommunityRef) -> BoxStream<'static, Vec<MemberListDiff>> {
+    people(
+        core,
+        community,
+        Engine::members,
+        KeptCommunities::members,
+        |one: &MemberEntry| &one.handle,
+    )
+}
+
+/// The applications to one community that the user may review.
+pub(crate) fn applications(core: &Core, community: &CommunityRef) -> BoxStream<'static, Vec<ApplicationListDiff>> {
+    people(
+        core,
+        community,
+        Engine::applications,
+        nobody,
+        |one: &JoinApplication| &one.user_id,
+    )
+}
+
+/// Who waits for the invitations to its channels.
+pub(crate) fn waiting(core: &Core, community: &CommunityRef) -> BoxStream<'static, Vec<WaitingListDiff>> {
+    people(core, community, Engine::waiting, nobody, |one: &WaitingMember| {
+        &one.user_id
+    })
+}
+
+/// Who is banned from it.
+pub(crate) fn banned(core: &Core, community: &CommunityRef) -> BoxStream<'static, Vec<BannedListDiff>> {
+    people(core, community, Engine::banned, nobody, |one: &BannedAccount| {
+        &one.user_id
+    })
+}
+
+/// What only the owner and the admins see, who have to be logged in for it.
+fn nobody<P>(_: &KeptCommunities, _: &RoomId, _: Timestamp) -> Option<Vec<P>> {
+    None
+}
+
+/// A list of people in one community, which the engine gives, or what the
+/// phone has kept: nobody for a community that is not in the list.
+fn people<P, T, D>(
+    core: &Core,
+    community: &CommunityRef,
+    of: fn(&Engine, &RoomId) -> Option<Vec<P>>,
+    kept: fn(&KeptCommunities, &RoomId, Timestamp) -> Option<Vec<P>>,
+    key: fn(&T) -> &str,
+) -> BoxStream<'static, Vec<D>>
+where
+    P: 'static,
+    T: From<P> + Clone + PartialEq + Send + 'static,
+    D: From<ListChange<T>> + Send + 'static,
+{
+    let (space, clock) = (community.space_id.clone(), core.clock.clone());
+    let shown = |people: Option<Vec<P>>| people.into_iter().flatten().map(T::from).collect::<Vec<T>>();
+    core.online.follow(move |present| {
+        let space = space.clone();
+        let states = match present {
+            Present::Nothing => once(ready(Vec::new())).boxed(),
+            Present::Kept(archive) => from_archive(archive, &clock, move |communities, now| {
+                shown(kept(communities, &space, now))
+            }),
+            Present::AtWork(modules) => of_one(modules.communities, space, move |engine, space| {
+                shown(of(engine, space))
+            }),
+        };
+        batches(states, key).boxed()
+    })
+}
+
+/// What `read` finds of one community, now and whenever that has changed.
+fn of_one<T: Send + 'static>(
+    communities: Communities,
+    space: RoomId,
+    read: impl Fn(&Engine, &RoomId) -> T + Send + 'static,
+) -> BoxStream<'static, T> {
+    at_work(communities, move |engine, news| {
+        let concerns = |updates: &[Update]| updates.iter().filter_map(changed_one).any(|changed| *changed == space);
+        news.is_none_or(concerns).then(|| read(engine, &space))
+    })
+}
+
+/// The community that `update` says has changed.
+fn changed_one(update: &Update) -> Option<&RoomId> {
+    match update {
+        Update::Changed(space) => Some(space),
+        Update::Pinned(_) | Update::Reports(_) | Update::Alert { .. } => None,
+    }
+}
+
+/// What `read` finds in the engine: first without any news, and then with all
+/// that comes, unless it is `None`.
+fn at_work<T: Send + 'static>(
+    communities: Communities,
+    read: impl FnMut(&Engine, Option<&[Update]>) -> Option<T> + Send + 'static,
+) -> BoxStream<'static, T> {
+    // From here on, so that nothing is missed.
+    let updates = communities.updates();
+    let states = unfold(
+        (communities, updates, None, read),
+        |(communities, mut updates, engine, mut read)| async {
+            let (mut engine, mut news) = (engine, None);
+            loop {
+                match &engine {
+                    Some(_) => news = Some(updates.next().await?),
+                    None => engine = Some(communities.engine().await),
+                }
+                // It only reads: nothing is due after that.
+                if let Some(item) = engine.as_ref().and_then(|engine| read(engine, news.as_deref())) {
+                    return Some((item, (communities, updates, engine, read)));
+                }
+            }
+        },
+    );
+    states.boxed()
+}
+
+/// What `read` finds in an archive that nobody is at work with, once.
+fn from_archive<T: Send + 'static>(
+    kept: Kept,
+    clock: &Arc<dyn Clock>,
+    read: impl FnOnce(&KeptCommunities, Timestamp) -> T + Send + 'static,
+) -> BoxStream<'static, T> {
+    let clock = clock.clone();
+    once(async move {
+        let communities = loop {
+            match KeptCommunities::read(&*kept.archive, kept.user_id.clone()).await {
+                Ok(communities) => break communities,
+                Err(_) => clock.sleep(READ_AGAIN).await,
+            }
+        };
+        read(&communities, clock.now())
+    })
+    .boxed()
+}
