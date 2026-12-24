@@ -8,7 +8,7 @@
 use futures::StreamExt;
 use futures::stream::pending;
 use usir_community::Role;
-use usir_core::online::{Connection, Place, Present};
+use usir_core::online::{Connection, Place};
 use usir_dm::engine::{ChatState, StartChat};
 use usir_dm::view::{self, ChatView};
 use usir_security::provider::SetUp;
