@@ -19,6 +19,7 @@ mod notices;
 mod own_server;
 mod present;
 mod rest;
+mod set_up;
 mod signals;
 mod syncing;
 #[cfg(test)]

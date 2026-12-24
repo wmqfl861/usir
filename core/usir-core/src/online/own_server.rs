@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::ready;
 use futures::stream::{BoxStream, once, unfold};
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 use usir_store::SqlArchive;
 use usir_types::archive::Mutation;
 use usir_types::clock::timeout;
@@ -20,6 +20,7 @@ use usir_types::{Archive, Clock, Result, UsirError};
 
 use super::Online;
 use super::present::{Present, changes_only};
+use super::set_up::Contact;
 use crate::account::{Account, Login};
 
 /// Where it is in the archive.
@@ -64,18 +65,17 @@ pub(super) async fn last_known(archive: &SqlArchive) -> Option<ServerInfo> {
 }
 
 /// Asks the server of `login` when it is time to, each time that it turns out
-/// to be `there`, and tells `says`.
+/// to be there, and tells `says`.
 pub(super) async fn keep_up(
     login: Login,
     archive: Arc<SqlArchive>,
     says: watch::Sender<Option<ServerInfo>>,
-    there: Arc<Notify>,
+    mut contact: watch::Receiver<Contact>,
     account: Account,
     clock: Arc<dyn Clock>,
 ) {
     let mut due = clock.now();
-    loop {
-        there.notified().await;
+    while contact.changed().await.is_ok() {
         if clock.now() < due {
             continue;
         }
