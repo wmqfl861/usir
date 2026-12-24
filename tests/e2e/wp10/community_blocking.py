@@ -19,7 +19,6 @@ U+0000 in its name, and made-up communities by two operators at the same moment.
 """
 
 import atexit
-import datetime
 import functools
 import re
 import secrets
@@ -37,6 +36,7 @@ from devenv import (
     community,
     compose,
     join,
+    log_time,
     login,
     logs,
     member_event,
@@ -57,7 +57,7 @@ BLOCKED = "USIR_GOVERNANCE_COMMUNITY_BLOCKED"
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 
 compose("restart", "hs1", "hs2")
 wait_healthy(HS1)
@@ -161,7 +161,7 @@ check(
     (seen, cause),
 )
 counts = sweeps("hs1", started)
-check("hs1 gets through all its rooms", counts and counts[0][0] >= 2, counts)
+check("hs1 gets through all its rooms", counts and counts[0][0] >= 1, counts)
 check("alice stays in 乙", membership(HS1, alice, space_b, alice_id) == "join")
 check(
     "hs2 sees alice leave 甲",

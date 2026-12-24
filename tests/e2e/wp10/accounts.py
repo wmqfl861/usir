@@ -19,7 +19,6 @@ Neither the note nor what she is told reaches hs1's log.
 """
 
 import atexit
-import datetime
 import sys
 import time
 
@@ -30,6 +29,7 @@ from devenv import (
     admin_session,
     compose,
     end_appeal_period,
+    log_time,
     login,
     logs,
     need,
@@ -44,7 +44,7 @@ APPEAL = "governance.appeal_period_days"
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 
 compose("restart", "hs1")
 wait_healthy(HS1)

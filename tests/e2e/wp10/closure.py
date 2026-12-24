@@ -31,7 +31,6 @@ goes on. Nobody else knows it of the other one: it is frozen with all its days o
 and hs1's operator gives it back again.
 """
 
-import datetime
 import re
 import sys
 import time
@@ -49,6 +48,7 @@ from devenv import (
     end_appeal_period,
     end_closure,
     join,
+    log_time,
     login,
     logs,
     membership,
@@ -73,7 +73,7 @@ DAY_MS = 86_400_000
 
 results = Results()
 check = results.check
-started = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+started = log_time()
 
 compose("restart", "hs1", "hs2")
 wait_healthy(HS1)
