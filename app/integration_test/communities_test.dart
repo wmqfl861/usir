@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Two people with an account on two servers of the development environment
-// (tools/dev/env.sh up) meet in a community, each with the app on a real core
-// library of its own: the same scenarios as in
+// Two people with accounts on two servers of the development environment
+// (tools/dev/env.sh up) meet in communities, each with the app on a real core
+// library of their own: the same scenarios as in
 // test/features/communities/scenario_test.dart.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it.
@@ -13,9 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/community.dart';
+import 'package:usir_app/shell/usir_shell.dart';
 
+import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
-import '../test/scenarios/open_community.dart';
 import '../test/support/clipboard.dart';
 import '../test/support/core_harness.dart';
 import '../test/support/dev_server.dart';
@@ -27,25 +29,59 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadHostCore);
 
-  testWidgets('people meet in a community that anybody can join', (
-    tester,
-  ) async {
+  testWidgets('people from two servers meet in communities', (tester) async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final name = '周末爬山 $now';
     watchClipboard(tester);
 
-    await _signUp(tester, 'owner$now', devServer);
-    await makeOpenCommunity(tester, name: name);
+    // Anybody can join the first one.
+    final hiking = '周末爬山 $now';
+    final owner = await _signUp(tester, 'owner$now', devServer);
+    await makeCommunity(tester, name: hiking, mode: JoinMode.open);
     await copyCommunityLink(tester);
 
-    await tester.pumpWidget(const SizedBox());
-    await _signUp(tester, 'guest$now', _otherServer);
-    await joinByLink(tester, name: name, asksFirst: true);
+    final guest = await _signUp(tester, 'guest$now', _otherServer);
+    await joinByLink(tester, name: hiking, asksFirst: true);
+    await takeNickname(tester, nickname: '小本');
+
+    await _show(tester, owner);
+    await enterCommunity(tester, name: hiking, mode: JoinMode.open);
+    await findMember(tester, nickname: '小本');
+
+    // The owner lets people into the second one.
+    final reading = '读书会 $now';
+    const question = '为什么想加入？';
+    const answer = '喜欢读科幻';
+    await _show(tester, owner);
+    await makeCommunity(tester, name: reading, mode: JoinMode.approval);
+    await askApplicants(tester, question: question);
+    await copyCommunityLink(tester);
+
+    await _show(tester, guest);
+    await applyByLink(
+      tester,
+      name: reading,
+      question: question,
+      answer: answer,
+      asksFirst: true,
+    );
+
+    await _show(tester, owner);
+    await approveApplicant(tester, name: reading, answer: answer);
+
+    await _show(tester, guest);
+    await enterCommunity(tester, name: reading, mode: JoinMode.approval);
   });
 }
 
-/// Starts the app for somebody new, who signs up on [server].
+/// Shows the app of the one with [core], from the tabs on.
+Future<void> _show(WidgetTester tester, UsirApp core) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
+}
+
+/// Starts the app of somebody new, who signs up on [server].
 Future<UsirApp> _signUp(WidgetTester tester, String who, String server) async {
+  await tester.pumpWidget(const SizedBox());
   final core = (await tester.runAsync(_open))!;
   final address = '$who@example.org';
   await emailSignUp(
@@ -54,7 +90,7 @@ Future<UsirApp> _signUp(WidgetTester tester, String who, String server) async {
     server: server,
     address: address,
     code: () => codeFromMail(address),
-    isWhole: false,
+    keepsRecoveryKey: false,
   );
   return core;
 }

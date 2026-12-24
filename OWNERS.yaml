@@ -475,6 +475,12 @@ paths:
     note: 冲突时在最新的主干上重新生成，不手工合并
   - pattern: app/lib/platform/
     owner: wp9
+  - pattern: app/integration_test/communities_test.dart
+    owner: wp8
+    note: 两个人在两台服务器上的社群里碰头；由 tests/e2e/wp8/app.sh 跑
+  - pattern: app/test/scenarios/communities.dart
+    owner: wp8
+    note: 社群的场景，对着 Mock 核心和真实的核心库都跑
   - pattern: app/integration_test/https_test.dart
     owner: wp9
     note: 模拟器上经核心库连 HTTPS 服务器；这个目录里没有另列的测试归 app/

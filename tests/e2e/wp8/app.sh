@@ -7,7 +7,8 @@
 #
 # Runs app/integration_test/communities_test.dart on the device that Flutter
 # has for tests, which needs no screen: they sign up on hs1 and hs2 of the
-# development environment and meet in a community.
+# development environment, meet in a community that anybody can join, and one
+# lets the other into a second one.
 #
 # Needs the environment (tools/dev/env.sh up), Flutter and the core library
 # for this machine (`cargo build -p usir-ffi` in core/, or USIR_FFI_LIBRARY).
