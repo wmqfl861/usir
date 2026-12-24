@@ -23,7 +23,7 @@ pub(super) struct Session {
 }
 
 impl Session {
-    fn of(state: &State) -> Option<Self> {
+    pub(super) fn of(state: &State) -> Option<Self> {
         Some(Self {
             user_id: state.account.as_ref()?.user_id.clone(),
             login: state.login.clone()?,
@@ -64,8 +64,8 @@ pub(super) struct Signals {
     account: watch::Receiver<State>,
     lifecycle: watch::Receiver<LifecycleState>,
     network: watch::Receiver<NetworkState>,
-    /// Whether everything is to rest.
-    rests: watch::Receiver<bool>,
+    /// For how many everything is to rest.
+    rest_for: watch::Receiver<usize>,
     /// Whether the app is open.
     open: watch::Receiver<bool>,
     /// [`Self::change`] has seen one.
@@ -78,7 +78,7 @@ impl Signals {
             account: account.states(),
             lifecycle: host.lifecycle(),
             network: host.network(),
-            rests: resting.is_wanted(),
+            rest_for: resting.wanted(),
             open: open.subscribe(),
             changed: false,
         }
@@ -108,7 +108,7 @@ impl Signals {
             Stand::Over
         } else if lifecycle == LifecycleState::Suspending {
             Stand::Suspended
-        } else if *self.rests.borrow() {
+        } else if *self.rest_for.borrow() > 0 {
             Stand::Resting
         } else if !self.has_network() {
             Stand::NoNetwork
@@ -136,7 +136,7 @@ impl Signals {
             _ = self.account.wait_for(|state| !state.is_logged_in_as(device)) => {}
             Ok(()) = self.lifecycle.changed() => {}
             Ok(()) = self.network.changed() => {}
-            Ok(()) = self.rests.changed() => {}
+            Ok(()) = self.rest_for.changed() => {}
         }
         self.changed = true;
     }

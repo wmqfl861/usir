@@ -62,7 +62,7 @@ impl App {
         self.online.with(|modules| async { Ok(modules) }).await.unwrap()
     }
 
-    async fn is_at_work(&self) -> bool {
+    pub(super) async fn is_at_work(&self) -> bool {
         matches!(self.online.present().await.unwrap(), Present::AtWork(_))
     }
 
@@ -136,7 +136,7 @@ pub(super) async fn in_time<F: Future<Output = bool>>(world: &World, so: impl Fn
 pub(super) const TENTH: Duration = Duration::from_millis(100);
 pub(super) const SECOND: Duration = Duration::from_secs(1);
 
-async fn time_goes_by(world: &World, step: Duration) {
+pub(super) async fn time_goes_by(world: &World, step: Duration) {
     world.clock.advance(step);
     SystemClock.sleep(Duration::from_millis(5)).await;
 }
@@ -635,6 +635,7 @@ async fn everything_rests_and_goes_on() {
     let rest = bob.online.rest();
     let (stopped, _) = takes(&world, TENTH, rest.stop()).await;
     stopped.unwrap();
+    rest.stop().await.unwrap();
     assert!(!bob.is_at_work().await);
     let refused = bob.online.with(|_| async { Ok(()) }).await.unwrap_err();
     assert_eq!(refused.code, error::codes::CLOSED);

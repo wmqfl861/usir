@@ -121,7 +121,7 @@ impl KeyBackup {
         if !key.is_in(file.front()) {
             return Ok(false);
         }
-        file.check().await?;
+        file.check(|_| Ok(())).await?;
         self.inner.account.key_is_backed_up(user_id).await?;
         Ok(true)
     }
