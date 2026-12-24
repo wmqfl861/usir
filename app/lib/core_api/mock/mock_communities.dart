@@ -110,6 +110,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       joinQuestion: view.joinMode == JoinMode.approval
           ? view.settings?.joinQuestion
           : null,
+      dissolvesAtMs: community.dissolvesAtMs,
     );
   }
 
@@ -184,13 +185,14 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     if (community == null) {
       final preview = previews[communityId];
       if (preview == null) throw MockCommunityErrors.notFound;
-      if (preview.joinMode != JoinMode.open) {
+      if (preview.joinMode != JoinMode.open || preview.dissolvesAtMs != null) {
         throw MockCommunityErrors.forbidden;
       }
       _follow(_found(preview, const CommunityState.member()));
       return;
     }
     final view = community.current;
+    final dissolvesAtMs = _dissolvesAtMs(community);
     switch (view.state) {
       case CommunityState_Member():
         return;
@@ -204,7 +206,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
           CommunityState_JoinUndone() ||
           CommunityState_Rejected() ||
           CommunityState_Removed():
-        if (view.joinMode != JoinMode.open) {
+        if (view.joinMode != JoinMode.open || dissolvesAtMs != null) {
           throw MockCommunityErrors.forbidden;
         }
       case CommunityState_Applied() || CommunityState_Banned():
@@ -216,6 +218,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       state: const CommunityState.member(),
       sinceMs: () => null,
       reason: () => null,
+      dissolvesAtMs: () => dissolvesAtMs,
       channels: view.channels.isEmpty
           ? _defaultChannels(communityId, joined: true)
           : [
@@ -232,9 +235,14 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         view.joinMode ?? JoinMode.open,
         uploaders: view.settings?.fileUploaders ?? FileUploaders.members,
         muted: view.hints.contains(const CommunityHint.mutedAll()),
+        closing: dissolvesAtMs != null,
       ),
     );
   }
+
+  /// When [community] will be dissolved, while an operator is closing it.
+  int? _dissolvesAtMs(MockCommunity community) =>
+      community.dissolvesAtMs ?? previews[community.id]?.dissolvesAtMs;
 
   @override
   Future<void> applyToCommunity({
@@ -247,7 +255,8 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     if (community == null) {
       final preview = previews[communityId];
       if (preview == null) throw MockCommunityErrors.notFound;
-      if (preview.joinMode != JoinMode.approval) {
+      if (preview.joinMode != JoinMode.approval ||
+          preview.dissolvesAtMs != null) {
         throw MockCommunityErrors.forbidden;
       }
       answers[communityId] = answer;
@@ -268,7 +277,8 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
           CommunityState_JoinUndone() ||
           CommunityState_Rejected() ||
           CommunityState_Removed():
-        if (view.joinMode != JoinMode.approval) {
+        if (view.joinMode != JoinMode.approval ||
+            _dissolvesAtMs(community) != null) {
           throw MockCommunityErrors.forbidden;
         }
       case CommunityState_Member() ||

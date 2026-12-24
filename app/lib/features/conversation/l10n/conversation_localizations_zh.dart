@@ -737,6 +737,11 @@ class ConversationLocalizationsZh extends ConversationLocalizations {
   }
 
   @override
+  String conversationCommunityClosing(String time) {
+    return '社群正在关闭，$time 解散，不能再发言';
+  }
+
+  @override
   String get conversationNotInChannel => '你不在这个频道里，不能发言';
 
   @override

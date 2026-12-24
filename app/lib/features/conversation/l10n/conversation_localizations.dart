@@ -1251,6 +1251,12 @@ abstract class ConversationLocalizations {
   /// **'你被禁言了，{time} 之后可以发言'**
   String conversationMuted(String time);
 
+  /// In place of the field for writing, while the operator of the server closes the community. The time is when it is dissolved.
+  ///
+  /// In zh, this message translates to:
+  /// **'社群正在关闭，{time} 解散，不能再发言'**
+  String conversationCommunityClosing(String time);
+
   /// In place of the field for writing.
   ///
   /// In zh, this message translates to:

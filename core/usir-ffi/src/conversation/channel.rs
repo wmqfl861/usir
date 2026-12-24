@@ -156,8 +156,10 @@ enum Known {
 /// What the user may do with the messages.
 #[derive(Clone, Copy, Default)]
 struct May {
-    /// Send some, and take their own back.
+    /// Send some.
     send: bool,
+    /// Take their own back.
+    recall: bool,
     /// Report those of others.
     report: bool,
     /// Delete them.
@@ -207,8 +209,14 @@ impl Messages {
     fn look(&self) {
         let community = self.community();
         let actions = community.as_ref().map(|view| &view.actions[..]).unwrap_or_default();
+        let no_send = self.no_send(community.as_ref());
         let may = May {
-            send: self.no_send(community.as_ref()).is_none(),
+            send: no_send.is_none(),
+            recall: match no_send {
+                None => true,
+                Some(NoSendReason::CommunityClosing { .. }) => !community.as_ref().is_some_and(is_muted),
+                Some(_) => false,
+            },
             report: actions.contains(&Action::Report),
             delete: community.as_ref().is_some_and(manages),
         };
@@ -356,7 +364,7 @@ impl Messages {
         [
             (MessageAction::Quote, is_known && is_sent && may.send),
             (MessageAction::Forward, is_known && is_at_work),
-            (MessageAction::Recall, is_there && outgoing && (may.send || !is_sent)),
+            (MessageAction::Recall, is_there && outgoing && (may.recall || !is_sent)),
             (MessageAction::Delete, is_there && !outgoing && may.delete),
             (MessageAction::Report, is_known && !outgoing && may.report),
         ]
@@ -485,9 +493,15 @@ fn state(
     }
 }
 
-/// Whether the user is the owner or an admin.
+/// Whether the user manages it, as the owner or an admin. Nobody does any
+/// more while it is being closed.
 fn manages(community: &CommunityView) -> bool {
-    community.state == CommunityState::Member && community.role.is_admin()
+    community.state == CommunityState::Member && community.role.is_admin() && community.dissolves.is_none()
+}
+
+/// Whether the user is muted, which goes for taking messages back as well.
+fn is_muted(community: &CommunityView) -> bool {
+    community.hints.iter().any(|hint| matches!(hint, Hint::Muted { .. }))
 }
 
 fn channel<'a>(community: &'a CommunityView, key: &str) -> Option<&'a ChannelView> {
@@ -505,6 +519,11 @@ fn no_send(community: &CommunityView, key: &str) -> Option<NoSendReason> {
     else {
         return Some(NoSendReason::NotInChannel);
     };
+    if let Some(dissolves) = community.dissolves {
+        return Some(NoSendReason::CommunityClosing {
+            dissolves_at_ms: dissolves.as_millis(),
+        });
+    }
     let sends = match channel.kind {
         ChannelKind::Announcement => Action::PostAnnouncement,
         ChannelKind::Files => Action::UploadFile,

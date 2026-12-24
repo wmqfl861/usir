@@ -108,6 +108,11 @@ pub struct CommunityPreview {
     /// The join question, at most 500 characters: only while the community
     /// takes applications ([`JoinMode::Approval`]) and has one.
     pub join_question: Option<String>,
+    /// When the community will be dissolved, while the operator of its
+    /// server is closing it (see [`crate::api::community`]): until then
+    /// nobody joins or applies, whatever `join_mode` says, but for somebody
+    /// who was invited before.
+    pub dissolves_at_ms: Option<i64>,
 }
 
 /// What [`CommunitiesApi::create_community`] sends.
@@ -190,7 +195,9 @@ impl CommunitiesApi {
     /// Joins an open community, or accepts an invitation to a community.
     /// Joining a community the account is a member of does nothing. A
     /// removed account may join an open community again; a banned one may
-    /// not. `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
+    /// not. While a community is being closed ([`CommunityPreview`]), it
+    /// lets in only those whom it has invited.
+    /// `USIR_COMMUNITY_LIMIT_EXCEEDED` means that the account is in as
     /// many communities as its server allows or that the community is full;
     /// which of the two, the app cannot tell yet (see the module
     /// documentation). Where the community is on another server the call may
@@ -209,7 +216,8 @@ impl CommunitiesApi {
     /// first. The approver's invitation is accepted on its own. While the
     /// application waits, applying again only replaces the answer; after a
     /// refusal, a withdrawal or a removal it is a new application. A banned
-    /// account may not apply.
+    /// account may not apply, and nobody to a community that is being
+    /// closed.
     pub async fn apply_to_community(&self, community_id: String, answer: Option<String>) -> Result<(), UsirError> {
         let community = communities::named(&community_id)?;
         let apply = |engine: InUse| async move { Ok(((), engine.apply(community, answer.as_deref()).await?)) };

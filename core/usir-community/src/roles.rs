@@ -11,6 +11,9 @@
 //! cannot remove, ban or mute the owner or other admins; only ordinary
 //! members can be muted at all (an owner who wants to mute an admin revokes
 //! the admin first).
+//!
+//! While the operator of the community's server is closing it, all that is
+//! left is to leave, to report and, for the owner, to dissolve it at once.
 
 use serde::{Deserialize, Serialize};
 use usir_types::JoinMode;
@@ -164,11 +167,15 @@ pub struct Situation {
     pub muted: bool,
     /// The community is dissolved: nothing is possible any more.
     pub dissolved: bool,
+    /// The operator of its server is closing it, which they can still take
+    /// back.
+    pub frozen: bool,
 }
 
 /// Whether `role` may take `action` now.
 pub fn allowed(role: Role, action: Action, now: &Situation) -> bool {
-    if now.dissolved {
+    let stays = matches!(action, Action::Leave | Action::Report | Action::Dissolve);
+    if now.dissolved || (now.frozen && !stays) {
         return false;
     }
     match action {
@@ -202,9 +209,10 @@ pub fn allowed(role: Role, action: Action, now: &Situation) -> bool {
 }
 
 /// Whether `actor` may take `action` on `target`. `same_server`: the target's
-/// account is on the community's server (a new owner must be).
-pub fn allowed_on(actor: Role, target: Role, action: MemberAction, same_server: bool, dissolved: bool) -> bool {
-    if dissolved {
+/// account is on the community's server (a new owner must be). `stopped`:
+/// the community is dissolved, or being closed.
+pub fn allowed_on(actor: Role, target: Role, action: MemberAction, same_server: bool, stopped: bool) -> bool {
+    if stopped {
         return false;
     }
     match action {
@@ -234,6 +242,7 @@ mod tests {
             mute_all: false,
             muted: false,
             dissolved: false,
+            frozen: false,
         }
     }
 
@@ -315,6 +324,26 @@ mod tests {
         let gone = Situation { dissolved: true, ..now };
         for action in Action::ALL {
             assert!(!allowed(Role::Owner, action, &gone), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn little_is_left_to_do_while_a_community_is_being_closed() {
+        let frozen = Situation {
+            frozen: true,
+            ..situation()
+        };
+        let left = |role| Action::ALL.into_iter().filter(move |a| allowed(role, *a, &frozen));
+        assert!(left(Role::Owner).eq([Action::Dissolve, Action::Report]));
+        assert!(left(Role::Admin).eq([Action::Report, Action::Leave]));
+        assert!(left(Role::Member).eq([Action::Report, Action::Leave]));
+        // The owner dissolved it at once.
+        let gone = Situation {
+            dissolved: true,
+            ..frozen
+        };
+        for role in [Role::Member, Role::Admin, Role::Owner] {
+            assert!(!Action::ALL.into_iter().any(|action| allowed(role, action, &gone)));
         }
     }
 

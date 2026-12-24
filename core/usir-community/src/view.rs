@@ -127,6 +127,10 @@ pub struct SpaceState {
     pub mute_all: bool,
     /// `org.usir.community.dissolved`: when.
     pub dissolved: Option<Timestamp>,
+    /// `org.usir.community.frozen`: when it will be dissolved, while the
+    /// operator of its server is closing it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<Timestamp>,
     /// `org.usir.community.listing`.
     pub listing: Option<Listing>,
     /// `org.usir.community.join_question`.
@@ -258,6 +262,7 @@ impl SpaceState {
             }
             events::MUTE_ALL => self.mute_all = events::parse_mute_all(c),
             events::DISSOLVED => self.dissolved = events::parse_dissolved(c),
+            events::FROZEN => self.frozen = events::parse_frozen(c),
             events::LISTING => self.listing = events::parse_listing(c),
             events::JOIN_QUESTION => self.join_question = events::parse_join_question(c),
             _ => {}
@@ -413,6 +418,12 @@ impl SpaceState {
             return None;
         }
         self.mutes.get(user).map(|m| m.until).filter(|until| *until > now)
+    }
+
+    /// Whether the owner and the admins can manage it: not once it was
+    /// dissolved, nor while the operator of its server is closing it.
+    pub fn is_running(&self) -> bool {
+        self.dissolved.is_none() && self.frozen.is_none()
     }
 
     /// Whether the channels are end-to-end encrypted: the community asks for
@@ -693,6 +704,10 @@ pub struct CommunityView {
     /// The reason given when the application was turned down or the user
     /// was removed or banned, if any; `None` in every other state.
     pub reason: Option<String>,
+    /// For a member: when the community will be dissolved, while the operator
+    /// of its server is closing it. They can still take that back, and it can
+    /// come a few minutes later than this.
+    pub dissolves: Option<Timestamp>,
     /// The current user's role.
     pub role: Role,
     /// The nickname the user set for this community; `None` when they show
@@ -891,6 +906,7 @@ pub fn compute(
         mute_all: space.mute_all,
         muted: muted_until.is_some(),
         dissolved: space.dissolved.is_some(),
+        frozen: space.frozen.is_some(),
     };
     let actions = if is_member {
         Action::ALL
@@ -928,6 +944,7 @@ pub fn compute(
         0
     };
     if is_member
+        && space.is_running()
         && role.is_admin()
         && let Some(status) = &space.status
         && status.pending_total > 0
@@ -962,6 +979,7 @@ pub fn compute(
             }
             _ => None,
         },
+        dissolves: space.frozen.filter(|_| is_member),
         role,
         nickname: None,
         join_mode: space.settings.as_ref().map(|s| s.join_mode),
@@ -1098,7 +1116,7 @@ pub fn actions_on(space: &SpaceState, viewer: &UserId, user: &UserId, server_nam
             Some(Membership::Knock | Membership::Leave) | None => *action == MemberAction::Ban,
             Some(Membership::Ban) => false,
         })
-        .filter(|action| roles::allowed_on(actor, target, *action, same_server, space.dissolved.is_some()))
+        .filter(|action| roles::allowed_on(actor, target, *action, same_server, !space.is_running()))
         .collect()
 }
 
@@ -1125,12 +1143,11 @@ pub struct BannedAccount {
 }
 
 /// The accounts banned from the community as `viewer` may see them, the
-/// latest ban first: for the owner and admins while the community is not
-/// dissolved.
+/// latest ban first: for the owner and admins while the community is neither
+/// dissolved nor being closed.
 pub fn banned(space: &SpaceState, viewer: &UserId) -> Vec<BannedAccount> {
-    let admin = space.membership_of(viewer) == Some(Membership::Join)
-        && space.dissolved.is_none()
-        && space.role_of(viewer).is_admin();
+    let admin =
+        space.membership_of(viewer) == Some(Membership::Join) && space.is_running() && space.role_of(viewer).is_admin();
     if !admin {
         return Vec::new();
     }
@@ -1173,8 +1190,8 @@ fn applicants(space: &SpaceState) -> impl Iterator<Item = (&UserId, &SpaceMember
 }
 
 /// The applications `viewer` may review, the oldest first: for the owner
-/// and admins of a community that asks for approval, while it is not
-/// dissolved.
+/// and admins of a community that asks for approval, while it is neither
+/// dissolved nor being closed.
 pub fn applications(space: &SpaceState, viewer: &UserId) -> Vec<Application> {
     let situation = Situation {
         join_mode: space.settings.as_ref().map_or(JoinMode::Open, |s| s.join_mode),
@@ -1182,6 +1199,7 @@ pub fn applications(space: &SpaceState, viewer: &UserId) -> Vec<Application> {
         mute_all: false,
         muted: false,
         dissolved: space.dissolved.is_some(),
+        frozen: space.frozen.is_some(),
     };
     let reviewer = space.membership_of(viewer) == Some(Membership::Join)
         && roles::allowed(space.role_of(viewer), Action::ReviewApplications, &situation);
@@ -1221,17 +1239,17 @@ pub struct WaitingMember {
 }
 
 /// The waiting list as `viewer` may see it, the longest waiting first: for
-/// the owner and admins while the community is not dissolved, without the
-/// viewer. `started_here`: for the members this device approved, invited or
-/// completed, whether it stopped because their encryption identity changed.
+/// the owner and admins while the community is neither dissolved nor being
+/// closed, without the viewer. `started_here`: for the members this device
+/// approved, invited or completed, whether it stopped because their
+/// encryption identity changed.
 pub fn waiting(
     space: &SpaceState,
     viewer: &UserId,
     started_here: impl Fn(&UserId) -> Option<bool>,
 ) -> Vec<WaitingMember> {
-    let admin = space.membership_of(viewer) == Some(Membership::Join)
-        && space.dissolved.is_none()
-        && space.role_of(viewer).is_admin();
+    let admin =
+        space.membership_of(viewer) == Some(Membership::Join) && space.is_running() && space.role_of(viewer).is_admin();
     let Some(status) = space.status.as_ref().filter(|_| admin) else {
         return Vec::new();
     };
