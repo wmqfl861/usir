@@ -81,7 +81,7 @@
 
 - 在 `contracts/constants.yaml` 里填上 `official_server_name`、`website_domain` 和 `push_gateway_url`，确认 `app_id` 和 `namespace`，去掉这五项的 `placeholder`，运行 `tools/gen.sh`。
 - 有几处测试和样例写着占位的域名，同一个 PR 里改：App 的几条测试，每晚在安卓模拟器上跑的 `tests/e2e/wp9/android_system.sh`，还有 `contracts/events/push/pusher-data.schema.json` 的样例。改完常量，CI 会指出来。官网和服务器的测试不用改。
-- 定下来的 `app_id` 不是 `org.usir.app` 时，`tests/e2e/wp9/` 里还有四个脚本写着它：`emulator.sh`、`android_backup.sh`、`ios_system.sh`、`ios_notice.sh`。PR 的检查不跑它们，合并前手动跑一次 mobile-build。
+- 定下来的 `app_id` 不是 `org.usir.app` 时，还有六个脚本写着它：`tests/e2e/wp9/` 里的 `emulator.sh`、`android_backup.sh`、`ios_system.sh`、`ios_notice.sh` 和 `store_pictures.sh`；`app/android/check_release.sh` 的权限表里有一条以它开头，以 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 结尾。PR 的检查不跑它们，合并前手动跑一次 mobile-build，连安装包（`packages`）一起。
 
 做完的样子：`python3 tools/gen_constants.py --release` 列出来的只剩第 6 步才有的几项。
 
@@ -175,7 +175,7 @@ WP9 和项目方，苹果和安卓的手机各至少一台，再加一台没有�
 
 ### 第 9 步：提交两个商店
 
-WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/en/privacy`（能按语言各填一个的，中文填 `/privacy`），注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
+WP9 准备材料，项目方提交。两个商店的规定、最可能被退回的几处和还缺的材料，写在[报告 15](verification/15-app-store-review.md)；两个后台里要填的每一栏、给审核的说明，照着[两个商店的材料](stores/README.md)抄。开发计划的第三阶段先用早期版本各提交一次，审核的意见在那时就改好，这里是正式的一次。要填的网址：隐私说明 `https://www.example.org/en/privacy`（能按语言各填一个的，中文填 `/privacy`），注销账号 `https://www.example.org/delete-account`，儿童安全标准 `https://www.example.org/en/child-safety`（谷歌，联系人也在那里填）。
 
 ### 第 10 步：开放注册
 
