@@ -14,9 +14,10 @@
 //! `core` with the state the interface objects share, `session` between the
 //! login in `usir-core` and that of C1, `communities` between what a server
 //! says about communities and C1, `chats` between the private chats and C1,
-//! `reports` between C1 and what the operators get, `content` with what a
-//! message says, `lists` with the changes of lists, `task` with the inside of
-//! a task handle, `measure` behind the diagnostics. Owned by WP3.
+//! `conversation` between the messages in the archive and C1, `reports`
+//! between C1 and what the operators get, `content` with what a message says,
+//! `lists` with the changes of lists, `task` with the inside of a task handle,
+//! `measure` behind the diagnostics. Owned by WP3.
 
 pub mod api;
 mod chats;

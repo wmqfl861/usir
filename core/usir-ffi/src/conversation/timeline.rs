@@ -35,6 +35,9 @@ pub(crate) trait Timeline: Send + Sync {
     fn conversation(&self) -> &ConversationId;
 
     /// What the app shows of a message; `None` for one that it leaves out.
+    /// Fails only when the archive cannot be read: the window then stays as it
+    /// is until that works again. Whatever else goes wrong is part of what
+    /// shows.
     fn show(&self, record: &MessageRecord) -> impl Future<Output = Result<Option<Shown>, UsirError>> + Send;
 
     /// Whether a message is unread until the user has seen it: one of others,

@@ -12,7 +12,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 #[cfg(doc)]
 use usir_core::Online;
-use usir_types::UsirError;
+use usir_types::archive::MessageRecord;
+use usir_types::{ConversationId, UsirError};
 
 use crate::api::conversation::{ConversationState, FileRoute, NewMessage, WindowStart};
 use crate::conversation::window::Window;
@@ -20,8 +21,9 @@ use crate::conversation::window::Window;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
-/// What there is behind a [`Conversation`] of one kind. That says what each of
-/// these does, and how it fails.
+/// What there is behind a [`Conversation`] of one kind, whose documentation
+/// says what each of these does and how it fails. A message goes by the ID
+/// that the app has for it.
 ///
 /// It lasts for as long as the page is open, whoever logs in or out in the
 /// meantime. So it keeps nothing of the account: a call goes through
@@ -31,26 +33,58 @@ pub(crate) mod window;
 /// [`Conversation`]: crate::api::conversation::Conversation
 #[async_trait]
 pub(crate) trait Backend: Send + Sync {
+    /// Which one it is in the archive.
+    fn id(&self) -> &ConversationId;
+
     /// What the app shows besides the messages: now, and after every change.
     fn state(&self) -> BoxStream<'static, ConversationState>;
 
     /// Opens a window with [`Window::open`].
     async fn open_window(&self, start: WindowStart) -> Result<Window, UsirError>;
 
-    async fn mark_read(&self, message_id: String) -> Result<(), UsirError>;
+    /// The message as the archive has it.
+    async fn message(&self, message_id: &str) -> Result<MessageRecord, UsirError>;
 
-    async fn send(&self, message: NewMessage) -> Result<String, UsirError>;
+    // What is in a backup file stays as it is.
 
-    async fn send_now(&self, message_id: String) -> Result<(), UsirError>;
+    async fn mark_read(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
 
-    async fn recall(&self, message_id: String) -> Result<(), UsirError>;
+    async fn send(&self, message: NewMessage) -> Result<String, UsirError> {
+        let _ = message;
+        Err(not_here())
+    }
 
-    async fn file_route(&self) -> Result<FileRoute, UsirError>;
+    async fn send_now(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn recall(&self, message_id: String) -> Result<(), UsirError> {
+        let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
+        let _ = muted;
+        Err(not_here())
+    }
+
+    async fn file_route(&self) -> Result<FileRoute, UsirError> {
+        Err(not_here())
+    }
 
     // Only in channels.
 
     async fn delete(&self, message_id: String) -> Result<(), UsirError> {
         let _ = message_id;
+        Err(not_here())
+    }
+
+    async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
+        let _ = enabled;
         Err(not_here())
     }
 
@@ -68,5 +102,5 @@ pub(crate) trait Backend: Send + Sync {
 }
 
 fn not_here() -> UsirError {
-    UsirError::unsupported("a conversation of another kind can do that")
+    UsirError::unsupported("this conversation does not have that")
 }

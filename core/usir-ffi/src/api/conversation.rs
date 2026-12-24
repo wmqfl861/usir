@@ -925,15 +925,13 @@ impl Conversation {
     /// Turns the notifications off or on: of the private chat, or of the
     /// whole community that the channel is in.
     pub async fn set_muted(&self, muted: bool) -> Result<(), UsirError> {
-        let _ = muted;
-        Err(self.not_yet())
+        self.backend.set_muted(muted).await
     }
 
     /// Sets [`MuteState::mentions`]. Fails with `USIR_CLIENT_UNSUPPORTED`
     /// where there is no such choice.
     pub async fn set_mention_alerts(&self, enabled: bool) -> Result<(), UsirError> {
-        let _ = enabled;
-        Err(self.not_yet())
+        self.backend.set_mention_alerts(enabled).await
     }
 
     /// A small version of an image for the list, at most 800 pixels a side
