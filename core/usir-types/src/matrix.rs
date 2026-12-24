@@ -1426,7 +1426,8 @@ pub trait MatrixGateway: Send + Sync {
     /// The state events of `event_type` in `room` as of the last sync, one
     /// for each state key, in no set order: what [`Self::room_state`] has of
     /// that type, but from what this device keeps itself, so that it is there
-    /// without a network. [`RoomEvent::replaces`] is always `None`, because
+    /// without a network, also after a restart and whether or not the sync was
+    /// [taken](Self::taken). [`RoomEvent::replaces`] is always `None`, because
     /// the device does not keep what an event took the place of.
     ///
     /// There are none of a room that no sync has shown the account in yet:

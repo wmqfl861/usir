@@ -418,6 +418,10 @@ struct Device {
     /// knocked on itself. They stay known after a leave. A key backup restore
     /// covers these.
     known_rooms: BTreeSet<RoomId>,
+    /// The rooms that its syncs showed its account in. Like the real client's
+    /// store it does not go back when the device is opened again, unlike
+    /// [`Stand::followed`].
+    joined_rooms: BTreeSet<RoomId>,
     /// The rooms that its syncs showed its account out of, each with how much
     /// of the timeline the device has: up to the end of the membership. An
     /// invite or a knock takes the place of that.
@@ -1119,7 +1123,7 @@ impl Server {
     /// the room's state, from a sync that showed its account in the room.
     fn creation(&self, me: &(UserId, DeviceId), room: &RoomId) -> Result<Option<RoomCreation>> {
         let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
-        let has = |device: &Device| device.stand.followed.contains(room) || device.left_rooms.contains_key(room);
+        let has = |device: &Device| device.joined_rooms.contains(room) || device.left_rooms.contains_key(room);
         if !device.is_some_and(has) {
             return Ok(None);
         }
@@ -1469,6 +1473,8 @@ impl Server {
         let messages_again = std::mem::take(&mut device.messages_again);
         let followed = std::mem::replace(&mut device.stand.followed, joined.clone());
         device.stand.followed.extend(followed.intersection(&deleted).cloned());
+        device.joined_rooms.retain(|room| deleted.contains(room));
+        device.joined_rooms.extend(joined.iter().cloned());
         // The sync asks for the identities of the members it shows before it
         // gives out their messages.
         for member in self.fellow_members(&joined) {
@@ -1669,32 +1675,40 @@ impl Server {
         let Some(device) = account.and_then(|account| account.devices.get(&me.1)) else {
             return true;
         };
-        let Stand {
-            synced,
-            followed,
-            other_devices,
-        } = &device.stand;
-        !synced
+        !device.stand.synced
             || !device.inbox.is_empty()
             || !device.verifications.is_empty()
             || !device.again.is_empty()
             || !device.messages_again.is_empty()
-            || *other_devices != self.other_devices(me)
-            || asks_for_rooms && followed.iter().any(|room| self.deleted_rooms.contains_key(room))
+            || device.stand.other_devices != self.other_devices(me)
+            || asks_for_rooms && self.gone_from(device).next().is_some()
     }
 
-    /// The rooms that `me` still has the account in although the server has
-    /// deleted them. From now on it has them as left.
+    /// The rooms that the server has deleted and `device` still has the account
+    /// in, with those whose end is told once more because nobody stored it.
+    fn gone_from<'a>(&'a self, device: &'a Device) -> impl Iterator<Item = &'a RoomId> {
+        let rooms = device.joined_rooms.union(&device.stand.followed);
+        rooms.filter(|room| self.deleted_rooms.contains_key(room))
+    }
+
+    /// Tells `me` of [these rooms](Self::gone_from). From now on it has them as
+    /// left.
     fn gone_rooms(&mut self, me: &(UserId, DeviceId)) -> Vec<SyncItem> {
-        let deleted: BTreeSet<RoomId> = self.deleted_rooms.keys().cloned().collect();
-        let Some(device) = self.device_mut(me) else {
-            return Vec::new();
-        };
-        let (gone, followed) = std::mem::take(&mut device.stand.followed)
-            .into_iter()
-            .partition::<BTreeSet<_>, _>(|room| deleted.contains(room));
-        device.stand.followed = followed;
+        let device = self.accounts.get(&me.0).and_then(|account| account.devices.get(&me.1));
+        let gone = device.into_iter().flat_map(|device| self.gone_from(device));
+        let gone: Vec<RoomId> = gone.cloned().collect();
+        for room in &gone {
+            self.have_as_left(room, me);
+        }
         gone.into_iter().map(|room_id| SyncItem::Gone { room_id }).collect()
+    }
+
+    /// The device `me` has the deleted `room` as left.
+    fn have_as_left(&mut self, room: &RoomId, me: &(UserId, DeviceId)) {
+        if let Some(device) = self.device_mut(me) {
+            device.stand.followed.remove(room);
+            device.joined_rooms.remove(room);
+        }
     }
 
     /// The accounts that are in or invited to an encrypted room of `rooms`.
@@ -1835,7 +1849,7 @@ impl Server {
                 _ => None,
             })
         };
-        let brought = if device.stand.followed.contains(room) {
+        let brought = if device.joined_rooms.contains(room) {
             waiting().unwrap_or(known.timeline.len())
         } else {
             device.left_rooms.get(room).copied().unwrap_or(0)
@@ -3038,10 +3052,7 @@ impl MatrixGateway for FakeMatrixClient {
         let mut server = self.server.lock();
         let holder = self.me(&server)?;
         if server.deleted_rooms.contains_key(room) {
-            // From now on the device has the room as left.
-            if let Some(device) = server.device_mut(&holder) {
-                device.stand.followed.remove(room);
-            }
+            server.have_as_left(room, &holder);
             return Ok(());
         }
         let (me, _) = holder;

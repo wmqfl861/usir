@@ -333,6 +333,7 @@ macro_rules! matrix_conformance_tests {
             what_was_not_stored_comes_again,
             unstored_changes_of_the_rooms_come_again,
             an_unstored_first_sync_comes_again,
+            the_state_of_rooms_outlives_an_unstored_sync,
             syncs_can_be_given_out_once_more,
             cross_signing_is_set_up_once,
             devices_sign_with_their_own_keys,
