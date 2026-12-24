@@ -104,6 +104,17 @@ export interface Action {
   note?: string;
 }
 
+/** Only `v` and `needs`, which is empty, from a server that does not watch itself. */
+export interface ServerCondition {
+  v: 1;
+  /** disk_full, disk_low, certificate_late, backup_late; new values may come. */
+  needs: string[];
+  disk?: { free_bytes: number; total_bytes: number };
+  /** `days`: after how many without a new one the server says so; 0: never. */
+  backup?: { made_ts?: number; days: number };
+  certificates?: { name: string; expires_ts: number; late: boolean }[];
+}
+
 export interface Listed<T> {
   v: 1;
   items: T[];

@@ -132,6 +132,9 @@ jobs:
       - name: links between the documents
         if: success() || failure()
         run: python3 tools/ci/doc_links.py
+      - name: tables of the documents
+        if: success() || failure()
+        run: python3 tools/ci/doc_tables.py
 
   contracts:
     needs: plan

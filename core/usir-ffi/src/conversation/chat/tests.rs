@@ -14,17 +14,16 @@ use usir_dm::delivery::{OutgoingStatus, Path};
 use usir_dm::engine;
 use usir_dm::events::PEER_RECORD;
 use usir_types::archive::{Mutation, RecalledBy};
-use usir_types::crypto::{RecoveryKey, RecoverySecret};
 use usir_types::error::codes::{INVALID_INPUT, M_USER_SUSPENDED, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::matrix::SyncItem;
 use usir_types::media::MediaUri;
 use usir_types::signaling::event_types::OFFER;
-use usir_types::{IdentityProvider, MatrixGateway, RoomId, Timestamp};
+use usir_types::{MatrixGateway, RoomId, Timestamp};
 
 use super::*;
 use crate::api::app::NetworkKind;
 use crate::api::chats::{ChatState, ChatSummary, MessagePath, PreviewKind};
-use crate::api::conversation::{AttachmentState, Mention, MentionTarget, QuotedMessage, WindowEdge};
+use crate::api::conversation::{AttachmentState, Mention, MentionTarget, QuotedMessage, UnprovenReason, WindowEdge};
 use crate::api::reports::{OperatorReport, OperatorReportTarget, ReportReason, ReportsApi};
 use crate::api::security::{ContactRef, SecurityApi};
 use crate::chats::tests::active_chat;
@@ -109,16 +108,14 @@ impl Two {
 
     /// Alice puts a recovery key aside. Gives it once the server has the
     /// record of who her peer is, which the key protects.
-    async fn protected(&self) -> RecoverySecret {
-        let secret = SecurityApi::new(self.alice.core.clone()).generate_recovery_key();
-        let recovery = RecoverySecret::Key(RecoveryKey::new(secret.clone()));
-        let online = &self.alice.core.online;
-        let set = online.with(|modules| async move { modules.identity.set_recovery(&secret).await });
-        set.await.unwrap();
+    async fn protected(&self) -> String {
+        let security = SecurityApi::new(self.alice.core.clone());
+        let secret = security.generate_recovery_key();
+        security.set_recovery(secret.clone()).await.unwrap();
         let (matrix, room) = (matrix(&self.alice), self.room().await);
         for _ in 0..2000 {
             if matrix.room_account_data(&room, PEER_RECORD).await.unwrap().is_some() {
-                return recovery;
+                return secret;
             }
             SystemClock.sleep(Duration::from_millis(5)).await;
         }
@@ -127,15 +124,12 @@ impl Two {
 
     /// Alice has another phone in place of the old one, and no backup: the
     /// recovery key opens what the server keeps for her.
-    async fn restored(&self, recovery: RecoverySecret) -> Phone {
+    async fn restored(&self, recovery: String) -> Phone {
         let phone = self.world.phone().await;
         phone.log_in(&self.world, "alice@mail.test").await;
         phone.auth.complete_takeover().await.unwrap();
-        let received = phone.core.online.with(|modules| async move {
-            modules.login.device.crypto.recover(&recovery).await?;
-            modules.identity.receive_record_key(&recovery).await
-        });
-        received.await.unwrap();
+        let task = phone.backup().restore_from_server(Some(recovery)).await.unwrap();
+        self.until(task.wait()).await.unwrap();
         phone
     }
 }
@@ -265,7 +259,9 @@ async fn what_the_two_say_shows_on_both_phones() {
     for (pane, outgoing) in [(&mut on_hers, true), (&mut on_his, false)] {
         two.until(pane.shows(&hi, is_gone)).await;
         let by = crate::api::conversation::RecalledBy::Sender;
-        let gone = pane.shows(&note.message_id, |_| true).await;
+        // The answer can say so a moment before the message does.
+        let is_recalled = |view: &MessageView| matches!(view.content, MessageContent::Recalled { .. });
+        let gone = pane.shows(&note.message_id, is_recalled).await;
         assert_eq!(
             (gone.content, gone.outgoing),
             (MessageContent::Recalled { by }, outgoing)
@@ -651,6 +647,55 @@ async fn a_chat_from_the_server_goes_on() {
     let back = page.send(write("I am back")).await.unwrap();
     let came = two.until(pane.shows(&back, |_| true)).await;
     assert_eq!(came.content, text("I am back"));
+}
+
+/// The key backup opens what the two have said in the last days. It does not
+/// say who wrote that.
+#[tokio::test]
+async fn a_new_phone_shows_what_was_said_before() {
+    use MessageAction::{Forward, Quote as Answer, Recall, Report};
+    let two = Two::talk().await;
+    let recovery = two.protected().await;
+    // Each one is away when the other one writes.
+    let mut left = Vec::new();
+    for (writer, reader) in [(&two.alice, &two.bob), (&two.bob, &two.alice)] {
+        reader.core.set_network(NetworkKind::None);
+        let mut connection = reader.core.online.connection();
+        connection.wait_for(|now| *now == Connection::NoNetwork).await.unwrap();
+        let page = two.open(writer).await;
+        let id = page.send(write("Are you there?")).await.unwrap();
+        let mut pane = Pane::of(&page, WindowStart::Latest).await;
+        two.until(pane.shows(&id, is(&SendState::Sent))).await;
+        drop((page, pane));
+        reader.core.set_network(NetworkKind::Wifi);
+        let mut pane = Pane::of(&two.open(reader).await, WindowStart::Latest).await;
+        two.until(pane.shows(&id, |_| true)).await;
+        left.push(id);
+    }
+    let user = UserId::new(two.alice.core.user_id().unwrap());
+    let has_both = async {
+        while two.world.matrix.key_backup(&user, None).unwrap().count < 2 {
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
+    };
+    two.until(has_both).await;
+
+    let phone = two.restored(recovery).await;
+    phone.list().shows(|list| !list.is_empty()).await;
+    let mut pane = Pane::of(&two.open(&phone).await, WindowStart::Latest).await;
+    let through_server = Some(MessagePath::Server);
+    let ways = [
+        (Some(SendState::Sent), vec![Answer, Forward, Recall]),
+        (None, vec![Answer, Forward, Report]),
+    ];
+    for (id, (sending, actions)) in left.iter().zip(ways) {
+        let shown = two.until(pane.shows(id, |_| true)).await;
+        assert_eq!(shown.content, text("Are you there?"));
+        assert_eq!(shown.unproven, Some(UnprovenReason::HandedOver));
+        assert_eq!((shown.sending, shown.path), (sending, through_server));
+        assert_eq!(shown.actions, actions);
+    }
+    assert_eq!(phone.list().shows(|_| true).await[0].unread_count, 0);
 }
 
 /// The same with a record that nobody can read, and with an account in the

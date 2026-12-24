@@ -81,6 +81,17 @@ BEGIN
 END
 $$;
 
+-- What the operator was told about the disk, the certificates and the backups
+-- (usir_synapse/governance/condition.py) was about the machine that the backup is from. This
+-- one begins anew, also with the days that it has for a first backup of its own.
+DO $$
+BEGIN
+  IF to_regclass('usir_governance_meta') IS NOT NULL THEN
+    DELETE FROM usir_governance_meta WHERE name = 'condition';
+  END IF;
+END
+$$;
+
 -- Rooms of other servers that its users came into since the backup, and private chats that
 -- they began, are unknown here, and Synapse drops what comes for them. When something comes,
 -- this server asks for them (usir_synapse/common/lost_rooms.py). It needs to know since when

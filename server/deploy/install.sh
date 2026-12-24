@@ -86,7 +86,8 @@ usage() {
   --mail-from ADDR        发件人，比如 "U社 <codes@example.org>"
   --no-smtp               去掉以前设置的邮件服务器
   --operator-email EMAIL  缺安全更新、有新的举报时，服务器给这个地址发邮件，举报的信只写有几条，每天最多一封，
-                          “伤害未成年人”的不等到第二天。要有 --smtp-host；给空的值（""）就去掉
+                          “伤害未成年人”的不等到第二天。磁盘快满、几天没有备份、证书没有续上时也发。
+                          要有 --smtp-host；给空的值（""）就去掉
   --update-check yes|no   每天从 GitHub 读一次最新版本的编号，有新版本就在自检和网页后台里提示，默认 yes。
                           不发送这台服务器的任何信息，也不自动升级
   --delayed-events DUR    打开 Synapse 的定时发送（MSC4140），最长 DUR，比如 2d（数字后面可带 s/m/h/d/w/y）。
@@ -1568,7 +1569,7 @@ update_url() {
 
 write_server_yaml() {
   local email="" operator="" sms="" google="" apple="" directory="" directory_admin="" updates=""
-  local old_keys delayed=""
+  local old_keys delayed="" names="\"$DOMAIN\"" name
   local file=$HOME_DIR/config/server.yaml
   old_keys=$(old_signing_keys)
   if [ -n "$SMTP_HOST" ]; then
@@ -1587,7 +1588,8 @@ write_server_yaml() {
   fi
   if [ -n "$OPERATOR_EMAIL" ]; then
     operator="
-        # Whom this server writes to: a security update is out, new reports are waiting.
+        # Whom this server writes to: a security update is out, new reports are waiting,
+        # the disk is filling up.
         operator_email: \"$OPERATOR_EMAIL\""
   fi
   if [ -n "$SMS_URL" ]; then
@@ -1631,6 +1633,10 @@ write_server_yaml() {
         # Signs what the backend shows the directory's admin API.
         directory_assertion_key_path: /run/usir/directory_assertion_key"
   fi
+  for name in "$PUSH_DOMAIN" "$DIRECTORY_DOMAIN" "$SITE_DOMAIN"; do
+    # The website may have the server's own name.
+    if [ -n "$name" ] && [ "$name" != "$DOMAIN" ]; then names+=", \"$name\""; fi
+  done
   if [ -n "$DELAYED_EVENTS" ]; then
     delayed="
 # Scheduled sending (MSC4140): a key identity can ask the server to send an event
@@ -1699,6 +1705,10 @@ modules:
       # Log in with a link from usir-admin link --name <who>.
       governance:
         admin_ui_dir: /usr/local/share/usir/admin
+        # Watch this machine: the backend's overview and a letter to the operator say when
+        # its disk is filling up, bin/backup made no backup for days, or the ingress proxy
+        # did not renew the certificate of one of these names.
+        watch_host: [$names]
         # Seals the content of checked reports, which the backend opens.
         evidence_key_path: /run/usir/evidence_key$directory_admin$directory
 EOF
@@ -2273,13 +2283,13 @@ summary() {
     echo "  新版本：每天查一次，在自检和网页后台里提示"
   fi
   if [ -n "$OPERATOR_EMAIL" ]; then
-    local when="缺安全更新、有新的举报时"
-    [ "$UPDATE_CHECK" = yes ] || when="有新的举报时"
-    echo "  给你的邮件：$when，发到 $OPERATOR_EMAIL"
+    local when="缺安全更新、有新的举报"
+    [ "$UPDATE_CHECK" = yes ] || when="有新的举报"
+    echo "  给你的邮件：$when，磁盘、备份或者证书要你处理时，发到 $OPERATOR_EMAIL"
   elif [ -n "$SMTP_HOST" ]; then
-    echo "  给你的邮件：不发。缺安全更新、有新的举报时想收到，加上 --operator-email"
+    echo "  给你的邮件：不发。缺安全更新、有新的举报、磁盘快满时想收到，加上 --operator-email"
   else
-    echo "  给你的邮件：没有设置邮件服务器，发不了。有没有新的举报，请自己到网页后台看"
+    echo "  给你的邮件：没有设置邮件服务器，发不了。有没有新的举报，磁盘和备份怎样，请自己到网页后台看"
   fi
   if [ -n "$FIRST_INVITES" ]; then
     echo

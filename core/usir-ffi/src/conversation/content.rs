@@ -12,7 +12,7 @@ use usir_types::archive::{Doubt, MessageRecord, RecalledBy, Unreadable};
 
 use crate::api::conversation::{
     self as c1, AttachmentInfo, AttachmentState, Mention, MentionTarget, MessageContent, NewContent, QuotedMessage,
-    UnreadableReason, UnvouchedReason,
+    UnprovenReason, UnreadableReason, UnvouchedReason,
 };
 use crate::content::{file_name, is_image, is_voice, preview};
 
@@ -60,6 +60,16 @@ pub(crate) fn unvouched(message: &MessageRecord) -> Option<UnvouchedReason> {
         Doubt::NotEncrypted => Some(UnvouchedReason::NotEncrypted),
         Doubt::UnknownDevice => Some(UnvouchedReason::UnknownDevice),
         Doubt::HandedOver => None,
+    }
+}
+
+/// Why it is less certain who wrote it, if that is so and the message shows
+/// all the same.
+pub(crate) fn unproven(message: &MessageRecord) -> Option<UnprovenReason> {
+    match message.marks().doubt {
+        _ if message.is_from_old_backup() => Some(UnprovenReason::OldBackup),
+        Some(Doubt::HandedOver) => Some(UnprovenReason::HandedOver),
+        _ => None,
     }
 }
 

@@ -33,7 +33,7 @@ use super::Reply;
 use super::jobs::{Done, Finding, FoundChat, OnServer, Outcome, unavailable};
 use super::state::{Answer, Core, Entry, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Chat, ChatState, Registration, Standing, candidates, nobody, state_by, wrong_state};
+use crate::chat::{Chat, ChatState, Past, Registration, Standing, candidates, nobody, state_by, wrong_state};
 use crate::events::{MARKER, PeerRecord};
 
 /// How long this phone waits before it looks again into a room that may be
@@ -71,10 +71,13 @@ impl Entry for FoundRoom {
     }
 }
 
-/// This phone, as one of the account's devices, since its first sync is over.
+/// This phone, as one of the account's devices, since the first start of the
+/// app with the login.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ThisDevice {
     pub device: DeviceId,
+    /// The first sync is over.
+    pub has_synced: bool,
 }
 
 impl Entry for ThisDevice {
@@ -113,8 +116,21 @@ impl Core {
 
     /// Reads back what this phone found and what it sealed.
     pub async fn load_found(&mut self, conversations: &[ConversationRecord]) -> Result<()> {
-        let device = self.read::<ThisDevice>().await?.pop();
-        self.awaits_first_sync = device.is_none_or(|known| known.device != self.device);
+        let last = self.read::<ThisDevice>().await?.pop();
+        let this = last.as_ref().filter(|last| last.device == self.device);
+        self.awaits_first_sync = this.is_none_or(|this| !this.has_synced);
+        if this.is_none() {
+            self.unsaved.insert(Kept::Device);
+        }
+        if last.is_some_and(|last| last.device != self.device) {
+            // The account may have been on another phone since the archive got
+            // its last message.
+            let now = self.now();
+            for (id, chat) in &mut self.chats {
+                chat.past = Some(Past::before(now));
+                self.unsaved.insert(Kept::Chat(id.clone()));
+            }
+        }
         self.record_key = self.read::<RecordKey>().await?.pop();
         for found in self.read::<FoundRoom>().await? {
             self.found.insert(found.room_id.clone(), found);
@@ -336,6 +352,7 @@ impl Core {
         let registration = chat.record.as_ref().map(PeerRecord::registration);
         let (at, policy) = (found.at.unwrap_or(now), self.new_policy());
         let mut chat = Chat::found(room.clone(), peer.clone(), state, registration, at, policy);
+        chat.past = Some(Past::before(now));
         if !self.blocks.contains_key(&peer) {
             chat.gaps.push(TimelineGap::whole_timeline());
         }
