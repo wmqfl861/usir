@@ -658,11 +658,15 @@ class AccountLocalizationsEn extends AccountLocalizations {
 
   @override
   String accountAppealOverText(String until) {
-    return 'You had until $until. The operator can close the account now, and a closed account cannot be brought back. Your messages are on this phone, where you can still read and export them after that.';
+    return 'You had until $until. The operator can close the account now, and a closed account cannot be brought back. Your messages are on this phone, where you can still read and export them once the account is closed.';
   }
 
   @override
   String get accountAppealHow => 'Reasons and how to appeal';
+
+  @override
+  String get accountSuspensionOver =>
+      'The suspension is over, and the account works as before';
 
   @override
   String get accountSuspendedNotNow =>

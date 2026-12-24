@@ -438,6 +438,7 @@ void main() {
       final card = tester.widget<NoticeCard>(appealing);
       expect(card.title, '申诉的时间过了');
       expect(card.text, contains('期限是 ${timeOf(tester, month)}'));
+      expect(card.text, contains('停用以后照样能看、能导出'));
       expect(find.textContaining('不要自己注销账号'), findsNothing);
     });
 
@@ -460,6 +461,11 @@ void main() {
       expect(find.byType(ReadOnlyPage), findsNothing);
       expect(key('banner.readOnly'), findsNothing);
       expect(find.byType(MePage), findsOneWidget);
+      final over = find.text('暂停解除了，账号照常可以用');
+      expect(over, findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      expect(over, findsNothing);
 
       // What the user has opened from there stays.
       core.phone.suspend(MockPhone.suspension());

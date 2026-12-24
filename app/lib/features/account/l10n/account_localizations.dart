@@ -1056,7 +1056,7 @@ abstract class AccountLocalizations {
   /// Below accountAppealOver: until when it was, a date and a time, and what can come now
   ///
   /// In zh, this message translates to:
-  /// **'期限是 {until}。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，那以后照样能看、能导出。'**
+  /// **'期限是 {until}。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，停用以后照样能看、能导出。'**
   String accountAppealOverText(String until);
 
   /// Button: opens the page about suspensions and appeals on the website
@@ -1064,6 +1064,12 @@ abstract class AccountLocalizations {
   /// In zh, this message translates to:
   /// **'看理由和申诉的办法'**
   String get accountAppealHow;
+
+  /// Short message when the operator ends the suspension while the page about it is open, which closes
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停解除了，账号照常可以用'**
+  String get accountSuspensionOver;
 
   /// In place of setting up the encryption of a key identity again, while the account is suspended: why that does not work now. The heading is the name of the step
   ///

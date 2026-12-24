@@ -80,6 +80,7 @@ class _ReadOnlyPageState extends State<ReadOnlyPage> {
       setState(() => _session = session);
     } else if (_session?.isSuspended ?? false) {
       // Nothing but this page is over: the phone was logged in all the time.
+      toast(context, AccountLocalizations.of(context).accountSuspensionOver);
       closePageOf<void>(context);
     }
     // Once the user has logged in again, the app closes this page.

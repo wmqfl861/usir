@@ -609,11 +609,14 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String accountAppealOverText(String until) {
-    return '期限是 $until。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，那以后照样能看、能导出。';
+    return '期限是 $until。现在运营者可以停用这个账号，停用了就恢复不了。聊天记录在这台手机上，停用以后照样能看、能导出。';
   }
 
   @override
   String get accountAppealHow => '看理由和申诉的办法';
+
+  @override
+  String get accountSuspensionOver => '暂停解除了，账号照常可以用';
 
   @override
   String get accountSuspendedNotNow =>
