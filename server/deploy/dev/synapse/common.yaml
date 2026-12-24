@@ -55,6 +55,13 @@ federation:
 trusted_key_servers: []
 suppress_key_server_warning: true
 
+# On a new database Synapse has about sixty one-off updates to make, and pauses for a
+# second before each: a minute in which the tests already run. Deleting a room fails
+# (500) while one of them goes through all rooms for sliding sync. Without the pause
+# they are done within seconds, before the first test.
+background_updates:
+  sleep_enabled: false
+
 modules:
   # Development login: POST /_usir/client/v1/auth/dev/login. Never in a release image.
   - module: usir_synapse_dev.DevLoginModule
