@@ -38,6 +38,10 @@ abstract final class CoreErrorCodes {
 
   /// A secret on this phone is lost for good.
   static const secretLost = 'USIR_SECRET_STORE_LOST';
+
+  /// The server of somebody else does not answer the account's own, or there
+  /// is none of that name.
+  static const otherServerUnreachable = 'USIR_MATRIX_OTHER_SERVER_UNREACHABLE';
 }
 
 /// What to tell the user about [error], from its code where that means the
@@ -76,6 +80,8 @@ String errorText(BuildContext context, UsirError error) {
       return texts.commonErrorPhoneLocked;
     case CoreErrorCodes.secretLost:
       return texts.commonErrorSecretLost;
+    case CoreErrorCodes.otherServerUnreachable:
+      return texts.commonErrorOtherServer;
   }
   final wait = retryAfter(error);
   return switch (error.kind) {

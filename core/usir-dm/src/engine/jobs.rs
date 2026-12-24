@@ -673,6 +673,7 @@ pub(super) fn may_have_arrived(error: &UsirError) -> bool {
         matrix_codes::KEY_RULE_MISSING,
         matrix_codes::ROOM_NOT_ENCRYPTED,
         matrix_codes::PEER_KEY_CHANGED,
+        matrix_codes::OTHER_SERVER_UNREACHABLE,
         matrix_codes::KEY_ROTATION_UNDER_WAY,
     ];
     error.kind != ErrorKind::InvalidInput && !on_this_phone.contains(&error.code.as_str())

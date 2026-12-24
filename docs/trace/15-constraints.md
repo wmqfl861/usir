@@ -5,11 +5,11 @@
 | 编号 | 需求 | 范围 | 负责 | 测试或验收记录 |
 | --- | --- | --- | --- | --- |
 | R15-01 | 目前确认八条。 | 说明 | - |  |
-| R15-02 | 完全开源：项目本身完全开源，采用 AGPL-3.0 许可证。Matrix 的服务器和 Element 客户端都是这个许可，基于它们修改的代码必须沿用。 | 首版 | wp0 | `LICENSE`；每个源文件开头都写明许可：`tools/tests/test_spdx.py::test_every_tracked_source_file_has_an_identifier`；第三方代码的许可要和它相容，没有登记或者认不出的过不了 CI：核心库和目录服务的 Rust 依赖 `core/deny.toml`、`server/directory/deny.toml`，App 的 Dart、Gradle 和 CocoaPods 依赖 `tools/tests/test_app_licenses.py`，网页的 npm 依赖 `web/admin/tools/check-licenses.ts`；App 的“关于”页列出它们的许可，核心库的那一份由 `app/licenses/notices.py` 生成：`tools/tests/test_notices.py` |
+| R15-02 | 完全开源：项目本身完全开源，采用 AGPL-3.0 许可证。Matrix 的服务器和 Element 客户端都是这个许可，基于它们修改的代码必须沿用。 | 首版 | wp0 | `LICENSE`；每个源文件开头都写明许可：`tools/tests/test_spdx.py::test_every_tracked_source_file_has_an_identifier`；第三方代码的许可要和它相容，没有登记或者认不出的过不了 CI：核心库和目录服务的 Rust 依赖 `core/deny.toml`、`server/directory/deny.toml`，App 的 Dart、Gradle 和 CocoaPods 依赖 `tools/tests/test_app_licenses.py`，网页的 npm 依赖 `web/admin/tools/check-licenses.ts`；App 的“关于”页列出它们的许可，核心库的那一份由 `app/licenses/notices.py` 生成：`tools/tests/test_notices.py`，商店版里谷歌的组件用到的在编译时取出：`app/test/platform/notices_of_google_test.dart` |
 | R15-03 | 加密：私聊和需要审核或邀请才能加入的社群端到端加密，自由加入的社群只做传输加密，详见“加密与可见性”一节。 | 说明 | - |  |
 | R15-04 | 自主选择：注册方式、服务器、私聊是否允许经服务器都由使用者自己选择，有风险的选项必须先提示风险。 | 首版 | wp7, wp8 | 注册方式见 R04-01，服务器见 R05-01，密钥身份的风险提示见 R04-14；私聊是否允许经服务器：设置页 `app/test/features/me/settings_pages_test.dart`（全部私聊的默认，开关旁边写明哪些事仍然经过服务器，没有中继时不能隐藏 IP），单个私聊 `app/test/features/messages/chat_info_page_test.dart` |
 | R15-05 | 平台：首版只开发手机客户端，iOS 和 Android 同时开发。 | 首版 | wp7, wp9 | 见 R13-02 |
-| R15-06 | 地区：用户国内外都有。首版只做一个版本，名称不带“海外版”字样，各地用户都可以使用。大陆版放到后续。 | 首版 | wp9, wp7 |  |
+| R15-06 | 地区：用户国内外都有。首版只做一个版本，名称不带“海外版”字样，各地用户都可以使用。大陆版放到后续。 | 首版 | wp9, wp7 | 只有一个版本，名称在两个系统、两种语言里都是 U社，App 和官网的文字里没有另一个版本：`app/test/platform/app_name_test.dart`、`web/site/test/editions.test.ts`；各地怎样装上见 R16-03 |
 | R15-07 | 运营：官方服务器由项目方负责运营并承担成本。 | 说明 | - |  |
 | R15-08 | 技术基础：以开源协议 Matrix 为基础。 | 说明 | - |  |
 | R15-09 | 首版必含：直连私聊和密钥身份列入首版开发计划。 | 说明 | - |  |
