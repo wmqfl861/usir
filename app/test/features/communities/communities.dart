@@ -321,6 +321,9 @@ class TestCommunities extends MockCommunitiesApi {
   /// What leaving fails with, if anything.
   UsirError? leaveError;
 
+  /// What deleting a community from the phone fails with, if anything.
+  UsirError? deleteError;
+
   /// What opening a community fails with, if anything, and so every change
   /// in it.
   UsirError? openError;
@@ -348,6 +351,12 @@ class TestCommunities extends MockCommunitiesApi {
   Future<void> leaveCommunity({required String communityId}) async {
     if (leaveError case final error?) throw error;
     return super.leaveCommunity(communityId: communityId);
+  }
+
+  @override
+  Future<void> forgetCommunity({required String communityId}) async {
+    if (deleteError case final error?) throw error;
+    return super.forgetCommunity(communityId: communityId);
   }
 
   @override

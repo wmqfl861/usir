@@ -622,6 +622,26 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesKeptOpen => '看留在手机上的内容';
 
   @override
+  String get communitiesDelete => '从手机上删除';
+
+  @override
+  String communitiesDeleteTitle(String name) {
+    return '从手机上删除“$name”？';
+  }
+
+  @override
+  String get communitiesDeleteText => '聊天记录会从这台手机上删掉，找不回来。别的成员不受影响。';
+
+  @override
+  String get communitiesDeleteRowText => '它会从你的社群列表里去掉。这台手机上没有它的聊天记录。';
+
+  @override
+  String get communitiesDeleteNow => '删除';
+
+  @override
+  String get communitiesDeleted => '已删除';
+
+  @override
   String get communitiesKeptPanel => '你不在这个社群里，这里只有留在手机上的内容。';
 
   @override

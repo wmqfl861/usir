@@ -59,6 +59,19 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
   /// soon as the phone hears of it.
   Future<String> createCommunity({required NewCommunity community});
 
+  /// Deletes a community that the account is out of from this phone: the
+  /// messages of its channels and everything else that the phone has of
+  /// it, and its place in the list. There is no way back, so the app asks
+  /// first. It works without a network; the servers and the other members
+  /// keep what they have, and hear nothing of it. If the account joins the
+  /// community again one day, that begins anew here.
+  ///
+  /// Fails with `M_FORBIDDEN` while the account is a member, is invited or
+  /// has applied: it leaves first ([`CommunitiesApi::leave_community`]).
+  /// Doing it again fails with `USIR_CLIENT_NOT_FOUND`, as the community
+  /// is not in the list any more.
+  Future<void> forgetCommunity({required String communityId});
+
   /// Joins an open community, or accepts an invitation to a community.
   /// Joining a community the account is a member of does nothing. A
   /// removed account may join an open community again; a banned one may
@@ -75,9 +88,10 @@ abstract class CommunitiesApi implements RustOpaqueInterface {
 
   /// Leaves a community, its channels first, then the community itself;
   /// withdraws an application or declines an invitation the same way.
-  /// What the phone holds stays, and the community shows as left; only a
-  /// declined invitation to a community that the account was never in
-  /// takes it off the list. The owner cannot leave: the call fails with
+  /// What the phone holds stays ([`CommunitiesApi::forget_community`]
+  /// deletes it), and the community shows as left; only a declined
+  /// invitation to a community that the account was never in takes it off
+  /// the list. The owner cannot leave: the call fails with
   /// `M_FORBIDDEN` before it leaves any channel, and the owner hands the
   /// community over or dissolves it instead. Leaving again does nothing.
   ///

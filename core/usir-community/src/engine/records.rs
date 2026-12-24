@@ -302,6 +302,15 @@ impl KeptCommunity {
         Ok(record.map(|record| Self(record.into())))
     }
 
+    /// Whether the archive has the one of `space` at all, whichever version
+    /// of the app wrote it.
+    pub async fn is_there(archive: &dyn Archive, space: &RoomId) -> Result<bool> {
+        let record = archive
+            .record(ARCHIVE_MODULE, &format!("{RECORD_PREFIX}{space}"))
+            .await?;
+        Ok(record.is_some())
+    }
+
     /// Its name.
     pub fn name(&self) -> Option<&str> {
         self.0.space.name.as_deref()

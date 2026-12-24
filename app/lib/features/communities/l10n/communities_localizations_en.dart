@@ -693,6 +693,28 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
   String get communitiesKeptOpen => 'See what is on this phone';
 
   @override
+  String get communitiesDelete => 'Delete from this phone';
+
+  @override
+  String communitiesDeleteTitle(String name) {
+    return 'Delete “$name” from this phone?';
+  }
+
+  @override
+  String get communitiesDeleteText =>
+      'The messages are deleted from this phone, and nobody can bring them back. The other members keep theirs.';
+
+  @override
+  String get communitiesDeleteRowText =>
+      'It goes off your list of communities. This phone has no messages of it.';
+
+  @override
+  String get communitiesDeleteNow => 'Delete';
+
+  @override
+  String get communitiesDeleted => 'Deleted';
+
+  @override
   String get communitiesKeptPanel =>
       'You are not in this community. Here is only what is still on this phone.';
 

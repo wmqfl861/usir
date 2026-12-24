@@ -41,7 +41,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use usir_core::online::InUse;
+use usir_core::online::{InUse, Modules};
 use usir_types::UsirError;
 
 use crate::api::community::{Community, CommunityView, JoinMode};
@@ -55,7 +55,9 @@ use crate::frb_generated::StreamSink;
 /// was removed from or that were dissolved, whose content stays on the
 /// phone: first the communities the account is a member of, then the others,
 /// each group by name. An invitation that ends, declined or taken back,
-/// takes a community that the account was never in off the list.
+/// takes a community that the account was never in off the list, and any
+/// other that the account is out of goes when the user deletes it from the
+/// phone ([`CommunitiesApi::forget_community`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommunityListDiff {
     /// The whole list; the first batch is this alone.
@@ -228,9 +230,10 @@ impl CommunitiesApi {
 
     /// Leaves a community, its channels first, then the community itself;
     /// withdraws an application or declines an invitation the same way.
-    /// What the phone holds stays, and the community shows as left; only a
-    /// declined invitation to a community that the account was never in
-    /// takes it off the list. The owner cannot leave: the call fails with
+    /// What the phone holds stays ([`CommunitiesApi::forget_community`]
+    /// deletes it), and the community shows as left; only a declined
+    /// invitation to a community that the account was never in takes it off
+    /// the list. The owner cannot leave: the call fails with
     /// `M_FORBIDDEN` before it leaves any channel, and the owner hands the
     /// community over or dissolves it instead. Leaving again does nothing.
     ///
@@ -242,6 +245,23 @@ impl CommunitiesApi {
         let community = communities::named(&community_id)?;
         let leave = |engine: InUse| async move { Ok(((), engine.leave(&community.space_id).await?)) };
         communities::act(&self.core, leave).await
+    }
+
+    /// Deletes a community that the account is out of from this phone: the
+    /// messages of its channels and everything else that the phone has of
+    /// it, and its place in the list. There is no way back, so the app asks
+    /// first. It works without a network; the servers and the other members
+    /// keep what they have, and hear nothing of it. If the account joins the
+    /// community again one day, that begins anew here.
+    ///
+    /// Fails with `M_FORBIDDEN` while the account is a member, is invited or
+    /// has applied: it leaves first ([`CommunitiesApi::leave_community`]).
+    /// Doing it again fails with `USIR_CLIENT_NOT_FOUND`, as the community
+    /// is not in the list any more.
+    pub async fn forget_community(&self, community_id: String) -> Result<(), UsirError> {
+        let community = communities::named(&community_id)?;
+        let forget = |modules: Modules| async move { modules.forget_community(&community.space_id).await };
+        self.core.online.with(forget).await
     }
 
     /// One community of the list. As long as it is open, the phone asks
