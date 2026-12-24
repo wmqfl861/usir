@@ -877,6 +877,25 @@ void main() {
         submit([message('spam')]),
         throwsA(MockReportErrors.messageDiffers('spam')),
       );
+      its.chatsApi.updateChat(
+        const ChatSummary(
+          chatId: 'eve',
+          state: ChatState.active,
+          unreadCount: 0,
+          muted: false,
+          blocked: false,
+          alerts: [ChatAlert.peerChoiceNeeded],
+        ),
+      );
+      final aboutNobody = OperatorReport(
+        target: chat('eve'),
+        reason: ReportReason.other,
+        forward: false,
+      );
+      expect(
+        its.reports().submit(report: aboutNobody),
+        throwsA(MockChatErrors.identityUnconfirmed),
+      );
       its.reportsApi.error = MockReportErrors.tooManyToOperators;
       expect(submit(const []), _throwsCode('M_LIMIT_EXCEEDED'));
       its.reportsApi.error = MockErrors.offline;

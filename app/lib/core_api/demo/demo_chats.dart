@@ -177,9 +177,17 @@ List<ChatSummary> demoChats() => [
     _message('收到', const Duration(days: 40), path: MessagePath.server),
     alerts: const [ChatAlert.peerUnconfirmed],
   ),
-  _chat(DemoPerson.nameless, null, alerts: const [ChatAlert.peerChoiceNeeded]),
+  _chat(
+    DemoPerson.nameless,
+    null,
+    known: false,
+    alerts: const [ChatAlert.peerChoiceNeeded],
+  ),
 ];
 
+String _idOf(DemoPerson peer) => 'demo-chat-${peer.name}';
+
+/// The chat with [peer]. The phone only says who that is when it is [known].
 ChatSummary _chat(
   DemoPerson peer,
   ChatPreview? last, {
@@ -187,11 +195,12 @@ ChatSummary _chat(
   int unread = 0,
   bool muted = false,
   bool blocked = false,
+  bool known = true,
   List<ChatAlert> alerts = const [],
 }) => ChatSummary(
-  chatId: 'demo-chat-${peer.name}',
-  peerName: peer.nickname,
-  peerUserId: peer.id,
+  chatId: _idOf(peer),
+  peerName: known ? peer.nickname : null,
+  peerUserId: known ? peer.id : null,
   state: state,
   lastMessage: last,
   unreadCount: unread,
@@ -219,7 +228,7 @@ ChatPreview _message(
 /// The messages of [chat]: some from before, and what the list shows as the
 /// latest one.
 MockConversation _conversation(ChatSummary chat) {
-  final person = DemoPerson.values.firstWhere((p) => p.id == chat.peerUserId);
+  final person = DemoPerson.values.firstWhere((p) => _idOf(p) == chat.chatId);
   final (start, earlier) = switch (person) {
     // Came back from the server, which keeps messages for some time.
     DemoPerson.xiaotang => (const HistoryStart.deleted(), <_Said>[]),

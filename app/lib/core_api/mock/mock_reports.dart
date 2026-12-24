@@ -553,6 +553,10 @@ class MockReportsApi with MockOpaque implements ReportsApi {
         messages.length + (noteOf == null ? 0 : 1) > maxMessages) {
       throw MockErrors.invalidInput;
     }
+    if (report.target case OperatorReportTarget_Chat(:final chatId)
+        when _chat(chatId).alerts.contains(ChatAlert.peerChoiceNeeded)) {
+      throw MockChatErrors.identityUnconfirmed;
+    }
     if (noteOf != null) {
       final chat = _chat(noteOf);
       if (chat.request?.note == null) throw MockErrors.notFound;

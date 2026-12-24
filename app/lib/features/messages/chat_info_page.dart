@@ -199,7 +199,7 @@ class _ChatInfoPageState extends State<ChatInfoPage> {
                         ? () => unblockPeer(context, _chat, chat)
                         : null,
                   )
-                else
+                else if (!chat.isUnchosen)
                   SectionRow(
                     key: const Key('info.block'),
                     title: texts.messagesBlock,

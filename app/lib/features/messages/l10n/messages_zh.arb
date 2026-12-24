@@ -28,6 +28,10 @@
   "@messagesNameless": {
     "description": "Stands for the name of somebody whose name and account ID the app does not know."
   },
+  "messagesUnchosen": "还没有选定对方",
+  "@messagesUnchosen": {
+    "description": "Stands for the name of the other person in a private chat that came back from the server with more than one other account, until the user has chosen which of them it is."
+  },
   "messagesMuted": "免打扰",
   "@messagesMuted": {
     "description": "What screen readers say for the sign of a chat whose notifications are off."
@@ -370,9 +374,9 @@
   "@messagesErrorUnavailable": {
     "description": "Error: the peer does not exist or cannot be written to yet; the two look the same."
   },
-  "messagesErrorIdentityChanged": "对方的身份变了，要先确认是本人。什么都没有发出去。",
-  "@messagesErrorIdentityChanged": {
-    "description": "Error: the peer's identity changed since the user last accepted it."
+  "messagesErrorUnconfirmed": "要先确认对方是本人：对方的身份变了，或者你们的私聊是从服务器恢复的。请打开和对方的私聊确认。什么都没有发出去。",
+  "@messagesErrorUnconfirmed": {
+    "description": "Error: the user has to confirm the other person first. Their identity changed since the user last accepted it, or the chat with them came back from the server without what the phone knew. The page of that chat says which, and leads to where the user can confirm."
   },
   "messagesErrorIdentityUpdating": "对方正在更换身份密钥，一般几秒钟就好。请 {wait}后再试。",
   "@messagesErrorIdentityUpdating": {

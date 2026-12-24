@@ -276,10 +276,11 @@ do_step() {
       for _ in 1 2 3; do
         sleep 2
         shell 'input keyevent BACK'
-        # The first time can be for the keyboard only.
-        until_true 5 in_front "$package/" && break
+        # The first time can be for the keyboard only. Not looked at again: nothing is in
+        # front for a moment while the windows change.
+        until_true 5 in_front "$package/" && return
       done
-      in_front "$package/" || fail 'the dialog is still there'
+      fail 'the dialog is still there'
       ;;
     save-file) choose save ;;
     choose-file) choose 'U社 test\.backup' ;;
