@@ -14,6 +14,7 @@ import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/common/common.dart';
+import 'package:usir_app/features/me/privacy_page.dart';
 import 'package:usir_app/features/moving/restore_page.dart';
 import 'package:usir_app/features/moving/verify_phones_page.dart';
 import 'package:usir_app/features/security/intruder_page.dart';
@@ -97,7 +98,8 @@ void main() {
     await open(tester, newPhoneOf());
     expect(find.text('两台手机直接传的消息'), findsOneWidget);
     expect(find.text('放得太久的消息'), findsOneWidget);
-    expect(find.textContaining('当面核对过的要再核对一次'), findsOneWidget);
+    expect(find.text('当面核对过谁'), findsOneWidget);
+    expect(find.text('隐私设置和拉黑名单'), findsOneWidget);
   });
 
   group('with the recovery key', () {
@@ -298,6 +300,29 @@ void main() {
     expect(key('restore.go'), findsNothing);
     expect(key('restore.oldPhone'), findsOneWidget);
     expect(key('restore.secret'), findsOneWidget);
+  });
+
+  group('afterwards the settings of private chats', () {
+    testWidgets('are to be set again', (tester) async {
+      await open(tester, MockUsirApp(phone: MockPhone.regular()));
+      await tapOn(tester, key('restore.go'));
+      expect(find.text('隐私设置没有跟过来'), findsOneWidget);
+      await tapOn(tester, key('restore.settings'));
+      expect(find.byType(PrivacyPage), findsOneWidget);
+      await tapOn(tester, key('privacy.hideIp'));
+      await goBack(tester);
+      expect(find.text('恢复好了'), findsOneWidget);
+      expect(key('restore.settings'), findsNothing);
+    });
+
+    testWidgets('are there on a phone that had the account', (tester) async {
+      final core = MockUsirApp(phone: MockPhone.regular());
+      await core.settings().setNeverServer(value: true);
+      await open(tester, core);
+      await tapOn(tester, key('restore.go'));
+      expect(find.text('恢复好了'), findsOneWidget);
+      expect(key('restore.settings'), findsNothing);
+    });
   });
 
   testWidgets('says why it did not work, and tries again', (tester) async {

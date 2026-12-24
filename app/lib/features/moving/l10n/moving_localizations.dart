@@ -306,17 +306,29 @@ abstract class MovingLocalizations {
   /// **'服务器到期就删，私聊往往只留几天。'**
   String get movingRestoreOldText;
 
-  /// In that list: which contacts the user has confirmed or checked
+  /// In that list: which contacts the user has checked in person
   ///
   /// In zh, this message translates to:
-  /// **'你确认过哪些联系人'**
+  /// **'当面核对过谁'**
   String get movingRestoreContacts;
 
   /// Below movingRestoreContacts
   ///
   /// In zh, this message translates to:
-  /// **'这台手机不知道。以前的私聊会一个一个再问你，当面核对过的要再核对一次。'**
+  /// **'这台手机不知道，要再见面核对一次。以前的私聊里，也可能有几段先请你确认对方是谁。'**
   String get movingRestoreContactsText;
+
+  /// In that list: the settings on the page called mePrivacy, and the accounts the user has blocked
+  ///
+  /// In zh, this message translates to:
+  /// **'隐私设置和拉黑名单'**
+  String get movingRestoreSettings;
+
+  /// Below movingRestoreSettings
+  ///
+  /// In zh, this message translates to:
+  /// **'它们只存在手机里，恢复以后要重新设一次。'**
+  String get movingRestoreSettingsText;
 
   /// Below movingServer instead of movingRestoreIntro, when the user has a choice of what opens the messages: their old phone, or the recovery key or password
   ///
@@ -402,6 +414,24 @@ abstract class MovingLocalizations {
   /// **'服务器上没有能打开它们的密钥，旧手机或者备份文件里才有。'**
   String get movingRestoredLockedText;
 
+  /// Title of a notice once it is done
+  ///
+  /// In zh, this message translates to:
+  /// **'隐私设置没有跟过来'**
+  String get movingRestoredSettings;
+
+  /// Below movingRestoredSettings. The words in quotation marks are the names of two switches and the title of the page where they are
+  ///
+  /// In zh, this message translates to:
+  /// **'以前开过“隐藏 IP”或者“绝不使用服务器”的，拉黑过人的，到“私聊和隐私”里重新设一次。'**
+  String get movingRestoredSettingsText;
+
+  /// Button below that: opens the page
+  ///
+  /// In zh, this message translates to:
+  /// **'去设置'**
+  String get movingRestoredSettingsGo;
+
   /// The user has typed something that is no recovery key
   ///
   /// In zh, this message translates to:
@@ -474,10 +504,10 @@ abstract class MovingLocalizations {
   /// **'图案和顺序都一样吗？'**
   String get movingCompare;
 
-  /// Below movingCompare
+  /// Below movingCompare. A phone gives up when the other one has not answered for a minute.
   ///
   /// In zh, this message translates to:
-  /// **'把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。'**
+  /// **'把两台手机放在一起看，应该是同样的七个图案。画法可能不同，看下面的名字。两台手机都要在一分钟以内点好。'**
   String get movingCompareText;
 
   /// Button: the emoji are the same
@@ -498,10 +528,10 @@ abstract class MovingLocalizations {
   /// **'再看另一台手机'**
   String get movingOther;
 
-  /// Below movingOther. button is movingSame.
+  /// Below movingOther. button is movingSame. Once the user has answered on both phones, the encryption keys are on their way for a moment.
   ///
   /// In zh, this message translates to:
-  /// **'在那台手机上也点“{button}”。'**
+  /// **'在那台手机上也点“{button}”。两台都点过了就等一会儿，先别离开这一页。'**
   String movingOtherText(String button);
 
   /// Title on the old phone once the new one has the encryption keys

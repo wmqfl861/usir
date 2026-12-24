@@ -1,7 +1,7 @@
 {
   "@@locale": "en",
   "recoveryHeading": "Keep a recovery key",
-  "recoveryIntro": "Your messages are encrypted, and only this phone can open them. After you change phones or lose this one, the recovery key lets you carry on with the new one and get back the messages that are still on the server.",
+  "recoveryIntro": "Your messages are encrypted, and only this phone can open them. After you change phones or lose this one, the recovery key lets you carry on with the new one and get back the messages that are still on the server, without confirming each of your contacts again.",
   "recoveryWarningTitle": "There is no other way",
   "recoveryWarning": "If you lose this phone and have neither a recovery key nor a backup file, your messages are lost. The server cannot open them, and the people who make this app cannot bring them back either.",
   "recoveryMakeKey": "Make a recovery key",

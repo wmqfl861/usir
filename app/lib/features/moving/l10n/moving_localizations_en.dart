@@ -135,11 +135,18 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'The server deletes messages after some time, private ones often within days.';
 
   @override
-  String get movingRestoreContacts => 'Which contacts you had confirmed';
+  String get movingRestoreContacts => 'Whom you checked in person';
 
   @override
   String get movingRestoreContactsText =>
-      'This phone does not know. Each earlier private chat asks you again, and whoever you checked in person has to be checked again.';
+      'This phone does not know, so check them again when you meet. Some earlier private chats may first ask you to confirm who the other person is.';
+
+  @override
+  String get movingRestoreSettings => 'Privacy settings and blocked accounts';
+
+  @override
+  String get movingRestoreSettingsText =>
+      'They are kept on the phone only, so set them again afterwards.';
 
   @override
   String get movingRestoreLocked =>
@@ -214,6 +221,17 @@ class MovingLocalizationsEn extends MovingLocalizations {
       'The server does not have the keys that open them. Only the old phone or a backup file does.';
 
   @override
+  String get movingRestoredSettings =>
+      'Your privacy settings did not come along';
+
+  @override
+  String get movingRestoredSettingsText =>
+      'If you had turned on “Hide IP” or “Never through the server”, or blocked anyone, do so again in “Private chats and privacy”.';
+
+  @override
+  String get movingRestoredSettingsGo => 'Set them again';
+
+  @override
   String get movingErrorKeyMalformed =>
       'This is not a whole recovery key: a character is missing or wrong.';
 
@@ -258,7 +276,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String get movingCompareText =>
-      'Hold both phones side by side. They should show the same seven emoji. The drawings may differ, so go by the names.';
+      'Hold both phones side by side. They should show the same seven emoji. The drawings may differ, so go by the names. Answer on both phones within a minute.';
 
   @override
   String get movingSame => 'The same';
@@ -271,7 +289,7 @@ class MovingLocalizationsEn extends MovingLocalizations {
 
   @override
   String movingOtherText(String button) {
-    return 'Tap “$button” there, too.';
+    return 'Tap “$button” there, too. Once you have done so on both, wait a moment and stay on this page.';
   }
 
   @override

@@ -16,7 +16,7 @@ class RecoveryLocalizationsZh extends RecoveryLocalizations {
 
   @override
   String get recoveryIntro =>
-      '你的消息是加密的，只有这台手机打得开。换了手机，或者手机丢了，用恢复密钥就能在新手机上接着用，找回服务器上还留着的消息。';
+      '你的消息是加密的，只有这台手机打得开。换了手机，或者手机丢了，用恢复密钥就能在新手机上接着用，找回服务器上还留着的消息，也不用逐个重新确认联系人。';
 
   @override
   String get recoveryWarningTitle => '丢了就没有别的办法';
