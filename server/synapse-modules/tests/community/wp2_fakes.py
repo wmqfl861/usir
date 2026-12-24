@@ -490,6 +490,11 @@ class FakeStore:
         self.unsubscribed: set[str] = set()
         #: Those of whose devices it has a list that it takes for current.
         self.devices_known: set[str] = set()
+        #: The events that were taken out of memory, to be read again, in order.
+        self.forgotten: list[str] = []
+
+    def _invalidate_local_get_event_cache(self, event_id: str) -> None:
+        self.forgotten.append(event_id)
 
     async def get_number_joined_users_in_room(self, room_id: str) -> int:
         return len(self._server.rooms[room_id].members())
@@ -569,7 +574,8 @@ class FakeStore:
         return {event_id: stored[event_id] for event_id in event_ids if event_id in stored}
 
     async def expire_event(self, event_id: str) -> None:
-        self._server.stored_events[event_id].content = {}
+        event = self._server.stored_events[event_id]
+        event.content = {"membership": event.membership} if event.type == MEMBER else {}
 
     def get_room_max_stream_ordering(self) -> int:
         return self._server._stored
@@ -1043,6 +1049,8 @@ class RoomServer(FakeModuleApi):
         #: Exceptions the next membership calls raise, consumed in order, for calls
         #: matching the predicate (sender, target, room_id, membership).
         self.membership_failures: list[tuple[Callable[..., bool], Exception]] = []
+        #: Exceptions that the next redactions through ``ModuleApi`` raise, in order.
+        self.redaction_failures: list[Exception] = []
         #: Membership calls, in order: (sender, target, room_id, membership).
         self.membership_calls: list[tuple[str, str, str, str]] = []
         #: What an invitation of (user, room) waits for: the server of that user.
@@ -1345,8 +1353,20 @@ class RoomServer(FakeModuleApi):
 
         def authorize() -> None:
             self._authorize_state(room, sender, event.type, state_key, event.content)
+            if event.type == "m.room.redaction":
+                if self.redaction_failures:
+                    raise self.redaction_failures.pop(0)
+                self._prune(room, event)
 
         return self._persist(room, event, local=True, authorize=authorize)
+
+    def _prune(self, room: FakeRoom, redaction: FakeEvent) -> None:
+        """The service account redacts a member event: what stays is what it did."""
+        assert room.level(redaction.sender) == INFINITE, "only the service account does that"
+        event = self.stored_events[redaction.redacts]
+        assert (event.type, event.room_id) == (MEMBER, room.room_id)
+        event.content = {"membership": event.membership}
+        self.events[event.event_id] = client_event(event)
 
     async def update_room_membership(
         self,
@@ -1578,14 +1598,21 @@ class RoomServer(FakeModuleApi):
         )
 
     def outside(
-        self, sender: str, target: str, room_id: str, membership: str, *, creator: str = ""
+        self,
+        sender: str,
+        target: str,
+        room_id: str,
+        membership: str,
+        *,
+        creator: str = "",
+        **content: Any,
     ) -> FakeEvent:
         """What becomes of somebody in a room of another server that nobody of this one is in:
         an invitation from there, an application to a community (knock), or the end of either.
         Synapse keeps these events, but does not list the room. With the first of them comes
         who created it, which is the ``creator`` or else the one who invites."""
         room = FakeRoom(room_id, creator or sender)
-        event = self._event(room, MEMBER, sender, {"membership": membership}, target)
+        event = self._event(room, MEMBER, sender, {**content, "membership": membership}, target)
         if membership in ("invite", "knock"):
             name = {"type": "m.room.name", "state_key": "", "sender": room.creator, "content": {}}
             event.unsigned[f"{membership}_room_state"] = [name, {**name, "type": "m.room.create"}]
@@ -1597,6 +1624,8 @@ class RoomServer(FakeModuleApi):
             for spam_check in self.module_callbacks.get("check_event_for_spam", []):
                 resolve(spam_check(event))
         self.stored_events[event.event_id] = event
+        if self.is_mine(target):
+            resolve(self._hs.event_rules.on_new_event(event.event_id))
         return event
 
     def remote_state(
