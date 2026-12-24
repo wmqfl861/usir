@@ -4,8 +4,8 @@
 #
 #   plan     decides which pipelines the change needs (tools/ci/pipelines.yaml)
 #   policy   PR title / work package, file ownership (OWNERS.yaml), SPDX headers,
-#            the numbers of the decision records (docs/adr/), the links between
-#            the documents
+#            the numbers of the decision records (docs/adr/), the links of the
+#            documents, the tests that they name, and their tables
 #   <name>   one reusable workflow per pipeline, run only when triggered
 #   summary  waits for all of the above and gives one verdict; it is the only
 #            required status check of main, so pipelines that did not need to
@@ -129,7 +129,7 @@ jobs:
       - name: numbers of the decision records
         if: success() || failure()
         run: python3 tools/ci/adr_numbers.py
-      - name: links between the documents
+      - name: links of the documents, and the tests that they name
         if: success() || failure()
         run: python3 tools/ci/doc_links.py
       - name: tables of the documents

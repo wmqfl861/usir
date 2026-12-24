@@ -64,7 +64,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 
 提 PR 之前先跑 `tools/check.sh`：它按改动挑出 CI 会跑的流水线，在本机跑这些流水线的检查。
 
-`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属、SPDX 许可标识、架构决定记录的编号、文档之间的链接和文档里的表格，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
+`.github/workflows/ci.yml` 是 PR 和主干的入口。`plan` 按 [tools/ci/pipelines.yaml](tools/ci/pipelines.yaml) 决定本次要跑哪几条流水线，`policy` 检查 PR 标题、文件归属、SPDX 许可标识、架构决定记录的编号、文档之间的链接、文档里写的测试名和表格，各流水线是同目录下的可复用工作流，`summary` 等它们全部结束后给出唯一的结论。没有被触发的流水线算通过，所以 PR 不会停在等待状态。同一个 PR 有新的提交或改了标签时，还在跑的旧运行自动取消，它的 `summary` 记为“已取消”（cancelled），不是没通过，看最新的那次运行。
 
 主干上一次跑一个、等一个，PR 接连合并时，GitHub 会丢掉中间那几次运行。所以主干上的运行不只看自己那次合并，而是看从上一次通过的提交以来的全部改动：最新一次通过，就说明到这里的主干都查过；没有通过时，后面的运行会把同样的检查再跑一遍，直到修好。
 
@@ -89,7 +89,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | e2e-nightly | 每晚 | 开发环境的冒烟测试，然后在同一个环境里跑 `tests/e2e/` 下各工作包的套件（目前有 WP1 的登录架构、短信验证码、Google 和 Apple 登录以及私聊的服务器端规则，WP2 的社群服务、WP10 的举报、举报的转交、目录、治理、服务器的屏蔽和与别的 Matrix 服务器的互通；换成配置基线的限速后，WP1 的批量批准和 WP10 在浏览器里的管理后台、目录页、治理页、设置页和官网注销页检查）；整个任务约四十分钟。另外几个任务并行，各用自己的机器：WP1 的 5000 人社群模拟（验证 14），约四十分钟；用一键安装脚本装一台服务器，在浏览器里打开它的后台；在两组全新的系统上各装两台服务器；整个 App 在安卓模拟器上对着真的服务器走一遍；在 Android 7.0 的模拟器上（App 支持的最旧的一版，内核也旧）跑核心库的自检、接 Mock 核心的冒烟测试、App 关着时的通知，再连那七台 HTTPS 服务器。全部的套件见 [tests/e2e/README.md](tests/e2e/README.md)。失败或者到了时限时自动建一条 issue，由集成值守分诊 |
 | server-release | 合并到主干，且加了一版服务器或放进了签好的清单；另外每天一次 | 把那一版的代码包放进 GitHub 的 Release，建一条 issue 等签名，过了一天还没有签就每天在那里提醒；签好的那一版去掉“预发布”。失败时建一条 issue。项目方还没有密钥时什么也不做。之后怎样签，见 [tools/release/README.md](tools/release/README.md) |
 | app-release | 手动触发 | 编安卓的两种安装包（官网的 `.apk`，上传到 Google Play 的 `.aab`），在另一台机器上签名，写好更新清单，放上 GitHub 的发布页。签名的密钥在受保护的环境 `app-release` 里，每次都要项目方批准。默认只试一遍：任何分支都行，密钥当场做，什么都不发布。怎样发一版，见 [app/release/README.md](app/release/README.md) |
-| advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey 和 Sygnal 用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么。锁文件里的 npm 包和 Dart 包、`requirements*.txt` 里和 Synapse、Sygnal 两个镜像里的 Python 包，用 `tools/ci/advisories.py` 查 GitHub 的公告库，每个锁文件或镜像各建一条。后面这两种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
+| advisories | 每天，或手动触发 | 查主干用的东西有没有新的安全漏洞，查出来就建一条 issue 给集成值守和负责方。锁定的 Rust 依赖按 `core/deny.toml` 和 `server/directory/deny.toml` 查公告库，同一条还没关就不再建。服务器上跑的 Synapse、PostgreSQL、Caddy、HAProxy、coturn、Valkey 和 Sygnal，还有编 App 的 Rust 和 Flutter，用 `tools/ci/upstreams.py` 直接看它们的作者公布了什么；Rust 和 Flutter 的修正版不管和安全有没有关系都报，同一时间各只开一条。锁文件里的 npm 包和 Dart 包、`requirements*.txt` 里和 Synapse、Sygnal 两个镜像里的 Python 包，用 `tools/ci/advisories.py` 查 GitHub 的公告库，每个锁文件或镜像各建一条。后面这两种 issue 带标签 `security-update`，不受影响时写明理由关掉，同一条更新或公告不会再提醒 |
 
 `.github/workflows/` 归集成值守。其他线程要改流水线时提给集成值守，不直接改。第三方的 Action 一律按提交的 SHA 固定版本。
 
