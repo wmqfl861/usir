@@ -78,6 +78,7 @@ use crate::held::HeldIdentities;
 use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Attempt, Waiting};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
+use crate::lists::Lists;
 use crate::pause::{self, RotationPause};
 use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
@@ -216,6 +217,8 @@ pub struct MatrixClient {
     alerted: Mutex<HashSet<KeyRuleAlert>>,
     /// Who is in channels of communities but not in their spaces.
     outsiders: Mutex<Outsiders>,
+    /// Which member lists were replaced as a whole.
+    lists: Lists,
     /// Whether a key rotation pauses this device.
     pause: Arc<RotationPause>,
     /// The identities of the account whose private keys it has held.
@@ -238,6 +241,8 @@ struct LastSync {
     /// The last answer, until somebody gets what it brings: the SDK has taken
     /// it in and does not ask for it again.
     kept: Option<Answer>,
+    /// The rooms whose member lists were replaced, until somebody knows.
+    replaced: BTreeSet<OwnedRoomId>,
 }
 
 /// What the server answered to a sync.
@@ -323,6 +328,7 @@ impl MatrixClient {
             subscribers: Mutex::new(Vec::new()),
             alerted: Mutex::new(HashSet::new()),
             outsiders: Mutex::default(),
+            lists: Lists::default(),
             pause: stores.pause,
             held,
             verifier: Arc::new(verifier),
@@ -590,7 +596,13 @@ impl MatrixClient {
 
     /// What `answer` brings; `is_first` after the start. When this fails it
     /// can be asked again.
-    async fn news(&self, own_user: &OwnedUserId, answer: &Answer, is_first: bool) -> Result<News> {
+    async fn news(
+        &self,
+        own_user: &OwnedUserId,
+        answer: &Answer,
+        is_first: bool,
+        replaced: &mut BTreeSet<OwnedRoomId>,
+    ) -> Result<News> {
         let Answer {
             response,
             since,
@@ -637,6 +649,11 @@ impl MatrixClient {
             room_id: RoomId::new(room.as_str()),
         }));
         let alerts = self.key_rule_alerts(own_user).await?;
+        // After those: they can need whole lists as well.
+        replaced.extend(self.lists.replaced());
+        items.extend(replaced.iter().map(|room| SyncItem::Members {
+            room_id: RoomId::new(room.as_str()),
+        }));
         items.extend(alerts.iter().cloned().map(SyncItem::KeyRuleAlert));
         let stand = Stand {
             token: Some(response.next_batch.clone()),
@@ -823,17 +840,24 @@ impl MatrixClient {
         let Some(space) = self.joined_space(space) else {
             return Err(outside_community("this account is not in the space of the community"));
         };
-        sync_members(&space).await?;
-        sync_members(channel).await?;
+        self.sync_members(&space).await?;
+        self.sync_members(channel).await?;
         let outside = self.outside(channel.room_id(), space.room_id(), creators).await?;
         let space_id = RoomId::new(space.room_id().as_str());
         let now = self.now();
         if self.outsiders().must_ask(&space_id, &outside, now) {
             space.mark_members_missing();
-            sync_members(&space).await?;
+            self.sync_members(&space).await?;
             self.outsiders().asked(&space_id, &outside, now);
         }
         Ok(())
+    }
+
+    /// Has the SDK ask the server for all members of `room`, unless its list
+    /// is complete.
+    async fn sync_members(&self, room: &Room) -> Result<()> {
+        self.lists.watch(room);
+        room.sync_members().await.map_err(|e| sdk("read members", e))
     }
 
     /// Fails unless `user` is in `space`, invited or joined. Asks the server,
@@ -1117,7 +1141,7 @@ impl MatrixClient {
         // asks again.
         space.mark_members_missing();
         channel.mark_members_missing();
-        if sync_members(space).await.is_err() || sync_members(channel).await.is_err() {
+        if self.sync_members(space).await.is_err() || self.sync_members(channel).await.is_err() {
             return Ok(Vec::new());
         }
         let outside = self.outside(channel.room_id(), space.room_id(), creators).await?;
@@ -1144,12 +1168,6 @@ impl MatrixClient {
         alerts.retain(|alert| !alerted.contains(alert));
         Ok(alerts)
     }
-}
-
-/// Has the SDK ask the server for all members of `room`, unless its list is
-/// complete.
-async fn sync_members(room: &Room) -> Result<()> {
-    room.sync_members().await.map_err(|e| sdk("read members", e))
 }
 
 /// The error for an account that is not in the space of a community.
@@ -1366,17 +1384,19 @@ impl MatrixGateway for MatrixClient {
             room_list,
             has_begun,
             kept,
+            replaced,
         } = &mut *last;
         let answer = match kept {
             Some(answer) => answer,
             None => kept.insert(self.ask(attempt, timeout, room_list.is_due(self.now())).await?),
         };
-        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun).await?;
+        let News { items, alerts, stand } = self.news(&own_user, answer, !*has_begun, replaced).await?;
         self.syncs.give(&self.crypto_store, stand, &items).await?;
         self.verifier.advance(&answer.response.to_device).await;
         self.alerted().extend(alerts);
         room_list.synced(self.now(), answer.unlisted.is_some());
         (*has_begun, *kept) = (true, None);
+        replaced.clear();
         self.repeat(&items);
         Ok(items)
     }
@@ -1697,7 +1717,7 @@ impl MatrixGateway for MatrixClient {
                 "the account is not in the room",
             ));
         }
-        sync_members(&room).await?;
+        self.sync_members(&room).await?;
         self.member_list(&room).await
     }
 
@@ -1737,6 +1757,8 @@ impl MatrixGateway for MatrixClient {
     async fn set_key_rule(&self, room: &RoomId, rule: KeyRule) -> Result<()> {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;
+        // The SDK asks for the members of a room itself before a message.
+        self.lists.watch(&sdk_room);
         let recipients = match &rule {
             KeyRule::Unencrypted => None,
             KeyRule::Community { space } => {

@@ -5,8 +5,9 @@
 //! with a code of our own only for a refused restricted join and for a
 //! message that never left, a login sends the client nowhere else, no message
 //! leaves in the clear because the server hides that a room is encrypted, a
-//! sync can be given up as long as nothing of the answer is there, and rooms
-//! that the server's list no longer has are gone.
+//! sync can be given up as long as nothing of the answer is there, rooms
+//! that the server's list no longer has are gone, and members whom only the
+//! whole list of a room names are known.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -20,7 +21,7 @@ use usir_matrix::selfcheck::ask_versions;
 use usir_matrix::{KeyRecipients, MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_types::error::codes::{CANCELLED, M_FORBIDDEN, M_LIMIT_EXCEEDED};
-use usir_types::matrix::{CreateRoom, KeyRule, Session, SyncItem, codes};
+use usir_types::matrix::{CreateRoom, KeyRule, Membership, Session, SyncItem, codes};
 use usir_types::{DeviceId, ErrorKind, EventId, MasterKey, MatrixGateway, RoomId, UserId, UsirError};
 
 const VERSIONS: &str =
@@ -883,5 +884,103 @@ fn rooms_missing_from_the_servers_list_are_gone() {
         clock.advance(hour);
         assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 4));
         assert_eq!(sync(200, NOTHING, NO_NEWS).await, (false, 5), "told once");
+    });
+}
+
+/// A server can name a member in no sync, and still have the room keys go to
+/// them: by the whole list, for which the client asks before a message. The
+/// next sync says that there is another list, once, and the client has them
+/// from then on, also when a later list leaves them out, until a sync says
+/// that they left.
+#[test]
+fn members_that_only_the_whole_list_names_are_known() {
+    const ALICE: &str = "@alice:example.org";
+    const MALLORY: &str = "@mallory:example.org";
+    const JOINED: &str = r#"{"next_batch":"s1","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$alice","sender":"@alice:example.org",
+         "origin_server_ts":1,"content":{"membership":"join"}}
+    ],"limited":false,"prev_batch":"p1"}}}}}"#;
+    const LIMITED: &str = r#"{"next_batch":"s2","rooms":{"join":{"!room:example.org":{"timeline":
+        {"events":[],"limited":true,"prev_batch":"p2"}}}}}"#;
+    const LEFT: &str = r#"{"next_batch":"s3","rooms":{"join":{"!room:example.org":{"timeline":{"events":[
+        {"type":"m.room.member","state_key":"@mallory:example.org","event_id":"$left","sender":"@mallory:example.org",
+         "origin_server_ts":3,"content":{"membership":"leave"}}
+    ],"limited":false,"prev_batch":"p3"}}}}}"#;
+    const NO_NEWS: &str = r#"{"next_batch":"s4"}"#;
+    const BOTH: &str = r#"{"chunk":[
+        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$alice","sender":"@alice:example.org",
+         "room_id":"!room:example.org","origin_server_ts":1,"content":{"membership":"join"}},
+        {"type":"m.room.member","state_key":"@mallory:example.org","event_id":"$hidden","sender":"@mallory:example.org",
+         "room_id":"!room:example.org","origin_server_ts":2,"content":{"membership":"join"}}
+    ]}"#;
+    const ONLY_ALICE: &str = r#"{"chunk":[
+        {"type":"m.room.member","state_key":"@alice:example.org","event_id":"$alice","sender":"@alice:example.org",
+         "room_id":"!room:example.org","origin_server_ts":1,"content":{"membership":"join"}}
+    ]}"#;
+
+    usir_testkit::block_on(async {
+        let script = Arc::new(Mutex::new((JOINED, BOTH)));
+        let script_of_server = Arc::clone(&script);
+        let answers = move |request: &str| {
+            let (sync, list) = *script_of_server.lock().expect("the script");
+            if request.contains("/members") {
+                (200, list)
+            } else if request.contains("/sync") {
+                (200, sync)
+            } else if request.contains("/keys/upload") {
+                (200, r#"{"one_time_key_counts":{"signed_curve25519":50}}"#)
+            } else {
+                (404, NOT_FOUND)
+            }
+        };
+        let server = TestServer::new(Arc::new(answers), "/members");
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let client = client(&server, &dir).await;
+        let room = RoomId::new("!room:example.org");
+        // Whether this sync says that there is another list.
+        let sync = async |answer: &'static str| {
+            script.lock().expect("the script").0 = answer;
+            let items = client.sync_once(Duration::ZERO).await.expect("sync");
+            let of_lists = items.iter().filter(|item| match item {
+                SyncItem::Members { room_id } => {
+                    assert_eq!(*room_id, room);
+                    true
+                }
+                _ => false,
+            });
+            of_lists.count()
+        };
+        // Who is in the room for all this device has, and how often it has
+        // asked for the whole list.
+        let known = async || {
+            let members = client.members(&room).await.expect("the members").into_iter();
+            let members = members.filter(|member| member.membership == Membership::Join);
+            let members: Vec<_> = members.map(|member| member.user_id.to_string()).collect();
+            let events = client.state_events(&room, "m.room.member").await.expect("their events");
+            let events = events.into_iter().filter(|event| event.content["membership"] == "join");
+            let mut named: Vec<_> = events.filter_map(|event| event.state_key).collect();
+            named.sort();
+            assert_eq!(named, members);
+            (members, server.requests())
+        };
+        let only_alice = vec![ALICE.to_owned()];
+        let both = vec![ALICE.to_owned(), MALLORY.to_owned()];
+
+        assert_eq!(sync(JOINED).await, 0);
+        assert_eq!(known().await, (only_alice.clone(), 0));
+        client.complete_members(&room).await.expect("the whole list");
+        assert_eq!(known().await, (both.clone(), 1));
+        assert_eq!(sync(NO_NEWS).await, 1);
+        client.complete_members(&room).await.expect("the same list");
+        assert_eq!(known().await, (both.clone(), 1), "nothing can be missing");
+        assert_eq!(sync(NO_NEWS).await, 0);
+
+        assert_eq!(sync(LIMITED).await, 0);
+        script.lock().expect("the script").1 = ONLY_ALICE;
+        client.complete_members(&room).await.expect("another list");
+        assert_eq!(known().await, (both, 2));
+        assert_eq!(sync(NO_NEWS).await, 1);
+        assert_eq!(sync(LEFT).await, 0);
+        assert_eq!(known().await, (only_alice, 2));
     });
 }
