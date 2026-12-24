@@ -46,7 +46,9 @@ impl Core {
                 self.invites.contains_key(room) || self.knows(room)
             }
             SyncItem::Gone { room_id: room } => self.knows(room),
-            SyncItem::Gap { room_id, .. } => self.chats.contains_key(&Chat::id_of(room_id)),
+            SyncItem::Gap { room_id, .. } | SyncItem::Members { room_id } => {
+                self.chats.contains_key(&Chat::id_of(room_id))
+            }
             SyncItem::ToDevice(event) => {
                 matches!(event.event_type.as_str(), REQUEST | RECEIPT | POLICY | RECALL)
             }
@@ -71,7 +73,7 @@ impl Core {
             SyncItem::Gone { room_id } => self.out_of(&room_id),
             SyncItem::ToDevice(event) if event.event_type == REQUEST => self.on_request(&event).await,
             SyncItem::ToDevice(event) => self.on_note(event).await,
-            SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
+            SyncItem::Members { room_id } | SyncItem::KeyRuleAlert(KeyRuleAlert::ExtraMember { room_id, .. }) => {
                 self.refresh(&Chat::id_of(&room_id)).await;
             }
             SyncItem::KeyRuleAlert(KeyRuleAlert::PeerKeyChanged { room_id, .. }) => {

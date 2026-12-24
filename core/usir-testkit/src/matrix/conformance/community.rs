@@ -333,6 +333,52 @@ pub async fn member_lists_can_be_completed(harness: &dyn MatrixHarness) {
     assert_eq!(refused.kind, ErrorKind::NotFound);
 }
 
+/// The lists that `account` is told of ([`SyncItem::Members`]) until the sync
+/// that brings `event`, sorted. In each sync they come after everything else
+/// but the alerts.
+async fn lists_until(harness: &dyn MatrixHarness, account: &TestAccount, event: &EventId) -> Vec<RoomId> {
+    let mut lists = Vec::new();
+    for _ in 0..harness.max_syncs() {
+        let items = account.matrix.sync_once(harness.sync_timeout()).await.expect("sync");
+        let is_list = |item: &SyncItem| matches!(item, SyncItem::Members { .. });
+        let first = items.iter().position(is_list).unwrap_or(items.len());
+        for item in &items[first..] {
+            match item {
+                SyncItem::Members { room_id } => lists.push(room_id.clone()),
+                SyncItem::KeyRuleAlert(_) => {}
+                other => panic!("after the lists: {other:?}"),
+            }
+        }
+        if items.iter().any(|item| timeline_event(item, event).is_some()) {
+            lists.sort();
+            return lists;
+        }
+    }
+    panic!("{} did not see the message", account.user_id);
+}
+
+/// Before a message in a channel the device has the server give it the whole
+/// member lists of the channel and of its space, unless nothing can be
+/// missing in what it has. The next sync tells of each list that it has anew.
+pub async fn whole_member_lists_are_told(harness: &dyn MatrixHarness) {
+    let operator = harness.new_account().await;
+    let bob = cross_signed_account(harness).await;
+    let carol = harness.new_account().await;
+    let (space, channel) = community(harness, &operator, &[&bob]).await;
+    let lists = async |body: &str| {
+        let event = send_text(&bob, &channel, body).await;
+        lists_until(harness, &bob, &event).await
+    };
+    let mut both = [space.clone(), channel.clone()];
+    both.sort();
+    assert_eq!(lists("the first message").await, both);
+    assert_eq!(lists("another one").await, []);
+    // The answer to an invite says nothing of the others who came meanwhile.
+    bob.matrix.invite(&space, &carol.user_id).await.expect("invite");
+    assert_eq!(lists("after an invite").await, [space]);
+    assert_eq!(lists("the last one").await, []);
+}
+
 /// A state event says which one it took the place of, in a sync and in what a
 /// sync left out also with which content. So the app can tell a new name from
 /// somebody who joined.
