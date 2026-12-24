@@ -20,7 +20,7 @@ use usir_types::{Clock, ConversationId, MessageId, Result, Timestamp, UserId};
 
 use crate::chat::Chat;
 use crate::delivery::{Delivery, OutgoingStatus, Path, RECORD_MODULE};
-use crate::engine::{BLOCK_PREFIX, Block, ChatAlert, ChatRequest, ChatState};
+use crate::engine::{BLOCK_PREFIX, Block, ChatAlert, ChatRequest, ChatState, OtherAccount};
 
 /// How many commits are looked at together when there are many.
 const AT_ONCE: usize = 64;
@@ -51,6 +51,11 @@ pub struct ChatView {
     pub blocked: bool,
     /// What the user should know, in the order of [`ChatAlert`].
     pub alerts: Vec<ChatAlert>,
+    /// The accounts in the room that do not belong there, up to twenty of
+    /// them.
+    pub others: Vec<OtherAccount>,
+    /// How many messages of the peer the user has not read.
+    pub unread: u32,
     /// How its messages go.
     pub settings: ChatSettings,
     /// The time of the last activity.
@@ -79,7 +84,7 @@ pub struct ChatSettings {
 }
 
 impl ChatView {
-    fn of(chat: &Chat, blocked: bool) -> Self {
+    fn of(chat: &Chat, blocked: bool, unread: u32) -> Self {
         Self {
             id: chat.id(),
             peer: chat.peer.clone(),
@@ -90,6 +95,8 @@ impl ChatView {
             request: chat.request.clone(),
             blocked,
             alerts: chat.alerts(),
+            others: chat.others.clone(),
+            unread,
             settings: ChatSettings {
                 never_server: chat.never_server,
                 never_server_on: chat.policy.never_server,
@@ -109,8 +116,6 @@ pub struct ChatRow {
     pub chat: ChatView,
     /// Its latest message.
     pub latest: Option<LatestMessage>,
-    /// How many messages of the peer the user has not read.
-    pub unread: u32,
 }
 
 /// The latest message of a chat.
@@ -156,7 +161,7 @@ pub async fn read_chat(archive: &dyn Archive, id: &ConversationId) -> Result<Opt
     let key = format!("{BLOCK_PREFIX}{}", chat.peer);
     let block = archive.record(RECORD_MODULE, &key).await?;
     let is_blocked = block.and_then(|block| parse_block(&block)).is_some();
-    Ok(Some(ChatView::of(&chat, is_blocked)))
+    Ok(Some(ChatView::of(&chat, is_blocked, archive.unread(id).await?)))
 }
 
 /// The accounts that the user has blocked now.
@@ -269,7 +274,9 @@ impl Shown for One {
 
     fn note(&mut self, change: &ArchiveChange) -> bool {
         match change {
-            ArchiveChange::ConversationPut { id } | ArchiveChange::ConversationDeleted { id } => *id == self.id,
+            ArchiveChange::ConversationPut { id }
+            | ArchiveChange::ConversationDeleted { id }
+            | ArchiveChange::UnreadChanged { conversation: id, .. } => *id == self.id,
             change => is_block(change),
         }
     }
@@ -383,10 +390,10 @@ impl List {
             }
             None => None,
         };
+        let (is_blocked, unread) = (self.blocked.contains(&chat.peer), archive.unread(&record.id).await?);
         Ok(Some(ChatRow {
-            chat: ChatView::of(&chat, self.blocked.contains(&chat.peer)),
+            chat: ChatView::of(&chat, is_blocked, unread),
             latest,
-            unread: archive.unread(&record.id).await?,
         }))
     }
 }
@@ -406,6 +413,31 @@ async fn latest_message(archive: &dyn Archive, chat: &ConversationId) -> Result<
     }
 }
 
+/// Whether the archive has all of a chat from its beginning on. It does not
+/// after a change of phones without a backup of the messages: those from
+/// before, which the servers have deleted, are nowhere.
+pub async fn begins_here(archive: &dyn Archive, chat: &ConversationId) -> Result<bool> {
+    let record = archive.conversation(chat).await?;
+    let has_messages = |chat: Chat| matches!(chat.state, ChatState::Active | ChatState::PeerLeft);
+    if !record.as_ref().and_then(Chat::from_record).is_some_and(has_messages) {
+        return Ok(true);
+    }
+    Ok(archive.message(chat, &Delivery::started_id()).await?.is_some())
+}
+
+/// How far a message of this account is, as of its last step; `None` when
+/// nothing is known of it.
+pub async fn read_status(
+    archive: &dyn Archive,
+    chat: &ConversationId,
+    message: &MessageId,
+) -> Result<Option<OutgoingStatus>> {
+    let status = archive
+        .record(RECORD_MODULE, &Delivery::outgoing_key(chat, message))
+        .await?;
+    Ok(status.and_then(|status| serde_json::from_slice(&status).ok()))
+}
+
 /// The paths that a message took.
 pub async fn read_paths(
     archive: &dyn Archive,
@@ -414,9 +446,7 @@ pub async fn read_paths(
     is_own: bool,
 ) -> Result<BTreeSet<Path>> {
     if is_own {
-        let key = Delivery::outgoing_key(chat, message);
-        let status = archive.record(RECORD_MODULE, &key).await?;
-        let status = status.and_then(|status| serde_json::from_slice::<OutgoingStatus>(&status).ok());
+        let status = read_status(archive, chat, message).await?;
         return Ok(status.map(|status| status.paths).unwrap_or_default());
     }
     let prefix = Delivery::incoming_prefix(chat, message);

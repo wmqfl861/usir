@@ -50,6 +50,7 @@ mod identity;
 mod manage;
 mod origin;
 mod outside;
+mod people;
 mod pins;
 mod profile;
 mod records;
@@ -444,10 +445,13 @@ impl Community {
 }
 
 impl Engine {
-    /// [`Self::start`], and the first of what is due then: reads the spaces
-    /// anew and catches up.
+    /// What the app does when it starts: [`Self::start`], [`Self::recall`],
+    /// and the first of what is due then.
     async fn begin(&self) -> Result<Vec<Update>> {
         let mut updates = self.start().await?;
+        while let Some(more) = self.recall().await {
+            updates.extend(more);
+        }
         self.catch_up_all(self.clock.now(), &mut updates).await?;
         Ok(updates)
     }
@@ -841,6 +845,9 @@ struct Knobs {
     /// a room, and leaves state out of its syncs, also for a room just
     /// joined.
     state_unreadable: Arc<AtomicBool>,
+    /// The server's answer about the whole state of a room does not come
+    /// while set.
+    states_unanswered: Arc<AtomicBool>,
     /// The rooms that the device asked the server for the whole state of, in
     /// order.
     states_read: Arc<std::sync::Mutex<Vec<RoomId>>>,
@@ -909,6 +916,7 @@ impl Default for Knobs {
             history_tries: Arc::new(AtomicU32::new(0)),
             history_invites: Arc::new(AtomicU32::new(0)),
             state_unreadable: Arc::new(AtomicBool::new(false)),
+            states_unanswered: Arc::default(),
             states_read: Arc::default(),
             held: Arc::default(),
             creator_unknown: Arc::new(AtomicBool::new(false)),
@@ -1017,6 +1025,26 @@ impl Flaky {
             ));
         }
         Ok(())
+    }
+
+    /// Whether a state event is the account's own member event.
+    fn is_own(&self, event_type: &str, state_key: Option<&str>) -> bool {
+        let session = self.session();
+        event_type == "m.room.member" && state_key == session.as_ref().map(|session| session.user_id.as_str())
+    }
+
+    /// The content of a state event as the device has it from its last sync,
+    /// where the server has a newer one.
+    fn has_instead(&self, room: &RoomId, event_type: &str, state_key: Option<&str>) -> Option<Value> {
+        if self.is_own(event_type, state_key) {
+            if self.knobs.behind.load(Ordering::SeqCst) {
+                return Some(json!({ "membership": "leave" }));
+            }
+            if let Some(content) = self.knobs.missed.lock().unwrap().get(room) {
+                return Some(content.clone());
+            }
+        }
+        self.knobs.held.lock().unwrap().get(event_type).cloned()
     }
 
     fn account_data(&self) -> usir_types::Result<()> {
@@ -1181,16 +1209,8 @@ impl MatrixGateway for Flaky {
         self.inner.unban(room, user, reason).await
     }
     async fn state(&self, room: &RoomId, event_type: &str, state_key: &str) -> usir_types::Result<Option<Value>> {
-        let own =
-            event_type == "m.room.member" && Some(state_key) == self.session().as_ref().map(|s| s.user_id.as_str());
-        if own && self.knobs.behind.load(Ordering::SeqCst) {
-            return Ok(Some(json!({ "membership": "leave" })));
-        }
-        if own && let Some(content) = self.knobs.missed.lock().unwrap().get(room) {
-            return Ok(Some(content.clone()));
-        }
-        if let Some(content) = self.knobs.held.lock().unwrap().get(event_type) {
-            return Ok(Some(content.clone()));
+        if let Some(content) = self.has_instead(room, event_type, Some(state_key)) {
+            return Ok(Some(content));
         }
         if event_type == events::CHANNEL_MARKER && self.knobs.unmarked.load(Ordering::SeqCst) {
             return Ok(None);
@@ -1198,6 +1218,7 @@ impl MatrixGateway for Flaky {
         if self.knobs.unreadable.lock().unwrap().contains(event_type) {
             return Err(usir_types::UsirError::internal("read state: the store failed"));
         }
+        let own = self.is_own(event_type, Some(state_key));
         let told = self.inner.state(room, event_type, state_key).await;
         match told {
             Err(e) if own && e.kind == usir_types::ErrorKind::Forbidden => {
@@ -1212,9 +1233,25 @@ impl MatrixGateway for Flaky {
         if self.knobs.state_unreadable.load(Ordering::SeqCst) {
             return Err(usir_types::UsirError::network("read room state: timed out"));
         }
+        if self.knobs.states_unanswered.load(Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
         let mut state = self.inner.room_state(room).await?;
         state.iter_mut().for_each(|event| self.knobs.stamp(event));
         Ok(state)
+    }
+    async fn state_events(&self, room: &RoomId, event_type: &str) -> usir_types::Result<Vec<RoomEvent>> {
+        if self.knobs.unreadable.lock().unwrap().contains(event_type) {
+            return Err(usir_types::UsirError::internal("read state events: the store failed"));
+        }
+        let mut events = self.inner.state_events(room, event_type).await?;
+        for event in &mut events {
+            if let Some(content) = self.has_instead(room, event_type, event.state_key.as_deref()) {
+                event.content = content;
+            }
+            self.knobs.stamp(event);
+        }
+        Ok(events)
     }
     async fn room_creator(&self, room: &RoomId) -> usir_types::Result<Option<UserId>> {
         if self.knobs.creator_unknown.load(Ordering::SeqCst) {
@@ -1783,30 +1820,27 @@ async fn waits_a_day(c: &Community, localpart: &str) -> (Member, Knobs, Timestam
     (dave, knobs, due)
 }
 
-/// A phone that starts without the network reads its communities once it has
-/// one, also when nothing happens in them.
+/// A new phone that has its communities from a backup reads them once it has
+/// the network, also when nothing happens in them.
 #[tokio::test]
 async fn a_start_without_the_network_is_made_up_for() {
     let c = Community::new("open").await;
-    let mut phones = Vec::new();
+    let mut members = Vec::new();
     for name in ["bob", "eve"] {
         let member = c.member(name).await;
         member.engine.join(c.here()).await.unwrap();
         c.reconcile_join(&member.id);
         member.settle().await;
-        phones.push(member);
+        members.push(member);
     }
-    // The archive has the members of the last change of the community.
-    phones[0].settle().await;
-    let members = |phone: &Member| phone.engine.members(&c.space).unwrap().len();
-    let all = members(&phones[1]);
-    assert_eq!(members(&phones[0]), all);
+    let list = |phone: &Member| phone.engine.members(&c.space).unwrap().len();
+    let all = list(&members[1]);
+    let bob = &members[0];
     let knobs = Knobs::default();
     knobs.state_unreadable.store(true, Ordering::SeqCst);
-    let bob = phones[0].restart_flaky(&c, &knobs).await;
-    bob.engine.begin().await.unwrap();
+    let bob = bob.new_flaky_phone(&c, bob.backup().await, &knobs).await;
     for _ in 0..2 {
-        assert_eq!(members(&bob), all - 1);
+        assert_eq!(list(&bob), all - 1);
         let next = c.clock.now() + RETRY_AFTER;
         assert_eq!(bob.engine.next_deadline(), Some(next));
         c.clock.set(next);
@@ -1815,7 +1849,7 @@ async fn a_start_without_the_network_is_made_up_for() {
     knobs.state_unreadable.store(false, Ordering::SeqCst);
     c.clock.advance(RETRY_AFTER);
     bob.engine.tick().await.unwrap();
-    assert_eq!(members(&bob), all);
+    assert_eq!(list(&bob), all);
     assert_eq!(bob.engine.next_deadline(), None);
 }
 

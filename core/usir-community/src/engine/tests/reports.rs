@@ -4,6 +4,8 @@
 //! again and again until one of them confirms, and nobody whom the phone is
 //! not sure of; and what comes in counts only from a member's own phone.
 
+use std::pin::pin;
+
 use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord};
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret};
 use usir_types::{ConversationId, MessageId, ReportReason};
@@ -1140,11 +1142,15 @@ impl World {
     }
 
     async fn is_dropped(&self, from: &Member, target: Value) {
-        let before = self.inbox(&self.owner);
+        let people = async || {
+            let records = self.owner.archive.records(ARCHIVE_MODULE, "person/");
+            records.await.unwrap()
+        };
+        let before = (self.inbox(&self.owner), people().await);
         let came = self.comes(from, 99, target).await;
-        assert_eq!(came.list, before);
         assert!(!came.confirmed);
-        assert_eq!(self.records(&self.owner).await, before.len());
+        assert_eq!(self.records(&self.owner).await, before.0.len());
+        assert_eq!((came.list, people().await), before);
     }
 }
 
@@ -1499,6 +1505,72 @@ async fn a_report_waits_until_the_phone_has_read_the_community() {
     assert_eq!(w.went_to(), [user("carl"), user("owner")]);
 }
 
+/// A report goes to those who run the community now, and not to those who did
+/// at the last sync of a phone that was off since.
+#[tokio::test]
+async fn a_report_right_after_the_start_goes_to_the_admins_of_today() {
+    let w = World::new("open").await;
+    let carl = w.c.cross_signed_member("carl").await;
+    w.c.lets_in(&w.owner, &carl).await;
+    w.settle().await;
+    let roles = StateEvent::new(events::ROLES, json!({ "v": 1, "admins": [carl.id] }));
+    w.c.service.send_state(&w.c.space, roles).await.unwrap();
+    let (asked, spam) = (std::slice::from_ref(&w.c.space), w.spam());
+    // Up to now.
+    w.knobs.states_read();
+
+    let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
+    bob.engine.begin().await.unwrap();
+    assert_eq!(w.knobs.states_read(), []);
+    let sent = bob.engine.report(&w.c.space, &spam, ReportReason::Scam, None);
+    let delivered = &ReportDelivery::Sent;
+    assert_eq!(
+        deliveries(&sent.await.unwrap()),
+        [("owner", delivered), ("carl", delivered)]
+    );
+    assert_eq!(w.knobs.states_read(), asked);
+    let sent = bob.engine.report(&w.c.space, &spam, ReportReason::Scam, None);
+    sent.await.unwrap();
+    assert_eq!(w.knobs.states_read(), [], "it knows by now");
+    let twice = [user("carl"), user("carl"), user("owner"), user("owner")];
+    assert_eq!(w.went_to(), twice);
+
+    // Nobody waits for long. It goes out once the server has answered.
+    let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
+    bob.engine.start().await.unwrap();
+    bob.engine.recall().await.unwrap();
+    w.knobs.states_unanswered.store(true, Ordering::SeqCst);
+    let sent = bob.engine.report(&w.c.space, &spam, ReportReason::Scam, None);
+    let mut sent = pin!(sent);
+    for _ in 0..5 {
+        assert!(futures::poll!(sent.as_mut()).is_pending());
+        w.c.clock.advance(Duration::from_secs(1));
+    }
+    let waits = &ReportDelivery::Waiting;
+    assert_eq!(deliveries(&sent.await.unwrap()), [("owner", waits), ("ann", waits)]);
+    w.knobs.states_unanswered.store(false, Ordering::SeqCst);
+    assert_eq!(w.went_to(), []);
+    bob.engine.tick().await.unwrap();
+    // The other two are not due again.
+    assert_eq!(w.went_to(), [user("carl"), user("owner")]);
+}
+
+/// A report that has arrived has nothing left to ask the server for.
+#[tokio::test]
+async fn a_start_after_a_report_has_arrived_asks_nobody() {
+    let w = World::new("open").await;
+    w.report().await;
+    w.opens(&w.owner).await;
+    w.opens(&w.ann).await;
+    w.bob.settle().await;
+    let sent = w.bob.engine.sent_reports(&w.c.space);
+    assert_eq!(sent[0].state, SentReportState::Arrived);
+    w.knobs.states_read();
+    let bob = w.bob.restart_flaky(&w.c, &w.knobs).await;
+    bob.engine.begin().await.unwrap();
+    assert_eq!(w.knobs.states_read(), []);
+}
+
 /// If it cannot read the community at all, the report ends like any other.
 #[tokio::test]
 async fn a_report_from_a_community_that_is_gone_ends_after_a_week() {
@@ -1517,8 +1589,8 @@ async fn a_report_from_a_community_that_is_gone_ends_after_a_week() {
     assert_eq!(w.went_to(), []);
 }
 
-/// A phone that cannot read the community yet, as after a start without a
-/// network, keeps what it has and what comes in.
+/// A phone that starts without a network, and whose own store has failed too,
+/// cannot read the community yet: it keeps what it has and what comes in.
 #[tokio::test]
 async fn reports_outlast_a_start_without_a_network() {
     let w = World::new("open").await;
@@ -1526,6 +1598,7 @@ async fn reports_outlast_a_start_without_a_network() {
     w.opens(&w.owner).await;
     let knobs = Knobs::default();
     knobs.state_unreadable.store(true, Ordering::SeqCst);
+    knobs.unreadable.lock().unwrap().insert("m.room.topic");
     let owner = w.owner.restart_flaky(&w.c, &knobs).await;
     owner.engine.begin().await.unwrap();
     w.report().await;
@@ -1544,6 +1617,7 @@ async fn reports_outlast_a_start_without_a_network() {
     }
 
     knobs.state_unreadable.store(false, Ordering::SeqCst);
+    knobs.unreadable.lock().unwrap().clear();
     w.c.clock.advance(RETRY_AFTER);
     owner.engine.tick().await.unwrap();
     assert_eq!(w.inbox(&owner).len(), 2);
@@ -1704,4 +1778,91 @@ async fn a_report_dealt_with_goes_after_a_month() {
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::NotFound);
     }
+}
+
+/// A phone on which nobody is logged in any more shows the reports that it
+/// has, and can tell the people in them apart.
+#[tokio::test]
+async fn the_archive_shows_the_reports_without_a_login() {
+    let w = World::new("approval").await;
+    let space = &w.c.space;
+    let dismissed = w.reports(&ReportTarget::Member(user("ann"))).await;
+    let id = &dismissed.report.report_id;
+    w.bob.engine.dismiss_report(space, id).await.unwrap();
+    w.report().await;
+    for admin in [&w.owner, &w.ann, &w.bob] {
+        w.opens(admin).await;
+    }
+    let mut has = Vec::new();
+    for member in [&w.owner, &w.ann, &w.bob, &w.eve] {
+        let kept = KeptCommunities::read(&*member.archive, member.id.clone()).await;
+        let kept = kept.unwrap();
+        let (sent, received) = (kept.sent_reports(space), kept.received_reports(space));
+        assert_eq!(sent, member.engine.sent_reports(space));
+        assert_eq!(received, w.inbox(member));
+        has.push((sent.len(), received.len()));
+
+        let members = kept.members(space, w.c.clock.now()).unwrap();
+        let mut handles = BTreeSet::new();
+        for person in ["owner", "ann", "bob", "eve"].map(user) {
+            let is_kept = [&w.owner.id, &w.ann.id, &member.id].contains(&&person);
+            let shown = kept.sender(space, &person).unwrap();
+            let entry = members.iter().find(|entry| entry.handle == shown.handle);
+            assert_eq!(entry.map(|entry| entry.role), shown.role);
+            assert_eq!(shown.role.is_some(), is_kept);
+            assert!(handles.insert(shown.handle));
+        }
+    }
+    // The owner has the one about Ann as well.
+    assert_eq!(has, [(0, 2), (0, 1), (1, 0), (0, 0)]);
+    let kept = KeptCommunities::read(&*w.bob.archive, w.bob.id.clone()).await.unwrap();
+    let elsewhere = RoomId::new("!elsewhere");
+    assert_eq!(kept.sent_reports(&elsewhere), []);
+    assert_eq!(kept.received_reports(&elsewhere), []);
+    assert_eq!(kept.sender(&elsewhere, &w.bob.id), None);
+}
+
+/// Whoever is reported often leaves soon after, before anybody looks into it.
+#[tokio::test]
+async fn those_in_a_report_keep_their_names() {
+    let w = World::new("approval").await;
+    let space = &w.c.space;
+    for (member, name) in [(&w.bob, "鲍勃"), (&w.eve, "夏娃")] {
+        member.engine.set_nickname(space, Some(name)).await.unwrap();
+    }
+    for member in [&w.owner, &w.bob] {
+        member.settle().await;
+    }
+    w.report().await;
+    w.opens(&w.owner).await;
+    for member in [&w.bob, &w.eve] {
+        w.c.owner.kick(space, &member.id, None).await.unwrap();
+    }
+    for member in [&w.owner, &w.bob] {
+        member.settle().await;
+        let restarted = member.restart(&w.c).await;
+        restarted.engine.begin().await.unwrap();
+        let kept = KeptCommunities::read(&*member.archive, member.id.clone())
+            .await
+            .unwrap();
+        for (of, name) in [(&w.bob, "鲍勃"), (&w.eve, "夏娃")] {
+            for sender in [restarted.engine.sender(space, &of.id), kept.sender(space, &of.id)] {
+                let sender = sender.unwrap();
+                assert_eq!((sender.display_name.as_deref(), sender.role), (Some(name), None));
+            }
+        }
+    }
+}
+
+/// Whoever got a report as an admin is still in it afterwards.
+#[tokio::test]
+async fn the_archive_knows_whom_a_report_was_for() {
+    let w = World::new("approval").await;
+    w.report().await;
+    w.admins(&[]).await;
+    let kept = KeptCommunities::read(&*w.bob.archive, w.bob.id.clone()).await.unwrap();
+    let [report] = &kept.sent_reports(&w.c.space)[..] else {
+        panic!("there is only one report");
+    };
+    assert!(report.recipients.iter().any(|(to, _)| *to == w.ann.id));
 }

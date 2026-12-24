@@ -138,6 +138,8 @@ const PAGE_OF: Readonly<Record<string, PagePath>> = {
   account: "accounts",
   community: "communities",
   media: "media",
+  // What came from that login, in the directory's own log.
+  directory: "directory/log",
 };
 
 function LogEntry({ action, open }: { action: Action; open: (page: PagePath) => void }) {

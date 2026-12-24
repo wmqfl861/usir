@@ -14,8 +14,8 @@
 //! (WP4's provider); the names that the servers write into the rooms, on
 //! joining and when the global one changes, and the nickname over them; the
 //! reports from device to device across the servers, also to a phone that an
-//! admin only got since; and the sync of a member who was away while much
-//! happened.
+//! admin only got since; that nobody gets a message sent after they were out;
+//! and the sync of a member who was away while much happened.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -25,16 +25,17 @@
 //! the modules for goes over WP3's client; key identities are registered over
 //! C3 directly.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use futures::future::{Either, select};
+use futures::future::{Either, join_all, select};
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use usir_community::codes::{IDENTITY_UNPROVEN, IDENTITY_WARNING};
@@ -57,8 +58,8 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
 use usir_types::matrix::{
-    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, RoomEvent, RoomProfile, Session,
-    StateEvent, SyncItem, SyncPosition, ToDeviceReport,
+    CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, KeyRule, Member, Membership, RoomEvent, RoomProfile,
+    Session, StateEvent, SyncItem, SyncPosition, ToDeviceReport,
 };
 use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{
@@ -456,6 +457,8 @@ struct Device {
     clock: Arc<DevClock>,
     /// How much later it is for the engine ([`Self::later`]).
     ahead: Duration,
+    /// The events that the syncs brought in the timelines of the rooms.
+    brought: Mutex<BTreeSet<EventId>>,
     http: reqwest::Client,
     id: UserId,
 }
@@ -480,6 +483,7 @@ impl Device {
             stores,
             clock,
             ahead: Duration::ZERO,
+            brought: Mutex::default(),
             http,
             id,
         }
@@ -586,6 +590,9 @@ impl Device {
     async fn step(&self) {
         let items = self.matrix.sync_once(SYNC_TIMEOUT).await.expect("sync");
         for item in &items {
+            if let SyncItem::Timeline(event) = item {
+                self.brought.lock().unwrap().insert(event.event_id.clone());
+            }
             self.identity
                 .handle(item)
                 .await
@@ -665,6 +672,12 @@ impl Device {
         }
     }
 
+    /// How many of `messages` the syncs brought.
+    fn got(&self, messages: &[(RoomId, EventId)]) -> usize {
+        let brought = self.brought.lock().unwrap();
+        messages.iter().filter(|(_, event)| brought.contains(event)).count()
+    }
+
     /// Pages back through `room` as a timeline does. A server that joined
     /// the room later fetches what came before over federation only then
     /// (backfill); `MatrixGateway::event` asks the member's own server,
@@ -731,6 +744,7 @@ impl Device {
             stores,
             clock,
             ahead: _,
+            brought: _,
             http,
             id,
         } = self;
@@ -1458,6 +1472,103 @@ fn the_owner_and_the_admins_manage_a_community() {
         owner.step().await;
         assert!(dissolved(&owner.view(&space)), "{:#?}", owner.view(&space));
     });
+}
+
+/// Who leaves, is removed or is banned gets no message that comes after that,
+/// in an open community as little as in an encrypted one: no sync brings it,
+/// and their server does not hand it over when asked for it, although it has
+/// it, for a member who is still there. That their phone gets no key for it
+/// either is for the client to see to (`leaving_the_space_ends_the_room_keys`
+/// in `usir-testkit`).
+#[test]
+fn who_is_out_gets_no_later_message() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        futures::join!(
+            only_members_get_messages(&world, JoinMode::Open),
+            only_members_get_messages(&world, JoinMode::Approval)
+        );
+    });
+}
+
+async fn only_members_get_messages(world: &World, join_mode: JoinMode) {
+    let owner = world.device(&world.first).await;
+    owner.cross_sign().await;
+    let community = owner.creates("来来去去", join_mode).await;
+    let space = community.space_id.clone();
+    let view = owner.until(&space, "the default channels", settled(&owner)).await;
+    let near = world.device(&world.first).await;
+    let far = [&world.second; 3].map(|server| world.device(server));
+    let [removed, banned, stays] = <[Device; 3]>::try_from(join_all(far).await).ok().expect("three");
+    let members = [&near, &removed, &banned, &stays];
+    join_all(members.map(|member| async {
+        member.cross_sign().await;
+        let community = community.clone();
+        let asked = match join_mode {
+            JoinMode::Open => member.engine.join(community).await,
+            _ => member.engine.apply(community, None).await,
+        };
+        asked.expect("join or apply");
+    }))
+    .await;
+    if join_mode != JoinMode::Open {
+        owner.until(&space, "the applications", |v| v.applications == 4).await;
+        for member in members {
+            let sent = owner.engine.approve(&space, &member.id, &()).await.expect("approve");
+            assert!(sent.stopped.is_none(), "{sent:?}");
+        }
+    }
+    join_all(members.map(|member| member.until(&space, "the channels", settled(member)))).await;
+    owner
+        .until(&space, "everybody", |_| {
+            let known = owner.engine.members(&space).expect("followed");
+            known.iter().filter(|member| !member.invited).count() == 5
+        })
+        .await;
+    let everybody_gets = async |members: &[&Device], messages: &[(RoomId, EventId)]| {
+        let get = members
+            .iter()
+            .map(|member| member.until_true("the messages", async || member.got(messages) == messages.len()));
+        join_all(get).await;
+    };
+    let before = owner.say_in_each(&view, "大家都在").await;
+    everybody_gets(&members, &before).await;
+
+    near.engine.leave(&space).await.expect("leave");
+    owner.engine.remove(&space, &removed.id, None).await.expect("remove");
+    owner.engine.ban(&space, &banned.id, None).await.expect("ban");
+    // The community's server takes them out of the channels after the space.
+    owner
+        .until_true("the others to be out of every channel", async || {
+            let inside = rooms(&view).into_iter().map(async |room| {
+                let members = owner.matrix.members(&room).await.expect("the members");
+                let mut joined = members.iter().filter(|member| member.membership == Membership::Join);
+                joined.any(|member| [&near, &removed, &banned].iter().any(|out| out.id == member.user_id))
+            });
+            join_all(inside).await.iter().all(|inside| !inside)
+        })
+        .await;
+    let later = owner.say_in_each(&view, "只说给还在的人").await;
+    everybody_gets(&[&stays], &later).await;
+    let out = [near, removed, banned];
+    join_all(out.iter().map(|device| async {
+        let is_out = |v: &CommunityView| v.state != CommunityState::Member;
+        device.until(&space, "that it is out", is_out).await;
+        // What comes next, if anything did.
+        for _ in 0..3 {
+            device.step().await;
+        }
+        assert_eq!(device.got(&later), 0, "{join_mode:?}: {:?}", device.view(&space).state);
+        for (room, event) in &later {
+            let refused = device.matrix.event(room, event).await;
+            let refused = refused.expect_err("a message of a community that it is out of");
+            assert!(
+                matches!(refused.kind, ErrorKind::Forbidden | ErrorKind::NotFound),
+                "{refused:?}"
+            );
+        }
+    }))
+    .await;
 }
 
 /// The account ID of a key identity is its key, so no server can put devices

@@ -1605,6 +1605,27 @@ impl MatrixGateway for MatrixClient {
             .collect()
     }
 
+    async fn state_events(&self, room: &RoomId, event_type: &str) -> Result<Vec<RoomEvent>> {
+        let events = self
+            .room(room)?
+            .get_state_events(StateEventType::from(event_type))
+            .await
+            .map_err(|e| sdk("read state events", e))?;
+        let events = events.iter().filter_map(|event| {
+            // What came along with an invite is not signed and has no ID.
+            let RawAnySyncOrStrippedState::Sync(raw) = event else {
+                return None;
+            };
+            let event: Value = raw.deserialize_as_unchecked().ok()?;
+            let event = convert::state_event(room, &event)?;
+            Some(RoomEvent {
+                replaces: None,
+                ..event
+            })
+        });
+        Ok(events.collect())
+    }
+
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         let own_user = self.own_user()?;
         let sdk_room = self.room(room)?;

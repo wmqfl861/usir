@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
+import 'package:usir_app/core_api/mock/mock_directory.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
 const _me = '@me:usir.test';
@@ -245,6 +246,57 @@ void main() {
     expect(listing()!.listed, false);
     expect(listing()!.category, 'reading');
     await expectLater(community.change(change: list), _isForbidden);
+  });
+
+  test('the owner sees what the directory makes of the listing', () async {
+    final community = await _mine();
+    Future<void> isShown(ListingStatus expected) async =>
+        expect(await community.listingStatus(), expected);
+    const never = ListingStatus(state: ListingState.notListed());
+    await isShown(never);
+
+    // The mock's directory takes it at once, unless the test says otherwise.
+    const list = CommunityChange.list(
+      category: 'reading',
+      tags: ['读书'],
+      lang: 'zh-Hans',
+    );
+    await _apply(community, list);
+    const taken = ListingStatus(
+      state: ListingState.taken(),
+      sinceMs: _now,
+      answeredAtMs: _now,
+    );
+    await isShown(taken);
+    const removed = ListingStatus(
+      state: ListingState.refused(reason: ListingRefusal.communityRemoved),
+      sinceMs: _now,
+      answeredAtMs: _later,
+    );
+    community.directoryAnswer = removed;
+    await isShown(removed);
+    community.directoryAnswer = null;
+
+    // One that is being closed is not in it meanwhile.
+    const out = ListingStatus(
+      state: ListingState.notListed(),
+      answeredAtMs: _now,
+    );
+    community.close(dissolvesAtMs: _later);
+    await isShown(out);
+    community.close(dissolvesAtMs: null);
+    await isShown(taken);
+    await _apply(community, const CommunityChange.unlist());
+    await isShown(out);
+
+    community.listingStatusError = MockDirectoryApi.unavailable;
+    await expectLater(
+      community.listingStatus(),
+      _throwsUsir('USIR_DIRECTORY_UNAVAILABLE', ErrorKind.unavailable),
+    );
+    // It is the owner's alone to know.
+    final asAdmin = await _theirs(CommunityRole.admin);
+    await expectLater(asAdmin.listingStatus(), _isForbidden);
   });
 
   test('applications count only while the community takes them', () async {

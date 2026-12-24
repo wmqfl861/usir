@@ -90,16 +90,18 @@ impl<'a> Is<'a> {
     }
 }
 
-/// The state of a space that shows what the community is, but for its
-/// members.
-const SPACE_STATE: [&str; 12] = [
+/// The state of a space that shows what the community is
+/// ([`SpaceState::apply`]).
+const SPACE_STATE: [&str; 14] = [
     "m.room.name",
     "m.room.avatar",
     "m.room.topic",
+    "m.room.member",
     events::SETTINGS,
     events::ROLES,
     events::CHANNELS,
     events::STATUS,
+    events::MUTE,
     events::MUTE_ALL,
     events::DISSOLVED,
     events::FROZEN,
@@ -193,22 +195,27 @@ impl Inner {
 }
 
 impl Engine {
-    /// The space `space` as this device has it since the last sync, without
-    /// its members. Who created it is missing when it is no space for all
-    /// this device knows.
-    pub(super) async fn space_here(&self, space: &RoomId) -> Result<SpaceState> {
+    /// The space `space` as this device has it itself since the last sync;
+    /// `None` unless that shows a community's space with the account in it.
+    pub(super) async fn space_here(&self, space: &RoomId) -> Result<Option<SpaceState>> {
         let creation = match self.matrix.room_creation(space).await {
             Ok(creation) => creation.filter(is_of_a_space),
             Err(e) if e.code == ROOM_CREATION_UNPROVEN => None,
             Err(e) => return Err(e),
         };
         let Some(creation) = creation else {
-            return Ok(SpaceState::default());
+            return Ok(None);
         };
-        let state = self.state_here(space, &creation.creator, &SPACE_STATE).await?;
-        let mut read = SpaceState::from_entries(state);
+        let mut read = SpaceState::default();
+        for event_type in SPACE_STATE {
+            let events = self.matrix.state_events(space, event_type).await?;
+            events
+                .iter()
+                .filter_map(StateEntry::from_event)
+                .for_each(|entry| read.apply(&entry));
+        }
         read.created(&creation);
-        Ok(read)
+        Ok((read.membership_of(&self.me) == Some(Membership::Join)).then_some(read))
     }
 
     /// Finds out what those of `rooms` are of which this device does not

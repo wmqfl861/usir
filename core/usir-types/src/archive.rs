@@ -108,6 +108,7 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("dm", "request/", true),
     // The communities (WP6).
     record("community", "device/", false),
+    record("community", "person/", true),
     record("community", "report/", true),
     record("community", "space/", true),
     // What the user has begun to write in a conversation (WP8).

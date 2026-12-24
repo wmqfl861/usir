@@ -64,6 +64,7 @@ use usir_types::{ConversationId, UsirError};
 
 use crate::api::conversation::Conversation;
 use crate::chats;
+use crate::conversation::Chat;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
 
@@ -524,9 +525,10 @@ impl ChatsApi {
         .await
     }
 
-    /// The conversation of a private chat.
+    /// The conversation of a private chat, in whatever state it is. Fails
+    /// with `USIR_CLIENT_NOT_FOUND` for one that is not in the list.
     pub async fn open_conversation(&self, chat_id: String) -> Result<Conversation, UsirError> {
-        let _ = chat_id;
-        Err(UsirError::unsupported("conversations are not implemented yet"))
+        let chat = Chat::open(self.core.clone(), chat_id).await?;
+        Ok(Conversation::new(self.core.clone(), Arc::new(chat)))
     }
 }

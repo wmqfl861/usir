@@ -59,6 +59,11 @@ impl Ends {
 }
 
 impl Delivery {
+    /// The ID of the line that says that a chat has started.
+    pub fn started_id() -> MessageId {
+        MessageId::new(STARTED)
+    }
+
     /// The request was accepted `at` that time, as far as this phone knows, by
     /// the account `by`. When the chat was over, it goes on.
     pub fn note_started(&mut self, by: &UserId, at: Timestamp) -> Step {

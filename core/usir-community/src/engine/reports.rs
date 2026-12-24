@@ -56,6 +56,7 @@
 
 use futures::StreamExt;
 use futures::stream;
+use usir_types::clock::timeout;
 use usir_types::matrix::{DeviceInfo, DeviceTarget, EventEncryption};
 use usir_types::{ConversationId, DeviceKey, MessageId, ReportReason};
 
@@ -70,7 +71,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How long this device sees to a report, and how long one that came in may
 /// wait until it can be checked.
-const SEEN_TO_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const REPORT_SEEN_TO_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// How long the lists keep a report: after it was sent, or dealt with.
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -94,6 +95,10 @@ const LEASE: Duration = Duration::from_secs(10 * 60);
 
 /// Accounts that the engine looks up and sends to at the same time.
 const AT_ONCE: usize = 8;
+
+/// How long somebody who reports something waits for the server to say who
+/// runs the community. After that the report goes out later.
+const ASKED_WITHIN: Duration = Duration::from_secs(5);
 
 const SENT_PREFIX: &str = "report/sent/";
 const RECEIVED_PREFIX: &str = "report/got/";
@@ -371,13 +376,24 @@ impl Outgoing {
         }
     }
 
+    /// Those whom it names.
+    fn people(&self) -> impl Iterator<Item = &UserId> {
+        self.to.keys().chain(&self.report.user_id)
+    }
+
     fn arrived(&self) -> bool {
         self.to.values().any(|delivery| delivery.arrived)
     }
 
+    /// Whether it is to go out to somebody, now or later.
+    fn goes_out(&self) -> bool {
+        let owed = |delivery: &Delivery| delivery.is_owed();
+        !self.dismissed && !self.over && (!self.arrived() || self.to.values().any(owed))
+    }
+
     /// When the week is over.
     fn ends(&self) -> Timestamp {
-        self.report.sent.saturating_add(SEEN_TO_FOR)
+        self.report.sent.saturating_add(REPORT_SEEN_TO_FOR)
     }
 
     /// When nothing of it is needed any more.
@@ -387,7 +403,7 @@ impl Outgoing {
     }
 
     /// When something is to do for it; `waits` while it cannot go out,
-    /// because the community has not been read.
+    /// because the server has not said who runs the community.
     fn deadline(&self, waits: bool) -> Timestamp {
         if self.dismissed || self.over {
             return self.goes();
@@ -443,6 +459,12 @@ impl Delivery {
 }
 
 impl Incoming {
+    /// Those whom it names.
+    fn people(&self) -> impl Iterator<Item = &UserId> {
+        let reported = self.taken.as_ref().and_then(|taken| taken.reported.as_ref());
+        [Some(&self.reporter), reported].into_iter().flatten()
+    }
+
     /// When something is to do for it.
     fn deadline(&self) -> Option<Timestamp> {
         let answer = self.from.as_ref().map(|_| self.next.unwrap_or(Timestamp::UNIX_EPOCH));
@@ -483,7 +505,9 @@ fn may_report(space: &SpaceState, user: &UserId, now: Timestamp) -> bool {
         return false;
     };
     let was_in = !matches!(member.previous, Some(Membership::Knock | Membership::Invite));
-    let lately = member.since.is_none_or(|since| now < since.saturating_add(SEEN_TO_FOR));
+    let lately = member
+        .since
+        .is_none_or(|since| now < since.saturating_add(REPORT_SEEN_TO_FOR));
     match member.membership {
         Membership::Join => space.service.as_ref() != Some(user),
         Membership::Leave | Membership::Ban => was_in && lately,
@@ -505,6 +529,76 @@ fn signed_devices(devices: &[DeviceInfo], master_key: &MasterKey) -> Vec<DeviceT
 }
 
 impl Reports {
+    /// Those that the archive has.
+    pub(super) async fn read(archive: &dyn Archive) -> Result<Self> {
+        let sent = archive.records(ARCHIVE_MODULE, SENT_PREFIX).await?;
+        let received = archive.records(ARCHIVE_MODULE, RECEIVED_PREFIX).await?;
+        let sent = sent.iter().filter_map(|(_, bytes)| from_record::<Outgoing>(bytes));
+        let sent = sent.map(|out| {
+            let key = (out.report.community.space_id.clone(), out.report.report_id.clone());
+            (key, out)
+        });
+        let received = received.iter().filter_map(|(_, bytes)| from_record::<Incoming>(bytes));
+        let received = received.map(|report| {
+            let space = report.report.community.space_id.clone();
+            let key = (space, report.reporter.clone(), report.report.report_id.clone());
+            (key, report)
+        });
+        Ok(Self {
+            sent: sent.collect(),
+            received: received.collect(),
+        })
+    }
+
+    /// See [`Engine::sent_reports`], for the community of `f`.
+    pub(super) fn sent_in(&self, f: &Followed, me: &UserId) -> Vec<SentReport> {
+        let space = &f.community.space_id;
+        let sent = self.sent.iter();
+        let sent = sent.filter(|((of, _), out)| of == space && !out.dismissed);
+        let mut sent: Vec<SentReport> = sent.map(|(_, out)| out.shown(f, me)).collect();
+        sent.sort_by(|a, b| (b.report.sent, &b.report.report_id).cmp(&(a.report.sent, &a.report.report_id)));
+        sent
+    }
+
+    /// See [`Engine::received_reports`], for the community of `f`.
+    pub(super) fn received_in(&self, f: &Followed, me: &UserId) -> Vec<ReceivedReport> {
+        if !runs(f, me) {
+            return Vec::new();
+        }
+        let space = &f.community.space_id;
+        let received = self.received.iter().filter(|((of, _, _), _)| of == space);
+        let mut received: Vec<ReceivedReport> = received
+            .filter_map(|((_, reporter, id), report)| {
+                let taken = report.taken.as_ref()?;
+                Some(ReceivedReport {
+                    id: format!("{reporter}/{id}"),
+                    reporter: reporter.clone(),
+                    report: report.report.clone(),
+                    reported: taken.reported.clone(),
+                    unconfirmed: taken.unconfirmed,
+                    received: report.received,
+                    done: taken.done.is_some(),
+                })
+            })
+            .collect();
+        received.sort_by(|a, b| (b.received, &b.id).cmp(&(a.received, &a.id)));
+        received
+    }
+
+    /// Those whom one report names, once this device has checked it.
+    fn named_in(&self, key: &Key) -> BTreeSet<UserId> {
+        match key {
+            Key::Sent(key) => {
+                let sent = self.sent.get(key).into_iter();
+                sent.flat_map(Outgoing::people).cloned().collect()
+            }
+            Key::Received(key) => {
+                let received = self.received.get(key).filter(|report| report.taken.is_some());
+                received.into_iter().flat_map(Incoming::people).cloned().collect()
+            }
+        }
+    }
+
     /// The bytes of a record; `None` when there is none any more.
     fn bytes(&self, key: &Key) -> Result<Option<Vec<u8>>> {
         match key {
@@ -530,11 +624,19 @@ impl Reports {
 }
 
 impl Inner {
+    /// Whether a report in the community of `f` waits to go out until the
+    /// server has said who runs it now: nobody else is to get it, not even
+    /// somebody who did when the device last had a sync.
+    pub(super) fn waits_for_server(&self, space: &RoomId, f: &Followed, me: &UserId) -> bool {
+        let mut sent = self.reports.sent.iter().filter(|((of, _), _)| of == space);
+        f.may_be_outdated(me) && sent.any(|(_, out)| out.goes_out())
+    }
+
     /// When [`Engine::tick`] has something to do for a report.
     pub(super) fn reports_deadline(&self, me: &UserId) -> Option<Timestamp> {
         let sent = self.reports.sent.iter().filter_map(|((space, _), out)| {
             let f = self.followed.get(space)?;
-            Some(out.deadline(f.unread(me)))
+            Some(out.deadline(f.may_be_outdated(me)))
         });
         let received = self.reports.received.iter().filter_map(|((space, _, _), report)| {
             let f = self.followed.get(space).filter(|f| !f.unread(me))?;
@@ -582,7 +684,7 @@ impl Inner {
             let Some(f) = self.followed.get(&key.0) else {
                 continue;
             };
-            if f.unread(me) || out.over || out.dismissed {
+            if f.may_be_outdated(me) || out.over || out.dismissed {
                 continue;
             }
             let rounds = rounds_by(out.report.sent, now);
@@ -628,8 +730,9 @@ impl Engine {
     /// Reports `target` to the owner and admins, with a comment of at most
     /// [`events::MAX_COMMENT`] characters. Returns once the report is in the
     /// archive and the engine tried to send it to each of them, with how far
-    /// it got: also without a network, and before the engine has read the
-    /// community, when it does not try yet. [`Engine::tick`] does the rest.
+    /// it got: also without a network, and when the server has not said since
+    /// the start who runs the community and does not now, when the engine
+    /// does not try yet. [`Engine::tick`] does the rest.
     /// Afterwards there is an [`Update::Reports`] to pass on.
     ///
     /// Fails, with nothing kept or sent, like [`Self::report_recipients`],
@@ -649,6 +752,7 @@ impl Engine {
             return Err(UsirError::invalid_input("the comment is too long"));
         }
         let (reported, message) = self.what_is_reported(space, target).await?;
+        self.ask_who_runs(space).await;
         let now = self.clock.now();
         let id = MessageId::generate(now, self.rng.as_ref()).into_string();
         let key = (space.clone(), id.clone());
@@ -660,7 +764,7 @@ impl Engine {
                 let nobody = "nobody but the reported member runs the community";
                 return Err(UsirError::new(ErrorKind::Conflict, REPORT_NO_RECIPIENT, nobody));
             }
-            let (community, waits) = (f.community.clone(), f.unread(&self.me));
+            let (community, waits) = (f.community.clone(), f.may_be_outdated(&self.me));
             let sent = inner.reports.sent.iter().filter(|((of, _), _)| of == space);
             let today = sent.map(|(_, out)| out.report.sent.saturating_add(DAY));
             let mut today: Vec<Timestamp> = today.filter(|counts_until| *counts_until > now).collect();
@@ -706,22 +810,28 @@ impl Engine {
         Ok(out.shown(f, &self.me))
     }
 
+    /// Reads the space from the server, if that was not done since the start
+    /// and it answers in time.
+    async fn ask_who_runs(&self, space: &RoomId) {
+        let may_be_outdated = |f: &Followed| f.may_be_outdated(&self.me);
+        if !self.lock().followed.get(space).is_some_and(may_be_outdated) {
+            return;
+        }
+        let read = async {
+            let _op = self.ops.lock().await;
+            self.load_from_server(space).await
+        };
+        // Whoever reports something is waiting for this.
+        let _ = timeout(self.clock.as_ref(), ASKED_WITHIN, read).await;
+    }
+
     /// The reports that the account sent in one community, the latest first,
     /// for 30 days. Changes with an [`Update::Reports`], and whom one is for
     /// with an [`Update::Changed`] as well.
     pub fn sent_reports(&self, space: &RoomId) -> Vec<SentReport> {
         let inner = self.lock();
-        let Some(f) = inner.followed.get(space) else {
-            return Vec::new();
-        };
-        let sent = inner
-            .reports
-            .sent
-            .iter()
-            .filter(|((of, _), out)| of == space && !out.dismissed);
-        let mut sent: Vec<SentReport> = sent.map(|(_, out)| out.shown(f, &self.me)).collect();
-        sent.sort_by(|a, b| (b.report.sent, &b.report.report_id).cmp(&(a.report.sent, &a.report.report_id)));
-        sent
+        let followed = inner.followed.get(space);
+        followed.map_or_else(Vec::new, |f| inner.reports.sent_in(f, &self.me))
     }
 
     /// Takes a report off [`Self::sent_reports`]. This device sends it no
@@ -740,26 +850,8 @@ impl Engine {
     /// was dealt with. Changes with an [`Update::Reports`].
     pub fn received_reports(&self, space: &RoomId) -> Vec<ReceivedReport> {
         let inner = self.lock();
-        if !inner.followed.get(space).is_some_and(|f| runs(f, &self.me)) {
-            return Vec::new();
-        }
-        let received = inner.reports.received.iter().filter(|((of, _, _), _)| of == space);
-        let mut received: Vec<ReceivedReport> = received
-            .filter_map(|((_, reporter, id), report)| {
-                let taken = report.taken.as_ref()?;
-                Some(ReceivedReport {
-                    id: format!("{reporter}/{id}"),
-                    reporter: reporter.clone(),
-                    report: report.report.clone(),
-                    reported: taken.reported.clone(),
-                    unconfirmed: taken.unconfirmed,
-                    received: report.received,
-                    done: taken.done.is_some(),
-                })
-            })
-            .collect();
-        received.sort_by(|a, b| (b.received, &b.id).cmp(&(a.received, &a.id)));
-        received
+        let followed = inner.followed.get(space);
+        followed.map_or_else(Vec::new, |f| inner.reports.received_in(f, &self.me))
     }
 
     /// Notes that the user has dealt with a report that came in, or has not
@@ -1159,7 +1251,7 @@ impl Engine {
         let Some(report) = received.get_mut(key) else {
             return;
         };
-        let too_late = report.received.saturating_add(SEEN_TO_FOR) <= now;
+        let too_late = report.received.saturating_add(REPORT_SEEN_TO_FOR) <= now;
         match settled {
             Settled::Later if !too_late => {
                 report.failed = report.failed.saturating_add(1);
@@ -1207,27 +1299,20 @@ impl Engine {
 
     /// Reads the reports back from the archive.
     pub(super) async fn read_reports(&self) -> Result<()> {
-        let sent = self.archive.records(ARCHIVE_MODULE, SENT_PREFIX).await?;
-        let received = self.archive.records(ARCHIVE_MODULE, RECEIVED_PREFIX).await?;
-        let sent = sent.iter().filter_map(|(_, bytes)| from_record::<Outgoing>(bytes));
-        let sent = sent.map(|out| {
-            let key = (out.report.community.space_id.clone(), out.report.report_id.clone());
-            (key, out)
-        });
-        let received = received.iter().filter_map(|(_, bytes)| from_record::<Incoming>(bytes));
-        let received = received.map(|report| {
-            let space = report.report.community.space_id.clone();
-            let key = (space, report.reporter.clone(), report.report.report_id.clone());
-            (key, report)
-        });
-        let (sent, received) = (sent.collect(), received.collect());
-        self.lock().reports = Reports { sent, received };
+        let reports = Reports::read(&*self.archive).await?;
+        self.lock().reports = reports;
         Ok(())
     }
 
     /// Writes these reports into the archive as they are now, or takes them
-    /// out when they are gone.
+    /// out when they are gone. Those whom one names keep their names there:
+    /// they may be out of the community before anybody looks into it.
     async fn persist_reports(&self, keys: impl IntoIterator<Item = Key>) -> Result<()> {
+        let keys: Vec<Key> = keys.into_iter().collect();
+        for key in &keys {
+            let people = self.lock().reports.named_in(key);
+            self.keep_people(key.space(), &people).await?;
+        }
         // One after the other, so that the last one written is the latest.
         let _turn = self.report_writes.lock().await;
         let mutations: Vec<Mutation> = {

@@ -9,7 +9,8 @@ use super::*;
 /// `space/` and the room ID of its space, with what the account knows of the
 /// community, and, while there is something in it, one keyed `device/` and
 /// the same ID, with what this device has at hand. A backup or a new phone
-/// takes only the first along.
+/// takes only the first along, and those keyed `person/`, of the people
+/// whose messages the device has ([`Engine::keep_people`]).
 pub const ARCHIVE_MODULE: &str = "community";
 
 pub(super) const RECORD_PREFIX: &str = "space/";
@@ -21,8 +22,7 @@ pub(super) const RECORD_VERSION: u32 = 1;
 struct Record {
     v: u32,
     community: CommunityRef,
-    /// Without the ordinary members, which the next read of the space
-    /// brings back.
+    /// Without the ordinary members, whom [`Engine::recall`] brings back.
     space: SpaceState,
     channels: BTreeMap<RoomId, ChannelState>,
     /// How the member's last application ended, as the community's server
@@ -83,7 +83,8 @@ pub(super) fn from_record<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
 }
 
 /// The space as the archive keeps it: the member, the owner, the admins and
-/// the service account; the other members come back with the next read.
+/// the service account. The device itself has the others, and a community of
+/// thousands is written often.
 fn to_keep(space: &SpaceState, me: &UserId) -> SpaceState {
     let mut space = space.clone();
     let owner = space.settings.as_ref().map(|s| s.owner.clone());
@@ -128,12 +129,13 @@ pub(super) async fn read_records(
             invitations.extend(record.invitations);
         }
     }
+    read_people(archive, &mut communities).await?;
     Ok((communities, invitations))
 }
 
 impl Engine {
     pub(super) async fn persist(&self, space: &RoomId) -> Result<()> {
-        let (record, at_hand) = {
+        let (record, at_hand, people) = {
             let inner = self.lock();
             let Some(f) = inner.followed.get(space) else {
                 return Ok(());
@@ -160,17 +162,23 @@ impl Engine {
                 waits: f.waits && matches!(own, Some(Membership::Invite | Membership::Knock)),
                 profile: f.profile.clone(),
             };
-            (to_record(&record)?, at_hand.bytes()?)
+            let people = f.people.keys().cloned().collect();
+            (to_record(&record)?, at_hand.bytes()?, people)
         };
         let records = vec![
             Self::set_record(RECORD_PREFIX, space, Some(record)),
             Self::set_record(DEVICE_RECORD_PREFIX, space, at_hand),
         ];
-        if let Err(e) = self.archive.commit(records).await {
-            self.lock().unsaved.insert(space.clone());
-            return Err(e);
+        let saved: Result<()> = async {
+            self.archive.commit(records).await?;
+            // Those whose messages this device has may show otherwise now.
+            self.keep_people(space, &people).await
         }
-        Ok(())
+        .await;
+        if saved.is_err() {
+            self.lock().unsaved.insert(space.clone());
+        }
+        saved
     }
 
     pub(super) fn set_record(prefix: &str, space: &RoomId, value: Option<Vec<u8>>) -> Mutation {
@@ -185,17 +193,25 @@ impl Engine {
 /// The communities of an account as its archive has them, for a phone that
 /// is not logged in to it: as the phone last knew them, with nothing that the
 /// user could do. Of the members the archive has only the owner, the admins
-/// and the account itself.
+/// and the account itself, and besides them the people whose messages it has
+/// ([`Self::sender`]). The handles tell people apart, and are good for
+/// nothing else.
 pub struct KeptCommunities {
     me: UserId,
     communities: BTreeMap<RoomId, Followed>,
+    reports: Reports,
 }
 
 impl KeptCommunities {
     /// Reads those of the account `me`.
     pub async fn read(archive: &dyn Archive, me: UserId) -> Result<Self> {
         let (communities, _) = read_records(archive).await?;
-        Ok(Self { me, communities })
+        let reports = Reports::read(archive).await?;
+        Ok(Self {
+            me,
+            communities,
+            reports,
+        })
     }
 
     /// The views of all of them, as [`Engine::communities`] gives them.
@@ -209,14 +225,16 @@ impl KeptCommunities {
     }
 
     /// Who sent a message in one of the channels, as [`Engine::sender`] gives
-    /// it, with a handle as in [`Self::members`].
+    /// it, with a handle as in [`Self::members`]. Besides the members that the
+    /// archive has it knows those whose messages are there
+    /// ([`Engine::keep_people`]).
     pub fn sender(&self, space: &RoomId, user: &UserId) -> Option<view::Sender> {
         let f = self.communities.get(space)?;
-        Some(view::sender(&f.space, user, view::opaque(user)))
+        Some(f.sender(user, view::opaque(user)))
     }
 
     /// The members of one that the archive has, as [`Engine::members`] gives
-    /// them. Their handles tell them apart, and are good for nothing else.
+    /// them.
     pub fn members(&self, space: &RoomId, now: Timestamp) -> Option<Vec<MemberEntry>> {
         let f = self.communities.get(space)?;
         let mut members = view::members(&f.space, &self.me, &f.community.server_name, now, view::opaque);
@@ -224,6 +242,20 @@ impl KeptCommunities {
             member.actions.clear();
         }
         Some(members)
+    }
+
+    /// The reports that the account sent in one, as [`Engine::sent_reports`]
+    /// gives them.
+    pub fn sent_reports(&self, space: &RoomId) -> Vec<SentReport> {
+        let sent = |f| self.reports.sent_in(f, &self.me);
+        self.communities.get(space).map_or_else(Vec::new, sent)
+    }
+
+    /// The reports that came in for the owner or an admin of one, as
+    /// [`Engine::received_reports`] gives them.
+    pub fn received_reports(&self, space: &RoomId) -> Vec<ReceivedReport> {
+        let received = |f| self.reports.received_in(f, &self.me);
+        self.communities.get(space).map_or_else(Vec::new, received)
     }
 
     fn show(&self, f: &Followed, now: Timestamp) -> CommunityView {

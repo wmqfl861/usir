@@ -657,7 +657,9 @@ class MessageView {
   /// that.
   final UnprovenReason? unproven;
 
-  /// How far a message of this account is; `None` for those of others.
+  /// How far a message of this account is; `None` for those of others. One
+  /// that was taken back waits for nothing any more: it is
+  /// [`SendState::Sent`] or [`SendState::Delivered`].
   final SendState? sending;
 
   /// Private chats: how it travelled. `None` while it waits on this phone,
@@ -1010,8 +1012,11 @@ sealed class SendState with _$SendState {
   /// once the peer is back.
   const factory SendState.notReceived() = SendState_NotReceived;
 
-  /// It did not go, and does not go again before the user says so
-  /// ([`MessageAction::SendNow`]), if that can help at all.
+  /// It did not go. The user can have it go now
+  /// ([`MessageAction::SendNow`]) if that can help at all. In a channel it
+  /// does not go again before that; in a private chat it also goes by
+  /// itself once the peer is not blocked any more, and what a server
+  /// refused is tried again every hour.
   const factory SendState.failed({
     /// Why.
     required UsirError error,

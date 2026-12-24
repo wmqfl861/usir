@@ -12,7 +12,10 @@ const APP_STORE = "https://apps.apple.com/app/id6451234567";
 const GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=org.usir.app";
 const PACKAGE = "https://usir.example/android/usir-1.2.0.apk";
 
-const android = (notes: string, size = 48_300_000): NonNullable<Downloads["android"]> => ({
+const android = (
+  notes: string,
+  minSdk: number | null = null,
+): NonNullable<Downloads["android"]> => ({
   list: "",
   package: "",
   release: {
@@ -21,7 +24,8 @@ const android = (notes: string, size = 48_300_000): NonNullable<Downloads["andro
     url: PACKAGE,
     file: "android/usir-1.2.0.apk",
     sha256: "ab".repeat(32),
-    size,
+    size: 48_300_000,
+    minSdk,
     notes: { zh: notes, en: notes },
     ts: Date.UTC(2027, 0, 5, 23, 59),
   },
@@ -67,6 +71,20 @@ describe.each(LANGUAGES)("%s", (language) => {
     expect(links(page(language, { googlePlay: GOOGLE_PLAY }))).toEqual([GOOGLE_PLAY]);
   });
 
+  it("says which Android the package needs, as phones call it, when the list does", () => {
+    const needs = (minSdk: number | null) =>
+      page(language, { android: android("1", minSdk) }).match(/Android [A-Z0-9.]+(?: \d+)?/)?.[0];
+    expect([24, 28, 32, 37].map(needs)).toEqual([
+      "Android 7.0",
+      "Android 9",
+      "Android 12L",
+      "Android 17",
+    ]);
+    // One from after this page was written.
+    expect(needs(99)).toBe("Android API 99");
+    expect(needs(null)).toBeUndefined();
+  });
+
   it("shows notes of several lines as a list, and nothing in them as HTML", () => {
     const text = page(language, {
       android: android("- 修好了 <b>登录</b>\r\n\n  * 图片更快\n<script>alert(1)</script>"),
@@ -78,12 +96,11 @@ describe.each(LANGUAGES)("%s", (language) => {
 });
 
 it("the two languages say the same, with the same links and sections", () => {
-  const downloads = { appStore: APP_STORE, googlePlay: GOOGLE_PLAY, android: android("1") };
+  const downloads = { appStore: APP_STORE, googlePlay: GOOGLE_PLAY, android: android("1", 26) };
   const shape = (language: Language) => page(language, downloads).match(/<[a-z0-9]+[ >]/g);
   expect(shape("en")).toEqual(shape("zh"));
-  expect(page("en", { ...downloads, android: android("Fixes") }).replaceAll("U社", "")).not.toMatch(
-    /\p{Script=Han}/u,
-  );
+  const english = page("en", { ...downloads, android: android("Fixes", 26) });
+  expect(english.replaceAll("U社", "")).not.toMatch(/\p{Script=Han}/u);
 });
 
 it("stands at /download and /en/download, for search engines too", () => {
