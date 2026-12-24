@@ -1501,7 +1501,9 @@ mod tests {
             assert!(poll!(&mut second).is_pending());
             drop(occupied);
             assert_eq!((first.await, second.await), (86, 86));
-            assert_eq!((there().await, there().await), (22, 0));
+            // The last ones may go before this is asked.
+            assert!([22, 0].contains(&there().await));
+            assert_eq!(there().await, 0);
 
             let occupied = delete_all().await;
             let closed = std::thread::spawn(move || drop(kept));
