@@ -690,25 +690,37 @@ class FakeOtherServers:
         #: Questions that nobody answers, neither yes nor no, before ``answer_now``.
         self.silent: set[str] = set()
         self._waiting: list[defer.Deferred[None]] = []
-        #: Servers that did not answer, which Synapse does not ask again for a while.
+        #: What questions (as in ``asked``) come to instead of an answer.
+        self.failing: dict[tuple[str, str, str], Exception] = {}
+        #: Servers that did not answer, which Synapse does not ask again for a while, unless it
+        #: is to go ahead all the same. Then it does not leave them alone for that either.
         self.left_alone: set[str] = set()
         #: What they say are the latest events of every room, if not the truth.
         self.latest: Any = None
         self.client = SimpleNamespace(get_json=self.get_json)
 
-    async def _room(self, name: str, question: str, room_id: str) -> FakeRoom:
+    async def _room(
+        self, name: str, question: str, room_id: str, *, insist: bool = False
+    ) -> FakeRoom:
+        if name in self.left_alone and not insist:
+            raise NotRetryingDestination(0, 600_000, name)
         self.asked.append((name, question, room_id))
         if question in self.silent:
             self._waiting.append(defer.Deferred())
             await self._waiting[-1]
-        if name not in self.up:
-            self.left_alone.add(name)
-            raise RequestSendFailed(ConnectionError("nobody there"), can_retry=False)
+        failure = self.failing.get((name, question, room_id))
+        if failure is None and name not in self.up:
+            failure = RequestSendFailed(ConnectionError("nobody there"), can_retry=False)
+        if failure is not None:
+            if isinstance(failure, RequestSendFailed) and not insist:
+                self.left_alone.add(name)
+            raise failure
+        there = self.up[name]
+        room = there.rooms.get(room_id)
+        for of_them in (self._server.is_mine, there.is_mine):
+            if room is None or not any(of_them(user) for user in room.members()):
+                raise HttpResponseException(403, "Forbidden", b"{}")
         self.left_alone.discard(name)
-        room = self.up[name].rooms.get(room_id)
-        ours = self._server.is_mine
-        if room is None or not any(ours(user) for user in room.members()):
-            raise HttpResponseException(403, "Forbidden", b"{}")
         return room
 
     def answer_now(self) -> None:
@@ -735,9 +747,7 @@ class FakeOtherServers:
     ) -> dict[str, Any]:
         question, room_id, user_id = (unquote(part) for part in path.split("/")[-3:])
         assert (question, args) == ("make_join", {"ver": "12"})
-        if destination in self.left_alone and not ignore_backoff:
-            raise NotRetryingDestination(0, 600_000, destination)
-        room = await self._room(destination, question, room_id)
+        room = await self._room(destination, question, room_id, insist=ignore_backoff)
         if room.membership(user_id) != "join":  # of those that are asked for
             raise HttpResponseException(403, "Forbidden", b"{}")
         latest = [event.event_id for event in room.ends()]
@@ -746,7 +756,7 @@ class FakeOtherServers:
     async def backfill(
         self, destination: str, room_id: str, limit: int, extremities: Iterable[str]
     ) -> list[FakeEvent]:
-        """These events and what came before them, the deepest first."""
+        """These events and what came before them, the deepest first, as far as it has them."""
         timeline = (await self._room(destination, "backfill", room_id)).timeline
         events = {event.event_id: event for event in timeline}
         left = [(-events[i].depth, i) for i in extremities if i in events]
@@ -757,7 +767,8 @@ class FakeOtherServers:
             if event.event_id not in found:
                 found[event.event_id] = await self._got(event)
                 for before in event.follows:
-                    heapq.heappush(left, (-events[before].depth, before))
+                    if before in events:
+                        heapq.heappush(left, (-events[before].depth, before))
         return list(found.values())
 
 
@@ -1822,6 +1833,7 @@ class Server:
         api.noted_creators = self.api.noted_creators
         api.signature = self.api.signature
         api._hs.others.up = self.api._hs.others.up
+        api._hs.others.failing = self.api._hs.others.failing
         api._hs.others.left_alone |= {*left_alone}
         for call in self.api.delayed_calls:
             if call.active():

@@ -1,8 +1,8 @@
 {
   "v": 1,
-  "release": 13,
+  "release": 14,
   "security": 10,
-  "date": "2026-12-24",
+  "date": "2026-12-25",
   "components": {
     "synapse": "1.167.1",
     "postgres": "18.7",

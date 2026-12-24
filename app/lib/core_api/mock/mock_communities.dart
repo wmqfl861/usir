@@ -75,6 +75,10 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   final int Function() _clock;
   final MockDiffList<CommunityView, CommunityListDiff> _list;
   final Map<String, MockCommunity> _communities = {};
+
+  /// What the servers have of the communities that the user deleted from the
+  /// phone, and how the account stands with them.
+  final Map<String, MockCommunity> _deleted = {};
   int _lastId = 0;
 
   static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
@@ -91,7 +95,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   }) async {
     final error = previewErrors[communityId];
     if (error != null) throw error;
-    final community = _communities[communityId];
+    final community = _there(communityId);
     // The community's server shows it to anybody, also to somebody from a
     // server that it does not deal with.
     if (community?.current.state case CommunityState_Blocked(:final block)
@@ -187,7 +191,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   Future<void> joinCommunity({required String communityId}) async {
     final error = previewErrors[communityId];
     if (error != null) throw error;
-    final community = _communities[communityId];
+    final community = _there(communityId);
     if (community == null) {
       final preview = previews[communityId];
       if (preview == null) throw MockCommunityErrors.notFound;
@@ -244,6 +248,16 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         closing: dissolvesAtMs != null,
       ),
     );
+    _isBack(community);
+  }
+
+  /// The community [id] as the account has it, or its server if the user has
+  /// deleted it from the phone.
+  MockCommunity? _there(String id) => _communities[id] ?? _deleted[id];
+
+  /// The account has [community] again, if the user had deleted it.
+  void _isBack(MockCommunity community) {
+    if (_deleted.remove(community.id) != null) _follow(community);
   }
 
   /// When [community] will be dissolved, while an operator is closing it.
@@ -257,7 +271,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   }) async {
     final error = previewErrors[communityId];
     if (error != null) throw error;
-    final community = _communities[communityId];
+    final community = _there(communityId);
     if (community == null) {
       final preview = previews[communityId];
       if (preview == null) throw MockCommunityErrors.notFound;
@@ -299,6 +313,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       sinceMs: _clock,
       reason: () => null,
     );
+    _isBack(community);
   }
 
   @override
@@ -327,6 +342,36 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
         return;
     }
     community.out(const CommunityState.left());
+  }
+
+  @override
+  Future<void> forgetCommunity({required String communityId}) async {
+    final community = _communities[communityId];
+    if (community == null) throw MockErrors.notFound;
+    final view = community.current;
+    switch (view.state) {
+      case CommunityState_Member() ||
+          CommunityState_Invited() ||
+          CommunityState_Applied():
+        throw MockCommunityErrors.forbidden;
+      case CommunityState_Left() ||
+          CommunityState_JoinUndone() ||
+          CommunityState_Rejected() ||
+          CommunityState_Removed() ||
+          CommunityState_Banned() ||
+          CommunityState_Blocked() ||
+          CommunityState_Dissolved():
+        break;
+    }
+    // Its server still has it, for whoever looks for it. The channels, and
+    // with them the messages, the phone had only from inside.
+    _deleted[communityId] = MockCommunity(
+      MockCommunity.copyView(view, channels: const []),
+      userId: userId,
+      members: community.memberList,
+      clock: _clock,
+    );
+    _drop(community);
   }
 
   @override
@@ -360,7 +405,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
   /// Somebody invites the account to community [id], one of [previews] or
   /// one it is out of: [by], where the device knows it.
   void receiveInvitation(String id, {CommunityInviter? by}) {
-    final community = _communities[id];
+    final community = _there(id);
     if (community == null) {
       final preview = previews[id];
       if (preview == null) throw StateError('no community $id');
@@ -380,6 +425,7 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
       sinceMs: () => null,
       reason: () => null,
     );
+    _isBack(community);
   }
 
   /// The invitation to community [id] ends: declined, also on another
@@ -390,11 +436,15 @@ class MockCommunitiesApi with MockOpaque implements CommunitiesApi {
     if (community?.current.state is! CommunityState_Invited) {
       throw StateError('not invited to $id');
     }
-    if (community!.current.channels.isEmpty) {
-      community.onViewChanged = null;
-      _communities.remove(id);
-      _list.removeAt(_list.indexWhere((v) => v.communityId == id));
-    }
+    if (community!.current.channels.isEmpty) return _drop(community);
+    community.out(const CommunityState.left());
+  }
+
+  /// Takes [community] off the list. Whoever has it open sees it as left.
+  void _drop(MockCommunity community) {
+    community.onViewChanged = null;
+    _communities.remove(community.id);
+    _list.removeAt(_list.indexWhere((v) => v.communityId == community.id));
     community.out(const CommunityState.left());
   }
 

@@ -2,10 +2,10 @@
 
 //! The messages of a channel on the phones of its members.
 
-use usir_community::KeptCommunities;
+use usir_community::{KeptCommunities, Update};
 use usir_types::archive::Window;
 use usir_types::matrix::{KeyRule, RoomEvent};
-use usir_types::{Archive, ConversationId, JoinMode, RoomId, UsirError};
+use usir_types::{Archive, ConversationId, ErrorKind, JoinMode, RoomId, UsirError};
 
 use super::modules::{SECOND, in_time, takes};
 use super::standing::suspended;
@@ -149,6 +149,70 @@ async fn whoever_has_written_keeps_a_name() {
         sender.role.is_none().then_some(sender.display_name)?
     };
     in_time(&world, async || name().await.as_deref() == Some("Bob")).await;
+}
+
+/// Nothing of it stays, whatever the server still tells of the end.
+#[tokio::test]
+async fn the_messages_go_with_the_community() {
+    let world = World::new();
+    let alice = App::set_up(&world, ALICE).await;
+    let bob = App::set_up(&world, BOB).await;
+    let community = alice.create_community_for(JoinMode::Approval).await;
+    let (space, them) = (&community.space_id, bob.user());
+    let room = alice.general(&world, space).await;
+    for room in [space, &room] {
+        world.server.matrix().force_join(room, &them).unwrap();
+    }
+    alice.writes(&world, &room, "one").await;
+    bob.has(&world, &room, &["one"], 1).await;
+    let Modules {
+        archive, communities, ..
+    } = bob.modules().await;
+    // What the communities write comes in its own time.
+    let is_kept = async || KeptChannel::read(&*archive, &room).await.unwrap().is_some();
+    in_time(&world, is_kept).await;
+    let deletes = || {
+        let delete = |modules: Modules| async move { modules.forget_community(space).await };
+        bob.online.with(delete)
+    };
+    assert_eq!(deletes().await.unwrap_err().kind, ErrorKind::Forbidden);
+    bob.has(&world, &room, &["one"], 1).await;
+
+    let mut updates = communities.updates_aside();
+    alice.writes(&world, &room, "two").await;
+    let left = communities.engine().await.leave(space).await.unwrap();
+    communities.tell(left);
+    updates.next().await.unwrap();
+    deletes().await.unwrap();
+    let told = std::iter::from_fn(|| updates.next().now_or_never().flatten());
+    assert_eq!(told.flatten().last(), Some(Update::Changed(space.clone())));
+    let about = [space, &room].map(RoomId::as_str);
+    let has_nothing = async |app: &App| {
+        let archive = app.modules().await.archive;
+        for module in ["community", "channel"] {
+            let records = archive.records(module, "").await.unwrap();
+            let of_it = |(key, _): &&(String, _)| about.iter().any(|room| key.contains(room));
+            assert_eq!(records.iter().find(of_it), None);
+        }
+        let channel = ConversationId::of_channel(&room);
+        assert_eq!(archive.conversation(&channel).await.unwrap(), None);
+    };
+    has_nothing(&bob).await;
+    assert_eq!(deletes().await.unwrap_err().kind, ErrorKind::NotFound);
+
+    // The syncs go on, to one that has something else, and the app opens
+    // again.
+    let other = bob.create_community_for(JoinMode::Approval).await.space_id;
+    let elsewhere = bob.general(&world, &other).await;
+    bob.writes(&world, &elsewhere, "hello").await;
+    bob.has(&world, &elsewhere, &["hello"], 0).await;
+    has_nothing(&bob).await;
+    drop((archive, communities, updates));
+    let bob = App::open(&world, bob.close().await).await;
+    bob.has(&world, &elsewhere, &["hello"], 0).await;
+    has_nothing(&bob).await;
+    let engine = bob.modules().await.communities.engine().await;
+    assert!(engine.view(space).is_none() && engine.view(&other).is_some());
 }
 
 /// Whoever tells the user of a message while the app is not open goes by the

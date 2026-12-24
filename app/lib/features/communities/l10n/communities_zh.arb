@@ -839,6 +839,36 @@
   "@communitiesKeptOpen": {
     "description": "Button on the page of a community that the user was in: opens its channels with the messages that the phone still has."
   },
+  "communitiesDelete": "从手机上删除",
+  "@communitiesDelete": {
+    "description": "Button on the page of a community that the user is out of: deletes everything that the phone has of it, and takes it off the list. Nothing changes for anybody else."
+  },
+  "communitiesDeleteTitle": "从手机上删除“{name}”？",
+  "@communitiesDeleteTitle": {
+    "description": "Title of the question before that.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "周末爬山"
+      }
+    }
+  },
+  "communitiesDeleteText": "聊天记录会从这台手机上删掉，找不回来。别的成员不受影响。",
+  "@communitiesDeleteText": {
+    "description": "Explains communitiesDeleteTitle for a community that the user was in."
+  },
+  "communitiesDeleteRowText": "它会从你的社群列表里去掉。这台手机上没有它的聊天记录。",
+  "@communitiesDeleteRowText": {
+    "description": "Explains communitiesDeleteTitle for a community that the user never got into, for example because the application was turned down."
+  },
+  "communitiesDeleteNow": "删除",
+  "@communitiesDeleteNow": {
+    "description": "Button that deletes the community from the phone."
+  },
+  "communitiesDeleted": "已删除",
+  "@communitiesDeleted": {
+    "description": "Shown for a moment after the user deleted a community from the phone."
+  },
   "communitiesKeptPanel": "你不在这个社群里，这里只有留在手机上的内容。",
   "@communitiesKeptPanel": {
     "description": "In place of the field for writing in the channels of a community that the user was in."

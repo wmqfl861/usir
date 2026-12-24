@@ -462,6 +462,7 @@ fn forged(chat: &ConversationId, sender: &UserId, content: Value, at: Timestamp)
             room_key: RoomKeyId::new("made by the server"),
         },
         replaces: None,
+        sent_as: None,
     })
 }
 

@@ -60,6 +60,7 @@
 | T10 | VAPID 密钥悄悄换了，用 UnifiedPush 的手机全都收不到推送，没有人知道 | —（失误） | 只生成一次；进备份；不见了时安装脚本停下，说明怎么恢复；关掉网关时也留着 | `test_push.py::test_a_gateway_without_an_apple_key` |
 | T11 | 配错了却不知道：域名没解析、密钥过期、少了一种 App | —（失误） | 自检问网关认不认得每个 App 的编号（通知没有消息编号，不会发到任何手机），再从外面的名字问一遍；谷歌和苹果拒绝密钥时网关的日志写出它们的回答 | `tests/deploy/test_selfcheck.py::test_the_push_gateway_is_asked_without_sending_anything`、`test_whether_this_server_reaches_its_own_push_gateway`；`test_push.py::test_the_log_says_what_the_operator_has_to_know` |
 | T12 | 从外面直接连网关的端口，绕过入口代理的限制 | X | 端口只开在 127.0.0.1 上，自检从本机的每个别的地址去连，连得上就不通过 | `test_selfcheck.py::test_the_push_gateway_answers_on_127_0_0_1_only` |
+| T13 | 冒充苹果、谷歌或者名单上的推送服务：拿到一个被信任的证书机构的私钥，又改得了网关出去的流量，就看得到推送标识、苹果那一路的编号，或者把推送扣下 | 能改网关出去的流量的人 | 网关信任的根证书就是 Synapse 的那一份，每次升级都换；Sygnal 的镜像自带的那一份不用，它停在镜像做出来的那一天。证书有没有被吊销，网关不查 | `test_push.py::test_the_gateway_trusts_the_certificates_that_synapse_trusts`；端到端“推送网关信任的根证书就是 Synapse 的那……个” |
 
 ## 接受的剩余风险
 

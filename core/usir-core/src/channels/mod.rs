@@ -20,6 +20,7 @@
 
 mod arrivals;
 mod echoes;
+mod forget;
 mod history;
 mod kept;
 mod keys;
@@ -76,7 +77,9 @@ struct Inner {
     /// What the account's server says about itself.
     server: watch::Receiver<Option<ServerInfo>>,
     /// Whoever changes something about the messages holds this from the first
-    /// look to the end. Nobody asks the server meanwhile.
+    /// look to the end. Nobody asks the server meanwhile, or waits for the
+    /// community engine to finish a step: that can be the one that waits for
+    /// this ([`Channels::forget`]).
     writing: tokio::sync::Mutex<()>,
     /// The rooms of which this phone knows whether they are channels.
     rooms: Mutex<HashMap<RoomId, Option<Arc<Channel>>>>,

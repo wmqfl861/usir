@@ -177,6 +177,33 @@ impl App {
         panic!("the channel has no beginning: {:?}", self.stands(room).await);
     }
 
+    /// Leaves `community`, and deletes it from this phone at once.
+    async fn leaves_and_deletes(&self, community: &CommunityRef) {
+        let space = &community.space_id;
+        let deleted = self.online.with(|modules| async move {
+            modules.communities.engine().await.leave(space).await?;
+            modules.forget_community(space).await
+        });
+        deleted.await.unwrap();
+    }
+
+    /// Waits until the archive has nothing about `community` and its channel
+    /// `room`. What was under way when it was deleted may still come.
+    async fn has_nothing_of(&self, community: &CommunityRef, room: &RoomId) {
+        let archive = &self.archive();
+        let about = &[&community.space_id, room].map(RoomId::as_str);
+        eventually("the phone has nothing of it", async || {
+            let mut records = archive.records("community", "").await.unwrap();
+            records.append(&mut archive.records("channel", "").await.unwrap());
+            let is_known = records
+                .iter()
+                .any(|(key, _)| about.iter().any(|room| key.contains(room)));
+            let channel = archive.conversation(&ConversationId::of_channel(room)).await;
+            !is_known && channel.unwrap().is_none()
+        })
+        .await;
+    }
+
     /// Has what is missing at the last gap fetched.
     async fn fills_the_last_gap(&self, room: &RoomId) {
         let messages = self.messages(room).await;
@@ -357,5 +384,57 @@ fn what_was_written_goes_once_although_the_app_is_closed() {
         let (epoch, first) = number(&messages[0]).await;
         assert_eq!(first, 1);
         assert_eq!(number(&messages[7]).await, (epoch, 8));
+    });
+}
+
+/// The user deletes a community right after they left it, before the server
+/// has told this phone of the end.
+#[test]
+fn a_community_that_the_user_left_goes_off_the_phone() {
+    block_on(async {
+        let first = Arc::new(SynapseHarness::new().await);
+        let second = Arc::new(SynapseHarness::with(DevServer::second_from_env()).await);
+        let (alices, bobs) = (Phone::new(&first), Phone::new(&second));
+        let (alice, bob) = tokio::join!(
+            App::of_new_account(&alices, &first),
+            App::of_new_account(&bobs, &second)
+        );
+        let community = alice.create_community(JoinMode::Open).await;
+        alice.has_community(&community, Role::Owner).await;
+        let room = &alice.general(&community).await;
+        bob.join(&community).await;
+        bob.comes_to(room, &["…"], 0).await;
+        alice.writes(room, text("one")).await;
+        bob.comes_to(room, &["…", "one"], 1).await;
+
+        let last = alice.writes(room, text("two")).await;
+        let token = bob.matrix().session().unwrap().access_token;
+        arrives(&second, &token, room, &last).await;
+        bob.leaves_and_deletes(&community).await;
+        bob.has_nothing_of(&community, room).await;
+
+        // By then the syncs have brought the end of the other one.
+        let own = bob.create_community(JoinMode::Open).await;
+        bob.has_community(&own, Role::Owner).await;
+        let elsewhere = &bob.general(&own).await;
+        bob.writes(elsewhere, text("hello")).await;
+        bob.comes_to(elsewhere, &["hello"], 0).await;
+        bob.has_nothing_of(&community, room).await;
+        drop(bob);
+        let bob = App::open(&bobs).await;
+        bob.has_community(&own, Role::Owner).await;
+        bob.has_nothing_of(&community, room).await;
+
+        // He comes back to a community that is new to his phone. What it shows
+        // from before depends on how much his server has.
+        bob.join(&community).await;
+        eventually("he is in the channel", async || !bob.messages(room).await.is_empty()).await;
+        assert_eq!(bob.stands(room).await.1, 0);
+        alice.writes(room, text("three")).await;
+        eventually("he gets what comes now", async || {
+            let (shown, unread) = bob.stands(room).await;
+            shown.last().is_some_and(|last| last == "three") && unread == 1
+        })
+        .await;
     });
 }
