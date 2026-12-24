@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# A trial, not to be merged: how long the tests against the development server take with
+# optimized crates, no limits by address, and one or two programs at a time.
+
+name: try the tests against the development server
+
+on:
+  push:
+    branches: [claude/wp0-try-dev-tests-1798075958]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: short
+
+jobs:
+  core:
+    name: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
+    env:
+      USIR_DEV_DIRECTORY_IMAGE: /tmp/usir-dev-directory.tar
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - name: toolchain
+        working-directory: core
+        run: rustup toolchain install && rustc -vV
+      - run: tools/dev/ci-docker-mirror.sh
+      - uses: actions/cache/restore@v6
+        with:
+          path: /tmp/usir-dev-directory.tar
+          key: dev-directory-${{ hashFiles('server/directory/Dockerfile*', 'server/directory/rust-toolchain.toml', 'server/directory/Cargo.toml', 'server/directory/Cargo.lock', 'server/directory/migrations/**', 'server/directory/src/**', 'core/usir-types/src/error_codes.rs', 'core/usir-types/src/constants.rs') }}
+      - name: build all from nothing
+        working-directory: core
+        run: cargo build --profile test --workspace --locked --features usir-matrix/devserver --lib --test devserver
+      - name: start the dev environment
+        run: tools/dev/env.sh up
+      - name: one at a time
+        working-directory: core
+        run: ../tools/ci/cargo_test.py 1 --workspace --locked --features usir-matrix/devserver --test devserver
+      - name: two at a time
+        if: ${{ !cancelled() }}
+        working-directory: core
+        run: ../tools/ci/cargo_test.py 2 --workspace --locked --features usir-matrix/devserver --test devserver
+      - name: two at a time again
+        if: ${{ !cancelled() }}
+        working-directory: core
+        run: ../tools/ci/cargo_test.py 2 --workspace --locked --features usir-matrix/devserver --test devserver
+      - name: build the other tests
+        if: ${{ !cancelled() }}
+        working-directory: core
+        run: cargo test --workspace --locked --no-run
+      - name: the other tests
+        if: ${{ !cancelled() }}
+        working-directory: core
+        run: cargo test --workspace --locked
+      - name: size
+        if: ${{ !cancelled() }}
+        run: tools/ci/prune_cargo_target.py core/target
