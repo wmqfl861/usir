@@ -50,10 +50,16 @@
 //! [`Engine::start`] reads them back and sets the key rules anew, and
 //! [`Engine::recall`] brings the other members back. Neither needs a
 //! network. The server is asked for the whole space only when it knows more
-//! than the last sync brought: right after the account joined, when the
-//! device has never synced it, and before a report goes out, which is for
-//! those who run the community now. A space that cannot be read keeps what
-//! the archive had.
+//! than the last sync brought: right after the account joined, unless the
+//! next sync is faster, when the device has never synced it, and before a
+//! report goes out, which is for those who run the community now. A space
+//! that cannot be read keeps what the archive had.
+//!
+//! A device does not have all members of a community at once: a sync names
+//! only some of them, and the list of thousands takes a while. The community
+//! shows without the others until they come ([`SyncItem::Members`]). Where it
+//! matters whether somebody is a member, the engine asks for this one: before
+//! their channel invitations go out, and when a report of theirs comes in.
 //!
 //! A community that asked for approval or an invitation once stays encrypted
 //! for good (R09-11). The engine keeps that it saw one do so, or that one of
@@ -204,6 +210,16 @@ use server::{Asked, Creation};
 /// that failed for a reason that passes, such as the network.
 pub const RETRY_AFTER: Duration = Duration::from_secs(60);
 
+/// How long the engine waits for members of a space whom this device does not
+/// have yet. The account's server takes a moment for those of a large
+/// community. It has to get them from the others itself after the account was
+/// the first there to join.
+const MEMBERS_WITHIN: Duration = Duration::from_secs(1);
+
+/// How often the engine looks whether a sync has brought the space that the
+/// account has just come into ([`Engine::load_entered`]).
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
+
 /// How long the app of a member on another server than an open community
 /// leaves it to the service account to invite them into the channels, before
 /// it joins what is left on its own: from the join on, from when a channel
@@ -345,8 +361,9 @@ enum Known {
     /// The archive, which has only some of the members, or an action of the
     /// app.
     Archive,
-    /// The device itself ([`Engine::space_here`]): all of it, as of its last
-    /// sync. That may have been days ago, when the app has just started.
+    /// The device itself ([`Engine::space_here`]), as of its last sync: maybe
+    /// without some of the members, who follow ([`Engine::on_members`]). That
+    /// sync may have been days ago, when the app has just started.
     Device,
     /// The server.
     Server,
@@ -1081,7 +1098,7 @@ impl Engine {
         let space = community.space_id.clone();
         self.follow(community);
         self.set_own_space_membership(&space, Membership::Join);
-        let _ = self.load_from_server(&space).await;
+        let _ = self.load_entered(&space).await;
         self.persist(&space).await?;
         let mut updates = vec![Update::Changed(space.clone())];
         updates.extend(self.follow_up(&space).await?);
@@ -1223,7 +1240,8 @@ impl Engine {
     /// well for a member and for somebody banned.
     pub async fn invite(&self, space: &RoomId, user: &UserId, reporter: &dyn Reporter) -> Result<Sent> {
         let _turn = self.turn(reporter).await?;
-        let plan = self.inviting(space, Action::Invite, Some(user))?;
+        let mut plan = self.inviting(space, Action::Invite, Some(user))?;
+        plan.target = self.find_membership(space, user).await?;
         match plan.target {
             Some(Membership::Join) => return Err(not_invitable(ALREADY_MEMBER, "already a member")),
             Some(Membership::Ban) => return Err(not_invitable(BANNED, "banned from the community")),
@@ -1643,7 +1661,7 @@ impl Engine {
             });
         }
         self.set_own_space_membership(space, Membership::Join);
-        let _ = self.load_from_server(space).await;
+        let _ = self.load_entered(space).await;
         self.persist(space).await?;
         let mut updates = vec![Update::Changed(space.clone())];
         updates.extend(self.follow_up(space).await?);
@@ -1801,7 +1819,7 @@ impl Engine {
                 Some(Membership::Join) => {
                     let at = event.origin_server_ts;
                     self.lock().joined_at.entry(room.clone()).or_insert(at);
-                    self.discover(room).await
+                    self.discover(event).await
                 }
                 Some(_) => {
                     self.lock().joined_at.remove(room);
@@ -1840,7 +1858,7 @@ impl Engine {
             };
             let before = f.space.membership_of(&me);
             let came_back = own && f.came_back(&me, &entry);
-            f.space.apply(&entry);
+            let is_news = f.space.take_in(&entry);
             if own && entry.sender == me {
                 f.own_until = f.own_until.max(entry.ts);
             }
@@ -1872,17 +1890,21 @@ impl Engine {
             // Of the other members the archive has those who run the
             // community, and those that this device is inviting. When one of
             // these left or was banned, there is nothing more to send them.
-            let kept = member.as_ref().is_some_and(|member| {
-                let out = matches!(f.space.membership_of(member), Some(Membership::Leave | Membership::Ban));
-                let gone = out && f.inviting.remove(member).is_some();
-                gone || f.space.role_of(member).is_admin()
-            });
+            let is_out = |member| matches!(f.space.membership_of(member), Some(Membership::Leave | Membership::Ban));
+            let gone = member.as_ref().filter(|member| is_out(member));
+            let let_go = gone.is_some_and(|member| f.inviting.remove(member).is_some());
+            let runs_it = member.as_ref().is_some_and(|member| f.space.role_of(member).is_admin());
             let joined = after == Some(Membership::Join);
             let load = f.unread(&me);
             if community_event {
                 inner.reindex(self.clock.now());
             }
-            (joined, load, kept)
+            if !(is_news || own || load || let_go) {
+                // The sync only says once more who wrote something. No change
+                // is refused with that.
+                return Ok(Vec::new());
+            }
+            (joined, load, let_go || runs_it)
         };
         if own {
             self.check_shown(space, space, &event.content, event.replaces.as_ref());
@@ -1911,8 +1933,14 @@ impl Engine {
             return Ok(Vec::new());
         }
         let members = self.members_here(room).await?;
+        let mut is_news = false;
         if let Some(f) = self.lock().followed.get_mut(room) {
-            members.iter().for_each(|member| f.space.apply(member));
+            for member in &members {
+                is_news |= f.space.take_in(member);
+            }
+        }
+        if !is_news {
+            return Ok(Vec::new());
         }
         self.persist(room).await?;
         Ok(vec![Update::Changed(room.clone())])
@@ -2252,11 +2280,12 @@ impl Engine {
         updates
     }
 
-    /// The member joined `room`, which the engine does not know: follows it
-    /// if it is a community's space. The community's server is that of the
-    /// service account, which created the space, as the ID of the space
-    /// proves.
-    async fn discover(&self, room: &RoomId) -> Result<Vec<Update>> {
+    /// The member joined a room that the engine does not know, by the event
+    /// `own`: follows it if it is a community's space. The community's server
+    /// is that of the service account, which created the space, as the ID of
+    /// the space proves.
+    async fn discover(&self, own: &RoomEvent) -> Result<Vec<Update>> {
+        let room = &own.room_id;
         if self.lock().not_spaces.contains(room) {
             return Ok(Vec::new());
         }
@@ -2270,9 +2299,13 @@ impl Engine {
             None => return Ok(Vec::new()),
         }
         // Or it is out again.
-        let Some(space) = at_hand(self.space_here(room).await)?.flatten() else {
+        let Some(mut space) = at_hand(self.space_here(room).await)?.flatten() else {
             return Ok(Vec::new());
         };
+        if space.membership_of(&self.me).is_none() {
+            // It comes with the others.
+            StateEntry::from_event(own).iter().for_each(|own| space.apply(own));
+        }
         let Some(server_name) = space.service.as_ref().and_then(UserId::server_name) else {
             return Ok(Vec::new());
         };
@@ -2700,13 +2733,20 @@ impl Engine {
         just_invited: Option<JustInvited>,
     ) -> Result<Result<()>> {
         let _op = self.ops.lock().await;
+        let there = match just_invited.is_none() {
+            true => match self.find_membership(space, user).await {
+                Ok(there) => there,
+                Err(error) => return Ok(Err(error)),
+            },
+            false => self.membership_in(space, user),
+        };
         {
             let mut inner = self.lock();
             let Some(f) = inner.followed.get_mut(space) else {
                 return Ok(Err(gone()));
             };
+            let in_space = matches!(there, Some(Membership::Join | Membership::Invite));
             let is = f.space.members.get(user);
-            let in_space = is.is_some_and(|m| matches!(m.membership, Membership::Join | Membership::Invite));
             if !in_space && just_invited.is_none_or(|j| j.before.as_ref() != is) {
                 return Ok(Err(gone()));
             }
@@ -2975,12 +3015,42 @@ impl Engine {
         }
     }
 
+    /// Reads the space that the account has just come into, from the server
+    /// or from what the next sync brings of it. Where that server has nobody
+    /// else in the community, it gives the whole state only once the others
+    /// have given it all members, which takes it a while for thousands of
+    /// them. What the community is a sync brings long before that.
+    async fn load_entered(&self, space: &RoomId) -> Result<()> {
+        let brought = async {
+            loop {
+                self.clock.sleep(LOOK_AGAIN).await;
+                if let Ok(Some(read)) = self.space_here(space).await {
+                    return read;
+                }
+            }
+        };
+        match select(self.matrix.room_state(space), pin!(brought)).await {
+            Either::Left((answer, _)) => self.take_answer(space, answer).await,
+            Either::Right((read, _)) => {
+                self.take_space(space, read, Known::Device);
+                Ok(())
+            }
+        }
+    }
+
     /// Reads the whole space from the server, which knows already what the
     /// next sync will bring, such as that the account has just joined. One
     /// that has not been read since the start and cannot be now is read with
     /// its next event, or in a minute.
     async fn load_from_server(&self, space: &RoomId) -> Result<()> {
-        match self.matrix.room_state(space).await {
+        let answer = self.matrix.room_state(space).await;
+        self.take_answer(space, answer).await
+    }
+
+    /// Takes in what the server answered when asked for the whole state of
+    /// `space`.
+    async fn take_answer(&self, space: &RoomId, answer: Result<Vec<RoomEvent>>) -> Result<()> {
+        match answer {
             Ok(state) => {
                 let mut read = read_space(space, &state);
                 // Whoever gets the room keys shows, also when the server does
