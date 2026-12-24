@@ -642,13 +642,21 @@
   "@adminSaved": {
     "description": "Shown for a moment after a setting of the community was saved."
   },
-  "adminProfile": "名称和简介",
+  "adminProfile": "头像、名称和简介",
   "@adminProfile": {
     "description": "Row on the page adminManage, and title of the page that it opens."
   },
-  "adminProfileText": "名称和简介都不加密。有社群链接的人看得到名称，上架以后，别人在社群目录里两样都看得到。",
+  "adminProfileText": "头像、名称和简介都不加密。有社群链接的人看得到头像和名称，上架以后，别人在社群目录里都看得到。",
   "@adminProfileText": {
     "description": "On the page adminProfile."
+  },
+  "adminPictureChanged": "头像换好了",
+  "@adminPictureChanged": {
+    "description": "Shown for a moment once the community has another picture."
+  },
+  "adminPictureRemoved": "头像去掉了",
+  "@adminPictureRemoved": {
+    "description": "Shown for a moment once the community has no picture any more."
   },
   "adminModeOneWay": "改成后两种，就会开始端到端加密，以后不能再改回自由加入。",
   "@adminModeOneWay": {
