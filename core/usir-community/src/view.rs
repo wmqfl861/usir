@@ -294,9 +294,10 @@ impl SpaceState {
     /// said why: whatever happened, it did while this device was off. A
     /// server deletes the space of a community days after the community was
     /// dissolved, and for no other reason unless its operator does so by
-    /// hand, so the community counts as dissolved. Until a server knows
-    /// better ([`Self::explain`]), or the account is in the space again, or
-    /// waits outside it.
+    /// hand, so the community counts as dissolved. One that went back to a
+    /// backup can miss it as well, but then the account gets back into the
+    /// space first. Until a server knows better ([`Self::explain`]), or the
+    /// account is in the space again, or waits outside it.
     pub fn gone(&mut self, user: &UserId) {
         self.lose(user, true);
     }

@@ -11,6 +11,7 @@ import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../scenarios/back_up.dart';
 import '../scenarios/change_settings.dart';
 import '../scenarios/check_backup.dart';
 import '../scenarios/delete_account.dart';
@@ -24,6 +25,7 @@ import '../scenarios/see_own_account.dart';
 import '../scenarios/start_over.dart';
 import '../scenarios/three_tabs.dart';
 import '../support/core_harness.dart';
+import '../support/fake_system.dart';
 import '../support/mock_browser.dart';
 
 /// The phones on whose emulators the same scenarios run: here each brings only
@@ -77,10 +79,31 @@ void main() {
   testWidgets('signs up with a key identity and deletes it', variant: _phones, (
     tester,
   ) async {
-    final words = await keySignUp(tester, MockUsirApp());
+    final core = MockUsirApp();
+    final words = await keySignUp(tester, core, system: FakeSystem(core));
     await seeOwnCode(tester);
     await checkWords(tester, words);
+    await backUp(tester);
+    await logOutAndDelete(tester);
+    await logInWithBackup(tester);
     await deleteKeyIdentity(tester);
+  });
+
+  testWidgets('backs up while logged in and afterwards', variant: _phones, (
+    tester,
+  ) async {
+    final core = MockUsirApp(phone: MockPhone.regular());
+    await tester.pumpWidget(
+      UsirShell(
+        core: core,
+        system: FakeSystem(core),
+        locale: const Locale('zh'),
+      ),
+    );
+    // The one chat in every file of the mock, without a message.
+    Future<void> read() => readChat(tester, name: 'Alice', messages: const []);
+    await backUp(tester, read: read);
+    await backUpAfterLogOut(tester, read: read);
   });
 
   testWidgets(

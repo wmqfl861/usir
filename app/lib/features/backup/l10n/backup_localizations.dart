@@ -318,6 +318,12 @@ abstract class BackupLocalizations {
   /// **'这台手机上还没有账号的加密密钥。最好先从旧手机、别的备份文件或者服务器把它带过来，再导出。'**
   String get backupOnlyReadNotHeld;
 
+  /// Below backupOnlyRead: the core library is still making the encryption keys of a new account
+  ///
+  /// In zh, this message translates to:
+  /// **'还在为这个账号准备加密，连上服务器就好。最好等好了再导出。'**
+  String get backupOnlyReadNotReady;
+
   /// Below backupOnlyRead: the login of an account without a key of its own is over, and only its messages are still on this phone
   ///
   /// In zh, this message translates to:

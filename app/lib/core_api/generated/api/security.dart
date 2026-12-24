@@ -828,6 +828,11 @@ enum SecurityAlert {
   /// again on a new phone, and after an account had one and lost it. Goes
   /// away once the account has one, and for 30 days with
   /// [`SecurityApi::dismiss_alert`].
+  ///
+  /// It comes at once when [`SecurityApi::reset_identity`] was interrupted.
+  /// Only then is it there together with [`EncryptionState::SettingUp`]:
+  /// what the user had before may still open the old keys, so the app says
+  /// that this is not finished.
   recoveryMissing,
 }
 

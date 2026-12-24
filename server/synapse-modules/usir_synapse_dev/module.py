@@ -41,7 +41,8 @@ rule is on. A release server has no switch: every rule applies there.
 
 And it deletes a room the way the reconciler deletes the channels of a dissolved
 community, minutes after the dissolution: with everyone still in it, telling nobody.
-Any logged-in account may ask for it::
+Where other servers are in the room, this one has lost it then, like one that went back
+to a backup. Any logged-in account may ask for it::
 
     POST /_usir/client/v1/auth/dev/delete_room  {"v": 1, "room_id": "!..."}  -> {"v": 1}
 
@@ -243,6 +244,11 @@ class DevLoginModule:
     async def _delete_room(self, call: Call) -> tuple[int, dict[str, Any]]:
         room_id = parse_delete_room(call.json())
         await delete_room(self._api, room_id)
+        # Synapse leaves this behind, and cannot join the room anew while it is there.
+        store = self._api._hs.get_datastores().main
+        await store.db_pool.simple_delete(
+            "room_retention", keyvalues={"room_id": room_id}, desc="usir_dev_delete_room"
+        )
         logger.warning("deleted the room %s on request", room_id)
         return 200, {"v": PAYLOAD_VERSION}
 

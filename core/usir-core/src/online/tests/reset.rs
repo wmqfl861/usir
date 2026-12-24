@@ -233,7 +233,11 @@ async fn a_phone_asks_again_for_what_it_has_lost() {
     let matrix = world.server.matrix();
     matrix.lose_account_data_writes(&user, DEFAULT_KEY, usize::MAX).unwrap();
     reauth.verify_code(&code, None).await.unwrap_err();
-    heard.is(|now| now.encryption == Encryption::SettingUp).await;
+    // The app tells the user by this that it is not finished.
+    let is_lost = |now: &Security| now.recovery == Some(Recovery::Missing) && now.reminds_of_recovery;
+    heard
+        .is(|now| now.encryption == Encryption::SettingUp && is_lost(now))
+        .await;
     let App {
         phone, account, online, ..
     } = app;
@@ -251,7 +255,6 @@ async fn a_phone_asks_again_for_what_it_has_lost() {
     let heard = Heard::by(&app);
     app.has_set_up(SetUp::Ready).await;
     assert_ne!(app.holds().await, held);
-    let is_lost = |now: &Security| now.recovery == Some(Recovery::Missing) && now.reminds_of_recovery;
     heard
         .is(|now| now.encryption == Encryption::Ready && is_lost(now))
         .await;

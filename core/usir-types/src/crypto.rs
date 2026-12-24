@@ -656,10 +656,12 @@ pub trait CryptoGateway: Send + Sync {
     /// rotation pauses this device: it would store what the old secret
     /// opened. [`Self::store_cross_signing_keys`] stores the new keys.
     ///
-    /// Answers the key itself, for the calls that follow: it opens what
-    /// `secret` opens, and a passphrase is slow, as every call derives the key
-    /// from it again. It is as secret as `secret` is: drop it after those
-    /// calls, and show it to nobody.
+    /// Answers the key itself, the one that `secret` opened or was made into,
+    /// for the calls that follow: a passphrase is slow, as every call derives
+    /// the key from it again. Only a call that may make another key, as this
+    /// one may, needs the passphrase itself, which would not open a key that
+    /// is made from the answer. The answer is as secret as `secret` is: drop
+    /// it after those calls, and show it to nobody.
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<RecoveryKey> {
         let _ = secret;
         Err(UsirError::unsupported("enable_recovery"))

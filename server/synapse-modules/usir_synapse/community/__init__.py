@@ -16,6 +16,7 @@ message content.
 - ``merges``: what was decided stays in effect when an event comes that follows older ones.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
+- ``knocks``: what an applicant answered is erased once the application is over.
 - ``joins``: how many members a community takes and how many communities an account is in.
 - ``crossings``: an invitation and the invited user's own join do not cross.
 - ``departures``: who is out of another server's community leaves its channels as well.
@@ -65,6 +66,7 @@ from usir_synapse.community.callbacks import Callbacks
 from usir_synapse.community.departures import Departures
 from usir_synapse.community.http import CreateCommunity
 from usir_synapse.community.joins import JoinLimits
+from usir_synapse.community.knocks import Knocks
 from usir_synapse.community.matrix import ModuleRooms
 from usir_synapse.community.preview import (
     JoinInfoEndpoint,
@@ -210,6 +212,7 @@ class Community:
             server_allowed=ctx.policy.server_allowed,
             later=ctx.tasks.later,
         )
+        self.knocks = Knocks(self.rooms, self.store, service_user_id=ctx.service.user_id)
         self.departures = Departures(
             self.rooms, self.remote.classify, clock_ms=ctx.clock_ms, later=ctx.tasks.later
         )
@@ -253,6 +256,7 @@ class Community:
             on_members=self.joins.sync,
             joining=self.under_way.wait_ms,
             recovery=self.recovery,
+            knocks=self.knocks,
         )
         #: The accounts with a community being created, and the number of the request.
         creating: dict[str, str | None] = {}
@@ -260,6 +264,7 @@ class Community:
             self.reconciler,
             self.store,
             self.applications,
+            self.knocks,
             self.joins,
             service_user_id=ctx.service.user_id,
             server_name=ctx.api.server_name,

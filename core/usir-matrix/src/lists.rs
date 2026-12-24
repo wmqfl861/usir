@@ -420,7 +420,7 @@ impl Told {
                 continue;
             };
             let before = store.get_state_event(room, MEMBERS, own_user).await?;
-            if !stayed(before.as_ref(), now) {
+            if is_new(changes, room) || !stayed(before.as_ref(), now) {
                 // With an invitation the SDK drops what it had of the room.
                 match before {
                     Some(RawAnySyncOrStrippedState::Sync(_)) => Note::Old.write(store, room).await?,
@@ -504,6 +504,15 @@ impl Note {
         store.remove_custom_value(&Self::key(room)).await?;
         Ok(())
     }
+}
+
+/// Whether the sync `changes` brings `room` as one that is new to the device:
+/// only then the creation of the room comes with it. That is also so when the
+/// account's server had lost the room, after it went back to a backup, and has
+/// it again. For everybody else the account was there all the time.
+fn is_new(changes: &StateChanges, room: &RoomId) -> bool {
+    let state = changes.state.get(room);
+    state.is_some_and(|state| state.contains_key(&StateEventType::RoomCreate))
 }
 
 /// Whether the account was in the room all the time between its member events
@@ -761,6 +770,35 @@ mod tests {
             assert_eq!(device.note(room()).await, Some(Note::Old));
             assert!(device.saves(&list, room()).await.is_some());
             assert_eq!(device.note(room()).await, Some(Note::Whole));
+        });
+    }
+
+    /// Nobody in the room knows of it, and the account has joined once more as
+    /// if it had changed its name.
+    #[test]
+    fn a_list_from_before_the_server_lost_the_room_is_worth_nothing() {
+        block_on(async {
+            let device = Device::new();
+            let created = |mut changes: StateChanges| {
+                let event = json!({ "type": "m.room.create", "state_key": "", "event_id": "$0", "content": {} });
+                let state = changes.state.get_mut(room()).unwrap();
+                let created = Raw::new(&event).unwrap().cast_unchecked();
+                state.insert(StateEventType::RoomCreate, [(String::new(), created)].into());
+                changes
+            };
+            let list = whole_list(room(), &[ME, BOB]);
+            let first = created(news(room(), vec![is_in(ME, "$1")]));
+            assert!(device.saves(&first, room()).await.is_some());
+            assert_eq!(device.note(room()).await, None);
+            assert!(device.saves(&list, room()).await.is_some());
+            assert_eq!(device.note(room()).await, Some(Note::Whole));
+
+            let asking = device.told.asking(room(), false);
+            let mut back = is_in(ME, "$2");
+            back["unsigned"] = json!({ "replaces_state": "$list" });
+            assert!(device.saves(&created(news(room(), vec![back])), room()).await.is_some());
+            assert_eq!(device.note(room()).await, Some(Note::Old));
+            assert!(asking.is_void());
         });
     }
 

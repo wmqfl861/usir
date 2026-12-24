@@ -58,6 +58,11 @@ impl MemberList {
         self.untold.get(user).is_none_or(|from| position >= *from)
     }
 
+    /// The next sync brings the room as if the account had just come there.
+    pub(super) fn is_cut_off(&mut self) {
+        self.since = None;
+    }
+
     /// The accounts whose member events came with whole lists, with the
     /// positions of those.
     pub(super) fn taken(&self) -> impl Iterator<Item = (&UserId, usize)> {
