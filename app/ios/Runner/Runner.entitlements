@@ -8,7 +8,7 @@
 	<key>aps-environment</key>
 	<string>development</string>
 	<!-- The website, whose links to people, communities and logins open the
-	     app. The domain comes from Flutter/Website.xcconfig. -->
+	     app. The domain comes from Flutter/Constants.xcconfig. -->
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:$(WEBSITE_DOMAIN)</string>
@@ -17,7 +17,7 @@
 	     app/rust_builder/ios/Core/SharedStorage.swift. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.org.usir.app</string>
+		<string>group.$(APP_ID)</string>
 	</array>
 </dict>
 </plist>

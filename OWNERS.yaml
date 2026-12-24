@@ -598,7 +598,10 @@ paths:
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成
-  - pattern: app/ios/Flutter/Website.xcconfig
+  - pattern: app/ios/Flutter/Constants.xcconfig
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
+  - pattern: app/rust_builder/ios/Core/Constants.swift
     owner: wp0
     note: 由 tools/gen_constants.py 生成
   - pattern: app/lib/generated/usir_error_codes.g.dart
@@ -703,6 +706,10 @@ paths:
 
   # What the app stores want to know, and what the project answers (WP9).
   - pattern: docs/stores/
+    owner: wp9
+
+  # How anybody builds the app from its sources (WP9).
+  - pattern: docs/building.md
     owner: wp9
 
   # What to do in which order before the official server opens (WP10); every

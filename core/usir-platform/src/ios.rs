@@ -14,12 +14,15 @@ use security_framework::base::Error;
 use security_framework::passwords::{PasswordOptions, delete_generic_password_options, generic_password};
 use security_framework_sys::item::{kSecAttrAccessControl, kSecValueData};
 use security_framework_sys::keychain_item::{SecItemAdd, SecItemUpdate};
+use usir_types::constants::APP_ID;
 use usir_types::secret_store::codes;
 use usir_types::{ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, UsirError};
 
 /// The app group, whose members share the keychain items too:
 /// `app/ios/Runner/Runner.entitlements`.
-const GROUP: &str = "group.org.usir.app";
+fn app_group() -> String {
+    format!("group.{APP_ID}")
+}
 
 /// The name the items have in common. iOS keeps them when the app is deleted;
 /// `SharedStorage.swift` in `app/rust_builder/` deletes them by this name when
@@ -76,7 +79,7 @@ where
     let name = name.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut item = PasswordOptions::new_generic_password(SERVICE, &name);
-        item.set_access_group(GROUP);
+        item.set_access_group(&app_group());
         // Never in the user's iCloud keychain.
         item.set_access_synchronized(Some(false));
         work(item)
