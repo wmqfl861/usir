@@ -162,6 +162,14 @@ class CommonLocalizationsEn extends CommonLocalizations {
       'The message history was in use, and nothing was saved. Try again.';
 
   @override
+  String get commonErrorPhoneLocked =>
+      'The phone is locked, and a key that is kept on it cannot be read right now. Unlock the phone and try again.';
+
+  @override
+  String get commonErrorSecretLost =>
+      'A key that is kept on this phone is damaged, and trying again does not help. You can get your account and your messages back from a backup file or with your recovery key.';
+
+  @override
   String get commonNoBrowser =>
       'No app on this phone opens web pages. Open this address on another device';
 

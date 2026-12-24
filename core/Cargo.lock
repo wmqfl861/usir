@@ -5072,10 +5072,12 @@ name = "usir-platform"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "core-foundation",
  "getrandom 0.4.4",
  "jni",
  "rustls-platform-verifier",
  "security-framework",
+ "security-framework-sys",
  "tokio",
  "usir-types",
 ]

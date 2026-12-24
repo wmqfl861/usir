@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use jni::errors::Result as JavaResult;
 use jni::objects::{JByteArray, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
-use usir_types::{Result, SecretBytes, SecretStore, UsirError};
+use usir_types::secret_store::codes;
+use usir_types::{ErrorKind, Result, SecretAccess, SecretBytes, SecretStore, UsirError};
 
 use super::Android;
 
@@ -38,19 +39,21 @@ impl SecretStore for SecretFiles {
         .await
     }
 
-    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+    async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
         let name = name.to_owned();
+        let while_unlocked = access == SecretAccess::WhileUnlocked;
         in_kotlin("store", move |env, android| {
             let name = env.new_string(name)?;
             let bytes = env.byte_array_from_slice(secret.expose())?;
             let stored = env.call_static_method(
                 &android.secret_files,
                 jni_str!("put"),
-                jni_sig!((android.content.Context, java.lang.String, [jbyte])),
+                jni_sig!((android.content.Context, java.lang.String, [jbyte], jboolean)),
                 &[
                     JValue::Object(&android.context),
                     JValue::Object(&name),
                     JValue::Object(&bytes),
+                    JValue::Bool(while_unlocked),
                 ],
             );
             wipe(env, &bytes, secret.len())?;
@@ -85,16 +88,23 @@ where
     tokio::task::spawn_blocking(move || JavaVM::singleton()?.attach_current_thread_for_scope(|env| work(env, android)))
         .await
         .map_err(|e| UsirError::internal(format!("{step} a secret: {e}")))?
-        .map_err(|e| UsirError::internal(format!("{step} a secret: {}", reason(&e))))
+        .map_err(|e| failure(step, &e))
 }
 
-/// What went wrong. The messages of the Keystore name neither the secret nor
-/// its contents.
-fn reason(error: &jni::errors::Error) -> String {
-    match error {
-        jni::errors::Error::CaughtJavaException { name, msg, .. } => format!("{name}: {msg}"),
-        other => other.to_string(),
-    }
+/// What went wrong, with the code that the message of an exception begins
+/// with, if it is one of ours. The messages of the Keystore name neither the
+/// secret nor its contents.
+fn failure(step: &str, error: &jni::errors::Error) -> UsirError {
+    let jni::errors::Error::CaughtJavaException { name, msg, .. } = error else {
+        return UsirError::internal(format!("{step} a secret: {error}"));
+    };
+    let (code, why) = msg.split_once(": ").unwrap_or_default();
+    let kind = match code {
+        codes::LOCKED => ErrorKind::Unavailable,
+        codes::LOST => ErrorKind::Internal,
+        _ => return UsirError::internal(format!("{step} a secret: {name}: {msg}")),
+    };
+    UsirError::new(kind, code, format!("{step} a secret: {why}"))
 }
 
 /// Java's copy of a secret stays in memory until the garbage collector uses

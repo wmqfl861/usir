@@ -8,15 +8,16 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex;
-use usir_types::{Result, SecretBytes, SecretStore};
+use usir_types::{Result, SecretAccess, SecretBytes, SecretStore};
 
 use crate::disk::{blocking, replace};
 
 /// A [`SecretStore`] for the command line client and for tests on a computer,
 /// where nothing better is at hand: every secret is a file that only this
-/// user can read. Whoever can read the user's files can read them. Phones
-/// have secure storage of their own (`usir-platform`), and this one is not
-/// built for them.
+/// user can read. Whoever can read the user's files can read them, at any
+/// time: it does not matter which [`SecretAccess`] one has. Phones have
+/// secure storage of their own (`usir-platform`), and this one is not built
+/// for them.
 pub struct FileSecretStore {
     dir: PathBuf,
     /// Held while something is changed: two that replace the same file would
@@ -53,7 +54,7 @@ impl SecretStore for FileSecretStore {
         .await
     }
 
-    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+    async fn put_with_access(&self, name: &str, secret: SecretBytes, _: SecretAccess) -> Result<()> {
         let _changing = self.changing.lock().await;
         let (dir, path) = (self.dir.clone(), self.path(name));
         blocking("store a secret", move || {

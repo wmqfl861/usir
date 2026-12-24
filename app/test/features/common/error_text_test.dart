@@ -27,6 +27,8 @@ const _codes = [
   CoreErrorCodes.archiveStorageFull,
   CoreErrorCodes.archiveBusy,
   CoreErrorCodes.fileNotWritten,
+  CoreErrorCodes.secretLocked,
+  CoreErrorCodes.secretLost,
 ];
 
 void main() {

@@ -81,7 +81,9 @@ jni = { version = "0.22.5", default-features = false }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # The keychain, for usir-platform on iOS. Already in the lock file through
 # rustls-platform-verifier.
+core-foundation = { version = "0.10.1", default-features = false }
 security-framework = { version = "3.7.0", default-features = false }
+security-framework-sys = { version = "2.17.0", default-features = false }
 
 # WP9 (usir-notify): reading web pushes (RFC 8291), with the library that TLS
 # uses. In the lock file through rustls, with this feature.
