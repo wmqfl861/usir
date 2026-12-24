@@ -8,7 +8,8 @@
 //! This phone looks again after every sync, as the server may show another
 //! identity by then; it needs no answer for that. Only what recovers a
 //! regular account the server has to say. It is asked once each time that the
-//! app opens, once a day, and after a change of the keys.
+//! app opens, once a day, after a change of the keys, and once this phone has
+//! got hold of the identity.
 //!
 //! What was found stays while everything rests or is made anew, so that the
 //! app does not take it back in between.
@@ -197,15 +198,26 @@ impl SecurityKeeper {
     /// Asks the server for what only that knows, each time that it turns out
     /// to be there and it is time to.
     pub(super) async fn keep_asking(self: Arc<Self>) {
-        let mut contact = self.contact.clone();
+        let (mut contact, mut set_up) = (self.contact.clone(), self.set_up.clone());
         let mut pace = Pace::new(self.clock.now());
         let mut changes = contact.borrow().changes;
-        while contact.changed().await.is_ok() {
+        let mut was_held = false;
+        loop {
+            tokio::select! {
+                Ok(()) = contact.changed() => {}
+                Ok(()) = set_up.changed() => {}
+                else => return,
+            }
             let now = *contact.borrow_and_update();
-            if now.times == 0 || now.changes == changes && !pace.is_due(self.clock.now()) {
+            // The days without a recovery key count from the first answer that
+            // this phone gets while it holds the identity.
+            let is_held = self.login.device.crypto.held_master_key().await;
+            let is_held = is_held.is_ok_and(|held| held.is_some());
+            let has_changed = now.changes != changes || is_held && !was_held;
+            if now.times == 0 || !has_changed && !pace.is_due(self.clock.now()) {
                 continue;
             }
-            changes = now.changes;
+            (changes, was_held) = (now.changes, is_held);
             let asked = self.ask().await;
             if let Err(refusal) = &asked {
                 self.account.refused(&self.login.device_id, refusal).await;
@@ -254,6 +266,8 @@ impl SecurityKeeper {
 
     async fn find(&self, before: Option<&Security>, is_elsewhere: Option<bool>) -> Result<Security> {
         let crypto = &self.login.device.crypto;
+        // First of all: when it is done by now, the keys are there to find.
+        let set_up = *self.set_up.borrow();
         let is_held = crypto.held_master_key().await?.is_some();
         let recovery = self.identity.known_recovery().await?;
         let remind_from = recovery.and_then(|recovery| recovery.remind_from);
@@ -266,7 +280,7 @@ impl SecurityKeeper {
             is_key_identity: self.is_key_identity,
             encryption: match is_held {
                 true => Encryption::Ready,
-                false => self.missing(before.map(|before| before.encryption), is_elsewhere),
+                false => self.missing(before.map(|before| before.encryption), set_up, is_elsewhere),
             },
             recovery: recovery.map(|recovery| recovery.has),
             reminds_of_recovery: remind_from.is_some_and(|from| from <= self.clock.now()),
@@ -278,9 +292,9 @@ impl SecurityKeeper {
 
     /// How it stands with the encryption when this phone does not hold the
     /// identity: `before` is what this found the last time.
-    fn missing(&self, before: Option<Encryption>, is_elsewhere: Option<bool>) -> Encryption {
+    fn missing(&self, before: Option<Encryption>, set_up: Option<SetUp>, is_elsewhere: Option<bool>) -> Encryption {
         let has_answer = self.is_key_identity || self.turn.has_come() || is_elsewhere.is_some();
-        match *self.set_up.borrow() {
+        match set_up {
             Some(SetUp::NotReset) => Encryption::SettingUp,
             // Once it was ready, the server has shown another identity.
             Some(SetUp::NotHeld | SetUp::Ready) => Encryption::NotHeld,

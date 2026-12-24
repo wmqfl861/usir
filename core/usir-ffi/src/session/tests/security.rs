@@ -41,7 +41,7 @@ async fn shows_later(world: &World, shown: &mut BoxStream<'static, SecurityState
     let time_goes_by = async {
         loop {
             SystemClock.sleep(Duration::from_millis(10)).await;
-            world.clock.advance(Duration::from_secs(30));
+            world.clock.advance(Duration::from_secs(6 * 60 * 60));
         }
     };
     tokio::select! {
@@ -67,7 +67,6 @@ async fn the_app_sets_what_recovers_the_account() {
         ..nobody()
     };
     shows(&mut shown, new.clone()).await;
-    world.clock.advance(Duration::from_secs(3 * 24 * 60 * 60));
     let reminded = SecurityState {
         alerts: vec![SecurityAlert::RecoveryMissing],
         ..new.clone()

@@ -4,11 +4,14 @@
 
 use usir_security::provider::{Concern, Recovery, SetUp};
 use usir_types::archive::Mutation;
+use usir_types::clock::timeout;
 use usir_types::crypto::RecoverySecret;
 use usir_types::identity::codes;
 use usir_types::{Archive, ErrorKind, SecretBytes, SecretStore};
 
+use super::modules::{SECOND, takes};
 use super::*;
+use crate::SystemClock;
 use crate::test_phone::{BOB, KEY_NAME, keys_phone};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -63,6 +66,24 @@ fn nothing(is_key_identity: bool) -> Security {
     }
 }
 
+impl App {
+    /// Waits until the phone knows since when nothing brings the keys back.
+    async fn counts_the_days(&self) {
+        let identity = self.modules().await.identity;
+        let has_begun = async || {
+            let known = identity.known_recovery().await.unwrap();
+            known.is_some_and(|known| known.remind_from.is_some())
+        };
+        let waits = async {
+            while !has_begun().await {
+                SystemClock.sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let counts = timeout(&SystemClock, Duration::from_secs(10), waits).await;
+        counts.expect("no days are counted");
+    }
+}
+
 /// The app stays open for that long.
 async fn goes_by(world: &World, time: Duration) {
     eventually(|| world.clock.pending_sleeps() == 1).await;
@@ -102,6 +123,7 @@ async fn a_new_account_needs_a_recovery_key() {
         reminds_of_recovery: true,
         ..expected.clone()
     };
+    app.counts_the_days().await;
     goes_by(&world, DAY * 3 - HOUR).await;
     assert_eq!(heard.last(), expected);
     goes_by(&world, HOUR * 2).await;
@@ -177,13 +199,10 @@ async fn a_new_phone_lacks_the_keys() {
     new.account.complete_takeover().await.unwrap();
     new.has_set_up(SetUp::NotHeld).await;
     // What works for the account is made anew, and everything rests.
-    let before = new.modules().await.identity;
+    let mut begun = new.next_modules();
+    begun.next().await.unwrap();
     world.server.set_info(|info| info.retention.dm_days = Some(7));
-    for _ in 0..12 {
-        goes_by(&world, Duration::from_secs(30)).await;
-    }
-    assert!(!Arc::ptr_eq(&new.modules().await.identity, &before));
-    drop(before);
+    takes(&world, SECOND, begun.next()).await.0.unwrap();
     let rest = new.online.rest();
     in_time(&world, rest.stop()).await.unwrap();
     all_rest().await;
@@ -240,6 +259,8 @@ async fn an_account_without_an_identity_gets_one_later() {
     heard.is(|now| now.encryption == Encryption::Ready).await;
     let stages = [Encryption::Unknown, Encryption::SettingUp, Encryption::Ready];
     assert_eq!(heard.stages(), stages);
+    // The server had said before that nothing would bring the keys back.
+    new.counts_the_days().await;
 }
 
 /// The server does not take the new identity at once.
