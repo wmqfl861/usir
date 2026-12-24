@@ -471,8 +471,11 @@ impl Chat {
         }
         self.name = self.name.take().or(theirs.name);
         self.display_name = self.display_name.take().or(theirs.display_name);
-        self.never_server = self.never_server.or(theirs.never_server);
-        self.hide_ip = self.hide_ip.or(theirs.hide_ip);
+        // Without a choice of its own the chat follows the default of this
+        // phone, and an old choice against that lifts nothing.
+        let strict = |choice: Option<bool>| choice.filter(|on| *on);
+        self.never_server = self.never_server.or(strict(theirs.never_server));
+        self.hide_ip = self.hide_ip.or(strict(theirs.hide_ip));
         let told = |policy: &Option<Policy>| policy.as_ref().map(|policy| policy.clock);
         if told(&self.peer_policy) < told(&theirs.peer_policy) {
             self.peer_policy = theirs.peer_policy;
@@ -689,15 +692,26 @@ mod tests {
             assert_eq!(chat.last_activity.as_millis(), 2);
         }
 
-        // The choices of the user, and what the peer told last.
-        let mut ours = at(Active, 1);
-        let mut theirs = at(Active, 1);
-        ours.never_server = Some(false);
-        (theirs.never_server, theirs.hide_ip) = (Some(true), Some(true));
+        // A backup turns the delivery settings of a chat on, and never off.
+        for (here, there, now) in [
+            (None, Some(true), Some(true)),
+            (None, Some(false), None),
+            (Some(false), Some(true), Some(false)),
+            (Some(true), Some(false), Some(true)),
+            (Some(false), None, Some(false)),
+        ] {
+            let (mut ours, mut theirs) = (at(Active, 1), at(Active, 1));
+            (ours.never_server, theirs.never_server) = (here, there);
+            (ours.hide_ip, theirs.hide_ip) = (here, there);
+            ours.take_in(theirs);
+            assert_eq!((ours.never_server, ours.hide_ip), (now, now), "{here:?} {there:?}");
+        }
+
+        // The names, and what the peer told last.
+        let (mut ours, mut theirs) = (at(Active, 1), at(Active, 1));
         (ours.name, theirs.name) = (Some("Bob".to_owned()), Some("Rob".to_owned()));
         theirs.display_name = Some("bob".to_owned());
         ours.take_in(theirs.clone());
-        assert_eq!((ours.never_server, ours.hide_ip), (Some(false), Some(true)));
         assert_eq!(
             (ours.name.as_deref(), ours.display_name.as_deref()),
             (Some("Bob"), Some("bob"))

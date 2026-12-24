@@ -312,7 +312,11 @@ impl Core {
         for peer in peers {
             let registration = self.registered(&peer);
             let ids = self.with_peer(&peer);
-            let hide_ip = ids.iter().filter_map(|id| self.chats[id].hide_ip).max();
+            // The strictest choice counts, and a chat without one follows the
+            // default.
+            let choices: Vec<_> = ids.iter().map(|id| self.chats[id].hide_ip).collect();
+            let mut strictest_first = [Some(true), None, Some(false)].into_iter();
+            let hide_ip = strictest_first.find(|choice| choices.contains(choice)).flatten();
             for id in ids {
                 let Some(chat) = self.chats.get_mut(&id) else {
                     continue;
