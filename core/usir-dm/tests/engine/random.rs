@@ -196,6 +196,8 @@ struct Import {
     from: ImportSource,
     /// The phone synced before that.
     synced: bool,
+    /// The account's record key had not come to it by then.
+    locked: bool,
     /// The first go ends after so many of the rows, and the app opens.
     ended: Option<Index>,
 }
@@ -396,7 +398,13 @@ fn op(swaps: bool) -> impl Strategy<Value = Op> {
     ];
     let ended = || prop::option::weighted(0.3, any::<Index>());
     let from = prop_oneof![Just(ImportSource::File), Just(ImportSource::OldPhone)];
-    let import = (from, any::<bool>(), ended()).prop_map(|(from, synced, ended)| Import { from, synced, ended });
+    let import = (from, any::<bool>(), any::<bool>(), ended());
+    let import = import.prop_map(|(from, synced, locked, ended)| Import {
+        from,
+        synced,
+        locked,
+        ended,
+    });
     let to = prop_oneof![
         1 => Just(Move::Archive),
         4 => import.prop_map(Move::Backup),
@@ -1003,19 +1011,23 @@ impl Run {
         self.old_copies[i] = self.copies_of(i);
         let old = self.phones.remove(i);
         let others: Vec<_> = self.phones.iter().collect();
+        let locked = match to {
+            Move::Archive => false,
+            Move::Backup(Import { locked, .. }) | Move::Server { locked } => locked,
+        };
         let new = match to {
             Move::Archive => self.world.replace_phone(old, backup.disk, &others),
-            Move::Backup(_) | Move::Server { locked: false } => self.world.blank_phone(old, &others),
-            Move::Server { locked: true } => self.world.locked_phone(old, &others),
+            _ if locked => self.world.locked_phone(old, &others),
+            _ => self.world.blank_phone(old, &others),
         };
         self.world.show_app(&new, self.shown[i]);
         self.phones.insert(i, new);
         self.moved_on[i] = true;
-        self.locked[i] = matches!(to, Move::Server { locked: true });
+        self.locked[i] = locked;
         match to {
             Move::Archive => self.hold(i),
             Move::Backup(import) => self.take_in(i, &backup.rows, import),
-            Move::Server { locked } => {
+            Move::Server { .. } => {
                 self.start_from_server(i);
                 self.check_restored(i, if locked { Vec::new() } else { recorded });
             }
@@ -1034,9 +1046,13 @@ impl Run {
     }
 
     /// The chats of phone `i` that the server has a peer record of, with the
-    /// identity that both have for the peer.
+    /// identity that both have for the peer. Only a phone with the record key
+    /// can tell.
     fn recorded(&mut self, i: usize, chats: &[ConversationId]) -> Vec<(ConversationId, UserId, MasterKey)> {
         let mut recorded = Vec::new();
+        if self.locked[i] {
+            return recorded;
+        }
         for id in chats {
             let phone = &self.phones[i];
             let (Some(peer), Some(registered)) = (
@@ -1088,9 +1104,12 @@ impl Run {
             .retain(|(phone, user), _| *phone != i || peers.contains(user));
     }
 
-    /// The account's record key comes to phone `i`.
+    /// The account's record key comes to phone `i`, unless the server shows
+    /// another identity for the account than the one that the key goes with.
     fn unlock(&mut self, i: usize) {
-        if std::mem::take(&mut self.locked[i]) {
+        let user = self.user(i);
+        let is_swapped = self.impostors.iter().any(|impostor| impostor.user == user);
+        if !is_swapped && std::mem::take(&mut self.locked[i]) {
             self.world.give_record_key(&self.phones[i]);
         }
     }
@@ -1102,9 +1121,13 @@ impl Run {
         let Some(backup) = self.last_backup(i, &now) else {
             return;
         };
-        let from = ImportSource::File;
-        let synced = false;
-        self.take_in(i, &backup.rows, Import { from, synced, ended });
+        let import = Import {
+            from: ImportSource::File,
+            synced: false,
+            locked: self.locked[i],
+            ended,
+        };
+        self.take_in(i, &backup.rows, import);
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         for message in self.come_back(i, &ids) {
             if let Some(kept) = backup.allowed.get(&message) {
@@ -1115,7 +1138,9 @@ impl Run {
 
     /// Phone `i` takes in the rows of a backup.
     fn take_in(&mut self, i: usize, rows: &[ArchiveRow], import: Import) {
-        let Import { from, synced, ended } = import;
+        let Import {
+            from, synced, ended, ..
+        } = import;
         if synced {
             self.world.sync(&self.phones[i]);
             // Until the backup is in, the phone does not know whom the user
@@ -1796,16 +1821,17 @@ impl Run {
         }
         self.rest();
         for i in 0..PEOPLE.len() {
+            for user in self.phones.iter().map(|phone| phone.user.clone()).collect::<Vec<_>>() {
+                self.world.unblock(&self.phones[i], &user).unwrap();
+            }
+        }
+        self.rest();
+        // A phone finds nothing out about an account that is blocked.
+        for i in 0..PEOPLE.len() {
             for chat in self.phones[i].chats() {
                 if chat.alerts.contains(&ChatAlert::PeerUnconfirmed) {
                     self.confirm(i, self.place(peer_of(&chat)));
                 }
-            }
-        }
-        self.rest();
-        for i in 0..PEOPLE.len() {
-            for user in self.phones.iter().map(|phone| phone.user.clone()).collect::<Vec<_>>() {
-                self.world.unblock(&self.phones[i], &user).unwrap();
             }
         }
         self.rest();

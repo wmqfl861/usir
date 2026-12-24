@@ -19,7 +19,9 @@
 //! - Of a chat that is new to this phone, all that the server has is missing
 //!   ([`super::gaps`]), also what the syncs of this phone brought before the
 //!   backup came. The same goes for one that this phone found on the server
-//!   ([`super::found`]): the backup brings the keys for what was in it.
+//!   ([`super::found`]): the backup brings the keys for what was in it. What
+//!   the peer's phone said besides, and took back, that phone says again
+//!   once this one told it the settings of this side.
 //!
 //! The engine is not running meanwhile. Its next start brings together what
 //! came in several parts, and drops what an import that ended early left
@@ -299,13 +301,13 @@ impl Import<'_> {
                 let lacks_the_past = ours.is_found || ours.registration.is_none();
                 ours.take_in(theirs);
                 if lacks_the_past {
-                    ours.gaps = self.missing_of(&ours).await?;
+                    self.catch_up(&mut ours).await?;
                 }
                 Some(ours)
             }
             (Some(Some(ours)), None) if is_bare(&theirs) => Some(ours),
             (None, Some(mut theirs)) => {
-                theirs.gaps = self.missing_of(&theirs).await?;
+                self.catch_up(&mut theirs).await?;
                 theirs.record_unread = theirs.state != ChatState::Incoming;
                 Some(theirs)
             }
@@ -323,16 +325,20 @@ impl Import<'_> {
         Ok(Some(delivery.map_or(0, |delivery| delivery.waiting_for_user() as u64)))
     }
 
-    /// What the server has of a chat that this phone had not, or not from its
-    /// beginning. It passed over what its syncs brought of the room by now,
-    /// or could not open it, and no other sync brings it again. What a
-    /// blocked account wrote is not heard.
-    async fn missing_of(&self, chat: &Chat) -> Result<Vec<TimelineGap>> {
+    /// Has the engine look back at a chat that this phone had not, or not
+    /// from its beginning. It passed over what its syncs brought of the chat
+    /// by now, or could not open it, and no other sync brings it again. What
+    /// a blocked account wrote is not heard.
+    async fn catch_up(&self, chat: &mut Chat) -> Result<()> {
         let block = format!("{}{}", Block::PREFIX, chat.peer);
-        Ok(match self.at(&block).await? {
+        chat.gaps = match self.at(&block).await? {
             None => vec![TimelineGap::whole_timeline()],
             Some(_) => Vec::new(),
-        })
+        };
+        // The answer to the settings of this side says what the room does
+        // not: those of the peer, and what its phone took back.
+        chat.policy_due |= chat.state == ChatState::Active;
+        Ok(())
     }
 }
 

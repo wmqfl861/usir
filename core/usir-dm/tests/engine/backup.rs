@@ -1151,6 +1151,28 @@ fn what_came_before_the_import_comes_from_the_server_again() {
     }
 }
 
+/// The old phone never heard that Bob took a message back, nor of his new
+/// settings. What his phone told the new one before the import was lost on
+/// it, so that one asks for it.
+#[test]
+fn what_the_peer_told_before_the_import_it_tells_again() {
+    for locked in [true, false] {
+        let (mut world, alice, bob, chat) = talking();
+        let message = world.send(&bob, &chat, "Hello").unwrap();
+        world.sync(&alice);
+        world.recall(&bob, &chat, &message).unwrap();
+        world.set_default(&bob, NEVER_SERVER, true);
+        let rows = world.backup(&alice);
+        let mut alice = synced_before(&mut world, alice, locked, &[&bob]);
+        assert_eq!(world.import(&mut alice, &rows, ImportSource::File), unsent(0));
+        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello")]));
+        world.sync_all(&[&bob, &alice]);
+        assert_eq!(world.messages(&alice, &chat), said(&[("bob", RECALLED)]));
+        world.send(&alice, &chat, "Are you there?").unwrap();
+        assert_eq!(world.progress(&alice, &chat), [Progress::Waits(WaitsFor::PeerChoice)]);
+    }
+}
+
 /// The server has it: Bob gets it anyway.
 #[test]
 fn what_the_old_phone_sent_after_the_backup_does_not_wait_for_the_user() {
