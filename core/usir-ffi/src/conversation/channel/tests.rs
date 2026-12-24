@@ -1073,7 +1073,6 @@ fn community(role: Role, actions: &[Action]) -> CommunityView {
         access: ChannelAccess::Joined {
             history: HistoryAccess::Full,
         },
-        unread: 0,
     };
     CommunityView {
         community: CommunityRef {
@@ -1102,7 +1101,6 @@ fn community(role: Role, actions: &[Action]) -> CommunityView {
             channel("files", ChannelKind::Files),
             channel("general", ChannelKind::Chat),
         ],
-        unread: 0,
         actions: actions.to_vec(),
         applications: 0,
         dissolves: None,

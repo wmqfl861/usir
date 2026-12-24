@@ -8,6 +8,7 @@ mod notices;
 mod operators;
 mod pinned;
 mod reports;
+mod unread;
 
 use std::future::ready;
 use std::time::Duration;
@@ -277,6 +278,8 @@ impl Two {
         assert_eq!(invites.wait().await.unwrap(), invited(&bob.user, &CHANNELS));
         let mut channels = bob.is_in(&id).await.channels.into_iter();
         let room = channels.find(|view| view.key == channel).unwrap().room_id;
+        // What comes from now on is not from the moment in which he joined.
+        world.clock.advance(Duration::from_secs(1));
         Self {
             world,
             id,
