@@ -279,7 +279,7 @@ class ReportsLocalizationsZh extends ReportsLocalizations {
   }
 
   @override
-  String get reportsUnverifiedText => '在手机之间直接传送的，没有经过服务器。运营者看得到内容，也知道没有人能证明。';
+  String get reportsUnverifiedText => '只有你的手机上有。运营者看得到内容，也知道没有人能证明。';
 
   @override
   String reportsFailed(int count) {
