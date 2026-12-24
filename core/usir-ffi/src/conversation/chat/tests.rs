@@ -9,19 +9,23 @@ use std::time::Duration;
 use serde_json::json;
 use usir_core::SystemClock;
 use usir_core::online::Connection;
-use usir_dm::codes::PEER_BLOCKED;
+use usir_dm::codes::{IDENTITY_UNCONFIRMED, PEER_BLOCKED};
 use usir_dm::delivery::{OutgoingStatus, Path};
 use usir_dm::engine;
+use usir_dm::events::PEER_RECORD;
 use usir_types::archive::{Mutation, RecalledBy};
+use usir_types::crypto::{RecoveryKey, RecoverySecret};
 use usir_types::error::codes::{INVALID_INPUT, NO_SESSION, NOT_FOUND, UNSUPPORTED};
 use usir_types::matrix::SyncItem;
 use usir_types::signaling::event_types::OFFER;
-use usir_types::{RoomId, Timestamp};
+use usir_types::{IdentityProvider, MatrixGateway, RoomId, Timestamp};
 
 use super::*;
 use crate::api::app::NetworkKind;
-use crate::api::chats::{ChatState, MessagePath, PreviewKind};
+use crate::api::chats::{ChatState, ChatSummary, MessagePath, PreviewKind};
 use crate::api::conversation::{Mention, MentionTarget, QuotedMessage, WindowEdge};
+use crate::api::reports::{OperatorReport, OperatorReportTarget, ReportReason, ReportsApi};
+use crate::api::security::{ContactRef, SecurityApi};
 use crate::chats::tests::active_chat;
 use crate::conversation::tests::Pane;
 use crate::session::tests::chats::{by_id, request};
@@ -94,6 +98,48 @@ impl Two {
     async fn until<T>(&self, what: impl Future<Output = T>) -> T {
         self.world.meanwhile(STEP, what).await
     }
+
+    async fn room(&self) -> RoomId {
+        let id = ConversationId::new(&self.id);
+        let chat = archive(&self.alice).await.conversation(&id).await.unwrap();
+        chat.unwrap().room_id.unwrap()
+    }
+
+    /// Alice puts a recovery key aside. Gives it once the server has the
+    /// record of who her peer is, which the key protects.
+    async fn protected(&self) -> RecoverySecret {
+        let secret = SecurityApi::new(self.alice.core.clone()).generate_recovery_key();
+        let recovery = RecoverySecret::Key(RecoveryKey::new(secret.clone()));
+        let online = &self.alice.core.online;
+        let set = online.with(|modules| async move { modules.identity.set_recovery(&secret).await });
+        set.await.unwrap();
+        let (matrix, room) = (matrix(&self.alice), self.room().await);
+        for _ in 0..2000 {
+            if matrix.room_account_data(&room, PEER_RECORD).await.unwrap().is_some() {
+                return recovery;
+            }
+            SystemClock.sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the server does not get the record");
+    }
+
+    /// Alice has another phone in place of the old one, and no backup: the
+    /// recovery key opens what the server keeps for her.
+    async fn restored(&self, recovery: RecoverySecret) -> Phone {
+        let phone = self.world.phone().await;
+        phone.log_in(&self.world, "alice@mail.test").await;
+        phone.auth.complete_takeover().await.unwrap();
+        let received = phone.core.online.with(|modules| async move {
+            modules.login.device.crypto.recover(&recovery).await?;
+            modules.identity.receive_record_key(&recovery).await
+        });
+        received.await.unwrap();
+        phone
+    }
+}
+
+fn matrix(phone: &Phone) -> Arc<dyn MatrixGateway> {
+    phone.core.account.state().login.unwrap().device.matrix
 }
 
 async fn archive(phone: &Phone) -> Arc<SqlArchive> {
@@ -463,6 +509,91 @@ async fn a_chat_stays_to_be_read_after_the_login() {
     assert_eq!(code(again), NO_SESSION);
 }
 
+/// A new phone has only what the server keeps. The record there says who the
+/// peer is, so nobody has to ask the user.
+#[tokio::test]
+async fn a_chat_from_the_server_goes_on() {
+    let two = Two::talk().await;
+    let recovery = two.protected().await;
+    let phone = two.restored(recovery).await;
+    let list = phone.list().shows(|list| !list.is_empty()).await;
+    let ChatSummary { peer_name, alerts, .. } = &list[0];
+    assert_eq!((peer_name.as_deref(), &alerts[..]), (Some("Bob"), &[][..]));
+    let page = two.open(&phone).await;
+    let state = Screen::of(page.state()).shows(|_| true).await;
+    assert_eq!((state.no_send, state.other_accounts), (None, Vec::new()));
+
+    let his = two.open(&two.bob).await;
+    let mut pane = Pane::of(&his, WindowStart::Latest).await;
+    let back = page.send(write("I am back")).await.unwrap();
+    let came = two.until(pane.shows(&back, |_| true)).await;
+    assert_eq!(came.content, text("I am back"));
+}
+
+/// The same with a record that nobody can read, and with an account in the
+/// room that does not belong there.
+#[tokio::test]
+async fn the_user_says_who_the_peer_of_a_chat_from_the_server_is() {
+    let two = Two::talk().await;
+    let (mallory, room) = (two.world.phone().await, two.room().await);
+    let third = mallory.chats_as(&two.world, "mallory@mail.test").await;
+    two.world.matrix.force_join(&room, &UserId::new(&third)).unwrap();
+    let recovery = two.protected().await;
+    let old = matrix(&two.alice);
+    old.set_room_account_data(&room, PEER_RECORD, json!({})).await.unwrap();
+    let phone = two.restored(recovery).await;
+
+    let choose = ChatAlert::PeerChoiceNeeded;
+    let mut list = phone.list();
+    let shown = list.shows(|list| !list.is_empty()).await;
+    let summary = &shown[0];
+    assert_eq!((&summary.chat_id, &summary.alerts), (&two.id, &vec![choose]));
+    assert_eq!((&summary.peer_name, &summary.peer_user_id), (&None, &None));
+    let page = two.open(&phone).await;
+    let mut states = Screen::of(page.state());
+    let state = states.shows(|_| true).await;
+    assert_eq!(state.no_send, Some(NoSendReason::ChatAlert { alert: choose }));
+    let accounts = |state: ConversationState| state.other_accounts.into_iter().map(|account| account.user_id);
+    let him = two.bob.core.user_id().unwrap();
+    let all = BTreeSet::from([him.clone(), third.clone()]);
+    assert_eq!(accounts(state).collect::<BTreeSet<_>>(), all);
+
+    // The app can do nothing about a peer that nobody has named.
+    let (chats, security) = (phone.chats(), SecurityApi::new(phone.core.clone()));
+    let contact = ContactRef::Chat {
+        chat_id: two.id.clone(),
+    };
+    let report = OperatorReport {
+        target: OperatorReportTarget::Chat {
+            chat_id: two.id.clone(),
+            message_ids: Vec::new(),
+            note: false,
+        },
+        reason: ReportReason::Harassment,
+        comment: None,
+        forward: false,
+    };
+    for refused in [
+        chats.block_peer(two.id.clone()).await,
+        security.contact_identity(contact.clone(), None).await.map(drop),
+        security.confirm_contact(contact, String::new()).await.map(drop),
+        ReportsApi::new(phone.core.clone()).submit(report).await.map(drop),
+    ] {
+        assert_eq!(code(refused), IDENTITY_UNCONFIRMED);
+    }
+    chats.unblock_peer(two.id.clone()).await.unwrap();
+    assert_eq!(code(page.choose_peer("@nobody:here".to_owned()).await), NOT_FOUND);
+
+    page.choose_peer(him.clone()).await.unwrap();
+    let state = states.shows(|state| state.no_send.is_none()).await;
+    assert!(accounts(state).eq([third]));
+    let shown = list.shows(|list| list[0].peer_user_id.as_ref() == Some(&him)).await;
+    let ChatSummary { peer_name, alerts, .. } = &shown[0];
+    let expected = (Some("Bob"), &[ChatAlert::ExtraAccount][..]);
+    assert_eq!((peer_name.as_deref(), &alerts[..]), expected);
+    chats.block_peer(two.id.clone()).await.unwrap();
+}
+
 /// The phone of the peer hears from this one for as long as the page is open.
 #[tokio::test]
 async fn a_page_that_is_closed_calls_nobody() {
@@ -499,16 +630,26 @@ async fn a_page_that_is_closed_calls_nobody() {
 
 #[test]
 fn the_app_says_what_keeps_the_user_from_sending() {
-    use engine::ChatAlert::{ExtraAccount, IdentityChanged, IdentityUpdating};
+    use engine::ChatAlert::{ExtraAccount, IdentityChanged, IdentityUpdating, PeerChoiceNeeded, PeerUnconfirmed};
     use engine::ChatState::{Active, PeerLeft};
-    let changed = NoSendReason::ChatAlert {
-        alert: ChatAlert::IdentityChanged,
-    };
+    let asks = |alert| Some(NoSendReason::ChatAlert { alert });
     for (blocked, state, alerts, reason) in [
         (false, Active, vec![], None),
         // The messages wait for the other one, a moment.
         (false, Active, vec![ExtraAccount, IdentityUpdating], None),
-        (false, Active, vec![ExtraAccount, IdentityChanged], Some(changed)),
+        (
+            false,
+            Active,
+            vec![ExtraAccount, IdentityChanged],
+            asks(ChatAlert::IdentityChanged),
+        ),
+        (
+            false,
+            Active,
+            vec![ExtraAccount, PeerUnconfirmed],
+            asks(ChatAlert::PeerUnconfirmed),
+        ),
+        (false, Active, vec![PeerChoiceNeeded], asks(ChatAlert::PeerChoiceNeeded)),
         (
             false,
             PeerLeft,

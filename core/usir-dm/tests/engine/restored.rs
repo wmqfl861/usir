@@ -483,8 +483,19 @@ fn the_peer_that_the_user_chooses_may_not_have_joined_yet() {
 /// an identity already and hides the address.
 #[test]
 fn the_peer_that_the_user_chooses_is_the_one_of_other_chats() {
-    for is_swapped in [false, true] {
-        let (mut world, alice, bob, known) = talking();
+    for (is_key_identity, is_swapped, alert) in [
+        (false, false, None),
+        (false, true, Some(ChatAlert::IdentityChanged)),
+        (true, true, Some(ChatAlert::IdentityUpdating)),
+    ] {
+        let mut world = World::new();
+        let alice = world.phone("alice");
+        let bob = if is_key_identity {
+            key_phone(&mut world)
+        } else {
+            world.phone("bob")
+        };
+        let known = world.chat(&alice, &bob);
         world.delete(&bob, &known).unwrap();
         world.sync(&alice);
         let chat = world.chat(&alice, &bob);
@@ -500,8 +511,7 @@ fn the_peer_that_the_user_chooses_is_the_one_of_other_chats() {
         let settings = alice.view(&chat).unwrap().settings;
         assert_eq!((settings.hide_ip, settings.hide_ip_on), (Some(true), true));
         assert_eq!(world.registered(&alice, &chat), Some(genuine));
-        let mut expected = vec![ChatAlert::ExtraAccount];
-        expected.extend(is_swapped.then_some(ChatAlert::IdentityChanged));
+        let expected: Vec<_> = [Some(ChatAlert::ExtraAccount), alert].into_iter().flatten().collect();
         assert_eq!(alerts(&alice, &chat), expected);
     }
 }

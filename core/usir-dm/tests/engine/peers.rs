@@ -744,6 +744,21 @@ fn the_peer_records_are_written_again_under_another_record_key() {
     assert_eq!([&last[1], &last[2]], [&last[0], &None]);
 }
 
+/// The phone does not hear that the server has taken it.
+#[test]
+fn a_peer_record_that_is_there_is_not_written_again() {
+    let mut world = World::new();
+    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+    alice.network.fault(Call::WriteRecord, Fault::AnswerLost);
+    let chat = world.start(&alice, start(&bob.user)).unwrap();
+    let written = world.server_record(&alice, &chat);
+    assert!(written.is_some());
+    alice.network.take_calls();
+    world.pass(MINUTE);
+    assert_eq!(alice.network.take_calls(), [Call::ReadRecord]);
+    assert_eq!(world.server_record(&alice, &chat), written);
+}
+
 /// The user confirms another identity while the record of the last one is on
 /// its way.
 #[test]

@@ -168,14 +168,20 @@ fn a_withdrawn_request_goes_away() {
 
 #[test]
 fn accepting_a_request_withdrawn_meanwhile_says_that_it_is_gone() {
-    let mut world = World::new();
-    let (alice, bob) = (world.phone("alice"), world.phone("bob"));
-    let chat = world.request(&alice, &bob);
-    world.delete(&alice, &chat).unwrap();
-    // Bob's phone has not heard of it.
-    let error = world.accept(&bob, &chat).unwrap_err();
-    assert_eq!(error.code, client_codes::NOT_FOUND);
-    assert_eq!(bob.chats(), []);
+    // Alice's phone takes the invitation back, and leaves the room.
+    for has_left in [true, false] {
+        let mut world = World::new();
+        let (alice, bob) = (world.phone("alice"), world.phone("bob"));
+        let chat = world.request(&alice, &bob);
+        if !has_left {
+            alice.network.hold(Call::Leave);
+        }
+        world.delete(&alice, &chat).unwrap();
+        // Bob's phone has not heard of it.
+        let error = world.accept(&bob, &chat).unwrap_err();
+        assert_eq!(error.code, client_codes::NOT_FOUND);
+        assert_eq!(bob.chats(), []);
+    }
 }
 
 /// Her account is gone, and with it everybody who could let Bob in. Nothing
