@@ -18,7 +18,7 @@ U社的手机 App（Flutter）。Flutter 和 Dart 的版本写在 `.flutter-vers
 | `lib/core_api/mock/` | Mock 核心：每个接口对象一个文件，实现生成的抽象类，数据都在内存里 |
 | `lib/core_api/demo/` | 场景数据：每种状态的私聊和社群、通知、目录，全是编造的 |
 | `test/` | 对着 Mock 核心的测试和截图比对，截图在各个测试旁边的 `goldens/`；`scenarios/` 里的场景再对着本机版的核心库跑一遍（`host_core/`）；`support/` 是各个测试共用的，如 `page_goldens.dart` 和点按、输入用的 `taps.dart`；`checks/` 检查源码 |
-| `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，连 HTTPS 服务器的测试，测量 App 的测试 |
+| `integration_test/` | 手机上的核心库自检，接 Mock 核心的冒烟测试，对着真实的服务器注册（`server_test.dart`），连 HTTPS 服务器的测试，测量 App 的测试 |
 | `licenses/` | CocoaPods 和 Gradle 依赖的许可证名单 |
 
 ## 写一个页面
@@ -72,6 +72,7 @@ flutter run --release -t lib/main_measure.dart --dart-define=USIR_MEASURE_SERVER
 flutter test --exclude-tags host-core    # 对着 Mock 核心
 flutter test --update-goldens test/features/<功能>   # 重新画截图，只在 Linux 上，逐张看过再提交
 (cd ../core && cargo build -p usir-ffi) && flutter test --tags host-core   # 对着本机版的核心库
+../tests/e2e/wp7/app.sh                  # 整个 App 对着本机版的核心库和开发环境的服务器，先跑 ../tools/dev/env.sh up
 flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
 flutter build ios --release --no-codesign
 flutter test integration_test/selfcheck_test.dart -d <模拟器>   # 核心库的自检

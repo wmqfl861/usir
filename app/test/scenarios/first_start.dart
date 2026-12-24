@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/features/account/server_page.dart';
 import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -19,4 +20,25 @@ Future<void> firstStart(WidgetTester tester, UsirApp core) async {
   await pumpUntilFound(tester, find.text('官方服务器'));
   expect(find.text(UsirConstants.officialServerName), findsOneWidget);
   expect(find.byKey(const Key('tab.messages')), findsNothing);
+}
+
+/// Chooses the self-hosted server [name] on the first page. The app asks it
+/// what it is like before the user can take it.
+Future<void> chooseServer(WidgetTester tester, String name) async {
+  Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
+
+  await tap('welcome.server');
+  await tap('server.own');
+  await typeWhenFound(tester, find.byKey(const Key('server.name')), name);
+  await tap('server.go');
+  await pumpUntilFound(tester, find.byType(OwnServerPage));
+  await scrollTo(tester, find.byKey(const Key('server.use')));
+  await tap('server.use');
+  await pumpUntilFound(
+    tester,
+    find.descendant(
+      of: find.byKey(const Key('welcome.server')),
+      matching: find.text(name),
+    ),
+  );
 }
