@@ -73,9 +73,20 @@ final class PushChannel: NSObject {
       let values = call.arguments as? [String: Any] ?? [:]
       decide(values["room"] as? String, values["event"] as? String, show: values["show"] as? Bool ?? true)
       result(nil)
+    case "openSettings":
+      openSettings()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Where the user allows the app to show notifications. Before iOS 16 that
+  /// is one step further.
+  private func openSettings() {
+    var page = UIApplication.openSettingsURLString
+    if #available(iOS 16, *) { page = UIApplication.openNotificationSettingsURLString }
+    UIApplication.shared.open(URL(string: page)!)
   }
 
   private func tell(_ what: String, _ more: [String: Any] = [:]) {

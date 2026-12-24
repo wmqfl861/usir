@@ -97,6 +97,14 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
                 askToWorkAsleep()
                 result.success(null)
             }
+            "openSettings" -> {
+                openSettings()
+                result.success(null)
+            }
+            "openMakersSettings" -> {
+                if (Maker.ofThisPhone()?.openSettings(activity) != true) openAppSettings()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }
@@ -153,10 +161,26 @@ internal class PushChannel(private val activity: Activity, messenger: BinaryMess
         }
     }
 
+    /** Where the user allows the app to show notifications. */
+    private fun openSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return openAppSettings()
+        activity.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+
+    /** All that the phone's settings have about the app: many makers put theirs there as well. */
+    private fun openAppSettings() =
+        activity.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+        )
+
     private fun ways(): Map<String, Any?> =
         mapOf(
             "possible" to NoticeWay.entries.filter { it.isHere(context) }.map { it.label },
             "chosen" to NoticeWay.chosen(context)?.label,
+            "maker" to Maker.ofThisPhone()?.label,
         )
 
     /** Asks for an address in the way that the user has chosen, else in the first that gives one. */

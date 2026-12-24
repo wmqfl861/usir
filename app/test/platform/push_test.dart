@@ -31,6 +31,7 @@ void main() {
   late bool worksAsleep;
   late List<String> possible;
   String? chosen;
+  String? maker;
   late bool anotherDistributor;
   late MockStreamHandlerEventSink sink;
 
@@ -40,10 +41,11 @@ void main() {
     worksAsleep = false;
     possible = ['google'];
     chosen = null;
+    maker = null;
     anotherDistributor = false;
     messenger.setMockMethodCallHandler(system, (call) async {
       if (call.method == 'ways') {
-        return {'possible': possible, 'chosen': chosen};
+        return {'possible': possible, 'chosen': chosen, 'maker': maker};
       }
       asked.add((
         call.method,
@@ -297,6 +299,64 @@ void main() {
     ]);
     expect(push.problem.value, isNull);
     expect(core.pushApi.target, isNull);
+  });
+
+  test('a phone that is not online yet has no problem', () async {
+    final core = MockUsirApp(session: signedIn);
+    core.connectionNow.value = Connection.noNetwork;
+    final push = await start(core);
+    expect(asked, [('allow', null), ('register', key)]);
+    await say('none');
+    expect(push.problem.value, isNull);
+
+    asked.clear();
+    core.connectionNow.value = Connection.connecting;
+    await settle();
+    expect(asked, isEmpty);
+    core.connectionNow.value = Connection.connected;
+    await settle();
+    expect(asked, [('allowed', null), ('register', key)]);
+    await say('none');
+    expect(push.problem.value, NoticeProblem.noService);
+
+    // Each time it is online again.
+    core.connectionNow.value = Connection.noNetwork;
+    core.connectionNow.value = Connection.connected;
+    await settle();
+    await say('address', {'address': address});
+    expect(push.problem.value, isNull);
+    asked.clear();
+    core.connectionNow.value = Connection.noNetwork;
+    core.connectionNow.value = Connection.connected;
+    await settle();
+    expect(asked, isEmpty);
+  });
+
+  test('what began without a network is tried again with one', () async {
+    final core = MockUsirApp(session: signedIn);
+    core.connectionNow.value = Connection.connecting;
+    final push = await start(core);
+    asked.clear();
+    core.connectionNow.value = Connection.connected;
+    await settle();
+    expect(asked, isEmpty);
+    await say('none');
+    expect(push.problem.value, isNull);
+    expect(asked, [('allowed', null), ('register', key)]);
+    await say('none');
+    expect(push.problem.value, NoticeProblem.noService);
+  });
+
+  test('the phone opens its settings, and those of its maker', () async {
+    final push = await start(MockUsirApp(session: signedIn));
+    expect(push.ways.value.maker, isNull);
+    maker = 'oppo';
+    await comeBack();
+    expect(push.ways.value.maker, PhoneMaker.oppo);
+    asked.clear();
+    await push.openSettings();
+    await push.openMakersSettings();
+    expect(asked, [('openSettings', null), ('openMakersSettings', null)]);
   });
 
   test('the core library says whether a signal needs a notice', () async {
