@@ -142,7 +142,7 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/wrapper/dists
-          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ hashFiles('app/pubspec.lock', 'app/**/*.gradle', 'app/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ hashFiles('app/.flutter-version') }}-${{ github.run_id }}
           restore-keys: gradle-${{ hashFiles('app/.flutter-version') }}-
       - name: Google's mirror of Maven Central for Gradle
         run: mkdir -p ~/.gradle/init.d && cp tools/ci/maven-mirror.init.gradle ~/.gradle/init.d/
@@ -264,28 +264,22 @@ jobs:
           retention-days: 14
       - id: prune
         name: prune target
-        if: github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: steps.prune.outputs.compiled == 'true'
+        if: ${{ !cancelled() && steps.prune.outputs.compiled == 'true' }}
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: release the Gradle cache
-        if: github.ref == 'refs/heads/main' && env.PACKAGES == 'true' && steps.gradle.outputs.cache-hit != 'true'
-        # The daemon holds it open; its lock and clean-up files are not to be
-        # copied (Gradle user guide, "Dependency Caching"), and the unpacked
-        # Gradle does not need its archive.
-        run: |
-          app/android/gradlew --stop
-          rm -f ~/.gradle/caches/modules-2/*.lock ~/.gradle/caches/modules-2/gc.properties \
-            ~/.gradle/wrapper/dists/*/*/*.zip
-          du -sh ~/.gradle/caches/modules-2 ~/.gradle/wrapper/dists
+      - id: downloads
+        name: release the Gradle cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: tools/ci/gradle-downloads.sh
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && env.PACKAGES == 'true' && steps.gradle.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.downloads.outputs.new == 'true' }}
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -421,10 +415,10 @@ jobs:
           retention-days: 14
       - id: prune
         name: prune target
-        if: github.ref == 'refs/heads/main'
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: steps.prune.outputs.compiled == 'true'
+        if: ${{ !cancelled() && steps.prune.outputs.compiled == 'true' }}
         with:
           path: |
             ~/.cargo/registry/index
