@@ -99,7 +99,8 @@ usage() {
                           GitHub 的机器，在别处下载好拷过去就能装
   --ref REF               装没有签名的某一版：分支、标签或提交，会警告，只给开发和测试用。这两个选项
                           在仓库里运行时不能用，那时装的就是仓库里的源码
-  --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，留最新的 2 个
+  --no-backup             升级时不先备份。默认版本变了就先备份到 <安装目录>/backups/before-upgrade，
+                          留最新的 2 个，满 29 天的由以后的备份删掉
   --restore FILE          从 backup 做的备份恢复服务器：在一台新机器上，或者一个空的 --home 里
   --backup-key KEYFILE    --restore 用的密钥，就是原来那台服务器的 secrets/backup_key
   --logout-all            和 --restore 一起用：恢复后所有设备都要重新登录。备份之后有设备因为丢了、被盗而

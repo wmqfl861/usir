@@ -16,6 +16,7 @@
 # Version 6 (WP10, fourth phase): no addresses for rooms.
 # Version 7 (WP10, fourth phase): when a token was used last is gone after a day.
 # Version 8 (WP1, fourth phase): what one account may fetch of other servers' files.
+# Version 9 (WP1, fourth phase): what was deleted is out of the database after a day.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -196,6 +197,11 @@ retention:
     - interval: 1d
       shortest_max_lifetime: 1d
       longest_max_lifetime: 1d
+# Default 7d. When a message is deleted, nobody gets its content from Synapse any more, but
+# the original stays in the database for so long. In a community that anyone can join it is
+# not encrypted. Nothing here has a use for it: a report of a deleted message is not checked
+# against it either (ADR 0003). Synapse looks every five minutes for what is due (issue 863).
+redaction_retention_period: 1d
 
 # ---- Invites carry the U社 markers ---------------------------------------------
 # For display and a first judgement only: the kind of a room is decided by its
