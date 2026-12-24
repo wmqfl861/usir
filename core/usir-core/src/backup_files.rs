@@ -189,6 +189,17 @@ pub async fn write(
     Ok(export.exported())
 }
 
+/// Writes `text` to a file at `path`, where none is yet, for everybody to
+/// read. After an error there is no file.
+pub(crate) async fn write_text(path: PathBuf, text: String) -> Result<(), UsirError> {
+    on_disk("write a text", move || {
+        let mut file = NewFile::create(path)?;
+        file.write(text.as_bytes())?;
+        Ok(file.keep()?)
+    })
+    .await
+}
+
 /// The entries of a file, whose next byte is the first one after the header.
 struct Entries {
     file: File,

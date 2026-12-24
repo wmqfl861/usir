@@ -204,6 +204,7 @@ abstract class RustLibApi extends BaseApi {
   Future<ContactsReport> crateApiBackupBackupApiExportContacts({
     required BackupApi that,
     required String path,
+    required ContactsWords words,
   });
 
   Future<BackupFile> crateApiBackupBackupApiOpenBackup({
@@ -2235,6 +2236,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ContactsReport> crateApiBackupBackupApiExportContacts({
     required BackupApi that,
     required String path,
+    required ContactsWords words,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2245,6 +2247,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(path, serializer);
+          sse_encode_box_autoadd_contacts_words(words, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2257,7 +2260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_usir_error,
         ),
         constMeta: kCrateApiBackupBackupApiExportContactsConstMeta,
-        argValues: [that, path],
+        argValues: [that, path, words],
         apiImpl: this,
       ),
     );
@@ -2266,7 +2269,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiBackupBackupApiExportContactsConstMeta =>
       const TaskConstMeta(
         debugName: "BackupApi_export_contacts",
-        argNames: ["that", "path"],
+        argNames: ["that", "path", "words"],
       );
 
   @override
@@ -12125,6 +12128,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ContactsWords dco_decode_box_autoadd_contacts_words(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_contacts_words(raw);
+  }
+
+  @protected
   DirectoryListing dco_decode_box_autoadd_directory_listing(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_directory_listing(raw);
@@ -13036,6 +13045,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return ContactsReport(
       contacts: dco_decode_u_32(arr[0]),
       communities: dco_decode_u_32(arr[1]),
+    );
+  }
+
+  @protected
+  ContactsWords dco_decode_contacts_words(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ContactsWords(
+      title: dco_decode_String(arr[0]),
+      contacts: dco_decode_String(arr[1]),
+      communities: dco_decode_String(arr[2]),
     );
   }
 
@@ -17274,6 +17296,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ContactsWords sse_decode_box_autoadd_contacts_words(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_contacts_words(deserializer));
+  }
+
+  @protected
   DirectoryListing sse_decode_box_autoadd_directory_listing(
     SseDeserializer deserializer,
   ) {
@@ -18347,6 +18377,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_contacts = sse_decode_u_32(deserializer);
     var var_communities = sse_decode_u_32(deserializer);
     return ContactsReport(contacts: var_contacts, communities: var_communities);
+  }
+
+  @protected
+  ContactsWords sse_decode_contacts_words(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_title = sse_decode_String(deserializer);
+    var var_contacts = sse_decode_String(deserializer);
+    var var_communities = sse_decode_String(deserializer);
+    return ContactsWords(
+      title: var_title,
+      contacts: var_contacts,
+      communities: var_communities,
+    );
   }
 
   @protected
@@ -23705,6 +23748,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_contacts_words(
+    ContactsWords self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_contacts_words(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_directory_listing(
     DirectoryListing self,
     SseSerializer serializer,
@@ -24730,6 +24782,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.contacts, serializer);
     sse_encode_u_32(self.communities, serializer);
+  }
+
+  @protected
+  void sse_encode_contacts_words(ContactsWords self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.contacts, serializer);
+    sse_encode_String(self.communities, serializer);
   }
 
   @protected
@@ -28073,13 +28133,26 @@ class BackupApiImpl extends RustOpaque implements BackupApi {
   );
 
   /// Writes the user's contacts and communities to the new file `path` as
-  /// text that anyone can read, with a link for each. The file is not
-  /// encrypted, which the app says first. Works while the account can only
-  /// be read, as [`Self::export_backup`] does.
-  Future<ContactsReport> exportContacts({required String path}) => RustLib
-      .instance
-      .api
-      .crateApiBackupBackupApiExportContacts(that: this, path: path);
+  /// text that anyone can read (`contracts/formats/contacts.md`), for the day
+  /// when the account or its server is gone: the name and a link of each,
+  /// between the `words` of the app. The file is not encrypted, which the app
+  /// says first. Asks no server, and works while the account can only be
+  /// read, as [`Self::export_backup`] does.
+  ///
+  /// A contact is whoever the user has a private chat with, or has asked for
+  /// one, and has not blocked. Whoever still waits for the user's answer is
+  /// none. Nor is a member of a community who has not accepted the user's
+  /// request, whose account ID the app does not show either.
+  ///
+  /// Fails with `USIR_CLIENT_NO_SESSION` when there is no account here.
+  Future<ContactsReport> exportContacts({
+    required String path,
+    required ContactsWords words,
+  }) => RustLib.instance.api.crateApiBackupBackupApiExportContacts(
+    that: this,
+    path: path,
+    words: words,
+  );
 
   /// Opens the backup file or key file `path`, with or without an account
   /// on this phone. Nothing is taken from it yet. Takes about a second.
@@ -28405,13 +28478,15 @@ class CommunitiesApiImpl extends RustOpaque implements CommunitiesApi {
   );
 
   /// Applies to a community that asks for approval, with the answer to
-  /// its join question. The answer is not encrypted: the reviewers and
-  /// the servers involved see it, which the app tells the applicant
-  /// first. The approver's invitation is accepted on its own. While the
-  /// application waits, applying again only replaces the answer; after a
-  /// refusal, a withdrawal or a removal it is a new application. A banned
-  /// account may not apply, and nobody to a community that is being
-  /// closed.
+  /// its join question. The answer is not encrypted: while the
+  /// application waits, the phones of all members and the servers
+  /// involved get it, although the app shows it to the owner and the
+  /// admins only. The community's server erases it once the application
+  /// is over. The app tells the applicant so first. The approver's
+  /// invitation is accepted on its own. While the application waits,
+  /// applying again only replaces the answer; after a refusal, a
+  /// withdrawal or a removal it is a new application. A banned account
+  /// may not apply, and nobody to a community that is being closed.
   Future<void> applyToCommunity({
     required String communityId,
     String? answer,
@@ -28752,6 +28827,11 @@ class CommunityImpl extends RustOpaque implements Community {
   /// Turns an application down, with `reason` for the applicant, who
   /// may apply again. For the owner and admins; an application that is
   /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
+  ///
+  /// The reason is not encrypted, here and for [`Self::remove_member`] and
+  /// [`Self::ban`], and nobody erases it: the phones of all members and the
+  /// servers involved get it, although the app shows it to that account
+  /// only, and the one of a ban to the owner and the admins.
   Future<void> rejectApplication({required String userId, String? reason}) =>
       RustLib.instance.api.crateApiCommunityCommunityRejectApplication(
         that: this,
@@ -29648,7 +29728,11 @@ class PushApiImpl extends RustOpaque implements PushApi {
 
   /// The number on the app's icon: how it is now first, then every change.
   /// It counts what the app itself shows as unread in conversations that are
-  /// not muted, and it is 0 without an account.
+  /// not muted, and it is 0 without an account. What notices told of while
+  /// the app was closed counts from the start, also before the app has it.
+  ///
+  /// The app puts each number on the icon, also one that is the same as the
+  /// one before: a notice may have put another there.
   Stream<int> badge() =>
       RustLib.instance.api.crateApiPushPushApiBadge(that: this);
 
@@ -29659,12 +29743,13 @@ class PushApiImpl extends RustOpaque implements PushApi {
   Future<NoticePlace?> placeOf({required String roomId}) => RustLib.instance.api
       .crateApiPushPushApiPlaceOf(that: this, roomId: roomId);
 
-  /// A signal came while the app is in the foreground. The core library gets
-  /// the message at once if it is not here yet.
+  /// A signal came while the app is in the foreground. The message comes
+  /// with the next sync, if it is not here yet.
   ///
-  /// Returns whether to show a notice all the same: not when the user is
-  /// looking at the end of that conversation, nor for an event that needs no
-  /// notice.
+  /// Returns whether to show a notice all the same: not when the user is in
+  /// that conversation, wherever in it, also with another page on top. This
+  /// does not say whether `event_id` is worth one: the native code looks at
+  /// the event itself before it shows a notice.
   Future<bool> received({required String roomId, required String eventId}) =>
       RustLib.instance.api.crateApiPushPushApiReceived(
         that: this,

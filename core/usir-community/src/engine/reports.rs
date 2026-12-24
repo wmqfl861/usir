@@ -314,7 +314,7 @@ enum Settled {
 
 /// When everyone gets a report, that nobody has confirmed, for the time
 /// `round`, counted from 0.
-fn round_at(sent: Timestamp, round: u32) -> Timestamp {
+pub(super) fn round_at(sent: Timestamp, round: u32) -> Timestamp {
     let after = match round {
         0 => Duration::ZERO,
         1 => HOUR,

@@ -18,6 +18,11 @@
          on, and to get pushes from Google's push service. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE"/>
+    <!-- To put the number of unread messages on the icon, on phones of Huawei,
+         Honor and vivo. -->
+    <uses-permission android:name="com.huawei.android.launcher.permission.CHANGE_BADGE"/>
+    <uses-permission android:name="com.hihonor.android.launcher.permission.CHANGE_BADGE"/>
+    <uses-permission android:name="com.vivo.notification.permission.BADGE_ICON"/>
     <!-- For the app's own connection, which the user can turn on: to stay
          connected while the phone sleeps, also after it was started anew. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -166,6 +171,8 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService"/>
         </intent>
+        <!-- The home screens that take the number for the icon. -->
+        <provider android:authorities="com.huawei.android.launcher.settings;com.hihonor.android.launcher.settings;com.vivo.abe.provider.launcher.notification.num"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

@@ -462,4 +462,18 @@ class BackupLocalizationsZh extends BackupLocalizations {
 
   @override
   String get backupBringOver => '用备份文件，或者从服务器恢复';
+
+  @override
+  String backupContactsTitle(String time) {
+    return '$time 从 U社 导出的联系人和社群。\n在装了 U社 的手机上点开链接，就能重新找到他们。';
+  }
+
+  @override
+  String get backupContactsPeople => '联系人';
+
+  @override
+  String get backupContactsCommunities => '社群';
+
+  @override
+  String get backupContactsNobody => '你还没有联系人，也没有加入社群，没有可以写下来的。';
 }

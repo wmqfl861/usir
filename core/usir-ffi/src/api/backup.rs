@@ -569,6 +569,19 @@ impl Migration {
     }
 }
 
+/// What the text of [`BackupApi::export_contacts`] says around the names and
+/// links, in the language that the app is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactsWords {
+    /// Comes first: what this is, when it was written, and what the links are
+    /// good for.
+    pub title: String,
+    /// The heading above the contacts.
+    pub contacts: String,
+    /// The heading above the communities.
+    pub communities: String,
+}
+
 /// What [`BackupApi::export_contacts`] wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContactsReport {
@@ -734,11 +747,20 @@ impl BackupApi {
     }
 
     /// Writes the user's contacts and communities to the new file `path` as
-    /// text that anyone can read, with a link for each. The file is not
-    /// encrypted, which the app says first. Works while the account can only
-    /// be read, as [`Self::export_backup`] does.
-    pub async fn export_contacts(&self, path: String) -> Result<ContactsReport, UsirError> {
-        let _ = path;
-        Err(self.not_yet())
+    /// text that anyone can read (`contracts/formats/contacts.md`), for the day
+    /// when the account or its server is gone: the name and a link of each,
+    /// between the `words` of the app. The file is not encrypted, which the app
+    /// says first. Asks no server, and works while the account can only be
+    /// read, as [`Self::export_backup`] does.
+    ///
+    /// A contact is whoever the user has a private chat with, or has asked for
+    /// one, and has not blocked. Whoever still waits for the user's answer is
+    /// none. Nor is a member of a community who has not accepted the user's
+    /// request, whose account ID the app does not show either.
+    ///
+    /// Fails with `USIR_CLIENT_NO_SESSION` when there is no account here.
+    pub async fn export_contacts(&self, path: String, words: ContactsWords) -> Result<ContactsReport, UsirError> {
+        let written = self.core.online.write_contacts(path.into(), words.into());
+        Ok(written.await?.into())
     }
 }

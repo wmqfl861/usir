@@ -7,7 +7,8 @@
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
 // test/features/reports/scenario_test.dart. One of them reads the chat in a
-// backup file, as in test/shell/usir_shell_test.dart.
+// backup file and writes down the contacts and communities, as in
+// test/shell/usir_shell_test.dart.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
@@ -24,6 +25,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/generated/usir_constants.g.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
@@ -171,13 +173,22 @@ void main() {
     );
 
     // The owner keeps a backup file and reads the chat in it, then once more
-    // after logging out.
+    // after logging out. They can still write down whom to find again.
     Future<void> read() =>
         readChat(tester, name: '小本', messages: const [relayed, kept]);
     final files = FilesOnPhone(await _newDirectory());
     await _show(tester, owner, system: files);
     await backUp(tester, read: read);
     await backUpAfterLogOut(tester, read: read);
+    await writeContacts(tester, contacts: 1, communities: 3);
+    const website = 'https://${UsirConstants.websiteDomain}';
+    for (final found in [
+      '小本\n$website/u#@',
+      for (final name in [hiking, reading, family])
+        '$name\n$website/c#$devServer/',
+    ]) {
+      expect(files.keptText, contains(found));
+    }
 
     // The guest reports the first community, which the directory has as well.
     await _show(tester, guest);

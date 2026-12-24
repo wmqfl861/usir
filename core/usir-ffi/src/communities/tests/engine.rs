@@ -21,12 +21,12 @@ use usir_community::events::{SETTINGS, STATUS};
 use usir_core::SystemClock;
 use usir_core::online::{Connection, Modules};
 use usir_testkit::matrix::FakeMatrixClient;
+use usir_testkit::server_api::file_of;
 use usir_types::Clock;
 use usir_types::archive::{Doubt, Marks, MessageRecord, Mutation};
 use usir_types::clock::timeout;
 use usir_types::error::codes::{M_FORBIDDEN, NOT_FOUND};
 use usir_types::matrix::{MatrixGateway, RoomEvent, StateEvent};
-use usir_types::server_api::CommunityFile;
 use usir_types::{Archive, ConversationId, EventId};
 
 use super::*;
@@ -638,15 +638,13 @@ async fn announcements_are_pinned_and_files_counted_for_the_owner() {
     bob.api.join_community(id.clone()).await.unwrap();
     let (hers, his) = (alice.opens(&id).await, bob.opens(&id).await);
 
-    let file = CommunityFile {
-        claim_id: "file".to_owned(),
-        mxc_uri: "mxc://fake.usir.test/file".to_owned(),
-        size: 2_000,
-        user_id: UserId::new(alice.user.clone()),
-        uploaded: Timestamp::from_millis(1),
-        channel_key: Some("files".to_owned()),
-        event_id: None,
-    };
+    let file = file_of(
+        &UserId::new(alice.user.clone()),
+        "file",
+        "files",
+        2_000,
+        Timestamp::from_millis(1),
+    );
     world.server.add_file(&community.space_id, file);
     let owner = &List::of(members(&alice.phone.core, &community)).await.items[0];
     let usage = MemberFileUsage {

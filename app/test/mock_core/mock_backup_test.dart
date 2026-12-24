@@ -544,10 +544,19 @@ void main() {
   });
 
   test('exports the contacts', () async {
-    final core = MockUsirApp(phone: MockPhone.regular());
-    expect(
-      await core.backup().exportContacts(path: '/tmp/contacts.txt'),
-      const ContactsReport(contacts: 5, communities: 2),
+    const words = ContactsWords(
+      title: '2026-07-01',
+      contacts: '联系人',
+      communities: '社群',
     );
+    Future<ContactsReport> export(MockUsirApp core) =>
+        core.backup().exportContacts(path: '/tmp/contacts.txt', words: words);
+    final core = MockUsirApp(phone: MockPhone.regular());
+    const report = ContactsReport(contacts: 5, communities: 2);
+    expect(await export(core), report);
+    expect(core.backupApi.contactsWords, words);
+    core.phone.endSession(SessionReason.accountSuspended);
+    expect(await export(core), report);
+    await expectLater(export(MockUsirApp()), throwsA(MockErrors.noSession));
   });
 }

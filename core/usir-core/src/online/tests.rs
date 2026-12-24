@@ -3,9 +3,11 @@
 mod backups;
 mod channels;
 mod communities;
+mod contacts;
 mod devices;
 mod key_backup;
 mod modules;
+mod notices;
 mod profile;
 mod reset;
 mod restoring;

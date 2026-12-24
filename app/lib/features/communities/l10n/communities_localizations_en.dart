@@ -301,7 +301,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesAnswerSeen =>
-      'Your answer is not encrypted: those who review it can read it, and so can the servers that pass it on.';
+      'Your answer is not encrypted. Others in the community and the servers that pass it on may see it, too. It is deleted once the application is answered or withdrawn.';
 
   @override
   String get communitiesJoinSeen =>
@@ -309,7 +309,7 @@ class CommunitiesLocalizationsEn extends CommunitiesLocalizations {
 
   @override
   String get communitiesApplySeen =>
-      'Those who review it see your name and your account ID.';
+      'Those who review it see your name and your account ID, and others in the community can find them out.';
 
   @override
   String communitiesOwnNameless(String name) {

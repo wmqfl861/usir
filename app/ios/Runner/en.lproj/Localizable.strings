@@ -12,5 +12,8 @@
 "NOTICE_VOICE" = "[Voice message]";
 "NOTICE_VIDEO" = "[Video]";
 "NOTICE_FILE" = "[File] %@";
+/* The message mentions the user. In place of the others, or of who wrote it. */
+"NOTICE_MENTION" = "Somebody mentioned you";
+"NOTICE_MENTION_BY" = "%@ mentioned you";
 /* Who wrote it, and one of those above or how a message begins. */
 "NOTICE_FROM" = "%1$@: %2$@";

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::future::BoxFuture;
 use usir_community::KeptCommunities;
 use usir_core::backup_files::{Progress, Stage};
+use usir_core::online::{self, ContactsListed};
 use usir_dm::view;
 use usir_security::backup::body::Front;
 use usir_security::backup::export::Exported;
@@ -20,7 +21,9 @@ use usir_types::archive::{Archive, ConversationKind, Window};
 use usir_types::{CommunityRef, ConversationId, DeviceId, RoomId, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
-use crate::api::backup::{ArchivedConversation, ArchivedKind, BackupOrigin, MissingParts, TransferReport};
+use crate::api::backup::{
+    ArchivedConversation, ArchivedKind, BackupOrigin, ContactsReport, ContactsWords, MissingParts, TransferReport,
+};
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::task::{TaskReporter, cancelled_error};
@@ -76,8 +79,27 @@ impl From<Progress> for TaskProgress {
 }
 
 /// How many there are, for the app.
-fn count(many: u64) -> u32 {
+fn count(many: impl TryInto<u32>) -> u32 {
     many.try_into().unwrap_or(u32::MAX)
+}
+
+impl From<ContactsWords> for online::ContactsWords {
+    fn from(words: ContactsWords) -> Self {
+        Self {
+            title: words.title,
+            contacts: words.contacts,
+            communities: words.communities,
+        }
+    }
+}
+
+impl From<ContactsListed> for ContactsReport {
+    fn from(listed: ContactsListed) -> Self {
+        Self {
+            contacts: count(listed.contacts),
+            communities: count(listed.communities),
+        }
+    }
 }
 
 impl From<Exported> for TransferReport {

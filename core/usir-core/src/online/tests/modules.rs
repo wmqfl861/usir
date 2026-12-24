@@ -67,7 +67,7 @@ impl App {
     }
 
     /// Follows the direct chats.
-    async fn chats(&self) -> Chats {
+    pub(super) async fn chats(&self) -> Chats {
         let shown = Arc::new(Mutex::new(Vec::new()));
         let mut lists = self.online.follow(|present| match present.archive() {
             Some(archive) => view::chats(archive.clone(), Arc::new(SystemClock)),
@@ -82,7 +82,7 @@ impl App {
         Chats { shown }
     }
 
-    async fn send(&self, chat: &ConversationId, body: &str) {
+    pub(super) async fn send(&self, chat: &ConversationId, body: &str) {
         let content = json!({ "msgtype": "m.text", "body": body });
         let Value::Object(content) = content else {
             unreachable!()
@@ -108,13 +108,13 @@ async fn said(archive: &dyn Archive, conversation: &ConversationId) -> Vec<Strin
     messages.map(|message| body(&message.content)).collect()
 }
 
-struct Chats {
+pub(super) struct Chats {
     shown: Arc<Mutex<Vec<ChatRow>>>,
 }
 
 impl Chats {
     #[track_caller]
-    fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
+    pub(super) fn is(&self, chat: &ConversationId, state: ChatState) -> impl Future<Output = ()> {
         let (shown, chat) = (Arc::clone(&self.shown), chat.clone());
         let is_so = move |row: &ChatRow| row.chat.id == chat && row.chat.state == state;
         eventually(move || shown.lock().unwrap().iter().any(&is_so))
@@ -159,7 +159,7 @@ pub(super) async fn takes<T>(world: &World, step: Duration, call: impl Future<Ou
 
 impl App {
     /// Asks for a chat with the account of `other`.
-    async fn ask(&self, other: &App) -> ConversationId {
+    pub(super) async fn ask(&self, other: &App) -> ConversationId {
         let request = request_to(other);
         let chat = self
             .online
@@ -186,7 +186,7 @@ async fn a_request_comes(items: &mut BoxStream<'static, SyncItem>) {
     while !is_request(&items.next().await.unwrap()) {}
 }
 
-fn request_to(peer: &App) -> StartChat {
+pub(super) fn request_to(peer: &App) -> StartChat {
     request_to_user(peer.login().device.matrix.session().unwrap().user_id)
 }
 
@@ -201,7 +201,7 @@ fn request_to_user(peer: UserId) -> StartChat {
 }
 
 /// `one` asks `other` for a chat, who agrees.
-async fn start_chat(one: &App, other: &App) -> ConversationId {
+pub(super) async fn start_chat(one: &App, other: &App) -> ConversationId {
     let chat = one.ask(other).await;
     other.chats().await.is(&chat, ChatState::Incoming).await;
     let accepted = other.online.with(|modules| {
@@ -223,7 +223,7 @@ async fn waiting(app: &App, chat: &ConversationId) -> Vec<MessageProgress> {
 
 /// Whether the server of `app` keeps a message of it for the other side of
 /// `chat`.
-async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
+pub(super) async fn is_on_the_server(app: &App, chat: &ConversationId) -> bool {
     let waiting = waiting(app, chat).await;
     waiting.iter().any(|message| message.paths.contains(&Path::Server))
 }
@@ -747,13 +747,21 @@ async fn an_app_that_is_away_empties_the_log_of_its_archive() {
 }
 
 /// A byte in the file of an archive that changes, and changes back.
-struct Spot {
+pub(super) struct Spot {
     file: PathBuf,
     at: u64,
 }
 
 impl Spot {
-    fn flip(&self) {
+    /// One in the last pages of the archive on `phone`, where what came last
+    /// stands if it is large enough. No app is open there.
+    pub(super) fn at_the_end(phone: &Phone) -> Self {
+        let file = phone.place("archive").0.join("archive.db");
+        let at = std::fs::metadata(&file).unwrap().len() - 100_000;
+        Self { file, at }
+    }
+
+    pub(super) fn flip(&self) {
         let options = std::fs::OpenOptions::new().read(true).write(true).open(&self.file);
         let (mut file, mut byte) = (options.unwrap(), [0]);
         file.seek(SeekFrom::Start(self.at)).unwrap();
@@ -771,7 +779,6 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     let world = World::new();
     let bob = App::set_up(&world, BOB).await;
     let app = App::set_up(&world, ALICE).await;
-    // It fills the last pages of the file.
     let long = Mutation::SetRecord {
         module: "dm".to_owned(),
         key: "later/x".to_owned(),
@@ -779,9 +786,7 @@ async fn chats_that_cannot_be_read_keep_nobody_from_working() {
     };
     app.modules().await.archive.commit(vec![long]).await.unwrap();
     let phone = app.close().await;
-    let file = phone.place("archive").0.join("archive.db");
-    let at = std::fs::metadata(&file).unwrap().len() - 100_000;
-    let spot = Spot { file, at };
+    let spot = Spot::at_the_end(&phone);
     spot.flip();
 
     let app = App::open(&world, phone).await;

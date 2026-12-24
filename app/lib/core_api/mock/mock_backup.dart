@@ -543,6 +543,9 @@ class MockBackupApi with MockOpaque implements BackupApi {
   /// What [exportContacts] writes.
   ContactsReport contacts = const ContactsReport(contacts: 5, communities: 2);
 
+  /// What the app gave it to write around them, the last time.
+  ContactsWords? contactsWords;
+
   MockTransferTask _transfer(TransferReport Function() result) {
     final task = MockTransferTask._(result, held: holdTasks);
     transfers.add(task);
@@ -679,6 +682,12 @@ class MockBackupApi with MockOpaque implements BackupApi {
   }
 
   @override
-  Future<ContactsReport> exportContacts({required String path}) async =>
-      contacts;
+  Future<ContactsReport> exportContacts({
+    required String path,
+    required ContactsWords words,
+  }) async {
+    if (phone.session.value.userId == null) throw MockErrors.noSession;
+    contactsWords = words;
+    return contacts;
+  }
 }

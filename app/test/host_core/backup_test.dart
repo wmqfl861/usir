@@ -148,6 +148,10 @@ void main() {
     for (final needsAccount in <Future<Object?> Function()>[
       () => backup.exportBackup(path: path, password: _password),
       backup.backupHasKeys,
+      () => backup.exportContacts(
+        path: path,
+        words: const ContactsWords(title: '', contacts: '', communities: ''),
+      ),
       () => backup.restoreFromServer(secret: _password),
     ]) {
       await expectLater(
@@ -160,7 +164,6 @@ void main() {
       backup.sendToNewPhone(link: 'usir://m#'),
       _throwsUnsupported,
     );
-    await expectLater(backup.exportContacts(path: path), _throwsUnsupported);
     expect(File(path).existsSync(), isFalse);
   });
 }
