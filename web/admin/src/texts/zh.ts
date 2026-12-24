@@ -577,7 +577,7 @@ export const LOGINS_TEXT = {
   title: "登录着后台的",
   line: (actor: string, from: string, until: string) => `${actor}：${from} 登录，${until} 到期`,
   own: "（你现在用的）",
-  hint: "名字是签发登录链接时写的，所以抢先打开你的链接的人，显示的也是你的名字。只要有一个不是你们的，就结束所有人的登录。",
+  hint: "名字是签发登录链接时写的，所以抢先打开你的链接的人，显示的也是你的名字。已经退出或者到期的，在“治理日志”里看。只要有一个不是你们的，就结束所有人的登录。",
   end: "结束所有人的登录",
   warning:
     "所有人的后台登录马上结束，你自己的也是，因为别人拿到的可能正是它。以前签发的登录链接都作废。用户的登录不受影响。要再进来，在服务器上签发新的链接：usir-admin link --name <你的名字>。",
@@ -643,12 +643,14 @@ export const LANG_LABELS: Readonly<Record<string, string>> = {
 };
 
 export const LOG_TEXT = {
-  hint: "经后台和 usir-admin 做的每一次改动，还有查看举报的证据内容，都记在这里，最新的在前面。只有这台服务器的运营者看得到，一直保留，这里不能改也不能删。",
+  hint: "经后台和 usir-admin 做的每一次改动，查看举报的证据内容，还有每次登录和退出后台，都记在这里，最新的在前面。usir-admin 的命令也会登录，名字默认是 cli。只有这台服务器的运营者看得到，一直保留，这里不能改也不能删。",
   kind: "类别",
   when: (time: string, actor: string) => `${time} · ${actor}`,
   newValue: (value: string) => `新值：${value}`,
   invite: (group: string) => `以 ${group} 开头的邀请码`,
   directorySession: (id: string) => `目录的操作记录里的会话编号 ${id}`,
+  /** The same number for a login and for its logout. */
+  login: (id: string) => `登录编号 ${id}`,
   tunable: (label: string, key: string) => `${label}（${key}）`,
   sessions: (others: string) => (others === "0" ? "没有别人登录着" : `另外 ${others} 个登录`),
   onlyTarget: (target: string) => `只列出对 ${target} 做过的操作。`,
@@ -693,10 +695,12 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "announcement.publish": "发布公告",
   "announcement.update": "修改公告",
   "announcement.delete": "撤下公告",
-  "directory.session": "登录后台，可以管理目录",
+  "directory.session": "取得目录的管理凭据",
   "invite.create": "签发邀请码",
   "invite.revoke": "撤销邀请码",
   "config.set": "改可调数值",
+  "session.start": "登录后台",
+  "session.end": "退出后台",
   "session.end_all": "结束所有人的后台登录",
 };
 
