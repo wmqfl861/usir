@@ -562,7 +562,7 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "governance.nudges_per_hour":
     "How many times in an hour an account can call the same person to come online",
   "governance.report_emails":
-    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email): once a day at most, and only how many there are",
+    "When there are new reports, send an email to the operator (the address given to the installer as --operator-email) that only says how many there are; once a day at most, but one about harm to minors does not wait for the next day",
   "governance.report_files_bytes":
     "The files kept for reports: how much they can take for each reporter, and for each server that hands reports over; 0: none are kept",
   "governance.report_retention_days":
@@ -920,11 +920,12 @@ export const DIRECTORY_TEXT = {
   delete: "Delete",
   save: "Save",
   saved: "Saved.",
-  serverPlaceholder: "spam.example or *.spam.example",
+  serverPlaceholder: "spam.example or *.spam.example, each on a line of its own",
   keywordPlaceholder:
-    "Keyword: a community that has it in its name, description or tags goes to review",
+    "Keyword: a community that has it in its name, description or tags goes to review. Several go on a line each",
   badServer: "This is not a server name. Leave the port out: spam.example or *.spam.example.",
   badKeyword: "A keyword cannot be empty, and has at most 255 characters.",
+  badLine: "Nothing was added, as one of the lines is wrong:",
   duplicate: "It is there already.",
   categoriesVersion: (v: number) => `Version ${v} now`,
   categoryKey:

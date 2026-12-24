@@ -16,6 +16,8 @@ REPLACEMENT = "\ufffd"
 #: ``ReportReason`` of client-governance.yaml: why something was reported, or why an account
 #: is suspended. Unknown ones are kept, and shown as ``other``.
 REASON_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+#: The one of them for harm to a minor, which an operator looks at first.
+MINORS = "minors"
 
 
 def is_text(value: Any, length: int) -> TypeGuard[str]:

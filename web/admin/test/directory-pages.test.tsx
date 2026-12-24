@@ -560,7 +560,7 @@ describe("refused servers and keywords", () => {
     show("directory/servers", server);
     await shows("bad.example");
     expect(root.textContent).toContain(D.serverHint);
-    const field = () => root.querySelector("form.add input");
+    const field = () => root.querySelector("form.add textarea");
 
     for (const none of ["not a server!", "spam.example:8448"]) {
       type(field(), none);
@@ -595,7 +595,9 @@ describe("refused servers and keywords", () => {
     server.answer("PUT", LIST, 200, { v: 1, items: ["hs2.usir.test"] });
     show("directory/servers", server, undefined, "hs2.usir.test");
     await shows(D.empty);
-    expect(root.querySelector<HTMLInputElement>("form.add input")?.value).toBe("hs2.usir.test");
+    expect(root.querySelector<HTMLTextAreaElement>("form.add textarea")?.value).toBe(
+      "hs2.usir.test",
+    );
     expect(server.callsTo("PUT", LIST)).toHaveLength(0);
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({ v: 1, items: ["hs2.usir.test"] });
@@ -615,18 +617,47 @@ describe("refused servers and keywords", () => {
     await shows(D.empty);
 
     expect(root.textContent).not.toContain(D.serverHint);
-    type(root.querySelector("form.add input"), "   ");
+    type(root.querySelector("form.add textarea"), "   ");
     click(button(D.add));
     await shows(D.badKeyword);
-    type(root.querySelector("form.add input"), "  博彩 ");
+    type(root.querySelector("form.add textarea"), "  博彩 ");
     click(button(D.add));
     expect(await called(server, "PUT", LIST)).toEqual({ v: 1, items: ["博彩"] });
     await shows("博彩");
 
-    type(root.querySelector("form.add input"), "Casino");
+    type(root.querySelector("form.add textarea"), "Casino");
     click(button(D.add));
     expect(await called(server, "PUT", LIST, 2)).toEqual({ v: 1, items: ["博彩", "Casino"] });
     await shows("Casino");
+  });
+
+  it("take several entries at once, one on each line, or none of them", async () => {
+    const server = new FakeServer();
+    const LIST = `${A}/rejected_servers`;
+    server.answer("GET", LIST, 200, { v: 1, items: ["bad.example"] });
+    server.answer("PUT", LIST, 200, { v: 1, items: ["bad.example"] });
+    show("directory/servers", server);
+    await shows("bad.example");
+    const field = () => root.querySelector<HTMLTextAreaElement>("form.add textarea");
+
+    // Nobody sees the character in it that makes the second line wrong.
+    type(field(), "worse.example\nspam\u200B.example\n*.spam.example");
+    click(button(D.add));
+    await shows(D.badServer);
+    expect(root.querySelector("[role=alert]")?.textContent).toBe(
+      `${D.badLine} spam[U+200B].example${D.badServer}`,
+    );
+    expect(server.callsTo("PUT", LIST)).toHaveLength(0);
+
+    type(field(), "\nworse.example\n  Bad.Example\n\n*.spam.example \nworse.example\n");
+    click(button(D.add));
+    expect(await called(server, "PUT", LIST)).toEqual({
+      v: 1,
+      items: ["bad.example", "worse.example", "*.spam.example"],
+    });
+    await shows(D.saved);
+    expect(field()?.value).toBe("");
+    expect(root.querySelector("[role=alert]")).toBeNull();
   });
 });
 

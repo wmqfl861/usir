@@ -62,6 +62,24 @@ describe.each(["zh", "en"] as const)("the names of places in the app (%s)", (lan
 
   it.each<[TextPage, readonly (readonly [string, string])[]]>([
     [
+      "help",
+      [
+        ["account", "accountCodeResend"],
+        ["me", "meTab"],
+        ["me", "meNotifications"],
+        ["me", "meAbout"],
+        ["messages", "messagesMute"],
+        ["moving", "movingPhone"],
+        ["moving", "movingFile"],
+        ["moving", "movingServer"],
+        ["moving", "movingNone"],
+        ["security", "securityAccount"],
+        ["security", "securityAppLock"],
+        ["security", "securityDelete"],
+        ["updates", "updatesTitle"],
+      ],
+    ],
+    [
       "rules",
       [
         ["reports", "reportsReport"],

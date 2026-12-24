@@ -102,7 +102,7 @@ from usir_synapse.governance.evidence import (
 from usir_synapse.governance.guard import CREATE, MEMBER, localpart_of, server_of
 from usir_synapse.governance.seen import SeenRooms, State
 from usir_synapse.governance.servers import valid_server_name
-from usir_synapse.governance.texts import REASON_RE, can_store
+from usir_synapse.governance.texts import MINORS, REASON_RE, can_store
 
 if TYPE_CHECKING:
     from usir_synapse.common.migrations import DatabaseRunner
@@ -529,11 +529,13 @@ def _row(values: tuple[Any, ...]) -> Report:
 @dataclass(frozen=True)
 class OpenReports:
     """The reports nobody has resolved: how many, and when the first and the last of them
-    came in, 0 if there are none."""
+    came in, 0 if there are none. ``minors``: those of them about harm to a minor."""
 
     count: int = 0
     oldest_ts: int = 0
     newest_ts: int = 0
+    minors: int = 0
+    newest_minors_ts: int = 0
 
 
 class ReportStore:
@@ -737,12 +739,13 @@ def _page_txn(
 
 def _open_txn(txn: Any, now_ms: int) -> OpenReports:
     txn.execute(
-        "SELECT COUNT(*), MIN(received_ts), MAX(received_ts) FROM usir_governance_reports"
-        " WHERE resolved_ts IS NULL AND received_ts <= ?",
-        (now_ms,),
+        "SELECT COUNT(*), MIN(received_ts), MAX(received_ts),"
+        " COUNT(CASE WHEN reason = ? THEN 1 END),"
+        " MAX(CASE WHEN reason = ? THEN received_ts END)"
+        " FROM usir_governance_reports WHERE resolved_ts IS NULL AND received_ts <= ?",
+        (MINORS, MINORS, now_ms),
     )
-    count, oldest, newest = txn.fetchone()
-    return OpenReports(int(count), int(oldest or 0), int(newest or 0))
+    return OpenReports(*(int(value or 0) for value in txn.fetchone()))
 
 
 def _execute_txn(txn: Any, sql: str, args: tuple[Any, ...]) -> int:

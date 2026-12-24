@@ -8,8 +8,8 @@
 // it and the page about appeals give the module's own numbers. The guide calls the pages,
 // buttons and results of the console by the names that they have in its language, and has
 // the sections that the console links to. The privacy policy and the page about child
-// safety have what the two stores look for, and what the privacy policy and the rules say
-// about how long something takes or stays is what the servers do.
+// safety have what the two stores look for, the page with help says how to reach us, and
+// what the pages say about how long something takes or stays is what the servers do.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -27,6 +27,7 @@ import {
   sitePages,
   TEXT_PAGES,
 } from "../tools/pages.ts";
+import { FILLED, MAIL } from "./filled.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -114,6 +115,7 @@ describe.each([
   it("leaves the same open in both languages", () => {
     const gaps = (text: Document, start: RegExp) => [...text.body.text.matchAll(start)].length;
     expect(gaps(en, /\(To be decided/g)).toBe(gaps(zh, /（待定/g));
+    expect(en.facts).toEqual(zh.facts);
   });
 
   it("is English in English, apart from the name U社 and what the server's scripts print", () => {
@@ -212,6 +214,10 @@ describe("the privacy policy", () => {
     const copies = found(baseline, /^ {2}remote_media_lifetime: (\d+)d$/m);
     const left = found(sourceOf("retention"), /^LEFT_DAYS = (\d+)$/m);
     expect(found(baseline, /^user_ips_max_age: (\d+)d$/m)).toBe("1");
+    // How long the original of what was redacted stays: 7 days, as Synapse has it by default.
+    for (const config of [baseline, read("server/deploy/install.sh")]) {
+      expect(config).not.toContain("redaction_retention_period");
+    }
     const { closure, dissolved } = PERIODS;
     for (const [zh, en] of [
       [`私聊的留 ${dm} 天，频道的默认留 ${channel} 天`, `private chats stay for ${dm} days`],
@@ -220,7 +226,7 @@ describe("the privacy policy", () => {
       [`可以改成 ${shortest} 天到 1 年`, `can choose from ${shortest} days to 1 year`],
       [`到社群解散，再留 ${dissolved} 天`, `is dissolved, and ${dissolved} more days`],
       [`官方服务器上的私聊只留 ${dm} 天`, `private chats go back ${dm} days`],
-      [`答案再留 ${dissolved} 天，好让`, `stay for ${dissolved} more days, so that phones`],
+      [`的理由，再留 ${dissolved} 天，好让`, `stay for ${dissolved} more days, so that phones`],
       [`关闭的社群先冻结 ${closure} 天`, `closes is frozen for ${closure} days first`],
       [`处理完以后 ${report} 天`, `${report} days after they are dealt with`],
       [`处理完以后再留 ${report} 天`, `for ${report} days after the report was dealt with`],
@@ -229,6 +235,8 @@ describe("the privacy policy", () => {
       [`${copies} 天没有人打开就删掉`, `when nobody has opened them for ${copies} days`],
       [`留着这段私聊以后，再留 ${left} 天`, `<td>${left} more days after nobody on that server`],
       [`都删掉它以后，再留 ${left} 天`, `keeps for ${left} more days after everybody`],
+      ["服务器的数据库里，还留 7 天", "in the database of the server for 7 more days"],
+      ["服务器的数据库里，原文还留 7 天", "keeps the original for 7 more days"],
     ] as const) {
       expect(texts[0]).toContain(zh);
       expect(texts[1]).toContain(en);
@@ -243,6 +251,53 @@ describe("the privacy policy", () => {
     const characters = found(password, /^pub const MIN_CHARS: usize = (\d+);$/m);
     expect(texts[0]).toContain(`至少要 ${characters} 个字符`);
     expect(texts[1]).toContain(`at least ${characters} characters`);
+  });
+});
+
+/**
+ * What the official server promises by itself, as no setting of a server does: whoever runs
+ * it has to keep it (docs/launch.md, "上线以后", which has a test in
+ * server/synapse-modules/tests/deploy/test_official.py).
+ */
+const PROMISES = { age: 16, reports: 24, answers: 7, letters: 90, notice: 30, backups: 30 };
+
+describe("what the official server promises", () => {
+  const { age, reports, answers, letters, notice, backups } = PROMISES;
+
+  it.each([
+    ["rules", `年满 ${age} 岁`, `at least ${age} years old`],
+    ["privacy", `不满 ${age} 岁的`, `People under ${age} must not`],
+    ["rules", `一般 ${reports} 小时以内处理`, `usually deal with a report within ${reports} hours`],
+    ["child-safety", `收到以后 ${reports} 小时以内处理`, `deal with them within ${reports} hours`],
+    ["help", `一般 ${answers} 天以内答复`, `usually answer within ${answers} days`],
+    ["help", `处理完以后再留 ${letters} 天`, `${letters} days after the matter is closed.`],
+    ["privacy", `处理完以后 ${letters} 天。`, `${letters} days after the matter is closed, unless`],
+    ["appeals", `处理完以后再留 ${letters} 天`, `${letters} days after the matter is closed.`],
+    ["rules", `会至少提前 ${notice} 天`, `change at least ${notice} days before`],
+    ["privacy", `会至少提前 ${notice} 天`, `change at least ${notice} days before`],
+    ["privacy", `备份最多留 ${backups} 天`, `kept for ${backups} days at most`],
+  ] as const)("is on the page %s, in both languages: %s", (name, zh, en) => {
+    expect(TEXTS.zh[name].body.text).toContain(zh);
+    expect(TEXTS.en[name].body.text).toContain(en);
+  });
+});
+
+describe("the page with help", () => {
+  // https://developer.apple.com/app-store/review/guidelines/#1.5
+  it("says how to reach us before all else, and what to write at its end", () => {
+    for (const language of LANGUAGES) {
+      const { body, headings } = readText(language, "help", { facts: FILLED });
+      const [first = ""] = /<p>.*?<\/p>/s.exec(body.text) ?? [];
+      expect(first).toContain(`href="mailto:${MAIL}"`);
+      expect(headings.at(-1)?.id).toBe("contact");
+      expect(body.text.split('<h2 id="contact">')[1]).toContain(`href="mailto:${MAIL}"`);
+    }
+  });
+
+  it("gives the days of private chats that the official server has", () => {
+    const dm = byDefault("retention", "retention.dm_days");
+    expect(TEXTS.zh.help.body.text).toContain(`官方服务器上的私聊只留 ${dm} 天`);
+    expect(TEXTS.en.help.body.text).toContain(`${dm} days of private chats on the official`);
   });
 });
 
