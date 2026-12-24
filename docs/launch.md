@@ -65,7 +65,7 @@
 9. **儿童安全的联系人。** 归在“社交”的 App 和匿名聊天的 App，谷歌要求在网上公布怎样防止对儿童的性剥削，就是官网的那一页，还要在 Play Console 里指定一个联系人（[谷歌的规定](https://support.google.com/googleplay/android-developer/answer/14747720)）。填项目方自己和同一个邮箱。谷歌有事也找他，他要说得清怎样处理这类内容，所以先看熟官网那一页，再到 `report.cybertip.org` 看一遍怎样报告：谁都能报，不用先登记。
 10. **在法国上架要的加密申报。** U社 用的加密算法不是手机系统自带的，苹果要看法国的申报文件（[苹果的说明](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)）。先不在法国上架，就不用办。
 11. **先在哪些国家和地区上架。** 两个商店都能一个一个选，以后随时能加。有几个地方要先办事，建议第一批不选，等改成了公司、请过律师再加：
-    - 欧盟：在欧盟没有机构的，要指定一个在那里的法律代表（《数字服务法》第 13 条，[比利时监管机构的说明](https://www.bipt.be/operators/publication/providers-of-intermediary-services-without-an-establishment-in-the-eu-appointment-of-a-legal-representative)），处理资料多半也要一个（[《通用数据保护条例》第 27 条](https://www.legislation.gov.uk/eur/2016/679/article/27/2020-01-31/data.html)）。有公司专门做这个，要收费；
+    - 欧盟：在欧盟没有机构的，要指定一个在那里的法律代表（《数字服务法》第 13 条，[比利时监管机构的说明](https://www.bipt.be/operators/publication/providers-of-intermediary-services-without-an-establishment-in-the-eu-appointment-of-a-legal-representative)），处理资料多半也要一个（[《通用数据保护条例》第 27 条](https://www.legislation.gov.uk/eur/2016/679/article/27/2020-01-31/data.html)）。有公司专门做这个，要收费。软件本身另有一部《网络韧性法》：不收钱、背后没有生意的开源软件不归它管（[欧盟委员会的说明](https://digital-strategy.ec.europa.eu/en/policies/cra-open-source)），以后要收费，或者改成公司时再看一次；
     - 英国：开放以后 3 个月以内，要写好一份评估，写明会有哪些违法内容的风险、怎样应对，以后有大的改动再做一次（[英国监管机构的说明](https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/illegal-content-duties-under-the-online-safety-act)）；
     - 法国：见第 10 条；
     - 美国和巴西的几个地方要核对年龄，见[报告 15](verification/15-app-store-review.md)；
@@ -89,7 +89,7 @@
 
 项目方、集成值守和安全评审。从这一步起，每加一版服务器，都要项目方签一次才装得到，所以等到临近上线才做。
 
-1. 项目方给 `main` 开分支保护（[wp0.md](status/wp0.md) 的“正在等什么”），做两把签名的密钥（[发布签名](../tools/release/README.md)的“第一次：做好密钥”）。
+1. 项目方给 `main` 开分支保护（[wp0.md](status/wp0.md) 的“正在等什么”），做两把签名的密钥（[发布签名](../tools/release/README.md)的“第一次：做好密钥”）。同时打开私下报告漏洞的入口，不然发现了漏洞的人没有办法私下告诉你：仓库的 Settings，左边 Security and quality 一栏里的 Advanced Security，在 Private vulnerability reporting 右边点 Enable（[GitHub 的说明](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)）；再在仓库页的 Watch → Custom 里勾上 Security alerts，自己的通知设置里 Subscriptions 的 Watching 选上 Email，有人报告时你才收得到邮件。
 2. 集成值守确认该进这一版的都合并了，各个镜像都是最新的，再照同一份说明的“第一次”和“服务器的一版怎样发布”走完。核对时 `server_release.py check` 会列出还没有定的常量，应当只有第 6 步要填的几项，例如 `push_vapid_public_key`，第 4 步装好网关才有。
 
 做完的样子：签好的清单合并进了 `server/deploy/signed-release.json`。
@@ -199,6 +199,7 @@ WP9 准备材料，项目方提交。两个商店的规定、最可能被退回�
 ## 上线以后
 
 - **安全更新当天装。** 有安全更新时，服务器给 `--operator-email` 的邮箱发信，网页后台也有提示。收到就运行 `sudo usir-admin upgrade`。这一版要先由项目方签名，集成值守会事先约好时间。
+- **有人私下报告安全漏洞的，当天交给安全评审。** 报告在仓库的“Security and quality”页，或者在官网写的邮箱里，标题是“安全漏洞”。先回一句收到了；修好、发出新版本以前，不要在 issue 和 PR 里提。给报告的人写的是怎样做，见 [SECURITY.md](../SECURITY.md)。
 - **磁盘快满了、几天没有做成备份、证书没有续上，服务器会说。** 后台的“概况”页写在最上面，也给 `--operator-email` 的邮箱写信，没有处理好的每周再说一次（[部署说明](../server/deploy/README.md#磁盘备份和证书)）。磁盘的信当天就处理：官方服务器谁都能注册，满得比自建的快，满了数据库就停。
 - **验证码发不出去，也写在“概况”页的最上面。** 连着三次发不出去就写（[部署说明](../server/deploy/README.md#验证码发不出去)）。短信的也给 `--operator-email` 的邮箱写信；邮件发不出去时没法写信，所以“概况”页要每天看。
 - **服务器停了，它自己不会说。** 另找一个从外面定时访问的监测服务，看两个地址：`https://example.org/_matrix/client/versions` 和 `https://www.example.org/`，打不开就通知你。

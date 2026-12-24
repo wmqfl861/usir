@@ -32,9 +32,11 @@ body {
 
 .upgrade pre,
 .steps pre {
-  overflow: auto;
   padding: 0.5rem;
   background: color-mix(in srgb, currentColor 6%, transparent);
+  /* All of a command can be read, on a phone too. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   /* One click takes both lines. */
   user-select: all;
 }
