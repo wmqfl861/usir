@@ -6,23 +6,14 @@
 //! encrypted.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::watch;
 use usir_security::provider::{DeviceIdentity, SetUp};
 use usir_types::Clock;
 
 use super::modules::Turn;
+use super::pace::Pace;
 use crate::account::Account;
-
-/// How long until it looks again whether everything is still there.
-const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// The wait after the first failure in a row; every further one doubles it.
-const FIRST_WAIT: Duration = Duration::from_secs(60);
-
-/// The longest of these waits.
-const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// What those who wait for the server go by.
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,31 +40,21 @@ pub(super) async fn keep_set_up(
     if !turn.clone().comes().await {
         return;
     }
-    let (mut due, mut failures) = (clock.now(), 0);
+    let mut pace = Pace::new(clock.now());
     let mut changes = contact.borrow().changes;
     while contact.changed().await.is_ok() {
         let now = contact.borrow_and_update().changes;
-        if now == changes && clock.now() < due || turn.ends() {
+        if now == changes && !pace.is_due(clock.now()) || turn.ends() {
             continue;
         }
         changes = now;
-        let pause = match identity.set_up().await {
+        let done = identity.set_up().await;
+        match &done {
             Ok(set_up) => {
-                says.send_replace(Some(set_up));
-                failures = 0;
-                AGAIN
+                says.send_replace(Some(*set_up));
             }
-            Err(e) => {
-                account.refused(turn.device(), &e).await;
-                if e.is_retryable() {
-                    let wait = FIRST_WAIT.saturating_mul(1 << failures.min(16)).min(LONGEST_WAIT);
-                    failures += 1;
-                    wait.max(Duration::from_millis(e.retry_after_ms.unwrap_or_default()))
-                } else {
-                    AGAIN
-                }
-            }
-        };
-        due = clock.now().saturating_add(pause);
+            Err(e) => account.refused(turn.device(), e).await,
+        }
+        pace.done(&done, clock.now());
     }
 }

@@ -104,7 +104,9 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use futures::StreamExt;
 use usir_core::OsRng;
+use usir_core::online::changes_only;
 use usir_security::password::{Password, Weakness};
 use usir_security::stored_key::StoredKey;
 use usir_types::{UserId, UsirError};
@@ -114,7 +116,7 @@ use crate::api::auth::{MnemonicLanguage, Reauth};
 use crate::api::task::TaskHandle;
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
-use crate::session;
+use crate::security;
 
 /// What the user should know about the safety of this account, and what
 /// they still have to do for it.
@@ -137,8 +139,9 @@ pub struct SecurityState {
 /// Whether this phone holds the account's encryption identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncryptionState {
-    /// Not known: there is no account on this phone, or it has not reached
-    /// the server since the account logged in.
+    /// Not known: the account is not logged in on this phone, or the phone
+    /// does not hold the identity and has not reached the server since the
+    /// app was opened.
     Unknown,
     /// The core library is at it on its own: it makes the identity of a new
     /// account, or fetches that of a key identity with its key. That takes
@@ -281,7 +284,9 @@ pub enum SecurityAlert {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnLink {
     /// The link; `None` while there is none, which is until
-    /// [`EncryptionState::Ready`].
+    /// [`EncryptionState::Ready`], and when this phone cannot read the key of
+    /// a key identity ([`SecurityAlert::KeyUnreadable`],
+    /// [`SecurityAlert::UpdateNeeded`]).
     pub link: Option<String>,
     /// Whether the app may show the link as a QR code. Others verify this
     /// account in person by scanning it, so it must not be shown while the
@@ -730,8 +735,8 @@ impl SecurityApi {
     /// setting up recovery after signing up, so the app needs nothing else
     /// to take it up again after it was closed.
     pub fn security_state(&self, sink: StreamSink<SecurityState>) -> Result<(), UsirError> {
-        self.core
-            .watch(self.core.account.states(), session::security_state, sink);
+        let states = self.core.online.security().map(|now| security::security_state(&now));
+        self.core.forward(changes_only(states.boxed()), sink);
         Ok(())
     }
 
@@ -741,19 +746,21 @@ impl SecurityApi {
     /// [`SecurityAlert::RecoveryMissing`] for 30 days; the others stay until
     /// what they are about is settled.
     pub async fn dismiss_alert(&self, alert: SecurityAlert) -> Result<(), UsirError> {
-        let _ = alert;
-        Err(self.not_yet())
+        let online = &self.core.online;
+        match alert {
+            SecurityAlert::OldKeyUsed => online.old_key_use_was_read().await,
+            SecurityAlert::RecoveryMissing => online.put_off_recovery().await,
+            // Not reported yet.
+            SecurityAlert::EarlierMessagesLost | SecurityAlert::IdentityRebuilt => Err(self.not_yet()),
+            _ => Ok(()),
+        }
     }
 
     /// This account's own user link: the current one first, then every
     /// change.
     pub fn own_link(&self, sink: StreamSink<OwnLink>) -> Result<(), UsirError> {
-        // Until the identity provider is wired in there is none: the stream
-        // ends when the sink is dropped.
-        let _ = sink.add(OwnLink {
-            link: None,
-            show_qr_code: false,
-        });
+        let links = self.core.online.security().map(security::own_link);
+        self.core.forward(changes_only(links.boxed()), sink);
         Ok(())
     }
 
@@ -796,8 +803,8 @@ impl SecurityApi {
     /// the encryption identity, and with `USIR_CLIENT_UNSUPPORTED` for a key
     /// identity, which has its own backup.
     pub async fn set_recovery(&self, secret: String) -> Result<(), UsirError> {
-        let _ = secret;
-        Err(self.not_yet())
+        let secret = Zeroizing::new(secret);
+        self.core.online.set_recovery(&secret).await
     }
 
     /// Starts over with a new encryption identity when nothing brings the
@@ -830,7 +837,8 @@ impl SecurityApi {
     /// The devices logged in to this account, this phone first, then the
     /// one the server heard from last.
     pub async fn devices(&self) -> Result<Vec<AccountDevice>, UsirError> {
-        Err(self.not_yet())
+        let devices = self.core.online.devices().await?;
+        Ok(devices.into_iter().map(Into::into).collect())
     }
 
     /// Logs another device out. What is on it stays there: the messages, the

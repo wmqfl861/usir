@@ -594,6 +594,16 @@ pub fn generate_recovery_key() -> Zeroizing<String> {
     Zeroizing::new(SecretStorageKey::new().to_base58())
 }
 
+/// Whether `text` is a recovery key: base58, white space aside, with the
+/// prefix and the parity of one.
+pub(crate) fn is_recovery_key(text: &str) -> bool {
+    let nothing = SecretStorageV1AesHmacSha2Properties::new(None, None);
+    let algorithm = SecretStorageEncryptionAlgorithm::V1AesHmacSha2(nothing);
+    // Without a check value the SDK only decodes the key.
+    let content = SecretStorageKeyEventContent::new(String::new(), algorithm);
+    SecretStorageKey::from_account_data(text, content).is_ok()
+}
+
 // -- the operations -------------------------------------------------------------
 
 /// Has matrix-sdk store the keys of `bundle` without a check, and back up to
@@ -1002,16 +1012,27 @@ impl Recovery<'_> {
         })
     }
 
-    pub(crate) async fn state(&self) -> Result<RecoveryState> {
+    /// The default key with its description; `None` without one that the app
+    /// can use.
+    async fn usable_default_key(&self) -> Result<Option<(String, SecretStorageKeyEventContent)>> {
         let Some(key_id) = default_key_id(self.client).await? else {
-            return Ok(RecoveryState::Disabled);
+            return Ok(None);
         };
         match description(self.client, &key_id).await {
-            Ok(Some(_)) => {}
-            Ok(None) => return Ok(RecoveryState::Disabled),
-            Err(e) if e.code == codes::RECOVERY_PARAMS_REJECTED => return Ok(RecoveryState::Disabled),
-            Err(e) => return Err(e),
+            Err(e) if e.code == codes::RECOVERY_PARAMS_REJECTED => Ok(None),
+            description => Ok(description?.map(|description| (key_id, description))),
         }
+    }
+
+    pub(crate) async fn takes_passphrase(&self) -> Result<bool> {
+        let key = self.usable_default_key().await?;
+        Ok(key.is_some_and(|(_, description)| description.passphrase.is_some()))
+    }
+
+    pub(crate) async fn state(&self) -> Result<RecoveryState> {
+        let Some((key_id, _)) = self.usable_default_key().await? else {
+            return Ok(RecoveryState::Disabled);
+        };
         let mut needed: Vec<&str> = CROSS_SIGNING.to_vec();
         if self.current_backup().await?.is_some() {
             needed.push(BACKUP);

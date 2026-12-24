@@ -587,9 +587,26 @@ pub trait CryptoGateway: Send + Sync {
         Err(UsirError::unsupported("generate_recovery_key"))
     }
 
+    /// What the user typed, as a recovery key; `None` when it is none, such as
+    /// a passphrase. A recovery key has a prefix and a check digit, so a
+    /// mistake in one shows; the white space in it does not matter. Makes no
+    /// request.
+    fn read_recovery_key(&self, text: &str) -> Result<Option<RecoveryKey>> {
+        let _ = text;
+        Err(UsirError::unsupported("read_recovery_key"))
+    }
+
     /// The state of the account's secret storage, asked of the server.
     async fn recovery_state(&self) -> Result<RecoveryState> {
         Err(UsirError::unsupported("recovery_state"))
+    }
+
+    /// Whether a passphrase opens the account's default secret storage key,
+    /// as its description says; otherwise only a recovery key does. Asked of
+    /// the server. `false` as well without a key that this app can use
+    /// ([`RecoveryState::Disabled`]).
+    async fn recovery_takes_passphrase(&self) -> Result<bool> {
+        Err(UsirError::unsupported("recovery_takes_passphrase"))
     }
 
     /// The ID of the account's default secret storage key, asked of the
