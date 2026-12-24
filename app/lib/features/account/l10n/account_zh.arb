@@ -873,5 +873,9 @@
   "accountNoticeNotHeld": "这台手机还读不了加密的消息",
   "@accountNoticeNotHeld": {
     "description": "At the top of the tabs: this phone has not got the encryption keys of the account; a tap leads to the ways to bring them over"
+  },
+  "accountNoticeNoNotifications": "App 没有打开时，收不到新消息的提醒",
+  "@accountNoticeNoNotifications": {
+    "description": "Banner on the first tab: neither a push service nor the app itself tells the user of new messages while the app is closed. A tap opens the notification settings"
   }
 }

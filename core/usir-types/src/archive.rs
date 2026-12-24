@@ -578,8 +578,8 @@ pub struct ModuleImported {
     /// read them. What this phone has already is not one of them.
     pub skipped: u64,
     /// The messages among the rows that now wait for the user to send or
-    /// delete them ([`ImportSource::File`]). The same rows once more give the
-    /// same number.
+    /// delete them: those of a file, and those that waited for that on the
+    /// old phone already. The same rows once more give the same number.
     pub unsent: u64,
 }
 

@@ -76,6 +76,10 @@ pub enum WaitsFor {
     /// The identity of the peer to be certain. The user has to deal with an
     /// alert of the chat first, or it takes a moment.
     PeerIdentity,
+    /// The user, who says whether it goes ([`Engine::send_now`]) or takes it
+    /// back: it came with a backup file, from which nobody can tell whether
+    /// it is out of date or went out since.
+    FromBackup,
 }
 
 /// Somebody who follows the messages of a chat.
@@ -124,6 +128,10 @@ impl Core {
         let messages = line.unconfirmed().map(|message| MessageProgress {
             progress: match message.status.state {
                 OutgoingState::Pending => self.on_this_phone(chat, message.exception),
+                OutgoingState::FromBackup => match self.nothing_goes(chat) {
+                    Some(error) => Progress::Failed(error),
+                    None => Progress::Waits(WaitsFor::FromBackup),
+                },
                 OutgoingState::Sent | OutgoingState::Delivered => Progress::Sent,
                 OutgoingState::NotReceived => Progress::NotReceived,
             },
@@ -133,14 +141,19 @@ impl Core {
         messages.collect()
     }
 
+    /// Why no message goes in a chat, whatever comes.
+    fn nothing_goes(&self, chat: &Chat) -> Option<UsirError> {
+        if self.blocks.contains_key(&chat.peer) {
+            return Some(peer_blocked());
+        }
+        chat.require(ChatState::Active).err()
+    }
+
     /// What keeps a message on this phone. `exception` is what the user said
     /// to whether it may go through the server.
     fn on_this_phone(&self, chat: &Chat, exception: Option<bool>) -> Progress {
         let id = chat.id();
-        if self.blocks.contains_key(&chat.peer) {
-            return Progress::Failed(peer_blocked());
-        }
-        if let Err(error) = chat.require(ChatState::Active) {
+        if let Some(error) = self.nothing_goes(chat) {
             return Progress::Failed(error);
         }
         if chat.standing != Standing::Proceed {

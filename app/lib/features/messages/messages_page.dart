@@ -40,7 +40,7 @@ class MessagesPage extends StatelessWidget {
               onPressed: start,
             ),
           ],
-          banner: const AccountBanner(),
+          banner: const AccountBanner(onFirstTab: true),
           body: ChatsAndNotices(
             builder: (context, chats, notices) {
               if (chats == null) return const PageLoading();

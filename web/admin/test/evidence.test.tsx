@@ -153,6 +153,19 @@ describe("the files in a reported message", () => {
   });
 });
 
+describe("the type of what was reported", () => {
+  it.each(["m.room.message", "org.usir.dm.msg"])("says nothing for a message (%s)", (type) => {
+    show({ msgtype: "m.text", body: "加我赚钱" }, { event_type: type });
+    expect(root.textContent).toContain("加我赚钱");
+    expect(root.textContent).not.toContain(type);
+  });
+
+  it("is there for anything else", () => {
+    show({ body: "加我赚钱" }, { event_type: "m.sticker" });
+    expect(root.textContent).toContain(" · m.sticker");
+  });
+});
+
 describe("the words of a sender among those of the page", () => {
   it("cannot turn, hide or imitate anything", () => {
     show(

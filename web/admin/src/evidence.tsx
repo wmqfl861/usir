@@ -35,6 +35,12 @@ export interface EvidenceItem {
   ts?: number;
 }
 
+/**
+ * The types of the messages that people write, in communities and in private chats. Their
+ * names say nothing to an operator; that of anything else does say that it is no message.
+ */
+const MESSAGES: ReadonlySet<string> = new Set(["m.room.message", "org.usir.dm.msg"]);
+
 interface EvidenceProps {
   /** This server's admin API, which gives the files; also for reports of the directory. */
   api: AdminApi;
@@ -90,7 +96,7 @@ function Evidence({ item, ...props }: EvidenceProps & { item: EvidenceItem }) {
         )}
         {item.origin_server_ts !== undefined && ` · ${formatTime(item.origin_server_ts)}`}
         {item.ts !== undefined && ` · ${formatTime(item.ts)}`}
-        {item.event_type !== undefined && (
+        {item.event_type !== undefined && !MESSAGES.has(item.event_type) && (
           <>
             {" · "}
             <Foreign id text={item.event_type} />
