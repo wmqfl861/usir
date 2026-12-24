@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/features/backup/backup_file_page.dart';
 import 'package:usir_app/features/backup/backup_page.dart';
 import 'package:usir_app/features/backup/export_backup_page.dart';
@@ -33,6 +34,7 @@ void main() {
   pageGolden(
     'backup_contacts',
     page: () => const ExportContactsPage(),
+    core: () => MockUsirApp(phone: MockPhone.regular()),
     act: (tester) => tapOn(tester, key('contacts.go')),
   );
 
@@ -80,6 +82,16 @@ void main() {
     system.closesDialog = true;
     await go();
     expect(find.text('文件还没有存下来。'), findsOneWidget);
+    expect(
+      core.backupApi.contactsWords,
+      const ContactsWords(
+        title:
+            '2026年7月1日 14:30 从 U社 导出的联系人和社群。\n'
+            '在装了 U社 的手机上点开链接，就能重新找到他们。',
+        contacts: '联系人',
+        communities: '社群',
+      ),
+    );
     system
       ..closesDialog = false
       ..fileError = const UsirError(
@@ -97,5 +109,24 @@ void main() {
 
     await tapOn(tester, key('contacts.done'));
     expect(find.byType(ExportContactsPage), findsNothing);
+  });
+
+  testWidgets('makes no file of nobody', (tester) async {
+    final core = await showOn(
+      tester,
+      MockPhone.regular(),
+      const ExportContactsPage(),
+    );
+    final system = systemOf(tester);
+    core.backupApi.contacts = const ContactsReport(contacts: 0, communities: 0);
+    await tapOn(tester, key('contacts.go'));
+    expect(find.textContaining('你还没有联系人'), findsOneWidget);
+    expect(system.keptTexts, isEmpty);
+    expect(find.text('文件还没有存下来。'), findsNothing);
+
+    core.backupApi.contacts = const ContactsReport(contacts: 0, communities: 1);
+    await tapOn(tester, key('contacts.go'));
+    expect(find.textContaining('你还没有联系人'), findsNothing);
+    expect(find.text('存好了：0 个联系人，1 个社群'), findsOneWidget);
   });
 }

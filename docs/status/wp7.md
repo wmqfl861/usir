@@ -76,7 +76,7 @@
   - 导出备份文件（`export_backup_page.dart`）：先确认是机主本人，再设密码（至少 12 个字符）或者让 App 生成一个，抄下来以后把结尾输回来。写明文件和密码都不要给别人、忘了密码谁也打不开、密码被人知道以后只能换密钥或者重新设置加密。写文件时有进度，可以停下。写好以后还要用户选地方存下来，没有存就离开的先问一次。存好以后写明里面有多少条、有几条读不出来，提醒别只存在这台手机里。文件里会不会有账号的密钥，由核心库说（C1 `backup_has_keys`，看的就是文件开头要写的那些），App 不自己推断。没有的，先写明这份文件以后只能看，不能导入，以及为什么：新账号的加密还在准备，新手机还没有拿到密钥，常规账号的登录已经结束、密钥跟着登录没有了，或者密钥身份的密钥已经不在这台手机上。密钥身份的密钥只在用户自己退出、注销或者放弃接管以后才离开手机，别的情形导出的文件照样能登录。更换密钥做到一半时要先做完。
   - 打开备份文件（`backup_file_page.dart`）：选文件、输密码，先写明是哪个账号、什么时候导出的，再选导入到这个账号，还是只打开来看。写明只导入自己导出的文件，密码是别人告诉的就只打开来看。更换密钥以前导出的只收聊天记录，写明证明不了是谁发的；别的账号的、里面的密钥不是现在这把的，写明为什么不能导入。文件坏了的先问，前面好的部分照样能导入。导入以后写明有几条没有收进来、有没有这一版读不了的内容、有几条消息还没有发出去。导入可以停下，再来一次就补上缺的。
   - 只读存档（`archive_page.dart`）：不用登录，登录着别的账号也行，从欢迎页也能进。列出里面的聊天、社群和频道，点开是 WP8 的会话页面，不能写。写明内容和自己的账号分开、不联网，写文件的人可以随便写，所以证明不了消息是谁发的。可以另设密码再导出一份，写明原来的文件不要删。
-  - 联系人和社群的清单（`export_contacts_page.dart`）写成一份文本，每个都带链接。写明它不加密。
+  - 联系人和社群的清单（`export_contacts_page.dart`）写成一份文本，每个都写上名字和链接，怎样写见 [contacts.md](../../contracts/formats/contacts.md)；核心库从手机上的存档写，不问服务器，标题和说明由 App 给，用界面的语言。写明它不加密。一个联系人和社群都没有的，直说，不留文件。
   - 要用到备份文件的地方都有入口：账号只能看的时候、退出登录、注销账号和从手机上删掉账号之前、换好密钥以后、账号被人抢先换了密钥、几种安全提醒。
 - 换手机，在 `app/lib/features/moving/`。登录到已有的账号之后先到这里，以后也能从“聊天记录和换手机”页进去：
   - 把聊天记录带过来（`bring_over_page.dart`）：从旧手机直接传，用备份文件，或者从服务器恢复，一种没有带来的可以用另一种补上。账号还在旧手机上时，带完再让旧手机退出；什么都不带就开始用的，先写明旧手机上的记录以后不能再直接带过来，加密密钥也还没有带过来；也可以取消登录，账号留在旧手机上。旧手机不在了也走得完；几种办法都没有的，重新设置加密。用备份文件登录的接着就能导入它，不用再选一次、再输一次密码。可以以后再做：手机上还没有账号的加密密钥时，三个底部页面的标题下面有一行提醒。
@@ -132,7 +132,7 @@
 - 注销账号：名下有社群时提示先转让或解散；注销前说明其他服务器上已有的消息副本删不掉、账号 ID 不能再注册；由用户选择保留还是清除手机上的记录，保留时进入只读：`app/test/features/security/delete_account_page_test.dart`；对着真实的核心库和真实的服务器：`app/test/scenarios/delete_account.dart`。
 - 备份文件：里面没有密钥时，先说明导出的文件以后只能看，每一种情形都和导出的文件核对过，`app/test/features/backup/export_backup_page_test.dart`；对着真实的核心库和真实的服务器，登录着导出一次，退出以后再导出一次，页面上说的都和文件里的一样，私聊里的消息打开来看得到，`app/test/scenarios/back_up.dart`；自己的备份导入到账号里，密码是别人给的、别的账号的只能打开来看，坏了的导入好的部分，`app/test/features/backup/backup_file_page_test.dart`，对着 Mock 核心。
 - 没有登录，或者登录着另一个账号时，可以把备份文件当作只读存档打开，看里面的聊天，再导出一份：`app/test/features/backup/archive_page_test.dart`，对着 Mock 核心。
-- 账号只能看以后，照样导得出聊天记录，以及联系人和社群的清单：`app/test/features/backup/backup_page_test.dart`、`app/test/features/account/read_only_page_test.dart`，对着 Mock 核心。
+- 账号只能看以后，照样导得出聊天记录，以及联系人和社群的清单：`app/test/features/backup/backup_page_test.dart`、`app/test/features/account/read_only_page_test.dart`，对着 Mock 核心；对着真实的核心库和两台真实的服务器，退出以后写出来的清单里，联系人和社群的名字、链接都在：`app/test/scenarios/back_up.dart`。
 - 更换密钥的页面写明两点：拿到旧密钥的人可能抢先更换，账号收不回来；他还能到别的服务器上注册出同样的身份，见过新密钥的联系人会看到警告，没见过的分辨不出来。新密钥的备份核对过才能换上：`app/test/features/keys/replace_key_page_test.dart`，对着 Mock 核心。
 - 移除丢了的手机以后，接着更换密钥或者重新设置加密；重新设置加密之前写明后果，常规账号要再验证一次身份：`app/test/features/security/devices_page_test.dart`、`app/test/features/recovery/reset_identity_page_test.dart`，对着 Mock 核心；重新设置加密还对着真实的核心库和真实的服务器走过：`app/test/scenarios/start_over.dart`。做到哪里断了都接得上，拿着旧手机的人什么也得不到：`core/usir-security/src/provider/tests/resetting.rs`。
 - 核心库报出来的九种安全提醒都有说明和下一步：`app/test/features/security/alert_page_test.dart`、`app/test/features/account/account_banner_test.dart`，对着 Mock 核心。

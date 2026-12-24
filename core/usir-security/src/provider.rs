@@ -67,7 +67,7 @@ use usir_types::{
 
 use crate::b64;
 use crate::canonical_json::Value;
-use crate::contacts::{self, Contact, Declared, Fetched, Signer};
+use crate::contacts::{self, Contact, Declared, Fetched, RootMemory, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey, VerifiedDeclaration};
 use crate::links::Site;
 use crate::mnemonic;
@@ -987,6 +987,26 @@ fn master_key_bytes(master_key: &MasterKey) -> Option<PublicKey> {
         .ok()?
         .try_into()
         .ok()
+}
+
+/// The link to `user` with `master_key`, which this device has registered for
+/// a chat with them. Asks no server, and needs no login. `None` when there is
+/// none that would open: for a key identity it takes the current key as well,
+/// which `archive` remembers with the declaration that the user accepted, and
+/// that has to be one of this master key.
+pub async fn kept_link(archive: &dyn Archive, user: &UserId, master_key: &MasterKey) -> Result<Option<String>> {
+    let current_key = match contacts::root_id(user) {
+        None => None,
+        Some(root) => {
+            let known = archive.record(MODULE, &root_record(root)).await?;
+            // One that cannot be read has no key to give.
+            let known = known.and_then(|known| read_stored::<RootMemory>(&known).ok());
+            known.and_then(|known| known.current_key_with(user, master_key))
+        }
+    };
+    // Without a current key this refuses a key identity.
+    let link = |master_key| Site::OFFICIAL.user_link(user.as_str(), &master_key, current_key.as_ref());
+    Ok(master_key_bytes(master_key).and_then(|key| link(key).ok()))
 }
 
 /// The account's master key as bytes, when this device holds its private keys
