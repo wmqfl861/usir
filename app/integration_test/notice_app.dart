@@ -4,10 +4,12 @@
 // app's own PhonePush, with an account on the mock core library. It writes
 // down what it hears, one line each, in the file heard.txt in the app's
 // directory for temporary files. Every message that it hears of is one more
-// that the user has not read, until they open !away:usir.test.
+// that the user has not read, and there is one in !unread:usir.test, until they
+// open !away:usir.test.
 
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/mock/mock_push.dart';
@@ -19,6 +21,14 @@ final _heard = File('${Directory.systemTemp.path}/heard.txt');
 void _note(String what) =>
     _heard.writeAsStringSync('$what\n', mode: FileMode.append, flush: true);
 
+/// Writes down the rooms of the notices that are still there, after the time
+/// that it may take to remove some.
+Future<void> _noteNotices() async {
+  await Future<void>.delayed(const Duration(seconds: 3));
+  const system = MethodChannel('org.usir.app/push');
+  _note('notices ${await system.invokeListMethod<String>('shown')}');
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final core = MockUsirApp(
@@ -29,10 +39,15 @@ void main() {
     push: _Push(),
   );
   core.pushApi.onScreen.add('!seen:usir.test');
+  core.pushApi.unreadRooms.add('!unread:usir.test');
   final push = PhonePush(core);
-  push.tapped.listen((room) {
+  push.tapped.listen((room) async {
     _note('tapped $room');
-    if (room == '!away:usir.test') core.pushApi.unread.value = 0;
+    if (room != '!away:usir.test') return;
+    await _noteNotices();
+    core.pushApi.unreadRooms.clear();
+    core.pushApi.unread.value = 0;
+    await _noteNotices();
   });
   push.problem.addListener(() => _note('problem ${push.problem.value?.name}'));
   core.pushApi.state().listen((state) => _note('way ${state.way}'));

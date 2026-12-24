@@ -13,7 +13,7 @@ use tokio::sync::watch;
 use usir_store::SqlArchive;
 use usir_types::archive::ArchiveChange;
 use usir_types::clock::timeout;
-use usir_types::{Archive, CommunityRef, ConversationId, RoomId};
+use usir_types::{Archive, CommunityRef, ConversationId, Result, RoomId};
 
 use super::present::{Present, changes_only};
 use super::{Announced, Connection, Online};
@@ -109,6 +109,35 @@ impl Online {
         });
         changes_only(counts).map(|(_, count)| count).boxed()
     }
+
+    /// Which of `rooms` have messages that the user has not read. All of them
+    /// may, for as long as notifications told of some that are not here yet
+    /// ([`Announced`]).
+    pub async fn unread_among(&self, rooms: Vec<RoomId>) -> Vec<RoomId> {
+        let mut answers = self.follow(move |present| {
+            let rooms = rooms.clone();
+            once(async move {
+                match present.archive() {
+                    // Without an answer the user is better told once too often.
+                    Some(archive) => still_unread(archive, &rooms).await.unwrap_or(rooms),
+                    None => Vec::new(),
+                }
+            })
+        });
+        answers.next().await.unwrap_or_default()
+    }
+}
+
+async fn still_unread(archive: &SqlArchive, rooms: &[RoomId]) -> Result<Vec<RoomId>> {
+    let mut unread = Vec::new();
+    let is_all_here = Announced::beside(archive.dir()).is_empty().await?;
+    for room in rooms {
+        let (chat, channel) = (ConversationId::of_direct_chat(room), ConversationId::of_channel(room));
+        if !is_all_here || archive.unread(&chat).await? + archive.unread(&channel).await? > 0 {
+            unread.push(room.clone());
+        }
+    }
+    Ok(unread)
 }
 
 async fn place_in(present: Present, room: RoomId) -> Option<Place> {

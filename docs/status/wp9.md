@@ -57,6 +57,7 @@ App 没有打开时，手机也知道推送说的是什么消息了，通知写�
 - 数字是存档里的未读，加上通知说过而存档里还没有的。后一种每条是存档旁边的一个空文件，名字是散列，App 同步、存好以后就删，所以 App 没有打开时数字会涨，在 App 里读过就减。App 和通知的代码用同一个函数算（`core/usir-core/src/online/announced.rs`），不用服务器的计数。
 - 频道里有人 @ 你，或者群主和管理员 @ 了所有人：另外一条通知，不被后来的消息顶掉，默认只写“有人 @ 你”。
 - App 在前台、那段会话的页面开着时不弹（`usir-ffi` 的 `Core::is_on_screen`），在别的页面上照常弹。
+- 通知留到那段会话读完才收走（`PushApi.unreadAmong`），打开 App 不等于读过。不然照通知数数的桌面，图标上的数字会和 App 里的对不上。
 - iOS 由扩展和 App 各自写。安卓上，小米、三星这些由桌面照通知自己数；华为、荣耀和 vivo 要告诉桌面，按查到的说明写了，还没有在真机上试过；OPPO 要向厂商申请，先不做，图标上是圆点。
 - 测试：核心库的在 `online/announced.rs`、`online/tests/notices.rs` 和 `usir-notify` 的 `notice/tests.rs`；`tests/e2e/wp9/android_notice.sh` 从系统里读出每条通知代表几条；`tests/e2e/wp9/ios_notice.sh` 从 iOS 的桌面读出图标上的数字。
 

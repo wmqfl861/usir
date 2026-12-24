@@ -21,7 +21,7 @@
 #      screen that hides what is private says no more than that there is a
 #      message. The words are in the language of the app.
 #   4. When the homeserver ends the login, so does the app the connection. All
-#      notifications go when the app opens.
+#      notifications go when the app opens: without a login nothing is unread.
 #
 # At the end the app is gone again.
 
@@ -235,7 +235,7 @@ until_true 20 has_no_connection_notice || connection_fails 'the connection does 
 echo 'the connection ended with the login'
 tap_notice 叫你上线
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
-until_true 20 has_no_notice || fail 'a notification is still there'
+until_true 60 has_no_notice || fail 'a notification is still there'
 echo 'the notifications are gone'
 
 for number in $(seq "$messages"); do

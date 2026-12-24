@@ -25,11 +25,14 @@ void main() {
   );
 
   /// What the native side was asked, with what; without the question for the
-  /// ways, which comes before all others, and without [badges].
+  /// ways, which comes before all others, and without [badges] and [notices].
   final asked = <(String, Object?)>[];
 
   /// The numbers that it was to put on the icon.
   final badges = <Object?>[];
+
+  /// The rooms that it shows notices about.
+  final notices = <String>{};
   late bool allowed;
   late bool worksAsleep;
   late List<String> possible;
@@ -41,6 +44,7 @@ void main() {
   setUp(() {
     asked.clear();
     badges.clear();
+    notices.clear();
     allowed = true;
     worksAsleep = false;
     possible = ['google'];
@@ -53,6 +57,11 @@ void main() {
       }
       if (call.method == 'badge') {
         badges.add(call.arguments);
+        return null;
+      }
+      if (call.method == 'shown') return notices.toList();
+      if (call.method == 'remove') {
+        notices.removeAll(call.arguments as List<Object?>);
         return null;
       }
       asked.add((
@@ -398,6 +407,24 @@ void main() {
     core.pushApi.unread.value = 3;
     await settle();
     expect(badges, [0, 3]);
+  });
+
+  test('a notice stays until its conversation is read', () async {
+    notices.addAll(['!a:usir.test', '!b:usir.test', '!nudge:usir.test']);
+    final core = MockUsirApp(session: signedIn);
+    core.pushApi.unreadRooms.addAll(['!a:usir.test', '!b:usir.test']);
+    await start(core);
+    expect(notices, {'!a:usir.test', '!b:usir.test'});
+
+    core.pushApi.unreadRooms.remove('!a:usir.test');
+    core.pushApi.unread.value = 1;
+    await settle();
+    expect(notices, {'!b:usir.test'});
+
+    // That came while the app was not in front, and changes no number.
+    notices.add('!nudge:usir.test');
+    await comeBack();
+    expect(notices, {'!b:usir.test'});
   });
 
   test('a tap waits until somebody listens', () async {

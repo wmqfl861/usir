@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -62,13 +63,21 @@ internal object MessageNotice {
         notice.badge?.let { Badge.set(context, it) }
     }
 
-    /** Takes them away: the app is in front and shows what is new itself. */
-    fun remove(context: Context) {
-        val notifications = notifications(context)
-        for (shown in notifications.activeNotifications) {
-            if (shown.id == NEW_MESSAGE || shown.id == MENTION) notifications.cancel(shown.tag, shown.id)
+    /** The rooms that they are about. */
+    fun rooms(context: Context): List<String> = shown(context).map { it.tag }.distinct()
+
+    /** Takes away those about [rooms]. */
+    fun remove(
+        context: Context,
+        rooms: List<String>,
+    ) {
+        for (notice in shown(context)) {
+            if (notice.tag in rooms) notifications(context).cancel(notice.tag, notice.id)
         }
     }
+
+    private fun shown(context: Context): List<StatusBarNotification> =
+        notifications(context).activeNotifications.filter { it.id == NEW_MESSAGE || it.id == MENTION }
 
     /** The room of the notification that the user has tapped, if [intent] comes from one. */
     fun tappedRoom(intent: Intent): String? {

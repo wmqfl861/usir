@@ -117,6 +117,12 @@ impl Announced {
         self.count_if(move |other| other.is_like(&message)).await
     }
 
+    /// Whether there are none, so that the archive has every message that
+    /// notifications told of.
+    pub(super) async fn is_empty(&self) -> Result<bool> {
+        Ok(self.count_if(|_| true).await? == 0)
+    }
+
     async fn count_if(&self, counts: impl Fn(&Announcement) -> bool + Send + 'static) -> Result<u32> {
         let all = self.clone();
         blocking("count the announcements", move || {

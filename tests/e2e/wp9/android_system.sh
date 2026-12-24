@@ -344,13 +344,16 @@ do_step() {
     push-other)
       push '!other:usir.test' 2
       until_true 20 has_notice || fail 'no notification'
-      ;;
-    push-behind-and-tap)
-      # It is gone once the user is back in the app.
+      # Coming back to the app is not reading.
       shell 'input keyevent HOME'
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
       shell "am start -n $package/.MainActivity" >/dev/null
-      until_true 20 has_no_notice || fail 'the notification is still there'
+      until_true 20 in_front "$package/" || fail 'the app does not open'
+      sleep 5
+      has_notice || fail 'the notification is gone before the user has read the message'
+      ;;
+    see-no-notice) until_true 20 has_no_notice || fail 'the notification is still there' ;;
+    push-behind-and-tap)
       shell 'input keyevent HOME'
       until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
       push '!behind:usir.test' 3
