@@ -15,6 +15,7 @@
 # Version 5 (WP1, fourth phase): no search index.
 # Version 6 (WP10, fourth phase): no addresses for rooms.
 # Version 7 (WP10, fourth phase): when a token was used last is gone after a day.
+# Version 8 (WP1, fourth phase): what one account may fetch of other servers' files.
 # Production configurations start from this file. Every development homeserver
 # loads it first, then common.yaml, the rate-limit file of the chosen mode and
 # its own hs<N>.yaml.
@@ -168,6 +169,15 @@ max_upload_size: 100M
 # community stay until they are deleted.
 media_retention:
   remote_media_lifetime: 3d
+# Default 500M. How much of other servers' files may be fetched in a row; after that
+# remote_media_download_per_second, by default 87K, which is about 7 GB a day. A file
+# that is still here is not fetched again. Synapse counts by the client's address,
+# which it does not know here (see rc_login), so everybody shared one allowance; the
+# module has it count by account (usir_synapse/common/remote_files.py). A community
+# holds 2 GB of files at most (media.community_bytes): whoever joins one on another
+# server can look through all of them. The disk does not fill up by it: the module
+# has no more files fetched when 2 GB are left.
+remote_media_download_burst_count: 2G
 
 # ---- Push registrations may ask for no unread counts (MSC4076) -----------------
 experimental_features:
