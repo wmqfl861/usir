@@ -107,7 +107,7 @@ iOS 只能在 macOS 上编译，CI 里由 mobile-build 流水线的 ios 任务�
 
 要装的工具：
 
-- Flutter 3.50.3（Dart 3.14.3），版本写在 `app/.flutter-version`。`tools/ci/install-flutter.sh` 从 Google 的发布桶下载并核对写死的 SHA-256，装进 `$FLUTTER_HOME`（默认 `~/flutter`），支持 Linux x86_64 和 Apple 芯片的 macOS。装好后把 `$FLUTTER_HOME/bin` 加进 `PATH`。开发容器里实测可用，SDK 连同第一次运行时下载的引擎文件约 2.3 GB，`flutter pub get` 之后 `~/.pub-cache` 约 0.8 GB。
+- Flutter 3.50.3（Dart 3.14.3），版本写在 `app/.flutter-version`。`tools/ci/install-flutter.sh` 从 Google 的发布桶下载并核对写死的 SHA-256，装进 `$FLUTTER_HOME`（默认 `~/flutter`；那里已经有别的版本时不动它，停下来说明），支持 Linux x86_64 和 Apple 芯片的 macOS。装好后把 `$FLUTTER_HOME/bin` 加进 `PATH`。开发容器里实测可用，SDK 连同第一次运行时下载的引擎文件约 2.3 GB，`flutter pub get` 之后 `~/.pub-cache` 约 0.8 GB。
 - 上一节的 Rust 和系统软件包：对着本机版核心库的测试要先 `cargo build -p usir-ffi`，打包时 cargokit 从源码编译核心库。
 - 改 C1 接口时才需要：flutter_rust_bridge 的代码生成器和它调用的 cargo-expand，版本固定，`cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked` 和 `cargo install cargo-expand --version 1.0.130 --locked`。
 - 截图测试的字体已经提交在 `app/test/fonts/`，平常不用做；要加字时的做法见那里的 README。
