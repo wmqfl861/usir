@@ -215,5 +215,13 @@
   "commonErrorFileNotWritten": "文件没有存成。再试一次，或者换个地方存。",
   "@commonErrorFileNotWritten": {
     "description": "The phone could not write a file, though there is room for it: a copy that the user wants to keep somewhere, for example on a memory card."
+  },
+  "commonOperatorWords": "运营者写给你的话",
+  "@commonOperatorWords": {
+    "description": "Title of a note with nothing but what the operator of the server wrote to the user, about the suspension of the account or the closing of a community: these words are not the app's own"
+  },
+  "commonOperatorNeeds": "服务器的运营者用不着你的 12 个词、密钥文件、口令和验证码。谁来要，都不要给。",
+  "@commonOperatorNeeds": {
+    "description": "The app's own words above everything that the operator of a server wrote: commonOperatorWords, and the server announcements. Somebody else may have got into the operator's account and ask for these"
   }
 }

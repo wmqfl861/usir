@@ -153,4 +153,10 @@ class CommonLocalizationsZh extends CommonLocalizations {
 
   @override
   String get commonErrorFileNotWritten => '文件没有存成。再试一次，或者换个地方存。';
+
+  @override
+  String get commonOperatorWords => '运营者写给你的话';
+
+  @override
+  String get commonOperatorNeeds => '服务器的运营者用不着你的 12 个词、密钥文件、口令和验证码。谁来要，都不要给。';
 }

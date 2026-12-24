@@ -229,7 +229,6 @@
   "adminClosingSince": "Closing since",
   "adminClosingReason": "Reason",
   "adminClosingNoReason": "The operator gave none. You can ask them.",
-  "adminClosingWords": "What the operator wrote to you",
   "adminClosingAppeal": "You can appeal",
   "adminClosingAppealOfficial": "Write to us before {until}. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before. The address and what to write are on our website.",
   "adminClosingAppealOwn": "We do not run this server, so ask its operator before {until}. After that, the community is dissolved and cannot be brought back. If your appeal succeeds, everything is as it was before.",

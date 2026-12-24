@@ -579,6 +579,18 @@ class AccountLocalizationsZh extends AccountLocalizations {
       '服务器的运营者暂停过这个账号。现在申诉的时间过了，服务器也不认得这台手机了：多半是运营者停用了它，那就恢复不了了；也可能是账号在另一台手机上登录了。重新登录一次就知道。这台手机上的聊天记录还能看，也能导出。';
 
   @override
+  String get accountStoppedStillIn => '重新登录成功了？';
+
+  @override
+  String accountStoppedStillInText(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'key': '对方手里有你的 12 个词或者密钥文件，要马上更换密钥。',
+      'other': '马上换掉邮箱、Google 或者 Apple 账号的密码。用验证码登录的，还要设一个登录保护口令。',
+    });
+    return '那账号没有被停用，是在另一台手机上登录过。不是你登录的，就是有人进了你的账号。$_temp0';
+  }
+
+  @override
   String get accountGoneHeading => '服务器上没有这个账号了';
 
   @override
@@ -607,9 +619,6 @@ class AccountLocalizationsZh extends AccountLocalizations {
 
   @override
   String get accountSuspendedNoReason => '运营者没有写明，可以去问。';
-
-  @override
-  String get accountSuspendedWords => '运营者写给你的话';
 
   @override
   String get accountAppeal => '可以申诉';

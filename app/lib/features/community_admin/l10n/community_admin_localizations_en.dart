@@ -944,9 +944,6 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
       'The operator gave none. You can ask them.';
 
   @override
-  String get adminClosingWords => 'What the operator wrote to you';
-
-  @override
   String get adminClosingAppeal => 'You can appeal';
 
   @override

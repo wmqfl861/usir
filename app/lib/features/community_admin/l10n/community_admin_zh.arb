@@ -1127,10 +1127,6 @@
   "@adminClosingNoReason": {
     "description": "Below adminClosingReason when the operator gave no reason and wrote nothing."
   },
-  "adminClosingWords": "运营者写给你的话",
-  "@adminClosingWords": {
-    "description": "Title above the words of the operator, which the app only passes on."
-  },
   "adminClosingAppeal": "可以申诉",
   "@adminClosingAppeal": {
     "description": "Title of the note about appealing against the closing of a community."

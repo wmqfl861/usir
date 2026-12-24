@@ -120,7 +120,10 @@ class NewAnnouncementsPage extends StatelessWidget {
     final texts = MeLocalizations.of(context);
     return StepPage(
       heading: AccountLocalizations.of(context).accountAnnouncements,
-      intro: texts.meNewAnnouncementsIntro(server),
+      intro: [
+        texts.meNewAnnouncementsIntro(server),
+        CommonLocalizations.of(context).commonOperatorNeeds,
+      ].join('\n\n'),
       actions: [
         UsirButton(
           key: const Key('announcements.seen'),

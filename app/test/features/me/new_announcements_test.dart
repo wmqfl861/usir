@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/mock/mock_settings.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
+import 'package:usir_app/features/common/common.dart';
 import 'package:usir_app/features/me/about_page.dart';
 import 'package:usir_app/features/me/new_announcements.dart';
 import 'package:usir_app/shell/home_tabs.dart';
@@ -81,6 +82,9 @@ void main() {
     await _start(tester, core);
     expect(_page, findsOneWidget);
     expect(find.text('周六凌晨升级服务器'), findsOneWidget);
+    // Before them the app says in its own words what no operator needs.
+    final intro = tester.widget<StepPage>(find.byType(StepPage)).intro;
+    expect(intro, contains('用不着你的 12 个词、密钥文件、口令和验证码'));
     // They have seen this one before.
     expect(find.text('使用规则有更新'), findsNothing);
 
