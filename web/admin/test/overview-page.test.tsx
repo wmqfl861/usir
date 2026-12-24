@@ -22,6 +22,7 @@ import { FakeServer } from "./fake.ts";
 
 const API = "/_usir/admin/v1";
 const REPORTS = `${API}/reports?state=open`;
+const MINORS = `${API}/reports?state=open&reason=minors`;
 const SUSPENDED = `${API}/accounts?state=suspended`;
 const SERVERS = `${API}/blocked_servers`;
 const COMMUNITIES = `${API}/blocked_communities`;
@@ -68,6 +69,7 @@ function items(n: number): unknown[] {
 
 function answerAll(server: FakeServer, methods: Record<string, boolean>, invite = false): void {
   server.answer("GET", REPORTS, 200, { v: 1, items: items(100), next_cursor: "c" });
+  server.answer("GET", MINORS, 200, { v: 1, items: [] });
   server.answer("GET", SUSPENDED, 200, { v: 1, items: items(2) });
   server.answer("GET", SERVERS, 200, { v: 1, items: items(1) });
   server.answer("GET", COMMUNITIES, 200, { v: 1, items: [] });
@@ -87,7 +89,7 @@ function answerAll(server: FakeServer, methods: Record<string, boolean>, invite 
 
 function show(
   server: FakeServer,
-  onNavigate: (to: string) => void = () => {},
+  onNavigate: (to: string, about?: string) => void = () => {},
   onSessionEnded: () => void = () => {},
   readUpdates: () => void = () => {},
   onAllEnded: () => void = () => {},
@@ -126,6 +128,33 @@ describe("the overview", () => {
     expect(root.textContent).toContain(O.intro);
   });
 
+  it("counts the open reports about harm to minors by themselves, if there are any", async () => {
+    const server = new FakeServer();
+    answerAll(server, { email: true });
+    show(server);
+    await vi.waitFor(() => expect(count("communities")).toBe("0"));
+    expect(server.callsTo("GET", MINORS)).toHaveLength(1);
+    expect(count("reports_minors")).toBeUndefined();
+
+    render(null, root);
+    server.answer("GET", MINORS, 200, { v: 1, items: items(2) });
+    const navigate = vi.fn();
+    show(server, navigate);
+    await vi.waitFor(() => expect(count("reports_minors")).toBe("2"));
+    const names = [...root.querySelectorAll("li[data-count]")].map((li) =>
+      li.getAttribute("data-count"),
+    );
+    expect(names.slice(0, 3)).toEqual(["reports", "reports_minors", "accounts"]);
+    page.click(root.querySelector('li[data-count="reports_minors"] a'));
+    expect(navigate).toHaveBeenLastCalledWith("reports", "minors");
+
+    // That it cannot be read must not look as if there were none.
+    render(null, root);
+    server.answer("GET", MINORS, 500, { errcode: "M_UNKNOWN" });
+    show(server);
+    await vi.waitFor(() => expect(count("reports_minors")).toBe(O.unavailable));
+  });
+
   it("counts the communities that the directory has not got, on a server that has one", async () => {
     const server = new FakeServer();
     answerAll(server, { email: true });
@@ -147,7 +176,7 @@ describe("the overview", () => {
   });
 
   describe("on the server that manages the directory", () => {
-    const go = vi.fn<(to: string) => void>();
+    const go = vi.fn<(to: string, about?: string) => void>();
 
     /** The page as the frame shows it: first it asks whether there is a directory. */
     function showDirectory(server: FakeServer) {
@@ -170,6 +199,7 @@ describe("the overview", () => {
         v: 1,
         review: { count: 3, newest_ts: 1_766_534_400_000 },
         reports: { count: 120, newest_ts: 1_766_534_400_000 },
+        reports_minors: { count: 7, newest_ts: 1_766_534_400_000 },
       });
     }
 
@@ -187,12 +217,14 @@ describe("the overview", () => {
       const names = [...root.querySelectorAll("li[data-count]")].map((li) =>
         li.getAttribute("data-count"),
       );
-      expect(names.slice(0, 4)).toEqual([
+      expect(names.slice(0, 5)).toEqual([
         "reports",
         "directory_review",
         "directory_reports",
+        "directory_reports_minors",
         "accounts",
       ]);
+      expect(count("directory_reports_minors")).toBe("7");
       // What this server has was not read again for it.
       expect(server.callsTo("GET", REPORTS)).toHaveLength(1);
       expect(server.callsTo("POST", ASSERTION)).toHaveLength(1);
@@ -204,10 +236,19 @@ describe("the overview", () => {
         page.click(root.querySelector(`li[data-count="${name}"] a`));
         expect(go).toHaveBeenLastCalledWith(to);
       }
+      page.click(root.querySelector('li[data-count="directory_reports_minors"] a'));
+      expect(go).toHaveBeenLastCalledWith("directory/reports", "minors");
 
-      server.answer("GET", WAITING, 200, { v: 1, review: { count: 0 }, reports: { count: 0 } });
+      const none = { count: 0 };
+      server.answer("GET", WAITING, 200, {
+        v: 1,
+        review: none,
+        reports: none,
+        reports_minors: none,
+      });
       page.click(page.button(C.reload));
       await vi.waitFor(() => expect(count("directory_review")).toBe("0"));
+      expect(count("directory_reports_minors")).toBeUndefined();
     });
 
     it("says that it cannot be read when the directory does not answer", async () => {

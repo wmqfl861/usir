@@ -13,7 +13,6 @@ import {
   EVIDENCE_LABELS,
   FILE_TEXT as F,
   failureLabel,
-  reasonLabel,
   STATUS_LABELS,
 } from "../src/strings.ts";
 import { FakeServer } from "./fake.ts";
@@ -392,7 +391,7 @@ describe("the directory's reports", () => {
     );
     show("directory/reports", server);
 
-    await shows(reasonLabel("scam"));
+    await shows(D.comment("骗钱"));
     expect(root.textContent).toContain(D.comment("骗钱"));
     expect(root.textContent).toContain("先转账再入群");
     // The directory cannot check any of it, so all of it is the word of the server.
@@ -454,12 +453,37 @@ describe("the directory's reports", () => {
     await shows(D.reopen);
   });
 
+  it("are filtered by what they were made for, or begin with those", async () => {
+    const server = new FakeServer();
+    const minors = `${A}/reports?state=open&reason=minors`;
+    server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [] });
+    server.answer("GET", minors, 200, { v: 1, items: [report()], next_cursor: "c1" });
+    server.answer("GET", `${minors}&cursor=c1`, 200, { v: 1, items: [] });
+    show("directory/reports", server);
+    await shows(D.empty);
+    const reason = () => root.querySelector<HTMLSelectElement>('select[name="reason"]');
+    act(() => {
+      const select = reason() as HTMLSelectElement;
+      select.value = "minors";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await shows(D.comment("骗钱"));
+    click(button(D.more));
+    await called(server, "GET", `${minors}&cursor=c1`);
+
+    render(null, root);
+    show("directory/reports", server, undefined, "minors");
+    await shows(D.comment("骗钱"));
+    expect(reason()?.value).toBe("minors");
+    expect(server.callsTo("GET", `${A}/reports?state=open`)).toHaveLength(1);
+  });
+
   it("let the operator take the community down from the report", async () => {
     const server = new FakeServer();
     server.answer("GET", `${A}/reports?state=open`, 200, { v: 1, items: [report()] });
     server.answer("PATCH", LISTING, 200, entry({ status: "removed", note: "诈骗" }));
     show("directory/reports", server);
-    await shows(reasonLabel("scam"));
+    await shows(D.comment("骗钱"));
 
     click(button(D.removeCommunity));
     await note("诈骗");
@@ -477,7 +501,7 @@ describe("the directory's reports", () => {
       items: [report({ state: "resolved" })],
     });
     show("directory/reports", server);
-    await shows(reasonLabel("scam"));
+    await shows(D.comment("骗钱"));
     const id = report().id;
     const [first, second] = root.querySelectorAll("article") as Iterable<Element>;
     click(button(D.communityHistory, first));

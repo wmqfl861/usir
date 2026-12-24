@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.8.0
+  version: 0.9.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -339,6 +339,13 @@ paths:
       security: [{directoryAssertion: []}]
       parameters:
         - {name: state, in: query, required: false, schema: {enum: [open, resolved]}}
+        - name: reason
+          in: query
+          required: false
+          description: >
+            Only reports made with this reason, such as minors, those that an operator
+            looks at first.
+          schema: {$ref: 'client-governance.yaml#/components/schemas/ReportReason'}
         - $ref: 'common.yaml#/components/parameters/Cursor'
       responses:
         '200': {$ref: '#/components/responses/ReportPage'}
@@ -416,7 +423,8 @@ paths:
       description: >
         How many listings are in the review queue and how many reports are open, without
         reading either: for the first page of the backend, and for the letter that the
-        official server writes to its operator.
+        official server writes to its operator. reports_minors are those of the open
+        reports whose reason is minors: an operator looks at them first.
       security: [{directoryAssertion: []}]
       responses:
         '200':
@@ -425,14 +433,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [v, review, reports]
+                required: [v, review, reports, reports_minors]
                 properties:
                   v: {$ref: 'common.yaml#/components/schemas/V'}
                   review: {$ref: '#/components/schemas/Waiting'}
                   reports: {$ref: '#/components/schemas/Waiting'}
+                  reports_minors: {$ref: '#/components/schemas/Waiting'}
               examples:
                 some:
-                  value: {v: 1, review: {count: 3, newest_ts: 1766534400000}, reports: {count: 0}}
+                  value:
+                    v: 1
+                    review: {count: 3, newest_ts: 1766534400000}
+                    reports: {count: 0}
+                    reports_minors: {count: 0}
         '401': {$ref: 'common.yaml#/components/responses/Unauthorized'}
       x-usir-errors: [USIR_DIRECTORY_ASSERTION_INVALID]
   /admin/v1/keywords:
