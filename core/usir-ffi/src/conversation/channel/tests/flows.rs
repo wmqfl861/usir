@@ -163,16 +163,16 @@ async fn a_message_says_how_far_it_is() {
     let mut to_him = Pane::of(&two.his, WindowStart::Latest).await;
     two.world.matrix.hold_answers_to_messages(true);
     let one = two.hers.send(write("one")).await.unwrap();
-    let shown = to_her.shows(&one, |_| true).await;
+    to_him.items.shows(|items| in_words(items) == ["one"]).await;
+    // Her phone waits for the answer, unless a sync says it sooner, and what is
+    // behind it in the queue waits as well.
+    let second = two.hers.send(write("two")).await.unwrap();
+    let shown = to_her.shows(&second, |_| true).await;
     assert_eq!(
         (shown.content, shown.outgoing, shown.sending),
-        (says("one"), true, Some(SendState::Sending))
+        (says("two"), true, Some(SendState::Sending))
     );
     assert_eq!(shown.actions, [Forward, Recall]);
-    // What is behind it in the queue, too.
-    let second = two.hers.send(write("two")).await.unwrap();
-    to_her.shows(&second, is(SendState::Sending)).await;
-    to_him.items.shows(|items| in_words(items) == ["one"]).await;
     two.world.matrix.hold_answers_to_messages(false);
     // It can be answered as soon as the phone knows what to call it.
     let is_there = |view: &MessageView| is(SendState::Sent)(view) && view.actions == [Answer, Forward, Recall];
