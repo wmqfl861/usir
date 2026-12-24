@@ -472,7 +472,7 @@ impl Chat {
     /// `state`. The note of a request that still waits is lost.
     pub fn stand_at(&mut self, state: ChatState) {
         self.state = state;
-        self.request = (state == ChatState::Requested).then(|| ChatRequest {
+        self.request = (state == ChatState::Requested).then_some(ChatRequest {
             note: None,
             source: None,
             at: self.last_activity,

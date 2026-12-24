@@ -1415,7 +1415,7 @@ impl Run {
                     ChatState::Active => assert!(self.accepted.contains(&chat.id), "nobody accepted {}", chat.id),
                     ChatState::Incoming => {
                         let new = !self.incoming[i].contains(&chat.id);
-                        assert!(!(new && chat.blocked), "{} asked although blocked", peer_of(&chat));
+                        assert!(!(new && chat.blocked), "{} asked although blocked", peer_of(chat));
                     }
                     ChatState::Declined | ChatState::PeerLeft => {}
                 }
@@ -1643,13 +1643,13 @@ impl Run {
 
     /// What holds of the messages of a chat at any time.
     fn check_messages(&mut self, i: usize, chat: &ChatView) {
-        let peer = self.place(peer_of(&chat));
+        let peer = self.place(peer_of(chat));
         let phone = &self.phones[i];
         let messages = self.world.archived(phone, &chat.id);
         let read = self.read[i].get(&chat.id).cloned();
         if let Some(read) = read.unwrap_or(Some(BTreeSet::new())) {
             // What the peer took back does not count.
-            let of_peer = messages.iter().filter(|message| message.sender == *peer_of(&chat));
+            let of_peer = messages.iter().filter(|message| message.sender == *peer_of(chat));
             let (recalled, stand): (Vec<_>, Vec<_>) = of_peer.partition(|message| message.recalled_by().is_some());
             let is_new = |message: &&&MessageRecord| !read.contains(&message.id) && !self.notes.contains(&message.id);
             let new = stand.iter().filter(is_new).count();
@@ -1670,7 +1670,7 @@ impl Run {
         let there = self.kept_messages(peer, std::slice::from_ref(&chat.id));
         let there_at_all = self.phones[peer].state(&chat.id).is_some();
         let phone = &self.phones[i];
-        let trusted = self.trusted.get(&(i, peer_of(&chat).clone()));
+        let trusted = self.trusted.get(&(i, peer_of(chat).clone()));
         let trusts = |which: &Impostor| trusted.is_some_and(|trusted| trusted.contains(&which.master_key));
         let mut own = BTreeSet::new();
         let mut on_their_way = Vec::new();
@@ -2078,7 +2078,7 @@ impl Run {
     /// Both sides of an active chat have all its messages, except those that
     /// went with a phone.
     fn check_talk(&mut self, i: usize, chat: &ChatView) {
-        let sides = [i, self.place(peer_of(&chat))].map(|i| {
+        let sides = [i, self.place(peer_of(chat))].map(|i| {
             let mut messages = self.world.archived(&self.phones[i], &chat.id);
             messages.retain(|message| !self.gone.contains(&message.id) && !self.revived.contains(&message.id));
             messages.iter().map(body_of).collect::<Vec<_>>()
@@ -2104,7 +2104,7 @@ impl Run {
     /// Phone `i` has nothing in a chat that the peer took back, even if the
     /// peer deleted the chat right after.
     fn check_recalls(&mut self, i: usize, chat: &ChatView) {
-        let peer = self.place(peer_of(&chat));
+        let peer = self.place(peer_of(chat));
         let is_over = self.phones[peer].state(&chat.id) != Some(ChatState::Active);
         for message in self.world.archived(&self.phones[i], &chat.id) {
             if message.recalled_by().is_some() || !self.taken_back.contains(&message.id) {
@@ -2152,7 +2152,7 @@ impl Run {
         let phone = &self.phones[i];
         assert_eq!(chat.alerts, [], "{}", chat.id);
         let (invite, join, leave) = (Membership::Invite, Membership::Join, Membership::Leave);
-        let members = memberships(&mut self.world, phone, &room_of(&chat.id), Some(peer_of(&chat)));
+        let members = memberships(&mut self.world, phone, &room_of(&chat.id), Some(peer_of(chat)));
         let expected: &[_] = match chat.state {
             ChatState::Requested => &[[join, invite]],
             ChatState::Incoming => &[[invite, join]],
@@ -2169,12 +2169,12 @@ impl Run {
             chat.state
         );
         if matches!(chat.state, ChatState::Requested | ChatState::Active) {
-            let master_key = self.world.master_key(peer_of(&chat));
+            let master_key = self.world.master_key(peer_of(chat));
             let record = self.world.peer_record(phone, &chat.id).expect("a peer record");
-            assert_eq!(record["peer"], peer_of(&chat).as_str());
+            assert_eq!(record["peer"], peer_of(chat).as_str());
             assert_eq!(record["peer_master_key"], written(&master_key));
             let rule = KeyRule::Direct {
-                peer: peer_of(&chat).clone(),
+                peer: peer_of(chat).clone(),
                 master_key,
             };
             assert_eq!(phone.network.key_rule(&room_of(&chat.id)), Some(rule));
