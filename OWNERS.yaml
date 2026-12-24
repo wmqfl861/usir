@@ -236,6 +236,9 @@ paths:
     owner: wp5
   - pattern: core/usir-community/
     owner: wp6
+  - pattern: core/usir-media/
+    owner: wp8
+    note: 消息里的图片、语音和文件（ADR 0038），由 WP3 评审
   - pattern: core/usir-notify/
     owner: wp9
   - pattern: core/usir-update/

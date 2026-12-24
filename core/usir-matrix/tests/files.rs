@@ -3,7 +3,8 @@
 //! Files on their way to a homeserver and back, against a small server in the
 //! test: what the client asks for, that only a whole file goes there, that
 //! the bytes come as the server sends them, and what becomes of refusals and
-//! connections that break.
+//! connections that break. Last, that `usir-media` opens what the SDK
+//! encrypts, as other clients do.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,7 +14,10 @@ use std::thread;
 use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt, stream};
+use matrix_sdk_base::crypto::AttachmentEncryptor;
+use serde_json::{json, to_value};
 use usir_matrix::{MatrixClient, MatrixConfig};
+use usir_media::cipher::{Decryption, Secret};
 use usir_types::error::codes::{M_LIMIT_EXCEEDED, M_NOT_FOUND, M_UNKNOWN, NO_SESSION};
 use usir_types::matrix::Session;
 use usir_types::media::MediaStream;
@@ -340,4 +344,27 @@ fn files_need_a_login() {
         assert_eq!(kind_and_code(send(&nobody).await), expected);
         assert!(server.is_unasked());
     });
+}
+
+#[test]
+fn what_the_sdk_encrypts_can_be_read() {
+    // Whole blocks of the cipher, a part of one, and nothing.
+    for length in [160_000_u64, 100_007, 1, 0] {
+        let file: Vec<u8> = (0..length).map(|number| (number * number % 251) as u8).collect();
+        let mut plain = &file[..];
+        let mut encryptor = AttachmentEncryptor::new(&mut plain);
+        let mut encrypted = Vec::new();
+        encryptor.read_to_end(&mut encrypted).unwrap();
+        let mut says = to_value(encryptor.finish()).unwrap();
+        says["url"] = json!(uri());
+
+        let secret = Secret::read(&says).expect("a file that this app can read");
+        let mut decryption = Decryption::new(&secret);
+        // They come as the network brings them.
+        for piece in encrypted.chunks_mut(10_007) {
+            decryption.open(piece);
+        }
+        assert!(decryption.is_right());
+        assert_eq!(encrypted, file);
+    }
 }

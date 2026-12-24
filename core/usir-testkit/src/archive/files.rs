@@ -140,6 +140,10 @@ impl Files {
         spaces.into_values().collect()
     }
 
+    pub(super) fn of_nobody(&self) -> usize {
+        self.all.values().filter(|file| file.owner.is_none()).count()
+    }
+
     pub(super) fn copied_bytes(&self) -> u64 {
         let copies = self.all.values().filter(|file| file.is_copy());
         copies.filter_map(|file| file.size).sum()
@@ -325,6 +329,11 @@ impl FileWriter for MemoryFileWriter {
 
     async fn write(&mut self, bytes: &[u8]) -> Result<()> {
         self.check()?;
+        if lock(&self.archive).is_full {
+            self.has_ended = true;
+            let text = "archive: no space for a file";
+            return Err(UsirError::new(ErrorKind::Conflict, codes::STORAGE_FULL, text));
+        }
         lock(&self.content).extend_from_slice(bytes);
         self.size += bytes.len() as u64;
         Ok(())
@@ -366,6 +375,7 @@ impl Drop for MemoryFileWriter {
 pub(super) struct MemoryFileReader {
     content: Content,
     size: usize,
+    is_damaged: bool,
 }
 
 impl MemoryFileReader {
@@ -379,6 +389,7 @@ impl MemoryFileReader {
                 Some(_) => len,
                 None => in_whole_chunks(len),
             },
+            is_damaged: inner.damaged.contains(id),
         })
     }
 }
@@ -390,6 +401,10 @@ impl FileReader for MemoryFileReader {
     }
 
     async fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>> {
+        if self.is_damaged {
+            let text = "archive: a file is damaged";
+            return Err(UsirError::new(ErrorKind::Internal, codes::FILE_DAMAGED, text));
+        }
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.size);
         let end = start.saturating_add(len).min(self.size);
         Ok(lock(&self.content)[start..end].to_vec())

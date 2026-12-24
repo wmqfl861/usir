@@ -38,6 +38,10 @@ struct Inner {
     files_begun: u64,
     /// The files that somebody writes.
     written: HashSet<FileId>,
+    /// Test control: see [`MemoryArchive::fill_up`].
+    is_full: bool,
+    /// Test control: see [`MemoryArchive::damage_file`].
+    damaged: HashSet<FileId>,
 }
 
 impl Inner {
@@ -77,6 +81,8 @@ impl MemoryArchive {
                 fails: false,
                 files_begun: 0,
                 written: HashSet::new(),
+                is_full: false,
+                damaged: HashSet::new(),
             })),
         }
     }
@@ -85,6 +91,22 @@ impl MemoryArchive {
     /// nothing.
     pub fn fail_next_commit(&self) {
         self.lock().fails = true;
+    }
+
+    /// Test control: from now on there is no space for more of any file.
+    pub fn fill_up(&self) {
+        self.lock().is_full = true;
+    }
+
+    /// Test control: how many files there are that belong to nothing.
+    pub fn files_of_nobody(&self) -> usize {
+        self.lock().data.files.of_nobody()
+    }
+
+    /// Test control: what is on the storage is no longer what was written of
+    /// this file.
+    pub fn damage_file(&self, id: &FileId) {
+        self.lock().damaged.insert(id.clone());
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
