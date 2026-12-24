@@ -499,7 +499,7 @@ paths:
     note: App 的一版怎样发布；跑它的流水线 .github/workflows/app-release.yml 归集成值守
   - pattern: app/licenses/
     owner: wp9
-    note: Gradle 和 CocoaPods 依赖的许可证名单；生成许可页上核心库那一份的 notices.py
+    note: Gradle 和 Swift 依赖的许可证名单；生成许可页上核心库那一份的 notices.py
   # The mock core: one file per interface object, owned like the Rust file
   # of that object (core/usir-ffi/src/api/). The rest stays with usir-ffi.
   - pattern: app/lib/core_api/mock/
@@ -650,7 +650,7 @@ paths:
   - pattern: app/ios/Flutter/Constants.xcconfig
     owner: wp0
     note: 由 tools/gen_constants.py 生成
-  - pattern: app/rust_builder/ios/Core/Constants.swift
+  - pattern: app/ios/UsirCore/Constants.swift
     owner: wp0
     note: 由 tools/gen_constants.py 生成
   - pattern: app/lib/generated/usir_error_codes.g.dart

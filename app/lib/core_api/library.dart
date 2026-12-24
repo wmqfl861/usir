@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'generated/frb_generated.dart';
 
 /// Where the core library is on iOS. cargokit builds a static library and
-/// the pod UsirCore (app/rust_builder/ios/) links it into its own framework,
-/// which the notification extension uses too. So the functions are in
+/// Xcode links it into a framework of its own (app/ios/UsirCore/), which the
+/// notification extension uses too. So the functions are in
 /// `UsirCore.framework`, not in the `usir_ffi.framework` the bindings would
 /// look for.
 const iosFramework = 'UsirCore.framework/UsirCore';

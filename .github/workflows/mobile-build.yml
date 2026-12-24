@@ -29,9 +29,9 @@
 #            packages: how the phone tells of messages while the app is open,
 #            in the background and not running (tests/e2e/wp9/ios_notice.sh),
 #            the package for simulators, an unsigned release build for
-#            devices and the license check of its pods. GitHub is short of
-#            these machines at times and gives a job up that has waited 15
-#            minutes for one; ios-again then does the same steps
+#            devices and the license check of its Swift packages. GitHub is
+#            short of these machines at times and gives a job up that has
+#            waited 15 minutes for one; ios-again then does the same steps
 #   report   opens the issues: one for a commit that fails, and one for a
 #            platform that got no machine, closed when it builds again
 #
@@ -316,7 +316,6 @@ jobs:
           tools/ci/install-flutter.sh
           xcodebuild -version
           echo "xcode=$(xcodebuild -version | awk 'NR == 1 { print $2 }')" >>"$GITHUB_OUTPUT"
-          pod --version
       - id: cache
         # For each Xcode its own: the C libraries in it are built with its SDK.
         uses: actions/cache/restore@v6
@@ -329,7 +328,7 @@ jobs:
           restore-keys: mobile-ios-${{ steps.toolchains.outputs.xcode }}-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: system libraries of the core library
         if: env.PACKAGES == 'true'
-        # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
+        # Checks the frameworks that the target UsirCore of app/ios/Runner.xcodeproj links.
         working-directory: core
         run: |
           unset OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR
@@ -425,19 +424,12 @@ jobs:
         if: env.PACKAGES == 'true'
         with:
           python-version: "3.13"
-      - name: licenses of the pods
+      - name: licenses of the Swift packages
         if: env.PACKAGES == 'true'
-        # The build wrote app/ios/Podfile.lock; it is kept as an artifact.
+        # Now with those that others need in turn: Xcode has fetched them.
         run: |
           pip install -r tools/requirements.txt
-          python3 tools/ci/app_licenses.py pods app/ios/Podfile.lock
-      - uses: actions/upload-artifact@v6
-        if: env.PACKAGES == 'true'
-        with:
-          name: ios-podfile-lock
-          path: app/ios/Podfile.lock
-          if-no-files-found: ignore
-          retention-days: 14
+          python3 tools/ci/app_licenses.py swift
       - uses: actions/upload-artifact@v6
         if: env.PACKAGES == 'true'
         with:

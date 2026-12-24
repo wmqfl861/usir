@@ -34,7 +34,7 @@ pipelines:
     - app/lib/generated/usir_constants.g.dart
     - app/lib/generated/usir_error_codes.g.dart
     - app/ios/Flutter/Constants.xcconfig
-    - app/rust_builder/ios/Core/Constants.swift
+    - app/ios/UsirCore/Constants.swift
     - web/shared/constants.ts
     - web/shared/error_codes.ts
     # The Rust types of the C5 frames and their generator (WP5), which
@@ -165,7 +165,8 @@ pipelines:
     # What says which dependencies the app has, and the lists of the licenses of
     # those that do not carry their own.
     - app/pubspec.lock
-    - app/ios/Podfile*
+    - app/ios/Runner.xcodeproj/
+    - app/ios/Runner.xcworkspace/
     - app/android/
     - app/rust_builder/
     - app/licenses/

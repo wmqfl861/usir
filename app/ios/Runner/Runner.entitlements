@@ -14,7 +14,7 @@
 		<string>applinks:$(WEBSITE_DOMAIN)</string>
 	</array>
 	<!-- The files that the notification extension shares with the app:
-	     app/rust_builder/ios/Core/SharedStorage.swift. -->
+	     app/ios/UsirCore/SharedStorage.swift. -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.$(APP_ID)</string>

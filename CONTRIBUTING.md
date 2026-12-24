@@ -78,7 +78,7 @@ U社首版由多条开发线程并行开发，每条线程负责一个工作包�
 | integration | 改动 `core/`、Synapse 模块的代码（`server/synapse-modules/` 下的 `usir_synapse/` 和 `usir_synapse_dev/`）或开发环境（`tools/dev/`、`server/deploy/dev/`），或 App 对着它们走的场景：流水线跑的脚本和测试，连同它们引用的文件（`tools/ci/changes.py` 自己找出来，新加的不用登记） | 核心库连开发环境的测试（`core/*/tests/devserver.rs`）：Matrix 一致性测试和密文检查、中继、对着服务器运营者的私聊测试、跨两台服务器的社群。然后整个 App 用真实的核心库走两遍：一个人注册和使用，账号被暂停的人看得到原因（`tests/e2e/wp7/app.sh`），两个人在两台服务器上从注册走到私聊（`tests/e2e/wp8/app.sh`）。最后让一台服务器谁也不答，另一台上的成员在它的社群里照旧收发消息（`tests/e2e/wp6/owner_server_away.sh`）。它们认的是模块的行为，所以只改模块也要跑 |
 | app | 改动 `app/`，或它运行的脚本。只改 `core/` 时不跑：这里的测试都对着 Mock 核心 | 格式和静态检查；重新生成的文案类与提交的一致，两种语言的文案一致，生成的 Dart 里没有 Mock 拦不住的调用，文案里的字都在截图测试的字体里；组件测试、截图比对和场景测试 |
 | bindings | 改动 `app/`、`core/`，或它运行的脚本 | App 和核心库合在一起：重新生成的绑定与提交的一致；场景测试对着本机编出的核心库再跑一遍（`app/test/host_core/`） |
-| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、CocoaPods 和 Gradle 依赖的许可证。安卓的商店版和官网版各查一遍：闭源的库只有商店版可以有，在 `app/licenses/gradle.yaml` 的 `closed` 一格里一个一个写上全名，官网版里有了就失败 |
+| licenses | 改动 App 的依赖：`app/pubspec.lock`、`app/android/`、`app/rust_builder/`、iOS 的 Xcode 工程、Flutter 的版本，或许可证名单 `app/licenses/` | Dart、Swift 和 Gradle 依赖的许可证。安卓的商店版和官网版各查一遍：闭源的库只有商店版可以有，在 `app/licenses/gradle.yaml` 的 `closed` 一格里一个一个写上全名，官网版里有了就失败 |
 | font | 改动截图测试的字体 `app/test/fonts/` 或做字体的 `tools/fonts/` | 从固定的 Ubuntu 软件包重新做字体，和提交的比对 |
 | web | 改动 `web/`、`contracts/testvectors/links/`、`tests/e2e/wp10/browser/`，或官网的测试对照的文件（安装脚本、部署的说明、入口代理里官网的那一份） | 管理后台的网页（`web/admin/`）和官网（`web/site/`）各一个任务：先查 lockfile 里所有包的许可，再 `npm ci`（不运行安装脚本）、tsc 和 Biome、Vitest、构建。Node 的版本取各自的 `.nvmrc`。官网建好以后，在真的浏览器里跑 WP10 的 `tests/e2e/wp10/browser/site.mjs`（页面发出的请求、`/oidc` 的交还、`links/` 里网页的测试向量），不需要开发环境 |
 | tools | 改动 `tools/`、`OWNERS.yaml`、`.github/`、需求追踪表 `docs/trace/`，或者 App、核心库、目录和网页的依赖（锁文件和 `app/licenses/`） | CI 脚本和生成器的测试，需求追踪表的格式检查，依赖里没有第三方的统计和崩溃上报，actionlint |
@@ -135,7 +135,7 @@ Maven Central 有时嫌 GitHub 的运行器问得太多，回答 `429 Too Many R
 ## 许可
 
 - 每个源文件开头带 `SPDX-License-Identifier: AGPL-3.0-only`。CI 检查新增和改动的文件，JSON 和 Markdown 这类不能写注释或不是源码的文件除外。
-- App 和核心库只依赖宽松许可（Apache-2.0、MIT、BSD 这类）的第三方代码，外加按文件生效的 MPL-2.0。CI 检查 Rust、Dart、Gradle 和 CocoaPods 四类依赖，出现 GPL、AGPL 或 LGPL 的第三方代码时直接失败。闭源的组件只允许出现在 Android 的商店版里。
+- App 和核心库只依赖宽松许可（Apache-2.0、MIT、BSD 这类）的第三方代码，外加按文件生效的 MPL-2.0。CI 检查 Rust、Dart、Gradle 和 Swift 四类依赖，出现 GPL、AGPL 或 LGPL 的第三方代码时直接失败。闭源的组件只允许出现在 Android 的商店版里。
 - App 的许可页要列出用到的第三方代码。核心库的那一份在 `app/rust_builder/NOTICES`：加了、去掉了核心库的依赖，或者依赖换了许可，运行 `python3 app/licenses/notices.py` 重新生成，和 `Cargo.lock` 一起提交。只升级版本多半不用。
 - 不阅读、不参考、不复制 Element X、Element 安卓版和其他采用 GPL 类许可的 Matrix 客户端的源码。
 

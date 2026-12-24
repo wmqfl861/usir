@@ -8,6 +8,6 @@
 _frb*
 _store_dart_post_cobject
 
-# C and Swift of this pod (Core/), for the app and its notification extension.
+# The C and Swift of this directory, for the app and its notification extension.
 _usir_*
 _$s8UsirCore*

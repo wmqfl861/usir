@@ -20,7 +20,7 @@ of its own, but on 2026-12-23 it still lacked GHSA-rfgq-q3w2-pmv2 about Pillow, 
 old. GitHub answers for the packages and versions that it is asked about, so nothing here
 compares versions.
 
-Not covered: what Gradle and CocoaPods fetch for the app, because no file locks it, and the
+Not covered: what Gradle and Xcode fetch for the app, because no file locks it, and the
 system packages inside the images.
 
 .github/workflows/advisories.yml runs this every day. An advisory that an issue with the
