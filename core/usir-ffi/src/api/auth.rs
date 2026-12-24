@@ -135,6 +135,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_core::reauth;
 use usir_security::mnemonic::{self, MnemonicError, Typed};
 use usir_security::stored_key::StoredKey;
 use usir_types::UsirError;
@@ -369,15 +370,16 @@ pub struct LoginGuard {
 /// the app asks before it calls the function that starts the operation.
 #[frb(opaque)]
 pub struct Reauth {
-    #[allow(dead_code, reason = "used once WP3 implements it")]
-    core: Arc<Core>,
-    identity: LoginIdentity,
+    inner: reauth::Reauth,
 }
 
 impl Reauth {
+    pub(crate) fn new(inner: reauth::Reauth) -> Self {
+        Self { inner }
+    }
+
     fn not_yet(&self) -> UsirError {
-        let _ = &self.core;
-        UsirError::unsupported("the second verification is not implemented yet")
+        UsirError::unsupported("verifying with a login service is not implemented yet")
     }
 
     /// How the user verifies, never [`LoginIdentity::Key`]: with a code to
@@ -386,13 +388,13 @@ impl Reauth {
     /// [`Self::verify_with_service`]).
     #[frb(sync)]
     pub fn identity(&self) -> LoginIdentity {
-        self.identity.clone()
+        self.inner.identity().clone().into()
     }
 
     /// Sends a code to the address the account logs in with, as
     /// [`AuthApi::send_login_code`] does, with the same errors.
     pub async fn send_code(&self) -> Result<CodeSent, UsirError> {
-        Err(self.not_yet())
+        Ok(self.inner.send_code().await?.into())
     }
 
     /// The user typed `code`: verifies it and does what the verification is
@@ -404,8 +406,9 @@ impl Reauth {
     /// itself can fail with. In the latter case the user stays verified for
     /// 10 minutes: called again, this only tries the operation again.
     pub async fn verify_code(&self, code: String, login_guard: Option<String>) -> Result<(), UsirError> {
-        let _ = (code, login_guard);
-        Err(self.not_yet())
+        let login_guard = login_guard.map(Zeroizing::new);
+        let guard = login_guard.as_ref().map(|guard| guard.as_str());
+        self.inner.verify_code(&code, guard).await
     }
 
     /// What the user logs in to the Google or Apple account with, as
@@ -677,7 +680,7 @@ impl AuthApi {
 
     /// The account's login passphrase, as the server has it now.
     pub async fn login_guard(&self) -> Result<LoginGuard, UsirError> {
-        Err(self.not_yet())
+        Ok(self.core.logins.login_guard().await?.into())
     }
 
     /// Sets or changes the login passphrase. With the app lock on, the app
@@ -693,14 +696,14 @@ impl AuthApi {
     /// that everybody tries first, such as `12345678` or the account's own
     /// address; and with `M_FORBIDDEN` for an account that cannot have one.
     pub async fn set_login_guard(&self, passphrase: String) -> Result<Option<Reauth>, UsirError> {
-        let _ = passphrase;
-        Err(self.not_yet())
+        let passphrase = Zeroizing::new(passphrase);
+        Ok(self.core.logins.set_login_guard(passphrase).await?.map(Reauth::new))
     }
 
     /// Takes the login passphrase away, after the second verification;
     /// `None` when there was none.
     pub async fn remove_login_guard(&self) -> Result<Option<Reauth>, UsirError> {
-        Err(self.not_yet())
+        Ok(self.core.logins.remove_login_guard().await?.map(Reauth::new))
     }
 }
 

@@ -60,6 +60,7 @@ use usir_types::{
     Timestamp, UserId, UsirError,
 };
 
+use crate::b64;
 use crate::canonical_json::Value;
 use crate::contacts::{self, Contact, Declared, Fetched, Signer};
 use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey};
@@ -71,7 +72,6 @@ use crate::sealed::{self, KID_BYTES, OpenError, SealError};
 use crate::seed::IdentitySeed;
 use crate::signing::PublicKey;
 use crate::stored_key::{StoredKey, key_identity_exists};
-use crate::{b64, key_reauth};
 
 mod backup;
 mod migration;
@@ -589,16 +589,7 @@ impl IdentityProvider for DeviceIdentity {
     }
 
     async fn sign_key_reauth(&self, reauth_id: &[u8; 32], purpose: ReauthPurpose) -> Result<Json> {
-        let key = self.own_key().await?;
-        key_reauth::key_reauth(
-            &key.seed.identity_key(),
-            key.own.server_name(),
-            reauth_id,
-            purpose,
-            self.clock.now(),
-        )
-        .map(|signature| signature.to_json())
-        .map_err(|error| UsirError::internal(format!("no second-verification signature: {error}")))
+        StoredKey(self.own_key().await?).sign_reauth(reauth_id, purpose, self.clock.now())
     }
 
     async fn publish_declaration(&self) -> Result<()> {
