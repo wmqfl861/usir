@@ -26,8 +26,9 @@ rootProject.allprojects {
     }
 }
 
+// Flutter adds what compiles the Kotlin code. Its later versions do not build with a plugin that
+// names it here: https://docs.flutter.dev/release/breaking-changes/migrate-to-built-in-kotlin
 apply plugin: "com.android.library"
-apply plugin: "org.jetbrains.kotlin.android"
 
 android {
     namespace = "org.usir.rust_builder"
