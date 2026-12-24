@@ -577,15 +577,16 @@ async fn an_invitation_to_a_channel_waits_until_its_creator_is_known() {
     assert_eq!(dora.access(&c, "general"), full());
 }
 
-/// The space cannot be read yet when its status and an invitation come: the
-/// device does not know who created the space, and takes no channel for
-/// someone else's.
+/// The space cannot be read yet, not even in the device's own store, when its
+/// status and an invitation come: the engine does not know who created the
+/// space, and takes no channel for someone else's.
 #[tokio::test]
 async fn channels_stay_while_the_creator_of_their_space_is_unknown() {
     let c = Community::new("approval").await;
     let (dora, knobs) = c.flaky_member("dora").await;
     dora.engine.apply(c.here(), None).await.unwrap();
     knobs.state_unreadable.store(true, Ordering::SeqCst);
+    knobs.unreadable.lock().unwrap().insert("m.room.topic");
     c.owner.invite(&c.space, &dora.id).await.unwrap();
     c.owner.invite(c.room("general"), &dora.id).await.unwrap();
     dora.settle().await;
@@ -603,6 +604,7 @@ async fn channels_stay_while_the_creator_of_their_space_is_unknown() {
     assert_eq!(dora.rules(&c), UNSET);
 
     knobs.state_unreadable.store(false, Ordering::SeqCst);
+    knobs.unreadable.lock().unwrap().clear();
     c.write_status(&[]).await;
     dora.settle().await;
     for key in ["general", "talk"] {
@@ -664,8 +666,9 @@ async fn a_room_that_only_looks_like_a_space_is_none() {
 async fn an_open_communitys_channel_is_not_always_unencrypted() {
     let c = Community::new("open").await;
     let (bob, knobs) = c.flaky_member("bob").await;
-    knobs.creator_unknown.store(true, Ordering::SeqCst);
     c.server.force_join(&c.space, &bob.id).unwrap();
+    bob.settle().await;
+    knobs.creator_unknown.store(true, Ordering::SeqCst);
     c.reconcile_join(&bob.id);
     bob.settle().await;
     assert_eq!(bob.rules(&c), UNSET);
@@ -732,16 +735,21 @@ async fn one_channel_created_encrypted_tells_for_the_community() {
     assert_eq!(alice.rules(&c), c.encrypted_rules());
     assert_eq!(alice.client.key_rule(&news), c.encrypted_rule());
 
-    // The device keeps that when it is no longer in the channel.
-    c.service.kick(&news, &alice.id, None).await.unwrap();
+    // The device keeps that when it is no longer in the channel, and another
+    // one, which never had it, has that from the backup.
+    alice.client.leave(&news).await.unwrap();
     c.rooms.remove("news");
     c.write_status(&[]).await;
     alice.settle().await;
+    let other = alice.new_flaky_phone(&c, alice.backup().await, &Knobs::default()).await;
+    other.settle().await;
+    assert_eq!(other.client.room_creation(&news).await.unwrap(), None);
     let alice = alice.restart(&c).await;
     alice.engine.begin().await.unwrap();
-    assert!(alice.shown_encrypted(&c));
-    assert_eq!(alice.rules(&c), c.encrypted_rules());
-    assert_eq!(alice.client.key_rule(&news), None);
+    for phone in [alice, other] {
+        assert!(phone.shown_encrypted(&c));
+        assert_eq!(phone.rules(&c), c.encrypted_rules());
+    }
 }
 
 /// A rule set anew would have the user told of the same thing once more: in
