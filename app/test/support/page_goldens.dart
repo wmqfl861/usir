@@ -32,17 +32,13 @@ const largeText = 53 / 17;
 /// The largest text on Android.
 const _largeOnAndroid = 2.0;
 
+/// What a phone puts over the page: the clock at the top, and at the bottom
+/// the three buttons of Android, which are higher than anything else there.
+const _bars = FakeViewPadding(top: 24, bottom: 48);
+
 /// The pages that only have room for [_largeOnAndroid] so far. Whoever makes
 /// room for [largeText] on one takes it out.
-const _roomForAndroidOnly = {
-  'channels_news',
-  'chat_requested',
-  'compose_blocked',
-  'compose_consent',
-  'compose_too_long',
-  'connection_wrong_address',
-  'conversation_doubts',
-};
+const _roomForAndroidOnly = {'connection_wrong_address'};
 
 /// The pictures without the name of a page: it is still being loaded, or they
 /// show what several pages have in them, one below the other.
@@ -52,6 +48,15 @@ const _nameless = {
   'contact_others',
   'scroll_test_failed',
   'scroll_test_passed',
+};
+
+/// The pictures of a tab. The bar with the tabs, which is not there, is what
+/// keeps clear of the phone's buttons.
+const _tabs = {
+  'communities',
+  'communities_past',
+  'communities_read_only',
+  'messages',
 };
 
 /// What time it is in the pictures: a Wednesday afternoon, wherever the
@@ -93,7 +98,8 @@ void setUpGoldens() {
 ///   for screen readers, and the text stands out from its background;
 /// - screen readers say the name of the page when it opens;
 /// - on a small phone with the largest text, in both languages, nothing
-///   overflows, from the top of the page to its end.
+///   overflows, from the top of the page to its end, and nothing of it stays
+///   behind the clock or the phone's buttons.
 void pageGolden(
   String name, {
   required Widget Function() page,
@@ -104,6 +110,9 @@ void pageGolden(
 }) {
   Future<void> show(WidgetTester tester, Locale locale, ThemeMode mode) =>
       withClock(Clock.fixed(pictureTime), () async {
+        // The app has started long ago, so the phone also shows a page that is
+        // still loading.
+        await tester.pumpWidget(const SizedBox.shrink());
         final app = core?.call() ?? MockUsirApp();
         await tester.pumpWidget(
           UsirShell(
@@ -173,14 +182,25 @@ void pageGolden(
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = smallPhone;
+    tester.view
+      ..physicalSize = smallPhone + Offset(0, _bars.top + _bars.bottom)
+      ..padding = _bars
+      ..viewPadding = _bars;
     tester.platformDispatcher.textScaleFactorTestValue =
         _roomForAndroidOnly.contains(name) ? _largeOnAndroid : largeText;
     for (final locale in supportedLocales) {
       // Whatever overflows reports an error, which fails the test, but only
       // once it is on the screen.
       await show(tester, locale, ThemeMode.light);
-      await _readToTheEnd(tester);
+      final reason = '$name in ${locale.languageCode}';
+      expect(textsBehindBars(tester, top: _bars.top), isEmpty, reason: reason);
+      if (await _readToTheEnd(tester) && !_tabs.contains(name)) {
+        expect(
+          textsBehindBars(tester, bottom: _bars.bottom),
+          isEmpty,
+          reason: reason,
+        );
+      }
     }
   });
 }
@@ -205,14 +225,20 @@ List<ScrollableState> listsOnScreen(WidgetTester tester) {
 }
 
 /// Moves everything on the screen that scrolls up and down to its end, a
-/// piece at a time.
-Future<void> _readToTheEnd(WidgetTester tester) async {
+/// piece at a time. Says whether it got there.
+Future<bool> _readToTheEnd(WidgetTester tester) async {
   for (final list in listsOnScreen(tester)) {
     // A list only guesses how long it is, and some get longer as they are
     // read.
-    for (var i = 0; i < _mostScreens && list.mounted; i++) {
+    for (var i = 0; list.mounted; i++) {
       final position = list.position;
-      if (position.pixels >= position.maxScrollExtent) break;
+      if (position.pixels >= position.maxScrollExtent) {
+        await settle(tester);
+        if (!list.mounted || position.pixels >= position.maxScrollExtent) {
+          break;
+        }
+      }
+      if (i == _mostScreens) return false;
       position.jumpTo(
         math.min(
           position.pixels + position.viewportDimension * 0.8,
@@ -222,6 +248,7 @@ Future<void> _readToTheEnd(WidgetTester tester) async {
       await tester.pump();
     }
   }
+  return true;
 }
 
 /// How far [_readToTheEnd] reads at most.
@@ -231,8 +258,16 @@ const _mostScreens = 40;
 /// core. Unlike `pumpAndSettle` it also ends while a wheel turns, always at
 /// the same moment, so that the pictures stay the same.
 Future<void> settle(WidgetTester tester) async {
+  final binding = tester.binding;
   for (var i = 0; i < 4; i++) {
+    final waits = !binding.sendFramesToEngine;
     await tester.pump(const Duration(milliseconds: 250));
+    // A phone draws the page that comes after its start screen by itself, see
+    // [KeepStartScreen]; in a test nothing does.
+    if (waits && binding.sendFramesToEngine) {
+      binding.scheduleFrame();
+      await tester.pump();
+    }
   }
 }
 

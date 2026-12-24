@@ -16,7 +16,7 @@ use crate::codes::{
 impl Community {
     /// A key identity on the community's server, with cross-signing and its
     /// declaration. The same `seed` makes the same keys.
-    async fn key_identity(&self, seed: u64) -> Member {
+    pub(super) async fn key_identity(&self, seed: u64) -> Member {
         let client = self.server.client();
         let identity = FakeIdentity::new(
             &self.identities,
@@ -74,7 +74,7 @@ impl Community {
 
 /// `admin` has a direct chat with `user`, for the master key that they use
 /// now.
-async fn chats_with(admin: &Member, user: &UserId) {
+pub(super) async fn chats_with(admin: &Member, user: &UserId) {
     let checked = admin.identity.check_contact(user).await.unwrap();
     let registered = Registered::Key(checked.master_key.unwrap());
     admin.contacts.say(user, registered);

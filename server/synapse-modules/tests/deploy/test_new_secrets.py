@@ -7,7 +7,6 @@ ones up, is in tests/e2e/wp1/backup_restore.sh.
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import time
@@ -47,8 +46,7 @@ KEPT = {
     "secrets/synapse/pgpass",  # the same password
     "secrets/synapse/identity_key",  # the hashes of the addresses and numbers
     "secrets/synapse/evidence_key",  # the reports sealed with it
-    "secrets/synapse/sms_token",  # these three are the providers' to end
-    "secrets/push/fcm_service_account.json",
+    "secrets/synapse/sms_token",  # these two are the providers' to end
     "secrets/push/apns_key.p8",
     "secrets/push/vapid_private_key.pem",  # every phone's subscription is tied to it
 }
@@ -65,12 +63,8 @@ def secrets(home: Path) -> dict[str, bytes]:
 def test_what_is_replaced_and_what_stays(tmp_path: Path) -> None:
     """An official server, which has every secret there is. One that a later version adds
     belongs in one of the two lists."""
-    token, fcm, apns = tmp_path / "token", tmp_path / "fcm.json", tmp_path / "apns.p8"
+    token, apns = tmp_path / "token", tmp_path / "apns.p8"
     token.write_text("not-a-real-token\n", encoding="utf-8")
-    fcm.write_text(
-        json.dumps({"type": "service_account", "project_id": "example-push-1", "private_key": "x"}),
-        encoding="utf-8",
-    )
     apns.write_bytes(
         ec.generate_private_key(ec.SECP256R1()).private_bytes(
             Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
@@ -81,8 +75,7 @@ def test_what_is_replaced_and_what_stays(tmp_path: Path) -> None:
         home,
         *("--sms-url", "https://sms.example.org/v1/send", "--sms-token-file", str(token)),
         *("--directory-url", "https://directory.example.org", "--directory-admin", "yes"),
-        *("--push-domain", "push.example.org", "--push-fcm-key-file", str(fcm)),
-        *("--push-apns-key-file", str(apns)),
+        *("--push-domain", "push.example.org", "--push-apns-key-file", str(apns)),
         *("--push-apns-key-id", "ABCDE12345", "--push-apns-team-id", "TEAM567890"),
     )
     assert done.returncode == 0, done.stderr

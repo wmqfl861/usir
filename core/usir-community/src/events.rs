@@ -16,7 +16,7 @@ use usir_types::error_codes::{
     USIR_COMMUNITY_LIMIT_EXCEEDED, USIR_GOVERNANCE_COMMUNITY_BLOCKED, USIR_GOVERNANCE_SERVER_BLOCKED,
 };
 use usir_types::matrix::RoomProfile;
-use usir_types::{EventId, JoinMode, RoomId, Timestamp, UserId};
+use usir_types::{CommunityRef, EventId, JoinMode, ReportReason, RoomId, Timestamp, UserId};
 
 /// `org.usir.community`: the owner's settings.
 pub const SETTINGS: &str = "org.usir.community";
@@ -55,6 +55,12 @@ pub const APPLICATION_CLOSED: &str = "org.usir.community.application_closed";
 /// `org.usir.community.profile`: room account data of the space, how the
 /// account wants to show in the community. WP6 defines this one.
 pub const PROFILE: &str = "org.usir.community.profile";
+/// `org.usir.report`: the report of a member or a message to the owner and
+/// the admins, an encrypted to-device message (`contracts/events/report/`).
+pub const REPORT: &str = "org.usir.report";
+/// `org.usir.report.ack`: the app of one of them has it, an encrypted
+/// to-device message to the reporter.
+pub const REPORT_ACK: &str = "org.usir.report.ack";
 /// The longest reason `application_closed` carries, in characters.
 pub const MAX_CLOSING_REASON: usize = 500;
 /// The longest name of a community, of a channel and of a member in a
@@ -65,6 +71,8 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_DESCRIPTION: usize = 1000;
 /// The longest join question, in characters.
 pub const MAX_JOIN_QUESTION: usize = 500;
+/// The longest comment of a report, in characters.
+pub const MAX_COMMENT: usize = 1000;
 /// The most tags of a listing.
 pub const MAX_TAGS: usize = 5;
 /// The longest tag, in characters.
@@ -295,6 +303,38 @@ pub struct ApplicationClosed {
     pub ts: Timestamp,
     /// The reason given with a refusal or ban.
     pub reason: Option<String>,
+}
+
+/// The message that a report is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportedMessage {
+    /// The key of its channel.
+    pub channel_key: String,
+    /// The message.
+    pub event_id: EventId,
+}
+
+/// `org.usir.report`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// Chosen by the reporter's app, a UUID version 7: the same in every copy.
+    pub report_id: String,
+    /// The community.
+    pub community: CommunityRef,
+    /// The message it is about, if it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<ReportedMessage>,
+    /// The member it is about; with a message, who sent that, `None` when
+    /// nobody vouches for its sender. There is a message or a member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<UserId>,
+    /// Why.
+    pub reason: ReportReason,
+    /// What the reporter wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// When the reporter sent it the first time, by the clock of their phone.
+    pub sent: Timestamp,
 }
 
 fn version_ok(content: &Value) -> bool {
@@ -539,6 +579,97 @@ pub fn parse_application_closed(content: &Value) -> Option<ApplicationClosed> {
     })
 }
 
+/// Parses `org.usir.report`. A comment longer than the contract allows is
+/// not cut: no app of ours sends one.
+pub fn parse_report(content: &Value) -> Option<Report> {
+    if !version_ok(content) {
+        return None;
+    }
+    let community = content.get("community")?;
+    let target = content.get("target")?;
+    let message = match string(target, "event_id") {
+        Some(event_id) => Some(ReportedMessage {
+            channel_key: string(content, "channel_key").filter(|key| !key.is_empty())?,
+            event_id: EventId::new(event_id),
+        }),
+        None => None,
+    };
+    let user_id = string(target, "user_id").map(UserId::new);
+    let comment = string(content, "comment").filter(|comment| !comment.is_empty());
+    let too_long = comment.as_ref().is_some_and(|c| c.chars().count() > MAX_COMMENT);
+    if message.is_none() && user_id.is_none() || too_long {
+        return None;
+    }
+    Some(Report {
+        report_id: report_id(content)?,
+        community: CommunityRef {
+            server_name: string(community, "server_name")?,
+            space_id: RoomId::new(string(community, "space_id")?),
+        },
+        message,
+        user_id,
+        reason: enum_value(content, "reason")?,
+        comment,
+        sent: timestamp(content, "sent_ts")?,
+    })
+}
+
+/// The content of `org.usir.report` for `report`.
+pub fn report_content(report: &Report) -> Value {
+    let Report {
+        report_id,
+        community,
+        message,
+        user_id,
+        reason,
+        comment,
+        sent,
+    } = report;
+    let mut content = json!({
+        "v": 1,
+        "report_id": report_id,
+        "community": { "server_name": community.server_name, "space_id": community.space_id },
+        "target": {},
+        "reason": reason,
+        "sent_ts": sent.as_millis(),
+    });
+    if let Some(message) = message {
+        content["channel_key"] = json!(message.channel_key);
+        content["target"]["event_id"] = json!(message.event_id);
+    }
+    if let Some(user_id) = user_id {
+        content["target"]["user_id"] = json!(user_id);
+    }
+    if let Some(comment) = comment {
+        content["comment"] = json!(comment);
+    }
+    content
+}
+
+/// The report that `org.usir.report.ack` is about.
+pub fn parse_report_ack(content: &Value) -> Option<String> {
+    version_ok(content).then(|| report_id(content)).flatten()
+}
+
+/// The content of `org.usir.report.ack` for the report `report_id`.
+pub fn report_ack_content(report_id: &str) -> Value {
+    json!({ "v": 1, "report_id": report_id })
+}
+
+/// `report_id` of a report, when it is one: a UUID in lower case with its
+/// hyphens. It goes into the key of a record.
+fn report_id(content: &Value) -> Option<String> {
+    let is_id = |id: &String| {
+        let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        id.len() == 36
+            && id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => hex(b),
+            })
+    };
+    string(content, "report_id").filter(is_id)
+}
+
 /// The event an action of the reconciler followed from (`org.usir.cause` on
 /// a membership or power-level event).
 pub fn parse_cause(content: &Value) -> Option<EventId> {
@@ -640,6 +771,8 @@ mod tests {
             CHANNEL_MARKER,
             ORIGIN_FIELD,
             CAUSE_FIELD,
+            REPORT,
+            REPORT_ACK,
         ] {
             assert!(
                 name.starts_with(&format!("{}.", usir_types::constants::NAMESPACE)),
@@ -956,5 +1089,141 @@ mod tests {
             .and_then(|c| c.reason)
             .expect("a reason");
         assert_eq!(reason.chars().count(), MAX_CLOSING_REASON);
+    }
+
+    /// The examples of a schema of `contracts/events/report/`.
+    fn examples(schema: &str) -> Vec<Value> {
+        let schema: Value = serde_json::from_str(schema).expect("the schema is JSON");
+        schema["examples"].as_array().expect("examples").clone()
+    }
+
+    #[test]
+    fn a_report_reads_and_writes_the_contract_examples() {
+        let examples = examples(include_str!(
+            "../../../contracts/events/report/org.usir.report.schema.json"
+        ));
+        let [message, member] = &examples[..] else {
+            panic!("{} examples", examples.len());
+        };
+        let community = CommunityRef {
+            server_name: "hs1.usir.test".into(),
+            space_id: RoomId::new("!Hq3G0XlWb2N8pT1vYcR5kE7aJ9sD4fZ6mL0nB2xC8wQ"),
+        };
+        let report = Report {
+            report_id: "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1f".into(),
+            community,
+            message: Some(ReportedMessage {
+                channel_key: "general".into(),
+                event_id: EventId::new("$Ab3dEf6hIj9lMn2pQr5tUv8xYz1BcD4fGh7jKl0nOp3"),
+            }),
+            user_id: Some(UserId::new("@u2abcdefghijklmno:hs2.usir.test")),
+            reason: ReportReason::Spam,
+            comment: None,
+            sent: Timestamp::from_millis(1_797_465_600_000),
+        };
+        assert_eq!(parse_report(message), Some(report.clone()));
+        assert_eq!(report_content(&report), *message);
+        let member_report = parse_report(member).expect("the second example");
+        assert_eq!(member_report.message, None);
+        assert_eq!(member_report.reason, ReportReason::Impersonation);
+        assert!(member_report.comment.is_some());
+        assert_eq!(report_content(&member_report), *member);
+    }
+
+    #[test]
+    fn a_report_needs_what_it_is_about() {
+        let full = json!({
+            "v": 2, "report_id": "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1f",
+            "community": { "server_name": "hs1.usir.test", "space_id": "!s" },
+            "channel_key": "general", "target": { "event_id": "$spam", "user_id": "@eve:hs1.usir.test" },
+            "reason": "spam", "comment": "", "sent_ts": 5, "later": true,
+        });
+        let read = parse_report(&full).expect("whole");
+        assert_eq!(read.comment, None);
+        for field in [
+            "v",
+            "report_id",
+            "community",
+            "channel_key",
+            "target",
+            "reason",
+            "sent_ts",
+        ] {
+            let mut content = full.clone();
+            content.as_object_mut().expect("an object").remove(field);
+            assert_eq!(parse_report(&content), None, "without {field}");
+        }
+        let with = |field: &str, value: Value| {
+            let mut content = full.clone();
+            content[field] = value;
+            parse_report(&content)
+        };
+        // A message whose sender nobody names, and a member: the channel is
+        // one of a message.
+        let message = with("target", json!({ "event_id": "$spam" })).expect("a message");
+        assert_eq!((message.user_id, message.message.is_some()), (None, true));
+        let member = with("target", json!({ "user_id": "@eve:hs1.usir.test" })).expect("a member");
+        assert_eq!(member.message, None);
+        assert_eq!(with("target", json!({})), None);
+        assert_eq!(
+            with("reason", json!("new_reason")).map(|r| r.reason),
+            Some(ReportReason::Other)
+        );
+
+        let longest = "长".repeat(MAX_COMMENT);
+        assert_eq!(
+            with("comment", json!(longest)).and_then(|r| r.comment),
+            Some(longest.clone())
+        );
+        assert_eq!(with("comment", json!(format!("{longest}长"))), None);
+        for id in [
+            "",
+            "019B2A4E-8D2E-7B4C-A03F-6E5D4C3B2A1F",
+            "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1",
+            "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1f0",
+            "019b2a4e/8d2e-7b4c-a03f-6e5d4c3b2a1f",
+            "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1/",
+        ] {
+            assert_eq!(with("report_id", json!(id)), None, "{id}");
+        }
+    }
+
+    /// The values of `ReportReason` in `contracts/http/client-governance.yaml`.
+    #[test]
+    fn every_reason_has_its_name() {
+        let names = [
+            "spam",
+            "scam",
+            "harassment",
+            "hate",
+            "violence",
+            "sexual",
+            "minors",
+            "illegal",
+            "impersonation",
+            "other",
+        ];
+        let reasons = names.map(|name| serde_json::from_value::<ReportReason>(json!(name)).expect("a reason"));
+        for (index, (name, reason)) in names.into_iter().zip(reasons).enumerate() {
+            assert_eq!(json!(reason), json!(name));
+            assert!(!reasons[..index].contains(&reason), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_confirmation_reads_and_writes_the_contract_example() {
+        let examples = examples(include_str!(
+            "../../../contracts/events/report/org.usir.report.ack.schema.json"
+        ));
+        let id = "019b2a4e-8d2e-7b4c-a03f-6e5d4c3b2a1f";
+        assert_eq!(examples, [report_ack_content(id)]);
+        assert_eq!(parse_report_ack(&examples[0]).as_deref(), Some(id));
+        for content in [
+            json!({ "report_id": id }),
+            json!({ "v": 1 }),
+            json!({ "v": 1, "report_id": "x" }),
+        ] {
+            assert_eq!(parse_report_ack(&content), None);
+        }
     }
 }

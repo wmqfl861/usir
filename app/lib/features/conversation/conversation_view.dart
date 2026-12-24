@@ -27,6 +27,7 @@ import 'message_menu.dart';
 import 'message_row.dart';
 import 'message_texts.dart';
 import 'opened_conversation.dart';
+import 'outside.dart';
 import 'text_page.dart';
 import 'timeline.dart';
 import 'timeline_lines.dart';
@@ -47,6 +48,8 @@ class ConversationView extends StatelessWidget {
     this.onSender,
     this.whom,
     this.offersEveryone = false,
+    this.onForward,
+    this.onReport,
     this.describe = errorText,
     this.notices,
     this.above,
@@ -55,6 +58,7 @@ class ConversationView extends StatelessWidget {
     this.panel,
     this.writes = true,
     this.hint,
+    this.choosing,
   });
 
   /// Names the conversation among all of them.
@@ -83,6 +87,13 @@ class ConversationView extends StatelessWidget {
   /// Whether those who may mention everyone have a tick for it, as where all
   /// messages are announcements.
   final bool offersEveryone;
+
+  /// Lets the user send a message on to somewhere else; `null` where there is
+  /// no way to do that.
+  final Forward? onForward;
+
+  /// Lets the user report a message; `null` where there is no way to do that.
+  final void Function(BuildContext context, MessageView message)? onReport;
 
   /// What to tell the user about an error.
   final DescribeError describe;
@@ -118,6 +129,10 @@ class ConversationView extends StatelessWidget {
   /// What the field for writing says while it is empty, where what the user
   /// writes is more than a message.
   final String? hint;
+
+  /// How the user picks messages here, which is then all that they can do
+  /// with them; `null` where they do everything else.
+  final MessageChoosing? choosing;
 
   @override
   Widget build(BuildContext context) => OpenedConversation(
@@ -172,6 +187,12 @@ class _OpenedState extends State<_Opened>
   /// What the user does with a message.
   final _action = UserAction();
 
+  /// The same for what leaves the app, which can take longer.
+  final _takingOut = UserAction();
+
+  @override
+  final ValueNotifier<String?> goesOut = ValueNotifier(null);
+
   final _atEnd = ValueNotifier(true);
 
   /// The message that the user just went to, for a moment.
@@ -201,6 +222,9 @@ class _OpenedState extends State<_Opened>
   bool get showsSenders => widget.view.showsSenders;
 
   @override
+  MessageChoosing? get choosing => widget.view.choosing;
+
+  @override
   ValueChanged<MessageSender>? get onSender => switch (widget.view.onSender) {
     null => null,
     final open => (sender) => open(context, sender),
@@ -221,6 +245,18 @@ class _OpenedState extends State<_Opened>
   }
 
   @override
+  void Function(BuildContext context, MessageView message)? get onForward =>
+      switch ((widget.view.onForward, _window)) {
+        (final forward?, final window?) => (context, message) => forward(
+          context,
+          message: message,
+          messages: window,
+          host: this,
+        ),
+        _ => null,
+      };
+
+  @override
   void initState() {
     super.initState();
     _states = conversation.state().listen((state) {
@@ -231,7 +267,7 @@ class _OpenedState extends State<_Opened>
     _resumed = state == null || state == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     _composer;
-    _go(widget.view.start);
+    _open();
   }
 
   @override
@@ -263,11 +299,20 @@ class _OpenedState extends State<_Opened>
     voices.dispose();
     _window?.dispose();
     _action.dispose();
+    _takingOut.dispose();
+    goesOut.dispose();
     _atEnd.dispose();
     super.dispose();
   }
 
   // Where the user is.
+
+  /// Opens where the page is to begin. If that is a certain message, it stands
+  /// out.
+  void _open() {
+    final start = widget.view.start;
+    _go(start, mark: start is WindowStart_Message);
+  }
 
   /// Opens a window at [start] in place of the one that is there. With
   /// [mark] the message it opens at stands out for a moment.
@@ -297,21 +342,24 @@ class _OpenedState extends State<_Opened>
       _list = GlobalKey();
     });
     voices.look();
-    if (failure != null) return _tellNotThere(failure);
+    if (failure != null) {
+      final gone =
+          start is WindowStart_Message && failure.kind == ErrorKind.notFound;
+      // While there are messages, an error does not take their place.
+      if (_window != null || gone) _tellNotThere(failure);
+      // The page was to open at that one: it shows the others.
+      if (_window == null && gone) await _go(const WindowStart.firstUnread());
+      return;
+    }
     if (mark) _mark(window?.place.messageId);
   }
 
-  /// While the messages are there an error of another window does not take
-  /// their place.
-  void _tellNotThere(UsirError error) {
-    if (_window == null) return;
-    toast(
-      context,
-      error.kind == ErrorKind.notFound
-          ? ConversationLocalizations.of(context).conversationMessageGone
-          : describe(context, error),
-    );
-  }
+  void _tellNotThere(UsirError error) => toast(
+    context,
+    error.kind == ErrorKind.notFound
+        ? ConversationLocalizations.of(context).conversationMessageGone
+        : describe(context, error),
+  );
 
   void _mark(String? messageId) {
     _highlight?.cancel();
@@ -385,6 +433,8 @@ class _OpenedState extends State<_Opened>
     final choice = await chooseForMessage(
       context,
       message,
+      forwards: onForward != null,
+      reports: widget.view.onReport != null,
       more: widget.view.commands?.call(context, message) ?? const [],
     );
     if (!mounted || choice == null) return;
@@ -394,9 +444,19 @@ class _OpenedState extends State<_Opened>
         if (message.content case MessageContent_Text(:final text)) {
           await copyText(context, text);
         }
+      case MessageChoice.open:
+        await _takeOut(message, openOutside);
+      case MessageChoice.keep:
+        await _takeOut(message, keepOutside);
+      case MessageChoice.toPhotos:
+        await _takeOut(message, addToPhotos);
       case MessageChoice.quote:
         _composer.answer(message);
         _input.currentState?.focus();
+      case MessageChoice.forward:
+        onForward?.call(context, message);
+      case MessageChoice.report:
+        widget.view.onReport?.call(context, message);
       case MessageChoice.sendNow:
         sendNow(message);
       case MessageChoice.allowServer:
@@ -411,6 +471,17 @@ class _OpenedState extends State<_Opened>
   }
 
   void _do(Future<void> Function() action) => unawaited(_action.run(action));
+
+  /// One at a time, and the page says which one.
+  Future<void> _takeOut(
+    MessageView message,
+    Future<void> Function(BuildContext, Conversation, MessageView) how,
+  ) async {
+    if (_takingOut.running) return;
+    goesOut.value = message.messageId;
+    await _takingOut.run(() => how(context, conversation, message));
+    if (mounted) goesOut.value = null;
+  }
 
   @override
   void answer(MessageView message, {required bool allow}) => _do(
@@ -431,6 +502,11 @@ class _OpenedState extends State<_Opened>
   @override
   void cancelDownload(MessageView message) =>
       _do(() => conversation.cancelDownload(messageId: message.messageId));
+
+  @override
+  void openFile(MessageView message) => unawaited(
+    _takeOut(message, mayOpen(message) ? openOutside : keepOutside),
+  );
 
   @override
   void playVoice(MessageView message) =>
@@ -498,7 +574,12 @@ class _OpenedState extends State<_Opened>
                     0.3,
                     SingleChildScrollView(
                       primary: false,
-                      child: ActionProblem(action: _action, describe: describe),
+                      child: Column(
+                        children: [
+                          for (final action in [_action, _takingOut])
+                            ActionProblem(action: action, describe: describe),
+                        ],
+                      ),
                     ),
                   ),
                   if (!widget.view.writes)
@@ -549,7 +630,7 @@ class _OpenedState extends State<_Opened>
         final error => PageError(
           error: error,
           text: describe(context, error),
-          onRetry: () => _go(widget.view.start),
+          onRetry: _open,
         ),
       };
     }

@@ -6,12 +6,14 @@
 
 mod channels;
 mod choices;
+mod communities;
 mod faults;
 mod gaps;
 mod messages;
 mod moments;
 mod moving;
 mod network;
+mod nudges;
 mod origin;
 mod peers;
 mod random;

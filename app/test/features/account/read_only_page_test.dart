@@ -281,7 +281,7 @@ void main() {
       core.authApi.storedKeyError = MockSecurityErrors.keyIdentityUnreadable;
       await _open(tester, core);
       await tapOn(tester, key('readOnly.logIn'));
-      expect(find.textContaining('手机上的密钥也坏了'), findsOneWidget);
+      expect(find.textContaining('手机上的密钥坏了'), findsOneWidget);
       expect(key('readOnly.logIn'), findsNothing);
       await tapOn(tester, key('readOnly.backup'));
       expect(find.byType(KeyLogInPage), findsOneWidget);

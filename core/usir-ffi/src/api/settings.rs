@@ -46,6 +46,7 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use futures::StreamExt;
 use usir_types::UsirError;
 
 use crate::api::auth::ServerInfo;
@@ -63,8 +64,8 @@ pub struct Settings {
     /// (`ChatsApi::set_hide_ip`). Off at first.
     pub hide_ip: bool,
     /// Whether the peers of private chats may ask this account to come
-    /// online, which reaches it as a notification without any content. On at
-    /// first.
+    /// online (`ChatsApi::nudge`), which reaches it as a notification without
+    /// any content. On at first.
     pub accept_nudges: bool,
     /// Whether members of the same communities may send this account
     /// requests for a private chat; if not, this phone declines them without
@@ -205,8 +206,10 @@ impl SettingsApi {
         Err(self.not_yet())
     }
 
-    /// Sets [`Settings::accept_nudges`]. Needs the server, as it is a push
-    /// rule, too.
+    /// Sets [`Settings::accept_nudges`]. It holds on this phone at once, also
+    /// without a network. The server, which wakes the phone for the reminders
+    /// by a push rule, hears of it as soon as there is one; until then some
+    /// can still come.
     pub async fn set_accept_nudges(&self, value: bool) -> Result<(), UsirError> {
         let _ = value;
         Err(self.not_yet())
@@ -270,7 +273,8 @@ impl SettingsApi {
     /// foreground, at most every few minutes. An announcement that the user
     /// has not seen is also a notice (`NoticeKind::OperatorAnnouncement`).
     pub fn server(&self, sink: StreamSink<Option<ServerInfo>>) -> Result<(), UsirError> {
-        let _ = sink.add(None);
+        let says = self.core.online.server_info().map(|info| info.map(Into::into));
+        self.core.forward(says, sink);
         Ok(())
     }
 

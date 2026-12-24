@@ -146,12 +146,9 @@ async fn at_most_ten_are_pinned_not_counting_those_that_are_gone() {
     owner.engine.pin(&c.space, &said[0]).await.unwrap();
     assert_eq!(owner.pinned(&c).await.len(), MAX_PINNED);
 
-    // One that was deleted is an event without content, and one of another
-    // channel is not there: they leave their places.
-    let deleted = c
-        .owner
-        .send_message(c.room("announcements"), "m.room.message", json!({}));
-    let deleted = deleted.await.unwrap();
+    // One that was deleted, and one of another channel, leave their places.
+    let deleted = owner.announce(&c, "gone").await;
+    owner.client.redact(c.room("announcements"), &deleted).await.unwrap();
     let elsewhere = send_text(&owner, c.room("general"), "hi").await;
     let mut pinned = said[2..MAX_PINNED].to_vec();
     pinned.extend([deleted, elsewhere]);

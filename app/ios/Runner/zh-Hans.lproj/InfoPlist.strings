@@ -1,0 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+NSFaceIDUsageDescription = "解锁 U社，或者做只有你本人能做的事之前，用来确认是你。";
+NSLocalNetworkUsageDescription = "用来和同一个网络里的手机直接传消息：换手机时把聊天记录传给新手机，私聊的消息不用经过服务器。";

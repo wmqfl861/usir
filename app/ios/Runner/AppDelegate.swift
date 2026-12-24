@@ -14,6 +14,10 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    PhoneChannel.register(with: engineBridge.applicationRegistrar.messenger())
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    PhoneChannel.register(with: messenger)
+    SystemChannel.register(with: messenger)
+    LinksChannel.shared.register(with: messenger)
+    NetworkChannel.register(with: messenger)
   }
 }

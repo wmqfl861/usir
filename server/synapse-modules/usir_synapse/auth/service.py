@@ -816,7 +816,10 @@ class AuthService:
             fresh = api.get_qualified_user_id(regular_localpart())
             owner = await self.identities.claim(kind, digest, fresh)
         try:
-            await api.register_user(_localpart(owner))
+            # Empty name, not the account ID: Synapse falls back to the localpart only when
+            # the display name is None (handlers/register.py), and R07-30 keeps the account
+            # ID off other members' screens. A key identity starts with no name or avatar.
+            await api.register_user(_localpart(owner), displayname="")
         except BaseException as e:
             if owner == fresh:
                 # Also when the random ID is taken: it is someone else's, never log in to it.
@@ -981,7 +984,7 @@ class AuthService:
             if invite is not None:
                 await self.invites.take(invite)
             try:
-                user_id = await api.register_user(key_localpart(public_key))
+                user_id = await api.register_user(key_localpart(public_key), displayname="")
                 logger.info("registered a key identity")
             except SynapseError as e:
                 if invite is not None:

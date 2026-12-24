@@ -7,10 +7,10 @@ use std::time::Duration;
 use usir_dm::engine::ChatState;
 use usir_types::error::codes as client_codes;
 use usir_types::matrix::{MatrixGateway, Membership};
-use usir_types::{ConversationId, ErrorKind, UsirError};
+use usir_types::{ConversationId, ErrorKind, UserId, UsirError};
 
 use crate::network::{Call, Fault};
-use crate::world::{Phone, World, room_of, start, start_with};
+use crate::world::{Phone, World, room_of, said, start, start_with, talking};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -418,4 +418,73 @@ fn a_restart_at_any_moment_keeps_the_chat_whole() {
             assert!(world.peer_record(&bob, &chat).is_some());
         }
     }
+}
+
+/// The server gives most of a sync only once. Whoever keeps it for the case
+/// that the app ends in between lets go of it when the archive has it.
+#[test]
+fn a_sync_is_over_once_the_archive_has_what_it_brought() {
+    let (mut world, alice, mut bob, chat) = talking();
+    let engine = bob.engine();
+    bob.disk.set_full(true);
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    let over = world.begin(engine.synced());
+    world.pass(MINUTE);
+    assert_eq!(over.answer(), None);
+    bob.disk.set_full(false);
+    world.pass(5 * SECOND);
+    assert_eq!(over.answer(), Some(true));
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
+
+    // The app closes before there is room for it.
+    bob.disk.set_full(true);
+    world.send(&alice, &chat, "Hello?").unwrap();
+    world.sync(&bob);
+    let waits = world.begin(engine.synced());
+    assert_eq!(waits.answer(), None);
+    world.close(&mut bob);
+    assert_eq!(waits.answer(), Some(false));
+    assert!(!world.call(engine.synced()));
+}
+
+/// The sync comes in while the engine is still writing something else.
+#[test]
+fn a_sync_is_not_over_before_its_items_are_taken_in() {
+    let (mut world, alice, bob, chat) = talking();
+    world.send(&alice, &chat, "Hello").unwrap();
+    let (writing, engine) = (bob.disk.hold(), bob.engine());
+    let blocked = UserId::new("@somebody:hs1.usir.test");
+    let blocking = world.begin(async move { engine.block(blocked, None, true).await });
+    world.sync(&bob);
+    let over = world.begin(bob.engine().synced());
+    assert_eq!(over.answer(), None);
+    bob.disk.set_full(true);
+    writing.open();
+    world.run();
+    assert_eq!(blocking.answer(), Some(Ok(())));
+    assert_eq!(over.answer(), None, "there was no room for the message");
+    bob.disk.set_full(false);
+    world.pass(5 * SECOND);
+    assert_eq!(over.answer(), Some(true));
+}
+
+/// While an account moves to a phone, the phone syncs before its archive is
+/// there.
+#[test]
+fn an_engine_takes_in_what_came_before_it_ran() {
+    let (mut world, alice, mut bob, chat) = talking();
+    world.close(&mut bob);
+    let runner = world.prepare_app(&mut bob);
+    let engine = bob.engine();
+    let first = world.begin(engine.synced());
+    world.send(&alice, &chat, "Hello").unwrap();
+    world.sync(&bob);
+    let second = world.begin(engine.synced());
+    world.pass(DAY);
+    assert_eq!((first.answer(), second.answer()), (None, None));
+    world.run_app(&mut bob, runner);
+    world.run();
+    assert_eq!((first.answer(), second.answer()), (Some(true), Some(true)));
+    assert_eq!(world.messages(&bob, &chat), said(&[("alice", "Hello")]));
 }

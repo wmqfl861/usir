@@ -5,17 +5,26 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:usir_app/core_api/demo/demo_core.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_support.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/features/account/welcome_page.dart';
 import 'package:usir_app/features/common/common.dart';
+import 'package:usir_app/features/messages/chat_row.dart';
+import 'package:usir_app/features/security/locked_page.dart';
 import 'package:usir_app/shell/session_gate.dart';
 import 'package:usir_app/shell/start_up.dart';
+import 'package:usir_app/shell/system_services.dart';
+import 'package:usir_app/shell/usir_shell.dart';
 
+import '../support/fake_system.dart';
 import '../support/page_goldens.dart';
 
 const _tooNew = UsirError(
@@ -43,6 +52,76 @@ void main() {
     opening.complete(MockUsirApp());
     await tester.pumpAndSettle();
     expect(find.byType(SessionGate), findsOneWidget);
+  });
+
+  group('the start screen of the phone', () {
+    /// Whether the phone shows what the app has drawn.
+    bool isGone(WidgetTester tester) => tester.binding.sendFramesToEngine;
+
+    /// Lets [app] start until the user sees something of it.
+    Future<void> start(WidgetTester tester, Widget app) async {
+      await tester.pumpWidget(app);
+      expect(isGone(tester), isFalse);
+      // The core library takes its time.
+      await tester.pump(const Duration(seconds: 1));
+      for (var frames = 0; !isGone(tester); frames++) {
+        expect(frames, lessThan(5));
+        await tester.pump();
+      }
+    }
+
+    Widget onCore(UsirApp core) => StartUp(
+      open: () => Future.delayed(const Duration(seconds: 1), () => core),
+    );
+
+    testWidgets('stays until the chats are there', (tester) async {
+      await start(tester, onCore(demoCore(hasNews: false)));
+      expect(find.byType(ChatRow), findsWidgets);
+    });
+
+    testWidgets('stays until the way in is there', (tester) async {
+      await start(tester, onCore(MockUsirApp(phone: MockPhone())));
+      expect(find.byType(WelcomePage), findsOneWidget);
+    });
+
+    testWidgets('makes room for the lock', (tester) async {
+      final core = demoCore();
+      await core.settingsApi.setAppLock(value: true);
+      final system = FakeSystem(core)..owner = OwnerCheck.closed;
+      await start(tester, UsirShell(core: core, system: system));
+      expect(find.byType(LockedPage), findsOneWidget);
+    });
+
+    testWidgets('makes room for what went wrong', (tester) async {
+      await tester.pumpWidget(StartUp(open: () async => throw _tooNew));
+      await tester.pump();
+      expect(isGone(tester), isTrue);
+      expect(find.byType(StartUpErrorPage), findsOneWidget);
+    });
+
+    testWidgets('does not stay for ever', (tester) async {
+      await tester.pumpWidget(StartUp(open: () => Completer<UsirApp>().future));
+      await tester.pump(
+        KeepStartScreen.limit - const Duration(milliseconds: 1),
+      );
+      expect(isGone(tester), isFalse);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(isGone(tester), isTrue);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+  });
+
+  testWidgets('uses the whole screen from the start', (tester) async {
+    final asked = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        asked.add(call.method);
+        return null;
+      },
+    );
+    await tester.pumpWidget(StartUp(open: () => Completer<UsirApp>().future));
+    expect(asked, contains('SystemChrome.setEnabledSystemUIMode'));
   });
 
   testWidgets('says why it does not start, and tries again', (tester) async {

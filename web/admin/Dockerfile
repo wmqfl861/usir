@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/root/.npm \
     if [ -f /run/secrets/build_ca ]; then export npm_config_cafile=/run/secrets/build_ca; fi \
     && npm ci --ignore-scripts --no-audit --no-fund
 
-COPY shared/constants.ts shared/error_codes.ts /src/shared/
+COPY shared/constants.ts shared/error_codes.ts shared/icon.svg /src/shared/
 COPY admin/index.html admin/tsconfig.json admin/vite.config.ts ./
 COPY admin/src src
 RUN npm run build

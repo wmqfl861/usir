@@ -69,9 +69,13 @@ cmp "$releases/installed/signed-release.json" "$home/signed-release.json" ||
 [ "$(running)" = "$(number "$releases/installed")" ] || fail "another release runs than the one installed"
 pass "release $(running) runs, installed from a signed release"
 
+# Both would unpack to the very files of the signed package.
 cp -r "$releases/newer" "$work/changed"
-echo "one line more" | gzip >>"$work/changed/usir-server-$(number "$releases/newer").tar.gz"
-refused "a package that is not the signed one" "SHA-256" "$work/changed"
+package=$work/changed/usir-server-$(number "$releases/newer").tar.gz
+printf x | dd of="$package" bs=1 seek=4 conv=notrunc status=none # the time in gzip's header
+refused "a package that is not the signed one" "代码包的 SHA-256 和清单不符" "$work/changed"
+gzip </dev/null >>"$package"
+refused "a package of another size than the signed one" "代码包的大小和清单不符" "$work/changed"
 refused "a release signed with other keys" "签名核对不通过" "$releases/stranger"
 
 "$home/bin/usir-admin" upgrade --from "$releases/newer"

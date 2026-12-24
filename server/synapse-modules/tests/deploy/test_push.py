@@ -31,9 +31,9 @@ from usir_synapse.common.constants import APP_ID, PUSH_SERVICES
 
 PUSH = "push.example.org"
 VAPID = "secrets/push/vapid_private_key.pem"
-FCM = "secrets/push/fcm_service_account.json"
 APNS = "secrets/push/apns_key.p8"
 APNS_IDS = ("--push-apns-key-id", "ABCDE12345", "--push-apns-team-id", "TEAM567890")
+WEBPUSH = "usir_push_urgency.HighUrgencyWebpushPushkin"
 
 
 def pem(key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey) -> str:
@@ -56,8 +56,6 @@ def keys(tmp_path: Path) -> dict[str, Path]:
     }
     files = {
         "fcm": json.dumps(google, indent=2),
-        "fcm_one_line": json.dumps(google),
-        "fcm_client": json.dumps({"project_info": {"project_id": "example-push-1"}}, indent=2),
         "apns": pem(ec.generate_private_key(ec.SECP256R1())),
         "apns_rsa": pem(rsa.generate_private_key(65537, 2048)),
         "apns_p384": pem(ec.generate_private_key(ec.SECP384R1())),
@@ -83,18 +81,20 @@ def test_a_server_without_a_gateway_has_none_of_it(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     assert not (tmp_path / "config/push.yaml").exists()
     assert not (tmp_path / "config/usir_push_log.py").exists()
+    assert not (tmp_path / "config/usir_push_urgency.py").exists()
     site = (tmp_path / "config/push.caddy").read_text(encoding="utf-8")
     assert all(line.startswith("#") for line in site.splitlines())
     assert not list((tmp_path / "secrets/push").iterdir())
     assert env(tmp_path)["COMPOSE_PROFILES"] == "" and env(tmp_path)["USIR_PUSH_DOMAIN"] == ""
 
 
-def test_a_gateway_for_unifiedpush_alone(tmp_path: Path) -> None:
+def test_a_gateway_without_an_apple_key(tmp_path: Path) -> None:
     done = configure(tmp_path, "--push-domain", "Push.example.org")
     assert done.returncode == 0, done.stderr
+    # Both Android app IDs are web push through the same pushkin; no Apple key, no ios.
     assert apps(tmp_path) == {
         "org.usir.app.unifiedpush": {
-            "type": "webpush",
+            "type": WEBPUSH,
             "vapid_private_key": "/run/usir/vapid_private_key.pem",
             "vapid_contact_email": "postmaster@hs1.example.org",
             "allowed_endpoints": [
@@ -104,10 +104,23 @@ def test_a_gateway_for_unifiedpush_alone(tmp_path: Path) -> None:
                 "up.conversations.im",
             ],
             "ttl": 3 * 24 * 3600,
-        }
+        },
+        "org.usir.app.android": {
+            "type": WEBPUSH,
+            "vapid_private_key": "/run/usir/vapid_private_key.pem",
+            "vapid_contact_email": "postmaster@hs1.example.org",
+            "allowed_endpoints": ["fcm.googleapis.com"],
+            "ttl": 3 * 24 * 3600,
+        },
     }
     site = (tmp_path / "config/push.caddy").read_text(encoding="utf-8")
     assert site == (DEPLOY / "ingress/push.caddy").read_text(encoding="utf-8")
+    # The pushkin modules are installed next to the config, byte for byte, so the bind
+    # mounts in compose.yaml find a file (not an empty dir) and Sygnal can import them.
+    for module in ("usir_push_log.py", "usir_push_urgency.py"):
+        assert (tmp_path / "config" / module).read_text(encoding="utf-8") == (
+            DEPLOY / "push" / module
+        ).read_text(encoding="utf-8")
     # Compose reads both: which services there are, and the name for the ingress proxy.
     stored = env(tmp_path)
     assert (stored["COMPOSE_PROFILES"], stored["USIR_PUSH_DOMAIN"]) == ("push", PUSH)
@@ -128,7 +141,8 @@ def test_a_gateway_for_unifiedpush_alone(tmp_path: Path) -> None:
     before = (tmp_path / VAPID).read_bytes()
     assert configure(tmp_path).returncode == 0
     assert (tmp_path / VAPID).read_bytes() == before and set(apps(tmp_path)) == {
-        "org.usir.app.unifiedpush"
+        "org.usir.app.unifiedpush",
+        "org.usir.app.android",
     }
     (tmp_path / VAPID).unlink()
     lost = configure(tmp_path)
@@ -136,27 +150,25 @@ def test_a_gateway_for_unifiedpush_alone(tmp_path: Path) -> None:
     assert not (tmp_path / VAPID).exists()
 
 
-@pytest.mark.parametrize("google", ["fcm", "fcm_one_line"])
-def test_the_keys_of_google_and_apple(tmp_path: Path, keys: dict[str, Path], google: str) -> None:
+def test_the_android_apps_are_web_push_and_apple_needs_a_key(
+    tmp_path: Path, keys: dict[str, Path]
+) -> None:
     home = tmp_path / "home"
     options = ("--push-domain", PUSH, "--push-app-id", "org.example.my_app")
-    fcm, apns = (
-        ("--push-fcm-key-file", str(keys[google])),
-        (
-            "--push-apns-key-file",
-            str(keys["apns"]),
-        ),
-    )
-    done = configure(home, *options, *fcm, *apns, *APNS_IDS)
+    apns = ("--push-apns-key-file", str(keys["apns"]))
+    done = configure(home, *options, *apns, *APNS_IDS)
     assert done.returncode == 0, done.stderr
     configured = apps(home)
+    # Android reaches Google's push service as web push, with the gateway's own VAPID
+    # key and no Firebase; only that one endpoint.
     assert configured["org.example.my_app.android"] == {
-        "type": "gcm",
-        "api_version": "v1",
-        "project_id": "example-push-1",
-        "service_account_file": "/run/usir/fcm_service_account.json",
-        "send_badge_counts": False,
+        "type": WEBPUSH,
+        "vapid_private_key": "/run/usir/vapid_private_key.pem",
+        "vapid_contact_email": "postmaster@hs1.example.org",
+        "allowed_endpoints": ["fcm.googleapis.com"],
+        "ttl": 3 * 24 * 3600,
     }
+    assert configured["org.example.my_app.unifiedpush"]["type"] == WEBPUSH
     ios = {
         "type": "apns",
         "platform": "production",
@@ -171,30 +183,29 @@ def test_the_keys_of_google_and_apple(tmp_path: Path, keys: dict[str, Path], goo
     assert configured["org.example.my_app.ios.sandbox"] == {**ios, "platform": "sandbox"}
     assert len(configured) == 4
 
-    # The keys are files of their own, as they came, not in what everyone can read.
-    assert (home / FCM).read_bytes() == keys[google].read_bytes()
+    # The Apple key is a file of its own, as it came, not in what everyone can read.
     assert (home / APNS).read_bytes() == keys["apns"].read_bytes()
-    assert {(home / name).stat().st_mode & 0o777 for name in (FCM, APNS, VAPID)} == {0o400}
+    assert {(home / name).stat().st_mode & 0o777 for name in (APNS, VAPID)} == {0o400}
     readable = "".join(
         path.read_text(encoding="utf-8") for path in (home / ".env", *(home / "config").iterdir())
     )
     assert "PRIVATE KEY" not in readable + done.stdout + done.stderr
     assert env(home)["USIR_PUSH_APNS_KEY_ID"] == "ABCDE12345"
 
-    # Kept by the next run, one taken away by an empty value, all by an empty domain:
+    # Kept by the next run; Apple taken away by an empty key, all by an empty domain:
     # but the gateway's own key, which every phone's subscription depends on.
     assert configure(home).returncode == 0
     assert apps(home) == configured
-    assert configure(home, "--push-fcm-key-file", "").returncode == 0
-    assert "org.example.my_app.android" not in apps(home) and len(apps(home)) == 3
-    assert not (home / FCM).exists() and (home / APNS).exists()
+    assert configure(home, "--push-apns-key-file", "").returncode == 0
+    assert "org.example.my_app.ios" not in apps(home) and len(apps(home)) == 2
+    assert not (home / APNS).exists()
     vapid = (home / VAPID).read_bytes()
     assert configure(home, "--push-domain", "").returncode == 0
     assert [path.name for path in (home / "secrets/push").iterdir()] == ["vapid_private_key.pem"]
     assert not (home / "config/push.yaml").exists() and env(home)["COMPOSE_PROFILES"] == ""
     assert configure(home, "--push-domain", PUSH).returncode == 0
     assert (home / VAPID).read_bytes() == vapid
-    assert set(apps(home)) == {"org.usir.app.unifiedpush"}
+    assert set(apps(home)) == {"org.usir.app.unifiedpush", "org.usir.app.android"}
 
 
 def test_the_push_services_can_be_chosen_but_never_be_all(tmp_path: Path) -> None:
@@ -217,7 +228,6 @@ def test_the_push_services_can_be_chosen_but_never_be_all(tmp_path: Path) -> Non
         (("--push-domain", "hs1.example.org"), "--push-domain"),
         (("--push-domain", "https://push.example.org"), "--push-domain"),
         (("--push-app-id", "org.usir.app"), "--push-domain"),
-        (("--push-fcm-key-file", "/nowhere"), "--push-domain"),
         (("--push-domain", PUSH, "--push-app-id", "org.usir.*"), "--push-app-id"),
         (("--push-domain", PUSH, "--push-app-id", "usir"), "--push-app-id"),
         *(
@@ -249,9 +259,6 @@ def test_the_push_services_can_be_chosen_but_never_be_all(tmp_path: Path) -> Non
         ),
         (("--push-domain", PUSH, "--push-contact", "nobody"), "--push-contact"),
         (("--push-domain", PUSH, "--push-contact", 'a"b@example.org'), "--push-contact"),
-        (("--push-domain", PUSH, "--push-fcm-key-file", "/nowhere"), "--push-fcm-key-file"),
-        (("--push-domain", PUSH, "--push-fcm-key-file", "{fcm_client}"), "--push-fcm-key-file"),
-        (("--push-domain", PUSH, "--push-fcm-key-file", "{apns}"), "--push-fcm-key-file"),
         (("--push-domain", PUSH, "--push-apns-key-file", "{fcm}", *APNS_IDS), "--push-apns-key"),
         (("--push-domain", PUSH, "--push-apns-key-file", "{apns_rsa}", *APNS_IDS), ".p8"),
         (("--push-domain", PUSH, "--push-apns-key-file", "{apns_p384}", *APNS_IDS), ".p8"),
@@ -296,6 +303,9 @@ def test_the_gateway_runs_apart_from_the_other_services() -> None:
     assert all(volume.endswith(":ro") for volume in service["volumes"])
     assert mounts["./secrets/push"] == "/run/usir"
     assert mounts["./config/push.yaml"] == service["environment"]["SYGNAL_CONF"]
+    # The high-urgency pushkin module is loaded from the config dir.
+    assert "./config/usir_push_urgency.py:/config/usir_push_urgency.py:ro" in service["volumes"]
+    assert service["environment"]["PYTHONPATH"] == "/config"
     assert sygnal()["http"] == {"bind_addresses": ["0.0.0.0"], "port": int(port)}  # noqa: S104
     # The ingress proxy gets the name and the site.
     ingress = compose["services"]["ingress"]
@@ -371,15 +381,11 @@ failing(http.warning, "[1] Failed to dispatch notification.",
 http.warning("[2] Got notification for unknown app ID %s", "org.example.other")
 webpush.warning("webpush request failed for pushkey %s; %s responded with %d: %s",
                 "{KEY}", "push.example.net", 503, "try {ENDPOINT} later")
-logging.getLogger("sygnal.gcmpushkin").error(
-    "401 from server! Our API key is invalid? Error: %r", "UNAUTHENTICATED")
 """) == [
         "sygnal.http - WARNING - [1] Failed to dispatch notification."
         " NotificationDispatchException: 403 InvalidProviderToken",
         "sygnal.http - WARNING - [2] Got notification for unknown app ID org.example.other",
         "sygnal.webpushpushkin - WARNING - push service push.example.net answered 503",
-        "sygnal.gcmpushkin - ERROR - 401 from server! Our API key is invalid?"
-        " Error: 'UNAUTHENTICATED'",
     ]
 
 
@@ -392,7 +398,7 @@ webpush.warning("Rejecting pushkey %s; subscription is invalid on %s: %d: %s",
 webpush.warning("Rejecting pushkey; subscription info incomplete or invalid "
                 "(p256dh: %s, endpoint: %r, auth: %r)", "{KEY}", "{ENDPOINT}", None)
 webpush.error("push gateway %s is not in allowed_endpoints, blocking request", "my.example.org")
-for name in ("sygnal.gcmpushkin", "sygnal.apnspushkin"):
+for name in ("sygnal.apnspushkin",):
     logging.getLogger(name).info("Sending (attempt 0) => %s room:%s, event:%s", "{KEY}", "!r", "$e")
     logging.getLogger(name).warning("Temporary failure, will retry in 10 seconds")
 logging.getLogger("sygnal.access").info("Handled request: %s", "203.0.113.7")
@@ -404,16 +410,6 @@ http.warning("[2] Got notification for unknown app ID %s", "x\\n" * 4000)
     )
     # One line, and not as long as the request was.
     assert len(lines) == 2 and len(lines[1]) < 600
-
-
-def test_the_key_file_of_google_is_read_without_a_json_parser(keys: dict[str, Path]) -> None:
-    names = ("json_string", "fcm_project")
-    for name, project in (("fcm", "example-push-1"), ("fcm_one_line", "example-push-1")):
-        done = bash("install.sh", names, f"fcm_project '{keys[name]}'")
-        assert done.stdout == f"{project}\n", done.stderr
-    for name in ("fcm_client", "apns"):
-        done = bash("install.sh", names, f"fcm_project '{keys[name]}'")
-        assert (done.returncode, done.stdout) == (0, "")
 
 
 @pytest.mark.parametrize(

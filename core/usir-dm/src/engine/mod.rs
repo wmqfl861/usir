@@ -27,6 +27,11 @@
 //!   up under the ID of a real one. They come in any order and the server
 //!   sends each only once, so the archive keeps a half that waits. A newer
 //!   request of an account replaces its older one.
+//! - A request through the member list of a community names it. It shows with
+//!   that name when both accounts are in the community, and without it
+//!   otherwise. The user can turn such requests off
+//!   ([`COMMUNITY_REQUESTS`]): this phone then declines those from members
+//!   by itself, and does not answer the others.
 //! - A room that another account created, that a community uses, or that
 //!   somebody else is in never becomes a chat, whatever the server says, and
 //!   is not left either. A chat that is registered stays one, whatever the
@@ -36,8 +41,10 @@
 //! - Before the user answers, an account that asks does not learn when this
 //!   phone is online. Whatever it or its server does, the phone looks nothing
 //!   up and leaves no room; that of a request which a newer one replaced is
-//!   left with the answer. Only the check of who sent a request may show,
-//!   and one that fails is not repeated for long.
+//!   left with the answer. Only two things may show: the check of who sent a
+//!   request, and one that fails is not repeated for long; and a request
+//!   that this phone declines by itself, for few accounts and once for each
+//!   within a day.
 //! - The peer is registered with its master key when this phone sends or gets
 //!   the request, and the key rule of the room follows the registration, so
 //!   that room keys go to the registered peer alone. A peer record, sealed,
@@ -88,6 +95,12 @@
 //!   in all, before it goes through the server; once the peer did not answer
 //!   the next ones do not wait. When only the peer can help, its phone is
 //!   asked to say when its app opens.
+//! - A nudge asks the peer to open the app ([`Engine::nudge`]). It says
+//!   nothing, so it goes through the server whatever the settings say. It is
+//!   no message: it has no number, gets no receipt and is not tried again.
+//!   When one comes in, nothing changes here. The server wakes the phone for
+//!   it by a push rule of the account, which the engine keeps there for as
+//!   long as the user wants to be asked ([`ACCEPT_NUDGES`]).
 //! - What the user takes back is gone from this phone at once. If it may have
 //!   left, the peer's phone is told, whatever the settings say, and the
 //!   server is asked to delete every copy that this phone knows of, one that
@@ -95,9 +108,8 @@
 //!   never by the server. An account that the user blocked is told as well,
 //!   but only once. A chat that the user deletes is left when both are done.
 //!
-//! Still to come: restoring the registration from peer records, the
-//! community that a request names, files, reminders, and the block list on
-//! the server (C2 has no call for it yet).
+//! Still to come: restoring the registration from peer records, files, and
+//! the block list on the server (C2 has no call for it yet).
 
 mod calls;
 mod channels;
@@ -106,6 +118,7 @@ mod incoming;
 mod jobs;
 mod link;
 mod messages;
+mod nudges;
 mod peers;
 mod progress;
 mod recalls;
@@ -133,7 +146,7 @@ use usir_types::signaling::IncomingSignal;
 use usir_types::transport::Connector;
 use usir_types::{
     AppLifecycle, Archive, Clock, CommunityRef, Connectivity, ConversationId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, NetworkState, Result, Rng, Signaling, Timestamp, UserId, UsirError,
+    MatrixGateway, MessageId, NetworkState, PushRules, Result, Rng, Signaling, Timestamp, UserId, UsirError,
 };
 
 #[cfg(doc)]
@@ -155,12 +168,24 @@ pub use progress::{MessageProgress, Progress, WaitsFor};
 pub const NEVER_SERVER: &str = "privacy.never_use_server";
 /// The same for "hide IP".
 pub const HIDE_IP: &str = "privacy.hide_ip";
+/// The setting whether members of the same communities may send this account
+/// requests, a boolean; `true` until the user sets it. When it is off, this
+/// phone declines them by itself. Requests that name no community, as those
+/// by link or QR code, show either way.
+pub const COMMUNITY_REQUESTS: &str = "privacy.requests_from_communities";
+/// The setting whether the peers may ask this account to come online, a
+/// boolean; `true` until the user sets it. The server does the asking, by a
+/// push rule of the account that the engine writes or removes as soon as
+/// there is a network.
+pub const ACCEPT_NUDGES: &str = "privacy.accept_nudges";
 
 /// What the engine works with.
 #[derive(Clone)]
 pub struct Deps {
     /// The homeserver.
     pub matrix: Arc<dyn MatrixGateway>,
+    /// What it wakes this phone for.
+    pub push_rules: Arc<dyn PushRules>,
     /// Identities of contacts and sealed records.
     pub identity: Arc<dyn IdentityProvider>,
     /// The local archive.
@@ -324,6 +349,7 @@ enum Command {
     SendNow(ConversationId, MessageId, Reply<()>),
     Recall(ConversationId, MessageId, Reply<()>),
     MarkRead(ConversationId, Reply<()>),
+    Nudge(ConversationId, Reply<()>),
     SetNeverServer(ConversationId, Option<bool>, Reply<()>),
     SetHideIp(ConversationId, Option<bool>, Reply<()>),
     Block {
@@ -358,7 +384,7 @@ impl Drop for OpenChat {
 #[derive(Clone)]
 pub struct Engine {
     commands: mpsc::UnboundedSender<Command>,
-    syncs: mpsc::UnboundedSender<()>,
+    syncs: mpsc::UnboundedSender<oneshot::Sender<()>>,
 }
 
 impl Engine {
@@ -390,9 +416,19 @@ impl Engine {
     /// then does the engine know that a room which the device does not have
     /// is one that the account is out of, and that the list of a peer's
     /// devices is a new one.
-    pub fn synced(&self) {
-        // Without a runner there is nothing to do.
-        let _ = self.syncs.unbounded_send(());
+    ///
+    /// The future gives `true` once the archive has what this sync and those
+    /// before it brought. The server gives most of it only once, so whoever
+    /// keeps it as well, in case the app ends in between, can let go of it
+    /// then. That can take long: while the disk is full, or as long as nobody
+    /// runs the [`Runner`]. When the runner ends first, or has ended, it gives
+    /// `false`, and what was kept is still needed. Dropping it changes nothing
+    /// for the engine.
+    pub fn synced(&self) -> impl Future<Output = bool> + Send + 'static {
+        let (saved, answer) = oneshot::channel();
+        // Without a runner nobody answers.
+        let _ = self.syncs.unbounded_send(saved);
+        answer.map(|saved| saved.is_ok())
     }
 
     async fn call<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T> {
@@ -545,6 +581,25 @@ impl Engine {
             .await
     }
 
+    /// Asks the peer of an active chat to open its app: its phone shows who
+    /// asks, unless the peer turned that off, of which nobody hears. Whether
+    /// the peer is online, the call does not say either; it ends when the
+    /// server has the nudge. That goes through the server also when "never
+    /// through the server" is on, as it says nothing.
+    ///
+    /// The user can do so three times an hour for each peer. Beyond that it
+    /// fails with `RateLimited` (`USIR_DM_NUDGE_LIMIT_EXCEEDED`) and the time
+    /// after which it goes again. The server may allow fewer, and then
+    /// refuses in the same way.
+    ///
+    /// Fails as [`Engine::send`] does when no message can be sent, and with
+    /// [`codes::IDENTITY_UNCONFIRMED`], [`codes::IDENTITY_UPDATING`] or
+    /// [`codes::IDENTITY_REFUSED`]. Without a network it fails with
+    /// `Network` and is not tried again.
+    pub async fn nudge(&self, chat: &ConversationId) -> Result<()> {
+        self.call(|reply| Command::Nudge(chat.clone(), reply)).await
+    }
+
     /// The user has seen the messages of a chat: none is unread.
     pub async fn mark_read(&self, chat: &ConversationId) -> Result<()> {
         self.call(|reply| Command::MarkRead(chat.clone(), reply)).await
@@ -612,10 +667,12 @@ impl Engine {
     }
 }
 
-/// Something for every change of the default delivery settings.
+/// Something for every change of the settings that the engine goes by.
 fn settings_changes(archive: &dyn Archive) -> BoxStream<'static, ()> {
     let is_ours = |change: &ArchiveChange| match change {
-        ArchiveChange::SettingChanged { key } => key == NEVER_SERVER || key == HIDE_IP,
+        ArchiveChange::SettingChanged { key } => {
+            [NEVER_SERVER, HIDE_IP, COMMUNITY_REQUESTS, ACCEPT_NUDGES].contains(&key.as_str())
+        }
         _ => false,
     };
     let changes = archive.changes();
@@ -633,7 +690,7 @@ pub struct Runner {
     commands: mpsc::UnboundedReceiver<Command>,
     settings: Fuse<BoxStream<'static, ()>>,
     items: Fuse<BoxStream<'static, SyncItem>>,
-    syncs: mpsc::UnboundedReceiver<()>,
+    syncs: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     identity: Fuse<BoxStream<'static, IdentityEvent>>,
     signals: Fuse<BoxStream<'static, IncomingSignal>>,
     network: Fuse<BoxStream<'static, NetworkState>>,
@@ -643,7 +700,7 @@ pub struct Runner {
 }
 
 enum Input {
-    /// The default delivery settings changed.
+    /// The user changed a setting.
     Settings,
     Command(Command),
     Done(Done),
@@ -653,7 +710,8 @@ enum Input {
     /// Something happened to a channel, or a step that nobody waits for is
     /// over.
     Channel(Option<Happened>),
-    Synced,
+    /// A sync is over, and who waits until the archive has everything of it.
+    Synced(oneshot::Sender<()>),
     Network(NetworkState),
     Lifecycle(LifecycleState),
     /// A task is due, or saving is tried again.
@@ -677,7 +735,7 @@ impl Runner {
             self.jobs.extend(self.core.start_jobs().await);
             self.channels.extend(self.core.channel_steps());
             match self.next_of_concern().await {
-                Input::Settings => self.core.defaults_due = true,
+                Input::Settings => self.core.settings_due = true,
                 Input::Command(command) => self.core.on_command(command).await,
                 Input::Done(done) => self.core.on_done(done).await,
                 Input::Identity(event) => self.core.on_identity(event).await,
@@ -688,7 +746,7 @@ impl Runner {
                         self.core.on_channel(happened).await;
                     }
                 }
-                Input::Synced => self.core.on_synced().await,
+                Input::Synced(saved) => self.core.on_synced(saved).await,
                 Input::Network(state) => self.core.on_network(state),
                 Input::Lifecycle(state) => self.core.on_foreground(state == LifecycleState::Foreground),
                 Input::Due => {}
@@ -737,7 +795,7 @@ impl Runner {
             signal = self.signals.select_next_some() => Input::Signal(Box::new(signal)),
             happened = self.channels.select_next_some() => Input::Channel(happened),
             // After the items that the sync brought.
-            () = self.syncs.select_next_some() => Input::Synced,
+            saved = self.syncs.select_next_some() => Input::Synced(saved),
             state = self.network.select_next_some() => Input::Network(state),
             state = self.lifecycle.select_next_some() => Input::Lifecycle(state),
             () = due => Input::Due,

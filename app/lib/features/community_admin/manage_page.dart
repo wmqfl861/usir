@@ -9,6 +9,9 @@ import '../../shell/navigation.dart';
 import '../communities/community_value.dart';
 import '../communities/l10n/communities_localizations.dart';
 import '../communities/members_page.dart';
+import '../reports/l10n/reports_localizations.dart';
+import '../reports/received_reports_page.dart';
+import '../reports/report_values.dart';
 import 'admin_page.dart';
 import 'applications_page.dart';
 import 'bans_page.dart';
@@ -105,6 +108,7 @@ class ManagePage extends StatelessWidget {
                   WaitingPage(communityId: communityId),
                 ),
               ),
+            _reports(context),
             if (actions.contains(CommunityAction.invite))
               SectionRow(
                 key: const Key('manage.invite'),
@@ -195,6 +199,26 @@ class ManagePage extends StatelessWidget {
       ],
     );
   }
+
+  /// What members reported, with how much of it waits.
+  Widget _reports(BuildContext context) {
+    final texts = ReportsLocalizations.of(context);
+    return OpenReportsCount(
+      communityId: communityId,
+      builder: (context, count) => SectionRow(
+        key: const Key('manage.reports'),
+        title: texts.reportsReceived,
+        subtitle: texts.reportsReceivedText,
+        trailing: count == 0
+            ? null
+            : CountBadge(count: count, semanticLabel: texts.reportsToDo(count)),
+        onTap: () => openPage<void>(
+          context,
+          ReceivedReportsPage(communityId: communityId),
+        ),
+      ),
+    );
+  }
 }
 
 /// The way to the [ManagePage] from the profile of [community], with how much
@@ -221,16 +245,19 @@ class ManageRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final texts = CommunityAdminLocalizations.of(context);
-    final count = community.applications + waitingCount(community);
-    return SectionRow(
-      key: const Key('profile.manage'),
-      title: texts.adminManage,
-      trailing: count == 0
-          ? null
-          : CountBadge(count: count, semanticLabel: texts.adminToDo(count)),
-      onTap: () => _onTap(context),
-    );
-  }
+  Widget build(BuildContext context) => OpenReportsCount(
+    communityId: community.communityId,
+    builder: (context, reports) {
+      final texts = CommunityAdminLocalizations.of(context);
+      final count = community.applications + waitingCount(community) + reports;
+      return SectionRow(
+        key: const Key('profile.manage'),
+        title: texts.adminManage,
+        trailing: count == 0
+            ? null
+            : CountBadge(count: count, semanticLabel: texts.adminToDo(count)),
+        onTap: () => _onTap(context),
+      );
+    },
+  );
 }

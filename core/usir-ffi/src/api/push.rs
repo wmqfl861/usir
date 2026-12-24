@@ -44,8 +44,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use usir_core::online::Place;
 use usir_notify::push;
-use usir_types::UsirError;
+use usir_types::{RoomId, UsirError};
 
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
@@ -121,9 +122,9 @@ pub enum NoticePlace {
     },
     /// A channel of a community.
     Channel {
-        /// The community.
+        /// See `CommunityView::community_id`.
         community_id: String,
-        /// The channel.
+        /// See `ChannelView::key`.
         channel_id: String,
     },
 }
@@ -188,17 +189,31 @@ impl PushApi {
     /// Right after the app starts it waits until the core library has asked
     /// the server for what is new, a few seconds at most.
     pub async fn place_of(&self, room_id: String) -> Result<Option<NoticePlace>, UsirError> {
-        let _ = room_id;
-        // The lists of chats and communities come with WP5 and WP6.
-        Err(UsirError::unsupported("the app has no conversations yet"))
+        let place = self.core.online.place_of(&RoomId::new(room_id)).await;
+        Ok(place.map(Into::into))
     }
 
     /// The number on the app's icon: how it is now first, then every change.
     /// It counts what the app itself shows as unread in conversations that are
     /// not muted, and it is 0 without an account.
     pub fn badge(&self, sink: StreamSink<u32>) -> Result<(), UsirError> {
-        let _ = sink.add(0);
+        let unread = self.core.online.unread();
+        self.core.forward(unread, sink);
         Ok(())
+    }
+}
+
+impl From<Place> for NoticePlace {
+    fn from(place: Place) -> Self {
+        match place {
+            Place::Chat(chat) => Self::Chat {
+                chat_id: chat.into_string(),
+            },
+            Place::Channel { community, key } => Self::Channel {
+                community_id: community.id(),
+                channel_id: key,
+            },
+        }
     }
 }
 

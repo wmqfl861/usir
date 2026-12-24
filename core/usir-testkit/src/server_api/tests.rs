@@ -7,9 +7,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use usir_types::identity::{IdentityProvider as _, IdentityPublicKey, MnemonicLanguage, ReauthPurpose};
-use usir_types::matrix::{Device, Session};
-use usir_types::server_api::{CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, NewCommunity};
-use usir_types::{Clock as _, CommunityRef, JoinMode, MatrixGateway as _, RoomId};
+use usir_types::matrix::{Device, Session, StateEvent};
+use usir_types::server_api::{
+    CommunityCard, CommunityPreview, DirectoryCategory, DirectoryQuery, NewCommunity, NewReport, OperatorKind,
+    ReportOperator, ReportTarget,
+};
+use usir_types::{Clock as _, CommunityRef, JoinMode, MatrixGateway as _, ReportReason, RoomId};
 
 use super::conformance::{ServerHarness, TestKey, TokenNonce};
 use super::*;
@@ -769,5 +772,84 @@ fn files_come_in_pages_with_everybodys_usage() {
             refusal(of_the_admin.community_media(&community, None).await).1,
             M_FORBIDDEN
         );
+    });
+}
+
+fn report_of(community: &CommunityRef) -> NewReport {
+    NewReport {
+        target: ReportTarget::Community(community.clone()),
+        reason: ReportReason::Spam,
+        comment: None,
+        evidence: Vec::new(),
+        forward: true,
+    }
+}
+
+#[test]
+fn a_server_takes_twenty_reports_a_day() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let (user, server) = somebody(&h).await;
+        let (_, other) = somebody(&h).await;
+        let community = server.create_community(&open_community("a"), "request").await.unwrap();
+        let report = report_of(&community);
+        let first = server.submit_report(&report).await.unwrap();
+        h.clock.advance(MINUTE);
+        for _ in 1..20 {
+            server.submit_report(&report).await.unwrap();
+        }
+        let refused = server.submit_report(&report).await.unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.code.as_str()),
+            (ErrorKind::RateLimited, M_LIMIT_EXCEEDED)
+        );
+        let day = Duration::from_secs(24 * 60 * 60);
+        let wait = Duration::from_millis(refused.retry_after_ms.unwrap());
+        assert_eq!(wait, day - MINUTE);
+
+        // To ask who would get one is no report, and others have their own.
+        server.report_operators(&report.target, true).await.unwrap();
+        other.submit_report(&report).await.unwrap();
+        h.clock.advance(wait);
+        server.submit_report(&report).await.unwrap();
+        assert_eq!(refusal(server.submit_report(&report).await).1, M_LIMIT_EXCEEDED);
+
+        let taken = h.server.reports();
+        assert_eq!(taken.len(), 22);
+        assert_eq!(
+            (&taken[0].reporter, &taken[0].report, &taken[0].receipt),
+            (&user, &report, &first)
+        );
+        assert_ne!(taken[1].receipt.report_id, first.report_id);
+    });
+}
+
+#[test]
+fn reports_go_only_to_those_the_server_deals_with() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let client = h.server.matrix().logged_in_client("owner").await;
+        let server = h.server.api(Some(&client.session().unwrap().access_token));
+        let kinds = async |community: &CommunityRef| -> Vec<OperatorKind> {
+            let target = ReportTarget::Community(community.clone());
+            let operators: Vec<ReportOperator> = server.report_operators(&target, true).await.unwrap();
+            operators.into_iter().map(|operator| operator.kind).collect()
+        };
+        let there = community_on("b.usir.test", "!space");
+        assert_eq!(
+            kinds(&there).await,
+            [OperatorKind::OwnServer, OperatorKind::CommunityServer]
+        );
+        h.server.block_server("b.usir.test");
+        assert_eq!(kinds(&there).await, [OperatorKind::OwnServer]);
+
+        let listed = server.create_community(&open_community("a"), "request").await.unwrap();
+        let listing = json!({ "v": 1, "listed": true, "category": "games", "tags": [], "lang": "en" });
+        client.sync_once(Duration::ZERO).await.unwrap();
+        let listing = StateEvent::new("org.usir.community.listing", listing);
+        client.send_state(&listed.space_id, listing).await.unwrap();
+        assert_eq!(kinds(&listed).await, [OperatorKind::OwnServer, OperatorKind::Directory]);
+        h.server.set_info(|info| info.directory = false);
+        assert_eq!(kinds(&listed).await, [OperatorKind::OwnServer]);
     });
 }

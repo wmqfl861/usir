@@ -501,10 +501,10 @@ def test_a_text_is_given_in_both_languages(website: Website, tmp_path: Path) -> 
 
 def test_a_server_without_a_website_and_one_without_the_image(tmp_path: Path) -> None:
     without = Website(tmp_path / "a", USIR_SITE_DOMAIN="", USIR_SITE_IMAGE="").publish()
-    assert without.returncode == 2 and "--site-domain" in without.stderr
+    assert without.returncode == 2 and "usir-admin upgrade --site-domain" in without.stderr
     for image in ("usir-site:ffffffffffff", ""):
         other = Website(tmp_path / f"b{image[-1:]}", USIR_SITE_IMAGE=image).publish()
-        assert other.returncode == 1 and "install.sh" in other.stderr
+        assert other.returncode == 1 and "usir-admin upgrade" in other.stderr
 
 
 def test_the_next_run_cleans_up_after_one_that_was_cut_off(website: Website) -> None:

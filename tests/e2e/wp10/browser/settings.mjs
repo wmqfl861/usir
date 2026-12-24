@@ -42,6 +42,7 @@
 
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
+import { idle, recordRequests } from "./requests.mjs";
 import { chosenServer, newLink, openLink } from "./server.mjs";
 
 const server = chosenServer();
@@ -176,7 +177,7 @@ async function open(page, name) {
 
 /** Nothing went wrong on the page (role=alert) once it has read what it reads. */
 async function quiet(page) {
-  await page.waitForLoadState("networkidle");
+  await idle(page);
   return (await page.locator("main [role=alert]:not(.update *)").count()) === 0;
 }
 
@@ -213,14 +214,7 @@ try {
     if (m.type() === "error" && !expected) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(`pageerror ${e.message}`));
-  const requests = [];
-  page.on("request", async (r) => {
-    const url = new URL(r.url());
-    const entry = { method: r.method(), origin: url.origin, path: url.pathname, body: null };
-    if (r.method() === "PATCH") entry.body = r.postDataJSON();
-    requests.push(entry);
-    entry.authorization = (await r.allHeaders()).authorization ?? null;
-  });
+  const requests = recordRequests(page);
   const patches = () => requests.filter((r) => r.method === "PATCH");
   await openLink(page, newLink(server));
   await page.getByText("e2e 已登录").waitFor({ timeout: WAIT_MS });
@@ -295,7 +289,7 @@ try {
     .getByText(`最新的是第 ${updates.release + 1} 版（2027-01-10）`)
     .waitFor({ timeout: WAIT_MS });
   await notice.getByText("怎样升级").click();
-  const steps = notice.getByText("sudo bash install.sh");
+  const steps = notice.getByText("sudo usir-admin upgrade");
   await steps.waitFor({ timeout: WAIT_MS });
   await open(page, "公告");
   check(
@@ -337,7 +331,9 @@ try {
     (await save.isDisabled()) && patches().length === 0,
   );
   const days = before[DM_DAYS].value;
-  await row(DM_DAYS).locator("input").fill(String(days - 1));
+  await row(DM_DAYS)
+    .locator("input")
+    .fill(String(days - 1));
   await row(DM_DAYS).getByText("要过 7 天才生效").waitFor({ timeout: WAIT_MS });
   await save.click();
   await page.getByText("已经保存。改短的保存期要等几天才生效").waitFor({ timeout: WAIT_MS });
@@ -419,7 +415,7 @@ try {
   await row("governance.reports_per_day").locator("input").fill("abc");
   await row("auth.pow_difficulty_key").locator("input").fill("9");
   await page.getByRole("button", { name: "撤销改动", exact: true }).click();
-  await page.waitForLoadState("networkidle");
+  await idle(page);
   check(
     "dropped edits send nothing and leave the fields as the server has them",
     patches().length === sent &&
@@ -481,7 +477,7 @@ try {
   const more = page.getByRole("button", { name: "再读一页", exact: true });
   while ((await entry.count()) === 0 && (await more.count()) > 0) {
     await more.click();
-    await page.waitForLoadState("networkidle");
+    await idle(page);
   }
   await entry.locator(".meta strong", { hasText: "可以用" }).waitFor({ timeout: WAIT_MS });
   check(
@@ -597,6 +593,7 @@ try {
   );
 
   // -- what the page did not do ------------------------------------------------------
+  await idle(page);
   check(
     `every change sent names only the tunable that changed (${patches().length} sent)`,
     patches().length === 6 &&

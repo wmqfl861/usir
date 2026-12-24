@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use usir_core::account::{LoginIdentity, Phase, Reason, State};
 use usir_core::login::{CodeSent, HumanCheck, LoginOutcome};
 use usir_core::online;
-use usir_types::{Clock, server_api};
+use usir_types::{Clock, identity, server_api};
 
 use crate::api::app::{Connection, NewPhone, SessionPhase, SessionReason, SessionState};
 use crate::api::auth;
@@ -154,6 +154,15 @@ impl From<LoginIdentity> for auth::LoginIdentity {
     }
 }
 
+impl From<auth::MnemonicLanguage> for identity::MnemonicLanguage {
+    fn from(language: auth::MnemonicLanguage) -> Self {
+        match language {
+            auth::MnemonicLanguage::English => Self::English,
+            auth::MnemonicLanguage::ChineseSimplified => Self::ChineseSimplified,
+        }
+    }
+}
+
 impl From<CodeSent> for auth::CodeSent {
     fn from(sent: CodeSent) -> Self {
         let ms = |duration: Duration| u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
@@ -230,13 +239,15 @@ pub(crate) mod tests {
     use usir_testkit::server_api::{FakeServer, FakeServers};
     use usir_types::error_codes::{USIR_AUTH_CODE_INVALID, USIR_AUTH_TAKEOVER_NOT_FOUND};
     use usir_types::push::codes::SERVICE_NOT_SUPPORTED;
-    use usir_types::{Clock, ErrorKind, Timestamp};
+    use usir_types::{Clock, ErrorKind, JoinMode, Timestamp};
 
     use super::*;
     use crate::api::app::{AppConfig, HostServices, NetworkKind};
     use crate::api::auth::AuthApi;
-    use crate::api::push::{PushApi, PushTarget};
+    use crate::api::push::{NoticePlace, PushApi, PushTarget};
     use crate::core::Core;
+
+    mod keys;
 
     const SERVER: &str = "fake.usir.test";
 
@@ -426,6 +437,41 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_notice_leads_to_a_channel() {
+        let world = World::new();
+        let phone = world.phone().await;
+        let push = PushApi::new(phone.core.clone());
+        phone.log_in(&world, "alice@mail.test").await;
+        let new = server_api::NewCommunity {
+            name: "Book club".to_owned(),
+            description: None,
+            avatar: None,
+            join_mode: JoinMode::Open,
+            retention_days: None,
+        };
+        let created = phone.core.online.with(|modules| async move {
+            let engine = modules.communities.engine().await;
+            let (community, _) = engine.create(new).await?;
+            for _ in 0..2000 {
+                let view = engine.view(&community.space_id).unwrap();
+                let mut channels = view.channels.into_iter();
+                if let Some(channel) = channels.find(|channel| channel.key == "general") {
+                    return Ok((community.id(), channel.room.unwrap()));
+                }
+                SystemClock.sleep(Duration::from_millis(5)).await;
+            }
+            panic!("the channels do not show");
+        });
+        let (community_id, room) = created.await.unwrap();
+        let place = push.place_of(room.into_string()).await.unwrap();
+        let channel = NoticePlace::Channel {
+            community_id,
+            channel_id: "general".to_owned(),
+        };
+        assert_eq!(place, Some(channel));
+    }
+
+    #[tokio::test]
     async fn a_puzzle_is_a_task() {
         let world = World::new();
         let phone = world.phone().await;
@@ -491,7 +537,7 @@ pub(crate) mod tests {
         assert_eq!(info.login_methods.len(), 5);
         assert_eq!(
             (info.retention.private_days, info.limits.members),
-            (Some(30), Some(5000))
+            (Some(3), Some(5000))
         );
         assert_eq!(info.relay_max_file_bytes, None);
         assert_eq!(

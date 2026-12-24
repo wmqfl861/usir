@@ -251,7 +251,7 @@ def first_answer(path: str, domain: str) -> tuple[int, Any] | None:
                 False,
                 f"没有 {domain} 的证书，Let's Encrypt 没有签发：{refused[0]}\n"
                 f"      {refused[1]}。\n"
-                "      改好后再运行一次 install.sh，它会马上重新申请",
+                "      改好后运行 sudo usir-admin upgrade，它会马上重新申请",
             )
         return None
 
@@ -406,7 +406,7 @@ def release_check(settings: dict[str, Any]) -> None:
         return
     what = "有安全更新" if latest.security > own.release else "有新版本"
     newest = f"第 {latest.release} 版（{latest.date}）"
-    mention(f"{what}：{newest}，这台是{here}。升级：再运行一次 install.sh")
+    mention(f"{what}：{newest}，这台是{here}。升级：sudo usir-admin upgrade")
 
 
 # ---- the push gateway -----------------------------------------------------------------

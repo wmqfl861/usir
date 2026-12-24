@@ -610,4 +610,8 @@ class SecurityLocalizationsZh extends SecurityLocalizations {
 
   @override
   String get securityAlertRecovery => '没有恢复密钥，手机丢了就找不回记录';
+
+  @override
+  String get securityAppLockTextAndroid =>
+      '每次打开 App，先用指纹、面容或者锁屏密码解锁。安卓 12 和更早的手机，开了它就不能截屏。';
 }

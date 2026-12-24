@@ -7,6 +7,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/auth.dart';
 import 'package:usir_app/core_api/generated/api/backup.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/security.dart';
@@ -212,6 +213,15 @@ void main() {
     expect(file.info().canLogIn, isTrue);
     expect(file.info().origin, BackupOrigin.unknown);
     expect((await _open(core, path: '/tmp/key')).info().keyFile, isTrue);
+    await core.auth().createKeyIdentity(
+      server: 'usir.test',
+      language: MnemonicLanguage.english,
+    );
+    await expectLater(
+      file.logIn(),
+      _throwsUsir('USIR_SECURITY_KEY_IDENTITY_EXISTS', ErrorKind.conflict),
+    );
+    await core.auth().discardKeyIdentity();
     await file.logIn();
     expect(core.session.value.userId, userId);
     // The same object now offers to import the rest.
@@ -254,6 +264,13 @@ void main() {
     await own.logIn();
     expect(phone.session.value.phase, SessionPhase.signedIn);
     expect(phone.session.value.userId, userId);
+
+    // Nor does it matter what became of the messages, unless a newer app
+    // can still read them.
+    phone.endSession(SessionReason.archiveTooNew);
+    expect(own.info().canLogIn, isFalse);
+    phone.endSession(SessionReason.archiveDamaged);
+    expect(own.info().canLogIn, isTrue);
   });
 
   test('a read-only archive shows what is in the file', () async {

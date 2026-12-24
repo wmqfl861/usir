@@ -93,8 +93,10 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("identity", "record_key/", false),
     record("identity", "root/", true),
     record("identity", "scan/", true),
+    record("identity", "set_up", false),
     // The direct chats (WP5).
     record("dm", "block/", true),
+    record("dm", "declined/", false),
     record("dm", "delivery/", true),
     record("dm", "in/", true),
     record("dm", "invite/", true),
@@ -107,6 +109,8 @@ pub const RECORD_KINDS: &[RecordKind] = &[
     record("community", "device/", false),
     record("community", "report/", true),
     record("community", "space/", true),
+    // The account's server (WP3).
+    record("server", "info", false),
 ];
 
 /// The row of [`RECORD_KINDS`] for the record `key` of `module`.

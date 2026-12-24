@@ -49,10 +49,13 @@ pub(crate) fn client(waiting: Arc<Waiting>) -> Result<reqwest::Client> {
         .map_err(|_| UsirError::internal("http: no client"))
 }
 
+/// What keeps others out of the connection is as in the SDK's own client
+/// (`HttpSettings::make_client`): at least TLS 1.2, certificates always
+/// checked, redirects as reqwest follows them. This one does not come from
+/// that one, so compare the two whenever matrix-sdk is upgraded.
 fn builder(waiting: Arc<Waiting>, ask_after: Duration, say_within: Duration) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent("usir")
-        // As the SDK's own client.
         .min_tls_version(tls::Version::TLS_1_2)
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(IDLE_TIMEOUT)
@@ -209,6 +212,16 @@ mod tests {
     async fn ask(client: &reqwest::Client, server: &Homeserver) -> reqwest::Result<u16> {
         let answer = client.get(&server.url).send().await?;
         Ok(answer.status().as_u16())
+    }
+
+    /// reqwest names what is not as it is by default.
+    #[test]
+    fn nobody_gets_into_the_connection() {
+        let settings = format!("{:?}", builder(Arc::default(), ASK_AFTER, SAY_WITHIN));
+        assert!(settings.contains("tls_version_min: Version(Tls1_2)"), "{settings}");
+        for looser in ["danger", "tls_version_max", "redirect_policy", "proxies"] {
+            assert!(!settings.contains(looser), "{settings}");
+        }
     }
 
     #[tokio::test]

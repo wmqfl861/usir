@@ -12,6 +12,8 @@ import 'package:usir_app/features/me/own_announcements_page.dart';
 import 'package:usir_app/features/messages/notices_page.dart';
 import 'package:usir_app/features/messages/private_chat_page.dart';
 import 'package:usir_app/features/messages/request_page.dart';
+import 'package:usir_app/features/reports/received_reports_page.dart';
+import 'package:usir_app/features/reports/sent_reports_page.dart';
 
 import '../../support/page_goldens.dart';
 import 'pages.dart';
@@ -42,16 +44,18 @@ void main() {
     expect(key('alert.identityChanged'), findsOneWidget);
   });
 
-  testWidgets('opens the applications and the announcements', (tester) async {
+  testWidgets('opens the lists that the others are about', (tester) async {
     final core = demoCore();
     await pumpPage(tester, core, const NoticesPage());
     for (final (kind, page) in [
       (NoticeKind.joinRequest, ApplicationsPage),
       (NoticeKind.operatorAnnouncement, OwnAnnouncementsPage),
+      (NoticeKind.report, ReceivedReportsPage),
+      (NoticeKind.reportUnanswered, SentReportsPage),
     ]) {
       final notice = core.noticeList.value.firstWhere((n) => n.kind == kind);
       await tapOn(tester, key('notice.${notice.id}'));
-      expect(find.byType(page), findsOneWidget);
+      expect(find.byType(page), findsOneWidget, reason: kind.name);
       await goBack(tester);
     }
   });

@@ -39,6 +39,7 @@ from devenv import (
     HS1,
     HS2,
     HS3,
+    SWEEP_TRIES,
     Results,
     admin_session,
     arrives,
@@ -64,6 +65,7 @@ from devenv import (
     register,
     req,
     send,
+    sweeps,
     third_server,
     undone_because,
     visible,
@@ -242,9 +244,10 @@ answer = ingress("hs1.usir.test", "GET", "/_matrix/key/v2/server", {})
 check("ingress: hs1's signing keys stay available", answer[0] == 200, answer)
 
 # The sweep: alice leaves what is not hers, hs2's users are removed from what is.
-seen = membership_becomes(HS1, alice, there, alice_id, "leave")
+swept = functools.partial(membership_becomes, HS1, alice, want="leave", tries=SWEEP_TRIES)
+seen = swept(there, alice_id)
 check("sweep: alice leaves the room created on hs2", seen == "leave", seen)
-seen = [membership_becomes(HS1, alice, room, alice_id, "leave") for room in (dm, from_bob)]
+seen = [swept(room, alice_id) for room in (dm, from_bob)]
 check(
     "sweep: alice leaves her private chats with bob, whoever started them",
     seen == ["leave", "leave"],
@@ -252,13 +255,13 @@ check(
 )
 seen = [undone_because(HS1, alice, room, alice_id) for room in (there, dm, from_bob)]
 check("sweep: the events tell her that it is the block", seen == [REFUSED[1]] * 3, seen)
-seen = [membership_becomes(HS1, alice, room, bob_id, "leave") for room in (space, chat)]
+seen = [swept(room, bob_id) for room in (space, chat)]
 check(
     "sweep: bob is removed from alice's community and its chat channel",
     seen == ["leave", "leave"],
     seen,
 )
-seen = [membership_becomes(HS1, alice, closed, user, "leave") for user in (applicant_id, guest_id)]
+seen = [swept(closed, user) for user in (applicant_id, guest_id)]
 check("sweep: so are who applied and who was invited", seen == ["leave", "leave"], seen)
 removal, in_chat = (member_event(HS1, alice, room, bob_id) for room in (space, chat))
 check(
@@ -266,6 +269,14 @@ check(
     removal["sender"] == in_chat["sender"] == SERVICE
     and in_chat["content"].get("org.usir.cause") == {"v": 1, "event_id": removal["event_id"]},
     (removal["sender"], in_chat["sender"]),
+)
+# Who stays shows once it is through. Earlier runs leave rooms behind, so the counts are at
+# least this run's.
+counts = sweeps("hs1", started)
+check(
+    "sweep: hs1 gets through all its rooms without a failure",
+    counts and counts[0][0] >= 3 and counts[0][1] >= 3 and counts[0][2] == 0,
+    counts,
 )
 seen = [membership(HS1, alice, room, alice_id) for room in (space, chat, closed)]
 check("sweep: alice stays in her communities", seen == ["join"] * 3, seen)
@@ -456,19 +467,11 @@ check(
         logs("hs2", unblocked),
     ),
 )
-# Earlier runs leave rooms behind, so the counts are at least this run's.
-sweeps = re.findall(
-    r"block sweep: left (\d+) rooms, removed (\d+) members of communities here, (\d+) failures",
-    log,
-)
+seen = re.findall(r"block sweep:.*", log)
 check(
     "hs1 logs the sweep with counts only",
-    sweeps
-    and int(sweeps[0][0]) >= 2
-    and int(sweeps[0][1]) >= 3
-    and int(sweeps[0][2]) == 0
-    and not re.search(r"block sweep:.*[!@]", log),
-    sweeps,
+    seen and not any(re.search(r"[!@]", line) for line in seen),
+    seen,
 )
 check(
     "no module errors on hs1",

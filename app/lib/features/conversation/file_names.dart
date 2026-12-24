@@ -94,14 +94,18 @@ String cutFileName(String name, int length) {
 
 /// The [name] of a file on one line, or words for one without a name.
 String fileName(BuildContext context, String? name) {
-  final line = nameLine(name, length: 1 << 20);
+  final line = _wholeLine(name);
   return line == null
       ? ConversationLocalizations.of(context).conversationFileNameless
       : cutFileName(line, maxFileName);
 }
 
+String? _wholeLine(String? name) => nameLine(name, length: 1 << 20);
+
+/// What the file [name] is, going by the name that the user sees and the
+/// phone gets.
 String _ending(String? name) =>
-    (name ?? '').split('.').last.trim().toLowerCase();
+    (_wholeLine(name) ?? '').split('.').last.toLowerCase();
 
 /// Whether the file [name] is, by its ending, a picture that the core library
 /// can read, and so take out of it where and when it was taken
@@ -117,6 +121,12 @@ bool mayTellWhere(String name) => const {
   'dng', 'raw', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'rw2', 'raf', //
   'mov', 'mp4', 'm4v', '3gp', '3g2',
 }.contains(_ending(name));
+
+/// Whether the file [name] installs an app on Android, by its ending. One that
+/// came with a message would get in on the trust that the user has in this
+/// app, while whoever sent it made it.
+bool isInstaller(String? name) =>
+    const {'apk', 'apks', 'apkm', 'xapk'}.contains(_ending(name));
 
 /// A picture of what the file [name] is, by its ending: that is what decides
 /// how the phone opens it.

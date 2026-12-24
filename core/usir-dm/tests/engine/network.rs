@@ -28,15 +28,17 @@ use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, Member, RoomEvent, Session, StateEvent,
     SyncItem, TimelineGap, ToDeviceReport, codes,
 };
+use usir_types::push::{PushRule, PushRuleKind};
 use usir_types::{
     Archive, BoxStream, ConversationId, DeviceId, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey,
-    MatrixGateway, MessageId, Result, RoomId, UserId, UsirError,
+    MatrixGateway, MessageId, PushRules, Result, RoomCreation, RoomId, UserId, UsirError,
 };
 
 /// The calls of the engine that ask the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Call {
     CheckContact,
+    CompleteMembers,
     CreateRoom,
     Devices,
     Event,
@@ -44,10 +46,20 @@ pub enum Call {
     Join,
     Kick,
     Leave,
+    Nudge,
+    ReadPushRule,
     Redact,
+    RemovePushRule,
     SendMessage,
     SendToDevice,
+    WritePushRule,
     WriteRecord,
+}
+
+impl Call {
+    fn is_about_push_rules(self) -> bool {
+        matches!(self, Self::ReadPushRule | Self::RemovePushRule | Self::WritePushRule)
+    }
 }
 
 /// What happens to a call.
@@ -158,8 +170,11 @@ pub struct Network {
     online: AtomicBool,
     /// The device cannot read what it stored about rooms.
     unreadable: AtomicBool,
+    /// The server gives the member list of a room to anyone.
+    public_lists: AtomicBool,
     faults: Mutex<BTreeMap<Call, VecDeque<Fault>>>,
     calls: Mutex<Vec<Call>>,
+    push_rule_calls: Mutex<Vec<Call>>,
     listeners: Mutex<Vec<mpsc::UnboundedSender<SyncItem>>>,
     other_room: Mutex<Option<RoomId>>,
     other_creator: Mutex<Option<UserId>>,
@@ -175,6 +190,7 @@ pub struct Network {
     to_devices: Mutex<Vec<(String, Value)>>,
     /// The messages that it gave to the server, with their rooms.
     posts: Mutex<Vec<(RoomId, MessageId)>>,
+    nudges: Mutex<Vec<RoomId>>,
     /// The copies that the server took of them, whatever it answered.
     copies: Arc<Mutex<Vec<(RoomId, MessageId, EventId)>>>,
 }
@@ -190,8 +206,10 @@ impl Network {
             identity,
             online: AtomicBool::new(true),
             unreadable: AtomicBool::new(false),
+            public_lists: AtomicBool::new(false),
             faults: Mutex::default(),
             calls: Mutex::default(),
+            push_rule_calls: Mutex::default(),
             listeners: Mutex::default(),
             other_room: Mutex::default(),
             other_creator: Mutex::default(),
@@ -202,6 +220,7 @@ impl Network {
             in_rooms: Mutex::default(),
             to_devices: Mutex::default(),
             posts: Mutex::default(),
+            nudges: Mutex::default(),
             copies: Arc::default(),
         }
     }
@@ -263,6 +282,12 @@ impl Network {
         std::mem::take(&mut *lock(&self.posts))
     }
 
+    /// The rooms that the engine wanted to nudge somebody in, since the last
+    /// time.
+    pub fn take_nudges(&self) -> Vec<RoomId> {
+        std::mem::take(&mut *lock(&self.nudges))
+    }
+
     /// The copies of the messages of this phone in `room` that the server
     /// took since the phone is there.
     pub fn copies_in(&self, room: &RoomId) -> Vec<(MessageId, EventId)> {
@@ -287,6 +312,12 @@ impl Network {
     /// `syncs` of its syncs are over.
     pub fn list_late(&self, device: DeviceKey, syncs: usize) {
         lock(&self.unlisted).insert(device, syncs);
+    }
+
+    /// From now on the server gives the member list of a room also to an
+    /// account that is not in it.
+    pub fn publish_lists(&self) {
+        self.public_lists.store(true, Ordering::Relaxed);
     }
 
     /// Whether the device cannot read what it stored about rooms.
@@ -356,9 +387,15 @@ impl Network {
         lock(&self.faults).clear();
     }
 
-    /// The calls since the last time, in order.
+    /// The calls since the last time, in order, but for those about push
+    /// rules: the engine has some whenever the app opens.
     pub fn take_calls(&self) -> Vec<Call> {
         std::mem::take(&mut *lock(&self.calls))
+    }
+
+    /// Those about push rules.
+    pub fn take_push_rule_calls(&self) -> Vec<Call> {
+        std::mem::take(&mut *lock(&self.push_rule_calls))
     }
 
     /// How many calls [`Network::take_calls`] would give.
@@ -374,16 +411,20 @@ impl Network {
     }
 
     async fn pass<T>(&self, call: Call, step: impl Future<Output = Result<T>>) -> Result<T> {
-        lock(&self.calls).push(call);
+        let calls = if call.is_about_push_rules() {
+            &self.push_rule_calls
+        } else {
+            &self.calls
+        };
+        lock(calls).push(call);
         let fault = lock(&self.faults).get_mut(&call).and_then(VecDeque::pop_front);
         if let Some(Fault::Held(gate)) = &fault {
             gate.pass().await;
         }
         if !self.is_online() {
-            let code = if call == Call::SendMessage {
-                codes::NOT_SENT
-            } else {
-                "TEST_OFFLINE"
+            let code = match call {
+                Call::SendMessage | Call::Nudge => codes::NOT_SENT,
+                _ => "TEST_OFFLINE",
             };
             return Err(UsirError::new(ErrorKind::Network, code, "offline"));
         }
@@ -493,6 +534,12 @@ impl MatrixGateway for Network {
         self.pass(Call::Redact, self.matrix.redact(room, event)).await
     }
 
+    async fn nudge(&self, room: &RoomId) -> Result<()> {
+        self.require_known(room)?;
+        lock(&self.nudges).push(room.clone());
+        self.pass(Call::Nudge, self.matrix.nudge(room)).await
+    }
+
     async fn event(&self, room: &RoomId, event: &EventId) -> Result<RoomEvent> {
         self.require_known(room)?;
         let found = self.pass(Call::Event, self.matrix.event(room, event)).await?;
@@ -510,6 +557,18 @@ impl MatrixGateway for Network {
         let events = page.events.into_iter();
         page.events = events.filter_map(|event| mail.deliver(event)).collect();
         Ok(page)
+    }
+
+    async fn complete_members(&self, room: &RoomId) -> Result<Vec<Member>> {
+        let list = async {
+            match self.matrix.complete_members(room).await {
+                Err(error) if error.kind == ErrorKind::Forbidden && self.public_lists.load(Ordering::Relaxed) => {
+                    self.matrix.members(room).await
+                }
+                answer => answer,
+            }
+        };
+        self.pass(Call::CompleteMembers, list).await
     }
 
     async fn set_room_account_data(&self, room: &RoomId, event_type: &str, content: Value) -> Result<()> {
@@ -542,6 +601,10 @@ impl MatrixGateway for Network {
             Some(user) => Ok(Some(user)),
             None => self.matrix.room_creator(room).await,
         }
+    }
+
+    async fn room_creation(&self, room: &RoomId) -> Result<Option<RoomCreation>> {
+        self.matrix.room_creation(room).await
     }
 
     async fn members(&self, room: &RoomId) -> Result<Vec<Member>> {
@@ -621,6 +684,22 @@ impl MatrixGateway for Network {
 
     async fn set_profile_field(&self, _: &str, _: Option<Value>) -> Result<()> {
         unused()
+    }
+}
+
+#[async_trait]
+impl PushRules for Network {
+    async fn push_rule(&self, kind: PushRuleKind, id: &str) -> Result<Option<PushRule>> {
+        self.pass(Call::ReadPushRule, self.matrix.push_rule(kind, id)).await
+    }
+
+    async fn set_push_rule(&self, rule: &PushRule) -> Result<()> {
+        self.pass(Call::WritePushRule, self.matrix.set_push_rule(rule)).await
+    }
+
+    async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()> {
+        self.pass(Call::RemovePushRule, self.matrix.remove_push_rule(kind, id))
+            .await
     }
 }
 

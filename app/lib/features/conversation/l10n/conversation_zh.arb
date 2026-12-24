@@ -862,6 +862,60 @@
   "@conversationQuote": {
     "description": "Entry of the menu of a message: answer it."
   },
+  "conversationForward": "转发",
+  "@conversationForward": {
+    "description": "What the user can do with a message: send its content on to another private chat or channel. Also the title of the page where they choose where to, and the button that sends it."
+  },
+  "conversationOpen": "用别的 App 打开",
+  "@conversationOpen": {
+    "description": "Opens the file of a message in the app that the phone has for it. In the menu, and beside a file."
+  },
+  "conversationSave": "另存到手机",
+  "@conversationSave": {
+    "description": "Lets the user keep a copy of a file outside of the app, in the dialog of the phone. In the menu, beside a group file and on a button."
+  },
+  "conversationSaved": "已经另存到手机",
+  "@conversationSaved": {
+    "description": "Shown for a moment after conversationSave."
+  },
+  "conversationOpensNowhere": "没有能打开它的 App",
+  "@conversationOpensNowhere": {
+    "description": "Title of the question after conversationOpen when nothing on the phone opens the file."
+  },
+  "conversationOpensNowhereText": "手机上没有能打开这个文件的 App。可以先另存到手机，装好以后再打开。",
+  "@conversationOpensNowhereText": {
+    "description": "Explains conversationOpensNowhere. The button is conversationSave."
+  },
+  "conversationToPhotos": "存进相册",
+  "@conversationToPhotos": {
+    "description": "Adds a picture to the photos on the phone. In the menu, and on the page that shows the picture."
+  },
+  "conversationInPhotos": "已经存进相册",
+  "@conversationInPhotos": {
+    "description": "Shown for a moment after conversationToPhotos."
+  },
+  "conversationPhotoName": "U社 {time}",
+  "@conversationPhotoName": {
+    "description": "Name of a picture in the photos on the phone, for one that came without a name. The time is when it was sent.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026-07-01 14.20.05"
+      }
+    }
+  },
+  "conversationNotInPhotos": "没有存进相册",
+  "@conversationNotInPhotos": {
+    "description": "Title of the message when conversationToPhotos did not work."
+  },
+  "conversationPhotosClosed": "手机不让 U社往相册里加图片。在手机的设置里允许以后，再存一次。",
+  "@conversationPhotosClosed": {
+    "description": "Explains conversationNotInPhotos when the user has not given the permission. The button opens the settings."
+  },
+  "conversationPhotoUnknown": "手机认不出这张图片的格式。",
+  "@conversationPhotoUnknown": {
+    "description": "Explains conversationNotInPhotos when the phone cannot read the picture."
+  },
   "conversationRecall": "撤回",
   "@conversationRecall": {
     "description": "Entry of the menu of an own message, and the button that confirms it."

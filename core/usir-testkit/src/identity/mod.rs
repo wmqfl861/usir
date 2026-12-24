@@ -99,8 +99,11 @@ use std::hash::{DefaultHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
+use ed25519_dalek::{Signature, VerifyingKey};
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use usir_types::canonical_json;
 use usir_types::crypto::{RecoveryPassphrase, RecoverySecret, RecoveryState};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
@@ -1797,7 +1800,7 @@ fn declaration_fault(
         Some("chain_too_long")
     } else if named != user {
         Some("user_id_mismatch")
-    } else if fake_root_id(&chain[0]).as_deref() != Some(root) {
+    } else if root_id_of_key(&chain[0]).as_deref() != Some(root) {
         Some("root_key_mismatch")
     } else if repeats {
         Some("chain_repeats_key")
@@ -2388,7 +2391,7 @@ fn leads_to(user: &UserId, chain: &[IdentityPublicKey], current: &IdentityPublic
     chain.last() == Some(current)
         && chain.len() <= MAX_ROTATIONS as usize + 1
         && !repeats
-        && fake_root_id(&chain[0]).as_deref() == root_id_of(user)
+        && root_id_of_key(&chain[0]).as_deref() == root_id_of(user)
 }
 
 fn not_reset(message: &str) -> UsirError {
@@ -2403,17 +2406,17 @@ fn valid_status(check: &IdentityCheck) -> bool {
     )
 }
 
-/// Whether `object`, made by [`IdentityProvider::sign_key_login`] of a fake,
-/// carries a signature by `key`. For fakes of the server side. The signature
-/// of a second verification never passes.
+/// Whether `object`, made by [`IdentityProvider::sign_key_login`], carries a
+/// signature by `key`: one of a fake or a real one. For fakes of the server
+/// side. The signature of a second verification never passes.
 pub fn key_login_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
     is_signed_by(key, object, KEY_LOGIN_CTX)
 }
 
-/// Whether `object`, made by [`IdentityProvider::sign_key_reauth`] of a fake,
-/// carries a signature by `key`. For fakes of the server side, which also
-/// compare `reauth_id` and `purpose` with what they started. A key-login
-/// signature never passes.
+/// Whether `object`, made by [`IdentityProvider::sign_key_reauth`], carries a
+/// signature by `key`: one of a fake or a real one. For fakes of the server
+/// side, which also compare `reauth_id` and `purpose` with what they started.
+/// A key-login signature never passes.
 pub fn key_reauth_is_signed_by(key: &IdentityPublicKey, object: &Value) -> bool {
     is_signed_by(key, object, KEY_REAUTH_CTX)
 }
@@ -2426,7 +2429,20 @@ fn is_signed_by(key: &IdentityPublicKey, object: &Value, ctx: &str) -> bool {
     if let Some(fields) = unsigned.as_object_mut() {
         fields.remove("sig");
     }
-    unsigned.get("ctx").and_then(Value::as_str) == Some(ctx) && fake_signature(key, &unsigned) == sig
+    unsigned.get("ctx").and_then(Value::as_str) == Some(ctx)
+        && (fake_signature(key, &unsigned) == sig || is_real_signature(key, &unsigned, sig))
+}
+
+/// Whether `sig` is a signature of `unsigned` as `signing.md` has it: by a
+/// real key, on a phone whose server is a fake.
+fn is_real_signature(key: &IdentityPublicKey, unsigned: &Value, sig: &str) -> bool {
+    let key = b64url_decode(key.as_str()).and_then(|key| VerifyingKey::try_from(&key[..]).ok());
+    let sig = b64url_decode(sig).and_then(|sig| Signature::from_slice(&sig).ok());
+    let signed = canonical_json::parse(&unsigned.to_string()).and_then(|object| object.to_canonical());
+    match (key, sig, signed) {
+        (Some(key), Some(sig), Ok(signed)) => key.verify_strict(signed.as_bytes(), &sig).is_ok(),
+        _ => false,
+    }
 }
 
 pub(crate) fn signed(key: &IdentityPublicKey, mut object: Value) -> Value {
@@ -2645,21 +2661,25 @@ fn public_key(seed: &[u8; SEED_BYTES]) -> IdentityPublicKey {
 }
 
 /// The account that a key identity with the root key `key` has on a server;
-/// `None` when that is no key of a fake. For fakes of the server side.
+/// `None` when that is no key. For fakes of the server side.
 pub fn account_of_key(key: &IdentityPublicKey, server_name: &str) -> Option<UserId> {
-    let root = fake_root_id(key)?;
+    let root = root_id_of_key(key)?;
     Some(UserId::new(format!("@k{root}:{server_name}")))
 }
 
-/// The fake root ID: the right shape, not the derivation of `account-id.md`.
-fn fake_root_id(key: &IdentityPublicKey) -> Option<String> {
-    let bytes = b64url_decode(key.as_str())?;
-    (bytes.len() == KEY_BYTES).then(|| base32_lower(&bytes[..20]))
+/// The root ID as `account-id.md` derives it, so that the account of a real
+/// key has its real ID.
+fn root_id_of_key(key: &IdentityPublicKey) -> Option<String> {
+    let bytes = b64url_decode(key.as_str()).filter(|bytes| bytes.len() == KEY_BYTES)?;
+    let digest = Sha256::new()
+        .chain_update(b"usir:key-id:v1")
+        .chain_update(bytes)
+        .finalize();
+    Some(base32_lower(&digest[..20]))
 }
 
 fn user_id_of(seed: &[u8; SEED_BYTES], server_name: &str) -> UserId {
-    let root = base32_lower(&key_bytes(seed)[..20]);
-    UserId::new(format!("@k{root}:{server_name}"))
+    account_of_key(&public_key(seed), server_name).expect("a key")
 }
 
 fn chain_end(keys: &[IdentityPublicKey]) -> ChainEnd {

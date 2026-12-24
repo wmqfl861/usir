@@ -128,6 +128,9 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
   String get messagesNoticeReport => '新的举报';
 
   @override
+  String get messagesNoticeReportUnanswered => '举报没有回音';
+
+  @override
   String get messagesNoticeIdentity => '对方的身份变了';
 
   @override
@@ -350,6 +353,9 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesBlockText => '对方的消息和请求都不再送到你这里，包括对方在社群里发的消息。对方不会知道。';
+
+  @override
+  String get messagesBlockRequestText => '要举报的话，先举报再拉黑：拉黑以后，这个请求就不显示了。';
 
   @override
   String get messagesBlockConfirm => '拉黑';
@@ -751,6 +757,55 @@ class MessagesLocalizationsZh extends MessagesLocalizations {
 
   @override
   String get messagesPersonAnywayText => '收到你消息的，可能不是给你链接的那个人。';
+
+  @override
+  String get messagesForwardFind => '按名字或账号 ID 找';
+
+  @override
+  String get messagesForwardChats => '私聊';
+
+  @override
+  String messagesForwardAllChats(int count) {
+    return '全部 $count 个私聊';
+  }
+
+  @override
+  String get messagesForwardNotFound => '没有找到这样的私聊或社群';
+
+  @override
+  String get messagesForwardNowhere => '还没有可以转发的地方';
+
+  @override
+  String get messagesForwardNowhereText => '先发起一段私聊，或者加入一个社群。';
+
+  @override
+  String get messagesForwardTo => '转发给';
+
+  @override
+  String messagesForwardChannel(String name) {
+    return '频道“$name”';
+  }
+
+  @override
+  String get messagesForwardNote => '只发内容，不带原来是谁写的、从哪里来的。';
+
+  @override
+  String get messagesForwardDownload => '它还不在这台手机上，会先下载，再转发。';
+
+  @override
+  String get messagesForwardVoiceWaits => '现在连不上对方的手机，语音等连上以后再发。';
+
+  @override
+  String get messagesForwardWaiting => '下载完就转发。离开这一页，就不转发了。';
+
+  @override
+  String get messagesForwarded => '已转发';
+
+  @override
+  String get messagesForwardGone => '这条消息已经不在了';
+
+  @override
+  String get messagesForwardGoneText => '它被撤回或者删除了，不能再转发。';
 
   @override
   String get messagesBlockedTitle => '拉黑名单';

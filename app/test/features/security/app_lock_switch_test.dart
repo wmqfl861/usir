@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
@@ -39,6 +40,19 @@ void main() {
     await comeBack(tester);
     expect(system.ownerReasons, ['打开 App 锁', '打开 App 锁', '解锁 U社']);
   });
+
+  testWidgets('says what else it does on older phones with Android', (
+    tester,
+  ) async {
+    await showOn(tester, MockPhone.regular(), const MePage());
+    expect(find.textContaining('每次打开 App，先用指纹'), findsOneWidget);
+    expect(
+      find.textContaining('不能截屏'),
+      defaultTargetPlatform == TargetPlatform.android
+          ? findsOneWidget
+          : findsNothing,
+    );
+  }, variant: TargetPlatformVariant.mobile());
 
   testWidgets('a phone without a screen lock needs one first', (tester) async {
     final phone = MockPhone.regular();

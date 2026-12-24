@@ -17,6 +17,8 @@ version 12, and never appears in ``users``):
   50 in announcements, 0 or 50 in group files (``file_uploaders``) and 50 everywhere
   while everyone is muted. Inviting needs 50 (approvers hand over encrypted history
   with the invitation); kicking, banning and every setting only the service account.
+- while the community is frozen everybody keeps their level, but all there is to do with
+  it is dissolving the community, for the owner, and deleting one's own messages.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ ENCRYPTION_TYPE = "m.room.encryption"
 SPACE_CHILD = "m.space.child"
 SPACE_PARENT = "m.space.parent"
 MEMBER = "m.room.member"
+REDACTION = "m.room.redaction"
 
 _SERVICE_ONLY_TYPES = (
     PL,
@@ -71,9 +74,23 @@ SILENCE = {
 StateKey = tuple[str, str]
 
 
+def _frozen(users: Mapping[str, int], events: Mapping[str, int]) -> dict[str, Any]:
+    """Only ``events`` can be sent, by whoever has the level for them, and otherwise only the
+    service account can do anything in the room. ``users`` are the same as ever, so that
+    everything is as it was if the operator takes the closing of the community back."""
+    return {
+        **SILENCE,
+        "users": dict(users),
+        "events": {"m.room.tombstone": TOMBSTONE_LEVEL, **events},
+        "notifications": {"room": SERVICE_ONLY},
+    }
+
+
 def space_power_levels(desired: Desired) -> dict[str, Any]:
     users = {desired.owner: int(Role.OWNER)}
     users.update({admin: int(Role.ADMIN) for admin in sorted(desired.admins)})
+    if desired.is_frozen:
+        return _frozen(users, {ev.DISSOLVED: int(Role.OWNER)})
     events: dict[str, int] = dict.fromkeys(_SERVICE_ONLY_TYPES, SERVICE_ONLY)
     events.update(
         {
@@ -115,6 +132,9 @@ def send_level(desired: Desired, kind: str) -> int:
 
 
 def channel_power_levels(desired: Desired, kind: str, now_ms: int) -> dict[str, Any]:
+    users = desired.levels(now_ms)
+    if desired.is_frozen:
+        return _frozen(users, {REDACTION: 0})
     events: dict[str, int] = dict.fromkeys(_SERVICE_ONLY_TYPES, SERVICE_ONLY)
     events.update(
         {
@@ -129,7 +149,7 @@ def channel_power_levels(desired: Desired, kind: str, now_ms: int) -> dict[str, 
         }
     )
     return {
-        "users": desired.levels(now_ms),
+        "users": users,
         "users_default": 0,
         "events": events,
         "events_default": send_level(desired, kind),
@@ -186,9 +206,11 @@ def space_target(
 ) -> dict[StateKey, dict[str, Any]]:
     """The space's state the service account keeps in line. ``channel_rooms`` maps the
     keys of existing channels to their rooms; ``removed_rooms`` are no longer listed."""
+    # Whoever has an invitation can still come in while the community is frozen, to read.
+    join_rule = "invite" if desired.is_frozen else SPACE_JOIN_RULES[desired.settings.join_mode]
     target: dict[StateKey, dict[str, Any]] = {
         (PL, ""): space_power_levels(desired),
-        (JOIN_RULES, ""): {"join_rule": SPACE_JOIN_RULES[desired.settings.join_mode]},
+        (JOIN_RULES, ""): {"join_rule": join_rule},
     }
     for spec in desired.channels.channels:
         room_id = channel_rooms.get(spec.key)

@@ -10,11 +10,14 @@ import '../../shell/navigation.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../conversation/conversation_view.dart';
+import '../reports/operator_report_page.dart';
+import '../reports/operator_subject.dart';
+import 'alert_card.dart';
 import 'chat_actions.dart';
 import 'chat_info_page.dart';
 import 'chat_texts.dart';
 import 'compose_request_page.dart';
-import 'contact_page.dart';
+import 'forward_page.dart';
 import 'l10n/messages_localizations.dart';
 import 'lookups.dart';
 import 'request_page.dart';
@@ -73,6 +76,14 @@ class PrivateChatPage extends StatelessWidget {
     key: ValueKey(chatId),
     id: chatId,
     open: (core) => core.chats().openConversation(chatId: chatId),
+    onForward: forwardMessage,
+    onReport: (context, message) => openPage<void>(
+      context,
+      OperatorReportPage(
+        subject: ReportedChat(chat),
+        messages: [(channel: null, messageId: message.messageId)],
+      ),
+    ),
     describe: chatErrorText,
     notices: (context, state) => _notices(context, chat, state.otherAccounts),
     panel: (context, reason) => switch (reason) {
@@ -139,7 +150,7 @@ class _OwnRequest extends StatelessWidget {
                   for (final alert in chat.alerts)
                     Padding(
                       padding: const EdgeInsets.only(bottom: Gaps.m),
-                      child: _AlertCard(
+                      child: ChatAlertCard(
                         chat: chat,
                         alert: alert,
                         readOnly: readOnly,
@@ -192,40 +203,6 @@ class _OwnNote extends StatelessWidget {
   );
 }
 
-/// What is wrong with the safety of the chat, and the way to what the user
-/// can do about it.
-class _AlertCard extends StatelessWidget {
-  const _AlertCard({
-    required this.chat,
-    required this.alert,
-    this.readOnly = false,
-  });
-
-  final ChatSummary chat;
-  final ChatAlert alert;
-
-  /// Whether the account can only be read: then there is nothing to do.
-  final bool readOnly;
-
-  @override
-  Widget build(BuildContext context) => NoticeCard(
-    key: Key('alert.${alert.name}'),
-    tone: alert.tone,
-    title: alert.title(context),
-    text: alert.explanation(context),
-    actions: [
-      if (alert.wayOut(context) case final label? when !readOnly)
-        UsirButton(
-          key: Key('alert.${alert.name}.open'),
-          label: label,
-          rank: ButtonRank.plain,
-          expand: false,
-          onPressed: () => openIdentity(context, chat),
-        ),
-    ],
-  );
-}
-
 /// The alert that nothing can be sent for, in place of the field for writing.
 class _AlertPanel extends StatelessWidget {
   const _AlertPanel({required this.chat, required this.alert});
@@ -241,7 +218,7 @@ class _AlertPanel extends StatelessWidget {
       child: ContentWidth(
         child: Padding(
           padding: const EdgeInsets.all(Gaps.m),
-          child: _AlertCard(chat: chat, alert: alert),
+          child: ChatAlertCard(chat: chat, alert: alert),
         ),
       ),
     ),

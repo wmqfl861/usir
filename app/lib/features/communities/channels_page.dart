@@ -14,6 +14,8 @@ import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
 import '../conversation/mentioning.dart';
 import '../conversation/message_menu.dart';
+import '../messages/forward_page.dart';
+import '../reports/report_page.dart';
 import 'channel_tabs.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
@@ -28,7 +30,12 @@ import 'profile_page.dart';
 /// The channels of a community of the account, also of one that it is not in
 /// any more: those show what is left on the phone.
 class ChannelsPage extends StatelessWidget {
-  const ChannelsPage({super.key, required this.communityId, this.channel});
+  const ChannelsPage({
+    super.key,
+    required this.communityId,
+    this.channel,
+    this.message,
+  });
 
   /// The community.
   final String communityId;
@@ -36,18 +43,26 @@ class ChannelsPage extends StatelessWidget {
   /// The key of the channel to open first.
   final String? channel;
 
+  /// The message in [channel] at which it opens.
+  final String? message;
+
   @override
   Widget build(BuildContext context) => PageOfCommunity(
     communityId: communityId,
     builder: (context, community) =>
-        Channels(community: community, channel: channel),
+        Channels(community: community, channel: channel, message: message),
   );
 }
 
 /// The page of a community from inside: one channel at a time, and above it
 /// the way to the others.
 class Channels extends StatefulWidget {
-  const Channels({super.key, required this.community, this.channel});
+  const Channels({
+    super.key,
+    required this.community,
+    this.channel,
+    this.message,
+  });
 
   /// The community.
   final CommunityView community;
@@ -56,12 +71,17 @@ class Channels extends StatefulWidget {
   /// chat in.
   final String? channel;
 
+  /// The message in [channel] at which it opens, once; otherwise it is the
+  /// first one that the user has not read.
+  final String? message;
+
   @override
   State<Channels> createState() => _ChannelsState();
 }
 
 class _ChannelsState extends State<Channels> {
   late String? _key = _known(widget.channel) ?? _first;
+  late String? _message = _key == widget.channel ? widget.message : null;
 
   List<ChannelView> get _channels => widget.community.channels;
 
@@ -76,12 +96,17 @@ class _ChannelsState extends State<Channels> {
         ?.key;
   }
 
+  void _show(String? key) {
+    _key = key;
+    _message = null;
+  }
+
   @override
   void didUpdateWidget(Channels oldWidget) {
     super.didUpdateWidget(oldWidget);
     final key = _key;
     if (key != null && _known(key) != null) return;
-    _key = _first;
+    _show(_first);
     // The owner deleted what the user looks at.
     final gone = oldWidget.community.channels
         .where((channel) => channel.key == key)
@@ -132,7 +157,7 @@ class _ChannelsState extends State<Channels> {
                   channels: _channels,
                   current: current.key,
                   muted: community.mute?.muted ?? false,
-                  onChoose: (key) => setState(() => _key = key),
+                  onChoose: (key) => setState(() => _show(key)),
                 ),
                 Expanded(
                   child: _Channel(
@@ -140,6 +165,7 @@ class _ChannelsState extends State<Channels> {
                     key: ValueKey(current.key),
                     community: community,
                     channel: current,
+                    message: _message,
                   ),
                 ),
               ],
@@ -187,10 +213,18 @@ class _Warnings extends StatelessWidget {
 /// One channel: its messages, or what the user waits for before there are
 /// any.
 class _Channel extends StatelessWidget {
-  const _Channel({super.key, required this.community, required this.channel});
+  const _Channel({
+    super.key,
+    required this.community,
+    required this.channel,
+    required this.message,
+  });
 
   final CommunityView community;
   final ChannelView channel;
+
+  /// The message at which it opens; `null` for the first unread one.
+  final String? message;
 
   bool get _member => community.state is CommunityState_Member;
 
@@ -269,6 +303,10 @@ class _Channel extends StatelessWidget {
         id,
         (community) => community.openChannel(key: channel.key),
       ),
+      start: switch (message) {
+        null => const WindowStart.firstUnread(),
+        final id => WindowStart.message(messageId: id),
+      },
       describe: memberErrorText,
       showsSenders: true,
       above: above,
@@ -290,6 +328,14 @@ class _Channel extends StatelessWidget {
             )
           : null,
       offersEveryone: channel.kind == ChannelKind.announcement,
+      onForward: forwardMessage,
+      onReport: (context, message) => openPage<void>(
+        context,
+        ReportPage(
+          community: community,
+          subject: ReportedMessage(channel: channel, message: message),
+        ),
+      ),
       // A phone that was in the channel before still has its messages.
       empty: wait == null
           ? null

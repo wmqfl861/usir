@@ -521,6 +521,7 @@ function ReportEntry({
         api={api}
         onSessionEnded={onSessionEnded}
         reportId={null}
+        from={report.from_server}
       />
       {report.note !== undefined && report.note !== "" && <p class="note">{D.note(report.note)}</p>}
       {acting === null ? (

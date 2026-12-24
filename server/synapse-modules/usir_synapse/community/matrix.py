@@ -13,9 +13,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from synapse.api.constants import Direction
+from synapse.handlers.worker_lock import NEW_EVENT_DURING_PURGE_LOCK_NAME
 from synapse.module_api import ModuleApi, UserID
 from synapse.module_api.errors import SynapseError
-from synapse.types import create_requester
+from synapse.types import RoomStreamToken, create_requester
 from synapse.types.state import StateFilter as SynapseStateFilter
 
 from usir_synapse.common.deletion import delete_room
@@ -27,6 +29,12 @@ StateFilter = Iterable[tuple[str, str | None]]
 #: How many changes of a member's name and picture are looked back over (``Rooms.entered``):
 #: a server can send as many of them as it likes.
 MAX_NAMES = 200
+#: Synapse stores at most this many events of a room at once.
+BATCH = 100
+#: An event that only joins the ends of a room's history. No app is shown one.
+JOINT = "org.matrix.dummy_event"
+#: An event follows at most this many others.
+MAX_FOLLOWED = 10
 
 
 @dataclass(frozen=True)
@@ -42,6 +50,8 @@ class StateEvent:
     stored: int = 0
     #: The state event it replaced, if any.
     replaced: str | None = None
+    #: This server did not accept it when it came.
+    refused: bool = False
 
     @property
     def membership(self) -> str | None:
@@ -62,7 +72,22 @@ def state_event(event: Any) -> StateEvent:
         depth=int(event.depth),
         stored=int(event.internal_metadata.stream_ordering or 0),
         replaced=replaced if isinstance(replaced, str) else None,
+        refused=event.internal_metadata.is_soft_failed(),
     )
+
+
+@dataclass(frozen=True)
+class StateChange:
+    """What a room's state says for one type and state key, since some event was stored."""
+
+    #: Where this server stored that event, or the first of several that it stored at once.
+    stored: int
+    type: str
+    state_key: str
+    #: The state event that holds since then, or that nothing does.
+    event_id: str | None
+    #: The one that held before.
+    before: str | None
 
 
 def plain(value: Any) -> Any:
@@ -148,6 +173,53 @@ class Rooms(Protocol):
     def wake(self, server_name: str) -> None:
         """Have Synapse check in the background whether another server missed events of
         this one, and send it those (``Reconciler._wake`` says what for)."""
+
+    # What ``merges`` needs. A place is one in the order in which this server stores events.
+
+    def last_stored(self) -> int:
+        """The place of the last event."""
+
+    def may_have_changed(self, room_id: str, place: int) -> bool:
+        """Whether the room's state may have changed after that place; asks no database."""
+
+    async def changes(self, room_id: str, place: int) -> list[StateChange]:
+        """How the room's state changed after that place, up to what is read of it now."""
+
+    async def events(self, event_ids: Iterable[str]) -> dict[str, StateEvent]:
+        """These state events, as far as this server has them, by their IDs."""
+
+    async def ends(self, room_id: str, place: int) -> list[str]:
+        """The events that nothing followed before that place was taken, the latest first:
+        what the next event was to follow."""
+
+    async def stray(self, room_id: str, place: int, ends: Iterable[str]) -> str | None:
+        """The first event from that place on that follows others than these ends and what was
+        stored since, or else the one among those that this server had refused."""
+
+    async def state_ids(
+        self, room_id: str, after: str | None = None
+    ) -> Mapping[tuple[str, str], str]:
+        """The IDs of the events that made up the room's state after that event, or that do
+        now."""
+
+    async def allowed_by_one(
+        self, room_id: str, one: Iterable[str], other: Iterable[str]
+    ) -> set[str]:
+        """The IDs of the events that only one of two states of the room comes from: those in
+        it, what allowed them when they were written, what allowed that, and so on."""
+
+    async def follow(
+        self,
+        sender: str,
+        room_id: str,
+        event_type: str,
+        state_key: str | None,
+        content: Mapping[str, Any],
+        ends: Iterable[str] | None,
+        allowed_by: Iterable[str] | None = None,
+    ) -> StateEvent:
+        """Write an event that follows these, or else whatever is the latest. It is allowed by
+        the state of the room at that point, or by these events (levels, join rule, member)."""
 
 
 def _failed(what: str, e: Exception) -> ActionFailed:
@@ -305,3 +377,122 @@ class ModuleRooms:
     def wake(self, server_name: str) -> None:
         if self._hs is not None:
             self._hs.get_federation_sender().wake_destination(server_name)
+
+    # ``merges``: the module API tells what a room's state is, not how it came to be. Synapse
+    # keeps that for the sync of the apps. Pinned to Synapse 1.167 like the rest;
+    # tests/community/test_synapse_merges.py runs it on the real server.
+
+    def last_stored(self) -> int:
+        return int(self._hs.get_datastores().main.get_room_max_stream_ordering())
+
+    def may_have_changed(self, room_id: str, place: int) -> bool:
+        store = self._hs.get_datastores().main
+        return bool(store._curr_state_delta_stream_cache.has_entity_changed(room_id, place))
+
+    async def changes(self, room_id: str, place: int) -> list[StateChange]:
+        # Straight from the table: what tells Synapse that there is something new in it is
+        # a moment behind the state itself.
+        store = self._hs.get_datastores().main
+        changes = await store.db_pool.runInteraction(
+            "usir_community_changes",
+            store.get_current_state_deltas_for_room_txn,
+            room_id,
+            from_token=RoomStreamToken(stream=place),
+            to_token=None,
+        )
+        return [
+            StateChange(c.stream_id, c.event_type, c.state_key, c.event_id, c.prev_event_id)
+            for c in changes
+        ]
+
+    async def events(self, event_ids: Iterable[str]) -> dict[str, StateEvent]:
+        found = await self._hs.get_datastores().main.get_events(list(event_ids))
+        return {event_id: state_event(event) for event_id, event in found.items()}
+
+    async def ends(self, room_id: str, place: int) -> list[str]:
+        # Synapse has a table of them, but of the last month only: a space can be quiet for
+        # longer than that.
+        store = self._hs.get_datastores().main
+        at, more = RoomStreamToken(stream=place - 1), True
+        while more:
+            found, at, more = await store.paginate_room_events_by_stream_ordering(
+                room_id=room_id,
+                from_key=at,
+                to_key=RoomStreamToken(stream=0),
+                direction=Direction.BACKWARDS,
+                limit=BATCH,
+            )
+            kept = [event for event in found if not event.internal_metadata.is_soft_failed()]
+            if kept:
+                followed = {before for event in kept for before in event.prev_event_ids()}
+                return [str(e.event_id) for e in kept if e.event_id not in followed]
+        return []
+
+    async def stray(self, room_id: str, place: int, ends: Iterable[str]) -> str | None:
+        found, _, _ = await self._hs.get_datastores().main.paginate_room_events_by_stream_ordering(
+            room_id=room_id,
+            from_key=RoomStreamToken(stream=place - 1),
+            to_key=RoomStreamToken(stream=place + BATCH),
+            direction=Direction.FORWARDS,
+            limit=BATCH,
+        )
+        known = set(ends)
+        for event in found:
+            strange = [before for before in event.prev_event_ids() if before not in known]
+            if strange:
+                refused = [e for e, was in (await self.events(strange)).items() if was.refused]
+                return refused[0] if refused else str(event.event_id)
+            known.add(event.event_id)
+        return None
+
+    async def state_ids(
+        self, room_id: str, after: str | None = None
+    ) -> Mapping[tuple[str, str], str]:
+        states = self._hs.get_storage_controllers().state
+        if after is None:
+            return dict(await states.get_current_state_ids(room_id))
+        return dict(await states.get_state_ids_for_event(after))
+
+    async def allowed_by_one(
+        self, room_id: str, one: Iterable[str], other: Iterable[str]
+    ) -> set[str]:
+        # What Synapse itself asks to work out the state from the two.
+        store = self._hs.get_datastores().main
+        return set(await store.get_auth_chain_difference(room_id, [set(one), set(other)]))
+
+    async def follow(
+        self,
+        sender: str,
+        room_id: str,
+        event_type: str,
+        state_key: str | None,
+        content: Mapping[str, Any],
+        ends: Iterable[str] | None,
+        allowed_by: Iterable[str] | None = None,
+    ) -> StateEvent:
+        event = {"type": event_type, "room_id": room_id, "sender": sender, "content": dict(content)}
+        if state_key is not None:
+            event["state_key"] = state_key
+        # The event that created the room allows everything in it, and has its ID. That is so in
+        # room version 12, in which all rooms of this server's communities are made.
+        allowed = None if allowed_by is None else ["$" + room_id[1:], *allowed_by]
+        requester = create_requester(sender)
+        handler = self._hs.get_event_creation_handler()
+        locks = self._hs.get_worker_locks_handler()
+        try:
+            async with locks.acquire_read_write_lock(
+                NEW_EVENT_DURING_PURGE_LOCK_NAME, room_id, write=False
+            ):
+                made, unpersisted = await handler.create_event(
+                    requester,
+                    event,
+                    prev_event_ids=None if ends is None else list(ends),
+                    auth_event_ids=allowed,
+                )
+                context = await unpersisted.persist(made)
+                written = await handler.handle_new_client_event(
+                    requester, [(made, context)], ratelimit=False, ignore_shadow_ban=True
+                )
+        except Exception as e:
+            raise _failed(f"send {event_type}", e) from e
+        return state_event(written)

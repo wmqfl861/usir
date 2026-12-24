@@ -2,6 +2,8 @@
 
 // What the tests of the pages for communities share.
 
+import 'dart:async';
+
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
@@ -10,6 +12,7 @@ import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_directory.dart';
+import 'package:usir_app/core_api/mock/mock_reports.dart';
 import 'package:usir_app/core_api/mock/mock_security.dart';
 import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
@@ -130,6 +133,7 @@ MemberEntry memberIn(
   CommunityRole viewer = CommunityRole.member,
   bool invited = false,
   Duration? muted,
+  String? picture,
 }) {
   final own = handle == 'me';
   return MemberEntry(
@@ -138,6 +142,7 @@ MemberEntry memberIn(
     isMe: own,
     invited: invited,
     displayName: name,
+    avatar: picture,
     role: role,
     mutedUntilMs: muted == null ? null : before(-muted),
     actions: own
@@ -185,10 +190,20 @@ class TestCommunity extends MockCommunity {
   /// The changes that the app asked for, whatever became of them.
   final List<CommunityChange> changes = [];
 
+  /// What a new picture waits for, if anything, as on a slow network.
+  Completer<void>? upload;
+
   @override
-  Future<ChangeEffect> change({required CommunityChange change}) {
+  Future<ChangeEffect> change({required CommunityChange change}) async {
     changes.add(change);
+    if (change is CommunityChange_Picture) await upload?.future;
     return super.change(change: change);
+  }
+
+  @override
+  Future<void> setAvatar({String? path}) async {
+    await upload?.future;
+    return super.setAvatar(path: path);
   }
 
   /// The accounts whose applications were rejected, and for what reasons.
@@ -318,6 +333,7 @@ MockUsirApp signedIn(
   MockServer? server,
   MockChatsApi? chats,
   MockDirectoryApi? directory,
+  MockReportsApi? reports,
   Map<String, LinkTarget>? links,
   MockSecurityApi? security,
 }) => MockUsirApp(
@@ -328,6 +344,7 @@ MockUsirApp signedIn(
   communities: communities,
   chats: chats,
   directory: directory,
+  reports: reports,
   links: links,
   security: security,
 );

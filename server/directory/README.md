@@ -114,7 +114,7 @@
 
 拉取的地址来自任何人都能提交的服务器名，所以目录不能被用来探测内网：
 
-- 只连公网地址。DNS 解析的结果、SRV 指向的地址和 IP 字面量都先过滤，回环、内网、链路本地、组播、文档用、运营商 NAT、NAT64 里的内网地址等一律不连。
+- 只连公网地址。DNS 解析的结果、SRV 指向的地址和 IP 字面量都先过滤，回环、内网、链路本地、组播、文档用、运营商 NAT、NAT64 里的内网地址等一律不连。过滤完就用这一次解析的结果去连，中间不再解析，所以名字先指到公网、再改指到内网也没有用。
 - 拉取上架资料不跟随重定向。查 `.well-known` 时最多跟随 5 次，每一跳同样只连公网地址。
 - 不走代理，只用 HTTP/1.1，连接和整个请求都有超时，应答超过 `max_response_bytes` 就中止。
 - 例外只有一台：和目录装在同一台机器上的服务器。不是每台机器都连得到自己的公网地址（公网地址由云服务商转换的机器，要看服务商的网络），所以配置的 `[fetch.own_server]` 写明它的名字和走哪里（可以是内网地址）。只有问这个名字的请求走那里，固定用 HTTPS 和 443 端口，证书必须是这个名字的。提交社群的人改变不了它，别的名字解析到同一个地址也照样不连。
@@ -175,7 +175,7 @@ docker run --read-only -v ./config.toml:/etc/usir-directory/config.toml:ro usir-
 
 ## 正式部署
 
-官方的目录和官方服务器装在同一台机器上，由一键安装脚本装：`sudo bash install.sh --directory-domain directory.example.org`。它编译这里的镜像，写好配置，带上单独的数据库、证书、备份和自检，见 [server/deploy/README.md](../deploy/README.md) 的“社群目录”一节；为什么这样装见 [ADR 0024](../../docs/adr/0024-official-directory.md)。配置的底稿是 [server/deploy/directory/directory.toml](../deploy/directory/directory.toml)，随服务器变的两节（`[fetch.own_server]` 和 `[admin]`）由脚本加在后面。
+官方的目录和官方服务器装在同一台机器上，由一键安装脚本装：`sudo usir-admin upgrade --directory-domain directory.example.org`。它编译这里的镜像，写好配置，带上单独的数据库、证书、备份和自检，见 [server/deploy/README.md](../deploy/README.md) 的“社群目录”一节；为什么这样装见 [ADR 0024](../../docs/adr/0024-official-directory.md)。配置的底稿是 [server/deploy/directory/directory.toml](../deploy/directory/directory.toml)，随服务器变的两节（`[fetch.own_server]` 和 `[admin]`）由脚本加在后面。
 
 ## 开发环境里的目录
 

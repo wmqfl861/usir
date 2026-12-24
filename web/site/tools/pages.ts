@@ -41,6 +41,8 @@ export interface Page {
 
 export interface Assets {
   css: string;
+  /** The icon of every page, as a data: address: a page is all that a browser asks for. */
+  icon: string;
   scripts: Readonly<Record<ScriptName, string>>;
 }
 
@@ -91,7 +93,7 @@ export function renderPage(page: Page, assets: Assets): string {
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${page.noindex ? raw('<meta name="robots" content="noindex">\n') : ""}<title>${page.title}</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="${assets.icon}">
 <style>${raw(assets.css)}</style>
 </head>
 <body${data}>
@@ -278,7 +280,7 @@ const oidcPage: Page = {
 <h1 id="title">${OIDC.zh.title}</h1>
 <p id="text">${OIDC.zh.text}</p>
 <p class="actions"><a class="button" id="open" hidden>${OIDC.zh.open}</a></p>
-<noscript><p class="note">这个页面要用 JavaScript 把登录结果交回 U社。This page needs JavaScript to hand the sign-in result back to U社.</p></noscript>
+<noscript><p class="note">这个页面要用 JavaScript 把登录结果交回 U社。This page needs JavaScript to hand the login result back to U社.</p></noscript>
 </main>`,
 };
 

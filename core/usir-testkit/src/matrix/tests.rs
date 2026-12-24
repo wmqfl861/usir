@@ -705,6 +705,29 @@ fn resets_without_an_answer_are_submitted_again() {
     });
 }
 
+/// When the answer to the first set-up of cross-signing is lost, the device
+/// has the keys and has not signed itself; the same call goes on from there
+/// (`FakeMatrix::lose_next_identity_answer`).
+#[test]
+fn a_set_up_without_an_answer_goes_on() {
+    let harness = FakeMatrixHarness::new();
+    block_on(async {
+        let alice = harness.new_account().await;
+        let crypto = &alice.crypto;
+        harness.server().lose_next_identity_answer(&alice.user_id).unwrap();
+        let lost = crypto.bootstrap_cross_signing().await.unwrap_err();
+        assert_eq!(lost.kind, ErrorKind::Network);
+        let stopped = crypto.own_cross_signing().await.unwrap();
+        assert!(stopped.has_private_keys && !stopped.device_signed, "{stopped:?}");
+
+        crypto.bootstrap_cross_signing().await.unwrap();
+        let own = crypto.own_cross_signing().await.unwrap();
+        assert_eq!(own.master_key, stopped.master_key);
+        assert!(own.has_private_keys && own.device_signed, "{own:?}");
+        assert_eq!(crypto.last_held_master_key().await.unwrap(), own.master_key);
+    });
+}
+
 /// A client that keeps running learns that the server deleted a room
 /// (`FakeMatrix::delete_room`) within an hour and a sync, and nothing is left
 /// of the room; the gaps it was given before `FakeMatrix::refuse_gaps` are

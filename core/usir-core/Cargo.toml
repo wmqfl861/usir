@@ -13,8 +13,13 @@ usir-types.workspace = true
 # The account's archive and device (account/, devices.rs).
 usir-matrix.workspace = true
 usir-store.workspace = true
-# Names of servers, base64url (server/, account/).
+# Names of servers, base64url (server/, account/); who the account is
+# (online/).
 usir-security.workspace = true
+# What works for whoever is logged in (online/).
+usir-community.workspace = true
+usir-dm.workspace = true
+usir-p2p.workspace = true
 # The puzzles of a server (puzzle.rs).
 argon2.workspace = true
 async-trait.workspace = true

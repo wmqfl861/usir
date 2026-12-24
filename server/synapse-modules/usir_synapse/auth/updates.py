@@ -222,7 +222,7 @@ class Updates:
             return
         logger.warning(
             "this server lacks a security update: it runs release %d, and release %d closed a"
-            " hole. Run install.sh again",
+            " hole. Upgrade it: sudo usir-admin upgrade",
             self.installed.release,
             latest.security,
         )

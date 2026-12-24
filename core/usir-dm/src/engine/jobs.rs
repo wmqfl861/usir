@@ -10,17 +10,20 @@ use std::sync::Arc;
 use serde_json::Value;
 use usir_types::identity::IdentityCheck;
 use usir_types::matrix::{
-    DeviceInfo, DeviceTarget, GapPage, MatrixGateway, RoomEvent, TimelineGap, ToDeviceReport, codes as matrix_codes,
+    DeviceInfo, DeviceTarget, GapPage, MatrixGateway, Membership, RoomEvent, TimelineGap, ToDeviceReport,
+    codes as matrix_codes,
 };
 use usir_types::signaling::{SignalBody, Signaling};
 use usir_types::{
-    DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, Result, RoomId, Timestamp, UserId, UsirError,
+    CommunityRef, DeviceKey, ErrorKind, EventId, IdentityProvider, MasterKey, MessageId, PushRules, Result, RoomId,
+    Timestamp, UserId, UsirError,
 };
 
 use super::StartChat;
 use super::gaps::PAGE;
 use super::incoming::Waiting;
 use super::messages::Phones;
+use super::nudges::{Nudge, nudge_rule};
 use super::peers::UPDATE_TIME;
 use super::tasks::Run;
 use crate::chat::{Registration, Standing, Watcher};
@@ -34,6 +37,8 @@ pub(super) enum Done {
     Opened(StartChat, Outcome<RoomId>),
     /// A task ran.
     Task(Run, Outcome<Finding>),
+    /// The server took a nudge, or not.
+    Nudged(Nudge, Result<()>),
 }
 
 /// How a step ended.
@@ -55,7 +60,11 @@ pub(super) enum Finding {
     },
     /// `Task::CheckRequest`: the identity of the sender vouches for the
     /// device that sent this request.
-    Requester(Box<Waiting>),
+    Requester {
+        request: Box<Waiting>,
+        /// The request names a community, and both accounts are in it.
+        shares_community: bool,
+    },
     /// `Task::Accept`: this account is in the room.
     Joined(RoomId),
     /// `Task::CheckPeer`.
@@ -87,6 +96,8 @@ pub(super) enum Finding {
     Message(Box<RoomEvent>),
     /// `Task::FillGap`: a part of what was missing.
     Page(GapPage),
+    /// `Task::KeepNudgeRule`.
+    NudgeRule,
 }
 
 /// The gateways of the network steps.
@@ -95,6 +106,7 @@ pub(super) struct Remote {
     pub matrix: Arc<dyn MatrixGateway>,
     pub identity: Arc<dyn IdentityProvider>,
     pub signaling: Arc<dyn Signaling>,
+    pub push_rules: Arc<dyn PushRules>,
 }
 
 impl Remote {
@@ -179,8 +191,9 @@ impl Remote {
     }
 
     /// Checks that the identity of the sender of `waiting` vouches for the
-    /// device that sent it.
-    pub async fn check_requester(self, waiting: Waiting) -> Outcome<Finding> {
+    /// device that sent it, and then whether the sender and this account
+    /// share the community that it names.
+    pub async fn check_requester(self, waiting: Waiting, me: UserId) -> Outcome<Finding> {
         let sender = waiting.sender.clone();
         self.checked(&sender, async |check| {
             let vouched_for = match &check.master_key {
@@ -199,9 +212,41 @@ impl Remote {
                     "the identity of the sender does not vouch for the device",
                 ));
             }
-            Ok(Finding::Requester(Box::new(waiting.clone())))
+            let shares_community = match &waiting.request.source {
+                Some(community) => match self.is_shared(community, [&me, &sender]).await {
+                    // This account is not in it, for example.
+                    Err(error) if !error.is_retryable() => false,
+                    found => found?,
+                },
+                None => false,
+            };
+            Ok(Finding::Requester {
+                request: Box::new(waiting.clone()),
+                shares_community,
+            })
         })
         .await
+    }
+
+    /// Whether both accounts, this one and another, are in `community`, a
+    /// space that an account of the named server created. Can also fail when
+    /// this one is not in it. Nobody but the server of this account is asked,
+    /// and it only when it left something out of the member list.
+    async fn is_shared(&self, community: &CommunityRef, both: [&UserId; 2]) -> Result<bool> {
+        let space = &community.space_id;
+        let created = self.matrix.room_creation(space).await?.is_some_and(|creation| {
+            let server = creation.creator.server_name();
+            server == Some(&community.server_name) && creation.content["type"] == "m.space"
+        });
+        if !created {
+            return Ok(false);
+        }
+        let members = self.matrix.complete_members(space).await?;
+        let is_in = |user: &UserId| {
+            let mut joined = members.iter().filter(|member| member.membership == Membership::Join);
+            joined.any(|member| member.user_id == *user)
+        };
+        Ok(both.into_iter().all(is_in))
     }
 
     /// Checks `peer` again.
@@ -350,6 +395,25 @@ impl Remote {
         unchecked(async { Ok(Finding::Message(Box::new(self.matrix.event(&room, &event).await?))) }).await
     }
 
+    /// Asks the peer in `room` to come online.
+    pub async fn nudge(self, room: RoomId) -> Result<()> {
+        self.matrix.nudge(&room).await
+    }
+
+    /// Has the server's push rule for nudges be there, or be gone.
+    pub async fn keep_nudge_rule(self, wanted: bool) -> Outcome<Finding> {
+        unchecked(async {
+            let rule = nudge_rule();
+            if !wanted {
+                self.push_rules.remove_push_rule(rule.kind, &rule.id).await?;
+            } else if self.push_rules.push_rule(rule.kind, &rule.id).await?.as_ref() != Some(&rule) {
+                self.push_rules.set_push_rule(&rule).await?;
+            }
+            Ok(Finding::NudgeRule)
+        })
+        .await
+    }
+
     /// Sends `phone`, a device of the registered peer, an encrypted
     /// message.
     async fn tell(&self, phone: &DeviceTarget, registered: &MasterKey, event_type: &str, content: Value) -> Result<()> {
@@ -414,6 +478,11 @@ fn may_go_on(standing: Standing, check: &IdentityCheck) -> Result<()> {
     if check.master_key.is_none() {
         return Err(unavailable());
     }
+    in_good_standing(standing)
+}
+
+/// Fails unless a peer whose identity has this standing can get something.
+pub(super) fn in_good_standing(standing: Standing) -> Result<()> {
     match standing {
         Standing::Proceed => Ok(()),
         Standing::Ask => Err(UsirError::new(

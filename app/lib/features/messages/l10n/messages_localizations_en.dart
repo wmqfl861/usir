@@ -147,6 +147,9 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   String get messagesNoticeReport => 'New report';
 
   @override
+  String get messagesNoticeReportUnanswered => 'No answer to your report';
+
+  @override
   String get messagesNoticeIdentity => 'Identity changed';
 
   @override
@@ -390,6 +393,10 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   @override
   String get messagesBlockText =>
       'Their messages and requests no longer reach you, and neither does what they write in communities. They are not told.';
+
+  @override
+  String get messagesBlockRequestText =>
+      'If you want to report them, do so first: once they are blocked, this request no longer shows.';
 
   @override
   String get messagesBlockConfirm => 'Block';
@@ -819,6 +826,62 @@ class MessagesLocalizationsEn extends MessagesLocalizations {
   @override
   String get messagesPersonAnywayText =>
       'Whoever gets your messages may not be the person who gave you the link.';
+
+  @override
+  String get messagesForwardFind => 'Find by name or account ID';
+
+  @override
+  String get messagesForwardChats => 'Private chats';
+
+  @override
+  String messagesForwardAllChats(int count) {
+    return 'All $count private chats';
+  }
+
+  @override
+  String get messagesForwardNotFound =>
+      'No such private chat or community was found';
+
+  @override
+  String get messagesForwardNowhere => 'There is nowhere to forward to yet';
+
+  @override
+  String get messagesForwardNowhereText =>
+      'Start a private chat or join a community first.';
+
+  @override
+  String get messagesForwardTo => 'Forward to';
+
+  @override
+  String messagesForwardChannel(String name) {
+    return 'Channel “$name”';
+  }
+
+  @override
+  String get messagesForwardNote =>
+      'Only the content is sent, not who wrote it or where it comes from.';
+
+  @override
+  String get messagesForwardDownload =>
+      'It is not on this phone yet, so it is downloaded first.';
+
+  @override
+  String get messagesForwardVoiceWaits =>
+      'Their phone cannot be reached now. The voice message goes once it can.';
+
+  @override
+  String get messagesForwardWaiting =>
+      'It is forwarded as soon as it has been downloaded. If you leave this page, it is not forwarded.';
+
+  @override
+  String get messagesForwarded => 'Forwarded';
+
+  @override
+  String get messagesForwardGone => 'This message is gone';
+
+  @override
+  String get messagesForwardGoneText =>
+      'It was recalled or deleted, so it cannot be forwarded.';
 
   @override
   String get messagesBlockedTitle => 'Blocked accounts';

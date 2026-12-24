@@ -1047,6 +1047,78 @@ abstract class ConversationLocalizations {
   /// **'引用'**
   String get conversationQuote;
 
+  /// What the user can do with a message: send its content on to another private chat or channel. Also the title of the page where they choose where to, and the button that sends it.
+  ///
+  /// In zh, this message translates to:
+  /// **'转发'**
+  String get conversationForward;
+
+  /// Opens the file of a message in the app that the phone has for it. In the menu, and beside a file.
+  ///
+  /// In zh, this message translates to:
+  /// **'用别的 App 打开'**
+  String get conversationOpen;
+
+  /// Lets the user keep a copy of a file outside of the app, in the dialog of the phone. In the menu, beside a group file and on a button.
+  ///
+  /// In zh, this message translates to:
+  /// **'另存到手机'**
+  String get conversationSave;
+
+  /// Shown for a moment after conversationSave.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经另存到手机'**
+  String get conversationSaved;
+
+  /// Title of the question after conversationOpen when nothing on the phone opens the file.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有能打开它的 App'**
+  String get conversationOpensNowhere;
+
+  /// Explains conversationOpensNowhere. The button is conversationSave.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机上没有能打开这个文件的 App。可以先另存到手机，装好以后再打开。'**
+  String get conversationOpensNowhereText;
+
+  /// Adds a picture to the photos on the phone. In the menu, and on the page that shows the picture.
+  ///
+  /// In zh, this message translates to:
+  /// **'存进相册'**
+  String get conversationToPhotos;
+
+  /// Shown for a moment after conversationToPhotos.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经存进相册'**
+  String get conversationInPhotos;
+
+  /// Name of a picture in the photos on the phone, for one that came without a name. The time is when it was sent.
+  ///
+  /// In zh, this message translates to:
+  /// **'U社 {time}'**
+  String conversationPhotoName(String time);
+
+  /// Title of the message when conversationToPhotos did not work.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有存进相册'**
+  String get conversationNotInPhotos;
+
+  /// Explains conversationNotInPhotos when the user has not given the permission. The button opens the settings.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机不让 U社往相册里加图片。在手机的设置里允许以后，再存一次。'**
+  String get conversationPhotosClosed;
+
+  /// Explains conversationNotInPhotos when the phone cannot read the picture.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机认不出这张图片的格式。'**
+  String get conversationPhotoUnknown;
+
   /// Entry of the menu of an own message, and the button that confirms it.
   ///
   /// In zh, this message translates to:

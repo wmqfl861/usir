@@ -16,7 +16,7 @@ use usir_types::matrix::{DeviceTarget, KeyRule, KeyRuleAlert, MatrixGateway, Mem
 use usir_types::{Archive, Clock, CommunityRef, ConversationId, ErrorKind, RoomId, UserId};
 
 use crate::network::Call;
-use crate::world::{Phone, World, room_of, start, start_with};
+use crate::world::{Phone, World, room_of, start, start_with, written};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
@@ -62,7 +62,8 @@ fn a_request_is_accepted() {
     assert_eq!(sent.request.as_ref(), Some(&request));
     assert_eq!(sent.alerts, []);
 
-    // Bob sees what Alice says of herself, and not the name she gave him.
+    // Bob sees what Alice says of herself, but not the name she gave him,
+    // nor a community that he is not in.
     world.pass(HOUR);
     world.sync_all(&[&alice, &bob]);
     let received = bob.view(&chat).unwrap();
@@ -70,6 +71,7 @@ fn a_request_is_accepted() {
     assert_eq!(received.peer, alice.user);
     assert_eq!(received.name, None);
     let request = ChatRequest {
+        source: None,
         at: world.clock.now(),
         ..request
     };
@@ -105,7 +107,7 @@ fn a_request_is_accepted() {
         assert_eq!(phone.client().key_rule(&room), Some(rule));
         let record = world.peer_record(phone, &chat).unwrap();
         assert_eq!(record["peer"], peer.user.as_str());
-        assert_eq!(record["peer_master_key"], master_key.as_str());
+        assert_eq!(record["peer_master_key"], written(&master_key));
         assert_eq!(record["source"], "confirmed");
     }
 }

@@ -68,7 +68,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--domain NAME` | 服务器名，第一次安装时必须给 |
 | `--tls acme\|internal` | `acme` 是默认，向 Let's Encrypt 申请证书。`internal` 用入口代理自签的证书，其他服务器和 App 都不认它，只用于测试 |
 | `--public-ip ADDR` | 中继对外的 IPv4 地址，默认取域名的 A 记录 |
-| `--home DIR` | 安装目录，默认 `/opt/usir`。以后运行时也要给同样的值 |
+| `--home DIR` | 安装目录，默认 `/opt/usir`。`usir-admin upgrade` 记得它，不用再给 |
 | `--invites N` | 第一次安装时发放的邀请码个数，默认 5 |
 | `--smtp-host HOST` 等 | 发邮箱验证码用的邮件服务器：`--smtp-port`、`--smtp-security`（`starttls` 或 `tls`，不支持不加密的发信）、`--smtp-user`、`--smtp-password-file`、`--mail-from`。不给就不开放邮箱注册，只能用密钥身份注册。密码放在文件里，不要写在命令行上 |
 | `--no-smtp` | 去掉以前设置的邮件服务器 |
@@ -76,8 +76,8 @@ sudo bash install.sh --domain hs1.example.org
 | `--update-check no` | 不查有没有新版本。默认 `yes` |
 | `--directory-url URL` | 社群目录的地址，比如 `https://directory.example.org`。给了才能在 App 里搜索社群、把社群上架；目录有没有收下上架的社群、为什么没有收，在后台的“社群”页看。给空的值（`""`）就去掉 |
 | `--google-client-ids IDS` 等 | 用 Google 账号、Apple 账号和手机号注册，推送网关，社群目录，官网：官方服务器和自己构建 App 的人用的，见“官方服务器” |
-| `--from DIR\|URL` | 从这个目录或网址取签好名的发布（`signed-release.json` 和代码包），签名照样核对；装内网镜像或自己签的发布时用 |
-| `--ref REF` | 装没有签名的某一版：分支、标签或提交，会提示一行，只给开发和测试用 |
+| `--from DIR\|URL` | 从这个目录或网址取签好名的发布，不从 GitHub 下载，签名照样核对。给连不上 GitHub 的服务器用，见“升级” |
+| `--ref REF` | 装没有签名的某一版：分支、标签或提交，会提示一行，只给开发和测试用。它和 `--from` 在仓库里运行时都不能用，那时装的就是仓库里的源码 |
 | `--no-backup` | 升级时不先备份（见“升级”） |
 | `--restore FILE` | 从备份恢复服务器，在一台新机器上或者一个空的 `--home` 里（见“从备份恢复”） |
 | `--backup-key KEYFILE` | `--restore` 用的备份的密钥，就是原来那台服务器的 `secrets/backup_key` |
@@ -85,7 +85,7 @@ sudo bash install.sh --domain hs1.example.org
 | `--new-secrets` | 换掉这台服务器能换的密钥，包括签名密钥、证书和备份的密钥（见“数据库或备份落到别人手里”） |
 | `--check` | 不安装，只自检 |
 
-以后再运行时不用重复这些选项，脚本沿用上次的设置，只改这次给出的。
+装好以后要改这些选项，把新的给 `sudo usir-admin upgrade`（见“升级”），没有给的沿用上次的设置。
 
 服务器在云服务商的 1:1 NAT 后面时（公网地址不在本机网卡上，很多云服务器都是这样），脚本会自动告诉中继它的公网地址。
 
@@ -94,6 +94,8 @@ sudo bash install.sh --domain hs1.example.org
 ```sh
 sudo USIR_BUILD_CA=/root/proxy-ca.pem HTTPS_PROXY=http://proxy.example:3128 bash install.sh --domain hs1.example.org
 ```
+
+以后升级时也要这样给，写在 `usir-admin upgrade` 前面。
 
 ### 装不上时怎么办
 
@@ -108,7 +110,7 @@ sudo USIR_BUILD_CA=/root/proxy-ca.pem HTTPS_PROXY=http://proxy.example:3128 bash
 | 别的程序正在安装软件 | 刚开机的服务器在更新自己，不用管，脚本会等，最多 15 分钟 |
 | 镜像没有下载下来，后台网页或者 Synapse 的镜像构建失败 | 看上面的原因。Too Many Requests：Docker Hub 限制没有登录的下载（每个地址 6 小时 100 次），过几个小时再运行，或者先 `docker login`。timeout：连不上，在中国大陆多半是这样，见下面。升级时这一步失败，原来的服务器照旧在运行 |
 | 有容器没有正常启动 | `cd /opt/usir && docker compose ps` 看是哪个，`docker compose logs <名字>` 看原因。日志里没有用户的地址、邮箱和手机号 |
-| 自检有一项没通过 | 最后把没通过的再列了一遍。改好后运行 `/opt/usir/bin/selfcheck`，和证书有关的再运行一次 `install.sh` |
+| 自检有一项没通过 | 最后把没通过的再列了一遍。改好后运行 `/opt/usir/bin/selfcheck`，和证书有关的用同样的命令再运行一次 |
 
 在中国大陆，Docker Hub 和 Docker 的软件源常常连不上：
 
@@ -224,24 +226,37 @@ usir-admin login-guard remove @someone:example.org --note "当面核实"
 
 ### 升级
 
-升级用 `sudo usir-admin upgrade`。它运行装这台服务器时留下的那份安装脚本（`/opt/usir/bin/upgrade`），用脚本自带的发布公钥取新的一版、核对签名再装上，编号比装着的小就不装。装内网镜像或自己签的发布时加 `--from <目录或网址>`（见“选项”）。
+```sh
+sudo usir-admin upgrade
+```
 
-也可以直接用新版本的 `install.sh` 再运行一次，不用带选项，一样的效果。脚本重新构建镜像、重写配置、重启容器，数据和密钥不变。装没有签名的某一版加 `--ref <标签或提交>`，只给开发和测试用。镜像都构建和下载好了才重启，服务中断不到一分钟；只有旧版本用的镜像，升级后删掉。在最低配置的服务器上，升级一次约一分钟，加上备份的时间。
+它运行装这台服务器时留下的那份安装脚本（`/opt/usir/bin/upgrade`）：取最新的一版，用脚本自带的发布公钥核对签名，再装上。编号比装着的小的不装。装这台服务器的时候项目还没有公钥的，第一次升级装的是 `main`，没有签名，以后才核对。第 7 版和更早的服务器没有这条命令，怎样升级见 [RELEASES.md](RELEASES.md)。
+
+升级时不要再从仓库下载 `install.sh`。脚本和核对用的公钥是一起下载来的，拿到仓库的人能把两样一起换掉；服务器上留着的这一份他换不掉，签名不对的版本它不装。
+
+改选项也用这条命令，比如 `sudo usir-admin upgrade --operator-email you@example.org`。有新版本时会一起升级。
+
+脚本重新构建镜像、重写配置、重启容器，数据和密钥不变。镜像都构建和下载好了才重启，服务中断不到一分钟；只有旧版本用的镜像，升级后删掉。在最低配置的服务器上，升级一次约一分钟，加上备份的时间。
+
+服务器连不上 GitHub 的，在能连上的电脑上下载两个文件，放进同一个目录，拷到服务器上，再加上 `--from <目录>`：清单 [signed-release.json](https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/signed-release.json)，和 GitHub 的 Release `server-v<编号>` 里的代码包 `usir-server-<编号>.tar.gz`，编号是清单里的 `release`。第一次安装也可以这样，`install.sh` 在同一个 Release 里。项目有了公钥、签了第一版以后才有这两个文件。
 
 版本变了的时候（装的不是一个确定的提交时也算，比如改过的源码），脚本先把正在运行的服务器备份到 `/opt/usir/backups/before-upgrade/`，这个目录里留最新的 2 个。备份没有做成（比如磁盘不够）就停下，不升级，服务器照旧运行。同一个版本再运行一次（比如只改一个选项）不备份。刚自己备份过、不要这一次时，加 `--no-backup`。
 
 升级前的备份和平时的备份一样是整台服务器，上传的文件也在里面（见“备份”），写在安装目录所在的磁盘上。这块磁盘要留得出两个这样的备份（每个大约是数据库的导出加上 `data/synapse` 的大小），再加 100 MB，不够时备份停下、不升级：清出空间，或者自己备份到别的磁盘之后加 `--no-backup`。
 
-升级后容器起不来或者自检没有通过时，脚本最后打印回到升级前版本的命令：先停下这次的安装、把目录改名，再用升级前的备份恢复（见“从备份恢复”），`--ref` 是升级前的版本。第二条命令在下载 `install.sh` 的那个目录里运行，第一条的 `cd` 放在括号里，不会离开这个目录。比如：
+升级后容器起不来或者自检没有通过时，脚本最后打印回到升级前版本的命令：先停下这次的安装、把目录改名，再用升级前的备份恢复（见“从备份恢复”），`--ref` 是升级前的版本。比如：
 
 ```sh
 (cd /opt/usir && docker compose down) && mv /opt/usir /opt/usir.failed-20261219T080000Z
-sudo bash install.sh --home /opt/usir --ref <升级前的提交> \
+sudo /opt/usir.failed-20261219T080000Z/bin/upgrade \
   --restore /opt/usir.failed-20261219T080000Z/backups/before-upgrade/usir-backup-hs1.example.org-20261219T075800Z.tar.age \
-  --backup-key /opt/usir.failed-20261219T080000Z/secrets/backup_key
+  --backup-key /opt/usir.failed-20261219T080000Z/secrets/backup_key \
+  --home /opt/usir --ref <升级前的提交>
 ```
 
-升级前的版本还不会从备份恢复（它还没有 `--restore`）、读不了这个版本做的备份（两个版本的备份格式不一样，`bin/backup` 里的 `FORMAT`），或者装的不是一个确定的提交时，打印的命令不带 `--ref`：恢复的是升级前的数据，用的是这个版本。备份的密钥另外存了、服务器上已经删掉时，`--backup-key` 给出另外存的那份。在仓库里运行 `install.sh` 时 `--ref` 不起作用，要先切到升级前的提交。改名留下的 `/opt/usir.failed-…` 确认不要了再删。
+第二条命令运行时会提示这一版没有签名。这里不要紧：装回来的就是升级前的那个提交，编号是这台服务器自己记下的，内容按这个编号从 GitHub 取，和第一次安装时一样。连不上 GitHub 的服务器，把 `--ref` 换成 `--from <升级前那一版的目录>`。
+
+升级前的版本还不会从备份恢复（它还没有 `--restore`）、读不了这个版本做的备份（两个版本的备份格式不一样，`bin/backup` 里的 `FORMAT`），或者装的不是一个确定的提交时，打印的命令不带 `--ref`：恢复的是升级前的数据，用的是最新的版本。备份的密钥另外存了、服务器上已经删掉时，`--backup-key` 给出另外存的那份。改名留下的 `/opt/usir.failed-…` 确认不要了再删。
 
 ### 怎样知道有新版本
 
@@ -255,11 +270,25 @@ sudo bash install.sh --home /opt/usir --ref <升级前的提交> \
 所以请设置邮件服务器，留一个常看的邮箱。安全更新请当天就装：修复一公开，怎样攻击也就公开了，别的服务器和路过的人都能拿没有升级的服务器来试。每个版本改了什么，见 [RELEASES.md](RELEASES.md)。
 
 ```sh
-sudo bash install.sh --operator-email you@example.org   # 有安全更新时给我发邮件
-sudo bash install.sh --update-check no                  # 不查，以后自己留意
+sudo usir-admin upgrade --operator-email you@example.org   # 有安全更新时给我发邮件
+sudo usir-admin upgrade --update-check no                  # 不查，以后自己留意
 ```
 
 服务器连不上 `raw.githubusercontent.com` 时，自检会说查不到，这时也要自己留意。做法和理由见 [ADR 0019](../../docs/adr/0019-newer-versions.md)。
+
+### 日志里说社群里的改动被撤回了
+
+Synapse 的日志里有 `event $… took back 3 changes in a community` 这样的警告，是别的服务器落后了一截（断过线，或者从备份恢复过）又接着说话，把社群里已经定下的几处改动撤回去了。你的服务器已经自己补好，结尾的 `0 are not in effect again` 是说没有补不回来的。偶尔有一条不用管。
+
+接连不断地来，就按日志里 `$` 开头的那一串查是谁写的：
+
+```sh
+cd /opt/usir && docker compose exec -T db psql -U synapse -d synapse -At <<'SQL'
+SELECT sender FROM events WHERE event_id = '$日志里的那一串';
+SQL
+```
+
+打印的是那名用户的账号，冒号后面是他的服务器。先告诉那台服务器的运营者。停不下来的，请社群的群主移出他，或者在网页后台屏蔽那台服务器，它的用户会被移出你这里的社群。
 
 ### 备份
 
@@ -332,7 +361,7 @@ sudo bash install.sh --restore usir-backup-hs1.example.org-20261219T033000Z.tar.
 4. 构建镜像，写好配置，启动一个空的数据库，在 Synapse 启动之前把导出的数据库恢复进去（在一个事务里，失败了数据库还是空的），让同步的位置往前跳（见下），装了社群目录的再照样恢复目录的数据库（同时给了 `--directory-domain ""` 就不恢复，提示一声），装了官网的重新构建页面，然后启动全部容器并自检。
 5. 不再发第一批邀请码：发过的邀请码都在恢复的数据库里。
 
-数据库恢复之前失败时（比如构建镜像时断了网），用同样的命令再运行一次：脚本认出上次没有做完（安装目录里还有恢复开始时写下的记号 `.restore-unfinished`），先清掉那次写下的东西，再从头来，`--home` 是指向一个目录的符号链接时也一样；这台机器的另一个目录里有 U社 的容器时（比如恢复没有做完，又把旧的那台启动起来了）停下，不碰它；不带 `--restore` 运行 `install.sh` 时，它看到这个记号就停下，提示这样做。只有这个记号算数：安装目录里只是有一个叫 `.restore` 的目录，不算没有做完的恢复，恢复把这样的目录当作“不是空的”，什么也不删。做了一半的恢复在 `.restore` 里留着不加密的数据库导出和全部密钥（只有 root 读得到），再运行一次时清掉；不再恢复了，就自己删掉整个安装目录。数据库恢复之后才失败的（比如自检没有通过），已经是一台装好的服务器，改好后不带 `--restore` 再运行一次 `install.sh`。
+数据库恢复之前失败时（比如构建镜像时断了网），用同样的命令再运行一次：脚本认出上次没有做完（安装目录里还有恢复开始时写下的记号 `.restore-unfinished`），先清掉那次写下的东西，再从头来，`--home` 是指向一个目录的符号链接时也一样；这台机器的另一个目录里有 U社 的容器时（比如恢复没有做完，又把旧的那台启动起来了）停下，不碰它；不带 `--restore` 运行 `install.sh` 时，它看到这个记号就停下，提示这样做。只有这个记号算数：安装目录里只是有一个叫 `.restore` 的目录，不算没有做完的恢复，恢复把这样的目录当作“不是空的”，什么也不删。做了一半的恢复在 `.restore` 里留着不加密的数据库导出和全部密钥（只有 root 读得到），再运行一次时清掉；不再恢复了，就自己删掉整个安装目录。数据库恢复之后才失败的（比如自检没有通过），已经是一台装好的服务器，改好后运行 `sudo usir-admin upgrade`。
 
 解开备份的是 `backup.sh --unpack <备份> --key <备份的密钥> --into <空目录>`（装好后的 `bin/backup` 就是它，由 `install.sh --restore` 运行）。`--into` 要和 `--to` 一样是只有 root 写得进去的目录（比如用 `mktemp -d` 新建一个），解开之前改成只有 root 进得去：伪造的备份里的 set-uid 文件和别的用户的目录，在下面说的改掉之前，别的用户碰不到。然后先解密一遍、查一遍清单，解开以后再查一遍解出来的文件（文件读了两遍，两次读到的不一样也查得出来）。只能有目录和普通文件，不能有链接和设备文件，不能有绝对路径和 `..`，只能是备份该有的路径，不能有备份的密钥，恢复要用的文件（`MANIFEST`、数据库的导出、设置、数据库口令、身份密钥、服务器的签名密钥）都要在，`MANIFEST` 和设置里要是同一台服务器；不对就清空解开的目录并停下。解开的文件不照搬备份里的属主和权限：属主不是 root 或者安装用到的几个容器用户（PostgreSQL、Synapse、中继的统计）的，属主和组都改成 root；组不是这几个的，改成和属主同号的组；set-uid、set-gid、粘滞位和组、所有人可写的权限都去掉。解得开说明文件没有被改过、没有缺，也说明做这个文件的人有备份的公钥。
 
@@ -375,10 +404,10 @@ sudo /opt/usir/bin/logout-all
 
 **2. 撤销还能用的邀请码。** 数据库里的邀请码是明文，拿到的人能用它注册。`usir-admin invite list` 列出全部，`usir-admin invite revoke <邀请码> …` 撤销，再给要请的人发新的。
 
-**3. 换掉密钥。** 用装着的这个版本或者更新的版本的 `install.sh`：
+**3. 换掉密钥。** 有新版本时会一起升级：
 
 ```sh
-sudo bash install.sh --new-secrets
+sudo usir-admin upgrade --new-secrets
 ```
 
 | 换掉的 | 拿着旧的能做什么 | 换了以后 |
@@ -396,7 +425,7 @@ Synapse 自己的 `macaroon_secret_key` 和 `form_secret` 也一起换掉，这�
 | --- | --- | --- |
 | `identity_key` | 邮箱和手机号只存着用它算出的散列，换了它，用邮箱和手机号注册的人谁也登录不了 | 同时拿到它和数据库的人，能很快试出每个账号的手机号，试出猜得到的邮箱，也能慢慢试登录保护口令。请设了口令的人换一个，别处用了同一个口令的也要换 |
 | `evidence_key` | 换了它，以前的举报内容就打不开了 | 同时拿到它和数据库的人读得到这些内容 |
-| 邮件服务器的密码、短信网关的令牌、谷歌和苹果推送的密钥 | 是别家发的 | 在那家作废，再用 `--smtp-password-file`、`--sms-token-file`、`--push-fcm-key-file`、`--push-apns-key-file` 给新的 |
+| 邮件服务器的密码、短信网关的令牌、苹果推送的密钥 | 是别家发的 | 在那家作废，再用 `--smtp-password-file`、`--sms-token-file`、`--push-apns-key-file` 给新的 |
 | 数据库口令 | 数据库只在本机开放，在别处用不上 | 不用管 |
 | 推送网关自己的密钥（`vapid_private_key.pem`） | 换了它，用 UnifiedPush 的手机要等 App 更新才收得到推送 | 不用管，只能用来发没有内容的提醒 |
 
@@ -420,7 +449,7 @@ cd /opt/usir && docker compose down -v
 
 ## 官方服务器
 
-官方服务器用同一个 `install.sh` 安装，多给下面几个选项。自己构建 App、有自己的 Google 和 Apple 开发者账号或者短信服务商的人也用得上。
+官方服务器用同一个 `install.sh` 安装，多给下面几个选项。自己构建 App、有自己的 Google 和 Apple 开发者账号或者短信服务商的人也用得上。第一次安装时可以直接给 `install.sh`，装好以后给 `sudo usir-admin upgrade`，下面的例子都是后一种。
 
 | 选项 | 说明 |
 | --- | --- |
@@ -458,7 +487,7 @@ App 里搜索社群、把社群上架，都经过一个公开的社群目录。�
 先把一个单独的域名（比如 `directory.example.org`）也解析到这台服务器，然后：
 
 ```sh
-sudo bash install.sh --directory-domain directory.example.org
+sudo usir-admin upgrade --directory-domain directory.example.org
 ```
 
 装完它就能用了：这台服务器用它搜索和上架，网页后台多出管理目录的页面（下架和恢复社群、审核、举报、关键词、分类、拒收的服务器），不用再给 `--directory-url` 和 `--directory-admin`。别的服务器用 `--directory-url https://directory.example.org` 连它。给空的值（`""`）就去掉目录，它的数据留在 `data/directory-db/`，以后装回来还在；这时的备份里没有它，不要了自己删掉。
@@ -474,7 +503,7 @@ sudo bash install.sh --directory-domain directory.example.org
 
 #### 目录在别处
 
-目录装在另一台机器上时，用 `--directory-url` 给出它的地址，再加上 `--directory-admin yes`，这台服务器的后台就能管理它。安装脚本生成签断言的密钥 `secrets/synapse/directory_assertion_key`，只生成一次，备份里有它。每次运行 `install.sh`，结束时都打印目录的配置里要写的 `[admin]` 一节，里面只有公钥：
+目录装在另一台机器上时，用 `--directory-url` 给出它的地址，再加上 `--directory-admin yes`，这台服务器的后台就能管理它。安装脚本生成签断言的密钥 `secrets/synapse/directory_assertion_key`，只生成一次，备份里有它。每次安装和升级结束时，都打印目录的配置里要写的 `[admin]` 一节，里面只有公钥：
 
 ```toml
 [admin]
@@ -494,7 +523,7 @@ origins = ["https://chat.example.org"]
 先把官网的域名也解析到这台服务器，然后：
 
 ```sh
-sudo bash install.sh --site-domain www.example.org
+sudo usir-admin upgrade --site-domain www.example.org
 ```
 
 | 选项 | 说明 |
@@ -517,7 +546,7 @@ sudo /opt/usir/bin/publish-site --text usir/web/site/content
 - 安卓的清单要用发布密钥签过名，安装包要是清单写的那一个，否则构建不成。两个文件一起换上去。
 - `--text` 后面是 `web/site/content` 这样的目录，里面有 `zh/` 和 `en/`。先把文字的改动合并进仓库，再把仓库里的这个目录整个给它：和这一版自带的一样的不留，只留下还没有跟着版本来的那几页，等版本里有了，自动换成版本里的。能这样换的是首页、公告、使用规则、隐私说明、封号的理由和申诉，每页两种语言都要有；自建服务器的一页只跟着版本走。
 - 一次不到一秒，打印哪些地址变了。清单的签名不对、文字里有不认识的写法时说明原因，官网还是原来的。
-- 它什么也不下载：页面的代码来自装着的这一版，和服务器一起升级。官网构建不成时，服务器照常安装、升级和恢复，只提示一声：是镜像没有做成的，再运行一次 `install.sh` 就会再试，这之前官网先用以前那一版的镜像；是页面没有做成的，照提示改好，再运行一次它。
+- 它什么也不下载：页面的代码来自装着的这一版，和服务器一起升级。官网构建不成时，服务器照常安装、升级和恢复，只提示一声：是镜像没有做成的，再运行一次 `sudo usir-admin upgrade` 就会再试，这之前官网先用以前那一版的镜像；是页面没有做成的，照提示改好，再运行一次它。
 - 页面由入口代理直接给出，没有另外的容器。构建在一个没有网络的容器里，做完就没有了；它用的镜像占约 480 MB 磁盘，官网的源码变了才重新做。
 - 安装包也从这台服务器下载，占它的带宽。下载的人多了，清单里可以写别处的地址。
 
@@ -530,23 +559,21 @@ sudo /opt/usir/bin/publish-site --text usir/web/site/content
 先把一个单独的域名（比如 `push.example.org`）也解析到这台服务器，然后：
 
 ```sh
-sudo bash install.sh --push-domain push.example.org \
-  --push-fcm-key-file firebase.json \
+sudo usir-admin upgrade --push-domain push.example.org \
   --push-apns-key-file AuthKey_ABCDE12345.p8 --push-apns-key-id ABCDE12345 --push-apns-team-id FGHIJ67890
 ```
 
 | 选项 | 说明 |
 | --- | --- |
-| `--push-domain NAME` | 推送网关的域名，和服务器名不同。每个 App 里都写着它，定了就不要再改。给空的值（`""`）就去掉推送网关，谷歌和苹果的密钥一起删掉 |
-| `--push-app-id ID` | App 的标识（Android 的 application ID，也是 iOS 的 bundle ID），默认 `org.usir.app` |
-| `--push-fcm-key-file F` | 谷歌推送的密钥：在 Firebase 控制台“项目设置 → 服务账号”里生成的 JSON 文件。给空的值就去掉 |
+| `--push-domain NAME` | 推送网关的域名，和服务器名不同。每个 App 里都写着它，定了就不要再改。给空的值（`""`）就去掉推送网关，苹果的密钥一起删掉 |
+| `--push-app-id ID` | App 的标识（Android 的 application ID，也是 iOS 的 bundle ID），默认 `org.usir.app`。谷歌那一路（`.android`）和 UnifiedPush 一样用网关的 VAPID 密钥发网页推送，不要 Firebase（ADR 0027），没有单独的选项 |
 | `--push-apns-key-file F`、`--push-apns-key-id ID`、`--push-apns-team-id ID` | 苹果推送的密钥：在苹果开发者网站“Certificates, Identifiers & Profiles → Keys”里建一个开了 APNs 的密钥，下载 `.p8` 文件（只能下载一次），连同 Key ID 和 Team ID 一起给。给空的文件名就去掉 |
 | `--push-endpoints LIST` | UnifiedPush 只往这些推送服务发：主机名，用逗号分开，可以带端口，`*.example.org` 是它的子域名。默认是四家公开的：`updates.push.services.mozilla.com`、`fcm.googleapis.com`、`ntfy.sh`、`up.conversations.im`。这个名单不能是空的：收到的请求里写着往哪里发，不限制的话谁都能让网关去连任何地方 |
 | `--push-contact EMAIL` | 推送服务找网关的运营者用的邮箱，会随每条 UnifiedPush 推送发给它们，默认 `postmaster@<服务器名>` |
 
-- 没有谷歌和苹果的密钥也能先装，这时只有 UnifiedPush（没有谷歌服务的安卓手机）；密钥到了，带上它们再运行一次。
+- 谷歌那一路和 UnifiedPush 一样用网关的 VAPID 密钥，不另外要密钥（ADR 0027）。没有苹果的密钥也能先装，这时没有 iOS；密钥到了，带上它再运行一次。
 - 装完时打印 App 的配置里要写的：网关的地址、VAPID 公钥、每种手机的 App 编号。都不是秘密，以后每次运行都再打印一遍。
-- 密钥在 `secrets/push/` 里：复制进去的谷歌和苹果的密钥，和安装脚本生成的 `vapid_private_key.pem`（VAPID 的私钥，UnifiedPush 用），只有推送网关的容器读得到，备份里有它们。原来的文件在哪里，用完自己删掉。
+- 密钥在 `secrets/push/` 里：复制进去的苹果的密钥，和安装脚本生成的 `vapid_private_key.pem`（VAPID 的私钥，UnifiedPush 和谷歌那一路共用），只有推送网关的容器读得到，备份里有它们。原来的文件在哪里，用完自己删掉。
 - `vapid_private_key.pem` 不能丢：每台用 UnifiedPush 的手机都和它的公钥绑在一起，换了它，这些手机都收不到推送，要等 App 换上新的公钥。不见了安装脚本就停下，不会悄悄生成新的；去掉推送网关时也留着。
 - 推送里只有房间和消息的编号，没有内容、发送人和未读数。网关不记收到的请求；它的日志里只有出错的种类，比如苹果不认这个密钥、哪个推送服务答了 503，用 `docker compose logs push` 看。
 - 网关是官方的 Sygnal 镜像，不改。它在自己的网络里，只在 127.0.0.1:5000 上开端口，从外面经入口代理只能访问收通知的那一个路径。为什么这样装、各方看得到什么，见 [ADR 0012](../../docs/adr/0012-push-gateway.md)；威胁模型是 [wp1-push](../../docs/threat-models/wp1-push.md)。
@@ -588,7 +615,7 @@ sudo bash install.sh --push-domain push.example.org \
 ## 还没有的部分
 
 - 社群目录的默认地址。官方的目录部署好以后，把它设成 `--directory-url` 的默认值；在那之前不给这个选项就没有目录。
-- 推送网关的真实测试。脚本能装它（见“推送网关”），用编造的密钥和一个假的推送服务测过；谷歌和苹果的通道要等 Firebase 项目和苹果开发者账号到位，用真机再测。
+- 推送网关的真实测试。脚本能装它（见“推送网关”），用编造的苹果密钥和一个假的推送服务测过；苹果的通道要等苹果开发者账号到位，用真机再测；谷歌那一路是网页推送（ADR 0027），也要用真机测。
 - 经 TLS 连中继。中继的 443 端口不带 TLS，内容本来就是端到端加密的；有的防火墙会查 443 端口上是不是 TLS，过不去的话要加上，等“从中国大陆连接”那项验证的结果。
 - 没有试过的环境：中国大陆的服务器，arm64 的服务器。
 - 定时备份和把备份复制到别处：`bin/backup` 不自己定时，也不往别处复制，由运营者安排（见“备份”）。

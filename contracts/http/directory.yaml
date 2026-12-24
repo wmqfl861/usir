@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 community directory
-  version: 0.6.0
+  version: 0.6.1
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -587,7 +587,10 @@ components:
         id: {type: string, maxLength: 64, description: The directory's own ID of the report.}
         from_server: {$ref: 'common.yaml#/components/schemas/ServerName'}
         report:
-          description: The details fetched from from_server, without keys.
+          description: >
+            The details fetched from from_server, without keys. The directory has none of
+            the events and checks nothing: every check in the evidence is the word of
+            from_server, and verified_by names it whatever that server wrote there.
           $ref: 'public-governance.yaml#/components/schemas/HandedOverReport'
         listing:
           description: The community's entry at the time the queue is read.

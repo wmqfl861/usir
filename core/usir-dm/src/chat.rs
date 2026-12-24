@@ -55,8 +55,8 @@ pub struct ChatRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// The community through whose member list the requester found the
-    /// other account. On an incoming request this is only what the requester
-    /// says.
+    /// other account. On an incoming request only when this phone made sure
+    /// that both are in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CommunityRef>,
     /// When this phone sent or got it.
@@ -288,6 +288,9 @@ pub(crate) struct Chat {
     /// the latest part last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<TimelineGap>,
+    /// When the user last asked the peer to come online.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nudged: Vec<Timestamp>,
     pub last_activity: Timestamp,
 }
 
@@ -333,12 +336,13 @@ impl Chat {
             watch: None,
             watcher: None,
             gaps: Vec::new(),
+            nudged: Vec::new(),
         }
     }
 
     /// The conversation of the direct chat in `room_id`.
     pub fn id_of(room_id: &RoomId) -> ConversationId {
-        ConversationId::new(format!("dm/{room_id}"))
+        ConversationId::of_direct_chat(room_id)
     }
 
     /// The conversation.

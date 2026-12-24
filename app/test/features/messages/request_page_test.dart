@@ -139,6 +139,8 @@ void main() {
     await pumpPage(tester, signedIn(chats), _page);
     await tapOn(tester, key('request.block'));
     expect(find.text('拉黑Ada？'), findsOneWidget);
+    // The request goes with it, and with that the way to report it.
+    expect(find.textContaining('先举报再拉黑'), findsOneWidget);
     await tapOn(tester, refuse);
     expect(chats.blockedUserIds, isEmpty);
     expect(find.byType(RequestPage), findsOneWidget);

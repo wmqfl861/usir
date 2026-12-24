@@ -71,14 +71,14 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--domain NAME` | The server name; required the first time |
 | `--tls acme\|internal` | `acme`, the default, gets a certificate from Let's Encrypt; `internal` uses a self-signed one that neither the app nor other servers accept, for testing only |
 | `--public-ip ADDR` | The relay's public IPv4 address; by default the domain's A record |
-| `--home DIR` | Where to install, `/opt/usir` by default; give the same value every time |
+| `--home DIR` | Where to install, `/opt/usir` by default; an upgrade does not need it again |
 | `--invites N` | How many invite codes the first installation issues, 5 by default |
 | `--smtp-host HOST` | The mail server that sends email codes, with `--smtp-port`, `--smtp-security` (`starttls` or `tls`), `--smtp-user`, `--smtp-password-file` and `--mail-from`. Without it there is no sign-up by email, only with a key identity. Keep the password in a file, not on the command line |
 | `--no-smtp` | Removes the mail server set before |
 | `--operator-email EMAIL` | The server writes to this address when there is a security update, see [Hearing of new versions](#updates). It needs a mail server |
 | `--update-check no` | Do not look for new versions; `yes` by default |
 | `--directory-url URL` | The community directory. Only with it can people search for communities in the app and list their own, see [Not there yet](#not-yet). The console's page Communities says whether the directory took the listed ones |
-| `--ref REF` | Which version to install: a branch, tag or commit, `main` by default |
+| `--ref REF` | Installs a version that is not signed: a branch, tag or commit, for development and testing only |
 | `--no-backup` | Upgrade without making a backup first, see [Upgrading](#upgrade) |
 | `--restore FILE` | Restore the server from a backup, see [Restoring from a backup](#restore) |
 | `--backup-key KEYFILE` | The key of that backup |
@@ -86,7 +86,7 @@ Only the first installation needs this. When you upgrade later, the release that
 | `--new-secrets` | Replace the server's keys, see [The database or a backup got into other hands](#leak) |
 | `--check` | Only runs the checks, installs nothing |
 
-Later runs do not need these options again: the script keeps the settings of the last run and changes only the ones given.
+To change one of these later, give it to `sudo usir-admin upgrade`, see [Upgrading](#upgrade). What you do not give stays as it is.
 
 The script has a few more options, for signing up with a Google account, an Apple account or a phone number, and for managing the directory in the console. They are meant for the official server and for those who build the app themselves; `bash install.sh --help` lists every option.
 
@@ -103,7 +103,7 @@ When the script stops, its last line says why. Once that is fixed, run the same 
 | Another program is installing software | A server that has just started is updating itself. The script waits, for up to 15 minutes |
 | An image could not be downloaded or built | See the reason above it. Too Many Requests: Docker Hub limits downloads without an account; run the script again in a few hours, or run `docker login` first. timeout: it cannot be reached, which is common in mainland China, see below. If this happens during an upgrade, the server keeps running as before |
 | A container did not start | In `/opt/usir`, run `docker compose ps` to see which one, then `docker compose logs <name>` to see why |
-| One of the checks failed | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the installer again |
+| One of the checks failed | The failed ones are listed again at the end. Once they are fixed, run `/opt/usir/bin/selfcheck`; if it is about the certificate, run the same command again |
 
 In mainland China, Docker Hub and Docker's own repository often cannot be reached:
 
@@ -173,21 +173,28 @@ Every piece of evidence shows what checking it found:
 
 - Confirmed: your server has this message, from this sender and with this content. That works for end-to-end encrypted messages too; the reporter's app hands over the keys of the reported messages only.
 - The check failed: the reason follows, for example that the message had been deleted before the report. Or it is not on the server: most often its retention is over. Neither means that the reporter is lying, but do not act on these alone.
+- Another server says that it is confirmed, and yours has not checked it: your server no longer has the message, so all you have is the word of the server that handed the report over. It may side with its own user, so take this as a lead, too.
 - Not verified: the message never passed through a server. There is only the reporter's word for it, so take it as a lead.
 
 This is what you can do:
 
 | About | On the page | What |
 | --- | --- | --- |
-| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, and nothing else, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
-| A community created on your server | Communities | Close it: its channels are deleted with their messages and files. This cannot be undone |
+| An account on your server | Accounts | Suspend it first: it can still sign in, read, leave communities and delete its own messages, but not write, join or invite, and you can restore it at any time. Only after the appeal period can you deactivate it, which cannot be undone |
+| A community created on your server | Communities | Close it. First it is frozen for 7 days: nobody can write, join or change its settings any more, but its members still see what is there. During these days you can take that back, and everything is as it was. After them it is dissolved: its channels are deleted with their messages and files, which cannot be undone |
 | A community created on another server | Communities | Block it: your users leave and cannot join again. You can unblock it, but those who left do not come back by themselves |
 | A file | Files | Quarantine it: your server no longer hands it out, until you release it. What your users uploaded you can also delete, which cannot be undone |
 | A whole server | Blocked servers | See [Blocking servers, and other Matrix servers](#blocking) |
 
+The overview page of the console lists the communities that are being closed and when they will be dissolved. If you see one there that you did not close, take that back at once on the page of communities, then look up in the governance log who closed it. The number of days is the setting `governance.closure_days`, 3 at least. When nobody must see a file in the community any longer, do not wait for the end: quarantine it on the page of files.
+
+Suspending an account that harasses somebody does not stop it in the private chats it already has: those messages go straight from phone to phone, past your server, and a modified app can ignore the suspension. Ask the person to block the account in the app, which works at once. After you deactivate the account, it cannot send them either.
+
 Only its own server can suspend an account on another server. Unless the reporter chose not to pass the report on, that server has it already; if it does nothing, what you can do is block it.
 
-When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
+When you are done, write the outcome on the report. It stays on your server: neither the reporter nor another server is told. The content and the files of a resolved report, who made it and what they wrote are kept for another 90 days and then deleted, so save elsewhere before then what you need as evidence. With a report about a private chat, which chat it was goes too, because that would tell who reported; so do not name the reporter in your note either. A report that is still open is kept. The number of days is the setting `governance.report_retention_days`; a lower number also takes effect only after 7 days.
+
+The app tells people who want to know what became of their report to ask you, with the number of the report. It starts with `r_`, and they see it only once, right after they send the report. Enter it at the top of the page of reports, and you have that report, even if you resolved it long ago. When somebody did not write the number down, all you can do is look through the list, by the time and by what the report is about.
 
 The app tells people whose account is suspended to appeal to whoever runs this server, but it cannot say how to reach you. So tell your users early, for example with an announcement from the console that gives an email address for appeals. The appeal period starts with the suspension and is 30 days by default and 7 at least, the setting `governance.appeal_period_days`; if you change it, say so in the announcement, because the app says that it is usually 30 days. If a suspension was a mistake, restore the account on the page of accounts.
 
@@ -238,16 +245,36 @@ It also runs at the end of every installation. It checks the certificate, the cl
 
 ## Upgrading {#upgrade}
 
-Download the newer installer and run it again, without options:
-
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh
-sudo bash install.sh
+sudo usir-admin upgrade
 ```
 
-If you installed the server with `--home`, give that again. The installer rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute. To install a given version, add `--ref <tag or commit>`.
+It downloads the newest version, rebuilds the images, rewrites the configuration and restarts the services; data and keys stay, and the server is away for less than a minute.
 
-When the version changes, the installer first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+::: server-release
+Do not download the installer again to upgrade. The one that set up the server stays there and carries the public keys of the U社 project: it does not install a version whose signature is wrong. A script that you download anew may have been replaced, together with the keys in it.
+:::
+
+The same command changes options: write them after it. If there is a newer version, it is installed as well.
+
+When the version changes, it first makes a backup in `/opt/usir/backups/before-upgrade/`, where the newest two are kept. If that fails, for example because the disk is too small, it stops without upgrading and the server keeps running; if you have just made a backup yourself, add `--no-backup`. If the services do not start after the upgrade, or a check fails, the installer ends by printing the commands that take you back to the version before.
+
+::: server-release
+### A server that cannot reach GitHub {#without-github}
+
+On a computer that can, download two files into one directory and keep their names:
+
+- the signed manifest, `https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/signed-release.json`: the number of the release is its `release`;
+- the package, `https://github.com/wmqfl861/usir/releases/download/server-v<number>/usir-server-<number>.tar.gz`.
+
+Copy the directory to the server and point `--from` at it:
+
+```sh
+sudo usir-admin upgrade --from /root/usir-release
+```
+
+The signature and the package are checked all the same, and nothing is installed if they are wrong, so it does not matter through whose hands the files went. The first installation can do this, too: [check the script first](#verify), then add `--from` to its command. Nothing else comes from GitHub. The images are still downloaded from Docker Hub and npm, which the server has to reach.
+:::
 
 ### Hearing of new versions {#updates}
 
@@ -260,12 +287,12 @@ Nobody knows that you run a server, so nobody can write to you about it. The ser
 You may not open the console every day, so set up a mail server and leave an address that you read:
 
 ```sh
-sudo bash install.sh --operator-email you@example.org
+sudo usir-admin upgrade --operator-email you@example.org
 ```
 
 **Install security updates the same day.** Once a fix is public, so is the hole it closes, and others will try it on servers that have not been upgraded. What each version changes is at `https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md`, in Chinese.
 
-If you do not want the server to look, add `--update-check no` and keep an eye on new versions yourself. The same goes when the server cannot reach `raw.githubusercontent.com`: the console and the check of the server say so.
+If you do not want the server to look, run `sudo usir-admin upgrade --update-check no` and keep an eye on new versions yourself. The same goes when the server cannot reach `raw.githubusercontent.com`: the console and the check of the server say so.
 
 ## Backups {#backup}
 
@@ -302,7 +329,7 @@ If it is only a backup and not its key, there is nothing to do: nobody can open 
 
 1. Make every device sign in again: run `sudo /opt/usir/bin/logout-all`. It says how many devices there are and goes on only after you type the server name. The database holds the access token of every device, and whoever has one can act as that device: change the profile, send messages that are not encrypted, manage communities. Everyone signs in once more the usual way. As on a new phone, the old encrypted messages on the server can be read only after verifying with the recovery key, the recovery password or the identity backup. Whoever no longer receives the codes cannot sign in, and that account is lost. Ask everyone not to uninstall the app, because their messages are still on the phone. The console needs a new sign-in link, too.
 2. Revoke the invite codes that still work, because the database holds them in the clear: `usir-admin invite list` lists them all and `usir-admin invite revoke <code>` revokes one. Then send new ones to the people you want to invite.
-3. Replace the server's keys: download the installer and run `sudo bash install.sh --new-secrets`. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the installer the new one with `--smtp-password-file`.
+3. Replace the server's keys: run `sudo usir-admin upgrade --new-secrets`, which also installs a newer version if there is one. From then on only the new key opens new backups, so store a copy of it elsewhere at once. The password of the mail server comes from someone else: have it revoked there, then give the same command the new one with `--smtp-password-file`.
 4. Make a new backup and delete the old ones you do not need. If you ever have to restore an old one, add `--logout-all` to the command, and `--new-secrets` as well if you replaced the keys.
 5. Tell your users what may have been seen: which accounts there are, their profiles, who is in which community, who has a direct chat with whom and when they wrote, the messages in communities that anyone can join, and the answers in requests to join. What was written in direct chats, and in communities that need approval or an invitation, cannot be read, except where a recovery password is too simple: the key backup it locks is in the database too, and passwords can be tried one by one. If the server's keys are gone as well, phone numbers and email addresses that are easy to guess can be found by trying, and login passphrases can be tried slowly, so everyone who has a passphrase should change it, and change it wherever else they use it. In many places the law also requires telling the authorities soon; follow the rules where you are.
 

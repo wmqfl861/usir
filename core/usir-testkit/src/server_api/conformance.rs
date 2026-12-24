@@ -11,6 +11,7 @@
 //! [`ServerHarness::pass`] waits there.
 
 mod communities;
+mod reports;
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use usir_types::server_api::{
 use usir_types::{CommunityRef, DeviceId, ErrorKind, Result, ServerApi, UserId};
 
 pub use self::communities::*;
+pub use self::reports::*;
 
 const TEN_MINUTES: Duration = Duration::from_secs(600);
 const FIVE_MINUTES: Duration = Duration::from_secs(300);
@@ -142,6 +144,11 @@ macro_rules! server_conformance_tests {
             the_directory_finds_listed_communities,
             files_take_space,
             communities_need_a_login,
+            a_community_is_reported_with_its_messages,
+            other_operators_get_a_report_only_if_the_user_wants,
+            only_what_is_there_can_be_reported,
+            a_message_of_a_chat_opens_with_its_own_key,
+            reports_need_a_login,
         );
     };
     (@cases $harness:expr; $($case:ident),* $(,)?) => {

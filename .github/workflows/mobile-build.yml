@@ -8,7 +8,8 @@
 #            library, the smoke test of the app on the mock core and the
 #            measuring app (app/integration_test/), and from tests/e2e/wp9/
 #            what Android's backups take of the app, a push while the app is
-#            not running and requests to HTTPS servers with good and bad
+#            not running, what the phone does for the app's pages, such as
+#            links and files, and requests to HTTPS servers with good and bad
 #            certificates; then release packages for arm64-v8a and x86_64, a
 #            check that nothing was stripped from them that the core library
 #            needs, and the measuring app for arm64-v8a
@@ -99,8 +100,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: mobile-android-
+          key: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: mobile-android-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: dependencies
         working-directory: app
         run: flutter pub get
@@ -145,13 +146,16 @@ jobs:
         timeout-minutes: 30
         working-directory: app
         run: ../tools/ci/device-test.sh emulator-5554 integration_test/measure_test.dart "$RUNNER_TEMP/measure.log"
+      - name: what the phone does for the pages
+        timeout-minutes: 45
+        run: tests/e2e/wp9/android_system.sh emulator-5554 "$RUNNER_TEMP/system.log"
       - name: HTTPS test on the emulator
         # The last one on the emulator: it adds certificate authorities.
         timeout-minutes: 45
         run: tests/e2e/wp9/android_https.sh emulator-5554 "$RUNNER_TEMP/https.log"
       - name: test logs
         if: always()
-        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/https.log"
+        run: tools/ci/device-test-log.sh "${{ job.status }}" "$RUNNER_TEMP/selfcheck.log" "$RUNNER_TEMP/smoke.log" "$RUNNER_TEMP/measure.log" "$RUNNER_TEMP/system.log" "$RUNNER_TEMP/https.log"
       - name: emulator log
         if: failure() || cancelled()
         run: tail -n 200 "$RUNNER_TEMP/emulator.log" || true
@@ -163,6 +167,7 @@ jobs:
             ${{ runner.temp }}/selfcheck.log
             ${{ runner.temp }}/smoke.log
             ${{ runner.temp }}/measure.log
+            ${{ runner.temp }}/system.log
             ${{ runner.temp }}/https.log
             ${{ runner.temp }}/emulator.log
           if-no-files-found: ignore
@@ -215,7 +220,7 @@ jobs:
           retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:
@@ -263,8 +268,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: mobile-ios-
+          key: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: mobile-ios-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: system libraries of the core library
         # Checks the frameworks in app/rust_builder/ios/UsirCore.podspec.
         working-directory: core
@@ -356,7 +361,7 @@ jobs:
           retention-days: 14
       - name: prune target
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: tools/ci/prune-cargo-target.sh
+        run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         with:

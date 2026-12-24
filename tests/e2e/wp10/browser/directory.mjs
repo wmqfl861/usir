@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { idle, recordRequests } from "./requests.mjs";
 import { devServer, newLink, openLink } from "./server.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -38,6 +39,7 @@ const OVERVIEW_READS = [
   "listed_communities",
   "blocked_servers",
   "blocked_communities",
+  "closing_communities",
   "config",
 ];
 const WAIT_MS = 15_000;
@@ -51,31 +53,6 @@ function check(name, ok) {
 /** Letters only, so the directory takes it as one word that no community has. */
 function uniqueWord() {
   return `zq${[...randomBytes(8)].map((b) => String.fromCharCode(97 + (b % 26))).join("")}`;
-}
-
-/**
- * What the page sends: method, URL without query, the headers that matter here, and
- * whether the browser stopped the request. The headers stay undefined until Playwright
- * has them, so a check that expects null fails rather than passes early.
- */
-function recordRequests(page) {
-  const seen = [];
-  const entries = new WeakMap();
-  page.on("request", async (r) => {
-    const url = new URL(r.url());
-    const entry = { method: r.method(), origin: url.origin, path: url.pathname, failed: false };
-    entries.set(r, entry);
-    seen.push(entry);
-    const headers = await r.allHeaders();
-    entry.authorization = headers.authorization ?? null;
-    entry.cookie = headers.cookie ?? null;
-    entry.referer = headers.referer ?? null;
-  });
-  page.on("requestfailed", (r) => {
-    const entry = entries.get(r);
-    if (entry) entry.failed = true;
-  });
-  return seen;
 }
 
 /** The directory's log lines since an RFC 3339 time that tell of a refused assertion. */
@@ -117,7 +94,7 @@ async function open(page, name) {
 
 /** No notice on the page (role=alert) after the page has read what it reads. */
 async function quiet(page) {
-  await page.waitForLoadState("networkidle");
+  await idle(page);
   return (await page.locator("main [role=alert]").count()) === 0;
 }
 
@@ -176,11 +153,16 @@ try {
     check(`${what} added in the page is in the directory's list`, await quiet(page));
     await row.getByRole("button", { name: "删除" }).click();
     await page.getByText("已保存。").waitFor({ timeout: WAIT_MS });
+    const listed = page.waitForResponse(
+      (r) => r.request().method() === "GET" && r.url().startsWith(`${DIRECTORY}/admin/v1/`),
+      { timeout: WAIT_MS },
+    );
     await page.getByRole("button", { name: "刷新", exact: true }).click();
-    await page.waitForLoadState("networkidle");
-    check("and is gone again once removed", (await row.count()) === 0 && (await quiet(page)));
+    await listed;
+    check("and is gone again once removed", (await quiet(page)) && (await row.count()) === 0);
   }
 
+  await idle(page);
   const toDirectory = requests.filter((r) => r.origin === DIRECTORY && r.method !== "OPTIONS");
   check(
     `the browser calls the directory itself (${toDirectory.length} calls)`,
@@ -233,7 +215,7 @@ try {
   await other.page.locator("nav section h2", { hasText: "目录" }).waitFor({ timeout: WAIT_MS });
   await open(other.page, "关键词");
   await other.page.getByText("连不上目录").waitFor({ timeout: WAIT_MS });
-  await other.page.waitForLoadState("networkidle");
+  await idle(other.page);
   const stopped = other.requests.filter((r) => r.origin === DIRECTORY && r.method !== "OPTIONS");
   check(
     `hs1's backend cannot use the directory: the browser stops its calls (${stopped.length})`,

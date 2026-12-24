@@ -12,6 +12,9 @@ import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../community_admin/manage_page.dart';
 import '../me/setting_rows.dart';
+import '../reports/l10n/reports_localizations.dart';
+import '../reports/operator_report_page.dart';
+import '../reports/sent_reports_page.dart';
 import 'community_link_page.dart';
 import 'community_parts.dart';
 import 'community_texts.dart';
@@ -19,6 +22,7 @@ import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'members_page.dart';
 import 'nickname_page.dart';
+import 'own_picture_page.dart';
 
 /// What a community is, for those who are in it: who else is, how people
 /// join, what is encrypted, how long messages stay, and the way out.
@@ -124,6 +128,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
               ),
             ),
             NicknameRow(community: community, readOnly: readOnly),
+            OwnPictureRow(community: community, readOnly: readOnly),
             if (community.link != null)
               SectionRow(
                 key: const Key('profile.code'),
@@ -140,6 +145,21 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
         Section(children: _rows(context, community)),
         if (community.mute case final mute?)
           _notifications(context, mute, readOnly: readOnly),
+        Section(
+          children: [
+            SectionRow(
+              key: const Key('profile.reports'),
+              title: ReportsLocalizations.of(context).reportsMine,
+              subtitle: ReportsLocalizations.of(context).reportsMineText,
+              onTap: () => openPage<void>(
+                context,
+                SentReportsPage(communityId: community.communityId),
+              ),
+            ),
+            if (community.role != CommunityRole.owner)
+              ReportCommunityRow(community: community, readOnly: readOnly),
+          ],
+        ),
         if (community.actions.contains(CommunityAction.leave))
           Column(
             spacing: Gaps.m,

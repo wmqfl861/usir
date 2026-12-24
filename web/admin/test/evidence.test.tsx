@@ -60,6 +60,7 @@ function show(
       api={new AdminApi(server.fetch)}
       onSessionEnded={() => {}}
       reportId={reportId}
+      from={null}
     />,
     root,
   );

@@ -1025,7 +1025,7 @@ fn a_new_phone_is_answered_once_the_server_lists_it() {
         assert!(signals(&alice).is_empty());
         for _ in 0..3 {
             world.pass(SECOND);
-            alice.engine().synced();
+            drop(alice.engine().synced());
             alice.network.synced(&[]);
             world.run();
         }

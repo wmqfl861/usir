@@ -3,7 +3,7 @@
 openapi: 3.1.0
 info:
   title: U社 client API - communities and media
-  version: 0.2.1
+  version: 0.4.0
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -135,6 +135,14 @@ paths:
         does not expire. Uploads without a declaration fall into the system category, which
         cannot be declared. Synapse answers every rejected upload with 400 M_UNKNOWN and no
         USIR_ code, so whatever can be checked is checked here, before the upload.
+
+
+        Kind member is the picture that a member shows in one community only, in place of
+        that of their profile. Everybody who is in the community may have one, a muted
+        member too, but nobody can declare one while the community is frozen
+        (org.usir.community.frozen). It counts towards the community's file space and does
+        not expire. It stays when the member leaves, so that they look the same when they
+        come back, until the app releases it or the community is dissolved.
       requestBody:
         required: true
         content:
@@ -148,13 +156,15 @@ paths:
                   $ref: 'common.yaml#/components/schemas/MxcUri'
                   description: An address this account reserved on this server and has not uploaded to yet.
                 kind:
-                  enum: [community, dm, profile]
+                  enum: [community, member, dm, profile]
                 community:
                   $ref: 'common.yaml#/components/schemas/CommunityRef'
-                  description: Required with kind community.
+                  description: Required with kind community and kind member, refused with the others.
                 channel_key:
                   $ref: '../events/defs.schema.json#/$defs/channel_key'
-                  description: With kind community, the channel the file is posted in. Absent for the community avatar.
+                  description: >
+                    With kind community, the channel the file is posted in. Absent for the
+                    community avatar, refused with the other kinds.
                 size: {type: integer, minimum: 1}
                 media_type: {type: string, maxLength: 255}
       responses:
@@ -184,11 +194,14 @@ paths:
         Confirms the claim of an uploaded file, which ends the 24 hours in which an
         unconfirmed claim expires. The module reads the event through Synapse's admin API.
         It must be in the claim's room (the channel of the declaration's channel_key, the
-        space for a community avatar, any room for a direct message), sent by this account
-        and not deleted. An unencrypted event must point at the file in url, file.url,
-        info.thumbnail_url or info.thumbnail_file.url, and the event of a community avatar
-        must be the space's m.room.avatar with the file as its url. What an encrypted event
-        holds cannot be checked. Anything else is answered with 400 M_INVALID_PARAM.
+        space for a community avatar and for kind member, any room for a direct message),
+        sent by this account and not deleted. An unencrypted event must point at the file in
+        url, file.url, info.thumbnail_url or info.thumbnail_file.url. The event of a
+        community avatar must be the space's m.room.avatar with the file as its url, that of
+        kind member the account's own m.room.member in the space, a join with the file as its
+        avatar_url. Neither has to be the current one: when the profile changes, Synapse
+        writes a new m.room.member over it. What an encrypted event holds cannot be checked.
+        Anything else is answered with 400 M_INVALID_PARAM.
 
 
         A profile picture has no event: room_id and event_id can be left out, and the
@@ -200,6 +213,9 @@ paths:
         its sender or by the owner or an admin of the community, on whichever server they
         are, this server deletes the file and the quota is free again a moment later. One
         event can confirm several claims, such as those of a picture and its thumbnail.
+        Nobody can delete the event of a community avatar or of kind member: releaseMedia is
+        for them. Once an account is deleted, the picture of its profile and all those of
+        kind member go within a day; the files that it sent stay with their messages.
       requestBody:
         required: true
         content:
@@ -240,13 +256,15 @@ paths:
         For the account that made the claim, and for the owner and admins of its community
         with an account on this server. Everyone else gets 404, as for a claim that does not
         exist. An owner or admin whose account is suspended gets 403 M_USER_SUSPENDED for the
-        claims of others.
+        claims of others, and 403 M_FORBIDDEN while the community is being closed
+        (org.usir.community.frozen).
 
 
         A file that was sent needs no release: deleting its message is enough, on any
         server (confirmMedia). This is for files without a message: an upload the user gave
-        up, a community avatar or profile picture that was replaced. After its message was
-        deleted a release can answer 404: the file is gone already.
+        up, a community avatar, a profile picture or one of kind member that was replaced or
+        taken away. After its message was deleted a release can answer 404: the file is gone
+        already.
       requestBody:
         required: true
         content:
@@ -297,7 +315,8 @@ paths:
       description: |
         The files this server keeps for the community, which are those its own accounts
         declared. Members on other servers have their files and their quotas there. To
-        delete a listed file, delete its message: event_id in the channel channel_key.
+        delete a listed file, delete its message: event_id in the channel channel_key. A
+        file without channel_key is a picture and has no message: releaseMedia deletes it.
       parameters:
         - {name: server_name, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/ServerName'}}
         - {name: space_id, in: query, required: true, schema: {$ref: 'common.yaml#/components/schemas/RoomId'}}
@@ -320,12 +339,18 @@ paths:
                       properties:
                         claim_id: {type: string}
                         mxc_uri: {$ref: 'common.yaml#/components/schemas/MxcUri'}
+                        kind:
+                          enum: [community, member]
+                          description: >
+                            As declared: without channel_key, community is the community's
+                            avatar and member the picture that user_id shows in this
+                            community. Absent on servers that do not know kind member yet.
                         size: {type: integer, minimum: 0}
                         user_id: {$ref: 'common.yaml#/components/schemas/UserId'}
                         ts: {$ref: 'common.yaml#/components/schemas/TsMs'}
                         channel_key:
                           $ref: '../events/defs.schema.json#/$defs/channel_key'
-                          description: The channel the file is posted in. Absent for the community avatar.
+                          description: The channel the file is posted in. Absent for a picture.
                         event_id:
                           $ref: 'common.yaml#/components/schemas/EventId'
                           description: The event the file was sent with. Absent until the claim is confirmed.
@@ -420,6 +445,13 @@ components:
           type: string
           maxLength: 500
           description: Only while the community takes applications (join_mode approval) and has a question; absent for open and invite-only communities.
+        dissolves_ts:
+          description: >
+            Only while the operator of the community's server is closing it
+            (org.usir.community.frozen): when it will be dissolved. Until then nobody can join
+            or apply, whatever join_mode says; only someone who has an invitation already
+            still can join. The operator may give the community back before.
+          $ref: 'common.yaml#/components/schemas/TsMs'
     Usage:
       type: object
       required: [used_bytes, limit_bytes]

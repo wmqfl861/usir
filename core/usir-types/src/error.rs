@@ -155,6 +155,9 @@ pub struct ErrorParams {
     /// operator had everybody log in again. Matrix's own, so not in the
     /// registry.
     pub soft_logout: Option<bool>,
+    /// The message that an error is about (`USIR_REPORT_MESSAGE_DIFFERS`), as
+    /// its conversation has it. The core library says this, not a server.
+    pub message_id: Option<String>,
 }
 
 impl ErrorParams {
@@ -176,6 +179,7 @@ impl ErrorParams {
             used_bytes: number("used_bytes"),
             max_bytes: number("max_bytes"),
             soft_logout: (fields.get("soft_logout") == Some(&Value::Bool(true))).then_some(true),
+            message_id: None,
         }
     }
 }

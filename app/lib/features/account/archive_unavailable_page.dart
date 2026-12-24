@@ -96,7 +96,7 @@ class _ArchiveUnavailablePageState extends State<ArchiveUnavailablePage> {
             if (canLogIn)
               UsirButton(
                 key: const Key('archive.logIn'),
-                label: keyTexts.keysArchiveLogIn,
+                label: keyTexts.keysHereLogIn,
                 busy: _logIn.running,
                 onPressed: busy
                     ? null
@@ -115,7 +115,7 @@ class _ArchiveUnavailablePageState extends State<ArchiveUnavailablePage> {
           children: [
             if (canLogIn)
               NoticeCard(
-                title: keyTexts.keysArchiveTitle,
+                title: keyTexts.keysHereTitle,
                 text: keyTexts.keysArchiveText,
               )
             else if (canStartOver)

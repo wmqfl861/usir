@@ -17,6 +17,7 @@
 mod device;
 mod enter;
 mod file;
+mod key;
 mod leave;
 mod places;
 mod takeover;
@@ -341,6 +342,11 @@ impl Account {
         self.inner.state.borrow().clone()
     }
 
+    /// The phone's secure storage.
+    pub(crate) fn secrets(&self) -> Arc<dyn SecretStore> {
+        self.inner.secrets.clone()
+    }
+
     /// Follows the account: the state now, and every later one.
     pub fn states(&self) -> watch::Receiver<State> {
         self.inner.state.subscribe()
@@ -353,11 +359,15 @@ impl Account {
         self.inner.awake.notify_waiters();
     }
 
-    /// Tells whether all that was at work for this account has ended.
+    /// Tells whether all that was at work for this account has ended, and the
+    /// archive that is open now is closed.
     #[cfg(test)]
     pub(crate) fn when_ended(&self) -> impl Fn() -> bool + use<> {
         let inner = Arc::downgrade(&self.inner);
-        move || inner.strong_count() == 0
+        // Whoever follows the account still has its last state in hand, until
+        // they find out that there will be no other.
+        let archive = self.state().archive.as_ref().map(Arc::downgrade);
+        move || inner.strong_count() == 0 && archive.as_ref().is_none_or(|archive| archive.strong_count() == 0)
     }
 
     /// How the account logs in; `None` when there is none. When its archive
@@ -389,7 +399,7 @@ impl Account {
     /// does. `user_id` is the account, where that is known already. To be
     /// asked before something that counts only once is used, such as a code.
     pub fn may_enter(&self, server: &ServerAddress, user_id: Option<&UserId>, identity: &LoginIdentity) -> Result<()> {
-        self.inner.state.borrow().may_enter(server, user_id, identity)
+        self.inner.state.borrow().may_enter(&server.name, user_id, identity)
     }
 
     /// Logs this phone in with what `server` gave for it, and makes the
@@ -411,9 +421,12 @@ impl Account {
     ///
     /// An error changes nothing on this phone. After one of the network it is
     /// not known whether the server took the login token.
+    ///
+    /// Does nothing about the key of a key identity, which
+    /// [`Self::enter_with_key`] keeps as well.
     pub async fn enter(&self, server: &ServerAddress, granted: &LoginResult, identity: &LoginIdentity) -> Result<()> {
         let inner = Arc::clone(&self.inner);
-        self.run(inner.enter(server.clone(), granted.clone(), identity.clone()))
+        self.run(inner.enter(server.clone(), granted.clone(), identity.clone(), None))
             .await?
     }
 

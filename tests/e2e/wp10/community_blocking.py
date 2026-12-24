@@ -30,6 +30,7 @@ from devenv import (
     ADMIN,
     HS1,
     HS2,
+    SWEEP_TRIES,
     Results,
     admin_session,
     at_once,
@@ -38,12 +39,14 @@ from devenv import (
     join,
     login,
     logs,
+    member_event,
     membership,
     membership_becomes,
     need,
     put_state,
     q,
     req,
+    sweeps,
     undone_because,
     unique_word,
     wait_healthy,
@@ -140,12 +143,25 @@ check(
     and entry.get("note") == note,
     got(st, res),
 )
-seen = membership_becomes(HS1, alice, space_a, alice_id, "leave")
+swept = functools.partial(membership_becomes, HS1, alice, want="leave", tries=SWEEP_TRIES)
+seen = swept(space_a, alice_id)
 check("alice leaves 甲's space", seen == "leave", seen)
-seen = membership_becomes(HS1, alice, general_a, alice_id, "leave")
+seen = swept(general_a, alice_id)
 check("alice leaves 甲's chat channel", seen == "leave", seen)
-seen = [undone_because(HS1, alice, room, alice_id) for room in (space_a, general_a)]
-check(f"both events tell her why: {BLOCKED}", seen == [BLOCKED] * 2, seen)
+seen = undone_because(HS1, alice, space_a, alice_id)
+check(f"the event in the space tells her why: {BLOCKED}", seen == BLOCKED, seen)
+# Once hs2 hears that she left the space it takes her out of the channels, and may be there
+# before hs1's sweep. Its events name the one in the space.
+seen = undone_because(HS1, alice, general_a, alice_id)
+left = member_event(HS1, alice, space_a, alice_id)["event_id"]
+cause = member_event(HS1, alice, general_a, alice_id)["content"].get("org.usir.cause", {})
+check(
+    "the one in the chat channel says so too, or names it",
+    seen == BLOCKED or cause.get("event_id") == left,
+    (seen, cause),
+)
+counts = sweeps("hs1", started)
+check("hs1 gets through all its rooms", counts and counts[0][0] >= 2, counts)
 check("alice stays in 乙", membership(HS1, alice, space_b, alice_id) == "join")
 check(
     "hs2 sees alice leave 甲",
@@ -228,7 +244,7 @@ check(
     (st, seen) == (200, "屏蔽检查\ufffd乙"),
     (got(st, res), seen),
 )
-seen = membership_becomes(HS1, alice, space_b, alice_id, "leave")
+seen = swept(space_b, alice_id)
 check("alice leaves 乙's space", seen == "leave", seen)
 
 # Two operators, or one who presses the button twice.
@@ -246,11 +262,11 @@ out = logs("hs1", started)
 check("hs1's log has the block", f"community.block {space_a}" in out)
 check("hs1's log has the lifted block", f"community.unblock {space_a}" in out)
 check("hs1's log never has the operator's note", note not in out)
-sweeps = re.findall(r"block sweep: left (\d+) rooms.*", out)
+seen = re.findall(r"block sweep:.*", out)
 check(
     "the sweep logged counts only",
-    bool(sweeps) and max(int(n) for n in sweeps) >= 2 and not re.search(r"block sweep:.*[!@]", out),
-    sweeps,
+    seen and not any(re.search(r"[!@]", line) for line in seen),
+    seen,
 )
 
 sys.exit(results.finish())

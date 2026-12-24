@@ -14,6 +14,7 @@ import '../../shell/user_action.dart';
 import '../common/common.dart';
 import '../community_admin/file_usage_page.dart';
 import '../conversation/action_problem.dart';
+import '../conversation/attachments.dart';
 import '../conversation/chosen_file.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/conversation_view.dart';
@@ -23,7 +24,10 @@ import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/loaded_window.dart';
 import '../conversation/message_texts.dart';
 import '../conversation/opened_conversation.dart';
+import '../conversation/outside.dart';
 import '../conversation/timeline_lines.dart';
+import '../messages/forward_page.dart';
+import '../reports/report_page.dart';
 import 'community_texts.dart';
 import 'community_value.dart';
 import 'file_row.dart';
@@ -284,6 +288,15 @@ class _GroupFilesState extends State<_GroupFiles>
     () => conversation.cancelDownload(messageId: message.messageId),
   );
 
+  @override
+  void Function(BuildContext context, MessageView message) get onForward =>
+      (context, message) => forwardMessage(
+        context,
+        message: message,
+        messages: _list,
+        host: this,
+      );
+
   void _do(MessageView file, Future<void> Function() action) =>
       unawaited(_actionOf(file).run(action));
 
@@ -299,8 +312,12 @@ class _GroupFilesState extends State<_GroupFiles>
         download(file);
       case FileCommand.stopDownload:
         cancelDownload(file);
+      case FileCommand.open:
+        _do(file, () => openOutside(context, conversation, file));
       case FileCommand.save:
-        await _save(file);
+        _do(file, () => keepOutside(context, conversation, file));
+      case FileCommand.forward:
+        onForward(context, file);
       case FileCommand.uploadAgain:
         _do(file, () => conversation.sendNow(messageId: id));
       case FileCommand.stopUpload || FileCommand.forgetUpload:
@@ -308,6 +325,17 @@ class _GroupFilesState extends State<_GroupFiles>
         _do(file, () => conversation.recall(messageId: id));
       case FileCommand.person:
         if (file.sender case final sender?) _openPerson(sender);
+      case FileCommand.report:
+        await openPage<void>(
+          context,
+          ReportPage(
+            community: _community,
+            subject: ReportedMessage(
+              channel: widget.view.channel,
+              message: file,
+            ),
+          ),
+        );
       case FileCommand.delete:
         await _delete(file);
     }
@@ -323,26 +351,6 @@ class _GroupFilesState extends State<_GroupFiles>
       ),
     ),
   );
-
-  Future<void> _save(MessageView file) async {
-    final system = SystemScope.of(context);
-    final saved = CommunitiesLocalizations.of(context).communitiesFilesSaved;
-    final name = fileName(context, attachmentOf(file.content)?.name);
-    var kept = false;
-    await _actionOf(file).run(() async {
-      final path = await system.newFile();
-      try {
-        await conversation.exportAttachment(
-          messageId: file.messageId,
-          path: path,
-        );
-        kept = await system.keepFile(path, name: name);
-      } finally {
-        await system.deleteFile(path);
-      }
-    });
-    if (kept && mounted) toast(context, saved);
-  }
 
   Future<void> _delete(MessageView file) async {
     final texts = CommunitiesLocalizations.of(context);

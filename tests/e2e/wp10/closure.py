@@ -5,18 +5,23 @@
     python3 tests/e2e/wp10/closure.py
 
 Uses only the standard library. hs1 and hs2 restart once at the start, so that they
-run the module code of this checkout, and hs1 again after a closure. The admin sessions
-come from one-time login links; neither is printed. Every account is new (a timestamp in
-the name). An appeal period lasts a week at least, so near the end this ends one in hs1's
-database.
+run the module code of this checkout, and hs1 twice more. The admin sessions come from
+one-time login links; neither is printed. Every account is new (a timestamp in the name).
+A closed community can be given back for three days at least, and an appeal period lasts a
+week, so this ends both in the servers' databases.
 
 erin is on hs1 and fred on hs2. erin's community on hs1 has fred in its chat channel and
 is listed in the directory; fred's community on hs2 has erin in its space. hs1 cannot
-close fred's community, only hs2 can. Once hs1 closes erin's, fred is removed from its
-space and can no longer write in its channel, the directory no longer lists it, hs1 does
-not build it again, also not when it starts anew, it cannot be closed twice, and erin, who
-owned it, can be deactivated. That hs1 deletes the channels ten minutes later, and the
-space after days, is checked in compressed time (tests/e2e/wp2/test_retention.py).
+close fred's community, only hs2 can. Once hs1 closes erin's, it is frozen: fred and erin
+stay in it and still read it, but neither can write in it, erin, who owns it, can change
+nothing, nobody can join it, its preview says when it will be dissolved, and the directory
+no longer lists it. hs1's operator gives it back: fred writes again, the directory lists it
+again. Closed once more, it stays frozen when hs1 starts anew, and erin, who still owns it,
+cannot be deactivated. When its days are over it is dissolved: fred is removed from its
+space, hs1 does not build it again, also not when it starts anew, it cannot be given back
+or closed again, and erin can be deactivated. hs2 does the same with fred's. That hs1
+deletes the channels ten minutes later, and the space after days, is checked in compressed
+time (tests/e2e/wp2/test_retention.py).
 """
 
 import datetime
@@ -33,6 +38,7 @@ from devenv import (
     community,
     compose,
     end_appeal_period,
+    end_closure,
     join,
     login,
     logs,
@@ -43,11 +49,14 @@ from devenv import (
     put_state,
     q,
     req,
+    send,
     unique_word,
+    visible,
     wait_healthy,
 )
 
 LISTING = "org.usir.community.listing"
+DAY_MS = 86_400_000
 
 results = Results()
 check = results.check
@@ -68,6 +77,15 @@ def close(base, space, note=None):
     return admin(base, "POST", f"/communities/{q(space)}/closure", body)
 
 
+def reopen(base, space):
+    return admin(base, "DELETE", f"/communities/{q(space)}/closure")
+
+
+def deactivate_erin():
+    body = {"v": 1, "confirm_user_id": erin_id}
+    return admin(HS1, "POST", f"/accounts/{q(erin_id)}/deactivation", body)
+
+
 def got(st, res):
     return f"http {st} {res.get('errcode')}"
 
@@ -86,16 +104,28 @@ def found(space, want, tries=60):
     return seen
 
 
-def refused_to_write(base, token, room, tries=20):
-    """What the server answers to a message, once it takes none (403) or after ten seconds."""
+def writes(base, token, room, want, tries=40):
+    """What the server answers to a message, once that is ``want`` or after twenty seconds."""
     path = f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/"
     for _ in range(tries):
         message = {"msgtype": "m.text", "body": "还有人吗"}
         st, res = req(base, "PUT", f"{path}t{time.time_ns()}", message, token)
-        if st == 403:
+        if st == want:
             break
         time.sleep(0.5)
     return st, res
+
+
+def preview(base, token, space, server_name):
+    where = f"server_name={server_name}&space_id={q(space)}"
+    return req(base, "GET", f"/_usir/client/v1/communities/preview?{where}", token=token)
+
+
+def closing(base):
+    """The communities that the server's operator can still give back, by space ID."""
+    st, res = admin(base, "GET", "/closing_communities")
+    need("list the communities that are being closed", st, res)
+    return {item["space_id"]: item for item in res["items"]}
 
 
 def rooms_of_hs1():
@@ -112,6 +142,7 @@ def rooms_of_hs1():
 tag = str(time.time_ns())
 erin, erin_id = login(HS1, f"erin{tag}")
 fred, fred_id = login(HS2, f"fred{tag}")
+gina, _gina_id = login(HS2, f"gina{tag}")
 note, word = unique_word(), unique_word()
 
 space1, general1 = community(HS1, erin, "关闭检查", word)
@@ -150,12 +181,35 @@ check(
     got(st, res),
 )
 
+said = send(HS2, fred, general1, f"关闭以前 {tag}")
+asked_at = time.time_ns() // 1_000_000
 st, res = close(HS1, space1, note)
-check("hs1's operator closes erin's community", st == 200, got(st, res))
-seen = membership_becomes(HS2, fred, space1, fred_id, "leave")
-check("fred is removed from its space", seen == "leave", seen)
-st, res = refused_to_write(HS2, fred, general1)
+closure = res.get("community", {})
+left_ms = closure.get("dissolves_ts", 0) - asked_at
+check(
+    "hs1's operator closes erin's community, which is to be dissolved in seven days",
+    st == 200 and closure.get("name") == "关闭检查" and abs(left_ms - 7 * DAY_MS) < 60_000,
+    (got(st, res), left_ms),
+)
+check("it is on hs1's list with the operator's note", closing(HS1).get(space1) == closure)
+st, res = writes(HS2, fred, general1, 403)
 check("fred can no longer write in its chat channel", st == 403, got(st, res))
+st, res = writes(HS1, erin, general1, 403)
+check("nor can erin, who owns it", st == 403, got(st, res))
+st, res = put_state(HS1, erin, space1, "m.room.name", {"name": "换个名字"})
+check("and she can change nothing in it", st == 403, got(st, res))
+both = (membership(HS2, fred, space1, fred_id), membership(HS2, fred, general1, fred_id))
+check("fred is still in it", both == ("join", "join"), both)
+st, shown = visible(HS2, fred, general1, said, f"关闭以前 {tag}")
+check("and reads what was said there", (st, shown) == (200, True), (st, shown))
+st, res = join(HS2, gina, space1, "hs1.usir.test")
+check("nobody new can join it", st == 403, got(st, res))
+st, res = preview(HS2, gina, space1, "hs1.usir.test")
+check(
+    "its preview says on hs2 too when it will be dissolved",
+    st == 200 and res.get("dissolves_ts") == closure.get("dissolves_ts"),
+    (got(st, res), res.get("dissolves_ts")),
+)
 check("the directory no longer lists it", found(space1, False) is False, "")
 st, res = req(HS1, "GET", f"/_usir/public/v1/listing/{q(space1)}")
 check(
@@ -163,6 +217,56 @@ check(
     (st, res.get("errcode")) == (404, "USIR_DIRECTORY_NOT_LISTED"),
     got(st, res),
 )
+
+st, res = reopen(HS1, space1)
+check("hs1's operator gives it back", st == 200, got(st, res))
+st, res = writes(HS2, fred, general1, 200)
+check("fred can write in it again", st == 200, got(st, res))
+st, res = put_state(HS1, erin, space1, "m.room.name", {"name": "关闭检查"})
+check("and erin can change it", st == 200, got(st, res))
+check("the directory lists it again", found(space1, True) is True, "")
+check("it is off hs1's list", space1 not in closing(HS1))
+st, res = reopen(HS1, space1)
+check(
+    "and cannot be given back twice: 404 M_NOT_FOUND",
+    (st, res.get("errcode")) == (404, "M_NOT_FOUND"),
+    got(st, res),
+)
+
+st, res = close(HS1, space1, note)
+need("close erin's community again", st, res)
+check("fred's community on hs2 is not touched", membership(HS2, fred, space2, fred_id) == "join")
+st, res = close(HS2, space2)
+check("hs2's operator closes fred's community", st == 200, got(st, res))
+st, res = writes(HS2, fred, general1, 403)
+need("freeze erin's community again", 200 if st == 403 else st, res)
+compose("restart", "hs1")
+wait_healthy(HS1)
+time.sleep(5)
+st, res = writes(HS2, fred, general1, 403)
+check("it stays frozen when hs1 starts anew", st == 403, got(st, res))
+
+# erin's account is to go. That needs her community dissolved, not only closed.
+st, res = admin(HS1, "PUT", f"/accounts/{q(erin_id)}/suspension", {"v": 1})
+need("suspend erin", st, res)
+end_appeal_period("hs1", erin_id)
+st, res = deactivate_erin()
+check(
+    "erin cannot be deactivated yet: 409 USIR_AUTH_OWNS_COMMUNITIES",
+    (st, res.get("errcode")) == (409, "USIR_AUTH_OWNS_COMMUNITIES"),
+    got(st, res),
+)
+
+# The days are over. Each server sees that within a minute.
+end_closure("hs1", space1)
+end_closure("hs2", space2)
+seen = membership_becomes(HS2, fred, space1, fred_id, "leave", tries=180)
+check("then hs1 dissolves it: fred is removed from its space", seen == "leave", seen)
+seen = membership_becomes(HS1, erin, space2, erin_id, "leave", tries=60)
+check("and hs2 dissolves fred's: erin is removed from it", seen == "leave", seen)
+st, res = writes(HS2, fred, general1, 403)
+check("fred still cannot write in erin's", st == 403, got(st, res))
+check("the directory does not list it", found(space1, False) is False, "")
 for _ in range(40):
     before = rooms_of_hs1()
     if before[1] == 1:
@@ -180,34 +284,35 @@ check(
     after[0] <= before[0] and after[1] == before[1],
     (before, after),
 )
-st, res = close(HS1, space1)
+for _ in range(40):  # 410 as long as hs1 is not through with it
+    st, res = close(HS1, space1)
+    if st != 410:
+        break
+    time.sleep(0.5)
 check(
-    "a closed community cannot be closed again: 404 USIR_COMMUNITY_NOT_FOUND",
+    "a dissolved community cannot be closed again: 404 USIR_COMMUNITY_NOT_FOUND",
     (st, res.get("errcode")) == (404, "USIR_COMMUNITY_NOT_FOUND"),
     got(st, res),
 )
-check("fred's community on hs2 is not touched", membership(HS2, fred, space2, fred_id) == "join")
-
-st, res = close(HS2, space2)
-check("hs2's operator closes fred's community", st == 200, got(st, res))
-seen = membership_becomes(HS1, erin, space2, erin_id, "leave")
-check("erin is removed from it", seen == "leave", seen)
-
-# erin owned a community; once it is closed she can be banned like anyone else.
-st, res = admin(HS1, "PUT", f"/accounts/{q(erin_id)}/suspension", {"v": 1})
-need("suspend erin", st, res)
-end_appeal_period("hs1", erin_id)
-st, res = admin(
-    HS1, "POST", f"/accounts/{q(erin_id)}/deactivation", {"v": 1, "confirm_user_id": erin_id}
-)
+st, res = reopen(HS1, space1)
 check(
-    "erin, whose community was closed, can be deactivated",
+    "nor given back: 404 M_NOT_FOUND",
+    (st, res.get("errcode")) == (404, "M_NOT_FOUND"),
+    got(st, res),
+)
+check("both servers have it off their lists", not {space1, space2} & {*closing(HS1), *closing(HS2)})
+st, res = deactivate_erin()
+check(
+    "erin, who owned it, can now be deactivated",
     st == 200 and res.get("account", {}).get("state") == "deactivated",
     got(st, res),
 )
 
 out = logs("hs1", started)
-check("hs1's log has the closure", f"community.close {space1}" in out)
+check(
+    "hs1's log has the closures and that it was given back",
+    out.count(f"community.close {space1}") == 2 and out.count(f"community.reopen {space1}") == 1,
+)
 check("hs1's log never has the operator's note", note not in out)
 
 sys.exit(results.finish())

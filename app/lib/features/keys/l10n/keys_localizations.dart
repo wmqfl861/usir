@@ -318,7 +318,7 @@ abstract class KeysLocalizations {
   /// **'丢掉'**
   String get keysWaitingDrop;
 
-  /// Title of the question before a key that is not registered is deleted.
+  /// Title of the question before a key that waits on this phone is deleted.
   ///
   /// In zh, this message translates to:
   /// **'丢掉这把密钥？'**
@@ -329,6 +329,18 @@ abstract class KeysLocalizations {
   /// In zh, this message translates to:
   /// **'账号没有注册成功的话，已经抄下的词也就没有用了。'**
   String get keysDropText;
+
+  /// Below keysHereTitle on the first page: the account exists on the server, but the login on this phone was not completed or has been cancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号在 {server} 上。直接用这把密钥登录，不用输入 12 个词。'**
+  String keysHereText(String server);
+
+  /// Asks before the key of an account that exists on the server is deleted from this phone (keysDropTitle).
+  ///
+  /// In zh, this message translates to:
+  /// **'账号已经注册了，这台手机可能是唯一有这把密钥的。没有 12 个词，也没有密钥文件或者备份文件的话，丢掉以后这个账号就找不回来了。'**
+  String get keysHereDropText;
 
   /// On the first page, title of the card about a key that cannot be read.
   ///
@@ -450,17 +462,17 @@ abstract class KeysLocalizations {
   /// **'这个邀请码用不了：写错了，过期了，或者已经用完。请向运营者再要一个。'**
   String get keysErrorInviteInvalid;
 
-  /// Error when a key that is not registered yet stands in the way.
+  /// Error when a key that waits on this phone stands in the way: one that is not registered yet, or another one whose login was not completed.
   ///
   /// In zh, this message translates to:
-  /// **'手机里还有一个没有注册完的密钥身份。请回到第一页，接着做，或者丢掉它。'**
+  /// **'手机上还有一把密钥等着处理。请先回到第一页，接着用它，或者丢掉它，然后再试一次。'**
   String get keysErrorWaiting;
 
-  /// Title of a card on the page about a message history that cannot be opened: the account is a key identity, and its key is still on this phone
+  /// Title of a note: this phone still has the key of the account, though nobody is logged in here. keysHereLogIn is the button that goes with it.
   ///
   /// In zh, this message translates to:
   /// **'账号的密钥还在这台手机上'**
-  String get keysArchiveTitle;
+  String get keysHereTitle;
 
   /// The text of that card, above the button to log in with the key
   ///
@@ -468,11 +480,11 @@ abstract class KeysLocalizations {
   /// **'直接用它登录，账号还是原来的。登录以后，手机上这份打不开的记录会删掉，再从备份文件或者服务器找回能找回的。'**
   String get keysArchiveText;
 
-  /// Button: logs in with the key that is on this phone
+  /// Button that logs in with the key that is on this phone (keysHereTitle).
   ///
   /// In zh, this message translates to:
   /// **'用手机上的密钥登录'**
-  String get keysArchiveLogIn;
+  String get keysHereLogIn;
 
   /// In the question before the user deletes everything on a phone that still has the key of their key identity
   ///
@@ -489,7 +501,7 @@ abstract class KeysLocalizations {
   /// Error when logging in with the key on this phone: it is damaged
   ///
   /// In zh, this message translates to:
-  /// **'手机上的密钥也坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。'**
+  /// **'手机上的密钥坏了，用不了。请用 12 个词、密钥文件或者备份文件登录。'**
   String get keysErrorStoredUnreadable;
 
   /// Button: the second way to make a backup of a new key

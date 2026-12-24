@@ -9,6 +9,8 @@ import '../common/common.dart';
 import '../community_admin/applications_page.dart';
 import '../conversation/message_texts.dart';
 import '../me/own_announcements_page.dart';
+import '../reports/received_reports_page.dart';
+import '../reports/sent_reports_page.dart';
 import 'chat_texts.dart';
 import 'l10n/messages_localizations.dart';
 import 'notice_entries.dart';
@@ -16,8 +18,8 @@ import 'private_chat_page.dart';
 import 'request_page.dart';
 
 /// What waits for the user, the latest first: requests for private chats,
-/// applications and reports in the communities they manage, changed
-/// identities, and announcements.
+/// applications and reports in the communities they manage, reports of
+/// theirs that nobody confirmed, changed identities, and announcements.
 class NoticesPage extends StatelessWidget {
   const NoticesPage({super.key});
 
@@ -69,7 +71,7 @@ class _NoticeRow extends StatelessWidget {
         NoticeKind.joinRequest => const RowIcon(
           icon: Icons.person_add_alt_outlined,
         ),
-        NoticeKind.report => const RowIcon(
+        NoticeKind.report || NoticeKind.reportUnanswered => const RowIcon(
           icon: Icons.flag_outlined,
           tone: Tone.warning,
         ),
@@ -108,8 +110,15 @@ class _NoticeRow extends StatelessWidget {
           context,
           const OwnAnnouncementsPage(),
         ),
-        // The page with the reports of a community comes later.
-        NoticeKind.identityChanged || NoticeKind.report => null,
+        NoticeKind.report => () => openPage(
+          context,
+          ReceivedReportsPage(communityId: entry.subjectId),
+        ),
+        NoticeKind.reportUnanswered => () => openPage(
+          context,
+          SentReportsPage(communityId: entry.subjectId),
+        ),
+        NoticeKind.identityChanged => null,
       },
     );
   }

@@ -13,6 +13,7 @@ import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 
+import 'reports.dart';
 import 'task.dart';
 part 'community.freezed.dart';
 
@@ -99,6 +100,19 @@ abstract class Community implements RustOpaqueInterface {
   /// the app started, or it was answered already.
   Future<void> confirmIdentity({required String userId});
 
+  /// The user is sure that the encryption identity of a recipient is the
+  /// person's own, after a report was held back from them with
+  /// `USIR_COMMUNITY_IDENTITY_CHANGED` or
+  /// `USIR_COMMUNITY_IDENTITY_NO_RECORD`. `handle` is
+  /// [`ReportPerson::handle`]. What was held back goes out to them right
+  /// away. Fails as [`Self::confirm_identity`] does.
+  Future<void> confirmRecipient({required String handle});
+
+  /// Takes a report off [`Self::sent_reports`], for example once the user
+  /// has seen that nobody confirmed it. The phone sends it no more; who has
+  /// it keeps it. Does nothing for one that is not in the list.
+  Future<void> dismissReport({required String reportId});
+
   /// How much space the files of each member take, the one with the most
   /// first, without those who have none. Asked of the server of the user's
   /// account, which knows the members with an account there and no others
@@ -160,6 +174,12 @@ abstract class Community implements RustOpaqueInterface {
   /// 10. One that was taken back or deleted is not among them.
   Stream<List<MessageView>> pinnedAnnouncements();
 
+  /// The reports that the user got as the owner or an admin: the whole
+  /// list first, then every change. Never fails: empty for anyone else.
+  /// While one of them is not dealt with, there is a notice as well
+  /// (`NoticeKind::Report`).
+  Stream<List<ReceivedReportListDiff>> receivedReports();
+
   /// Turns an application down, with `reason` for the applicant, who
   /// may apply again. For the owner and admins; an application that is
   /// not there (any more) fails with `USIR_CLIENT_NOT_FOUND`.
@@ -172,6 +192,47 @@ abstract class Community implements RustOpaqueInterface {
   /// follows in every channel. For whom [`MemberAction::Remove`] is
   /// offered.
   Future<void> removeMember({required String userId, String? reason});
+
+  /// Reports a member or a message to the owner and admins, with a
+  /// comment of at most 1000 characters.
+  ///
+  /// Returns once the phone has the report and has tried to send it to
+  /// each of them, with how far it got: without a network it still
+  /// succeeds, and the report goes out later. It then is in
+  /// [`Self::sent_reports`].
+  ///
+  /// For the members ([`CommunityAction::Report`]). Fails, with nothing
+  /// kept or sent, with `USIR_CLIENT_INVALID_INPUT` for a comment that is
+  /// too long and for the user or a message of theirs, with
+  /// `USIR_CLIENT_NOT_FOUND` when the member or the message is not there,
+  /// with `USIR_COMMUNITY_REPORT_NO_RECIPIENT` (`Conflict`) when
+  /// [`Self::report_recipients`] is empty, and with
+  /// `USIR_COMMUNITY_TOO_MANY_REPORTS` (`RateLimited`) after 20 reports in
+  /// this community within a day.
+  Future<SentReport> report({
+    required ReportTarget target,
+    required ReportReason reason,
+    String? comment,
+  });
+
+  /// Who gets a report of `target`: the owner and the admins, the owner
+  /// first, without the user and whoever is reported. Empty when nobody is
+  /// left. For the members ([`CommunityAction::Report`]); anyone else gets
+  /// `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` when the member or
+  /// the message is not there.
+  Future<List<ReportPerson>> reportRecipients({required ReportTarget target});
+
+  /// The reports that the user sent to the owner and admins, the latest
+  /// first: those there are now, then all of them again after every
+  /// change. Never fails. One goes off the list 30 days after it was sent,
+  /// and with [`Self::dismiss_report`].
+  Stream<List<SentReport>> sentReports();
+
+  /// Gives the user a picture in this community, from the image file
+  /// `path`, or takes it away for `None`: they then show with the picture
+  /// of their global profile again. See "Pictures" above; otherwise as
+  /// [`Self::set_nickname`].
+  Future<void> setAvatar({String? path});
 
   /// Sets [`MuteState::mentions`], as [`Conversation::set_mention_alerts`]
   /// of any channel does. Fails with `USIR_CLIENT_UNSUPPORTED` in an
@@ -202,6 +263,11 @@ abstract class Community implements RustOpaqueInterface {
   /// or too long, and with `M_FORBIDDEN` for somebody who is not a member;
   /// see [`CommunityAction::SetCommunityProfile`].
   Future<void> setNickname({String? nickname});
+
+  /// The user has dealt with a report that came in, or has not after all.
+  /// Only this phone knows. Fails with `USIR_CLIENT_NOT_FOUND` for one
+  /// that is not in the list (any more).
+  Future<void> setReportDone({required String reportId, required bool done});
 
   /// Lifts a ban: the account may join, apply or be invited again. For
   /// the owner and admins ([`CommunityAction::ManageBans`]); fails with
@@ -557,11 +623,12 @@ enum CommunityAction {
   /// Post in chat channels.
   postInChat,
 
-  /// Set one's nickname in this community ([`Community::set_nickname`]),
-  /// and later one's picture.
+  /// Set one's nickname and picture in this community
+  /// ([`Community::set_nickname`], [`Community::set_avatar`]).
   setCommunityProfile,
 
-  /// Report a member or a message to the owner and admins.
+  /// Report a member or a message to the owner and admins
+  /// ([`Community::report`]).
   report,
 
   /// Leave the community.
@@ -597,6 +664,12 @@ sealed class CommunityChange with _$CommunityChange {
     /// At most 1000 characters; `None` takes it away.
     String? description,
   }) = CommunityChange_Description;
+
+  /// The picture; see "Pictures" in the module documentation.
+  const factory CommunityChange.picture({
+    /// The image file; `None` takes the picture away.
+    String? path,
+  }) = CommunityChange_Picture;
 
   /// How people join. From [`JoinMode::Open`] to another every channel
   /// becomes end-to-end encrypted, and there is no way back to open, which
@@ -1035,6 +1108,11 @@ class CommunityView {
   /// without one, and until the device knows.
   final String? nickname;
 
+  /// The picture the current user set for this community, an `mxc://` URI,
+  /// which its members see instead of the one in the user's global
+  /// profile; `None` without one, and until the device knows.
+  final String? ownAvatar;
+
   /// How people join; `None` until the settings are known.
   final JoinMode? joinMode;
 
@@ -1073,6 +1151,7 @@ class CommunityView {
     this.reason,
     required this.role,
     this.nickname,
+    this.ownAvatar,
     this.joinMode,
     this.settings,
     required this.channels,
@@ -1097,6 +1176,7 @@ class CommunityView {
       reason.hashCode ^
       role.hashCode ^
       nickname.hashCode ^
+      ownAvatar.hashCode ^
       joinMode.hashCode ^
       settings.hashCode ^
       channels.hashCode ^
@@ -1123,6 +1203,7 @@ class CommunityView {
           reason == other.reason &&
           role == other.role &&
           nickname == other.nickname &&
+          ownAvatar == other.ownAvatar &&
           joinMode == other.joinMode &&
           settings == other.settings &&
           channels == other.channels &&

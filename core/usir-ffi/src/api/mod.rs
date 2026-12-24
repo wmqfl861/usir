@@ -32,6 +32,18 @@
 //! callback: when `add` fails, the listener is gone, and the core drops the
 //! sink and whatever feeds it.
 //!
+//! A function with a stream always answers `Ok(())`. Its error would reach
+//! nobody in Dart, where the stream just ends. What can fail is checked by
+//! the asynchronous function that hands out the object, such as `open_…`, or
+//! is said in what the stream brings. Each object has a test in
+//! `app/test/host_core/` that listens to its streams and looks for errors
+//! that nobody has caught.
+//!
+//! What belongs to the account goes on whoever logs in and out, and ends when
+//! the app closes. Without an account it brings what there is then, such as an
+//! empty list. `Core::online.follow` makes such a stream, and `Core::forward`
+//! hands it to the app.
+//!
 //! Lists are C1's `Vec<Diff<T>>`. The bindings have no generic types, so
 //! each list has its own change enum with the same four variants, for
 //! example for the list of private chats:
@@ -70,6 +82,7 @@ pub mod diagnostics;
 pub mod directory;
 pub mod error;
 pub mod push;
+pub mod reports;
 pub mod security;
 pub mod selfcheck;
 pub mod settings;

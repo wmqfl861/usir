@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/conversation.dart';
@@ -11,6 +12,15 @@ abstract interface class ShownMessages implements Listenable {
   /// The message [messageId] as it is now; `null` when it is not among them.
   MessageView? message(String messageId);
 }
+
+/// Lets the user choose where the content of [message] goes on to, and sends
+/// it. It is one of [messages], and its file is with [host].
+typedef Forward = void Function(
+  BuildContext context, {
+  required MessageView message,
+  required ShownMessages messages,
+  required FileHost host,
+});
 
 /// What the files and images of messages ask of the page around them.
 abstract interface class FileHost {
@@ -28,10 +38,32 @@ abstract interface class FileHost {
 
   /// Stops fetching it.
   void cancelDownload(MessageView message);
+
+  /// Lets the user send the content of a message on, from the page around the
+  /// context; `null` where they cannot.
+  void Function(BuildContext context, MessageView message)? get onForward;
+}
+
+/// Which messages the user picks in a conversation where they do that, and
+/// nothing else: a tap on a message picks it, or takes it out again. It
+/// tells its listeners when that changes.
+abstract interface class MessageChoosing implements Listenable {
+  /// Whether [message] is one that can be picked.
+  bool offers(MessageView message);
+
+  /// Whether [message] is picked.
+  bool has(MessageView message);
+
+  /// Picks [message], which it [offers], or takes it out again.
+  void toggle(MessageView message);
 }
 
 /// What the messages of a conversation ask of the page around them.
 abstract interface class ConversationHost implements FileHost {
+  /// How the user picks messages; `null` where they do everything else with
+  /// them.
+  MessageChoosing? get choosing;
+
   /// Whether each message says who sent it, as in a channel.
   bool get showsSenders;
 
@@ -46,6 +78,14 @@ abstract interface class ConversationHost implements FileHost {
 
   /// Shows an image as large as the screen.
   void openImage(MessageView message);
+
+  /// Opens the file of [message] in another app, or lets the user keep it
+  /// where it is one that this app does not hand on.
+  void openFile(MessageView message);
+
+  /// The message whose file or image is on its way out of the app, for which
+  /// a large one takes a while.
+  ValueListenable<String?> get goesOut;
 
   /// What the user listens to.
   VoicePlayback get voices;

@@ -5,6 +5,7 @@
 //! ignored: a newer server may have more.
 
 pub(super) mod communities;
+pub(super) mod reports;
 
 use std::time::Duration;
 

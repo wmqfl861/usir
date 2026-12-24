@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The app on the real core library and a real server, one of the
+// development environment (tools/dev/env.sh up): signs up in two ways and
+// goes through the three tabs, the same scenarios as in smoke_test.dart.
+//
+// tests/e2e/wp7/ runs it, on this machine with the core library built for it
+// and on the Android emulator with the one in the package: the device must
+// find the server by its name and trust its certificate.
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:usir_app/core_api/generated/api/app.dart';
+import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/main.dart' show openCore;
+
+import '../test/scenarios/email_sign_up.dart';
+import '../test/scenarios/key_sign_up.dart';
+import '../test/scenarios/log_out.dart';
+import '../test/support/core_harness.dart';
+import '../test/support/dev_server.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  late UsirApp core;
+  setUpAll(() async {
+    try {
+      core = await (Platform.isAndroid ? openCore() : _openHere());
+    } on UsirError catch (error) {
+      fail('the core library does not open: ${error.message}');
+    }
+  });
+
+  testWidgets('signs up with an email address, and logs out', (tester) async {
+    final address = 'me${DateTime.now().millisecondsSinceEpoch}@example.org';
+    await emailSignUp(
+      tester,
+      core,
+      server: devServer,
+      address: address,
+      code: () => codeFromMail(address),
+      isWhole: false,
+    );
+    await logOutAndDelete(tester);
+  });
+
+  testWidgets('signs up with a key identity', (tester) async {
+    await keySignUp(tester, core, server: devServer, isWhole: false);
+  });
+}
+
+/// Opens the core library built for this machine, on a directory of its own.
+Future<UsirApp> _openHere() async {
+  await loadHostCore();
+  final dir = await Directory.systemTemp.createTemp('usir-server-test-');
+  addTearDown(() => dir.delete(recursive: true));
+  return UsirApp.open(
+    config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
+    host: HostServices(
+      dataDir: dir.path,
+      cacheDir: dir.path,
+      foreground: true,
+      network: NetworkKind.unknown,
+    ),
+  );
+}

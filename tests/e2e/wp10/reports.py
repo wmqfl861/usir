@@ -231,10 +231,11 @@ check(
 st, res = admin("GET", f"/reports/{report_id}")
 details = res.get("report", {}) if st == 200 else {}
 check(
-    "the operator sees the report, the reporter and the results",
+    "the operator sees the report, the reporter and the results, checked by this server",
     details.get("reporter") == alice_id
     and details.get("comment") == comment
     and details.get("verified_count") == 5
+    and details.get("verified_here_count") == 5
     and details.get("listed") is True,
     got(st, res),
 )

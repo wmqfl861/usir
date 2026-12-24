@@ -264,7 +264,7 @@ abstract class CommunitiesLocalizations {
   /// Added to the error when the server did not answer while a community was being created.
   ///
   /// In zh, this message translates to:
-  /// **'社群也可能已经建好了。先看看“社群”页里有没有，没有再试一次。'**
+  /// **'社群也可能已经建好了。什么都不改，再试一次，不会多建一个。'**
   String get communitiesCreateUnsure;
 
   /// What screen readers say for the sign of a community whose notifications are off.
@@ -729,10 +729,10 @@ abstract class CommunitiesLocalizations {
   /// **'拉黑邀请人'**
   String get communitiesBlockInviter;
 
-  /// Follows what blocking does in the question before communitiesBlockInviter blocks.
+  /// Follows what blocking does in the question before communitiesBlockInviter blocks. The way to report the community is on the same page.
   ///
   /// In zh, this message translates to:
-  /// **'对方也不能再邀请你。这个邀请会一起拒绝。'**
+  /// **'对方也不能再邀请你。这个邀请会一起拒绝。要举报的话，先举报再拉黑。'**
   String get communitiesBlockInviterText;
 
   /// On the page of an application that waits.
@@ -1197,18 +1197,6 @@ abstract class CommunitiesLocalizations {
   /// **'看图片'**
   String get communitiesFilesLook;
 
-  /// Lets the user keep a copy of a group file outside of the app, in the dialog of the phone.
-  ///
-  /// In zh, this message translates to:
-  /// **'另存到手机'**
-  String get communitiesFilesSave;
-
-  /// Shown for a moment after communitiesFilesSave.
-  ///
-  /// In zh, this message translates to:
-  /// **'已经另存到手机'**
-  String get communitiesFilesSaved;
-
   /// Asks before a group file is deleted for everyone.
   ///
   /// In zh, this message translates to:
@@ -1496,6 +1484,78 @@ abstract class CommunitiesLocalizations {
   /// In zh, this message translates to:
   /// **'昵称改好了，各个频道过几秒跟着变'**
   String get communitiesNicknameSaved;
+
+  /// Button below the picture of a community, or of the user in one, where there is none yet: lets them choose one of their pictures.
+  ///
+  /// In zh, this message translates to:
+  /// **'设置头像'**
+  String get communitiesPictureSet;
+
+  /// The same button where there is a picture: asks what to do with it.
+  ///
+  /// In zh, this message translates to:
+  /// **'换头像'**
+  String get communitiesPictureChange;
+
+  /// In what communitiesPictureChange asks.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一张'**
+  String get communitiesPictureNew;
+
+  /// In what communitiesPictureChange asks. A community shows with the first letter of its name then, the user with the picture of the account.
+  ///
+  /// In zh, this message translates to:
+  /// **'去掉头像'**
+  String get communitiesPictureRemove;
+
+  /// The core library cannot read the picture that the user chose.
+  ///
+  /// In zh, this message translates to:
+  /// **'这张图片用不了，换一张试试。'**
+  String get communitiesPictureUnsupported;
+
+  /// Row on the profile of a community, and the page that it opens: the picture that the user has in this community alone. Below communitiesNickname.
+  ///
+  /// In zh, this message translates to:
+  /// **'我在本群的头像'**
+  String get communitiesOwnPicture;
+
+  /// Screen readers say this in communitiesOwnPicture where others see the picture.
+  ///
+  /// In zh, this message translates to:
+  /// **'已经设置'**
+  String get communitiesOwnPictureThere;
+
+  /// Below the picture on the page communitiesOwnPicture, where the user has one in this community alone.
+  ///
+  /// In zh, this message translates to:
+  /// **'只用在“{name}”里，别处还是你的全局头像。头像不加密，服务器也看得到。'**
+  String communitiesOwnPictureText(String name);
+
+  /// The same where the user has none in this community alone.
+  ///
+  /// In zh, this message translates to:
+  /// **'大家看到的是你的全局头像。可以另选一张，只用在“{name}”里。头像不加密，服务器也看得到。'**
+  String communitiesOwnPictureNoneText(String name);
+
+  /// Title of the notice on the page communitiesOwnPicture. Its text is communitiesNicknameNoteText.
+  ///
+  /// In zh, this message translates to:
+  /// **'换了头像，账号还是同一个'**
+  String get communitiesOwnPictureNote;
+
+  /// Shows for a moment once the user has another picture in a community.
+  ///
+  /// In zh, this message translates to:
+  /// **'头像换好了，各个频道过几秒跟着变'**
+  String get communitiesOwnPictureChanged;
+
+  /// Shows for a moment once the user has no picture of their own in a community any more.
+  ///
+  /// In zh, this message translates to:
+  /// **'头像去掉了，各个频道过几秒跟着变'**
+  String get communitiesOwnPictureRemoved;
 
   /// Error when a community is looked up or joined.
   ///

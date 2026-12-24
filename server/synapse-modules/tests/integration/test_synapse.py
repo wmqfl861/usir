@@ -936,6 +936,15 @@ def test_key_identity_registers_logs_in_and_takes_over(server: Server) -> None:
     assert status == 200, login
     assert login["user_id"] == first["user_id"] and login["device_id"] == first["device_id"]
     old_token = login["access_token"]
+    # A key identity starts with no name, and never the account ID (R07-30): Synapse falls back
+    # to the localpart only when the display name is None, and we register with "". With no
+    # profile row the whole-profile lookup answers 404 "no row" (a client reads that as "no
+    # name"); before this fix it was 200 {"displayname": "<account ID>"}.
+    status, _, profile = server.request(
+        "GET", f"/_matrix/client/v3/profile/{first['user_id']}", token=old_token
+    )
+    assert status == 404, profile
+    assert first["user_id"].split(":", 1)[0][1:] not in json.dumps(profile)
     # The same token again: used up.
     assert token_login(server, first)[0] == 403
 
@@ -1054,6 +1063,13 @@ def test_email_codes_register_and_log_in(server: Server, smtp: SmtpSink) -> None
     status, login = token_login(server, first)
     assert status == 200, login
     assert login["user_id"] == first["user_id"]
+    # A fresh account has no display name — above all not the account ID (R07-30). No profile
+    # row means the lookup is 404 "no row"; before this fix it was 200 {"displayname": "<ID>"}.
+    status, _, profile = server.request(
+        "GET", f"/_matrix/client/v3/profile/{first['user_id']}", token=login["access_token"]
+    )
+    assert status == 404, profile
+    assert first["user_id"].split(":", 1)[0][1:] not in json.dumps(profile)
 
     other = email_login(server, smtp, "integration.bob@example.org")
     assert other["user_id"] != first["user_id"]
@@ -1300,7 +1316,7 @@ def test_the_operator_hears_of_a_security_update(
     (data,) = emails()
     message = message_from_bytes(data)
     text = message.get_payload(decode=True).decode(message.get_content_charset())
-    assert "sudo bash install.sh" in text
+    assert "sudo usir-admin upgrade" in text
     assert OPERATOR not in server.log.read_text()
 
     # What the project's host gets to see: nothing that says whose request it is.

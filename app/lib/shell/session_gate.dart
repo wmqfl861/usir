@@ -13,6 +13,7 @@ import '../features/account/welcome_page.dart';
 import '../features/common/common.dart';
 import '../features/moving/bring_over_page.dart';
 import '../features/recovery/recovery_page.dart';
+import '../generated/usir_constants.g.dart';
 import 'core_scope.dart';
 import 'home_tabs.dart';
 import 'navigation.dart';
@@ -39,6 +40,10 @@ class _SessionGateState extends State<SessionGate> {
   UsirApp? _core;
   StreamSubscription<SessionState>? _subscription;
   SessionState? _session;
+
+  /// The server of the account that was here until now. Whoever logs in again
+  /// most likely does so there, and need not type its name once more.
+  String? _server;
 
   /// What the user has just signed up or logged in to, until they are through
   /// with what comes after that.
@@ -85,6 +90,7 @@ class _SessionGateState extends State<SessionGate> {
     };
     setState(() {
       _session = session;
+      if (session.userId case final userId?) _server = serverOfAccount(userId);
       if (isThrough) _keep(null);
     });
     if (closesPages) backToTabs(context);
@@ -114,6 +120,7 @@ class _SessionGateState extends State<SessionGate> {
     return switch (_stageOf(session)) {
       _Stage.welcome => WelcomePage(
         reason: session.reason,
+        server: _server ?? UsirConstants.officialServerName,
         onLoggedIn: _onLoggedIn,
       ),
       _Stage.takeover => BringOverPage.takeover(backup: _loggedIn?.backup),

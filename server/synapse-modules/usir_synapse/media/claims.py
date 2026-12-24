@@ -20,17 +20,22 @@ needs the account to be joined to the community's space, and names the channel i
 posted in by its key; the channel's kind becomes the category. The account must be
 able to post there: joined to the channel and with the power level its messages need
 (announcements, group files when only admins may upload them, a muted member), or, for
-the community's picture, the level to change it.
+the community's picture, the level to change it. The picture that a member shows in this
+community only (kind ``member``) needs no more than being in it, but not while the
+community is frozen.
 
 ``confirm`` binds an uploaded file's claim to the event the file was sent with, which
 ends the 24 hours in which an unconfirmed claim expires. The event is read through
 Synapse's admin API: it must be in the claim's room (its channel, or the space for the
-community's picture), sent by the claim's account and not deleted; unless it is
-encrypted, it must also point at the file (``url``, ``file.url`` or a thumbnail), and a
-community picture must be the space's ``m.room.avatar``. A profile picture has no event:
-the account's profile must show it. From then on the file goes when that event is deleted
-(``deletions``). ``release`` gives a claim up and deletes its file without that: the
-account that made it, or an admin or the owner of its community, unless suspended.
+community's picture and a member's), sent by the claim's account and not deleted; unless
+it is encrypted, it must also point at the file (``url``, ``file.url`` or a thumbnail). A
+community picture must be the space's ``m.room.avatar``, a member's the ``avatar_url`` of
+their ``m.room.member`` there, of any that they wrote: Synapse writes a new one whenever
+the profile changes. A profile picture has no event: the account's profile must show it.
+From then on the file goes when that event is deleted (``deletions``). ``release`` gives a
+claim up and deletes its file without that: the account that made it, or an admin or the
+owner of its community, unless suspended or while the community is frozen, when everything
+in it stays as it is.
 ``usage`` and ``list`` show what the claims hold; ``operator_list`` is the operator's list
 of a community's files on this server (``GET
 /_usir/admin/v1/communities/{space_id}/media``, contracts/http/admin-governance.yaml).
@@ -55,6 +60,7 @@ from synapse.module_api import make_deferred_yieldable
 from synapse.module_api.errors import Codes, SynapseError
 from twisted.internet.defer import DeferredLock
 
+from usir_synapse.common.constants import NAMESPACE
 from usir_synapse.common.error_codes import (
     USIR_COMMUNITY_NOT_FOUND,
     USIR_MEDIA_ADDRESS_INVALID,
@@ -77,6 +83,9 @@ SPACE_CHILD = "m.space.child"
 #: What the app sends a file with in a channel, and the community picture's event.
 ENCRYPTED = "m.room.encrypted"
 AVATAR_TYPE = "m.room.avatar"
+#: In the space while the operator is closing the community
+#: (contracts/events/community/org.usir.community.frozen.schema.json).
+FROZEN = f"{NAMESPACE}.community.frozen"
 #: Power level of a community's admins in its space; the owner's is higher.
 ADMIN_LEVEL = 50
 LIST_PAGE = 100
@@ -249,21 +258,28 @@ class Claims:
         if media_type is not None and (not isinstance(media_type, str) or len(media_type) > 255):
             raise _invalid("media_type must be a string of at most 255 characters")
         kind = body.get("kind")
-        if kind not in ("community", "dm", "profile"):
-            raise _invalid("kind must be community, dm or profile")
+        if kind not in ("community", "member", "dm", "profile"):
+            raise _invalid("kind must be community, member, dm or profile")
         space_id = channel_key = channel_room_id = None
-        if kind == "community":
+        if "channel_key" in body:
+            if kind != "community":
+                raise _invalid("channel_key goes with kind community only")
+            channel_key = _string(body, "channel_key", _KEY_RE)
+        if kind in ("community", "member"):
             community = body.get("community")
             if not isinstance(community, dict):
-                raise _invalid("community is required with kind community")
+                raise _invalid(f"community is required with kind {kind}")
             space_id = _string(community, "space_id", _ROOM_ID_RE)
-            if "channel_key" in body:
-                channel_key = _string(body, "channel_key", _KEY_RE)
-            category, channel_room_id = await self._community_category(
-                user_id, space_id, channel_key
-            )
-        elif "community" in body or "channel_key" in body:
-            raise _invalid("community and channel_key go with kind community only")
+            if (await self._kinds.classify(space_id, remote=True)).kind is not RoomKind.SPACE:
+                raise UsirError(USIR_MEDIA_NOT_ALLOWED, "not a community")
+            if kind == "member":
+                category = await self._member_category(user_id, space_id)
+            else:
+                category, channel_room_id = await self._community_category(
+                    user_id, space_id, channel_key
+                )
+        elif "community" in body:
+            raise _invalid("community goes with kind community and member only")
         else:
             category = st.DM if kind == "dm" else st.PROFILE
         limits = self._limits()
@@ -312,11 +328,16 @@ class Claims:
                 USIR_MEDIA_ADDRESS_INVALID, "not a reservation of this account without a file"
             )
 
+    async def _member_category(self, user_id: str, space_id: str) -> str:
+        """Everybody in the community may have a picture there, somebody who is muted too."""
+        await self._check_poster(space_id, user_id, None, state=False)
+        if await self._is_frozen(space_id):
+            raise UsirError(USIR_MEDIA_NOT_ALLOWED, "the community is being closed")
+        return st.MEMBER_AVATAR
+
     async def _community_category(
         self, user_id: str, space_id: str, channel_key: str | None
     ) -> tuple[str, str | None]:
-        if (await self._kinds.classify(space_id, remote=True)).kind is not RoomKind.SPACE:
-            raise UsirError(USIR_MEDIA_NOT_ALLOWED, "not a community")
         if channel_key is None:
             await self._check_poster(space_id, user_id, AVATAR_TYPE, state=True)
             return st.AVATAR, None
@@ -422,14 +443,21 @@ class Claims:
         if is_deleted(event):
             raise _invalid("the event was deleted")
         content = event.get("content")
+        content = content if isinstance(content, Mapping) else {}
         if claim.category == st.AVATAR:
             if (
                 event.get("type") != AVATAR_TYPE
                 or event.get("state_key") != ""
-                or not isinstance(content, Mapping)
                 or content.get("url") != mxc
             ):
                 raise _invalid("the event does not make the file the community's picture")
+        elif claim.category == st.MEMBER_AVATAR:
+            if (
+                event.get("type") != MEMBER
+                or content.get("membership") != "join"  # which is always its sender's own
+                or content.get("avatar_url") != mxc
+            ):
+                raise _invalid("the event does not make the file the member's picture there")
         elif event.get("type") != ENCRYPTED and mxc not in file_urls(content):
             raise _invalid("the event does not carry the file")
 
@@ -442,16 +470,21 @@ class Claims:
     async def release(self, call: Call) -> tuple[int, dict[str, Any]]:
         user_id, claim = await self._own_claim(call)
         if claim.user_id != user_id:
-            if not await self._is_admin(user_id, claim.space_id):
+            if claim.space_id is None or not await self._is_admin(user_id, claim.space_id):
                 raise UsirError(USIR_MEDIA_CLAIM_NOT_FOUND, "no such claim")
             await self._usage.check(user_id, "media.release")
+            if await self._is_frozen(claim.space_id):
+                raise SynapseError(403, "the community is being closed", Codes.FORBIDDEN)
         await self._delete_file(claim)
         return 200, {"v": 1}
 
-    async def _is_admin(self, user_id: str, space_id: str | None) -> bool:
+    async def _is_frozen(self, space_id: str) -> bool:
+        state = await self._api.get_room_state(space_id, [(FROZEN, "")])
+        event = state.get((FROZEN, ""))
+        return event is not None and event.content.get("frozen") is True
+
+    async def _is_admin(self, user_id: str, space_id: str) -> bool:
         """An admin or the owner of the community: their power level in its space."""
-        if space_id is None:
-            return False
         state = await self._api.get_room_state(space_id, [(POWER_LEVELS, ""), (MEMBER, user_id)])
         member = state.get((MEMBER, user_id))
         levels = state.get((POWER_LEVELS, ""))
@@ -497,6 +530,7 @@ class Claims:
             entry: dict[str, Any] = {
                 "claim_id": claim.claim_id,
                 "mxc_uri": f"mxc://{self._api.server_name}/{claim.media_id}",
+                "kind": "member" if claim.category == st.MEMBER_AVATAR else "community",
                 "size": claim.size,
                 "user_id": claim.user_id,
                 "ts": claim.declared_ts,

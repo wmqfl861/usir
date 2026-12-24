@@ -6,11 +6,15 @@ import '../../core_api/generated/api/conversation.dart';
 import '../../design/design.dart';
 import '../../shell/user_action.dart';
 import '../common/common.dart';
+import '../conversation/attachments.dart';
 import '../conversation/conversation_host.dart';
 import '../conversation/file_names.dart';
 import '../conversation/l10n/conversation_localizations.dart';
 import '../conversation/message_files.dart';
+import '../conversation/message_menu.dart';
 import '../conversation/message_texts.dart';
+import '../conversation/outside.dart';
+import '../reports/l10n/reports_localizations.dart';
 import 'community_texts.dart';
 import 'l10n/communities_localizations.dart';
 
@@ -25,8 +29,14 @@ enum FileCommand {
   /// Stop bringing it.
   stopDownload,
 
+  /// Open it in another app.
+  open,
+
   /// Keep a copy outside of the app.
   save,
+
+  /// Send it on to a private chat or a channel.
+  forward,
 
   /// Upload it once more, which failed.
   uploadAgain,
@@ -40,6 +50,9 @@ enum FileCommand {
   /// See who uploaded it.
   person,
 
+  /// Report it to the owner and admins.
+  report,
+
   /// Delete it for everyone.
   delete;
 
@@ -51,13 +64,16 @@ enum FileCommand {
       look => texts.communitiesFilesLook,
       download => shared.conversationDownload,
       stopDownload => shared.conversationStopDownload,
-      save => texts.communitiesFilesSave,
+      open => shared.conversationOpen,
+      save => shared.conversationSave,
+      forward => shared.conversationForward,
       uploadAgain => CommonLocalizations.of(context).commonRetry,
       stopUpload => texts.communitiesFilesStopUpload,
       forgetUpload => texts.communitiesFilesForget,
       person => shared.conversationOpenMember(
         memberName(context, file.sender?.name),
       ),
+      report => ReportsLocalizations.of(context).reportsReport,
       delete => shared.conversationDelete,
     };
   }
@@ -67,29 +83,28 @@ enum FileCommand {
     look => Icons.image_outlined,
     download => Icons.download,
     stopDownload || stopUpload => Icons.close,
+    open => Icons.open_in_new,
     save => Icons.save_outlined,
+    forward => Icons.shortcut,
     uploadAgain => Icons.refresh,
     forgetUpload => Icons.playlist_remove,
     person => Icons.person_outline,
+    report => Icons.flag_outlined,
     delete => Icons.delete_outline,
   };
 
   /// Whether it is the next thing to do with a file, which has a button of
   /// its own beside it.
   bool get isNext => switch (this) {
-    download || stopDownload || save || uploadAgain || stopUpload => true,
-    look || forgetUpload || person || delete => false,
+    download ||
+    stopDownload ||
+    open ||
+    save ||
+    uploadAgain ||
+    stopUpload => true,
+    look || forward || forgetUpload || person || report || delete => false,
   };
 }
-
-/// The file of [content]; `null` for one that this phone cannot tell
-/// anything about.
-AttachmentInfo? attachmentOf(MessageContent content) => switch (content) {
-  MessageContent_File(:final file) ||
-  MessageContent_Image(:final file) ||
-  MessageContent_Voice(:final file) => file,
-  _ => null,
-};
 
 /// What shows in place of the name when the app cannot tell what the file of
 /// [content] is.
@@ -135,18 +150,23 @@ List<FileCommand> fileCommands(MessageView file, {required bool people}) {
         AttachmentState_Failed() => const [FileCommand.download],
         AttachmentState_Transferring() ||
         AttachmentState_Paused() => const [FileCommand.stopDownload],
-        AttachmentState_Local() => const [FileCommand.save],
+        AttachmentState_Local() => [
+          if (mayOpen(file)) FileCommand.open,
+          FileCommand.save,
+        ],
         AttachmentState_Gone() => const <FileCommand>[],
       },
     if (file.content is MessageContent_Image &&
         attachment?.state is! AttachmentState_Gone)
       FileCommand.look,
+    if (mayForward(file)) FileCommand.forward,
     // Nobody knows who sent what nobody vouches for.
     if (people &&
         !file.outgoing &&
         file.sender != null &&
         file.content is! MessageContent_Unvouched)
       FileCommand.person,
+    if (can(MessageAction.report)) FileCommand.report,
     if (can(MessageAction.recall) || can(MessageAction.delete))
       FileCommand.delete,
   ];

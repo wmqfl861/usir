@@ -36,8 +36,8 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 - 小节的 `id` 是对外的地址，App 和别的页面可以链接到某一节，改名时只改标题、不改 `id`。中英文两份的小节和 `id` 要一一对应，链接也要对应，测试会检查。
 - 文件开头写了 `draft: true`（夹在两行 `---` 之间）的是草稿：页面上方注明“草稿”，并且不让搜索引擎收录。使用规则、隐私说明、封号的理由和申诉三页现在是草稿，正文由项目方提供，还没有的地方只写了那一节要写什么；项目方写好、删掉这一行再构建就是正式的。封号一页里处理的步骤、申诉期和申诉的途径照需求文档写好了，申诉期和模块的默认值一样，测试会检查；还缺理由和申诉的邮箱。隐私说明必须如实写明的要点见 [docs/privacy/points.md](../../docs/privacy/points.md)。
 - 公告页：新的公告加在“目前没有公告”的位置，写成 `## 标题 {#年-月-日-简称}`，下面一段写日期和内容，新的在上面，中英文都加，再上线。App 里的公告由服务器的运营者在网页后台发布（`web/admin` 的公告页），两处要各发一次。
-- 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，备份的选项都是 `backup.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和每天备份的那一行和 WP1 的说明一字不差，升级的两行命令和版本记录的地址和服务器发给运营者的信一字不差，最低配置和各项用多少磁盘的数字和它一样；WP1 改了这些，测试就会提醒这里跟着改。
-- 两行 `::: 名字` 和 `:::` 之间的，只有这次构建知道那件事时才有，里面的 `{名字}` 换成它的值；都有哪些在 `tools/pages.ts` 的 `knownTo`。现在只有 `server-release`：自建服务器的一页里“先核对安装脚本”那一节，写着官方服务器装的是第几版、那一版 `install.sh` 的 SHA-256。给第一次安装的人比对用，所以要从签过名的清单里读（见“构建”）；没有签过名的版本时，那一节就没有。
+- 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，备份的选项都是 `backup.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和每天备份的那一行和 WP1 的说明一字不差，升级的命令和版本记录的地址和服务器发给运营者的信一字不差，最低配置和各项用多少磁盘的数字和它一样；WP1 改了这些，测试就会提醒这里跟着改。
+- 两行 `::: 名字` 和 `:::` 之间的，只有这次构建知道那件事时才有，里面的 `{名字}` 换成它的值；都有哪些在 `tools/pages.ts` 的 `knownTo`。现在只有 `server-release`，都在自建服务器的一页里，没有签过名的版本时就没有这几处：“先核对安装脚本”一节，写着官方服务器装的是第几版、那一版 `install.sh` 的 SHA-256，给第一次安装的人比对用，所以要从签过名的清单里读（见“构建”）；升级时不要重新下载安装脚本的提醒；“连不上 GitHub 的服务器”一节。
 - 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。
 - 加一个文字页：在 `tools/pages.ts` 的 `TEXT_PAGES` 里加上名字，再写 `content/zh/<名字>.md` 和 `content/en/<名字>.md`。
 
@@ -91,7 +91,7 @@ Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面�
 | `USIR_SITE_GOOGLE_PLAY` | App 上了 Google Play 以后填 `yes`，地址由包名得出 | 下载页没有 Google Play |
 | `USIR_SITE_ANDROID_RELEASE` | 一个文件：签好的安卓版本清单 | 下载页没有安装包 |
 | `USIR_SITE_ANDROID_PACKAGE` | 一个文件：清单指着的安装包，和清单一起给 | 同上 |
-| `USIR_SITE_SERVER_RELEASE` | 一个文件：这台服务器装着的那一版签好的清单（[格式](../../contracts/formats/server-release.md)），官方服务器上是安装脚本留下的 `signed-release.json` | 自建服务器的一页没有“先核对安装脚本”那一节 |
+| `USIR_SITE_SERVER_RELEASE` | 一个文件：这台服务器装着的那一版签好的清单（[格式](../../contracts/formats/server-release.md)），官方服务器上是安装脚本留下的 `signed-release.json` | 自建服务器的一页没有“先核对安装脚本”和“连不上 GitHub 的服务器”两节 |
 
 核对安卓清单的公钥是 `contracts/constants.yaml` 的 `android_release_key`，由 WP9 在有了发布密钥以后加；核对服务器清单的是 `server_release_keys`。没有公钥时给了清单，构建失败。
 
@@ -99,7 +99,7 @@ Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面�
 
 ## 内容安全策略
 
-每个页面是一个 HTML 文件，样式和脚本都写在页面里，打开页面是它唯一的一次请求。页面开头的 `<meta http-equiv="Content-Security-Policy">` 只放行页面自带的那一份样式和脚本（按 SHA-256）：
+每个页面是一个 HTML 文件，样式、脚本和图标都写在页面里，打开页面是它唯一的一次请求。图标是 `web/shared/icon.svg`，和后台用同一个，形状和颜色由 App 的 `app/lib/design/app_mark.dart`（WP7）定。页面开头的 `<meta http-equiv="Content-Security-Policy">` 只放行页面自带的那一份样式和脚本（按 SHA-256）：
 
 ```
 default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…'; img-src data:;
@@ -112,7 +112,7 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 
 正式的官网装在官方服务器上，`server/deploy/install.sh --site-domain <域名>` 装好它，之后用那台服务器上的 `bin/publish-site` 换文字、放 App 的新版本，怎样用见[部署说明的“官网”](../../server/deploy/README.md#官网)，为什么这样见 [ADR 0025](../../docs/adr/0025-official-website.md)。
 
-- 页面在那台服务器上构建，用 `Dockerfile` 的镜像：Node 和网页后台的一样，里面有 `content/`、`src/`、`tools/`、从 `../shared/` 引用的两个文件，和 `package.json` 的 `dependencies`。构建要用的包放在 `dependencies`，只有检查和测试用的放在 `devDependencies`，后者不进镜像。引用了新的文件或者包，测试会提醒改 `Dockerfile` 和 `Dockerfile.dockerignore`。
+- 页面在那台服务器上构建，用 `Dockerfile` 的镜像：Node 和网页后台的一样，里面有 `content/`、`src/`、`tools/`、从 `../shared/` 引用的几个文件，和 `package.json` 的 `dependencies`。构建要用的包放在 `dependencies`，只有检查和测试用的放在 `devDependencies`，后者不进镜像。引用了新的文件或者包，测试会提醒改 `Dockerfile` 和 `Dockerfile.dockerignore`。
 - 页面由入口代理给出，规则写在 `server/deploy/ingress/website.caddy`，和 `tools/rules.ts` 是同一套：测试逐个地址对照，改一边就要改另一边。
 
 用别的静态文件服务器也行，但要照 `tools/rules.ts` 的规则，`npm run serve` 用的就是它：
@@ -176,6 +176,7 @@ npm run format        # Biome 改格式
 - `test/landing.test.ts`、`test/oidc.test.ts`：在 happy-dom 里用构建写出的同一份页面内容跑脚本：显示什么、给出什么链接、语言；`/oidc` 先改地址再打开 App，交还的内容和收到的一字不差，页面上看不到令牌；65 条向量逐条在页面上显示对。每个测试都把 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`sendBeacon`、图片、存储和控制台换成拒绝并记录的替身，最后检查一次都没用过。
 - `test/build.test.ts`：构建出的每个页面，策略在样式和脚本之前，哈希和内联的内容一致，没有 `unsafe-*`、`'self'`、通配和网址（注销页的 `connect-src` 正好是服务器的接口，别的页面没有这一项）；页面里没有 `src`、外部的 `<link>`、框架、表单、图片和事件属性，样式里没有 `@import` 和 `url()`；站内链接都指向存在的页面，带 `#` 的指向那一页上存在的小节；有脚本的只有三个和 App 配合的页面和注销页，脚本里没有存东西、打印、写 HTML、WebAssembly 的写法，只有注销页的脚本能 `fetch`；不让搜索引擎收录的只有和 App 配合的三页、找不到页面时的提示和草稿；首页是 `home.md` 的文字加上去下载页的按钮；为别的服务器构建时，注销页 `<body>` 里的值和策略跟着变，脚本不变；配了 Apple 的，注销页上指向别的网站的链接只有 Apple 的说明那一个。
 - `test/deletion.test.ts`：在 happy-dom 里用构建写出的注销页，服务器换成替身：四种方式各走一遍，每个请求带什么（`reauth/start` 不带账号 ID，请求不带 Cookie、Referer，不用缓存、不跟随跳转）；Google 和 Apple 的登录页地址和随机数，回来时先去掉地址栏里的答复、不在页面上显示令牌；取消、答复不完整时什么也不发；名下有社群时同一张凭证可以再试；服务器的每种拒绝显示的说明；人机验证的题过期就换、三道为止，超出约定的参数不算；重新发送要等服务器说的时间；连点两下只发一次；设了登录保护口令的账号在验证码对了以后才问口令，同一个验证码连同口令再发一次，口令错了、要等、验证码过期时各回到哪一步，离开这一步就忘掉验证码和口令；密钥身份只有指引，页面上没有能输入助记词的地方；经 Google 或 Apple 验证、注销以后才说 Apple 那边还剩一步，别的方式和没有配 Apple 的构建不说；中英文。
+- `test/app-words.test.ts`：注销页和联系人链接的页面请人去 App 的哪里、点什么，用的名字和 App 自己的文字（`app/lib/features/` 下面的 `*.arb`）一样，中英文都是。
 - `test/pow.test.ts`：人机验证对照约定里解好的样例（`client-auth.yaml` 的 `x-usir-solved-example`，从约定文件里读），找到的第一个答案、哈希、每一次尝试；超出约定的参数一次也不算。
 - `test/reauth.test.ts`：二次验证的随机数对照 `contracts/testvectors/oidc-nonce/reauth.json` 的全部样例；Google 和 Apple 的登录页地址；回来时的读法对照 `contracts/testvectors/links/links.json` 里全部 19 条回调的样例，和核心库一致。
 - `test/config.test.ts`：构建的环境变量，默认值、开发环境的值和让构建失败的值。
@@ -183,7 +184,7 @@ npm run format        # Biome 改格式
 - `test/release.test.ts`：安卓版本清单：读出页面要的内容，每一种不对的字段都让构建失败；改过的、别人签的清单不认；换过一次、两次发布密钥都跟得上，换过以后旧密钥签的不认；要求和约定的 Schema 一样；安装包的长度和哈希。
 - `test/download.test.ts`：下载页在还没有发布、只有一种、几种都有时各写什么、链接到哪里，更新说明里的 HTML 当作文字，中英文一样。
 - `test/markdown.test.ts`：Markdown 的每一种写法转成什么，以外的写法都构建失败（包括指向别的网站、`javascript:` 和 `mailto:` 的链接），以及不论写什么，结果里只有那几种标签和 `href`、`id`、`class` 三种属性，没有脚本、样式和图片。
-- `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、备份的选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和每天备份的一行和 WP1 的说明一致，升级的两行和服务器发给运营者的信一致。
+- `test/content.test.ts`：五个文字页和首页中英文都有，同为草稿或同不为草稿，小节和 `id` 一一对应，链接各指向自己语言的同一处，带 `#` 的链接指向存在的小节，英文页里除了 U社 这个名字没有汉字；部署文档里的安装选项、备份的选项、`usir-admin` 的命令和可调数值都存在，下载安装脚本的一行和每天备份的一行和 WP1 的说明一致，升级的命令和服务器发给运营者的信一致。
 - `test/rules.test.ts`、`test/well-known.test.ts`：地址和文件的对应、响应头、不跳转、`HEAD` 和 405，入口代理的 `website.caddy` 对每个地址给出同样的文件和头；应用关联文件的内容和值的检查。
 - `test/image.test.ts`：构建用的镜像里有页面和工具引用的每个文件、每个包，Node 和网页后台的一样。镜像的名字、安装的选项和 `publish-site` 的测试在 `server/synapse-modules/tests/deploy/`（`test_images.py`、`test_site.py`），真的装一遍、从外面访问在 `tests/e2e/wp1/two_servers.sh`。
 - 真的浏览器：`tests/e2e/wp10/browser/site.mjs`（每个页面，不需要开发环境）和 `tests/e2e/wp10/browser/delete-account.mjs`（在开发环境里用四种方式各注销一个账号），见 [tests/e2e/wp10/README.md](../../tests/e2e/wp10/README.md#浏览器里的检查)。

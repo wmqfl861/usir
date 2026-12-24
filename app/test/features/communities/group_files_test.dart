@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/conversation.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/generated/api/task.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
 import 'package:usir_app/core_api/mock/mock_conversation.dart';
@@ -18,6 +19,7 @@ import 'package:usir_app/features/communities/community_page.dart';
 import 'package:usir_app/features/communities/member_page.dart';
 import 'package:usir_app/features/community_admin/file_usage_page.dart';
 import 'package:usir_app/features/conversation/image_page.dart';
+import 'package:usir_app/features/reports/report_page.dart';
 import 'package:usir_app/shell/system_services.dart';
 
 import '../conversation/conversations.dart' as talk;
@@ -262,7 +264,7 @@ void main() {
     now.files.finishTransfer('map');
     await settle(tester);
     expect(button('stopDownload'), findsNothing);
-    expect(button('save'), findsOneWidget);
+    expect(button('open'), findsOneWidget);
   });
 
   testWidgets('says beside a file why it did not come, and tries again', (
@@ -282,23 +284,61 @@ void main() {
     expect(button('stopDownload'), findsOneWidget);
   });
 
+  testWidgets('opens a file in another app', (tester) async {
+    final now = withFiles([
+      fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
+    ]);
+    await open(tester, now.core);
+    final system = systemOf(tester);
+    await tapOn(tester, button('open'));
+    expect(system.openedFiles, ['北线路线图.pdf']);
+    // Nothing of it stays in the cache.
+    expect(now.files.exported.keys, ['map']);
+    expect(system.files, isEmpty);
+  });
+
   testWidgets('keeps a copy of a file outside of the app', (tester) async {
     final now = withFiles([
       fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
     ]);
     await open(tester, now.core);
     final system = systemOf(tester);
-    await tapOn(tester, button('save'));
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('另存到手机'));
     expect(system.kept.keys, ['北线路线图.pdf']);
     expect(find.text('已经另存到手机'), findsOneWidget);
-    // Nothing of it stays in the cache.
-    expect(now.files.exported.keys, ['map']);
+    expect(system.openedFiles, isEmpty);
     expect(system.files, isEmpty);
+  });
+
+  testWidgets('offers to keep a file that nothing opens', (tester) async {
+    final now = withFiles([
+      fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
+    ]);
+    await open(tester, now.core);
+    final system = systemOf(tester)..opensFiles = false;
+    await tapOn(tester, button('open'));
+    expect(find.text('没有能打开它的 App'), findsOneWidget);
+    await tapOn(tester, agree);
+    expect(system.kept.keys, ['北线路线图.pdf']);
+    expect(system.files, isEmpty);
+  });
+
+  testWidgets('only keeps what would install an app', (tester) async {
+    final now = withFiles([
+      fileOf('app', '活动助手.apk', state: const AttachmentState.local()),
+    ]);
+    await open(tester, now.core);
+    expect(button('open'), findsNothing);
+    expect(await menuOf(tester, 'app'), isNot(contains('用别的 App 打开')));
+    final system = systemOf(tester);
+    await tapOn(tester, button('save'));
+    expect(system.kept.keys, ['活动助手.apk']);
   });
 
   testWidgets('keeps no copy when the user closes the dialog', (tester) async {
     final now = withFiles([
-      fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
+      fileOf('app', '活动助手.apk', state: const AttachmentState.local()),
     ]);
     await open(tester, now.core);
     final system = systemOf(tester)..closesDialog = true;
@@ -310,18 +350,20 @@ void main() {
     expect(button('save'), findsOneWidget);
   });
 
-  testWidgets('says beside a file why it could not be kept', (tester) async {
+  testWidgets('says beside a file why it did not leave the app', (
+    tester,
+  ) async {
     final now = withFiles([
       fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
     ]);
     now.files.exportError = offline;
     await open(tester, now.core);
-    await tapOn(tester, button('save'));
+    await tapOn(tester, button('open'));
     expect(find.textContaining('连不上服务器'), findsOneWidget);
     now.files.exportError = null;
-    await tapOn(tester, button('save'));
+    await tapOn(tester, button('open'));
     expect(find.textContaining('连不上服务器'), findsNothing);
-    expect(systemOf(tester).kept.keys, ['北线路线图.pdf']);
+    expect(systemOf(tester).openedFiles, ['北线路线图.pdf']);
   });
 
   testWidgets('uploads the file that the user picks', (tester) async {
@@ -345,7 +387,7 @@ void main() {
       ..setSending(id, const SendState.sent());
     await settle(tester);
     expect(button('stopUpload'), findsNothing);
-    expect(button('save'), findsOneWidget);
+    expect(button('open'), findsOneWidget);
   });
 
   testWidgets('uploads a picture without the place where it was taken', (
@@ -569,8 +611,8 @@ void main() {
       ownFile('list', '装备清单.xlsx'),
     ]);
     await open(tester, now.core);
-    expect(await menuOf(tester, 'map'), ['下载', '小本 的资料']);
-    expect(await menuOf(tester, 'list'), ['另存到手机', '删除']);
+    expect(await menuOf(tester, 'map'), ['下载', '转发', '小本 的资料', '举报']);
+    expect(await menuOf(tester, 'list'), ['用别的 App 打开', '另存到手机', '转发', '删除']);
     await tapOn(tester, row('list'));
     await tapOn(tester, find.text('删除'));
     await tapOn(tester, agree);
@@ -613,16 +655,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('sends a file on, also within the same community', (
+    tester,
+  ) async {
+    final now = withFiles([
+      fileOf('map', '北线路线图.pdf', state: const AttachmentState.local()),
+    ]);
+    await open(tester, now.core);
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('转发'));
+    await tapOn(tester, key('forward.community.$hiking'));
+    await tapOn(tester, key('forward.channel.general'));
+    expect(find.text('北线路线图.pdf'), findsOneWidget);
+    await tapOn(tester, key('forward.send'));
+    expect(now.files.forwarded, [
+      (
+        messageId: 'map',
+        to: const ForwardTarget.channel(communityId: hiking, key: 'general'),
+      ),
+    ]);
+    expect(row('map'), findsOneWidget);
+  });
+
   testWidgets('leads to who uploaded a file', (tester) async {
     final now = withFiles([
       fileOf('map', '北线路线图.pdf'),
       fileOf('note', '说明.txt', sender: null),
     ]);
     await open(tester, now.core);
-    expect(await menuOf(tester, 'note'), ['下载']);
+    expect(await menuOf(tester, 'note'), ['下载', '转发', '举报']);
     await tapOn(tester, row('map'));
     await tapOn(tester, find.text('小本 的资料'));
     expect(find.byType(MemberPage), findsOneWidget);
+  });
+
+  testWidgets('leads to a report about a file', (tester) async {
+    final now = withFiles([fileOf('map', '北线路线图.pdf')]);
+    await open(tester, now.core);
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('举报'));
+    final report = tester.widget<ReportPage>(find.byType(ReportPage));
+    expect(
+      report.subject.target,
+      const ReportTarget.message(
+        message: ChannelMessage(channel: 'files', messageId: 'map'),
+      ),
+    );
+    expect(find.text('举报这个文件'), findsOneWidget);
   });
 
   testWidgets('opens nothing that nobody vouches for', (tester) async {
@@ -657,9 +736,8 @@ void main() {
     // Who it says it is from does not count either.
     expect(find.text('12:30'), findsNWidgets(2));
     expect(button('download'), findsNothing);
-    await tapOn(tester, row('open'));
-    expect(find.byType(ListTile), findsNothing);
-    expect(await menuOf(tester, 'broken'), ['小本 的资料', '删除']);
+    expect(await menuOf(tester, 'open'), ['举报']);
+    expect(await menuOf(tester, 'broken'), ['小本 的资料', '举报', '删除']);
   });
 
   testWidgets('draws a line before what was handed over', (tester) async {
@@ -818,7 +896,8 @@ void main() {
     expect(key('files.upload'), findsNothing);
     // The space is no longer theirs.
     expect(key('files.space'), findsNothing);
-    await tapOn(tester, button('save'));
+    await tapOn(tester, row('map'));
+    await tapOn(tester, find.text('另存到手机'));
     expect(systemOf(tester).kept.keys, ['北线路线图.pdf']);
   });
 

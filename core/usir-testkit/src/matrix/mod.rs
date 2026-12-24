@@ -5,8 +5,8 @@
 //!
 //! [`FakeMatrix`] is one server with many accounts and devices; each
 //! [`FakeMatrixClient`] is one device and implements [`MatrixGateway`],
-//! [`CryptoGateway`] and [`Pushers`]. Encryption is simulated with
-//! Megolm sessions that carry no cryptography: each device sends with a
+//! [`CryptoGateway`], [`Pushers`] and [`PushRules`](usir_types::PushRules).
+//! Encryption is simulated with Megolm sessions that carry no cryptography: each device sends with a
 //! session of its own in each room, which reaches the devices that would
 //! get the room key (like the real client configured to send keys only to
 //! devices their owner cross-signed) from the message index of the first
@@ -102,8 +102,8 @@
 //! joined or of a new device (they are all in the gap), what happened between
 //! leaving a room and joining it again since the last sync (not even in a
 //! gap), key bundles that arrive after joining, push (the server keeps the
-//! registrations for it and sends nothing). The first sync of a new
-//! device gives the invites and knocks of its account, the state of its rooms
+//! registrations and the rules for it and sends nothing). The first sync of a
+//! new device gives the invites and knocks of its account, the state of its rooms
 //! and where it was removed or banned, but no account data.
 //!
 //! [`FakeDevices`] makes the devices for whoever opens them by the address of
@@ -113,10 +113,13 @@ mod communities;
 pub mod conformance;
 mod devices;
 mod logins;
+mod reports;
 mod secrets;
+mod signals;
 
 pub(crate) use communities::KnownCommunity;
 pub use devices::FakeDevices;
+pub use signals::{NUDGE_WINDOW, NUDGES};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
@@ -142,11 +145,11 @@ use usir_types::error::codes;
 use usir_types::error_codes::USIR_AUTH_LOGIN_NOT_ALLOWED;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
+    Membership, NUDGE, Outsiders, ReplacedState, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem,
     TimelineGap, ToDeviceEvent, ToDeviceReport, check_encryptable, codes as matrix_codes, is_plain_to_device_type,
     rooms_left, target_account,
 };
-use usir_types::push::Pusher;
+use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation::{PROVABLE_VERSION, created_room_id};
 use usir_types::{
     Clock, CryptoGateway, DeviceId, DeviceKey, ErrorKind, EventId, MasterKey, MatrixGateway, Pushers, Result,
@@ -291,11 +294,16 @@ struct Server {
     takeovers: BTreeMap<UserId, logins::PendingTakeover>,
     network: logins::Network,
     rooms: BTreeMap<RoomId, Room>,
+    /// Since when, and how often since then, an account has nudged another.
+    nudges: BTreeMap<(UserId, UserId), (Timestamp, usize)>,
     /// Matrix UIA sessions of resets of cross-signing, by the account.
     uia_sessions: HashMap<String, UserId>,
     /// Unused credentials of second verifications, with the account and
     /// the UIA session each is for.
     reauth_credentials: HashMap<String, (UserId, String)>,
+    /// The private key of every master key that a device has made. The server
+    /// has none of them: this is for the devices that hold one.
+    master_keys: HashMap<MasterKey, [u8; 32]>,
     /// Test control: accounts that are not told when a knock of theirs is
     /// refused.
     remote_applicants: BTreeSet<UserId>,
@@ -328,6 +336,8 @@ struct Account {
     name: Option<String>,
     /// The registrations for push, each with the device that made it.
     pushers: Vec<(DeviceId, Pusher)>,
+    /// The push rules of the app, and whether each is on.
+    push_rules: Vec<(PushRule, bool)>,
 }
 
 impl Account {
@@ -592,7 +602,7 @@ impl Room {
     fn event_for(&self, room_id: &RoomId, position: usize, device: &(UserId, DeviceId)) -> RoomEvent {
         let stored = &self.timeline[position];
         let (event_type, content, encryption) = match &stored.megolm {
-            None if self.encrypted && stored.state_key.is_none() && stored.event_type != REDACTION => (
+            None if self.encrypted && stored.state_key.is_none() && !is_never_encrypted(&stored.event_type) => (
                 "m.room.encrypted".to_owned(),
                 json!({ "algorithm": MEGOLM }),
                 EventEncryption::UnableToDecrypt,
@@ -699,6 +709,11 @@ impl Room {
             *seen = (*seen).max(ts);
         }
     }
+}
+
+/// Whether messages of this type go in the clear in an encrypted room, too.
+fn is_never_encrypted(event_type: &str) -> bool {
+    matches!(event_type, REDACTION | NUDGE)
 }
 
 /// Whether `event` is the member event of `user`.
@@ -1945,8 +1960,10 @@ impl FakeMatrix {
                 takeovers: BTreeMap::new(),
                 network: logins::Network::default(),
                 rooms: BTreeMap::new(),
+                nudges: BTreeMap::new(),
                 uia_sessions: HashMap::new(),
                 reauth_credentials: HashMap::new(),
+                master_keys: HashMap::new(),
                 remote_applicants: BTreeSet::new(),
                 deleted_rooms: BTreeMap::new(),
                 gaps_refused: 0,
@@ -2083,11 +2100,10 @@ impl FakeMatrix {
         let session = {
             let mut server = self.lock();
             server.account(user)?;
-            let n = server.next();
+            let master_key = server.new_master_key();
             let device_id = server.new_device_id();
             let session = server.new_device(user, device_id);
             let account = server.accounts.get_mut(user).expect("account exists");
-            let master_key = MasterKey::new(format!("fakemasterkey{n}"));
             account.show_identity(master_key.clone());
             for (device_id, device) in &mut account.devices {
                 let impostor = *device_id == session.device_id;
@@ -2192,8 +2208,10 @@ impl FakeMatrix {
     }
 
     /// Test control: the next upload of cross-signing keys that the server
-    /// takes from a device of `user` in a reset gets no answer: the call fails
-    /// with `Network`, while the account has the new identity.
+    /// takes from a device of `user` gets no answer: the call fails with
+    /// `Network`, while the account has the new identity. In a reset the
+    /// device does not take the private keys, in the first set-up it has them
+    /// and has not signed itself yet.
     pub fn lose_next_identity_answer(&self, user: &UserId) -> Result<()> {
         let mut server = self.lock();
         let account = server.accounts.get_mut(user).ok_or_else(unknown_token)?;
@@ -3062,6 +3080,12 @@ impl MatrixGateway for FakeMatrixClient {
         Ok(())
     }
 
+    async fn nudge(&self, room: &RoomId) -> Result<()> {
+        let mut server = self.server.lock();
+        let (me, _) = self.me(&server)?;
+        server.nudge(room, &me)
+    }
+
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let mut server = self.server.lock();
         let me = self.me(&server)?;
@@ -3204,15 +3228,24 @@ impl CryptoGateway for FakeMatrixClient {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        if server.account(&me)?.identity.is_some() {
-            return Ok(());
+        let (master_key, is_new) = match server.master_key(&me) {
+            Some(master_key) => (master_key, false),
+            None => (server.new_master_key(), true),
+        };
+        let account = server.accounts.get_mut(&me).ok_or_else(unknown_token)?;
+        if is_new {
+            account.show_identity(master_key.clone());
         }
-        let n = server.next();
-        let master_key = MasterKey::new(format!("fakemasterkey{n}"));
-        let account = server.accounts.get_mut(&me).expect("account exists");
-        account.show_identity(master_key.clone());
-        if let Some(device) = account.devices.get_mut(&device) {
-            device.hold_identity(master_key);
+        let is_lost = is_new && std::mem::take(&mut account.lose_next_identity_answer);
+        let uploader = account.devices.get_mut(&device).ok_or_else(unknown_token)?;
+        if is_new {
+            uploader.private_keys = Some(master_key.clone());
+        }
+        if is_lost {
+            return Err(UsirError::network("set up cross-signing: no answer"));
+        }
+        if uploader.private_keys.as_ref() == Some(&master_key) {
+            uploader.hold_identity(master_key);
         }
         Ok(())
     }
@@ -3464,7 +3497,7 @@ impl CryptoGateway for FakeMatrixClient {
     async fn start_cross_signing_reset(&self) -> Result<MasterKey> {
         let mut server = self.server.lock();
         let (me, device) = self.me(&server)?;
-        let master_key = MasterKey::new(format!("fakemasterkey{}", server.next()));
+        let master_key = server.new_master_key();
         server.note_reset(&me, &device, &master_key)?;
         self.lock().pending_reset = Some(PendingReset {
             master_key: master_key.clone(),
@@ -3697,6 +3730,11 @@ impl conformance::MatrixHarness for FakeMatrixHarness {
         self.server
             .set_global_name(&account.user_id, Some(name))
             .expect("the account exists");
+    }
+
+    async fn switch_push_rule_off(&self, account: &conformance::TestAccount, kind: PushRuleKind, id: &str) {
+        let found = self.server.switch_push_rule_off(&account.user_id, kind, id);
+        assert!(found, "the account has the push rule");
     }
 
     async fn write_secret(

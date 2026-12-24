@@ -12,8 +12,10 @@
 //! whose phone lost the network halfway and went on after a restart; the
 //! check of who an applicant is with a key identity on the other server
 //! (WP4's provider); the names that the servers write into the rooms, on
-//! joining and when the global one changes, and the nickname over them; and
-//! the sync of a member who was away while much happened.
+//! joining and when the global one changes, and the nickname over them; the
+//! reports from device to device across the servers, also to a phone that an
+//! admin only got since; and the sync of a member who was away while much
+//! happened.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then in
 //! `core/` `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -40,7 +42,8 @@ use usir_community::events::{ROLES, SETTINGS};
 use usir_community::view::Hint;
 use usir_community::{
     Action, Change, ChannelAccess, ChannelKind, CommunityState, CommunityView, DirectContacts, Effect, Engine,
-    FileUploaders, HistoryAccess, Parts, Registered, Role, Waiting,
+    FileUploaders, HistoryAccess, Parts, ReceivedReport, Registered, ReportDelivery, ReportTarget, ReportedMessage,
+    Role, SentReport, SentReportState, Waiting,
 };
 use usir_core::HttpServers;
 use usir_matrix::{MatrixClient, MatrixConfig};
@@ -49,6 +52,7 @@ use usir_testkit::archive::MemoryArchive;
 use usir_testkit::devlogin::{DEFAULT_FAKES, DevClock, DevLogin, DevServer, FAKES_ENV};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
 use usir_types::archive::{Archive, Mutation};
+use usir_types::crypto::RecoverySecret;
 use usir_types::error::codes;
 use usir_types::error_codes::USIR_COMMUNITY_LIMIT_EXCEEDED;
 use usir_types::identity::{IdentityProvider, MnemonicLanguage};
@@ -58,8 +62,8 @@ use usir_types::matrix::{
 };
 use usir_types::server_api::{NewCommunity, ServerAddress};
 use usir_types::{
-    Clock, CommunityRef, CryptoGateway, DeviceId, ErrorKind, EventId, JoinMode, MasterKey, MatrixGateway, Rng,
-    RoomCreation, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
+    Clock, CommunityRef, CryptoGateway, DeviceId, ErrorKind, EventId, JoinMode, MasterKey, MatrixGateway, ReportReason,
+    Rng, RoomCreation, RoomId, ServerApi, Servers, Timestamp, UserId, UsirError,
 };
 
 /// How long one step may take: federation, the reconciler and the
@@ -419,6 +423,20 @@ impl DirectContacts for NoChats {
     }
 }
 
+/// The clock of a phone some time from now.
+struct Ahead(Duration);
+
+#[async_trait]
+impl Clock for Ahead {
+    fn now(&self) -> Timestamp {
+        DevClock.now().saturating_add(self.0)
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        DevClock.sleep(duration).await;
+    }
+}
+
 /// One account's device: the real client, WP4's provider and the engine on
 /// it.
 struct Device {
@@ -430,6 +448,8 @@ struct Device {
     engine: Engine,
     stores: Stores,
     clock: Arc<DevClock>,
+    /// How much later it is for the engine ([`Self::later`]).
+    ahead: Duration,
     http: reqwest::Client,
     id: UserId,
 }
@@ -446,26 +466,28 @@ impl Device {
     ) -> Self {
         let identity = provider(&matrix, &stores, &clock);
         Self {
-            engine: Self::engine_on(matrix.clone(), &modules, &identity, &stores, &id),
+            engine: Self::engine_on(matrix.clone(), &modules, &identity, &stores, &id, Duration::ZERO),
             server,
             modules,
             matrix,
             identity,
             stores,
             clock,
+            ahead: Duration::ZERO,
             http,
             id,
         }
     }
 
     /// An engine for `me` on `matrix`, which is the device's client or stands
-    /// in front of it.
+    /// in front of it, for which it is later by `ahead`.
     fn engine_on(
         matrix: Arc<dyn MatrixGateway>,
         modules: &Arc<dyn ServerApi>,
         identity: &Arc<DeviceIdentity>,
         stores: &Stores,
         me: &UserId,
+        ahead: Duration,
     ) -> Engine {
         let parts = Parts {
             matrix,
@@ -473,10 +495,26 @@ impl Device {
             identity: identity.clone(),
             contacts: Arc::new(NoChats),
             archive: stores.archive.clone(),
-            clock: Arc::new(DevClock),
+            clock: Arc::new(Ahead(ahead)),
             rng: Arc::new(SeededRng::new(stores.seed)),
         };
         Engine::new(parts, me.clone())
+    }
+
+    /// The same device after `wait`, which the test does not wait: a new
+    /// engine on the archive, for which it is later.
+    async fn later(&mut self, wait: Duration) {
+        self.ahead += wait;
+        let (modules, stores) = (&self.modules, &self.stores);
+        self.engine = Self::engine_on(
+            self.matrix.clone(),
+            modules,
+            &self.identity,
+            stores,
+            &self.id,
+            self.ahead,
+        );
+        self.engine.start().await.expect("start from the archive");
     }
 
     /// Creates a community, which the engine follows from then on.
@@ -541,7 +579,8 @@ impl Device {
                 .expect("the provider takes the sync item");
             self.engine.handle(item).await.expect("the engine takes the sync item");
         }
-        if self.engine.next_deadline().is_some_and(|at| at <= self.clock.now()) {
+        let now = self.clock.now().saturating_add(self.ahead);
+        if self.engine.next_deadline().is_some_and(|at| at <= now) {
             self.engine.tick().await.expect("the engine's timer");
         }
     }
@@ -652,7 +691,14 @@ impl Device {
             inner: self.matrix.clone(),
             history_invites: AtomicU32::new(history_invites),
         });
-        self.engine = Self::engine_on(matrix, &self.modules, &self.identity, &self.stores, &self.id);
+        self.engine = Self::engine_on(
+            matrix,
+            &self.modules,
+            &self.identity,
+            &self.stores,
+            &self.id,
+            self.ahead,
+        );
         self.engine.start().await.expect("start from the archive");
     }
 
@@ -669,6 +715,7 @@ impl Device {
             engine,
             stores,
             clock,
+            ahead: _,
             http,
             id,
         } = self;
@@ -2023,5 +2070,117 @@ fn an_approval_cut_off_midway_goes_on_after_a_restart() {
             })
             .await;
         assert_eq!(owner.engine.next_deadline(), None);
+    });
+}
+
+impl Device {
+    /// The only report that the account sent in `space`.
+    fn sent_report(&self, space: &RoomId) -> SentReport {
+        let [sent] = <[_; 1]>::try_from(self.engine.sent_reports(space)).expect("one report");
+        sent
+    }
+
+    /// Syncs until a report has come in for the community `space`, the only
+    /// one.
+    async fn gets_a_report(&self, space: &RoomId) -> ReceivedReport {
+        self.until_true("the report", async || !self.engine.received_reports(space).is_empty())
+            .await;
+        let [got] = <[_; 1]>::try_from(self.engine.received_reports(space)).expect("one report");
+        got
+    }
+}
+
+/// A member reports a message to the owner and to an admin on the other
+/// server. The admin changes phones before the old one saw the report, and
+/// gets it on the new one with the next copies, an hour later. Once they
+/// confirmed it nothing more goes out, and the copies that the owner's phone
+/// finds in the end are one report.
+#[test]
+fn a_report_reaches_an_admin_who_changed_phones() {
+    usir_testkit::block_on(async {
+        let world = World::new();
+        let owner = world.device(&world.first).await;
+        owner.cross_sign().await;
+        let (community, view) = approval_community(&owner, "有人捣乱的社群").await;
+        let space = &community.space_id;
+        let admin = world.device(&world.second).await;
+        let mut reporter = world.device(&world.first).await;
+        let spammer = world.device(&world.second).await;
+        for member in [&admin, &reporter, &spammer] {
+            member.cross_sign().await;
+            approve(&owner, member, &community, "让我进来").await;
+        }
+        owner.changes(space, Change::MakeAdmin(admin.id.clone())).await;
+        let recovery = RecoverySecret::Key(admin.matrix.generate_recovery_key().expect("a recovery key"));
+        admin.matrix.enable_recovery(&recovery).await.expect("secret storage");
+        let chat = view.channels.iter().find(|c| c.kind == ChannelKind::Chat);
+        let chat = chat.expect("a chat channel");
+        let spam = spammer.say(chat.room.as_ref().expect("its room"), "加我赚钱").await;
+        let target = ReportTarget::Message(ReportedMessage {
+            channel_key: chat.key.clone(),
+            event_id: spam,
+        });
+        let both = [owner.id.clone(), admin.id.clone()];
+        reporter
+            .until_true("the message, and that the admin is one", async || {
+                let to = reporter.engine.report_recipients(space, &target).await;
+                to.is_ok_and(|to| to == both)
+            })
+            .await;
+
+        let sent = reporter
+            .engine
+            .report(space, &target, ReportReason::Scam, Some("让大家转账"))
+            .await
+            .expect("report");
+        assert_eq!(sent.report.user_id.as_ref(), Some(&spammer.id));
+        assert_eq!(sent.state, SentReportState::Pending);
+        let how_far = |owners, admins| [(owner.id.clone(), owners), (admin.id.clone(), admins)];
+        assert_eq!(sent.recipients, how_far(ReportDelivery::Sent, ReportDelivery::Sent));
+
+        let phone = world.another_device(&admin).await;
+        admin.matrix.log_out().await.expect("the old phone is gone");
+        phone.matrix.recover(&recovery).await.expect("recover");
+        phone.until(space, "the community", |v| v.role == Role::Admin).await;
+        let device = phone.matrix.session().expect("logged in").device_id;
+        reporter
+            .until_true("the admin's new phone", async || {
+                let check = reporter.identity.check_contact(&admin.id).await;
+                check.expect("ask who the admin is");
+                let devices = reporter.matrix.devices(&admin.id).await.expect("their devices");
+                devices.iter().any(|d| d.device_id == device && d.signed_by.is_some())
+            })
+            .await;
+        reporter.later(Duration::from_secs(60 * 60)).await;
+        reporter.step().await;
+
+        // The new phone has no key for a message from before it.
+        let got = phone.gets_a_report(space).await;
+        assert_eq!((&got.reporter, &got.report), (&reporter.id, &sent.report));
+        assert_eq!((got.reported.as_ref(), got.unconfirmed), (Some(&spammer.id), true));
+        reporter
+            .until_true("the confirmation", async || {
+                reporter.sent_report(space).state == SentReportState::Arrived
+            })
+            .await;
+        let recipients = reporter.sent_report(space).recipients;
+        assert_eq!(recipients, how_far(ReportDelivery::Sent, ReportDelivery::Arrived));
+        let week = Duration::from_secs(7 * 24 * 60 * 60);
+        assert_eq!(
+            reporter.engine.next_deadline(),
+            Some(sent.report.sent.saturating_add(week))
+        );
+
+        let got = owner.gets_a_report(space).await;
+        assert_eq!((&got.reporter, &got.report), (&reporter.id, &sent.report));
+        assert_eq!((got.reported.as_ref(), got.unconfirmed), (Some(&spammer.id), false));
+        reporter
+            .until_true("the owner's confirmation", async || {
+                let recipients = reporter.sent_report(space).recipients;
+                recipients == how_far(ReportDelivery::Arrived, ReportDelivery::Arrived)
+            })
+            .await;
+        owner.step().await;
+        assert_eq!(owner.engine.received_reports(space), [got]);
     });
 }

@@ -477,7 +477,7 @@ def test_a_refused_certificate_is_explained_and_waited_for_once_more(
     assert not sc.certificate_check()
     assert len(failures) == 1
     assert "192.0.2.99: Connection refused" in failures[0]
-    assert "再运行一次 install.sh" in failures[0]
+    assert "运行 sudo usir-admin upgrade" in failures[0]
 
 
 def test_an_old_refusal_does_not_explain_a_proxy_that_is_down(
@@ -1019,12 +1019,12 @@ def test_a_server_that_uses_no_other_service_asks_nobody(
         (
             "/release-7",
             "注意  有新版本：第 7 版（2027-01-07），这台是第 4 版（2027-01-04）。"
-            "升级：再运行一次 install.sh",
+            "升级：sudo usir-admin upgrade",
         ),
         (
             "/release-6",
             "注意  有安全更新：第 6 版（2027-01-06），这台是第 4 版（2027-01-04）。"
-            "升级：再运行一次 install.sh",
+            "升级：sudo usir-admin upgrade",
         ),
         ("/nothing", "注意  查不到有没有新版本（404）。这台是第 4 版（2027-01-04）"),
         ("/page", "注意  查不到有没有新版本（应答不对）。这台是第 4 版（2027-01-04）"),
@@ -1054,7 +1054,7 @@ def test_whether_there_is_a_newer_version(
         (
             "signed",
             "注意  有安全更新：第 7 版（2027-01-10），这台是第 4 版（2027-01-04）。"
-            "升级：再运行一次 install.sh",
+            "升级：sudo usir-admin upgrade",
         ),
         ("first-release", "通过  版本：第 4 版（2027-01-04），是最新的"),
         ("other-key", "注意  查不到有没有新版本（应答不对）。这台是第 4 版（2027-01-04）"),

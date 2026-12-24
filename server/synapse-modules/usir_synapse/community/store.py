@@ -28,6 +28,8 @@ class SpaceRow:
     state: str
     encrypted: bool
     created_ts: int
+    #: The place up to which nothing of the space's state is missing (``merges``).
+    state_seen: int | None = None
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,7 @@ class ChannelRow:
 #: How long, at least, a request to create a community can be sent again.
 REQUESTS_KEPT_MS = 86_400_000
 
-_SPACE_COLUMNS = "space_id, owner, state, encrypted, created_ts"
+_SPACE_COLUMNS = "space_id, owner, state, encrypted, created_ts, state_seen"
 _CHANNEL_COLUMNS = (
     "channel_id, space_id, channel_key, kind, room_id, created_by, created_ts, removed_ts,"
     " ended_ts, deleted_ts"
@@ -82,7 +84,14 @@ _CHANNEL_COLUMNS = (
 
 
 def _space(row: tuple[Any, ...]) -> SpaceRow:
-    return SpaceRow(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), int(row[4]))
+    return SpaceRow(
+        space_id=str(row[0]),
+        owner=str(row[1]),
+        state=str(row[2]),
+        encrypted=bool(row[3]),
+        created_ts=int(row[4]),
+        state_seen=None if row[5] is None else int(row[5]),
+    )
 
 
 def _channel(row: tuple[Any, ...]) -> ChannelRow:
@@ -194,6 +203,15 @@ class Store:
             )
 
         await self._db.run_db_interaction("usir_community_update_space", txn)
+
+    async def set_state_seen(self, space_id: str, place: int) -> None:
+        def txn(t: Any) -> None:
+            t.execute(
+                "UPDATE usir_community_spaces SET state_seen = ? WHERE space_id = ?",
+                (place, space_id),
+            )
+
+        await self._db.run_db_interaction("usir_community_state_seen", txn)
 
     async def set_pending(self, space_id: str, since: int | None) -> None:
         """Mark a community as having unfinished work (a mark keeps its first time),

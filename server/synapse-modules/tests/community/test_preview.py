@@ -137,6 +137,22 @@ def test_a_removed_join_question_is_no_longer_shown() -> None:
     assert preview(server, HS1, space_id)["join_question"] == "换一个问题"
 
 
+def test_a_community_that_is_being_closed_says_when_it_ends() -> None:
+    server = start_server()
+    space_id = approval_community(server)
+    before = preview(server, HS1, space_id)
+    assert "dissolves_ts" not in before
+    ends = server.api.clock.now_ms + 7 * ev.DAY_MS
+    resolve(server.module.ctx.hooks.freeze_community(space_id, ends))
+    server.settle()
+    # Everything else as ever: it is still there, and may stay.
+    assert preview(server, HS1, space_id) == {**before, "dissolves_ts": ends}
+    assert join_info(server, space_id) == {**before, "dissolves_ts": ends}
+    resolve(server.module.ctx.hooks.unfreeze_community(space_id))
+    server.settle()
+    assert preview(server, HS1, space_id) == before
+
+
 def test_what_is_shown_is_what_took_effect() -> None:
     """The space's state can hold a write the reconciler has not checked yet; one its
     rules refuse it writes back over (layer 2). The preview shows the accepted state."""
@@ -336,6 +352,10 @@ def test_another_servers_answer_is_checked_and_cut_to_the_contract() -> None:
     for said, shown in ((12, 12), (0, 0), ("many", None), (-1, None), (True, None)):
         federation.answer = {**federation.answer, "max_members": said}
         assert preview(hs2, HS1, "!far").get("max_members") == shown
+    # So is when it ends, for one that is being closed.
+    for said, shown in ((5, 5), ("soon", None), (-1, None), (True, None), (2**53, None)):
+        federation.answer = {**federation.answer, "dissolves_ts": said}
+        assert preview(hs2, HS1, "!far").get("dissolves_ts") == shown
 
 
 @pytest.mark.parametrize(

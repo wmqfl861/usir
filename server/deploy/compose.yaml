@@ -248,6 +248,7 @@ services:
     volumes:
       - ./config/push.yaml:/config/push.yaml:ro
       - ./config/usir_push_log.py:/config/usir_push_log.py:ro
+      - ./config/usir_push_urgency.py:/config/usir_push_urgency.py:ro
       - ./secrets/push:/run/usir:ro
     restart: unless-stopped
     logging: *logging

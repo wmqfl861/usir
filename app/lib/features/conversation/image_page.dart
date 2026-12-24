@@ -13,6 +13,8 @@ import 'attachments.dart';
 import 'conversation_host.dart';
 import 'l10n/conversation_localizations.dart';
 import 'message_files.dart';
+import 'message_menu.dart';
+import 'outside.dart';
 import 'thumbnail.dart';
 
 /// The image of a message on a page of its own, dark whatever the app is. It
@@ -42,6 +44,7 @@ class MessageImagePage extends StatefulWidget {
 class _MessageImagePageState extends State<MessageImagePage> {
   late MessageView _message = widget.message;
   final _fetching = UserAction();
+  final _saving = UserAction();
   bool _asked = false;
 
   /// The image as it was sent, once it is here.
@@ -67,6 +70,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
     widget.messages.removeListener(_onChange);
     _image?.evict();
     _fetching.dispose();
+    _saving.dispose();
     super.dispose();
   }
 
@@ -126,6 +130,10 @@ class _MessageImagePageState extends State<MessageImagePage> {
     });
   }
 
+  void _onSave() => unawaited(
+    _saving.run(() => addToPhotos(context, _conversation, _message)),
+  );
+
   @override
   Widget build(BuildContext context) => Theme(
     data: usirTheme(Brightness.dark),
@@ -134,6 +142,26 @@ class _MessageImagePageState extends State<MessageImagePage> {
         context,
         DateTime.fromMillisecondsSinceEpoch(_message.sentAtMs),
       ),
+      actions: [
+        if (_message.content is MessageContent_Image && isKeptHere(_message))
+          ListenableBuilder(
+            listenable: _saving,
+            builder: (context, _) => IconButton(
+              key: const Key('image.save'),
+              tooltip: ConversationLocalizations.of(context)
+                  .conversationToPhotos,
+              icon: const Icon(Icons.save_alt),
+              onPressed: _saving.running ? null : _onSave,
+            ),
+          ),
+        if (widget.host.onForward case final forward? when mayForward(_message))
+          IconButton(
+            key: const Key('image.forward'),
+            tooltip: ConversationLocalizations.of(context).conversationForward,
+            icon: const Icon(Icons.shortcut),
+            onPressed: () => forward(context, _message),
+          ),
+      ],
       body: Builder(
         builder: (context) => switch (_message.content) {
           MessageContent_Image(:final file) => _shown(
@@ -171,7 +199,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
           child: Padding(
             padding: const EdgeInsets.all(Gaps.l),
             child: ListenableBuilder(
-              listenable: _fetching,
+              listenable: Listenable.merge([_fetching, _saving]),
               builder: (context, _) => _notice(context, state),
             ),
           ),
@@ -214,9 +242,24 @@ class _MessageImagePageState extends State<MessageImagePage> {
     );
   }
 
-  /// Why the image is not here, and what the user can do about it.
+  /// Why the image is not here, or could not be saved, and what the user can
+  /// do about it.
   Widget _notice(BuildContext context, AttachmentState state) {
     final texts = ConversationLocalizations.of(context);
+    Widget problem(UsirError error, VoidCallback again) => ErrorNotice(
+      error: error,
+      text: widget.host.describe(context, error),
+      actions: [
+        UsirButton(
+          key: const Key('image.retry'),
+          label: CommonLocalizations.of(context).commonRetry,
+          rank: ButtonRank.plain,
+          expand: false,
+          onPressed: again,
+        ),
+      ],
+    );
+    if (_saving.error case final error?) return problem(error, _onSave);
     final error =
         _fetching.error ??
         _error ??
@@ -225,20 +268,7 @@ class _MessageImagePageState extends State<MessageImagePage> {
           _ => null,
         };
     if (error != null) {
-      return ErrorNotice(
-        error: error,
-        text: widget.host.describe(context, error),
-        actions: [
-          UsirButton(
-            key: const Key('image.retry'),
-            label: CommonLocalizations.of(context).commonRetry,
-            rank: ButtonRank.plain,
-            expand: false,
-            onPressed: () =>
-                state is AttachmentState_Local ? _open() : _fetch(),
-          ),
-        ],
-      );
+      return problem(error, state is AttachmentState_Local ? _open : _fetch);
     }
     return switch (state) {
       AttachmentState_Gone() => NoticeCard(text: texts.conversationImageGone),

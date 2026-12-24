@@ -114,6 +114,7 @@ describe("the self-hosting guide", () => {
     const parser = /parse_args\(\) \{([\s\S]*?)\n\}/.exec(read(`server/deploy/${script}`));
     return new Set([...(parser?.[1] ?? "").matchAll(/(--[a-z-]+)/g)].map((m) => m[1]));
   };
+  const installer = read("server/deploy/install.sh");
   const options = optionsOf("install.sh");
   const backupOptions = optionsOf("backup.sh");
   const modules = "server/synapse-modules/usir_synapse/";
@@ -134,6 +135,8 @@ describe("the self-hosting guide", () => {
       .flatMap((m) => decode(m[1] ?? "").split("\n"))
       .filter((line) => line !== "");
   const pages = LANGUAGES.map((language) => TEXTS[language]["self-host"]);
+  /** The same with all that is only there once the project has signed a release. */
+  const signedPages = LANGUAGES.map((language) => SIGNED[language]);
 
   it("reads the scripts' options and usir-admin's commands", () => {
     expect(options.size).toBeGreaterThan(10);
@@ -142,19 +145,22 @@ describe("the self-hosting guide", () => {
     expect(backupOptions).not.toContain("--domain");
     expect(commands).toContain("invite");
     expect(flags).toContain("--max-uses");
+    // This one takes the options of install.sh: it runs the copy that the server keeps.
+    expect(commands).toContain("upgrade");
+    expect(installer).toContain(`exec '$HOME_DIR/bin/upgrade' --home '$HOME_DIR' "\\$@"`);
   });
 
   it("names only options that the script has", () => {
     const either = new Set([...options, ...backupOptions]);
-    for (const page of pages) {
+    for (const page of [...pages, ...signedPages]) {
       const named = code(page)
-        .filter((line) => !line.includes("usir-admin"))
+        .filter((line) => !line.includes("usir-admin") || line.includes("usir-admin upgrade"))
         .flatMap((line) =>
           [...line.matchAll(/(?<![\w-])--[a-z][a-z-]*/g)].map((m) => ({ line, option: m[0] })),
         );
       expect(new Set(named.map(({ option }) => option)).size).toBeGreaterThan(10);
       for (const { line, option } of named) {
-        const script = line.includes("install.sh")
+        const script = /install\.sh|usir-admin upgrade/.test(line)
           ? options
           : line.includes("/bin/backup")
             ? backupOptions
@@ -166,9 +172,7 @@ describe("the self-hosting guide", () => {
 
   it("names only programs that the installer puts into bin/", () => {
     const installed = new Set(
-      [...read("server/deploy/install.sh").matchAll(/"\$HOME_DIR\/bin\/([a-z-]+)"/g)].map(
-        (m) => m[1],
-      ),
+      [...installer.matchAll(/"\$HOME_DIR\/bin\/([a-z-]+)"/g)].map((m) => m[1]),
     );
     expect(installed).toContain("selfcheck");
     for (const page of pages) {
@@ -195,9 +199,11 @@ describe("the self-hosting guide", () => {
 
   it("runs only commands, options and settings that usir-admin has", () => {
     for (const page of pages) {
-      const runs = code(page).flatMap((line) =>
-        [...line.matchAll(/(?:^|\s)usir-admin((?: \S+)*)/g)].map((m) => m[1] ?? ""),
-      );
+      const runs = code(page)
+        .flatMap((line) =>
+          [...line.matchAll(/(?:^|\s)usir-admin((?: \S+)*)/g)].map((m) => m[1] ?? ""),
+        )
+        .filter((run) => !run.startsWith(" upgrade")); // its options: see above
       expect(runs.length).toBeGreaterThan(4);
       for (const run of runs) {
         // What stands in quotes is one word, such as the text after --note.
@@ -253,6 +259,7 @@ describe("the self-hosting guide", () => {
     for (const [setting, name, inZh, inEn] of [
       ["report_retention_days", "REPORT_RETENTION_DAYS", "再留 # 天", "for another # days"],
       ["appeal_period_days", "APPEAL_PERIOD_DAYS", "默认 # 天", "is # days by default"],
+      ["closure_days", "CLOSURE_DAYS", "先冻结 # 天", "frozen for # days"],
     ] as const) {
       const [, days = ""] = new RegExp(`${name},\\n\\s+(\\d+),`).exec(governance) ?? [];
       expect(days, setting).not.toBe("");
@@ -267,8 +274,8 @@ describe("the self-hosting guide", () => {
     const [, results = ""] = /EVIDENCE_LABELS = \{([^}]+)\}/.exec(strings) ?? [];
     const labels = [...results.matchAll(/: "([^"]+)"/g)].map((m) => m[1] ?? "");
     expect(labels).toHaveLength(4);
-    const titles = [...strings.matchAll(/\{ path: "\w+", title: "([^"]+)" \}/g)].map((m) => m[1]);
-    const named = ["举报", "账号", "社群", "文件", "屏蔽的服务器", "公告"];
+    const titles = [...strings.matchAll(/\{ path: "\w*", title: "([^"]+)" \}/g)].map((m) => m[1]);
+    const named = ["概况", "举报", "账号", "社群", "文件", "屏蔽的服务器", "公告", "治理日志"];
     expect(titles).toEqual(expect.arrayContaining(named));
     for (const label of [...labels, ...named]) {
       expect(zh, label).toContain(label);
@@ -283,8 +290,8 @@ describe("the self-hosting guide", () => {
     );
     expect(readme).toHaveLength(1);
     for (const page of pages) {
-      // Once to install, once to upgrade.
-      expect(fetches(code(page))).toEqual([...readme, ...readme]);
+      // Only to install: an upgrade takes the one that is on the server.
+      expect(fetches(code(page))).toEqual(readme);
       expect(code(page)).toContainEqual(
         expect.stringMatching(/^sudo bash install\.sh --domain [a-z.]+$/),
       );
@@ -296,9 +303,11 @@ describe("the self-hosting guide", () => {
     for (const [i, language] of LANGUAGES.entries()) {
       const page = pages[i] as Document;
       const signed = SIGNED[language];
-      expect(ids(signed).filter((id) => !ids(page).includes(id))).toEqual(["### verify"]);
-      const lines = code(signed).filter((line) => !code(page).includes(line));
-      expect(lines).toEqual([
+      const added = ids(signed).filter((id) => !ids(page).includes(id));
+      expect(added).toEqual(["### verify", "### without-github"]);
+      const section = /<h3 id="verify">[\s\S]*?(?=<h[23] )/.exec(signed.body.text)?.[0] ?? "";
+      const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(section) ?? [];
+      expect(decode(block).trimEnd().split("\n")).toEqual([
         `curl -fsSLO ${script}`,
         `echo "${RELEASE.installSha256}  install.sh" | sha256sum --check &&`,
         "  sudo bash install.sh --domain chat.example.org",
@@ -313,11 +322,30 @@ describe("the self-hosting guide", () => {
     expect(script).toBe(`${archive.replace("<release>", "7")}install.sh`);
   });
 
+  it("says which files a server needs that cannot reach GitHub, as the installer reads them", () => {
+    const urls = [
+      ...read("contracts/formats/server-release.md").matchAll(
+        /`(https:\/\/[^`]+\/(?:signed-release\.json|usir-server-<release>\.tar\.gz))`/g,
+      ),
+    ].map((m) => m[1] ?? "");
+    expect(urls).toHaveLength(2);
+    for (const [i, number] of ["<编号>", "<number>"].entries()) {
+      const lines = code(signedPages[i] as Document);
+      for (const url of urls) {
+        expect(lines).toContain(url.replaceAll("<release>", number));
+      }
+      expect(lines).toContainEqual(expect.stringMatching(/^sudo usir-admin upgrade --from \/\S+$/));
+    }
+    for (const name of ["signed-release.json", "usir-server-$release.tar.gz"]) {
+      expect(installer).toContain(`[ -f "$from/${name}" ]`);
+    }
+  });
+
   it("upgrades the way the server's letter about a security update says", () => {
     for (const language of LANGUAGES) {
       const letter = read(`${modules}auth/texts/update_email.${language}.txt`).split("\n");
       const steps = letter.filter((line) => /^(?:curl|sudo) /.test(line));
-      expect(steps).toHaveLength(2);
+      expect(steps).toEqual(["sudo usir-admin upgrade"]);
       const page = TEXTS[language]["self-host"];
       const upgrade = /<h2 id="upgrade">[\s\S]*?(?=<h[23] )/.exec(page.body.text)?.[0] ?? "";
       const [block = ""] = /(?<=<pre><code>)[\s\S]*?(?=<\/code>)/.exec(upgrade) ?? [];

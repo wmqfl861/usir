@@ -13,6 +13,7 @@ message content.
 - ``plan``: the target state of every room, computed without I/O.
 - ``reconciler``: the passes that reach it; ``store``: the tables it keeps.
 - ``callbacks``: layer 1 in ``check_event_allowed``, triggers in ``on_new_event``.
+- ``merges``: what was decided stays in effect when an event comes that follows older ones.
 - ``applications``: tells an applicant whose application was refused, or whose
   community was dissolved while it waited, with a to-device message.
 - ``joins``: how many members a community takes and how many communities an account is in.
@@ -71,7 +72,7 @@ from usir_synapse.community.preview import (
 from usir_synapse.community.reachability import ReachabilityEndpoint, synapse_probe
 from usir_synapse.community.reconciler import Reconciler, Scope
 from usir_synapse.community.remote import RemoteRooms
-from usir_synapse.community.rules import Limits
+from usir_synapse.community.rules import Limits, desired_from_state
 from usir_synapse.community.store import Store
 
 if TYPE_CHECKING:
@@ -380,6 +381,8 @@ class Community:
         ctx.server_info.provide("limits", self.server_limits, owner=OWNER)
         ctx.server_info.provide("retention", self.server_retention, owner=OWNER)
         ctx.hooks.before_deactivate.register(OWNER, self.before_deactivate)
+        ctx.hooks.freeze_community.register(OWNER, self.freeze_community)
+        ctx.hooks.unfreeze_community.register(OWNER, self.unfreeze_community)
         ctx.hooks.close_community.register(OWNER, self.close_community)
         ctx.rooms.register(OWNER, self.classify)
         ctx.rooms.register(OWNER, self.remote.classify, remote=True)
@@ -442,8 +445,30 @@ class Community:
         if count:
             raise UsirError(USIR_AUTH_OWNS_COMMUNITIES, "transfer or dissolve first", count=count)
 
+    async def freeze_community(self, space_id: str, dissolves_ts: int) -> None:
+        """WP10 closes a community, which first is frozen for some days: the service account
+        says so in the space, and the reconciler takes everybody's rights from there."""
+        await self._mark_frozen(space_id, ev.Frozen(dissolves_ts))
+
+    async def unfreeze_community(self, space_id: str) -> None:
+        """WP10 takes that back: the reconciler gives everybody the rights they had."""
+        await self._mark_frozen(space_id, ev.NOT_FROZEN)
+
+    async def _mark_frozen(self, space_id: str, frozen: ev.Frozen) -> None:
+        if space_id not in self.reconciler.spaces:
+            return
+        # What the space says now. What the last pass accepted can be behind it: a freeze
+        # that no pass has seen yet would look like none, and stay.
+        keys = [(ev.SETTINGS, ""), (ev.DISSOLVED, ""), (ev.FROZEN, "")]
+        desired = desired_from_state(await self.rooms.state(space_id, keys))
+        if desired is None or desired.dissolved is not None or desired.frozen == frozen:
+            return
+        service = self.ctx.service.user_id
+        await self.rooms.send_state(service, space_id, ev.FROZEN, "", frozen.content())
+        self.reconciler.schedule(space_id, Scope(settings=True))
+
     async def close_community(self, space_id: str) -> None:
-        """WP10 closes a community: the service account writes the dissolution marker. The
+        """WP10 ends a community: the service account writes the dissolution marker. The
         reconciler takes it from there as if the owner had, in a big community for minutes."""
         if space_id not in self.reconciler.spaces:
             return

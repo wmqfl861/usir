@@ -32,10 +32,18 @@ import 'service_page.dart';
 /// to sign up or log in there. Both are the same to the user, who may not
 /// know whether they have an account.
 class WelcomePage extends StatefulWidget {
-  const WelcomePage({super.key, this.reason, required this.onLoggedIn});
+  const WelcomePage({
+    super.key,
+    this.reason,
+    this.server = UsirConstants.officialServerName,
+    required this.onLoggedIn,
+  });
 
   /// Why there is no account on this phone, if there is something to say.
   final SessionReason? reason;
+
+  /// The server that is chosen until the user takes another one.
+  final String server;
 
   /// Takes what a login ended with.
   final ValueChanged<LoggedIn> onLoggedIn;
@@ -51,7 +59,7 @@ class _WelcomePageState extends State<WelcomePage> {
   /// given way to the account.
   final _inviteCode = TextEditingController();
   ServerInfo? _server;
-  String _name = UsirConstants.officialServerName;
+  late String _name = widget.server;
   WaitingKey? _waitingKey;
 
   @override
@@ -123,10 +131,16 @@ class _WelcomePageState extends State<WelcomePage> {
     if (method == LoginMethod.key) await _waitingKey?.look();
   }
 
-  /// Goes on with a key that was made here and is not registered yet, on
-  /// the server that it is for.
+  /// Goes on with the key that waits on this phone, on the server that it is
+  /// for: where its account is there already, that is one login away, and
+  /// otherwise it is registered.
   Future<void> _continueWithWaitingKey(NewKey key) async {
     final auth = CoreScope.of(context).auth();
+    if (key.registered()) {
+      final onLoggedIn = widget.onLoggedIn;
+      await auth.registerKeyIdentity();
+      return onLoggedIn(const LoggedIn(LoginOutcome.existingAccount));
+    }
     final server = await auth.serverInfo(server: key.serverName());
     final backedUp = await key.backedUp();
     if (!mounted) return;
@@ -235,7 +249,7 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
-/// The name of the app, and what it is.
+/// The icon and the name of the app, and what it is.
 class _Name extends StatelessWidget {
   const _Name();
 
@@ -245,14 +259,22 @@ class _Name extends StatelessWidget {
     return Column(
       spacing: Gaps.s,
       children: [
-        Semantics(
-          header: true,
-          namesRoute: true,
-          child: Text(
-            CommonLocalizations.of(context).commonAppName,
-            style: texts.displaySmall,
-            textAlign: TextAlign.center,
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: Gaps.m,
+          children: [
+            const AppMark(size: 44),
+            Flexible(
+              child: Semantics(
+                header: true,
+                namesRoute: true,
+                child: Text(
+                  CommonLocalizations.of(context).commonAppName,
+                  style: texts.displaySmall,
+                ),
+              ),
+            ),
+          ],
         ),
         WholeText(
           AccountLocalizations.of(context).accountSlogan,

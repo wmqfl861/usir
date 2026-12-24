@@ -6,7 +6,8 @@
 //! stand-in for text messages, identity tokens from those for Google and
 //! Apple, Matrix devices that log in with the result, and communities on this
 //! server and on the second one. And the account on a phone ([`account`]) and
-//! its sync loop ([`online`]) with that server.
+//! its sync loop ([`online`]), and signing up and in with a key identity
+//! ([`keys`]), with that server, and whole apps ([`apps`]) with both.
 //!
 //! Needs the development environment: `tools/dev/env.sh up`, then
 //! `cargo test --workspace --features usir-matrix/devserver --test devserver`.
@@ -15,6 +16,8 @@
 //! accounts, because the servers keep their data.
 
 mod account;
+mod apps;
+mod keys;
 mod online;
 
 use std::sync::atomic::AtomicU64;
@@ -36,8 +39,9 @@ use usir_types::matrix::{Device, Session};
 use usir_types::server_api::{
     Challenge, ChallengeAnswer, CodeAddress, CodeSent, CodeSession, CommunityMedia, CommunityPreview,
     DirectoryCategory, DirectoryPage, DirectoryQuery, KeyChallenge, KeyLogin, LoginGuard, LoginMethod, LoginResult,
-    LoginService, MediaUsage, NewCommunity, Reachability, ReauthProof, ReauthScope, ReauthSigner, ReauthStarted,
-    Reauthenticated, RelayCredentials, ServerAddress, ServerInfo, ServiceLogin, ServiceNonce, Takeover,
+    LoginService, MediaUsage, NewCommunity, NewReport, Reachability, ReauthProof, ReauthScope, ReauthSigner,
+    ReauthStarted, Reauthenticated, RelayCredentials, ReportOperator, ReportReceipt, ReportTarget, ServerAddress,
+    ServerInfo, ServiceLogin, ServiceNonce, Takeover,
 };
 use usir_types::{Clock, CommunityRef, JoinMode, Result, Rng, ServerApi, Servers, Timestamp, UserId};
 
@@ -111,6 +115,8 @@ patient! {
     async fn media_usage(&self, community: Option<&CommunityRef>) -> MediaUsage;
     async fn community_media(&self, community: &CommunityRef, cursor: Option<&str>) -> CommunityMedia;
     async fn server_reachability(&self, server_name: &str) -> Reachability;
+    async fn report_operators(&self, target: &ReportTarget, forward: bool) -> Vec<ReportOperator>;
+    async fn submit_report(&self, report: &NewReport) -> ReportReceipt;
 }
 
 struct SynapseHarness {
@@ -123,7 +129,10 @@ struct SynapseHarness {
 
 impl SynapseHarness {
     async fn new() -> Self {
-        let dev = DevServer::from_env();
+        Self::with(DevServer::from_env()).await
+    }
+
+    async fn with(dev: DevServer) -> Self {
         let address = address_of(&dev).await;
         Self {
             dev,

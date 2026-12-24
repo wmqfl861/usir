@@ -21,7 +21,7 @@ use matrix_sdk::ruma::api::client::config::{get_room_account_data, set_room_acco
 use matrix_sdk::ruma::api::client::filter::{LazyLoadOptions, RoomEventFilter};
 use matrix_sdk::ruma::api::client::membership::invite_user::{self, v3::InvitationRecipient, v3::InviteUserId};
 use matrix_sdk::ruma::api::client::membership::joined_rooms;
-use matrix_sdk::ruma::api::client::message::get_message_events;
+use matrix_sdk::ruma::api::client::message::{get_message_events, send_message_event};
 use matrix_sdk::ruma::api::client::profile::get_profile_field;
 use matrix_sdk::ruma::api::client::room::{create_room, get_room_event};
 use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events, send_state_event};
@@ -36,7 +36,7 @@ use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
     DeviceKeyAlgorithm, DeviceKeyId, MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedRoomId,
-    OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId as MatrixRoomId,
+    OwnedRoomOrAliasId, OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId as MatrixRoomId, TransactionId,
 };
 use matrix_sdk::sync::SyncResponse;
 use matrix_sdk::{
@@ -60,14 +60,14 @@ use usir_types::crypto::{
 use usir_types::error::codes;
 use usir_types::matrix::{
     CreateRoom, DeviceInfo, DeviceTarget, EventEncryption, GapPage, KeyRule, KeyRuleAlert, LoggedInDevice, Member,
-    Membership, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
+    Membership, NUDGE, Outsiders, RoomEvent, RoomListCheck, RoomProfile, Session, StateEvent, SyncItem, TimelineGap,
     ToDeviceReport, check_encryptable, codes as matrix_codes, rooms_left, target_account,
 };
-use usir_types::push::Pusher;
+use usir_types::push::{PushRule, PushRuleKind, Pusher};
 use usir_types::room_creation;
 use usir_types::{
-    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, Pushers, Result, RoomCreation, RoomId,
-    SecretBytes, Timestamp, UserId, UsirError,
+    Clock, CryptoGateway, DeviceId, ErrorKind, EventId, MatrixGateway, PushRules, Pushers, Result, RoomCreation,
+    RoomId, SecretBytes, Timestamp, UserId, UsirError,
 };
 
 use crate::convert::{self, Senders};
@@ -77,13 +77,13 @@ use crate::history::{self, AfterPage, Gap, History};
 use crate::http::{self, Waiting};
 use crate::key_rules::{KeyRules, Recipients, Refusal, active_members, device_key, master_key_of, shows, vouches_for};
 use crate::pause::{self, RotationPause};
-use crate::pushers;
 use crate::recovery::{self, Recovery, store_error};
 use crate::reset::{self, PendingReset};
 use crate::room_keys;
 use crate::senders::{Timeline, stored_identity};
 use crate::store_version;
 use crate::stores::{HandedOut, KeyRuleCryptoStore, KeyRuleStateStore};
+use crate::{push_rules, pushers};
 
 /// How long a request may take, with its answer. That a connection is dead
 /// shows long before (`http`); this is for an answer that comes slowly.
@@ -1709,6 +1709,23 @@ impl MatrixGateway for MatrixClient {
         deleted.map(drop).map_err(|e| http_error("delete message", &e))
     }
 
+    async fn nudge(&self, room: &RoomId) -> Result<()> {
+        // Not with the SDK's room, which encrypts whatever it sends here.
+        let room_id = self.room(room)?.room_id().to_owned();
+        let content = Raw::new(&json!({ "v": 1 })).map_err(|e| UsirError::internal(format!("write a nudge: {e}")))?;
+        let request = send_message_event::v3::Request::new_raw(
+            room_id,
+            TransactionId::new(),
+            NUDGE.into(),
+            content.cast_unchecked(),
+        );
+        match self.client.send(request).await.map_err(matrix_sdk::Error::from) {
+            Ok(_) => Ok(()),
+            Err(e) if never_connected(&e) => Err(not_sent(sdk("nudge", e))),
+            Err(e) => Err(sdk("nudge", e)),
+        }
+    }
+
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
         let user_id = parse_user(user)?;
         if !self.tracks(&user_id).await? {
@@ -1948,14 +1965,26 @@ impl MatrixGateway for MatrixClient {
 impl CryptoGateway for MatrixClient {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
         self.own_user()?;
+        let failed = |e| sdk("set up cross-signing", e);
+        let (encryption, recovery) = (self.client.encryption(), self.recovery()?);
         // Never resets an existing identity, which would revoke the trust of
         // every other device of the account.
-        self.client
-            .encryption()
+        encryption
             .bootstrap_cross_signing_if_needed(None)
             .await
-            .map_err(|e| sdk("set up cross-signing", e))?;
-        self.recovery()?.note_held_identity().await
+            .map_err(failed)?;
+        let own = recovery.own_cross_signing().await?;
+        if own.has_private_keys {
+            if !own.device_signed {
+                recovery.finish_taking_keys().await?;
+            }
+        } else if recovery.held_master_key().await?.is_some() {
+            // An earlier run stopped before the server had the identity, which
+            // matrix-sdk has kept and takes for the account's.
+            encryption.bootstrap_cross_signing(None).await.map_err(failed)?;
+            recovery.note_held_identity().await?;
+        }
+        Ok(())
     }
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
@@ -2222,6 +2251,24 @@ impl Pushers for MatrixClient {
     async fn remove_pusher(&self, app_id: &str, pushkey: &str) -> Result<()> {
         self.own_user()?;
         pushers::remove(&self.client, app_id, pushkey).await
+    }
+}
+
+#[async_trait]
+impl PushRules for MatrixClient {
+    async fn push_rule(&self, kind: PushRuleKind, id: &str) -> Result<Option<PushRule>> {
+        self.own_user()?;
+        push_rules::get(&self.client, kind, id).await
+    }
+
+    async fn set_push_rule(&self, rule: &PushRule) -> Result<()> {
+        self.own_user()?;
+        push_rules::set(&self.client, rule).await
+    }
+
+    async fn remove_push_rule(&self, kind: PushRuleKind, id: &str) -> Result<()> {
+        self.own_user()?;
+        push_rules::remove(&self.client, kind, id).await
     }
 }
 

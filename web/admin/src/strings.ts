@@ -3,6 +3,7 @@
 
 import {
   USIR_AUTH_OWNS_COMMUNITIES,
+  USIR_COMMUNITY_DISSOLVED,
   USIR_COMMUNITY_NOT_FOUND,
   USIR_GOVERNANCE_APPEAL_PERIOD,
   USIR_GOVERNANCE_IS_LOCAL,
@@ -101,6 +102,16 @@ export function adminNotice(error: unknown): string {
 }
 
 export const REPORT_TEXT = {
+  lookup: "按编号找一条举报",
+  idLabel: "举报编号",
+  idPlaceholder: "r_……",
+  find: "查找",
+  badId: "这不是举报编号。它是 r_ 加上 22 个字母、数字、- 或 _，大小写有区别。",
+  unknownId:
+    "这台服务器上没有这个编号的举报。请对照举报人 App 上的编号再看一遍，大小写也要一样。举报人的账号在别的服务器上的，那个编号只有那台服务器查得到。",
+  backToList: "回到列表",
+  /** The same as in the reporter's app. */
+  id: (id: string) => `举报编号：${id}`,
   origin: "来源",
   local: "本服务器的用户举报的",
   inbound: "别的服务器转来的",
@@ -111,25 +122,29 @@ export const REPORT_TEXT = {
   communityOn: (server: string) => `社群建在 ${server}`,
   reportedUser: (user: string) => `被举报的账号：${user}`,
   listed: "举报时社群在目录里",
-  counts: (all: number, verified: number) => `证据 ${all} 条，其中核对属实 ${verified} 条`,
+  listedSaid: (server: string) => `${server} 说举报时社群在目录里`,
+  counts: (all: number, here: number) => `证据 ${all} 条，其中本服务器核对属实 ${here} 条`,
+  countsSaid: (said: number, server: string) => `，另有 ${said} 条只是 ${server} 说核对属实`,
   noEvidence: "没有附证据",
   details: "查看详情",
   hideDetails: "收起",
   reporter: (user: string) => `举报人：${user}`,
   reporterGone: "举报人和举报人的说明已经过了保留期，删掉了。",
+  roomGone: "过了保留期，是哪一个私聊也不再留着：从它看得出是谁举报的。",
   sourceId: (id: string) => `对方服务器上的编号：${id}`,
   handedOver: "转交给",
   notHandedOver: "没有转交。",
   showContent: "查看证据内容",
   contentHint:
-    "查看会记进治理日志：什么时候、哪位运营者看的。核对过的内容、举报人和举报人的说明，在举报处理完以后保留一段时间（可调数值 governance.report_retention_days），然后删除。",
+    "查看会记进治理日志：什么时候、哪位运营者看的。核对过的内容、举报人和举报人的说明，还有是哪一个私聊，在举报处理完以后保留一段时间（可调数值 governance.report_retention_days），然后删除。",
   showNow: "查看",
   noContent:
     "没有可以显示的内容：可能证据都没有核对属实、内容已经过了保留期，或者服务器没有配证据密钥。",
   viewed: (time: string) => `上次查看证据内容：${time}`,
   outcome: "处理结果",
   resolvedAt: (time: string) => `${time} 处理`,
-  resolveHint: "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。",
+  resolveHint:
+    "处理结果只记在这台服务器上，不通知举报人，也不告诉别的服务器。备注一直留着，里面不要写举报人是谁。",
   changeResolution: "改处理结果",
 } as const;
 
@@ -152,15 +167,17 @@ export const ACCOUNT_TEXT = {
   unsuspend: "恢复",
   editNote: "改备注",
   deactivate: "停用",
-  suspendHint:
-    "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，别的都做不了。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
+  suspendHints: [
+    "暂停以后，这个账号还能登录、阅读、退出房间和删除自己的消息，不能再发言、加入、邀请、发起私聊和上传文件。申诉期从现在开始算，到期以前只能保持暂停或者恢复，不能停用。",
+    "暂停不切断它已有的私聊：那些消息在两部手机之间直接传，不经过服务器，改过的 App 可以接着发。有人正受它骚扰的，请那个人在 App 里拉黑它，马上就收不到了；停用以后，它自己也发不出去。",
+  ],
   deactivateHint:
-    "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们。",
+    "停用不能撤销：这个账号 ID 永远不能再注册，它用过的邮箱、手机号和第三方账号也不能再注册新账号。名下还有社群的，要先在“社群”一页关闭它们，等几天以后它们解散了才能停用。",
   confirmUserId: (userId: string) => `确认停用：请再输入一遍账号 ID ${userId}`,
   inAppeal: (time: string) => `还在申诉期内，${time} 以后才能停用。`,
   final: "已停用，不能恢复。",
   ownsCommunities: (count: number) =>
-    `这个账号名下还有 ${count} 个社群，要先在“社群”一页关闭它们，才能停用。`,
+    `这个账号名下还有 ${count} 个社群，要先在“社群”一页关闭它们，等几天以后它们解散了才能停用。`,
   notSuspended: "这个账号没有处于暂停状态，请刷新后再看。",
   notLocal: "只能处理本服务器的账号。",
   invalid: "服务器不接受这个请求：服务账号不能暂停或停用，或者填写的内容不对。",
@@ -192,13 +209,14 @@ export const COMMUNITY_TEXT = {
   choose: "确定",
   close: "关闭社群",
   closeHint:
-    "关闭不能撤销：社群从目录下架，谁也不能再在里面发言，成员被移出，十来分钟后频道连同消息和文件一起删除，服务器不再重建它。已经收到的举报和证据不受影响。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
+    "关闭以后，社群先冻结几天（可调数值 governance.closure_days，默认 7 天）：谁也不能在里面发言、邀请和改设置，新的人进不来，目录里也下架；成员还能看，也能退出。这几天里可以撤销，一切照旧。时间到了才解散，那以后就收不回来了：成员被移出，十来分钟后频道连同消息和文件一起删除，服务器不再重建它。已经收到的举报和证据不受影响。只能关闭建在本服务器上的社群；别的服务器上的社群请在下面屏蔽。",
   spaceIdLabel: "社群的空间 ID",
   spaceIdPlaceholder: "! 开头的房间 ID",
   badSpaceId: "这不是房间 ID，格式是 ! 开头的一串字母、数字和 ._~+/=:-。",
   confirmClose: (spaceId: string) => `确认关闭：请再输入一遍空间 ID ${spaceId}`,
-  closed:
-    "已经关闭。服务器在后台移出成员，大的社群要几分钟，再过十来分钟删除频道。社群的空间再留几天（天数在“保留期”里），让当时没有联网的成员也能知道。",
+  closed: (time: string) =>
+    `已经关闭，社群冻结了。${time} 解散，在那以前可以在下面的“正在关闭的社群”里撤销。`,
+  reopen: "撤销关闭",
   blockedNow: "已经屏蔽，见下面的“屏蔽的社群”。",
   blocked: "屏蔽的社群",
   blockHint:
@@ -216,7 +234,24 @@ export const COMMUNITY_TEXT = {
   notListed: "目录里没有这个社群，不用下架。",
   notLocal: "这个社群不是建在本服务器上的，不能在这里关闭，请屏蔽它。",
   isLocal: "这个社群建在本服务器上，不能屏蔽，请关闭它。",
-  notFound: "没有这个社群：它可能已经关闭了，或者这不是社群的空间。",
+  notFound: "没有这个社群：它可能已经解散了，或者这不是社群的空间。",
+  dissolved: "这个社群已经解散了，收不回来。",
+} as const;
+
+/** The communities that are being closed (closing-communities.tsx). */
+export const CLOSING_TEXT = {
+  title: "正在关闭的社群",
+  hint: "冻结了、还没有解散的社群，最先解散的在前面。到了时间就解散，收不回来；在那以前撤销，成员、消息和设置都还在。",
+  closedAt: (time: string) => `${time} 关闭`,
+  dissolvesAt: (time: string) => `${time} 解散`,
+  reopenHint:
+    "撤销以后，社群马上恢复原样：成员又能发言，群主和管理员又能管理，上架了的会回到目录里。",
+  notClosing: "这个社群没有正在关闭：可能已经有人撤销了，或者时间到了，收不回来。请刷新后再看。",
+  line: (time: string) => `，${time} 解散`,
+  more: "还有更多，都在“社群”一页。",
+  notYours: "到了时间就解散，收不回来。不是你关的，或者关错了，现在还能撤销，一切照旧。",
+  open: "去看，或者撤销",
+  unavailable: "读不到。",
 } as const;
 
 /** The communities that their owners list (listed-communities.tsx). */
@@ -420,22 +455,37 @@ export const CONFIG_TEXT = {
   storageIntro:
     "每个账号、每个社群在这台服务器上能放多少文件，单个文件最大多少。上传前先按这几项检查，超出的被拒；改小以后已经存着的文件不受影响，只是不能再传。密钥身份的新账号在注册后的头几天按低档算，账号和成员的总量只有这里的一部分，天数和比例在“可调数值”里（governance.low_tier_days 和 governance.low_tier_percent）。经中继传送的文件不存在服务器上，这里只定单个文件的上限，经 server_info 告诉 App。",
   settingsIntro:
-    "模块的全部可调数值，按子包分组。改动立即生效，只有把保存期改短要过几天才生效，因为那会删掉更早的内容。改动重启以后也保留，优先于部署时写在配置里的默认值。说明文字由定义它的子包给出。",
+    "模块的全部可调数值，按子包分组。改动立即生效，只有把保存期改短要过几天才生效，因为那会删掉更早的内容。改动重启以后也保留，优先于部署时写在配置里的默认值。",
 } as const;
 
 /**
- * The page's own words for the tunables of the self-hosted server's pages, whose
- * sub-packages describe them in English; every other key shows its sub-package's note.
+ * The page's own words for the tunables that their sub-packages describe in English; every
+ * other key shows its sub-package's note. A test of the module fails for one that has
+ * neither (server/synapse-modules/tests/governance/test_tunable_texts.py).
  */
 export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "retention.dm_days": "私聊消息在这台服务器上保存多少天",
   "retention.other_days":
     "既不是私聊也不是社群的房间，消息保存多少天（这台服务器的用户按规定进不了这种房间）",
+  "retention.interval_s": "隔多久清除一次到期的消息，600 秒以下只用来测试",
+  "retention.purge_timeout_s": "清除一个房间最多等多久，到时先去清别的，下一次再试",
+  "community.max_owned":
+    "每个账号最多能拥有多少个社群，已经解散的不算；密钥身份的新账号头几天按低档算",
+  "community.max_joined":
+    "每个账号最多能同时在多少个社群里，别的服务器上的也算；密钥身份的新账号头几天按低档算",
+  "community.max_members":
+    "这台服务器上的一个社群最多有多少名成员；改小以后，已经在里面的人不会被移出",
+  "community.max_channels": "一个社群最多有多少个频道，群公告和群文件也算在内",
+  "community.max_muted":
+    "一个社群里最多能同时禁言多少人；每个频道都把整份名单写在一个事件里，大约 900 人就写不下了，而且名单每改一次，都要向每部手机重发一遍",
+  "community.check_other_servers":
+    "这台服务器的用户在别的服务器的社群里改设置时，先在这里检查合不合规则；平时不要关，关掉是为了模拟没有这一步的服务器，不合规则的改动仍然由社群自己的服务器改回",
+  "community.full_pass_interval_s": "隔多久把每个社群从头核对一遍，和设置对不上的就改回",
   "community.retention_default_days": "新社群的聊天频道，消息默认保存多少天",
   "community.retention_min_days": "群主给聊天频道设的保留期最短多少天",
   "community.retention_max_days": "群主给聊天频道设的保留期最长多少天，设得更长的按这个算",
   "community.dissolved_days":
-    "社群解散或关闭以后，它的空间再留多少天。这几天里，当时没有联网的成员还能知道它解散了，也还能举报它；频道连同消息和文件十来分钟后就删除，不受这一项影响",
+    "社群解散以后，它的空间再留多少天；被关闭的社群，冻结的几天过完才算解散。这几天里，当时没有联网的成员还能知道它解散了，也还能举报它；频道连同消息和文件十来分钟后就删除，不受这一项影响",
   "media.system_days": "上传前没有登记用途的文件，多少天后删掉",
   "media.account_bytes": "每个账号在这台服务器上能放的文件总量",
   "media.community_bytes": "每个社群在这台服务器上的文件空间（它在这台服务器上的成员合计）",
@@ -443,6 +493,8 @@ export const TUNABLE_LABELS: Readonly<Record<string, string>> = {
   "media.max_file_bytes": "登记过用途的文件，单个最大多少（Synapse 的 max_upload_size 不能比它小）",
   "media.system_max_file_bytes": "上传前没有登记用途的文件，单个最大多少",
   "media.system_daily_bytes": "每个账号每天能上传多少没有登记用途的文件",
+  "media.claim_ttl_s": "登记过用途的文件，多久还没有发出去就作废并删掉",
+  "media.expiry_interval_s": "隔多久删一次到期的和作废的文件",
 };
 
 export const UNIT_LABELS = {
@@ -538,11 +590,10 @@ export const UPDATE_TEXT = {
   missingWhy: (own: number, newest: number, date: string) =>
     `装着的是第 ${own} 版，最新的是第 ${newest} 版（${date}）。漏洞怎么回事已经公开，升级之前，别人可能用它攻击这台服务器，请今天就升级。`,
   how: "怎样升级",
-  run: "登录到服务器上，再运行一次安装脚本，不用带选项：",
-  commands:
-    "curl -fsSLO https://raw.githubusercontent.com/wmqfl861/usir/main/server/deploy/install.sh\nsudo bash install.sh",
+  run: "登录到服务器上，运行：",
+  command: "sudo usir-admin upgrade",
   runHint:
-    "安装时用 --home 换过目录的，这次也要带上。脚本先做一次备份；数据和设置不变，服务中断不到一分钟。升级以后刷新这个网页，提示就没有了。",
+    "升级之前先做一次备份；数据和设置不变，服务中断不到一分钟。升级以后刷新这个网页，提示就没有了。",
   releases: "版本记录：每个版本改了什么",
   releasesUrl: "https://github.com/wmqfl861/usir/blob/main/server/deploy/RELEASES.md",
   title: "服务器的版本",
@@ -556,7 +607,7 @@ export const UPDATE_TEXT = {
   stale: (time: string) =>
     `${time} 以后没有再查到过，多半是服务器连不上 GitHub。这期间可能有安全更新，请自己留意版本记录。`,
   unwatched:
-    "这台服务器不查有没有新版本，有安全更新时这里也不会提示，请自己留意版本记录。要它每天查，运行安装脚本时加上 --update-check yes。",
+    "这台服务器不查有没有新版本，有安全更新时这里也不会提示，请自己留意版本记录。要它每天查，在服务器上运行：sudo usir-admin upgrade --update-check yes。",
 } as const;
 
 /** What to tell the operator about a failed call on the tunables. */
@@ -648,8 +699,9 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "account.deactivate": "停用账号",
   "account.remove_login_guard": "关掉账号的登录保护口令",
   "community.close": "关闭社群",
+  "community.reopen": "撤销关闭社群",
   "community.block": "屏蔽社群",
-  "community.note": "改屏蔽的社群的备注",
+  "community.note": "改屏蔽或者正在关闭的社群的备注",
   "community.unblock": "解除屏蔽社群",
   "media.view": "查看文件的内容",
   "media.quarantine": "隔离文件",
@@ -685,6 +737,13 @@ export function inviteNotice(error: unknown): string {
     return INVITE_TEXT.notFound;
   }
   return adminNotice(error);
+}
+
+/** What to tell the operator about a report that could not be looked up by its number. */
+export function reportLookupNotice(error: unknown): string {
+  return error instanceof ApiError && error.status === 404
+    ? REPORT_TEXT.unknownId
+    : adminNotice(error);
 }
 
 /** What to tell the operator about a failed call on an account. */
@@ -732,9 +791,18 @@ export function communityNotice(error: unknown): string {
         return COMMUNITY_TEXT.isLocal;
       case USIR_COMMUNITY_NOT_FOUND:
         return COMMUNITY_TEXT.notFound;
+      case USIR_COMMUNITY_DISSOLVED:
+        return COMMUNITY_TEXT.dissolved;
     }
   }
   return adminNotice(error);
+}
+
+/** What to tell the operator when a community that is being closed cannot be given back. */
+export function closingNotice(error: unknown): string {
+  return error instanceof ApiError && error.errcode === "M_NOT_FOUND"
+    ? CLOSING_TEXT.notClosing
+    : communityNotice(error);
 }
 
 /** What to tell the operator about a failed list of a community's files. */
@@ -838,7 +906,10 @@ export const COMMON_TEXT = {
   note: (note: string) => `备注：${note}`,
   comment: (text: string) => `举报人的说明：${text}`,
   evidence: (n: number) => `证据 ${n} 条`,
-  evidenceBy: (by: string) => `由 ${by} 核对`,
+  checkedHere: "本服务器核对的",
+  said: (server: string, result: string) => `${server} 说：${result}`,
+  notCheckedHere: "本服务器没有核对过",
+  directoryCannotCheck: "目录核对不了",
   noEvidence: "没有附证据。",
   fromReported: "被举报人发的",
   fromReporter: "举报人发的",
@@ -862,7 +933,8 @@ export const DIRECTORY_TEXT = {
   reviewReason: (word: string) => `命中关键词：${word}`,
   lastError: (word: string) => `原因：${word}`,
   approved: "当前内容已经审核通过",
-  members: (n: number) => `${n} 名成员`,
+  /** The community's own server states it; the directory has nothing to check it by. */
+  members: (n: number) => `自报 ${n} 名成员`,
   since: (time: string) => `${time} 起`,
   submitted: (time: string) => `提交于 ${time}`,
   received: (from: string, time: string) => `${time} 收到，来自 ${from}`,

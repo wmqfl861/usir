@@ -206,7 +206,7 @@ describe("suspending", () => {
     await lookUp(server, account());
 
     page.click(page.button(A.suspend, found()));
-    expect(found().textContent).toContain(A.suspendHint);
+    for (const hint of A.suspendHints) expect(found().textContent).toContain(hint);
     page.type(found().querySelector("textarea"), "  群发广告 ");
     page.submit(found().querySelector("form"));
 

@@ -28,7 +28,7 @@ use super::incoming::surplus;
 use super::recalls::no_such_message;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use super::{HIDE_IP, NEVER_SERVER};
+use super::{ACCEPT_NUDGES, COMMUNITY_REQUESTS, HIDE_IP, NEVER_SERVER};
 use crate::chat::{Chat, ChatState, Standing, Told, Watch, Watcher, wrong_state};
 use crate::codes;
 use crate::delivery::{self, Delivery, IncomingMsg, MSG, Path, RECORD_MODULE, ServerUse, Step, ack_from_content};
@@ -51,11 +51,28 @@ const NOTES_KEPT: usize = 5;
 /// is valid for a day.
 const WATCH_AGAIN: Duration = Duration::from_secs(23 * 60 * 60);
 
-/// The delivery settings of the chats that have no choice of their own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Defaults {
+/// The settings of the user that the engine goes by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Settings {
+    /// The delivery settings of the chats that have no choice of their own.
     pub never_server: bool,
     pub hide_ip: bool,
+    /// Members of the same communities may send requests.
+    pub community_requests: bool,
+    /// The peers may ask the user to come online.
+    pub nudges: bool,
+}
+
+impl Default for Settings {
+    /// Until the user changes them.
+    fn default() -> Self {
+        Self {
+            never_server: false,
+            hide_ip: false,
+            community_requests: true,
+            nudges: true,
+        }
+    }
 }
 
 /// The devices of a peer that its identity vouches for, as the server last
@@ -357,7 +374,7 @@ impl Core {
     pub fn sends_watch(&self, id: &ConversationId) -> Option<(&DeviceKey, &DeviceTarget)> {
         let chat = self.chats.get(id)?;
         // With the settings, messages may turn out to go through the server.
-        let may = self.is_live(chat) && !self.defaults_due;
+        let may = self.is_live(chat) && !self.settings_due;
         let waits = self.lines.get(id).is_some_and(Delivery::waits_for_peer);
         self.phone(id).filter(|_| may && waits && !self.waits_for_channel(id))
     }
@@ -403,7 +420,7 @@ impl Core {
         if self.waits_for_channel(id) || self.phone(id).is_none() {
             return ServerUse::Nothing;
         }
-        let ready = self.is_live(chat) && !self.defaults_due && !self.rules_due.contains(id);
+        let ready = self.is_live(chat) && !self.settings_due && !self.rules_due.contains(id);
         let Some(peer_never) = peer_never_server(chat).filter(|_| ready) else {
             return ServerUse::Recalls;
         };
@@ -564,7 +581,7 @@ impl Core {
     }
 
     /// Whether the user can send something in a chat.
-    fn may_send(&self, id: &ConversationId) -> Result<&Chat> {
+    pub fn may_send(&self, id: &ConversationId) -> Result<&Chat> {
         let chat = self.chat(id)?;
         chat.require(ChatState::Active)?;
         if self.blocks.contains_key(&chat.peer) {
@@ -1097,16 +1114,27 @@ impl Core {
         Ok(())
     }
 
-    /// Reads the defaults and applies them. Until it went through nothing
+    /// Reads the settings and applies them. Until it went through nothing
     /// goes through the server.
-    pub async fn read_defaults(&mut self) -> Result<()> {
-        let mut on = [false; 2];
-        for (on, key) in on.iter_mut().zip([NEVER_SERVER, HIDE_IP]) {
-            *on = self.deps.archive.setting(key).await?.is_some_and(|value| value == true);
+    pub async fn read_settings(&mut self) -> Result<()> {
+        let mut settings = Settings::default();
+        for (setting, key) in [
+            (&mut settings.never_server, NEVER_SERVER),
+            (&mut settings.hide_ip, HIDE_IP),
+            (&mut settings.community_requests, COMMUNITY_REQUESTS),
+            (&mut settings.nudges, ACCEPT_NUDGES),
+        ] {
+            let value = self.deps.archive.setting(key).await?;
+            *setting = value.and_then(|value| value.as_bool()).unwrap_or(*setting);
         }
-        let [never_server, hide_ip] = on;
-        self.defaults = Defaults { never_server, hide_ip };
-        self.defaults_due = false;
+        let before = std::mem::replace(&mut self.settings, settings);
+        self.settings_due = false;
+        if settings.community_requests && !before.community_requests {
+            self.wanted_again();
+        }
+        if settings.nudges != before.nudges {
+            self.tasks.schedule(Task::KeepNudgeRule, self.now());
+        }
         for id in self.chats.keys().cloned().collect::<Vec<_>>() {
             self.apply_settings(&id);
         }
@@ -1116,20 +1144,20 @@ impl Core {
     /// The settings of a new chat.
     pub fn new_policy(&self) -> Policy {
         Policy {
-            never_server: self.defaults.never_server,
-            hide_ip: self.defaults.hide_ip,
+            never_server: self.settings.never_server,
+            hide_ip: self.settings.hide_ip,
             clock: self.now(),
         }
     }
 
     /// Works out the settings of a chat anew.
     fn apply_settings(&mut self, id: &ConversationId) {
-        let (now, defaults) = (self.now(), self.defaults);
+        let (now, settings) = (self.now(), self.settings);
         let Some(chat) = self.chats.get_mut(id) else {
             return;
         };
-        let never_server = chat.never_server.unwrap_or(defaults.never_server);
-        let hide_ip = chat.hide_ip.unwrap_or(defaults.hide_ip);
+        let never_server = chat.never_server.unwrap_or(settings.never_server);
+        let hide_ip = chat.hide_ip.unwrap_or(settings.hide_ip);
         if (chat.policy.never_server, chat.policy.hide_ip) != (never_server, hide_ip) {
             chat.policy = Policy {
                 never_server,

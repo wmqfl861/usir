@@ -6,10 +6,11 @@
 #
 #   sudo bash tests/e2e/wp1/push_gateway.sh [HOME_DIR]
 #
-# 1. install.sh --push-domain turns it on in the installed server, with made-up
-#    keys of Google and Apple. The gateway takes the configuration and knows the
-#    app on every platform (the installer's self-check). Nothing is sent to
-#    Google or Apple: their part needs real keys and a real phone.
+# 1. install.sh --push-domain turns it on in the installed server, with a made-up
+#    Apple key. The gateway takes the configuration and knows the app on every
+#    platform (the installer's self-check). Android goes to Google's push service
+#    as web push, with the gateway's own VAPID key and no Firebase (ADR 0027).
+#    Nothing is sent to a phone: that part needs a real phone, and Apple a real key.
 # 2. push_gateway.py, in a container on the gateway's network, is a homeserver
 #    somewhere else and the push service of a UnifiedPush distributor, and
 #    checks what arrives and what does not.
@@ -51,21 +52,9 @@ domain=$(setting USIR_DOMAIN)
 push=push.$domain
 
 # ---- 1. on ------------------------------------------------------------------------
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/rsa.pem" 2>/dev/null
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/apns.p8" 2>/dev/null
-cat >"$work/fcm.json" <<EOF
-{
-  "type": "service_account",
-  "project_id": "usir-test",
-  "private_key_id": "0000000000000000000000000000000000000000",
-  "private_key": "$(awk '{printf "%s\\n", $0}' "$work/rsa.pem")",
-  "client_email": "push@usir-test.iam.gserviceaccount.com",
-  "client_id": "0",
-  "token_uri": "https://oauth2.googleapis.com/token"
-}
-EOF
 bash "$install" --home "$home" --no-backup --push-domain "$push" --push-endpoints "$service:8080" \
-  --push-fcm-key-file "$work/fcm.json" --push-apns-key-file "$work/apns.p8" \
+  --push-apns-key-file "$work/apns.p8" \
   --push-apns-key-id AAAAAAAAAA --push-apns-team-id BBBBBBBBBB >"$work/on.log" 2>&1 ||
   { tail -n 40 "$work/on.log" >&2 && fail "推送网关没有装上（见上面）"; }
 apps=org.usir.app.unifiedpush、org.usir.app.android、org.usir.app.ios、org.usir.app.ios.sandbox
@@ -104,5 +93,5 @@ if curl -sk -o /dev/null --max-time 10 --noproxy '*' --resolve "$push:443:127.0.
 fi
 [ "$(ls "$home/secrets/push")" = vapid_private_key.pem ] ||
   fail "去掉以后只应该留下 VAPID 的密钥：$(ls "$home/secrets/push" | tr '\n' ' ')"
-pass "去掉以后容器、网络、端口和网站都没有了，谷歌和苹果的密钥删掉了，自检全部通过"
+pass "去掉以后容器、网络、端口和网站都没有了，苹果的密钥删掉了，自检全部通过"
 echo "全部通过。"

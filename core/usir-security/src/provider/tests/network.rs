@@ -74,6 +74,11 @@ struct Inner {
     outdated: HashMap<UserId, MasterKey>,
     /// Every device that a to-device message went to.
     messaged: Vec<DeviceTarget>,
+    /// The requests of the devices, by the name of the call.
+    requests: Vec<&'static str>,
+    /// How many requests get their answer before one does not, and whether
+    /// the server does what that one asks for.
+    breaks: Option<(usize, bool)>,
     /// The seed of every identity key that a provider kept.
     seeds: HashMap<PublicKey, IdentitySeed>,
     /// The private key of every master key that was shown.
@@ -172,6 +177,45 @@ impl Network {
     /// The devices that to-device messages went to since the last call.
     pub(super) fn messaged(&self) -> Vec<DeviceTarget> {
         std::mem::take(&mut self.lock().messaged)
+    }
+
+    /// The requests since the last call.
+    pub(super) fn requests(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.lock().requests)
+    }
+
+    /// The connection breaks after `answered` more requests: the next one
+    /// gets no answer, and only when it is `heard` the server does what it
+    /// asks for.
+    pub(super) fn break_after(&self, answered: usize, heard: bool) {
+        self.lock().breaks = Some((answered, heard));
+    }
+
+    /// Whether the connection still is to break.
+    pub(super) fn is_whole(&self) -> bool {
+        self.lock().breaks.is_some()
+    }
+
+    /// The request `name`, for which the server does `work`.
+    async fn request<T>(&self, name: &'static str, work: impl Future<Output = Result<T>> + Send) -> Result<T> {
+        let broken = {
+            let mut inner = self.lock();
+            inner.requests.push(name);
+            let broken = inner.breaks.take_if(|(answered, _)| *answered == 0);
+            if let Some((answered, _)) = &mut inner.breaks {
+                *answered -= 1;
+            }
+            broken
+        };
+        match broken {
+            None => work.await,
+            Some((_, heard)) => {
+                if heard {
+                    let _ = work.await;
+                }
+                Err(UsirError::network("the connection broke"))
+            }
+        }
     }
 
     /// Waits until the answer to `request` arrives. Whatever else runs at
@@ -450,17 +494,21 @@ impl Keys {
 #[async_trait]
 impl CryptoGateway for Keys {
     async fn bootstrap_cross_signing(&self) -> Result<()> {
-        self.device.bootstrap_cross_signing().await
+        let made = self.device.bootstrap_cross_signing();
+        self.network.request("bootstrap_cross_signing", made).await
     }
 
     async fn own_cross_signing(&self) -> Result<OwnCrossSigning> {
-        self.network.arrives("own_cross_signing").await;
-        self.looks.fetch_add(1, Ordering::Relaxed);
-        let own = self.device.own_cross_signing().await?;
-        Ok(OwnCrossSigning {
-            master_key: own.master_key.map(|name| self.network.master_key(&name)),
-            ..own
-        })
+        let shown = async {
+            self.network.arrives("own_cross_signing").await;
+            self.looks.fetch_add(1, Ordering::Relaxed);
+            let own = self.device.own_cross_signing().await?;
+            Ok(OwnCrossSigning {
+                master_key: own.master_key.map(|name| self.network.master_key(&name)),
+                ..own
+            })
+        };
+        self.network.request("own_cross_signing", shown).await
     }
 
     async fn held_master_key(&self) -> Result<Option<MasterKey>> {
@@ -484,39 +532,72 @@ impl CryptoGateway for Keys {
     }
 
     async fn recovery_state(&self) -> Result<RecoveryState> {
-        self.device.recovery_state().await
+        let state = self.device.recovery_state();
+        self.network.request("recovery_state", state).await
     }
 
     async fn enable_recovery(&self, secret: &RecoverySecret) -> Result<()> {
-        self.device.enable_recovery(secret).await
+        let enabled = self.device.enable_recovery(secret);
+        self.network.request("enable_recovery", enabled).await
+    }
+
+    async fn recover(&self, secret: &RecoverySecret) -> Result<RecoveryOutcome> {
+        let recovered = async {
+            self.opened("recover").await?;
+            self.device.recover(secret).await
+        };
+        self.network.request("recover", recovered).await
+    }
+
+    async fn reset_key_backup(&self, recovery: &RecoverySecret) -> Result<()> {
+        let reset = self.device.reset_key_backup(recovery);
+        self.network.request("reset_key_backup", reset).await
+    }
+
+    async fn restore_room_keys_from_backup(&self) -> Result<u64> {
+        let restored = self.device.restore_room_keys_from_backup();
+        self.network.request("restore_room_keys_from_backup", restored).await
+    }
+
+    fn paused_for_key_rotation(&self) -> Result<bool> {
+        self.device.paused_for_key_rotation()
     }
 
     async fn secret(&self, recovery: &RecoverySecret, name: &str) -> Result<Option<SecretBytes>> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
-        self.opened("secret").await?;
-        self.device.secret(recovery, name).await
+        let secret = async {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.opened("secret").await?;
+            self.device.secret(recovery, name).await
+        };
+        self.network.request("secret", secret).await
     }
 
     async fn set_secret(&self, recovery: &RecoverySecret, name: &str, value: &SecretBytes) -> Result<()> {
-        self.opened("set_secret").await?;
-        if self.refuses_secrets.load(Ordering::Relaxed) {
-            return Err(UsirError::new(
-                ErrorKind::Unavailable,
-                "M_UNKNOWN",
-                "the server stores nothing now",
-            ));
-        }
-        self.device.set_secret(recovery, name, value).await
+        let stored = async {
+            self.opened("set_secret").await?;
+            if self.refuses_secrets.load(Ordering::Relaxed) {
+                return Err(UsirError::new(
+                    ErrorKind::Unavailable,
+                    "M_UNKNOWN",
+                    "the server stores nothing now",
+                ));
+            }
+            self.device.set_secret(recovery, name, value).await
+        };
+        self.network.request("set_secret", stored).await
     }
 
     async fn cross_signing_master_secret(&self, recovery: &RecoverySecret) -> Result<Option<SecretBytes>> {
-        self.opened("cross_signing_master_secret").await?;
-        if self.device.cross_signing_master_secret(recovery).await?.is_none() {
-            return Ok(None);
-        }
-        // It is the account's current one, or the call above fails.
-        let name = self.device.own_cross_signing().await?.master_key;
-        Ok(Some(private_key(&name.expect("the account has a master key"))))
+        let secret = async {
+            self.opened("cross_signing_master_secret").await?;
+            if self.device.cross_signing_master_secret(recovery).await?.is_none() {
+                return Ok(None);
+            }
+            // It is the account's current one, or the call above fails.
+            let name = self.device.own_cross_signing().await?.master_key;
+            Ok(Some(private_key(&name.expect("the account has a master key"))))
+        };
+        self.network.request("cross_signing_master_secret", secret).await
     }
 
     async fn last_held_master_key(&self) -> Result<Option<MasterKey>> {
@@ -597,22 +678,28 @@ impl MatrixGateway for Profiles {
                 Ok(inner.profiles.get(user).cloned())
             }
         };
-        self.network.arrives("profile_field").await;
-        answer
+        let shown = async {
+            self.network.arrives("profile_field").await;
+            answer
+        };
+        self.network.request("profile_field", shown).await
     }
 
     async fn set_profile_field(&self, field: &str, value: Option<Json>) -> Result<()> {
         assert_eq!(field, DECLARATION_FIELD);
-        self.network.arrives("set_profile_field").await;
         let user = self.device.session().expect("only a logged-in device writes").user_id;
-        let mut inner = self.network.lock();
-        if !inner.dropping.contains(&user) {
-            match value {
-                Some(value) => inner.profiles.insert(user, value),
-                None => inner.profiles.remove(&user),
-            };
-        }
-        Ok(())
+        let written = async {
+            self.network.arrives("set_profile_field").await;
+            let mut inner = self.network.lock();
+            if !inner.dropping.contains(&user) {
+                match value {
+                    Some(value) => inner.profiles.insert(user, value),
+                    None => inner.profiles.remove(&user),
+                };
+            }
+            Ok(())
+        };
+        self.network.request("set_profile_field", written).await
     }
 
     fn session(&self) -> Option<Session> {
@@ -620,13 +707,16 @@ impl MatrixGateway for Profiles {
     }
 
     async fn devices(&self, user: &UserId) -> Result<Vec<DeviceInfo>> {
-        self.network.arrives("devices").await;
-        let devices = self.device.devices(user).await?;
         let shown = |device: DeviceInfo| DeviceInfo {
             signed_by: device.signed_by.map(|name| self.network.master_key(&name)),
             ..device
         };
-        Ok(devices.into_iter().map(shown).collect())
+        let devices = async {
+            self.network.arrives("devices").await;
+            let devices = self.device.devices(user).await?;
+            Ok(devices.into_iter().map(shown).collect())
+        };
+        self.network.request("devices", devices).await
     }
 
     async fn send_to_device(
@@ -642,9 +732,8 @@ impl MatrixGateway for Profiles {
             inner.names.get(signed_by).cloned()
         };
         let signed_by = name.as_ref().unwrap_or(signed_by);
-        self.device
-            .send_to_device(event_type, targets, signed_by, content)
-            .await
+        let sent = self.device.send_to_device(event_type, targets, signed_by, content);
+        self.network.request("send_to_device", sent).await
     }
 
     // The provider uses nothing else.

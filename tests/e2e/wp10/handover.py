@@ -36,9 +36,10 @@ What anybody does to the room afterwards keeps no report away: carol marks anoth
 as a channel of bob's community, lets eve into it, bans alice from it and leaves with
 eve, so that nobody of either server is in it; alice turns down a chat request of
 carol's; bob bans alice, the only one from hs1, from his community; hs2's operator
-closes the other one. alice can report each of them, and both servers check what was
-said against their own copies. What was said in the marked chat does not pass for said
-in bob's community, and a chat alice has nothing to do with is refused as before.
+closes the other one, and bob dissolves it before its days are over. alice can report each
+of them, and both servers check what was said against their own copies. What was said in
+the marked chat does not pass for said in bob's community, and a chat alice has nothing to
+do with is refused as before.
 """
 
 import atexit
@@ -296,7 +297,8 @@ evidence = [
 ]
 check(
     "hs2 checked the evidence itself, the encrypted messages with the handed-over keys",
-    evidence == [(e, "verified", TWO) for e in [*encrypted, plain]],
+    evidence == [(e, "verified", TWO) for e in [*encrypted, plain]]
+    and copy.get("verified_here_count") == copy.get("verified_count") == 4,
     evidence,
 )
 st, res = admin(HS2, "POST", f"/reports/{copy.get('report_id', 'r_x')}/decrypt")
@@ -693,11 +695,15 @@ check(
     banned_copy.get("evidence"),
 )
 
-# hs2's operator closes the other community. It answers "no such community" from the
-# moment everybody is out; the space stays for days, the channels for some minutes.
+# hs2's operator closes the other community, which freezes it for some days, and bob, who
+# owns it, dissolves it at once. The admin API answers "no such community" from the moment
+# everybody is out; the space stays for days, the channels for some minutes.
 closure = f"/communities/{q(listed)}/closure"
 st, res = admin(HS2, "POST", closure, {"v": 1})
 need("hs2's operator closes the community", st, res)
+now = {"v": 1, "dissolved_ts": time.time_ns() // 1_000_000}
+st, res = put_state(HS2, bob, listed, "org.usir.community.dissolved", now)
+need("its owner dissolves it", st, res)
 until("the community is over", lambda: admin(HS2, "POST", closure, {"v": 1})[0] == 404)
 until("alice is out of its space", lambda: is_out_of(HS1, alice, listed))
 st, res = report(

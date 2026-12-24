@@ -12,11 +12,13 @@ from usir_synapse.common.migrations import DatabaseRunner
 DECLARED = "declared"
 UPLOADED = "uploaded"
 CONFIRMED = "confirmed"
-#: Categories of community files: the kind of the channel, or the community's picture.
+#: Categories of community files: the kind of the channel, the community's picture, or the
+#: one that a member shows in this community only.
 CHAT = "chat"
 FILES = "files"
 ANNOUNCEMENT = "announcement"
 AVATAR = "avatar"
+MEMBER_AVATAR = "member"
 DM = "dm"
 PROFILE = "profile"
 
@@ -40,9 +42,10 @@ class Claim:
     @property
     def event_room(self) -> str | None:
         """The room of the event the claim is confirmed with: its channel, or the space
-        for the community's picture. None for a DM file, whose event may be in any room,
-        and for a profile picture, which has no event."""
-        return self.space_id if self.category == AVATAR else self.channel_room_id
+        for the community's picture and a member's. None for a DM file, whose event may be
+        in any room, and for a profile picture, which has no event."""
+        pictures = (AVATAR, MEMBER_AVATAR)
+        return self.space_id if self.category in pictures else self.channel_room_id
 
     def same_content(self, other: Claim) -> bool:
         """Whether a second declaration of the address says the same as this one."""
@@ -198,7 +201,9 @@ class Store:
         await self._db.run_db_interaction("usir_media_mark_uploaded", txn)
 
     async def confirm(self, claim: Claim, event_id: str | None, now: int) -> None:
-        checked = now if event_id is not None and claim.event_room is not None else None
+        # Nobody has to look again at the event of a member's picture (``deletions``).
+        has_room = claim.event_room is not None and claim.category != MEMBER_AVATAR
+        checked = now if event_id is not None and has_room else None
 
         def txn(t: Any) -> None:
             t.execute(
@@ -208,6 +213,20 @@ class Store:
             )
 
         await self._db.run_db_interaction("usir_media_confirm", txn)
+
+    async def unconfirm_pictures(self, user_id: str) -> int:
+        """The account's pictures, in its profile and in single communities, are as if they
+        had never been confirmed; returns how many were."""
+
+        def txn(t: Any) -> int:
+            t.execute(
+                "UPDATE usir_media_claims SET state = ?, confirmed_ts = NULL, event_id = NULL,"
+                " checked_ts = NULL WHERE user_id = ? AND category IN (?, ?) AND state = ?",
+                (UPLOADED, user_id, PROFILE, MEMBER_AVATAR, CONFIRMED),
+            )
+            return int(t.rowcount or 0)
+
+        return await self._db.run_db_interaction("usir_media_unconfirm_pictures", txn)
 
     async def claims_of_event(self, event_id: str) -> list[Claim]:
         """The files confirmed with an event, usually a file and its thumbnail."""

@@ -84,6 +84,11 @@ class ErrorParams {
   /// which says what the user has to do.
   final bool? softLogout;
 
+  /// The message that the error is about (`USIR_REPORT_MESSAGE_DIFFERS`),
+  /// by its ID in its conversation. The core library says this, not the
+  /// server.
+  final String? messageId;
+
   const ErrorParams({
     this.limit,
     this.max,
@@ -94,6 +99,7 @@ class ErrorParams {
     this.usedBytes,
     this.maxBytes,
     this.softLogout,
+    this.messageId,
   });
 
   @override
@@ -106,7 +112,8 @@ class ErrorParams {
       limitBytes.hashCode ^
       usedBytes.hashCode ^
       maxBytes.hashCode ^
-      softLogout.hashCode;
+      softLogout.hashCode ^
+      messageId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -121,7 +128,8 @@ class ErrorParams {
           limitBytes == other.limitBytes &&
           usedBytes == other.usedBytes &&
           maxBytes == other.maxBytes &&
-          softLogout == other.softLogout;
+          softLogout == other.softLogout &&
+          messageId == other.messageId;
 }
 
 /// An error of the core library.

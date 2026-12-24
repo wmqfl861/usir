@@ -1634,12 +1634,13 @@ extension CommunityChangePatterns on CommunityChange {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityChange_Name value)?  name,TResult Function( CommunityChange_Description value)?  description,TResult Function( CommunityChange_JoinMode value)?  joinMode,TResult Function( CommunityChange_Retention value)?  retention,TResult Function( CommunityChange_HistoryVisible value)?  historyVisible,TResult Function( CommunityChange_FileUploaders value)?  fileUploaders,TResult Function( CommunityChange_AddChannel value)?  addChannel,TResult Function( CommunityChange_RenameChannel value)?  renameChannel,TResult Function( CommunityChange_MoveChannel value)?  moveChannel,TResult Function( CommunityChange_RemoveChannel value)?  removeChannel,TResult Function( CommunityChange_MakeAdmin value)?  makeAdmin,TResult Function( CommunityChange_RevokeAdmin value)?  revokeAdmin,TResult Function( CommunityChange_TransferTo value)?  transferTo,TResult Function( CommunityChange_Mute value)?  mute,TResult Function( CommunityChange_Unmute value)?  unmute,TResult Function( CommunityChange_MuteAll value)?  muteAll,TResult Function( CommunityChange_List value)?  list,TResult Function( CommunityChange_Unlist value)?  unlist,TResult Function( CommunityChange_JoinQuestion value)?  joinQuestion,TResult Function( CommunityChange_Dissolve value)?  dissolve,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( CommunityChange_Name value)?  name,TResult Function( CommunityChange_Description value)?  description,TResult Function( CommunityChange_Picture value)?  picture,TResult Function( CommunityChange_JoinMode value)?  joinMode,TResult Function( CommunityChange_Retention value)?  retention,TResult Function( CommunityChange_HistoryVisible value)?  historyVisible,TResult Function( CommunityChange_FileUploaders value)?  fileUploaders,TResult Function( CommunityChange_AddChannel value)?  addChannel,TResult Function( CommunityChange_RenameChannel value)?  renameChannel,TResult Function( CommunityChange_MoveChannel value)?  moveChannel,TResult Function( CommunityChange_RemoveChannel value)?  removeChannel,TResult Function( CommunityChange_MakeAdmin value)?  makeAdmin,TResult Function( CommunityChange_RevokeAdmin value)?  revokeAdmin,TResult Function( CommunityChange_TransferTo value)?  transferTo,TResult Function( CommunityChange_Mute value)?  mute,TResult Function( CommunityChange_Unmute value)?  unmute,TResult Function( CommunityChange_MuteAll value)?  muteAll,TResult Function( CommunityChange_List value)?  list,TResult Function( CommunityChange_Unlist value)?  unlist,TResult Function( CommunityChange_JoinQuestion value)?  joinQuestion,TResult Function( CommunityChange_Dissolve value)?  dissolve,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case CommunityChange_Name() when name != null:
 return name(_that);case CommunityChange_Description() when description != null:
-return description(_that);case CommunityChange_JoinMode() when joinMode != null:
+return description(_that);case CommunityChange_Picture() when picture != null:
+return picture(_that);case CommunityChange_JoinMode() when joinMode != null:
 return joinMode(_that);case CommunityChange_Retention() when retention != null:
 return retention(_that);case CommunityChange_HistoryVisible() when historyVisible != null:
 return historyVisible(_that);case CommunityChange_FileUploaders() when fileUploaders != null:
@@ -1675,12 +1676,13 @@ return dissolve(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityChange_Name value)  name,required TResult Function( CommunityChange_Description value)  description,required TResult Function( CommunityChange_JoinMode value)  joinMode,required TResult Function( CommunityChange_Retention value)  retention,required TResult Function( CommunityChange_HistoryVisible value)  historyVisible,required TResult Function( CommunityChange_FileUploaders value)  fileUploaders,required TResult Function( CommunityChange_AddChannel value)  addChannel,required TResult Function( CommunityChange_RenameChannel value)  renameChannel,required TResult Function( CommunityChange_MoveChannel value)  moveChannel,required TResult Function( CommunityChange_RemoveChannel value)  removeChannel,required TResult Function( CommunityChange_MakeAdmin value)  makeAdmin,required TResult Function( CommunityChange_RevokeAdmin value)  revokeAdmin,required TResult Function( CommunityChange_TransferTo value)  transferTo,required TResult Function( CommunityChange_Mute value)  mute,required TResult Function( CommunityChange_Unmute value)  unmute,required TResult Function( CommunityChange_MuteAll value)  muteAll,required TResult Function( CommunityChange_List value)  list,required TResult Function( CommunityChange_Unlist value)  unlist,required TResult Function( CommunityChange_JoinQuestion value)  joinQuestion,required TResult Function( CommunityChange_Dissolve value)  dissolve,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( CommunityChange_Name value)  name,required TResult Function( CommunityChange_Description value)  description,required TResult Function( CommunityChange_Picture value)  picture,required TResult Function( CommunityChange_JoinMode value)  joinMode,required TResult Function( CommunityChange_Retention value)  retention,required TResult Function( CommunityChange_HistoryVisible value)  historyVisible,required TResult Function( CommunityChange_FileUploaders value)  fileUploaders,required TResult Function( CommunityChange_AddChannel value)  addChannel,required TResult Function( CommunityChange_RenameChannel value)  renameChannel,required TResult Function( CommunityChange_MoveChannel value)  moveChannel,required TResult Function( CommunityChange_RemoveChannel value)  removeChannel,required TResult Function( CommunityChange_MakeAdmin value)  makeAdmin,required TResult Function( CommunityChange_RevokeAdmin value)  revokeAdmin,required TResult Function( CommunityChange_TransferTo value)  transferTo,required TResult Function( CommunityChange_Mute value)  mute,required TResult Function( CommunityChange_Unmute value)  unmute,required TResult Function( CommunityChange_MuteAll value)  muteAll,required TResult Function( CommunityChange_List value)  list,required TResult Function( CommunityChange_Unlist value)  unlist,required TResult Function( CommunityChange_JoinQuestion value)  joinQuestion,required TResult Function( CommunityChange_Dissolve value)  dissolve,}){
 final _that = this;
 switch (_that) {
 case CommunityChange_Name():
 return name(_that);case CommunityChange_Description():
-return description(_that);case CommunityChange_JoinMode():
+return description(_that);case CommunityChange_Picture():
+return picture(_that);case CommunityChange_JoinMode():
 return joinMode(_that);case CommunityChange_Retention():
 return retention(_that);case CommunityChange_HistoryVisible():
 return historyVisible(_that);case CommunityChange_FileUploaders():
@@ -1712,12 +1714,13 @@ return dissolve(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityChange_Name value)?  name,TResult? Function( CommunityChange_Description value)?  description,TResult? Function( CommunityChange_JoinMode value)?  joinMode,TResult? Function( CommunityChange_Retention value)?  retention,TResult? Function( CommunityChange_HistoryVisible value)?  historyVisible,TResult? Function( CommunityChange_FileUploaders value)?  fileUploaders,TResult? Function( CommunityChange_AddChannel value)?  addChannel,TResult? Function( CommunityChange_RenameChannel value)?  renameChannel,TResult? Function( CommunityChange_MoveChannel value)?  moveChannel,TResult? Function( CommunityChange_RemoveChannel value)?  removeChannel,TResult? Function( CommunityChange_MakeAdmin value)?  makeAdmin,TResult? Function( CommunityChange_RevokeAdmin value)?  revokeAdmin,TResult? Function( CommunityChange_TransferTo value)?  transferTo,TResult? Function( CommunityChange_Mute value)?  mute,TResult? Function( CommunityChange_Unmute value)?  unmute,TResult? Function( CommunityChange_MuteAll value)?  muteAll,TResult? Function( CommunityChange_List value)?  list,TResult? Function( CommunityChange_Unlist value)?  unlist,TResult? Function( CommunityChange_JoinQuestion value)?  joinQuestion,TResult? Function( CommunityChange_Dissolve value)?  dissolve,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( CommunityChange_Name value)?  name,TResult? Function( CommunityChange_Description value)?  description,TResult? Function( CommunityChange_Picture value)?  picture,TResult? Function( CommunityChange_JoinMode value)?  joinMode,TResult? Function( CommunityChange_Retention value)?  retention,TResult? Function( CommunityChange_HistoryVisible value)?  historyVisible,TResult? Function( CommunityChange_FileUploaders value)?  fileUploaders,TResult? Function( CommunityChange_AddChannel value)?  addChannel,TResult? Function( CommunityChange_RenameChannel value)?  renameChannel,TResult? Function( CommunityChange_MoveChannel value)?  moveChannel,TResult? Function( CommunityChange_RemoveChannel value)?  removeChannel,TResult? Function( CommunityChange_MakeAdmin value)?  makeAdmin,TResult? Function( CommunityChange_RevokeAdmin value)?  revokeAdmin,TResult? Function( CommunityChange_TransferTo value)?  transferTo,TResult? Function( CommunityChange_Mute value)?  mute,TResult? Function( CommunityChange_Unmute value)?  unmute,TResult? Function( CommunityChange_MuteAll value)?  muteAll,TResult? Function( CommunityChange_List value)?  list,TResult? Function( CommunityChange_Unlist value)?  unlist,TResult? Function( CommunityChange_JoinQuestion value)?  joinQuestion,TResult? Function( CommunityChange_Dissolve value)?  dissolve,}){
 final _that = this;
 switch (_that) {
 case CommunityChange_Name() when name != null:
 return name(_that);case CommunityChange_Description() when description != null:
-return description(_that);case CommunityChange_JoinMode() when joinMode != null:
+return description(_that);case CommunityChange_Picture() when picture != null:
+return picture(_that);case CommunityChange_JoinMode() when joinMode != null:
 return joinMode(_that);case CommunityChange_Retention() when retention != null:
 return retention(_that);case CommunityChange_HistoryVisible() when historyVisible != null:
 return historyVisible(_that);case CommunityChange_FileUploaders() when fileUploaders != null:
@@ -1752,11 +1755,12 @@ return dissolve(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  name,TResult Function( String? description)?  description,TResult Function( JoinMode joinMode)?  joinMode,TResult Function( int days)?  retention,TResult Function( bool visible)?  historyVisible,TResult Function( FileUploaders uploaders)?  fileUploaders,TResult Function( String name)?  addChannel,TResult Function( String key,  String name)?  renameChannel,TResult Function( String key,  int position)?  moveChannel,TResult Function( String key)?  removeChannel,TResult Function( String userId)?  makeAdmin,TResult Function( String userId)?  revokeAdmin,TResult Function( String userId)?  transferTo,TResult Function( String userId,  PlatformInt64 untilMs)?  mute,TResult Function( String userId)?  unmute,TResult Function( bool muted)?  muteAll,TResult Function( String category,  List<String> tags,  String lang)?  list,TResult Function()?  unlist,TResult Function( String? question)?  joinQuestion,TResult Function()?  dissolve,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  name,TResult Function( String? description)?  description,TResult Function( String? path)?  picture,TResult Function( JoinMode joinMode)?  joinMode,TResult Function( int days)?  retention,TResult Function( bool visible)?  historyVisible,TResult Function( FileUploaders uploaders)?  fileUploaders,TResult Function( String name)?  addChannel,TResult Function( String key,  String name)?  renameChannel,TResult Function( String key,  int position)?  moveChannel,TResult Function( String key)?  removeChannel,TResult Function( String userId)?  makeAdmin,TResult Function( String userId)?  revokeAdmin,TResult Function( String userId)?  transferTo,TResult Function( String userId,  PlatformInt64 untilMs)?  mute,TResult Function( String userId)?  unmute,TResult Function( bool muted)?  muteAll,TResult Function( String category,  List<String> tags,  String lang)?  list,TResult Function()?  unlist,TResult Function( String? question)?  joinQuestion,TResult Function()?  dissolve,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case CommunityChange_Name() when name != null:
 return name(_that.name);case CommunityChange_Description() when description != null:
-return description(_that.description);case CommunityChange_JoinMode() when joinMode != null:
+return description(_that.description);case CommunityChange_Picture() when picture != null:
+return picture(_that.path);case CommunityChange_JoinMode() when joinMode != null:
 return joinMode(_that.joinMode);case CommunityChange_Retention() when retention != null:
 return retention(_that.days);case CommunityChange_HistoryVisible() when historyVisible != null:
 return historyVisible(_that.visible);case CommunityChange_FileUploaders() when fileUploaders != null:
@@ -1792,11 +1796,12 @@ return dissolve();case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  name,required TResult Function( String? description)  description,required TResult Function( JoinMode joinMode)  joinMode,required TResult Function( int days)  retention,required TResult Function( bool visible)  historyVisible,required TResult Function( FileUploaders uploaders)  fileUploaders,required TResult Function( String name)  addChannel,required TResult Function( String key,  String name)  renameChannel,required TResult Function( String key,  int position)  moveChannel,required TResult Function( String key)  removeChannel,required TResult Function( String userId)  makeAdmin,required TResult Function( String userId)  revokeAdmin,required TResult Function( String userId)  transferTo,required TResult Function( String userId,  PlatformInt64 untilMs)  mute,required TResult Function( String userId)  unmute,required TResult Function( bool muted)  muteAll,required TResult Function( String category,  List<String> tags,  String lang)  list,required TResult Function()  unlist,required TResult Function( String? question)  joinQuestion,required TResult Function()  dissolve,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  name,required TResult Function( String? description)  description,required TResult Function( String? path)  picture,required TResult Function( JoinMode joinMode)  joinMode,required TResult Function( int days)  retention,required TResult Function( bool visible)  historyVisible,required TResult Function( FileUploaders uploaders)  fileUploaders,required TResult Function( String name)  addChannel,required TResult Function( String key,  String name)  renameChannel,required TResult Function( String key,  int position)  moveChannel,required TResult Function( String key)  removeChannel,required TResult Function( String userId)  makeAdmin,required TResult Function( String userId)  revokeAdmin,required TResult Function( String userId)  transferTo,required TResult Function( String userId,  PlatformInt64 untilMs)  mute,required TResult Function( String userId)  unmute,required TResult Function( bool muted)  muteAll,required TResult Function( String category,  List<String> tags,  String lang)  list,required TResult Function()  unlist,required TResult Function( String? question)  joinQuestion,required TResult Function()  dissolve,}) {final _that = this;
 switch (_that) {
 case CommunityChange_Name():
 return name(_that.name);case CommunityChange_Description():
-return description(_that.description);case CommunityChange_JoinMode():
+return description(_that.description);case CommunityChange_Picture():
+return picture(_that.path);case CommunityChange_JoinMode():
 return joinMode(_that.joinMode);case CommunityChange_Retention():
 return retention(_that.days);case CommunityChange_HistoryVisible():
 return historyVisible(_that.visible);case CommunityChange_FileUploaders():
@@ -1828,11 +1833,12 @@ return dissolve();}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  name,TResult? Function( String? description)?  description,TResult? Function( JoinMode joinMode)?  joinMode,TResult? Function( int days)?  retention,TResult? Function( bool visible)?  historyVisible,TResult? Function( FileUploaders uploaders)?  fileUploaders,TResult? Function( String name)?  addChannel,TResult? Function( String key,  String name)?  renameChannel,TResult? Function( String key,  int position)?  moveChannel,TResult? Function( String key)?  removeChannel,TResult? Function( String userId)?  makeAdmin,TResult? Function( String userId)?  revokeAdmin,TResult? Function( String userId)?  transferTo,TResult? Function( String userId,  PlatformInt64 untilMs)?  mute,TResult? Function( String userId)?  unmute,TResult? Function( bool muted)?  muteAll,TResult? Function( String category,  List<String> tags,  String lang)?  list,TResult? Function()?  unlist,TResult? Function( String? question)?  joinQuestion,TResult? Function()?  dissolve,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  name,TResult? Function( String? description)?  description,TResult? Function( String? path)?  picture,TResult? Function( JoinMode joinMode)?  joinMode,TResult? Function( int days)?  retention,TResult? Function( bool visible)?  historyVisible,TResult? Function( FileUploaders uploaders)?  fileUploaders,TResult? Function( String name)?  addChannel,TResult? Function( String key,  String name)?  renameChannel,TResult? Function( String key,  int position)?  moveChannel,TResult? Function( String key)?  removeChannel,TResult? Function( String userId)?  makeAdmin,TResult? Function( String userId)?  revokeAdmin,TResult? Function( String userId)?  transferTo,TResult? Function( String userId,  PlatformInt64 untilMs)?  mute,TResult? Function( String userId)?  unmute,TResult? Function( bool muted)?  muteAll,TResult? Function( String category,  List<String> tags,  String lang)?  list,TResult? Function()?  unlist,TResult? Function( String? question)?  joinQuestion,TResult? Function()?  dissolve,}) {final _that = this;
 switch (_that) {
 case CommunityChange_Name() when name != null:
 return name(_that.name);case CommunityChange_Description() when description != null:
-return description(_that.description);case CommunityChange_JoinMode() when joinMode != null:
+return description(_that.description);case CommunityChange_Picture() when picture != null:
+return picture(_that.path);case CommunityChange_JoinMode() when joinMode != null:
 return joinMode(_that.joinMode);case CommunityChange_Retention() when retention != null:
 return retention(_that.days);case CommunityChange_HistoryVisible() when historyVisible != null:
 return historyVisible(_that.visible);case CommunityChange_FileUploaders() when fileUploaders != null:
@@ -1989,6 +1995,75 @@ class _$CommunityChange_DescriptionCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? description = freezed,}) {
   return _then(CommunityChange_Description(
 description: freezed == description ? _self.description : description // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class CommunityChange_Picture extends CommunityChange {
+  const CommunityChange_Picture({this.path}): super._();
+  
+
+/// The image file; `None` takes the picture away.
+ final  String? path;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$CommunityChange_PictureCopyWith<CommunityChange_Picture> get copyWith => _$CommunityChange_PictureCopyWithImpl<CommunityChange_Picture>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is CommunityChange_Picture&&(identical(other.path, path) || other.path == path));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,path);
+}
+
+@override
+String toString() {
+    return 'CommunityChange.picture(path: $path)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $CommunityChange_PictureCopyWith<$Res> implements $CommunityChangeCopyWith<$Res> {
+  factory $CommunityChange_PictureCopyWith(CommunityChange_Picture value, $Res Function(CommunityChange_Picture) _then) = _$CommunityChange_PictureCopyWithImpl;
+@useResult
+$Res call({
+ String? path
+});
+
+
+
+
+}
+/// @nodoc
+class _$CommunityChange_PictureCopyWithImpl<$Res>
+    implements $CommunityChange_PictureCopyWith<$Res> {
+  _$CommunityChange_PictureCopyWithImpl(this._self, this._then);
+
+  final CommunityChange_Picture _self;
+  final $Res Function(CommunityChange_Picture) _then;
+
+/// Create a copy of CommunityChange
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? path = freezed,}) {
+  return _then(CommunityChange_Picture(
+path: freezed == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
