@@ -22,6 +22,7 @@ import 'community_value.dart';
 import 'l10n/communities_localizations.dart';
 import 'members_page.dart';
 import 'nickname_page.dart';
+import 'own_picture_page.dart';
 
 /// What a community is, for those who are in it: who else is, how people
 /// join, what is encrypted, how long messages stay, and the way out.
@@ -127,6 +128,7 @@ class _CommunityProfilePageState extends State<CommunityProfilePage> {
               ),
             ),
             NicknameRow(community: community, readOnly: readOnly),
+            OwnPictureRow(community: community, readOnly: readOnly),
             if (community.link != null)
               SectionRow(
                 key: const Key('profile.code'),
