@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core_api/generated/api/app.dart';
 import '../../core_api/generated/api/backup.dart';
+import '../../core_api/generated/api/error.dart';
 import '../../core_api/generated/api/security.dart';
 import '../../design/design.dart';
 import '../../shell/app_lock.dart';
@@ -148,26 +149,43 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     if (leaves && mounted) closePageOf<void>(context);
   }
 
+  /// Whether a file of the account gets its keys, asked again whenever the
+  /// security of the account changes. Null when the core library cannot tell.
+  static Stream<bool?> _hasKeys(UsirApp core) {
+    final backup = core.backup();
+    return core.security().securityState().asyncMap((_) async {
+      try {
+        return await backup.backupHasKeys();
+      } on UsirError {
+        return null;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) => CoreValue(
     stream: (core) => core.sessionState(),
     builder: (context, session) => CoreValue(
       stream: (core) => core.security().securityState(),
-      builder: (context, security) => ListenableBuilder(
-        listenable: Listenable.merge([_export, _keep, _password]),
-        builder: (context, _) {
-          if (_export.running) {
-            return TransferPage.ofTask(
-              _export,
-              heading: BackupLocalizations.of(context).backupExporting,
-            );
-          }
-          return switch ((_path, _report)) {
-            (_, final report?) when _isKept => _saved(context, report),
-            (final path?, _) => _written(context, path),
-            _ => _form(context, session, security),
-          };
-        },
+      builder: (context, security) => CoreValue(
+        arguments: [session?.phase, session?.reason],
+        stream: _hasKeys,
+        builder: (context, hasKeys) => ListenableBuilder(
+          listenable: Listenable.merge([_export, _keep, _password]),
+          builder: (context, _) {
+            if (_export.running) {
+              return TransferPage.ofTask(
+                _export,
+                heading: BackupLocalizations.of(context).backupExporting,
+              );
+            }
+            return switch ((_path, _report)) {
+              (_, final report?) when _isKept => _saved(context, report),
+              (final path?, _) => _written(context, path),
+              _ => _form(context, session, security, hasKeys ?? true),
+            };
+          },
+        ),
       ),
     ),
   );
@@ -176,6 +194,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     BuildContext context,
     SessionState? session,
     SecurityState? security,
+    bool accountHasKeys,
   ) {
     final texts = BackupLocalizations.of(context);
     final isAgain = widget.archive != null;
@@ -200,8 +219,7 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
         ],
       );
     }
-    final onlyRead = isAgain ? null : _whyOnlyRead(texts, session, security);
-    final hasKeys = !isAgain && onlyRead == null;
+    final hasKeys = !isAgain && accountHasKeys;
     final isKey = security?.keyIdentity ?? false;
     final password = _password!;
     final value = password.value;
@@ -225,11 +243,11 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
           // sees its top first.
           if (_export.error case final error?)
             ErrorNotice(error: error, text: backupErrorText(context, error)),
-          if (onlyRead != null)
+          if (!isAgain && !hasKeys)
             NoticeCard(
               tone: Tone.warning,
               title: texts.backupOnlyRead,
-              text: onlyRead,
+              text: _whyOnlyRead(texts, session, security),
             ),
           NewPasswordFields(password: password),
           NoticeCard(
@@ -254,35 +272,21 @@ class _ExportBackupPageState extends State<ExportBackupPage> {
     );
   }
 
-  /// Why the file of the account gets no keys, so that it can only be read
-  /// later on; null when it gets them, and while nobody knows.
-  static String? _whyOnlyRead(
+  /// Why the file of the account gets no keys.
+  static String _whyOnlyRead(
     BackupLocalizations texts,
     SessionState? session,
     SecurityState? security,
   ) {
-    if (security == null) return null;
-    final reason = session?.reason;
+    if (security?.keyIdentity ?? false) return texts.backupOnlyReadNoKey;
     // A suspended account is still logged in.
     final isOver =
         session?.phase == SessionPhase.readOnly &&
-        reason != SessionReason.accountSuspended;
-    if (!security.keyIdentity) {
-      // Its keys go with the login.
-      if (isOver) return texts.backupOnlyReadLoggedOut;
-      return security.encryption == EncryptionState.notHeld
-          ? texts.backupOnlyReadNotHeld
-          : null;
-    }
-    // The key leaves this phone when the user ends the login here. However
-    // else that ends, it stays: this may be the only phone that has it.
-    final isGone =
-        isOver &&
-        (reason == SessionReason.loggedOut ||
-            reason == SessionReason.accountDeleted);
-    return isGone || security.alerts.contains(SecurityAlert.keyUnreadable)
-        ? texts.backupOnlyReadNoKey
-        : null;
+        session?.reason != SessionReason.accountSuspended;
+    if (isOver) return texts.backupOnlyReadLoggedOut;
+    return security?.encryption == EncryptionState.settingUp
+        ? texts.backupOnlyReadNotReady
+        : texts.backupOnlyReadNotHeld;
   }
 
   /// The file is there, and goes with this page unless the user saves it.

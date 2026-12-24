@@ -141,6 +141,10 @@ class BackupLocalizationsEn extends BackupLocalizations {
       'This phone does not have the encryption keys of the account yet. Better bring them over first, from the old phone, another backup file or the server.';
 
   @override
+  String get backupOnlyReadNotReady =>
+      'The encryption of the account is still being set up, which needs the server. Better wait until that is done, then export.';
+
+  @override
   String get backupOnlyReadLoggedOut =>
       'The account is no longer logged in on this phone, and its encryption keys went with the login. If you can log in again, better do that first, then export.';
 

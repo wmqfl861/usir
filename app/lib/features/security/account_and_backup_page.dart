@@ -51,7 +51,14 @@ class AccountAndBackupPage extends StatelessWidget {
               ),
             // Without a login there is nothing to bring back, and the key of
             // a key identity has left the phone.
-            if (!readOnly && security != null)
+            if (!readOnly && security != null) ...[
+              if (security.encryption == EncryptionState.settingUp)
+                _SettingUpNotice(
+                  // A new account is not reminded before it has its keys.
+                  isAgain: security.alerts.contains(
+                    SecurityAlert.recoveryMissing,
+                  ),
+                ),
               ...security.keyIdentity
                   ? [
                       _IdentityBackupSection(
@@ -62,6 +69,7 @@ class AccountAndBackupPage extends StatelessWidget {
                       _ReplaceKeySection(security.keyReplacement),
                     ]
                   : _recovery(context, security),
+            ],
           ],
         ),
       ),
@@ -127,6 +135,26 @@ class AccountAndBackupPage extends StatelessWidget {
         ],
       ),
     ];
+  }
+}
+
+/// Says that the core library is at the encryption keys on its own.
+class _SettingUpNotice extends StatelessWidget {
+  const _SettingUpNotice({required this.isAgain});
+
+  /// Whether the user has set the encryption up anew, and that was
+  /// interrupted: what they had before may still open the old keys.
+  final bool isAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    final texts = SecurityLocalizations.of(context);
+    return NoticeCard(
+      title: texts.securitySettingUp,
+      text: isAgain
+          ? texts.securitySettingUpAgainText
+          : texts.securitySettingUpText,
+    );
   }
 }
 

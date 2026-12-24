@@ -159,6 +159,18 @@
   "@securityGuardIsOff": {
     "description": "Shown for a moment: the login passphrase was taken away."
   },
+  "securitySettingUp": "还在为这个账号准备加密",
+  "@securitySettingUp": {
+    "description": "Notice while the core library makes the encryption keys of the account, or fetches them. It does so on its own."
+  },
+  "securitySettingUpText": "连上服务器就会做完，不用你做什么。",
+  "@securitySettingUpText": {
+    "description": "Below securitySettingUp."
+  },
+  "securitySettingUpAgainText": "上次重新设置加密还没有做完，连上服务器就会接着做。做完以前，旧的恢复密钥和恢复密码可能还有用。",
+  "@securitySettingUpAgainText": {
+    "description": "Below securitySettingUp when the user has set up encryption anew and the connection broke, or the app was closed, before that was done."
+  },
   "securityLostPhone": "丢了手机怎么办",
   "@securityLostPhone": {
     "description": "Title of a section: what brings the account back without this phone."
