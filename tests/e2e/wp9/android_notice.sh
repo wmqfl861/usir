@@ -11,16 +11,19 @@
 #      (PushStandIn.kt, in debug builds). It starts the app's process anew,
 #      without its window and without Flutter: the core library reads the push
 #      and then the message, and a notification comes up, which opens the app.
-#   2. The app keeps a connection of its own to a homeserver on this computer
-#      (homeserver.py). Messages come while the phone is awake and while it
-#      sleeps, after it was without a network, after the system has ended the
-#      app, and after the phone was started anew.
-#   3. Each conversation has one notification with its name, and another one
+#   2. The phone tells a homeserver on this computer (homeserver.py) where
+#      pushes find it, and that they find it elsewhere, while the app is
+#      closed. Once a day it sees to it that the homeserver still knows.
+#   3. The app keeps a connection of its own to that homeserver. Messages come
+#      while the phone is awake and while it sleeps, after it was without a
+#      network, after the system has ended the app, and after the phone was
+#      started anew.
+#   4. Each conversation has one notification with its name, and another one
 #      when somebody mentions the user. They say for how many messages they
 #      stand. Who wrote what is there only if the user wants that. A lock
 #      screen that hides what is private says no more than that there is a
 #      message. The words are in the language of the app.
-#   4. When the homeserver ends the login, so does the app the connection. All
+#   5. When the homeserver ends the login, so does the app the connection. All
 #      notifications go when the app opens: without a login nothing is unread.
 #
 # At the end the app is gone again.
@@ -118,30 +121,89 @@ until_true 30 in_front "$package/" || fail 'the notification does not open the a
 until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
 
-echo "== the app's own connection"
-expected='a message: read'
 its_network() { grep -m 1 'Active default network' <<<"$(shell 'dumpsys connectivity')"; }
 has_network() { [[ "$(its_network)" =~ [0-9] ]]; }
-leave
-until_true 20 has_ended || fail 'the app does not end'
-until_true 60 has_network || fail 'the phone has no network'
-shell 'logcat -c' || true
-
 to_homeserver() { curl -sSf --noproxy '*' --max-time 10 "$@"; }
-asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
-asks_again() { [ "$(asked)" -gt "$asked" ]; }
-has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 connection_fails() {
   {
     shell 'dumpsys notification --noredact' | grep -A 70 "NotificationRecord(.*pkg=$package .*id=[13] "
     cat "$homeserver_log"
     shell 'logcat -d -v time' | grep -E 'usir|flutter|ActivityManager|ForegroundService' | tail -n 60
+    shell 'dumpsys jobscheduler' | grep -A 25 "JOB .*$package" | head -n 80
     its_network
     shell "toybox nc -w 5 10.0.2.2 $port </dev/null" && echo 'the phone itself reaches the homeserver'
   } >&2 || true
   fail "$1"
 }
+# stand_in <extras>: PushStandIn.kt says what it does with which.
+stand_in() { shell "am broadcast -n $package/.PushStandIn $1" >/dev/null; }
+# log_in <whether the notifications may say who wrote what> [<a login that the homeserver has ended>]
+log_in() { stand_in "--es server http://10.0.2.2:$port --es token ${2:-a-token} --ez shows_all $1"; }
 
+echo '== where pushes find the phone'
+leave
+# While it runs without a login, the app takes away what belongs to one.
+until_true 20 has_ended || fail 'the app does not end'
+until_true 60 has_network || fail 'the phone has no network'
+shell 'logcat -c' || true
+
+registered() { to_homeserver "http://127.0.0.1:$port/test/registered"; }
+is_registered_at() { [ "$(registered)" = "[\"https://ntfy.sh/$1\"]" ]; }
+# gets_registered <seconds> <where> <when>: within this time the homeserver knows.
+gets_registered() {
+  local start
+  start="$(date +%s%3N)"
+  until_true "$1" is_registered_at "$2" || connection_fails "not registered $3, but: $(registered)"
+  echo "registered $3: after $(($(date +%s%3N) - start)) ms"
+}
+# A distributor of UnifiedPush says where pushes find the phone.
+finds_phone_at() {
+  until_true 20 has_ended || fail 'the app does not end'
+  stand_in "--es address https://ntfy.sh/$1"
+}
+# The one that asks for the address again (Registrar.kt), if it is there.
+runs_daily_job() { grep -q 'Running job' <<<"$(shell "cmd jobscheduler run -f $package 1" 2>&1)"; }
+
+log_in false
+finds_phone_at first
+gets_registered 30 first 'while the app is closed'
+finds_phone_at second
+gets_registered 30 second 'at a new address'
+
+# Only the distributor knows the token.
+shell "am broadcast -a org.unifiedpush.android.connector.NEW_ENDPOINT -n $package/.push.UnifiedPushReceiver \
+  --es token no-token --es endpoint https://ntfy.sh/strangers" >/dev/null
+to_homeserver -X POST "http://127.0.0.1:$port/test/forget" >/dev/null
+[ "$(registered)" = '[]' ] || fail 'the homeserver has not forgotten the phone'
+until_true 20 has_ended || fail 'the app does not end'
+runs_daily_job || connection_fails 'nothing looks after the registration'
+gets_registered 30 second 'after the homeserver had forgotten it'
+
+to_homeserver -X POST "http://127.0.0.1:$port/test/fail?times=1" >/dev/null
+finds_phone_at third
+# The system tries again when it likes to, after 30 seconds at the earliest.
+gets_registered 240 third 'although the homeserver failed at first'
+grep -q strangers "$homeserver_log" && fail 'any app can say where pushes find the phone'
+
+stand_in '--ez withdraw true'
+until_true 20 eval '! runs_daily_job' || connection_fails 'something still looks after the registration'
+
+# The account may be on another phone by now, and this one with somebody else.
+finds_phone_at first
+gets_registered 30 first 'once more'
+log_in false ended
+until_true 60 eval '! runs_daily_job' || connection_fails 'the homeserver still hears of a login that is over'
+echo 'nothing looks after a login that is over'
+log_in false
+
+echo "== the app's own connection"
+expected='a message: read'
+until_true 20 has_ended || fail 'the app does not end'
+shell 'logcat -c' || true
+
+asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
+asks_again() { [ "$(asked)" -gt "$asked" ]; }
+has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
 messages=0
 # message <when>: one comes, and the phone tells the user.
 message() {
@@ -164,15 +226,10 @@ reconnects() {
   echo "after $why the phone asks again within $(($(date +%s%3N) - start)) ms"
 }
 
-# log_in <whether the notifications may say who wrote what>
-log_in() {
-  local login="--es server http://10.0.2.2:$port --es token a-token --ez shows_all $1"
-  shell "am broadcast -n $package/.PushStandIn $login" >/dev/null
-}
-# As the app asks the user to: the phone lets it work while it sleeps.
 turn_on() {
+  # As the app asks the user to: the phone lets it work while it sleeps.
   shell "dumpsys deviceidle whitelist +$package" >/dev/null
-  log_in false
+  stand_in '--ez connect true'
 }
 reconnects 'turning it on' turn_on
 until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
@@ -184,7 +241,8 @@ until_true 20 say private "Garden|Birds|New message|$(number 1)" "Garden|Birds|S
   connection_fails 'no notification of its own for the mention'
 
 falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
-shell 'dumpsys battery unplug; input keyevent SLEEP' >/dev/null
+# Android without Google's part does not fall asleep like that by itself.
+shell 'dumpsys deviceidle enable deep; dumpsys battery unplug; input keyevent SLEEP' >/dev/null
 until_true 30 falls_asleep || fail 'the phone does not fall asleep'
 sleep 10
 message 'while the phone sleeps'
@@ -227,13 +285,14 @@ shell "run-as $package sh -c 'echo {\\\"language\\\":\\\"zh-Hans\\\"} >no_backup
 push '!chat:a.usir.test' event-4
 until_true 20 say private "Bob||叫你上线|$(number 0)" "${garden[@]}" ||
   connection_fails 'not in the language of the app'
-# Android 8 does not tell.
-[ "$api" -lt 30 ] || say public 'New message|||0' 'New message|||0' '有新消息|||0' ||
+# Android 11 and older ones do not tell.
+[ "$api" -lt 31 ] || say public 'New message|||0' 'New message|||0' '有新消息|||0' ||
   connection_fails 'the lock screen says too much'
 notices private
 
 to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
 until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
+until_true 20 eval '! runs_daily_job' || connection_fails 'something starts the connection again'
 echo 'the connection ended with the login'
 tap_notice 叫你上线
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'

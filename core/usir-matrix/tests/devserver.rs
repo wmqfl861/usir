@@ -60,6 +60,8 @@ use usir_types::{
     UsirError, canonical_json,
 };
 
+#[path = "devserver/push.rs"]
+mod push;
 #[path = "devserver/reader.rs"]
 mod reader;
 #[path = "devserver/watch.rs"]

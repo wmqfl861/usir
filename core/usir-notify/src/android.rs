@@ -12,7 +12,9 @@ use jni::sys::jboolean;
 use jni::sys::jint;
 use jni::{EnvUnowned, jni_mangle};
 
-use crate::entry::{notice_json, signal_json};
+use crate::entry::{self, notice_json, signal_json};
+#[cfg(debug_assertions)]
+use crate::stand_in;
 
 /// `Notices.open(byte[])`: which message the body of a web push is about, as
 /// JSON; see [`crate::webpush::Signal`]. Null when it is not for this phone.
@@ -32,6 +34,26 @@ pub fn open<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// `Notices.register(String, String, int)`: tells the server of the account
+/// where the phone's push service finds it now. How that ended is as
+/// [`entry::register`] says.
+#[jni_mangle("org.usir.core.Notices")]
+pub fn register<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    address: JString<'caller>,
+    limit_ms: jint,
+) -> JString<'caller> {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let (data_dir, address) = (data_dir.try_to_string(env)?, address.try_to_string(env)?);
+        let limit_ms = u32::try_from(limit_ms).unwrap_or(0);
+        let secrets = usir_platform::secret_store();
+        env.new_string(entry::register(&data_dir, &secrets, &address, limit_ms))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// `PushStandIn.seal(String, String)` of the debug app: the body of a push
 /// about `event` of `room` for this phone, or null if that fails.
 #[cfg(debug_assertions)]
@@ -44,7 +66,7 @@ pub fn seal<'caller>(
 ) -> JByteArray<'caller> {
     env.with_env(|env| -> jni::errors::Result<_> {
         let (room, event) = (room.try_to_string(env)?, event.try_to_string(env)?);
-        match crate::entry::seal(&*usir_platform::secret_store(), &room, &event) {
+        match entry::seal(&*usir_platform::secret_store(), &room, &event) {
             Ok(push) => env.byte_array_from_slice(&push),
             Err(_) => Ok(JByteArray::null()),
         }
@@ -54,7 +76,8 @@ pub fn seal<'caller>(
 
 /// `PushStandIn.logIn(String, String, String, boolean)` of the debug app: from
 /// now on this phone looks as if somebody had logged in with `token` at
-/// `server`; see `stand_in::log_in`. Whether that went well.
+/// `server`, and the app had registered it for push; see `stand_in`. Whether
+/// that went well.
 #[cfg(debug_assertions)]
 #[jni_mangle("org.usir.app.PushStandIn")]
 pub fn log_in<'caller>(
@@ -69,7 +92,9 @@ pub fn log_in<'caller>(
         let data_dir = data_dir.try_to_string(env)?;
         let (server, token) = (server.try_to_string(env)?, token.try_to_string(env)?);
         let secrets = usir_platform::secret_store();
-        Ok(crate::stand_in::log_in(&data_dir, &secrets, &server, &token, shows_all).is_ok())
+        let logged_in = stand_in::log_in(&data_dir, &secrets, &server, &token, shows_all);
+        let registered = logged_in.and_then(|()| stand_in::make_push_keys(&*secrets, stand_in::DEVICE));
+        Ok(registered.is_ok())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

@@ -13,7 +13,9 @@ For the notice itself the phone fetches the message. Here every message in the c
 same text of the same member, whose name the phone does not know, and mentions the account when
 its ID begins with "$mention". Every one in the chat asks the user to come online.
 
-The app itself, once it is open, gets nothing here, and hears when its login is over.
+The phone also registers here for push. Nothing is ever sent to the address that it gives.
+
+The app itself, once it is open, gets nothing else here, and hears when its login is over.
 
 An emulator on this computer finds it at 10.0.2.2. The test brings the news and sees what the
 phone does:
@@ -21,6 +23,9 @@ phone does:
     POST /test/arrive?event=<id>  a message comes to the channel that brings a notice
     POST /test/end                the server ends the login
     GET  /test/asked              how many times the phone has asked for news
+    GET  /test/registered         the addresses for push that the phone has registered
+    POST /test/forget             the server drops them
+    POST /test/fail?times=<n>     so many times it fails when it is asked about them
 """
 
 import json
@@ -30,6 +35,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 CHANNEL = "!channel:a.usir.test"
@@ -39,6 +45,7 @@ CAROL = "@carol:a.usir.test"
 VERSIONS = "/_matrix/client/versions"
 SYNC = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 NOTICES = "/_matrix/client/v3/notifications"
+PUSHERS = "/_matrix/client/v3/pushers"
 # What needs a login.
 OF_ACCOUNT = ("/_matrix/client/v3/", SYNC)
 EVENT = re.compile(r"/_matrix/client/v3/rooms/([^/]+)/event/([^/]+)")
@@ -68,6 +75,9 @@ class Homeserver(ThreadingHTTPServer):
         self.asked = 0
         # The newest is at the end.
         self.arrived: list[tuple[str, int]] = []
+        # By the app and the push key.
+        self.pushers: dict[tuple[str, str], dict[str, Any]] = {}
+        self.failures = 0
         self.news = threading.Condition()
 
     def log(self, what: str) -> None:
@@ -82,10 +92,15 @@ class Handler(BaseHTTPRequestHandler):
         address = urlsplit(self.path)
         if address.path == "/test/asked":
             self.answer(200, self.server.asked)
+        elif address.path == "/test/registered":
+            pushers = self.server.pushers.values()
+            self.answer(200, [pusher["data"]["endpoint"] for pusher in pushers])
         elif address.path == VERSIONS:
             self.answer(200, {"versions": ["v1.12"]})
         elif address.path.startswith(OF_ACCOUNT) and not self.is_logged_in():
             return
+        elif address.path == PUSHERS:
+            self.registrations()
         elif address.path == NOTICES:
             limit = int(parse_qs(address.query)["limit"][0])
             self.server.log(f"looks at the newest {limit}")
@@ -112,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, message)
 
     def do_POST(self) -> None:
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         address = urlsplit(self.path)
         query = parse_qs(address.query)
         if address.path == "/test/arrive":
@@ -127,12 +142,36 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.news.notify_all()
             self.server.log("the login ends")
             self.answer(200, {})
+        elif address.path == "/test/forget":
+            self.server.pushers.clear()
+            self.answer(200, {})
+        elif address.path == "/test/fail":
+            self.server.failures = int(query["times"][0])
+            self.answer(200, {})
         elif address.path.startswith(OF_ACCOUNT) and not self.is_logged_in():
             return
+        elif address.path == f"{PUSHERS}/set":
+            self.register(json.loads(body))
         elif address.path == SYNC:
             self.sync(int(query.get("pos", ["-1"])[0]), int(query["timeout"][0]) / 1000)
         else:
             self.answer(404, {"errcode": "M_UNRECOGNIZED", "error": ""})
+
+    def registrations(self) -> None:
+        if self.server.failures > 0:
+            self.server.failures -= 1
+            self.server.log("fails when it is asked for the registrations")
+            self.answer(503, {"errcode": "M_UNKNOWN", "error": ""})
+            return
+        self.answer(200, {"pushers": list(self.server.pushers.values())})
+
+    def register(self, pusher: dict[str, Any]) -> None:
+        name = (pusher["app_id"], pusher["pushkey"])
+        self.server.pushers.pop(name, None)
+        if pusher["kind"] is not None:
+            self.server.pushers[name] = pusher
+            self.server.log(f"registers {pusher['data']['endpoint']}")
+        self.answer(200, {})
 
     def sync(self, position: int, limit: float) -> None:
         server = self.server
