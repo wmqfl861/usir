@@ -148,6 +148,10 @@ void main() {
       backup.exportBackup(path: path, password: _password),
       _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
     );
+    await expectLater(
+      backup.backupHasKeys(),
+      _fails('USIR_CLIENT_NO_SESSION', ErrorKind.unauthorized),
+    );
     await expectLater(backup.receiveFromOldPhone(), _throwsUnsupported);
     await expectLater(
       backup.sendToNewPhone(link: 'usir://m#'),

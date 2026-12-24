@@ -555,28 +555,40 @@ class MockBackupApi with MockOpaque implements BackupApi {
     required String password,
   }) async {
     MockPhone.requireStrong(password);
-    final security = phone.security.value;
-    if (security.keyReplacement == KeyReplacement.underWay) {
-      throw MockSecurityErrors.keyRotationUnderWay;
-    }
-    // The encryption keys go with the login. A suspended account still has
-    // that.
-    final session = phone.session.value;
-    final isLoggedIn =
-        session.phase != SessionPhase.readOnly ||
-        session.reason == SessionReason.accountSuspended;
+    final backup = _backup(password);
     return _transfer(() {
-      phone.files[path] = MockBackup(
-        userId: phone.session.value.userId!,
-        password: password,
-        key: phone.key,
-        encryptionIdentity:
-            isLoggedIn && security.encryption == EncryptionState.ready
-            ? phone.encryptionIdentity
-            : null,
-      );
+      phone.files[path] = backup;
       return mockTransferReport;
     });
+  }
+
+  @override
+  Future<bool> backupHasKeys() async {
+    final backup = _backup('');
+    return phone.security.value.keyIdentity
+        ? backup.key != null
+        : backup.encryptionIdentity != null;
+  }
+
+  /// A backup of the account as it is now.
+  MockBackup _backup(String password) {
+    final userId = phone.session.value.userId;
+    if (userId == null) throw MockErrors.noSession;
+    final SecurityState(:keyReplacement, :encryption, :alerts) =
+        phone.security.value;
+    if (keyReplacement == KeyReplacement.underWay) {
+      throw MockSecurityErrors.keyRotationUnderWay;
+    }
+    return MockBackup(
+      userId: userId,
+      password: password,
+      key: alerts.contains(SecurityAlert.keyUnreadable) ? null : phone.key,
+      // These go with the login.
+      encryptionIdentity:
+          phone.isLoggedIn && encryption == EncryptionState.ready
+          ? phone.encryptionIdentity
+          : null,
+    );
   }
 
   @override

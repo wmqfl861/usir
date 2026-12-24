@@ -79,6 +79,19 @@ void main() {
     expect(core.phone.security.value.encryption, EncryptionState.ready);
   });
 
+  test('there has to be an account to write', () async {
+    final backup = MockUsirApp(phone: MockPhone()).backup();
+    final noSession = _throwsUsir(
+      'USIR_CLIENT_NO_SESSION',
+      ErrorKind.unauthorized,
+    );
+    await expectLater(
+      backup.exportBackup(path: _path, password: _password),
+      noSession,
+    );
+    await expectLater(backup.backupHasKeys(), noSession);
+  });
+
   test('says why a file does not open', () async {
     for (final (error, code, kind) in [
       (

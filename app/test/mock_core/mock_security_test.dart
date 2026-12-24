@@ -635,6 +635,7 @@ void main() {
         core.backup().exportBackup(path: '/tmp/b', password: _password),
         underWay,
       );
+      await expectLater(core.backup().backupHasKeys(), underWay);
       core.securityApi.holdKeyReplacement = false;
       await (await security.replaceKey()).wait();
       expect(state(), KeyReplacement.none);

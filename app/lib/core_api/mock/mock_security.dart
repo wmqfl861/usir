@@ -732,6 +732,15 @@ class MockPhone {
     throw StateError('the mock has no more keys');
   }
 
+  /// Whether there is a login on this phone. A suspended account still has
+  /// its own.
+  bool get isLoggedIn => switch (session.value.phase) {
+    SessionPhase.signedIn || SessionPhase.takeoverPending => true,
+    SessionPhase.readOnly =>
+      session.value.reason == SessionReason.accountSuspended,
+    SessionPhase.signedOut || SessionPhase.archiveUnavailable => false,
+  };
+
   /// Throws unless there is an account on this phone that can be used.
   void requireSession() {
     final usable = switch (session.value.phase) {
@@ -799,15 +808,11 @@ class MockPhone {
   }
 
   /// Who wrote [file], as far as this phone can tell: not at all without a
-  /// login, which a suspended account still has.
+  /// login.
   BackupOrigin originOf(MockBackup file) {
-    final now = session.value;
-    final loggedIn = switch (now.phase) {
-      SessionPhase.signedIn || SessionPhase.takeoverPending => true,
-      SessionPhase.readOnly => now.reason == SessionReason.accountSuspended,
-      SessionPhase.signedOut || SessionPhase.archiveUnavailable => false,
-    };
-    if (!loggedIn || now.userId != file.userId) return BackupOrigin.unknown;
+    if (!isLoggedIn || session.value.userId != file.userId) {
+      return BackupOrigin.unknown;
+    }
     if (key == null) {
       return file.encryptionIdentity == encryptionIdentity
           ? BackupOrigin.own
