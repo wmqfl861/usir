@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // How two people come to a private chat, one step of one of them at a time:
-// hand on the account ID, ask with it, take the request back, accept one, and
-// then decide how the messages travel. Run against the mock core (test/) and
+// hand on the account ID or the link, ask with it, take the request back,
+// accept one, and then decide how the messages travel. Run against the mock core (test/) and
 // by two people on two real servers (integration_test/). What they write there
 // is in messages.dart.
 
@@ -20,18 +20,34 @@ Future<void> copyAccountId(WidgetTester tester) async {
   await _back(tester);
 }
 
+/// Puts the link of the account on the clipboard, from the tabs on, and goes
+/// back to them.
+Future<void> copyAccountLink(WidgetTester tester) async {
+  await _tap(tester, 'tab.me');
+  await _tap(tester, 'me.code');
+  await _tap(tester, 'code.copy');
+  await _back(tester);
+}
+
 /// Asks the account on the clipboard for a private chat, from the tabs on, and
 /// goes back to them. A user whose account has no name yet takes [name]
-/// before.
+/// before. With a link of somebody on another server ([byLink]) the app asks
+/// before it gets in touch with that, and then says who it is.
 Future<void> askForChat(
   WidgetTester tester, {
   String? name,
   required String note,
+  bool byLink = false,
 }) async {
   await _tap(tester, 'tab.messages');
   await _tap(tester, 'messages.start');
   await _tap(tester, 'start.paste');
   await _tap(tester, 'start.next');
+  if (byLink) {
+    await _tap(tester, 'person.goOn');
+    await pumpUntilFound(tester, find.text('没有发现问题'));
+    await _tap(tester, 'person.chat');
+  }
   if (name != null) {
     await _tap(tester, 'nameless.choose');
     await _type(tester, 'name.field', name);
