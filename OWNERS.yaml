@@ -683,6 +683,10 @@ paths:
   - pattern: docs/privacy/
     owner: wp10
 
+  # What the app stores want to know, and what the project answers (WP9).
+  - pattern: docs/stores/
+    owner: wp9
+
   # What to do in which order before the official server opens (WP10); every
   # work package keeps its own steps up to date.
   - pattern: docs/launch.md

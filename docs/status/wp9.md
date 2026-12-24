@@ -109,6 +109,8 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 
 两个商店的规定对着现在的 App 看过一遍了（R15-32），写在[验证报告 15](../verification/15-app-store-review.md)。要确认的四种做法里，只有“密钥身份只在 App 里注销”照 Google Play 写的过不了。报告里还有最可能被退回的六处，和提交前要准备什么、由谁准备。真的提交要等两个商店的开发者账号。
 
+苹果收安装包时要核对的隐私清单有了，App、通知扩展和核心库各一份 `PrivacyInfo.xcprivacy`：收集哪些数据，苹果列出的那几类函数用了哪些、为什么用。收集哪些照[两个商店的隐私问卷](../stores/privacy.md)写，那里也有问卷里每一项怎样答。`app/ios/check_privacy.py` 核对编好的 App 调用的函数都写明了；核心库升级以后多用了哪一类，它会说出来。
+
 ## 下一步
 
 1. iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
@@ -117,7 +119,7 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 4. 用固定的测试签名编测量 App 的安装包，发到测试者手里：在国内的安卓手机上量提醒的三条路，数据写进验证报告 12；量直连，数据给 WP5 写进验证报告 02。
 5. 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 6. 安卓安装包的发布：给安装包和版本清单签名的流水线，先跑 `tools/gen_constants.py --release`，还有占位的常量就不发；清单不签将来的时间。`contracts/constants.yaml` 里还差两个常量（安装包的证书指纹、苹果的 Team ID）。WP10 的官网下载页（#638）等着用，不急。
-7. 提交商店要的几样（报告 15）：iOS 的隐私清单文件 `PrivacyInfo.xcprivacy`，`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`；两个商店的隐私问卷；安卓前台服务的申报和视频。
+7. 提交商店要的几样（报告 15）：`Info.plist` 里的 `ITSAppUsesNonExemptEncryption`，等项目方定要不要在法国上架；安卓前台服务的申报和视频。
 8. “关于”里的开源许可现在只有 Flutter 和 Dart 的包。发布之前加上核心库的 Rust 依赖、原生库，和谷歌组件里用到的开源代码（[谷歌的说明](https://developers.google.com/android/guides/opensource)）。
 
 开启之前积下的约定变更看过了，现在的代码都不用改。做到相应的部分时照办：
