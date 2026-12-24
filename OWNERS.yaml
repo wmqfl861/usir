@@ -583,6 +583,9 @@ paths:
   - pattern: app/lib/generated/usir_constants.g.dart
     owner: wp0
     note: 由 tools/gen_constants.py 生成
+  - pattern: app/ios/Flutter/Website.xcconfig
+    owner: wp0
+    note: 由 tools/gen_constants.py 生成
   - pattern: app/lib/generated/usir_error_codes.g.dart
     owner: shared
     note: 由 tools/gen_constants.py 从 contracts/errors/ 生成，改错误码的工作包一并重新生成

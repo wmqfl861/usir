@@ -85,7 +85,7 @@ iPhone 的那一半也写好了，真的从苹果收到一条要等开发者账�
 
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
-- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 现在只接 `usir://`，官网的链接等有了域名和苹果的开发者账号再登记。
+- 点开的链接：Android 上先由没有界面的 `LinkActivity` 接，再转给唯一的 `MainActivity`。直接交给 `MainActivity` 的话，在浏览器里点一次链接就多开一个，两份核心库同时开同一份数据。iOS 上 `usir://` 和官网的链接都接。官网的域名在编译时从常量写进 App 的权限文件（`app/ios/Flutter/Website.xcconfig`）；要有正式的域名，安装包又是用苹果的开发者账号签的，系统才会把官网的链接交给 App，所以这一半还没有在手机上试过。
 - 藏起画面：Android 13 起截屏和最近任务分开设。更早的系统只有一个开关，在最近任务里藏起来，也就不能截屏了。iOS 不让 App 挡住截屏，只能在最近任务里、有人录屏或投屏时盖住画面；录屏时写明为什么看不到。
 - 登录网页：iOS 用系统的登录窗口，用户关掉时知道。Android 用浏览器的标签页，用户关掉时没有人告诉 App。
 - 复制的密码：iOS 不同步到别的设备，五分钟后清掉。Android 标成机密，什么时候清掉由系统定。

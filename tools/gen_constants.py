@@ -428,12 +428,26 @@ def render_errors_typescript(errors: list[ErrorCode]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_xcconfig(constants: list[Constant]) -> str:
+    """For Xcode, which puts the domain into the entitlements of the iOS app; it needs none of the others."""
+    lines = [f"// {SPDX}", f"// {GENERATED}"]
+    for c in constants:
+        if c.name == "website_domain":
+            lines += ["", f"// {c.doc}", f"{c.name.upper()} = {c.value}"]
+    return "\n".join(lines) + "\n"
+
+
 # Output path (relative to the repository root) -> renderer.
 TARGETS = {
     Path("core/usir-types/src/constants.rs"): render_rust,
     Path("server/synapse-modules/usir_synapse/common/constants.py"): render_python,
     Path("app/lib/generated/usir_constants.g.dart"): render_dart,
     Path("web/shared/constants.ts"): render_typescript,
+}
+
+# Those that get only what they need.
+PARTS = {
+    Path("app/ios/Flutter/Website.xcconfig"): render_xcconfig,
 }
 
 ERROR_TARGETS = {
@@ -446,7 +460,7 @@ ERROR_TARGETS = {
 
 def generate(root: Path) -> dict[Path, str]:
     constants = load(root / SOURCE)
-    outputs = {path: render(constants) for path, render in TARGETS.items()}
+    outputs = {path: render(constants) for path, render in (TARGETS | PARTS).items()}
     errors = load_errors(root / ERRORS_DIR)
     outputs.update({path: render(errors) for path, render in ERROR_TARGETS.items()})
     return outputs
