@@ -45,6 +45,7 @@ use sha2::Sha256;
 use usir_matrix::{MatrixClient, MatrixConfig};
 use usir_testkit::clock::ManualClock;
 use usir_testkit::devlogin::{DevClock, DevLogin, DevServer, GoogleAccount};
+use usir_testkit::matrix::TIMELINE_LIMIT;
 use usir_testkit::matrix::conformance::{
     KeyBackupVersion, MatrixHarness, TestAccount, shared_encrypted_room, sync_until,
 };
@@ -121,9 +122,11 @@ impl SynapseHarness {
     }
 
     /// A client of the server at `homeserver_url` whose stores live in
-    /// `store_dir`, on the clock of this run.
+    /// `store_dir`, on the clock of this run. A sync brings as much of a room
+    /// as in the fake.
     async fn open_client(&self, homeserver_url: &str, store_dir: &Path, store_key: &[u8; 32]) -> MatrixClient {
-        let config = MatrixConfig::new(homeserver_url, store_dir).with_clock(self.clock.clone());
+        let mut config = MatrixConfig::new(homeserver_url, store_dir).with_clock(self.clock.clone());
+        config.timeline_limit = u16::try_from(TIMELINE_LIMIT).expect("a few events");
         MatrixClient::new(config, store_key).await.expect("open the client")
     }
 
