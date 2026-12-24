@@ -454,17 +454,23 @@ impl Chat {
     }
 
     /// Takes in what a backup has of the same chat. What this phone has
-    /// stays, unless the chat came further on the other phone: here a request
-    /// may still wait whose answer that one got.
-    pub fn take_in(&mut self, mut theirs: Self) {
-        let stage = |chat: &Self| match chat.state {
+    /// stays, but for how far the chat came: a request may still wait here
+    /// whose answer the other phone got.
+    pub fn take_in(&mut self, theirs: Self) {
+        let stage = |state| match state {
             ChatState::Requested | ChatState::Incoming => 0,
             ChatState::Declined => 1,
             ChatState::Active | ChatState::PeerLeft => 2,
         };
-        if stage(self) < stage(&theirs) {
-            std::mem::swap(self, &mut theirs);
+        if stage(self.state) < stage(theirs.state) {
+            self.state = theirs.state;
+            self.server_blocked = theirs.server_blocked;
+            self.request = theirs.request;
+            self.requested = theirs.requested;
+            self.accepted = false;
         }
+        self.room_checked |= theirs.room_checked;
+        self.record_due |= theirs.record_due;
         let registration = self.registration.clone().or(theirs.registration);
         if registration != self.registration {
             self.go_by(registration);
@@ -476,6 +482,12 @@ impl Chat {
         let strict = |choice: Option<bool>| choice.filter(|on| *on);
         self.never_server = self.never_server.or(strict(theirs.never_server));
         self.hide_ip = self.hide_ip.or(strict(theirs.hide_ip));
+        if self.policy.clock < theirs.policy.clock {
+            // That is what the peer goes by, until it hears of a later one.
+            self.policy = theirs.policy;
+            self.policy_due = theirs.policy_due;
+            self.policy_at = theirs.policy_at;
+        }
         let told = |policy: &Option<Policy>| policy.as_ref().map(|policy| policy.clock);
         if told(&self.peer_policy) < told(&theirs.peer_policy) {
             self.peer_policy = theirs.peer_policy;
@@ -671,51 +683,76 @@ mod tests {
     fn a_chat_takes_in_what_a_backup_knows_more() {
         use ChatState::{Active, Declined, Incoming, PeerLeft, Requested};
         let at = |state, at| chat(state, registered("key", 1, false), at);
-        // What this phone has stays, unless the chat came further.
-        for (ours, theirs, stays) in [
-            (Requested, Requested, true),
-            (Requested, Declined, false),
-            (Requested, Active, false),
-            (Incoming, Active, false),
-            (Incoming, PeerLeft, false),
-            (Declined, Requested, true),
-            (Declined, Active, false),
-            (Active, Incoming, true),
-            (Active, PeerLeft, true),
-            (PeerLeft, Active, true),
-        ] {
-            let mut chat = at(ours, 1);
-            chat.take_in(at(theirs, 2));
-            let expected = if stays { (ours, 1) } else { (theirs, 2) };
-            let request = chat.request.unwrap();
-            assert_eq!((chat.state, request.at.as_millis()), expected, "{ours:?} {theirs:?}");
-            assert_eq!(chat.last_activity.as_millis(), 2);
-        }
-
-        // A backup turns the delivery settings of a chat on, and never off.
-        for (here, there, now) in [
+        // How far the chat came on either phone. The rest stays, also what the
+        // user chose here while the request waited: a backup turns the
+        // delivery settings of a chat on, and never off.
+        let choices = [
             (None, Some(true), Some(true)),
             (None, Some(false), None),
             (Some(false), Some(true), Some(false)),
             (Some(true), Some(false), Some(true)),
             (Some(false), None, Some(false)),
+        ];
+        for (here, there, comes_further) in [
+            (Requested, Requested, false),
+            (Requested, Declined, true),
+            (Requested, Active, true),
+            (Incoming, Active, true),
+            (Incoming, PeerLeft, true),
+            (Declined, Requested, false),
+            (Declined, Active, true),
+            (Active, Incoming, false),
+            (Active, PeerLeft, false),
+            (PeerLeft, Active, false),
         ] {
-            let (mut ours, mut theirs) = (at(Active, 1), at(Active, 1));
-            (ours.never_server, theirs.never_server) = (here, there);
-            (ours.hide_ip, theirs.hide_ip) = (here, there);
-            ours.take_in(theirs);
-            assert_eq!((ours.never_server, ours.hide_ip), (now, now), "{here:?} {there:?}");
+            for (ours, theirs, now) in choices {
+                let (mut chat, mut backup) = (at(here, 1), at(there, 2));
+                (chat.never_server, backup.never_server) = (ours, theirs);
+                (chat.hide_ip, backup.hide_ip) = (ours, theirs);
+                (chat.name, backup.name) = (Some("Bob".to_owned()), Some("Rob".to_owned()));
+                backup.display_name = Some("bob".to_owned());
+                chat.nudged = vec![Timestamp::from_millis(1)];
+                chat.accepted = here == Incoming;
+                backup.server_blocked = there == PeerLeft;
+                let further = if comes_further { &backup } else { &chat };
+                let expected = Chat {
+                    state: further.state,
+                    request: further.request.clone(),
+                    server_blocked: further.server_blocked,
+                    accepted: further.accepted,
+                    room_checked: chat.room_checked || backup.room_checked,
+                    never_server: now,
+                    hide_ip: now,
+                    display_name: Some("bob".to_owned()),
+                    last_activity: Timestamp::from_millis(2),
+                    ..chat.clone()
+                };
+                chat.take_in(backup);
+                assert_eq!(chat, expected, "{here:?} {there:?} {ours:?} {theirs:?}");
+            }
         }
+    }
 
-        // The names, and what the peer told last.
-        let (mut ours, mut theirs) = (at(Active, 1), at(Active, 1));
-        (ours.name, theirs.name) = (Some("Bob".to_owned()), Some("Rob".to_owned()));
-        theirs.display_name = Some("bob".to_owned());
-        ours.take_in(theirs.clone());
-        assert_eq!(
-            (ours.name.as_deref(), ours.display_name.as_deref()),
-            (Some("Bob"), Some("bob"))
-        );
+    #[test]
+    fn a_chat_goes_by_the_latest_settings_that_either_side_told() {
+        let at = |state| chat(state, registered("key", 1, false), 1);
+        let phone = |name: &str| Some(DeviceKey::new(name));
+        for state in [ChatState::Requested, ChatState::Active] {
+            for (here, there, told_there) in [(1, 2, true), (2, 1, false), (1, 1, false)] {
+                let (mut ours, mut theirs) = (at(state), at(ChatState::Active));
+                (ours.policy, theirs.policy) = (policy(here), policy(there));
+                (ours.policy_at, theirs.policy_at) = (phone("ours"), phone("theirs"));
+                (ours.policy_due, theirs.policy_due) = (!told_there, told_there);
+                ours.take_in(theirs);
+                let expected = (
+                    policy(here.max(there)),
+                    phone(if told_there { "theirs" } else { "ours" }),
+                );
+                assert_eq!((ours.policy, ours.policy_at), expected, "{state:?} {here} {there}");
+                assert!(ours.policy_due, "{state:?} {here} {there}");
+            }
+        }
+        let (mut ours, mut theirs) = (at(ChatState::Active), at(ChatState::Active));
         for (here, there, later) in [
             (None, None, None),
             (None, Some(1), Some(1)),

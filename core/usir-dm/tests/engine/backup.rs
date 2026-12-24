@@ -575,6 +575,34 @@ fn a_chat_goes_as_far_as_it_went_on_either_phone() {
     assert_eq!(world.unread(&alice, &chat), 1);
 }
 
+/// The user sets how messages go while the request still waits on the new
+/// phone. In a later backup the chat has begun.
+#[test]
+fn a_backup_in_which_the_chat_began_leaves_the_settings_on() {
+    for (on_the_old_phone, on_the_new_one) in [(false, &[Some(true)][..]), (true, &[Some(true), None])] {
+        let mut world = World::new();
+        let [alice, bob] = ["alice", "bob"].map(|name| world.phone(name));
+        let chat = world.request(&alice, &bob);
+        let before = world.backup(&alice);
+        world.accept(&bob, &chat).unwrap();
+        world.sync(&alice);
+        world.set_never_server(&alice, &chat, Some(on_the_old_phone)).unwrap();
+        let after = world.backup(&alice);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        world.import(&mut alice, &before, ImportSource::File);
+        for choice in on_the_new_one {
+            world.set_never_server(&alice, &chat, *choice).unwrap();
+        }
+        world.sync(&bob);
+        assert_eq!(alice.state(&chat), Some(ChatState::Requested));
+        world.import(&mut alice, &after, ImportSource::File);
+        assert_eq!(alice.state(&chat), Some(ChatState::Active));
+        assert_eq!(alice.view(&chat).unwrap().settings.never_server, Some(true));
+        world.sync(&bob);
+        assert_eq!(bob.view(&chat).unwrap().settings.peer_never_server, Some(true));
+    }
+}
+
 #[test]
 fn the_halves_of_a_request_that_has_come_since_do_not_stay() {
     let mut world = World::new();
