@@ -514,7 +514,7 @@ impl MatrixReader {
 
     /// Asks the server's client API. Reads at most `most` bytes of the answer.
     async fn get<T: DeserializeOwned>(&self, path: &[&str], query: &[(&str, &str)], most: usize) -> UsirResult<T> {
-        let url = address(&self.homeserver_url, "v3", path, query)?;
+        let url = address(&self.homeserver_url, ["client", "v3"], path, query)?;
         let request = self.http.get(url).bearer_auth(&self.access_token);
         answer(path[0], request, most).await
     }

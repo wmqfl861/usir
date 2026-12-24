@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use usir_security::account_id::is_server_name;
-use usir_types::media::InCommunity;
+use usir_types::media::{InCommunity, MediaClaim, MediaUse};
 use usir_types::server_api::{
     self as api, CommunityCard, CommunityFile, CommunityMedia, CommunityPreview, DirectoryCategory, DirectoryPage,
     ListingRefusal, ListingState, ListingStatus, MediaUsage, MemberUsage, Reachability, ServerAddress,
@@ -272,6 +272,35 @@ impl Wire<MediaUsage> for Usages {
         Ok(MediaUsage {
             account: self.account.into(),
             community: self.community.map(Into::into),
+        })
+    }
+}
+
+/// What a file is for, as C3 has it: `kind`, `community` and `channel_key`.
+pub(crate) fn kind_of(used_for: &MediaUse) -> (&'static str, Option<&CommunityRef>, Option<&str>) {
+    match used_for {
+        MediaUse::Community(community, InCommunity::Channel(key)) => ("community", Some(community), Some(key)),
+        MediaUse::Community(community, InCommunity::Picture) => ("community", Some(community), None),
+        MediaUse::Community(community, InCommunity::MemberPicture) => ("member", Some(community), None),
+        MediaUse::DirectChat => ("dm", None, None),
+        MediaUse::Profile => ("profile", None, None),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Claim {
+    claim_id: String,
+    expires_ts: i64,
+}
+
+impl Wire<MediaClaim> for Claim {
+    fn check(self, answer: &Answer, _: &ServerAddress) -> Result<MediaClaim> {
+        if self.claim_id.is_empty() || self.claim_id.len() > MAX_ID {
+            return Err(answer.not_as_agreed("no name of a claim"));
+        }
+        Ok(MediaClaim {
+            id: self.claim_id,
+            valid_for: answer.time_until(self.expires_ts),
         })
     }
 }

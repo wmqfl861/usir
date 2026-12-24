@@ -10,6 +10,8 @@
 	skip_install_trust
 	auto_https disable_redirects
 	default_sni {$USIR_SERVER_NAME}
+	# See Caddyfile.
+	storage_clean_interval off
 	log {
 		level ERROR
 		include tls
