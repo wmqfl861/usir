@@ -222,16 +222,22 @@ pub fn counts_as_unread(message: &MessageRecord) -> bool {
 /// How many unread messages the archive has of a chat.
 pub(crate) async fn count_unread(archive: &dyn Archive, chat: &Chat) -> Result<u32> {
     let (id, read_to, limit) = (chat.id(), chat.read_to.as_ref(), COUNT_AT_ONCE);
+    let counts = |message: &MessageRecord| message.sender == chat.peer && counts_as_unread(message);
+    let is_behind = |message: &MessageRecord| read_to < Some(&Place::of(message));
+    let mut count = 0_u32;
+    for late in chat.came_late.keys() {
+        // A backup that ended too early did not bring it.
+        let message = archive.message(&id, late).await?;
+        count += u32::from(message.is_some_and(|message| counts(&message)));
+    }
     // Those of the same time, too: one can be behind the last one that the
     // user has seen.
     let position = read_to.map_or(i64::MIN, |place| place.at.as_millis().saturating_sub(1));
     let position = Timestamp::from_millis(position);
-    let mut count = u32::try_from(chat.came_late.len()).unwrap_or(u32::MAX);
     let mut window = Window::Since { position, limit };
     loop {
         let messages = archive.messages(&id, window).await?;
-        let of_peer = messages.iter().filter(|message| message.sender == chat.peer);
-        let unread = of_peer.filter(|message| counts_as_unread(message) && read_to < Some(&Place::of(message)));
+        let unread = messages.iter().filter(|message| counts(message) && is_behind(message));
         count = unread.fold(count, |count, _| count.saturating_add(1));
         match messages.last().filter(|_| messages.len() == limit) {
             Some(last) => {

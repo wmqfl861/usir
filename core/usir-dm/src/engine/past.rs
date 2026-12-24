@@ -105,7 +105,8 @@ impl Core {
     }
 
     /// Goes back over the messages from before the chat came to this phone
-    /// when some of them did not open: there may be keys for them now.
+    /// when some of them did not open: there may be keys for them now. While
+    /// the user blocks the peer, that waits ([`Self::next_gap`]).
     pub fn look_back(&mut self, id: &ConversationId) {
         let (now, config) = (self.now(), &self.deps.delivery);
         let Some(chat) = self.chats.get_mut(id) else {
@@ -115,7 +116,7 @@ impl Core {
             return;
         };
         past.lacks_keys = false;
-        if past.is_on_server(now, config) && !self.blocks.contains_key(&chat.peer) {
+        if past.is_on_server(now, config) {
             // All that is missing by now is in there.
             chat.gaps = vec![TimelineGap::whole_timeline()];
         }

@@ -1504,10 +1504,16 @@ fn a_chat_that_the_backup_brings_is_looked_for_no_more() {
 fn a_chat_that_was_deleted_goes_unless_the_user_went_on_with_it() {
     for goes_on in [false, true] {
         let (mut world, alice, bob, chat) = talking();
+        world.back_up_keys(&alice);
+        world.send(&bob, &chat, "Hello Alice").unwrap();
+        world.sync_all(&[&alice, &bob]);
         world.set_online(&alice, false);
         world.delete(&alice, &chat).unwrap();
         let rows = world.backup(&alice);
         let mut alice = restored(&mut world, alice, &[&bob]);
+        // What the server still has of it is from before.
+        world.restore_keys(&alice);
+        assert_eq!(world.messages(&alice, &chat), said(&[("bob", "Hello Alice")]));
         assert_eq!(alice.state(&chat), Some(ChatState::Active));
         if goes_on {
             world.send(&alice, &chat, "Hello").unwrap();

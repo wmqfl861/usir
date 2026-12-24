@@ -914,19 +914,21 @@ impl Core {
         let Some(chat) = self.chats.get(id) else {
             return false;
         };
-        let read_to = match known {
-            // The user may have seen it on the phone before this one.
-            None => chat.past.as_ref().and_then(|past| past.read_to.as_ref()),
-            // The one that the server had counted as seen, but the peer never
-            // heard that anybody has the message.
-            Some(known) if known.recalled_by().is_none() && known.marks().doubt.is_some() => chat.read_to.as_ref(),
-            Some(_) => return false,
-        };
         let place = Place {
             at: Timestamp::from_millis(i64::try_from(msg.clock).unwrap_or(i64::MAX)),
             id: msg.id.clone(),
         };
-        read_to < Some(&place)
+        match known {
+            // The user may have seen it on the phone before this one, unless a
+            // backup says otherwise.
+            None => {
+                let seen_before = chat.past.as_ref().and_then(|past| past.read_to.as_ref());
+                seen_before < Some(&place) || chat.came_late.contains_key(&msg.id)
+            }
+            // The one that the server had counted as seen, but the peer never
+            // heard that anybody has the message.
+            Some(known) => known.marks().doubt.is_some() && !chat.has_read(&place),
+        }
     }
 
     /// Whether an event of the peer is no use yet: this phone cannot open it

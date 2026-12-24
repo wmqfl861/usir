@@ -125,10 +125,7 @@ impl Core {
             // its last message.
             let now = self.now();
             for (id, chat) in &mut self.chats {
-                chat.past = Some(Past {
-                    read_to: chat.read_to.clone(),
-                    ..Past::before(now)
-                });
+                chat.past = Some(Past::before(now));
                 self.unsaved.insert(Kept::Chat(id.clone()));
             }
         }

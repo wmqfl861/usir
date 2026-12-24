@@ -586,16 +586,20 @@ fn unread_messages_count_however_many_there_are() {
         event_id: None,
         content: json!({ "msgtype": "m.text", "body": "Hello" }),
     };
-    let mut there: Vec<_> = (1..=400)
-        .map(|number| Mutation::InsertMessage(record(number)))
-        .collect();
+    // One is as old as the one before it.
+    let twin = MessageRecord {
+        id: MessageId::new("301b"),
+        ..record(301)
+    };
+    let there = (1..=400).map(record).chain([twin]);
+    let mut there: Vec<_> = there.map(Mutation::InsertMessage).collect();
     there.push(Mutation::SetUnread {
         conversation: chat.clone(),
-        count: 360,
+        count: 361,
     });
     let disk = bob.disk.clone();
     world.call(async move { disk.commit(there).await.unwrap() });
-    for (last, unread) in [(30, 333), (200, 180), (201, 179), (300, 90), (400, 0)] {
+    for (last, unread) in [(30, 334), (200, 181), (201, 180), (301, 90), (400, 0)] {
         let last = MessageId::new(format!("{last:03}"));
         world.mark_read_to(&bob, &chat, &last).unwrap();
         assert_eq!(world.unread(&bob, &chat), unread, "after {last}");
@@ -619,6 +623,40 @@ fn what_was_taken_back_is_not_unread() {
     assert_eq!(world.unread(&bob, &chat), 2);
     world.mark_read_to(&bob, &chat, &ids[1]).unwrap();
     assert_eq!(world.unread(&bob, &chat), 1, "the last one");
+}
+
+/// Alice has no network. What she writes comes in front of what Bob writes and
+/// sees meanwhile.
+#[test]
+fn what_comes_in_front_of_the_last_message_that_was_seen_is_unread() {
+    let (mut world, alice, mut bob, chat, ids) = three_new_ones();
+    world.set_online(&alice, false);
+    let late = ["four", "five", "six"].map(|text| {
+        world.pass(SECOND);
+        world.send(&alice, &chat, text).unwrap()
+    });
+    world.pass(SECOND);
+    let own = world.send(&bob, &chat, "Are you there?").unwrap();
+    world.mark_read_to(&bob, &chat, &own).unwrap();
+    world.set_online(&alice, true);
+    world.sync_all(&[&alice, &bob]);
+    assert_eq!(world.unread(&bob, &chat), 3);
+
+    // He had read the first one.
+    for (id, unread) in [(&ids[0], 3), (&late[1], 2), (&late[1], 2)] {
+        world.recall(&alice, &chat, id).unwrap();
+        world.sync(&bob);
+        assert_eq!(world.unread(&bob, &chat), unread);
+    }
+    world.restart(&mut bob);
+    world.mark_read_to(&bob, &chat, &ids[2]).unwrap();
+    assert_eq!(world.unread(&bob, &chat), 2);
+    world.mark_read_to(&bob, &chat, &late[0]).unwrap();
+    assert_eq!(world.unread(&bob, &chat), 1);
+    world.close(&mut bob);
+    let marked = view::mark_read(&*bob.disk, &chat, &own).now_or_never();
+    marked.expect("nothing to wait for").unwrap();
+    assert_eq!(world.unread(&bob, &chat), 0);
 }
 
 #[test]

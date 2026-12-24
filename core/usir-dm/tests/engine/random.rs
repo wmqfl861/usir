@@ -1146,10 +1146,11 @@ impl Run {
         let ids: Vec<_> = backup.chats.iter().map(|(id, _)| id.clone()).collect();
         let before = self.kept_messages(i, &ids);
         let recorded = self.recorded(i, &ids);
-        // The new phone may be unable to read what the server has from the
-        // old one.
-        self.miss_copies(i);
+        // The new phone finds out itself what the server has from the old one.
         self.old_copies[i] = self.copies_of(i);
+        for copy in &self.old_copies[i] {
+            self.known_copies.remove(&copy.event);
+        }
         let old = self.phones.remove(i);
         let others: Vec<_> = self.phones.iter().collect();
         let locked = match to {
@@ -1191,6 +1192,10 @@ impl Run {
         if !matches!(to, Move::Server { .. }) {
             self.read_until(i, &backup);
             self.allowed[i] = backup.allowed;
+        }
+        if matches!(to, Move::Archive) {
+            // Nothing is missing of what the user had seen by then.
+            self.passed[i].clear();
         }
         self.full[i] = false;
         self.expires[i] = false;
@@ -2403,7 +2408,8 @@ impl Run {
             let id = ConversationId::new(format!("dm/{}", copy.room));
             let is_gone = self.phones[i].view(&id).is_none();
             let unknown = !self.known_copies.contains(&copy.event);
-            if unknown && (is_gone || self.missed_copies.contains(&copy.event)) {
+            let missed = is_gone || self.missed_copies.contains(&copy.event);
+            if unknown && (missed || !self.can_read(i, &copy)) {
                 continue;
             }
             for phone in &self.phones {
@@ -2416,6 +2422,13 @@ impl Run {
                 assert!(found.is_err(), "the server still has {}", self.texts[&copy.message]);
             }
         }
+    }
+
+    /// Whether phone `i` has the key of a copy that is on the server.
+    fn can_read(&mut self, i: usize, copy: &Copy) -> bool {
+        let (client, room, event) = (self.phones[i].client(), copy.room.clone(), copy.event.clone());
+        let found = self.world.call(async move { client.event(&room, &event).await });
+        !found.is_ok_and(|event| event.encryption == EventEncryption::UnableToDecrypt)
     }
 
     /// The chat has what belongs to its state.

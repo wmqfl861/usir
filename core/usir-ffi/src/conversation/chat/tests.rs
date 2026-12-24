@@ -257,7 +257,9 @@ async fn what_the_two_say_shows_on_both_phones() {
     for (pane, outgoing) in [(&mut on_hers, true), (&mut on_his, false)] {
         two.until(pane.shows(&hi, is_gone)).await;
         let by = crate::api::conversation::RecalledBy::Sender;
-        let gone = pane.shows(&note.message_id, |_| true).await;
+        // The answer can say so a moment before the message does.
+        let is_recalled = |view: &MessageView| matches!(view.content, MessageContent::Recalled { .. });
+        let gone = pane.shows(&note.message_id, is_recalled).await;
         assert_eq!(
             (gone.content, gone.outgoing),
             (MessageContent::Recalled { by }, outgoing)

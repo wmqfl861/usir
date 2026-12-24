@@ -5,13 +5,13 @@
 
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use usir_dm::delivery::{MSG, OutgoingState};
 use usir_dm::engine::{ChatAlert, ChatState};
 use usir_dm::events::RECEIPT;
 use usir_types::archive::{Doubt, ImportSource, ModuleImported};
 use usir_types::matrix::{EventEncryption, MatrixGateway, RoomEvent, SyncItem};
-use usir_types::{Clock, ConversationId, EventId, RoomKeyId, Timestamp, UserId};
+use usir_types::{Clock, ConversationId, DeviceId, EventId, RoomKeyId, Timestamp, UserId};
 
 use crate::backup::{room_keys, take_room_keys};
 use crate::network::Call;
@@ -87,7 +87,6 @@ fn a_new_phone_shows_what_the_server_still_has() {
         let archived = world.archived(&alice, &chat);
         let doubts: Vec<_> = archived.iter().map(|message| message.marks().doubt).collect();
         assert_eq!(doubts, [Some(Doubt::HandedOver); 2]);
-
         // The user had another phone then: nothing of it is news, the peer
         // hears nothing of it, and nothing goes again.
         assert_eq!(world.unread(&alice, &chat), 0);
@@ -222,21 +221,36 @@ fn what_the_peer_sends_again_takes_the_place_of_what_nobody_vouched_for() {
     }
 }
 
-/// Bob's phone is offline while Alice reads what she wrote herself.
+/// Bob's phone is offline while Alice reads what she wrote herself, on a new
+/// phone or on one that she comes back to.
 #[test]
 fn what_nobody_has_seen_is_news_however_late_it_comes() {
-    let (mut world, alice, bob, chat) = talking();
-    world.send(&bob, &chat, "Where are you?").unwrap();
-    world.pass(MINUTE);
-    let alice = restored(&mut world, alice, &[]);
-    world.send(&alice, &chat, "I have a new phone").unwrap();
-    world.mark_read(&alice, &chat).unwrap();
-    bob.identity.devices_changed(&alice.user);
-    world.pass(MINUTE);
-    world.sync_all(&[&bob, &alice]);
-    let talk = [("bob", "Where are you?"), ("alice", "I have a new phone")];
-    assert_eq!(shown(&mut world, &alice, &chat), said(&talk));
-    assert_eq!(world.unread(&alice, &chat), 1);
+    for comes_back in [false, true] {
+        let (mut world, alice, bob, chat) = talking();
+        world.set_online(&bob, false);
+        world.send(&bob, &chat, "Where are you?").unwrap();
+        world.pass(MINUTE);
+        let mut alice = if comes_back {
+            alice
+        } else {
+            restored(&mut world, alice, &[])
+        };
+        world.send(&alice, &chat, "I had no network").unwrap();
+        world.mark_read(&alice, &chat).unwrap();
+        if comes_back {
+            let archive = alice.disk.copy();
+            alice = world.replace_phone(alice, archive, &[]);
+            world.sync(&alice);
+        }
+        bob.identity.devices_changed(&alice.user);
+        world.set_online(&bob, true);
+        world.pass(MINUTE);
+        world.sync_all(&[&bob, &alice]);
+        let shown = shown(&mut world, &alice, &chat);
+        let talk = [("bob", "Where are you?"), ("alice", "I had no network")];
+        assert_eq!(shown[shown.len() - 2..], said(&talk));
+        assert_eq!(world.unread(&alice, &chat), 1);
+    }
 }
 
 /// Alice takes another phone for a while. The first one has its archive still.
@@ -252,6 +266,8 @@ fn a_phone_that_the_user_comes_back_to_shows_what_it_missed() {
     world.send(&bob, &chat, "I see").unwrap();
     world.pass(MINUTE);
     world.sync_all(&[&alice, &bob, &alice, &bob]);
+    let left = world.clock.now();
+    world.pass(MINUTE);
 
     let alice = world.replace_phone(alice, archive, &[&bob]);
     world.sync(&alice);
@@ -259,6 +275,9 @@ fn a_phone_that_the_user_comes_back_to_shows_what_it_missed() {
     let known = [("alice", "Hello"), ("bob", "Hello Alice")];
     let missed = [("alice", "This is my other phone (?)"), ("bob", "I see (?)")];
     assert_eq!(shown(&mut world, &alice, &chat), said(&[known, missed].concat()));
+    let last = world.archived(&alice, &chat).pop().unwrap();
+    let active = alice.view(&chat).unwrap().last_activity;
+    assert!((last.timestamp..=left).contains(&active), "{active:?}");
     assert_eq!(world.unread(&alice, &chat), 0);
     assert_eq!(world.progress(&alice, &chat), []);
 }
@@ -272,7 +291,11 @@ fn what_is_from_before_shows_once_the_user_confirmed_the_peer() {
     world.restore_keys(&alice);
     world.pass(MINUTE);
     world.sync_all(&[&bob, &alice]);
-    for _ in 0..2 {
+    let now = world.clock.now();
+    for n in [1, 2] {
+        let made_up = forged(&chat, &bob.user, message("Hello Alice", n), now);
+        alice.network.make_up(&made_up);
+        world.run();
         assert_eq!(alice.view(&chat).unwrap().alerts, [ChatAlert::PeerUnconfirmed]);
         assert_eq!(shown(&mut world, &alice, &chat), []);
         assert_eq!(receipts(&alice), 0);
@@ -299,18 +322,51 @@ fn what_is_from_before_can_be_taken_back() {
     let [copy] = &world.copies(&alice, &chat, &own.id)[..] else {
         panic!("the server has one copy");
     };
+    world.sync(&bob);
+    world.send(&bob, &chat, "Good-bye").unwrap();
+    world.sync(&alice);
+    assert_eq!(world.unread(&alice, &chat), 1);
     world.recall(&alice, &chat, &own.id).unwrap();
     world.recall(&bob, &chat, &of_bob.id).unwrap();
     world.pass(MINUTE);
     world.sync_all(&[&bob, &alice, &bob, &alice]);
     for phone in [&alice, &bob] {
-        let nothing = said(&[("alice", RECALLED), ("bob", RECALLED)]);
-        assert_eq!(world.messages(phone, &chat), nothing);
-        assert_eq!(world.unread(phone, &chat), 0);
+        let left = said(&[("alice", RECALLED), ("bob", RECALLED), ("bob", "Good-bye")]);
+        assert_eq!(world.messages(phone, &chat), left);
     }
+    assert_eq!(world.unread(&alice, &chat), 1, "the last one");
     let (client, room, copy) = (bob.client(), room_of(&chat), copy.clone());
     assert!(world.call(async move { client.event(&room, &copy).await }).is_err());
     assert_eq!(world.copies(&alice, &chat, &own.id), []);
+}
+
+/// Bob's phone sends the message to the new phone as well, and then he takes
+/// it back. That copy opens only later.
+#[test]
+fn what_was_taken_back_is_no_news_when_it_comes_again() {
+    let (mut world, alice, bob, chat) = talking();
+    let message = world.send(&bob, &chat, "Where are you?").unwrap();
+    alice.network.hold(Call::SendToDevice);
+    world.sync(&alice);
+    let alice = restored(&mut world, alice, &[]);
+    world.restore_keys(&alice);
+    alice.network.hold_keys();
+    bob.identity.devices_changed(&alice.user);
+    world.pass(MINUTE);
+    // The server is slow to delete what it has.
+    bob.network.hold(Call::Redact);
+    world.recall(&bob, &chat, &message).unwrap();
+    world.sync(&alice);
+    let left = said(&[&EARLIER[..], &[("bob", RECALLED)]].concat());
+    assert_eq!(shown(&mut world, &alice, &chat), left);
+    // That key also says who wrote the one before. Only that counts: she has
+    // not seen it on this phone.
+    alice.network.bring_keys();
+    world.pass(MINUTE);
+    world.sync(&alice);
+    let left = said(&[("alice", "Hello (?)"), ("bob", "Hello Alice"), ("bob", RECALLED)]);
+    assert_eq!(shown(&mut world, &alice, &chat), left);
+    assert_eq!(world.unread(&alice, &chat), 1);
 }
 
 /// A message of `sender` that the server wrote itself, with a key that it put
@@ -362,6 +418,45 @@ fn messages_that_the_server_made_up_do_nothing() {
     assert_eq!(world.messages(&bob, &chat), talk);
 }
 
+/// Alice blocks Bob before the keys are there.
+#[test]
+fn what_a_blocked_account_wrote_before_shows_once_it_is_not_blocked() {
+    let (mut world, alice, bob, chat) = talking();
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    world.block(&alice, &bob.user).unwrap();
+    pages(&alice);
+    world.restore_keys(&alice);
+    let made_up = forged(&chat, &bob.user, message("Hello?", 1), world.clock.now());
+    alice.network.make_up(&made_up);
+    world.run();
+    world.restart(&mut alice);
+    world.pass(MINUTE);
+    world.sync(&alice);
+    assert_eq!((pages(&alice), shown(&mut world, &alice, &chat)), (0, vec![]));
+
+    world.unblock(&alice, &bob.user).unwrap();
+    assert_eq!(shown(&mut world, &alice, &chat), said(&EARLIER));
+    assert_eq!(world.unread(&alice, &chat), 0);
+}
+
+/// Nobody vouches for that either.
+#[test]
+fn who_wrote_a_message_can_take_it_back_whatever_the_server_says() {
+    let (mut world, alice, bob, chat) = talking();
+    let of_bob = world.archived(&bob, &chat).pop().expect("his message");
+    let alice = restored(&mut world, alice, &[&bob]);
+    let mut content = message("I hate you", 1);
+    content["org.usir.dm"]["id"] = json!(of_bob.id);
+    let made_up = forged(&chat, &alice.user, content, world.clock.now());
+    alice.network.make_up(&made_up);
+    world.run();
+    let as_hers = said(&[("alice", "I hate you (?)")]);
+    assert_eq!(shown(&mut world, &alice, &chat), as_hers);
+    world.recall(&bob, &chat, &of_bob.id).unwrap();
+    world.sync(&alice);
+    assert_eq!(world.messages(&alice, &chat), said(&[("bob", RECALLED)]));
+}
+
 #[test]
 fn messages_that_the_server_made_up_accept_no_request() {
     let mut world = World::new();
@@ -395,12 +490,27 @@ fn only_what_is_from_before_comes_without_a_phone_that_wrote_it() {
             .network
             .make_up(&forged(&chat, user, message(&n.to_string(), n), at));
     }
+    // Some name a phone that nobody vouches for, others are not encrypted.
+    let named = EventEncryption::Decrypted {
+        sender_device: Some(DeviceId::new("ANOTHER")),
+        sender_master_key: None,
+        room_key: RoomKeyId::new("made by the server"),
+    };
+    let others = [
+        (6, &bob.user, &named, false),
+        (7, &alice.user, &named, true),
+        (8, &bob.user, &EventEncryption::Plain, false),
+        (9, &alice.user, &EventEncryption::Plain, false),
+    ];
+    for (n, user, encryption, _) in others {
+        let mut item = forged(&chat, user, message(&n.to_string(), n), found);
+        if let SyncItem::Timeline(event) = &mut item {
+            event.encryption = encryption.clone();
+        }
+        alice.network.make_up(&item);
+    }
     world.run();
-    let expected = all
-        .iter()
-        .filter(|(.., comes)| *comes)
-        .map(|(n, ..)| format!("{n} (?)"));
-    let expected: Vec<_> = expected.collect();
+    let expected = ["1 (?)", "2 (?)", "7 (?)"];
     let bodies = |world: &mut World| -> Vec<String> {
         let shown = shown(world, &alice, &chat).into_iter();
         shown.map(|(_, body)| body).collect()
@@ -408,7 +518,9 @@ fn only_what_is_from_before_comes_without_a_phone_that_wrote_it() {
     assert_eq!(bodies(&mut world), expected);
     // The server has nothing of then any more, whatever it says.
     world.pass(3 * DAY + MINUTE);
-    alice.network.make_up(&forged(&chat, &bob.user, message("6", 6), found));
+    alice
+        .network
+        .make_up(&forged(&chat, &bob.user, message("10", 10), found));
     world.run();
     assert_eq!(bodies(&mut world), expected);
 }
@@ -443,24 +555,52 @@ fn a_backup_that_comes_later_says_who_wrote_the_messages() {
     }
 }
 
-/// The key backup opens what was written after the backup file.
+/// The key backup opens what was written after the backup file. The phone that
+/// wrote the file may have got the chat from the server itself.
 #[test]
 fn what_is_later_than_a_backup_file_comes_from_the_server() {
+    for is_third in [false, true] {
+        let (mut world, mut alice, bob, chat) = talking();
+        if is_third {
+            alice = restored(&mut world, alice, &[&bob]);
+            world.restore_keys(&alice);
+            world.pass(60 * MINUTE);
+            world.sync_all(&[&alice, &bob]);
+        }
+        let known = shown(&mut world, &alice, &chat);
+        assert_eq!(known.len(), 2);
+        let rows = world.backup(&alice);
+        world.send(&alice, &chat, "One more").unwrap();
+        world.sync(&bob);
+        world.pass(SECOND);
+        world.send(&bob, &chat, "And another").unwrap();
+        world.pass(MINUTE);
+        world.sync_all(&[&alice, &bob]);
+        let mut alice = world.blank_phone(alice, &[&bob]);
+        world.import(&mut alice, &rows, ImportSource::File);
+        world.sync(&alice);
+        assert_eq!(shown(&mut world, &alice, &chat), known);
+        world.restore_keys(&alice);
+        let more = said(&[("alice", "One more (?)"), ("bob", "And another (?)")]);
+        assert_eq!(shown(&mut world, &alice, &chat), [known, more].concat());
+        assert_eq!(world.progress(&alice, &chat), []);
+    }
+}
+
+/// It was new when the old phone wrote the file, and is from before on the
+/// next one. Nobody has to ask for it any more.
+#[test]
+fn what_waited_for_its_key_on_the_old_phone_does_not_wait_on_the_new_one() {
     let (mut world, alice, bob, chat) = talking();
-    let rows = world.backup(&alice);
-    world.send(&alice, &chat, "One more").unwrap();
-    world.sync(&bob);
-    world.pass(SECOND);
-    world.send(&bob, &chat, "And another").unwrap();
-    world.pass(MINUTE);
-    world.sync_all(&[&alice, &bob]);
-    let mut alice = world.blank_phone(alice, &[&bob]);
-    world.import(&mut alice, &rows, ImportSource::File);
+    alice.network.hold_keys();
+    world.send(&bob, &chat, "One more").unwrap();
     world.sync(&alice);
-    let known = [("alice", "Hello"), ("bob", "Hello Alice")];
-    assert_eq!(shown(&mut world, &alice, &chat), said(&known));
-    world.restore_keys(&alice);
-    let more = [("alice", "One more (?)"), ("bob", "And another (?)")];
-    assert_eq!(shown(&mut world, &alice, &chat), said(&[known, more].concat()));
-    assert_eq!(world.progress(&alice, &chat), []);
+    assert_eq!(world.kept(&alice, "later/").len(), 1);
+    let rows = world.backup(&alice);
+    let mut alice = restored(&mut world, alice, &[&bob]);
+    alice.network.take_calls();
+    world.import(&mut alice, &rows, ImportSource::File);
+    let asked = alice.network.take_calls().into_iter();
+    assert_eq!(asked.filter(|call| *call == Call::Event).count(), 1);
+    assert_eq!(world.kept(&alice, "later/"), Vec::<String>::new());
 }

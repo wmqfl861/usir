@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use usir_types::archive::{
-    ArchiveRow, ConversationRecord, ImportSource, ModuleImport, ModuleImported, Mutation, Window,
+    ArchiveRow, ConversationRecord, ImportSource, MessageRecord, ModuleImport, ModuleImported, Mutation, Window,
 };
 use usir_types::matrix::TimelineGap;
 use usir_types::{Archive, Clock, ConversationId, MessageId, Result, Timestamp, UserId};
@@ -44,7 +44,7 @@ use super::messages::Later;
 use super::peers::Known;
 use super::rooms::Leaving;
 use super::state::{Core, Entry, keys_where};
-use crate::chat::{Chat, ChatState, Past};
+use crate::chat::{Chat, ChatState, Past, Place};
 use crate::delivery::{Delivery, OutgoingState, OutgoingStatus, Path, RECORD_MODULE, Saved};
 
 /// How many of the last messages say whether the user has gone on with a chat:
@@ -295,7 +295,8 @@ impl Import<'_> {
         let ours = ours.filter(|ours| !is_bare(ours));
         let chat = match (ours.map(|ours| Chat::from_record(&ours)), Chat::from_record(&theirs)) {
             (Some(Some(ours)), Some(theirs)) if ours.is_with_another(&theirs) => return Ok(None),
-            (Some(Some(mut ours)), Some(theirs)) => {
+            (Some(Some(mut ours)), Some(mut theirs)) => {
+                self.leave_out_what_was_read(&ours, &mut theirs).await?;
                 ours.take_in(theirs);
                 if ours.past.is_some() {
                     self.catch_up(&mut ours).await?;
@@ -321,6 +322,19 @@ impl Import<'_> {
         self.chats.push(chat.to_record());
         let delivery = self.delivery_of(&theirs.id).await?.as_ref().filter(|_| is_active);
         Ok(Some(delivery.map_or(0, |delivery| delivery.waiting_for_user() as u64)))
+    }
+
+    /// What came late to the other phone is not unread any more once the user
+    /// has seen it on this one.
+    async fn leave_out_what_was_read(&self, ours: &Chat, theirs: &mut Chat) -> Result<()> {
+        for late in theirs.came_late.keys().cloned().collect::<Vec<_>>() {
+            let here = self.archive.message(&ours.id(), &late).await?;
+            let is_read = |here: MessageRecord| ours.has_read(&Place::of(&here));
+            if here.is_some_and(is_read) {
+                theirs.came_late.remove(&late);
+            }
+        }
+        Ok(())
     }
 
     /// Has the engine look back at a chat that this phone had not, or not
