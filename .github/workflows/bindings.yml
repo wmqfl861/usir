@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Pipeline for the app and the core library together. Called from ci.yml for a
+# change to either side, because most changes of the C1 interface come from the
+# core library's work packages. What only the app can break is in app.yml, and
+# what only the core library can break in core.yml.
+#
+#   core library  the bindings generated again (tools/gen_ffi.sh) must equal
+#                 the committed ones; then the app's scenarios with the core
+#                 library built for Linux (app/test/host_core/). app.yml runs
+#                 the same scenarios on the mock core
+#
+# Flutter comes from tools/ci/install-flutter.sh, the Rust of
+# core/rust-toolchain.toml from rustup. Caches are written only on main.
+
+name: bindings
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
+  FRB_CODEGEN_VERSION: "2.13.0"
+  CARGO_EXPAND_VERSION: "1.0.130"
+
+jobs:
+  core-library:
+    name: the app with the core library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: tools/ci/runner-info.sh
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/flutter
+          key: flutter-${{ hashFiles('app/.flutter-version', 'tools/ci/install-flutter.sh') }}
+      - name: toolchains
+        run: |
+          (cd core && rustup toolchain install && rustc -vV)
+          tools/ci/install-flutter.sh
+      - name: system libraries
+        # SQLCipher links the system libcrypto on Linux.
+        run: dpkg -s libssl-dev pkg-config >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config)
+      - id: tools-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+            ~/.cargo/bin/cargo-expand
+          key: frb-${{ env.FRB_CODEGEN_VERSION }}-expand-${{ env.CARGO_EXPAND_VERSION }}-${{ hashFiles('core/rust-toolchain.toml') }}
+      - name: install the code generators
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        working-directory: core
+        # --locked builds them with the versions and checksums of their own
+        # lock files.
+        run: |
+          cargo install flutter_rust_bridge_codegen --version "$FRB_CODEGEN_VERSION" --locked
+          cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.tools-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+            ~/.cargo/bin/cargo-expand
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: bindings-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: bindings-${{ hashFiles('core/rust-toolchain.toml') }}-
+      - name: bindings are up to date
+        run: tools/gen_ffi.sh --check
+      - name: core library for Linux
+        working-directory: core
+        run: cargo build -p usir-ffi --locked
+      - name: scenarios with the core library
+        # By their directory: with --tags Flutter compiles every other test as well.
+        working-directory: app
+        run: flutter test test/host_core
+      - name: prune target
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: tools/ci/prune_cargo_target.py core/target
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

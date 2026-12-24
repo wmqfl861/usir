@@ -71,7 +71,7 @@ flutter run --release -t lib/main_measure.dart --dart-define=USIR_MEASURE_SERVER
 ../tools/gen_l10n.sh                     # 改了 ARB 文件之后重新生成文案类，一起提交
 flutter test --exclude-tags host-core    # 对着 Mock 核心
 flutter test --update-goldens test/features/<功能>   # 重新画截图，只在 Linux 上，逐张看过再提交
-(cd ../core && cargo build -p usir-ffi) && flutter test --tags host-core   # 对着本机版的核心库
+(cd ../core && cargo build -p usir-ffi) && flutter test test/host_core   # 对着本机版的核心库
 ../tests/e2e/wp7/app.sh                  # 整个 App 对着本机版的核心库和开发环境的服务器，先跑 ../tools/dev/env.sh up
 flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
 flutter build apk --release --target-platform android-arm64 --dart-define=USIR_WEBSITE=true   # 官网版，见下面

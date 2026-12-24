@@ -139,6 +139,11 @@ class MockConversation with MockOpaque implements Conversation {
     );
   }
 
+  /// The private chat has started with [note], which the user has read in its
+  /// request ([MockChatsApi]).
+  void beginWith(MessageView note) =>
+      _edit(() => _insert(_placeFor(note.sentAtMs), _item(note)));
+
   /// Something happened in the conversation, just now.
   void insertNote(String id, TimelineNote note) => _edit(
     () => _insert(

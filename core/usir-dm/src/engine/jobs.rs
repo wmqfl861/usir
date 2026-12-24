@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use usir_types::identity::IdentityCheck;
 use usir_types::matrix::{
-    DeviceInfo, DeviceTarget, GapPage, MatrixGateway, Membership, RoomEvent, TimelineGap, ToDeviceReport,
+    DeviceInfo, DeviceTarget, GapPage, MatrixGateway, Member, Membership, RoomEvent, TimelineGap, ToDeviceReport,
     codes as matrix_codes,
 };
 use usir_types::signaling::{SignalBody, Signaling};
@@ -62,8 +62,9 @@ pub(super) enum Finding {
     /// device that sent this request.
     Requester {
         request: Box<Waiting>,
-        /// The request names a community, and both accounts are in it.
-        shares_community: bool,
+        /// The sender in the community that the request names, when both
+        /// accounts are in it.
+        member: Option<Member>,
     },
     /// `Task::Accept`: this account is in the room.
     Joined(RoomId),
@@ -212,41 +213,41 @@ impl Remote {
                     "the identity of the sender does not vouch for the device",
                 ));
             }
-            let shares_community = match &waiting.request.source {
-                Some(community) => match self.is_shared(community, [&me, &sender]).await {
+            let member = match &waiting.request.source {
+                Some(community) => match self.member_beside(&me, community, &sender).await {
                     // This account is not in it, for example.
-                    Err(error) if !error.is_retryable() => false,
+                    Err(error) if !error.is_retryable() => None,
                     found => found?,
                 },
-                None => false,
+                None => None,
             };
             Ok(Finding::Requester {
                 request: Box::new(waiting.clone()),
-                shares_community,
+                member,
             })
         })
         .await
     }
 
-    /// Whether both accounts, this one and another, are in `community`, a
-    /// space that an account of the named server created. Can also fail when
-    /// this one is not in it. Nobody but the server of this account is asked,
-    /// and it only when it left something out of the member list.
-    async fn is_shared(&self, community: &CommunityRef, both: [&UserId; 2]) -> Result<bool> {
+    /// `user` as a member of `community`, a space that an account of the named
+    /// server created, when `me`, this account, is in it as well. Can also
+    /// fail when this one is not. Nobody but the server of this account is
+    /// asked, and it only when it left something out of the member list.
+    async fn member_beside(&self, me: &UserId, community: &CommunityRef, user: &UserId) -> Result<Option<Member>> {
         let space = &community.space_id;
         let created = self.matrix.room_creation(space).await?.is_some_and(|creation| {
             let server = creation.creator.server_name();
             server == Some(&community.server_name) && creation.content["type"] == "m.space"
         });
         if !created {
-            return Ok(false);
+            return Ok(None);
         }
-        let members = self.matrix.complete_members(space).await?;
-        let is_in = |user: &UserId| {
-            let mut joined = members.iter().filter(|member| member.membership == Membership::Join);
-            joined.any(|member| member.user_id == *user)
-        };
-        Ok(both.into_iter().all(is_in))
+        let mut members = self.matrix.complete_members(space).await?;
+        members.retain(|member| member.membership == Membership::Join);
+        if !members.iter().any(|member| member.user_id == *me) {
+            return Ok(None);
+        }
+        Ok(members.into_iter().find(|member| member.user_id == *user))
     }
 
     /// Checks `peer` again.

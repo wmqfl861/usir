@@ -13,7 +13,9 @@ from tests import contracts
 from usir_synapse import UsirModule
 from usir_synapse.common import constants, registry
 from usir_synapse.common.error_codes import ERROR_CODES
+from usir_synapse.common.ratelimit import AddressRateLimiter, Limit, RateLimitedError
 from usir_synapse.common.router import Group, router_for
+from usir_synapse.common.state import MemoryStateStore
 from usir_synapse.common.testing import FakeAdminApi, FakeModuleApi, FakeRequest, resolve
 from usir_synapse_dev import module as dev
 from usir_synapse_dev.module import (
@@ -137,6 +139,34 @@ def test_the_dm_rules_at_start_up() -> None:
     for bad in ({"rooms": 1}, {"rooms": "yes"}, {"third": True}, [], {"rooms": None}):
         with pytest.raises(ValueError):
             DevLoginModule.parse_config({"dm_rules": bad})
+
+
+def test_the_limits_by_address_can_be_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Puts the method back after the test: the switch holds for the whole process.
+    monkeypatch.setattr(AddressRateLimiter, "check", AddressRateLimiter.check)
+    limiter = AddressRateLimiter(MemoryStateStore(), lambda: 0)
+
+    def load(config: dict[str, Any]) -> None:
+        DevLoginModule(DevLoginModule.parse_config(config), FakeModuleApi())  # type: ignore[arg-type]
+
+    def ask(who: str) -> None:
+        resolve(limiter.check("dev", who, Limit(per_second=1, burst=1)))
+
+    for config in ({}, {"address_limits": True}):
+        load(config)
+    callers = ("192.0.2.1", "2001:db8::1", "@alice:hs1.usir.test")
+    for who in callers:
+        ask(who)
+        with pytest.raises(RateLimitedError):
+            ask(who)
+    load({"address_limits": False})
+    ask(callers[0])
+    ask(callers[1])
+    with pytest.raises(RateLimitedError):
+        ask(callers[2])  # An account: some limits count those with the same limiter.
+    for bad in (0, "no", None):
+        with pytest.raises(ValueError):
+            DevLoginModule.parse_config({"address_limits": bad})
 
 
 def dm_rules_call(

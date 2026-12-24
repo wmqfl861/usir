@@ -4,7 +4,7 @@
 //!
 //! [`MatrixClient`] implements [`usir_types::MatrixGateway`],
 //! [`usir_types::CryptoGateway`] and [`usir_types::Pushers`] with matrix-sdk
-//! 0.20. This is the only crate that may depend on matrix-sdk, ruma or
+//! 0.21. This is the only crate that may depend on matrix-sdk, ruma or
 //! vodozemac (`tools/ci/core_deps.py`), so an SDK upgrade touches nothing
 //! else. No SDK type appears in its public interface; event contents are JSON.
 //!

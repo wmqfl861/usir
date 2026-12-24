@@ -34,7 +34,9 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: python -m pytest
+      # Most of the time goes to the tests that start a real Synapse, one after the other in
+      # each file. The files are shared out among the processors.
+      - run: python -m pytest -n auto --dist loadfile
 
   devserver:
     name: devserver

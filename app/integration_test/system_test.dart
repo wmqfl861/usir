@@ -2,7 +2,8 @@
 
 // What the phone does for the app's pages, on the phone's own system: links
 // that open the app, the browser, the list of recent apps, screenshots, the
-// screen lock, files, pictures, the camera, voice messages and the network.
+// screen lock, files, pictures, the camera, voice messages, pushes and the
+// network.
 // tests/e2e/wp9/android_system.sh runs it and does what a user does. It waits
 // for the lines that this test prints,
 //
@@ -23,9 +24,11 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
 import 'package:usir_app/core_api/generated/api/selfcheck.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/platform/data_directory.dart';
 import 'package:usir_app/platform/network.dart';
 import 'package:usir_app/platform/phone_services.dart';
+import 'package:usir_app/platform/push.dart';
 import 'package:usir_app/shell/code_camera.dart';
 import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/voice.dart';
@@ -297,6 +300,32 @@ void main() {
     await system.copySecret('12 words');
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     expect(data?.text, '12 words');
+  });
+
+  phoneTest('pushes', (tester) async {
+    final core = MockUsirApp(
+      session: const SessionState(
+        phase: SessionPhase.signedIn,
+        userId: '@a:usir.test',
+      ),
+    );
+    final push = PhonePush(core);
+    // Before Android 13 nobody asks.
+    await user('allow-notices');
+    expect(push.problem.value, isNot(NoticeProblem.notAllowed));
+
+    // While the app is in front the core library decides.
+    core.pushApi.onScreen.add('!seen:usir.test');
+    await user('push-seen');
+    expect(core.pushApi.signals, [('!seen:usir.test', r'$1')]);
+    await user('push-other');
+    expect(core.pushApi.signals.last, ('!other:usir.test', r'$2'));
+
+    // Nothing of what comes behind the app's back goes through Dart.
+    await user('push-behind-and-tap');
+    expect(core.pushApi.signals, hasLength(2));
+    expect(await push.tapped.first, '!behind:usir.test');
+    push.dispose();
   });
 
   phoneTest('the network', (tester) async {

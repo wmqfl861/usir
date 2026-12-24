@@ -11,7 +11,7 @@ use usir_types::{ConversationId, ErrorKind, RoomId, UserId, UsirError};
 use super::recalls::TakenBack;
 use super::state::{Core, Kept, keys_where};
 use super::tasks::Task;
-use crate::chat::{Change, Chat, ChatState, has_extra, has_left};
+use crate::chat::{Change, Chat, ChatRequest, ChatState, has_extra, has_left};
 use crate::events::{POLICY, RECALL, RECEIPT, REQUEST};
 
 /// A room this account still has to leave.
@@ -257,7 +257,7 @@ impl Core {
             chat.record_due = true;
             self.tasks.schedule(Task::WriteRecord(id.clone()), now);
         }
-        chat.request = None;
+        let request = chat.request.take();
         chat.requested.clear();
         chat.last_activity = now;
         let peer = chat.peer.clone();
@@ -270,6 +270,14 @@ impl Core {
             self.tell_settings(id);
         }
         self.open_line(id);
+        if let Some(ChatRequest {
+            note: Some(note), at, ..
+        }) = request
+        {
+            // Only the account that got the request can have accepted it.
+            let own = before != ChatState::Incoming;
+            self.deliver(id, |line, _| line.begin(&note, own, at));
+        }
         self.take_up_later(id);
     }
 

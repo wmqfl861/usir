@@ -40,6 +40,10 @@ usir-update.workspace = true
 # usir-core.
 usir-community.workspace = true
 usir-security.workspace = true
+# What the private chats show, which is all in the archive, and what the calls
+# of their engine take.
+usir-dm.workspace = true
+serde_json.workspace = true
 zeroize.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
 flutter_rust_bridge.workspace = true

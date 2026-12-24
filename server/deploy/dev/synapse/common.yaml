@@ -58,7 +58,10 @@ suppress_key_server_warning: true
 modules:
   # Development login: POST /_usir/client/v1/auth/dev/login. Never in a release image.
   - module: usir_synapse_dev.DevLoginModule
-    config: {}
+    config:
+      # Every request from the host comes from the same address. With the limits by
+      # address the tests of a login with a key wait for each other, 2 s for each.
+      address_limits: false  # @limits=loose@
   # The U社 module with all nine sub-packages. It calls the Synapse admin API on the
   # local listener as the service account @usir-service.
   - module: usir_synapse.UsirModule

@@ -5,6 +5,7 @@
 // mock core instead.
 
 import 'dart:async' show unawaited;
+import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
@@ -16,6 +17,7 @@ import 'core_api/library.dart';
 import 'platform/data_directory.dart';
 import 'platform/network.dart';
 import 'platform/phone_services.dart';
+import 'platform/push.dart';
 import 'platform/updates.dart';
 import 'shell/languages.dart';
 import 'shell/start_up.dart';
@@ -35,6 +37,7 @@ void main() {
     StartUp(
       open: () async {
         final core = await openCore();
+        openPush(core);
         if (isFromWebsite) unawaited(AppUpdates.start(core));
         return core;
       },
@@ -66,3 +69,8 @@ Future<UsirApp> openCore() async {
   phoneNetwork().listen((network) => core.setNetwork(network: network));
   return core;
 }
+
+/// Has pushes come to [core]; null where that cannot be yet: on iOS it comes
+/// with the developer account.
+PhonePush? openPush(UsirApp core) =>
+    Platform.isAndroid ? PhonePush(core) : null;

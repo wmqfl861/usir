@@ -45,18 +45,26 @@ App 没有打开时，手机也问得到核心库推送说的是什么消息了�
 
 - `core/usir-notify`：取回消息，对照房间的规则看发的人可不可信。怎样都有答案，读不到时说停在哪一步。
 - iOS：通知扩展在 `app/ios/NotificationService/`。核心库自成一个框架 `UsirCore`，App 和扩展用同一份。
-- Android：`app/rust_builder/android/` 的 `Notices.kt`，不经过 Flutter；收推送的后台服务以后调用它。
-- 测试：`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再用一条广播代替推送，每次手机编译都跑。iOS 的扩展在模拟器上手动试过一次，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
+- Android：`app/rust_builder/android/` 的 `Notices.kt`，不经过 Flutter；收推送的代码调用它。
+- 测试：`tests/e2e/wp9/android_notice.sh` 在模拟器上结束 App，再有一条推送来，每次手机编译都跑。iOS 的扩展在模拟器上手动试过一次，在自己的进程里问得到核心库；系统收到推送时叫不叫得起它，要有苹果的开发者账号才能测。
 
 安卓的提醒走哪条路定下来了：先谷歌，再 UnifiedPush，都没有就由 App 自己保持连接，见 [ADR 0027](../adr/0027-push-on-android.md)。三条都在模拟器上试过。谷歌那一路也走加密的网页推送，不用 Firebase，谷歌看不到是哪个房间的哪条消息。国内各牌子的手机要在真机上量。
 
-推送怎样登记也定下来了，App 登记推送的接口有了，也接上了登录（#430）。手机上拿推送地址、收推送的原生代码还没有。
+推送怎样登记也定下来了，App 登记推送的接口有了，也接上了登录（#430）。
 
 - 约定是 [`contracts/events/push/README.md`](../../contracts/events/push/README.md)：安卓和苹果各写什么，手机收到什么。用 UnifiedPush 的手机一律经过项目方的网关；用户的推送服务不在网关的名单上时，登记当场报错，好告诉用户。
 - `core/usir-notify/src/webpush.rs`：安卓收推送用的密钥由核心库生成、保管，推送也由它解开，Kotlin 和 Dart 拿不到密钥。
 - `core/usir-notify/src/push.rs`：由手机给的推送标识写出登记，一台设备只留一条。谁登录就替谁登记，换手机时等接管完成；退出以后密钥就删掉。服务器连不上就过一阵再试，网络恢复时马上试；登记好以后每天核对一次，因为网关说手机不在了，服务器就会删掉登记。
 - 界面和原生代码用 C1 的 `PushApi`，假的在 `app/lib/core_api/mock/mock_push.dart`。真的能登记、取消、看登记到哪一步；App 开着时来的推送要不要显示、点了提醒去哪个会话，等 WP3 的同步和 WP5、WP6 的列表。
 - 测试：`core/usir-notify/tests/push.rs` 用假服务器，`tests/devserver.rs` 在开发服务器上从登记一直到推送到达网关的替身。
+
+安卓手机收得到推送了。登录以后，App 向谷歌服务或 UnifiedPush 的分发应用要一个地址，交给服务器登记；推送来了显示一条通知，点了打开 App。App 被系统结束以后也收得到，大多不到两秒，数字在 ADR 0027 的“试验”里。
+
+- 原生的一半在 `app/android/` 的 `org.usir.app.push`。`GooglePush` 和 `UnifiedPush` 要地址，只用系统的广播和一次服务调用，没有用两边的组件。`Arrival` 收推送，不启动 Flutter：核心库解开推送，App 在前台就交给 App，不在就去读那条消息，再由 `MessageNotice` 显示通知。
+- Dart 的一半是 `app/lib/platform/push.dart` 的 `PhonePush`。有账号在用、用户也准许显示通知，才去要地址；退出登录或用户不准了，就撤销。给页面用的有：点了通知要去的房间（`tapped`），为什么收不到（`problem`），手机上有哪几条路、用户选了哪条（`ways`、`choose`）。
+- 通知现在只说有新消息，新的一条顶掉旧的。写上会话名、按会话分开，要等核心库说得出房间的规则和会话（WP3、WP5、WP6）。App 在前台时要不要显示也由核心库说（`PushApi.received`），它说得出之前一律显示。
+- 别的 App 也能往这里发假的推送。不是用这个账号登记的公钥加密的，都打不开，丢掉，不显示通知。
+- 测试：`tests/e2e/wp9/android_notice.sh` 在 App 结束以后送一条推送来，`android_system.sh` 有几步在 App 开着时送；推送由调试包里的替身照网关的样子加密。`app/test/platform/push_test.dart` 是 Dart 的一半。谷歌和 UnifiedPush 真的送来的，只在模拟器上手动试过，流水线里不连它们。
 
 App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServices`（见下面），`UsirApp` 也知道手机用的是哪种网络了。Dart 的一半在 `app/lib/platform/` 的 `phone_services.dart` 和 `network.dart`，原生的一半在两个平台的 `SystemChannel`、`Links`、`FileDialogs`、`NetworkChannel`，另有 Android 的 `OwnerDialog.kt` 和 iOS 的 `ScreenCover.swift`。
 
@@ -85,7 +93,7 @@ App 的页面要用的手机功能有了，就是和 WP7 商定的 `SystemServic
 ## 下一步
 
 1. iOS 进后台时向系统要几秒，等核心库把数据写完再挂起，否则系统会结束 App（ADR 0018 的“影响”）。
-2. 安卓手机收推送的那一半：向谷歌服务和 UnifiedPush 的分发应用登记，收到以后问核心库是什么消息，显示通知。写好以后在模拟器上补量“App 被系统结束以后收不收得到”。再做 App 自己保持连接。
+2. App 自己保持连接（ADR 0027 的第三条路），和打开它时带用户做的两步：移出电池优化，打开手机牌子自己的自启动和后台设置。
 3. 测量 App 的另外两页：推送到达，直连。用固定的测试签名编安装包，发到测试者手里，在国内的安卓手机上量三条路，写验证报告 12。
 4. 相机和录音在真机上试：iPhone 的模拟器没有相机，模拟器的麦克风里只有静音。
 5. 安卓安装包的发布：给安装包和版本清单签名的流水线，先跑 `tools/gen_constants.py --release`，还有占位的常量就不发；清单不签将来的时间。`contracts/constants.yaml` 里还差两个常量（安装包的证书指纹、苹果的 Team ID）。WP10 的官网下载页（#638）等着用，不急。

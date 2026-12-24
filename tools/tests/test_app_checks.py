@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from app_checks import check_ffi_calls, check_l10n, placeholders
+from app_checks import check_ffi_calls, check_host_core, check_l10n, placeholders
 
 
 def write(root: Path, path: str, text: str) -> None:
@@ -100,3 +100,13 @@ def test_a_feature_needs_both_languages(tmp_path: Path) -> None:
 def test_the_repository_passes() -> None:
     assert check_ffi_calls() == []
     assert check_l10n() == []
+
+
+def test_the_tests_with_the_core_library_are_in_one_place(tmp_path: Path) -> None:
+    tagged = "@Tags(['host-core'])\nlibrary;\n"
+    write(tmp_path, "app/test/host_core/push_test.dart", tagged)
+    write(tmp_path, "app/test/messages/chat_test.dart", "void main() {}\n")
+    assert check_host_core(tmp_path) == []
+    write(tmp_path, "app/test/messages/real_test.dart", tagged)
+    errors = check_host_core(tmp_path)
+    assert len(errors) == 1 and errors[0].startswith("app/test/messages/real_test.dart: ")
