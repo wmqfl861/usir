@@ -467,6 +467,8 @@ paths:
     owner: wp4
   - pattern: app/test/mock_core/mock_push*
     owner: wp9
+  - pattern: app/test/mock_core/mock_updates*
+    owner: wp9
   - pattern: app/test/host_core/
     owner: wp3
   - pattern: app/test/host_core/shell_test.dart
@@ -655,6 +657,8 @@ paths:
     owner: wp5
   - pattern: docs/threat-models/wp6-*
     owner: wp6
+  - pattern: docs/threat-models/wp9-*
+    owner: wp9
   - pattern: docs/threat-models/wp10-*
     owner: wp10
 

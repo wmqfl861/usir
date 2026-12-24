@@ -430,7 +430,7 @@ def test_everything_that_is_signed_is_shown(owner: Owner) -> None:
         assert text in shown
     # As text, not as HTML.
     assert "[zh-Hans]\n修好了<b>两处</b>错误\n更省电" in shown and 'surprise\t{"<i>b</i>":[1,"二"]}' in shown
-    assert "要求的安卓系统（API 级别）\t26" in shown
+    assert "最低的安卓系统，按 API 级别（min_sdk）\t26" in shown
 
     key = {"v": 1, "ctx": "usir:release-key-rotation:v1", "public_key": "A" * 43, "ts": 1798000000000}
     shown = owner.paste(json.dumps(key))

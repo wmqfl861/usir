@@ -168,6 +168,7 @@ pipelines:
     # The website's tests of the signed releases that it offers (WP10).
     - contracts/testvectors/signing/
     - contracts/testvectors/server-release/
+    - contracts/testvectors/android-release/
     - contracts/formats/android-release.schema.json
     # The back end's tests of the evidence in reports and of its log (WP10).
     - contracts/testvectors/report/

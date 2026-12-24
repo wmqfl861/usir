@@ -108,6 +108,15 @@ describe("the list", () => {
     expect(read(text).versionName).toBe("1.2.0");
   });
 
+  it("is no longer than the app reads", () => {
+    const padded = (bytes: number) => {
+      const text = signed(first);
+      return text + " ".repeat(bytes - Buffer.byteLength(text));
+    };
+    expect(read(padded(64 * 1024)).versionCode).toBe(12);
+    expect(() => read(padded(64 * 1024 + 1))).toThrow("64 KiB");
+  });
+
   it.each<[string, object]>([
     ["v is not 1", { v: 2 }],
     ["version_code", { version_code: 0 }],

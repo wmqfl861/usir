@@ -776,6 +776,12 @@
       "error": "bad_field"
     },
     {
+      "id": "another-language-blank",
+      "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
+      "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"ja\":\" \",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"bhPnRWsnN3zT59Yefkz7i2nhyV0UY51gKrnggLydwBznNBcehJSNxSZxxQlLcQcZ3ob3IeK_Rx7ZWlgd1U6eCQ\",\"size\":73400320,\"ts\":1799150400000,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",
+      "error": "bad_field"
+    },
+    {
       "id": "time-missing",
       "trusted": "OuT2Un7qwddnojcvRAUy5toZ6Js29V9HcmbEmiKYaFI",
       "text": "{\"ctx\":\"usir:android-release:v1\",\"min_version_code\":3,\"notes\":{\"en\":\"Several fixes\\nMore emoji\",\"zh-Hans\":\"修好了几个问题\\n表情更多了\"},\"sha256\":\"f684075d3225b662ccea67fbaa8efc68e9a97b58c69da09e6a6d101f5ea85570\",\"sig\":\"JDFaZ7EigPHnhyfwDvY-WaKIW3JVAkuHAQ8NMou0DE-plmgqWQMnhW1eyUr_h3YcGGL50QkgyeZKe7pMNYJpAg\",\"size\":73400320,\"url\":\"https://usir.example/android/usir-1.2.0.apk\",\"v\":1,\"version_code\":12,\"version_name\":\"1.2.0\"}",

@@ -34,6 +34,7 @@ BEYOND_THE_SCHEMA = {
     "address-with-a-fragment",
     "address-without-a-host",
     "notes-blank",
+    "another-language-blank",
 }
 
 

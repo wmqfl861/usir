@@ -10,7 +10,7 @@
 | `sha256`、`size` | 安装包的 SHA-256（十六进制）和字节数 |
 | `min_version_code` | 最低可用版本，低于它的 App 必须更新；不大于 `version_code` |
 | `min_sdk` | 可选。这个安装包最低要什么安卓系统，写 API 级别，例如安卓 8.0 是 26。系统更旧的手机，App 说明装不了，不下载 |
-| `notes` | 更新说明，纯文字，一行一条，键是语言标签。`zh-Hans` 和 `en` 必须有，别的语言可选；App 没有用户的语言时用 `en` |
+| `notes` | 更新说明，纯文字，一行一条，键是语言标签。`zh-Hans` 和 `en` 必须有，别的语言可选，写了的每一条都不能是空的，最多 4000 字；App 没有用户的语言时用 `en` |
 | `ts` | 发布时间。App 手上有一份更晚的清单时，不换成更早的，见“App 怎样用” |
 | `next_keys` | 可选。更换过发布密钥时带上，见下 |
 | `sig` | 用项目方现在的发布密钥签名 |
@@ -27,7 +27,7 @@
 
 ## 发布密钥
 
-公钥是 `contracts/constants.yaml` 的 `android_release_key`（不带填充的 base64url，密钥有了再加），App 和官网的构建都读它。
+公钥是 `contracts/constants.yaml` 的 `android_release_key`（不带填充的 base64url；现在是占位的，正式编译之前要换成真的），App 和官网的构建都读它。
 
 更换密钥以后，清单马上改用新密钥签，并且从此一直带着 `next_keys`：按先后放每一次更换，每一项写着新的公钥，由它的前一把密钥签名，`ctx` 是 `usir:release-key-rotation:v1`，最多 16 项。App 这样找到签清单的公钥：
 

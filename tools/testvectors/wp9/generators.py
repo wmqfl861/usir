@@ -230,6 +230,7 @@ def read_cases() -> list[dict[str, Any]]:
         ("notes-only-in-chinese", "a", signed_by("a", notes=without("en", own_notes))),
         ("notes-blank", "a", signed_by("a", notes={**own_notes, "en": "\n"})),
         ("notes-too-long", "a", signed_by("a", notes={**own_notes, "en": "x" * 4001})),
+        ("another-language-blank", "a", signed_by("a", notes={**own_notes, "ja": " "})),
         ("time-missing", "a", rel.write(without("ts"), SEEDS["a"])),
     ]
     out = []
