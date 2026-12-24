@@ -1148,6 +1148,7 @@ fn community(role: Role, actions: &[Action]) -> CommunityView {
         reason: None,
         role,
         nickname: None,
+        own_avatar: None,
         join_mode: Some(JoinMode::Open),
         settings: Some(SettingsView {
             retention_days: 30,

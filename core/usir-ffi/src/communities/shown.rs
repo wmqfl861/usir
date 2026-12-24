@@ -68,7 +68,7 @@ impl From<view::CommunityView> for c1::CommunityView {
             dissolves_at_ms: view.dissolves.map(Timestamp::as_millis),
             role: view.role.into(),
             nickname: view.nickname,
-            own_avatar: None,
+            own_avatar: view.own_avatar,
             join_mode: view.join_mode.map(Into::into),
             settings: view.settings.map(Into::into),
             channels: view.channels.into_iter().map(Into::into).collect(),

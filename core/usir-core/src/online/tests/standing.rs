@@ -98,7 +98,8 @@ async fn a_suspension_does_not_show_after_the_login() {
     world.log_in(&app.account, ALICE).await.unwrap();
     assert_eq!(app.account.state().suspension, suspension);
     world.server.set_suspension(&user, None);
-    app.knows(&None).await;
+    // It may have asked once more before that, and then waits for a while.
+    takes(&world, SECOND, app.knows(&None)).await;
 
     // It is not said of the next account on this phone.
     world.server.set_suspension(&user, suspension.clone());
