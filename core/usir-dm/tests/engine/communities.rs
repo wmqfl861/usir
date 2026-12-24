@@ -13,7 +13,7 @@ use usir_dm::engine::{COMMUNITY_REQUESTS, ChatState, HIDE_IP, StartChat};
 use usir_dm::events::{REQUEST, Request};
 use usir_testkit::matrix::FakeMatrixClient;
 use usir_types::error::codes;
-use usir_types::matrix::{CreateRoom, MatrixGateway, StateEvent};
+use usir_types::matrix::{CreateRoom, MatrixGateway, RoomProfile, StateEvent};
 use usir_types::{CommunityRef, ConversationId, ErrorKind, RoomId, UserId, UsirError};
 
 use crate::network::{Call, Fault, Gate};
@@ -98,7 +98,7 @@ fn down() -> UsirError {
 /// The chats that `phone` showed since the last time, even if only for a
 /// moment.
 fn showed(phone: &Phone) -> Vec<ConversationId> {
-    phone.take_let_through().into_keys().collect()
+    phone.disk.take_let_through().into_keys().collect()
 }
 
 #[test]
@@ -120,6 +120,39 @@ fn a_request_names_the_community_that_both_are_in() {
     world.accept(&bob, &chat).unwrap();
     world.sync_all(&[&alice, &bob]);
     assert_eq!(alice.state(&chat), Some(ChatState::Active));
+}
+
+#[test]
+fn a_request_shows_the_name_that_its_sender_has_in_the_community() {
+    let mut world = World::new();
+    let (alice, mut bob, carol) = (world.phone("alice"), world.phone("bob"), world.phone("carol"));
+    let service = Service::new(&mut world);
+    let club = service.community(&mut world, &[&alice, &bob, &carol]);
+    let hers = service.community(&mut world, &[&carol]);
+    for (member, community, name) in [
+        (&alice, &club, "Ali"),
+        (&carol, &club, "Carol"),
+        (&carol, &hers, "Queen"),
+    ] {
+        let (client, space) = (member.client(), community.space_id.clone());
+        let profile = RoomProfile {
+            displayname: Some(name.to_owned()),
+            avatar_url: None,
+        };
+        world.call(async move { client.set_own_room_profile(&space, &profile).await.unwrap() });
+    }
+    world.sync_all(&[&alice, &bob, &carol]);
+
+    let from_alice = ask(&mut world, &alice, &bob, &club);
+    let from_carol = ask(&mut world, &carol, &bob, &hers);
+    for restarted in [false, true] {
+        if restarted {
+            world.restart(&mut bob);
+        }
+        let name = |chat| bob.view(chat).unwrap().name;
+        assert_eq!(name(&from_alice).as_deref(), Some("Ali"), "{restarted}");
+        assert_eq!(name(&from_carol), None, "he is not in that one: {restarted}");
+    }
 }
 
 #[test]
@@ -185,6 +218,18 @@ fn a_list_that_anyone_can_read_does_not_make_this_account_a_member() {
     let list = world.call(async move { network.complete_members(&space).await.unwrap() });
     assert!(list.iter().any(|member| member.user_id == alice.user));
     let chat = ask(&mut world, &alice, &bob, &club);
+    assert_eq!(named(&bob, &chat), None);
+
+    // Nor when it leaves while the phone looks.
+    let carol = world.phone("carol");
+    join(&mut world, &bob, &club);
+    join(&mut world, &carol, &club);
+    world.sync_all(&[&bob, &carol]);
+    let gate = bob.network.hold(Call::CompleteMembers);
+    let chat = ask(&mut world, &carol, &bob, &club);
+    leave(&mut world, &bob, &club);
+    gate.open();
+    world.run();
     assert_eq!(named(&bob, &chat), None);
 }
 

@@ -21,8 +21,8 @@ hanzi of GB 2312, plus the characters of app/test/fonts/extra-characters.txt.
 When `coverage` fails, add the characters to that file (it belongs to the
 app, so the work package that writes the texts adds them), run `fetch` and
 `build` into app/test/fonts/, and draw the screenshots again. CI builds the
-font once more whenever this script or the font changes (job "test font" of
-.github/workflows/app.yml) and fails when the committed files differ; its
+font once more whenever this script or the font changes
+(.github/workflows/font.yml) and fails when the committed files differ; its
 artifact `test-font` holds the files it made.
 
 The font is renamed "Usir Test Sans", so it is never taken for the whole

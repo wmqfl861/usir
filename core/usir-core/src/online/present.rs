@@ -173,7 +173,7 @@ where
 }
 
 /// Leaves out what is the same as the one before it.
-pub(super) fn changes_only<T>(states: BoxStream<'static, T>) -> BoxStream<'static, T>
+pub fn changes_only<T>(states: BoxStream<'static, T>) -> BoxStream<'static, T>
 where
     T: Clone + PartialEq + Send + 'static,
 {

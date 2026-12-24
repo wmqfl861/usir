@@ -159,11 +159,67 @@ void main() {
     await seen.cancel();
   });
 
+  test(
+    'the note of a request is the first message once it is accepted',
+    () async {
+      final api = MockChatsApi(names: {_alice: 'Alice'}, clock: () => _now);
+      final sent = await api.startChat(
+        chat: _to(const ChatTarget.user(userId: _alice), note: '你好'),
+      );
+      final came = api.receiveRequest(from: _bob, note: '在吗')!;
+      final silent = api.receiveRequest(from: '@carol:usir.test')!;
+      // One of them is open while it waits.
+      final open = await api.openConversation(chatId: sent) as MockConversation;
+      expect(open.items, isEmpty);
+      api.answerRequest(sent, accepted: true);
+      await api.acceptRequest(chatId: came, hideIp: false);
+      await api.acceptRequest(chatId: silent, hideIp: false);
+
+      ChatSummary shown(String id) =>
+          api.chats.singleWhere((chat) => chat.chatId == id);
+      ChatPreview preview(String text, {required bool outgoing}) => ChatPreview(
+        kind: PreviewKind.text,
+        text: text,
+        outgoing: outgoing,
+        sentAtMs: _now,
+        path: MessagePath.server,
+      );
+      expect(shown(sent).lastMessage, preview('你好', outgoing: true));
+      expect(shown(came).lastMessage, preview('在吗', outgoing: false));
+      expect(shown(silent).lastMessage, isNull);
+      for (final id in [sent, came, silent]) {
+        expect(shown(id).unreadCount, 0);
+      }
+
+      Future<List<TimelineItem>> items(String id) async =>
+          (await api.openConversation(chatId: id) as MockConversation).items;
+      expect(await items(silent), isEmpty);
+      final own = (await items(sent)).single as TimelineItem_Message;
+      expect(
+        own.message.content,
+        const MessageContent.text(text: '你好', mentions: []),
+      );
+      expect(own.message.sending, const SendState.delivered());
+      final others = (await items(came)).single as TimelineItem_Message;
+      expect(others.message.outgoing, isFalse);
+      expect(others.message.actions, isNot(contains(MessageAction.recall)));
+
+      // It can be taken back like every other message.
+      expect(own.message.actions, contains(MessageAction.recall));
+      await open.recall(messageId: own.message.messageId);
+      expect(
+        open.message(own.message.messageId)!.content,
+        const MessageContent.recalled(by: RecalledBy.sender),
+      );
+    },
+  );
+
   test('a peer from a member list shows its account once it accepts', () async {
     final api = MockChatsApi(
       members: {
         ('!reading', 'm1'): const MockMember(userId: _bob, name: 'Bob'),
       },
+      names: {_bob: 'Robert'},
     );
     final id = await api.startChat(
       chat: _to(
@@ -185,6 +241,7 @@ void main() {
     chat = api.chats.single;
     expect(chat.state, ChatState.active);
     expect(chat.peerUserId, _bob);
+    expect(chat.peerName, 'Robert');
     expect(chat.request, isNull);
 
     // Incoming the same way: no account until this one accepts.

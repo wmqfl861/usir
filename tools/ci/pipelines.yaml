@@ -113,6 +113,7 @@ pipelines:
     - server/synapse-modules/usir_synapse_dev/
     - server/deploy/dev/
     - tools/dev/
+    - tools/ci/cargo_test.py
     - tools/ci/runner-info.sh
     # The app's scenarios on that server (WP7). Its pages are not here: every change of
     # them runs the same scenarios on the mock core (app/test/shell/usir_shell_test.dart).
@@ -124,22 +125,48 @@ pipelines:
     - tools/ci/install-flutter.sh
     - .github/workflows/integration.yml
   app:
+    # The app on its own: its tests run on the mock core, so a change to core/
+    # alone cannot break them.
     - app/
     - .github/workflows/app.yml
-    # The bindings, the mock core and the scenarios against the real core
-    # library depend on it; most C1 changes come from core/ alone.
-    - core/
     # Scripts the app pipeline runs.
-    - tools/gen_ffi.sh
     - tools/gen_l10n.sh
     - tools/ci/app_checks.py
-    - tools/ci/app_licenses.py
+    - tools/ci/install-flutter.sh
+    - tools/ci/runner-info.sh
+    # The characters that the font of the screenshot tests has, and the fontTools
+    # that reads them.
+    - tools/fonts/
+    - tools/requirements.txt
+  bindings:
+    # The app and the core library together: the bindings, and the scenarios with
+    # the core library itself. Either side can break them.
+    - app/
+    - core/
+    - .github/workflows/bindings.yml
+    - tools/gen_ffi.sh
     - tools/ci/install-flutter.sh
     - tools/ci/prune_cargo_target.py
     - tools/ci/runner-info.sh
-    # The font of the screenshot tests and the fontTools it is built with.
+  licenses:
+    # What says which dependencies the app has, and the lists of the licenses of
+    # those that do not carry their own.
+    - app/pubspec.lock
+    - app/ios/Podfile*
+    - app/android/
+    - app/rust_builder/
+    - app/licenses/
+    - app/.flutter-version
+    - .github/workflows/licenses.yml
+    - tools/ci/app_licenses.py
+    - tools/ci/install-flutter.sh
+    - tools/requirements.txt
+  font:
+    # The font of the screenshot tests, and what builds it.
+    - app/test/fonts/
     - tools/fonts/
     - tools/requirements.txt
+    - .github/workflows/font.yml
   web:
     - web/
     # The website's tests and its check in a browser read the link vectors (WP10).

@@ -112,7 +112,7 @@ jobs:
         # the repositories, and a wrong answer cannot fail it (#367: a 404
         # for a file the plugin portal has). The NDK and CMake the plugins
         # want are not in here: the Android Gradle plugin installs them. The
-        # app pipeline's license check reads the same cache.
+        # licenses pipeline reads the same cache.
         uses: actions/cache/restore@v6
         with:
           path: |
