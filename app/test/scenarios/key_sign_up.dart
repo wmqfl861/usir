@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/design/design.dart';
+import 'package:usir_app/shell/system_services.dart';
 
 import '../support/core_harness.dart';
 import 'first_start.dart';
@@ -16,15 +17,16 @@ import 'three_tabs.dart';
 /// Signs up with a new key on [server], or on the official one, with [core],
 /// which has no account yet: the risks, the 12 words, the check of what was
 /// written down, and the registration. Then goes through the three tabs. Gives
-/// the words.
+/// the words. The phone does [system] for the app.
 Future<List<String>> keySignUp(
   WidgetTester tester,
   UsirApp core, {
   String? server,
+  SystemServices system = const NoSystemServices(),
 }) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
-  await firstStart(tester, core);
+  await firstStart(tester, core, system: system);
   if (server != null) await chooseServer(tester, server);
   await tap('welcome.key');
   await tap('keys.new');

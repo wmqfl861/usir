@@ -6,7 +6,8 @@
 // and report something to the operators: the same scenarios as in
 // test/features/communities/scenario_test.dart,
 // test/features/messages/scenario_test.dart and
-// test/features/reports/scenario_test.dart.
+// test/features/reports/scenario_test.dart. One of them reads the chat in a
+// backup file, as in test/shell/usir_shell_test.dart.
 //
 // tests/e2e/wp8/ runs it, on this machine with the core library built for it
 // and on the Android emulator with the one in the package: both share the
@@ -23,8 +24,10 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/reports.dart';
 import 'package:usir_app/core_api/library.dart';
+import 'package:usir_app/shell/system_services.dart';
 import 'package:usir_app/shell/usir_shell.dart';
 
+import '../test/scenarios/back_up.dart';
 import '../test/scenarios/communities.dart';
 import '../test/scenarios/email_sign_up.dart';
 import '../test/scenarios/messages.dart';
@@ -155,6 +158,15 @@ void main() {
       comment: '一直来催我',
     );
 
+    // The owner keeps a backup file and reads the chat in it, then once more
+    // after logging out.
+    Future<void> read() =>
+        readChat(tester, name: '小本', messages: const [relayed, kept]);
+    final files = FilesOnPhone(await _newDirectory());
+    await _show(tester, owner, system: files);
+    await backUp(tester, read: read);
+    await backUpAfterLogOut(tester, read: read);
+
     // The guest reports the first community, which the directory has as well.
     await _show(tester, guest);
     await enterCommunity(tester, name: hiking, mode: JoinMode.open);
@@ -171,10 +183,17 @@ void main() {
   });
 }
 
-/// Shows the app of the one with [core], from the tabs on.
-Future<void> _show(WidgetTester tester, UsirApp core) async {
+/// Shows the app of the one with [core], from the tabs on. The phone does
+/// [system] for it.
+Future<void> _show(
+  WidgetTester tester,
+  UsirApp core, {
+  SystemServices system = const NoSystemServices(),
+}) async {
   await tester.pumpWidget(const SizedBox());
-  await tester.pumpWidget(UsirShell(core: core, locale: const Locale('zh')));
+  await tester.pumpWidget(
+    UsirShell(core: core, system: system, locale: const Locale('zh')),
+  );
 }
 
 /// Starts the app of somebody new, who signs up on [server].
@@ -194,8 +213,7 @@ Future<UsirApp> _signUp(WidgetTester tester, String who, String server) async {
 
 /// Opens the core library on a directory of its own, as on a phone of its own.
 Future<UsirApp> _open() async {
-  final dir = await Directory.systemTemp.createTemp('usir-communities-test-');
-  addTearDown(() => dir.delete(recursive: true));
+  final dir = await _newDirectory();
   return UsirApp.open(
     config: const AppConfig(appVersion: '0.0.0', locale: 'zh'),
     host: HostServices(
@@ -205,4 +223,11 @@ Future<UsirApp> _open() async {
       network: NetworkKind.unknown,
     ),
   );
+}
+
+/// A directory that goes away with the test.
+Future<Directory> _newDirectory() async {
+  final dir = await Directory.systemTemp.createTemp('usir-communities-test-');
+  addTearDown(() => dir.delete(recursive: true));
+  return dir;
 }
