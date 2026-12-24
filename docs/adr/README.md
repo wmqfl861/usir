@@ -44,4 +44,6 @@
 | [0031](0031-verifying-with-the-old-phone.md) | 旧手机验证：密码学用 SDK 的，每一步自己带着走 | 提议 |
 | [0032](0032-updates-of-the-website-app.md) | 官网版的安卓 App 自己检查和安装更新：一个编译开关，商店版里没有这段代码 | 提议 |
 | [0033](0033-messages-of-channels.md) | 频道的消息照自己服务器的次序存进手机，缺的地方留着记号，要看的时候才去要 | 提议 |
+| [0034](0034-logging-in-with-the-phones-dialogs.md) | 用谷歌和苹果登录：先用手机自己的登录窗口，没有时走网页 | 提议 |
 | [0035](0035-releases-of-the-app.md) | App 的一版怎样发布：编译和签名分开，版本清单在项目方的电脑上签 | 提议 |
+| [0036](0036-what-a-notification-says.md) | 通知里写什么：由核心库照存档决定，默认只有会话的名称 | 提议 |

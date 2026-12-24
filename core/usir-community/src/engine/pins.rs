@@ -55,7 +55,8 @@ impl Engine {
         if pinned.contains(announcement) {
             return Ok(());
         }
-        if !self.has_message(&room, announcement).await? {
+        let has_it = || self.has_message(&room, announcement);
+        if !has_it().await? && !(self.come_back(&room).await? && has_it().await?) {
             return Err(no_announcement());
         }
         if pinned.len() >= MAX_PINNED {
@@ -152,7 +153,9 @@ impl Engine {
         content.insert("pinned".to_owned(), json!(pinned));
         let content = Value::Object(content);
         let (id, _) = with_retries(self.clock.as_ref(), &RetryPolicy::INVITATIONS, || {
-            self.matrix.send_state(room, StateEvent::new(PINNED, content.clone()))
+            self.in_room(room, || {
+                self.matrix.send_state(room, StateEvent::new(PINNED, content.clone()))
+            })
         })
         .await?;
         if let Some(f) = self.lock().followed.get_mut(space) {

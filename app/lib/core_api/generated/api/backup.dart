@@ -20,6 +20,24 @@ part 'backup.freezed.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BackupApi>>
 abstract class BackupApi implements RustOpaqueInterface {
+  /// Whether a file that [`Self::export_backup`] writes now holds the keys of
+  /// the account, for as long as neither the session nor the security of the
+  /// account changes. One without them can later only be read: nobody can
+  /// import it or log in with it. The app says so before, and why:
+  ///
+  /// - a regular account is not logged in here any more, and its keys went
+  ///   with the login. The user better logs in again first;
+  /// - this phone does not hold the encryption identity of a regular
+  ///   account (`EncryptionState::NotHeld`): the user better brings that
+  ///   back first. That of a new account comes on its own
+  ///   (`EncryptionState::SettingUp`);
+  /// - the key of a key identity is not on this phone any more, because the
+  ///   user logged out, deleted the account or gave a takeover up, or
+  ///   nobody can read it (`SecurityAlert::KeyUnreadable`).
+  ///
+  /// Asks no server. Fails as [`Self::export_backup`].
+  Future<bool> backupHasKeys();
+
   /// Writes everything of this account to the new backup file `path`,
   /// encrypted with `password`: messages, chats, settings and keys. The
   /// app says that
@@ -30,10 +48,8 @@ abstract class BackupApi implements RustOpaqueInterface {
   ///   password got out: the user then replaces the key, or with a regular
   ///   account starts over with a new encryption identity
   ///   (`SecurityApi::reset_identity`), and deletes the old file;
-  /// - the file can later only be read, while this phone does not hold the
-  ///   encryption identity (`EncryptionState::NotHeld`): the user better
-  ///   brings that back first. So it is with a regular account that is not
-  ///   logged in here any more: its keys went with the login.
+  /// - the file can later only be read, when that is so
+  ///   ([`Self::backup_has_keys`]).
   ///
   /// It does not put the account ID into the file's name.
   ///

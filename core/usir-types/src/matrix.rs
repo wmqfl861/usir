@@ -979,8 +979,9 @@ pub enum SyncItem {
     },
     /// The account is not in a room any more in which this device still had
     /// it, and no sync said so: the server deleted the room with everyone in
-    /// it, as it does with the rooms of a dissolved community. The device
-    /// has the room as left from now on.
+    /// it, as it does with the rooms of a dissolved community, or went back
+    /// to a backup from before the account came there. The device has the
+    /// room as left from now on.
     ///
     /// Found by comparing with the server's list of the account's rooms, at
     /// most once in [`ROOM_LIST_INTERVAL`]. The first sync after a start or a

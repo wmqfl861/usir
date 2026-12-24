@@ -13,6 +13,7 @@ import 'package:usir_app/core_api/mock/mock_server.dart';
 import 'package:usir_app/core_api/mock/mock_usir_app.dart';
 import 'package:usir_app/core_api/mock/throwing_core.dart';
 
+import '../test/scenarios/back_up.dart';
 import '../test/scenarios/change_settings.dart';
 import '../test/scenarios/check_backup.dart';
 import '../test/scenarios/delete_account.dart';
@@ -23,6 +24,7 @@ import '../test/scenarios/log_out.dart';
 import '../test/scenarios/login_passphrase.dart';
 import '../test/scenarios/see_own_account.dart';
 import '../test/scenarios/start_over.dart';
+import '../test/support/fake_system.dart';
 import '../test/support/mock_browser.dart';
 
 void main() {
@@ -45,9 +47,13 @@ void main() {
   });
 
   testWidgets('signs up with a key identity and deletes it', (tester) async {
-    final words = await keySignUp(tester, MockUsirApp());
+    final core = MockUsirApp();
+    final words = await keySignUp(tester, core, system: FakeSystem(core));
     await seeOwnCode(tester);
     await checkWords(tester, words);
+    await backUp(tester);
+    await logOutAndDelete(tester);
+    await logInWithBackup(tester);
     await deleteKeyIdentity(tester);
   });
 

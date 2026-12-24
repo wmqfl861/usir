@@ -957,3 +957,120 @@ fn deleted_rooms_and_refused_gaps_can_be_played() {
         assert_eq!(bob.fill_gap(kept, &later, 100).await.unwrap().events.len(), 5);
     });
 }
+
+/// The server of an account that loses a room refuses what the account does
+/// there and says nothing about it, while everybody else goes on as if the
+/// account were in there; joining by way of another server brings the room
+/// back with what was missed (`FakeMatrix::lose_room`).
+#[test]
+fn a_server_that_lost_a_room_can_be_played() {
+    let clock = Arc::new(ManualClock::default());
+    let server = FakeMatrix::with_clock("fake.usir.test", clock.clone());
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let me = UserId::new("@bob:fake.usir.test");
+        let sync = async || bob.sync_once(Duration::ZERO).await.unwrap();
+        let request = CreateRoom {
+            encrypted: false,
+            invite: vec![me.clone()],
+            ..Default::default()
+        };
+        let room = alice.create_room(request).await.unwrap();
+        for client in [&alice, &bob] {
+            client.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        }
+        bob.join(&room).await.unwrap();
+        bob.set_room_account_data(&room, "org.usir.test", json!({ "kept": true }))
+            .await
+            .unwrap();
+        sync().await;
+        assert_eq!(sync().await, [], "compared, and all is there");
+        let write = async |client: &FakeMatrixClient, body: &str| {
+            let content = json!({ "body": body });
+            client.send_message(&room, "m.room.message", content).await
+        };
+        let seen = write(&alice, "seen").await.unwrap();
+        sync().await;
+        let own_join = async || {
+            let members = bob.state_events(&room, "m.room.member").await.unwrap();
+            let own = members
+                .into_iter()
+                .find(|event| event.state_key.as_deref() == Some(me.as_str()));
+            own.map(|event| event.event_id)
+        };
+        let joined = own_join().await.expect("a sync brought it");
+        let membership = async |client: &FakeMatrixClient| {
+            let content = client.state(&room, "m.room.member", me.as_str()).await.unwrap();
+            content.unwrap()["membership"].as_str().unwrap().to_owned()
+        };
+
+        server.lose_room(&room, &me).unwrap();
+        let missed = write(&alice, "missed").await.unwrap();
+        assert_eq!(sync().await, [], "no sync says a word");
+        assert_eq!(write(&bob, "refused").await.unwrap_err().kind, ErrorKind::Forbidden);
+        for event in [&joined, &seen] {
+            assert_eq!(bob.event(&room, event).await.unwrap_err().kind, ErrorKind::NotFound);
+        }
+        assert_eq!(bob.room_account_data(&room, "org.usir.test").await.unwrap(), None);
+        let renamed = bob.set_own_room_profile(&room, &RoomProfile::default()).await;
+        assert_eq!(renamed.unwrap_err().kind, ErrorKind::NotFound);
+        let kicked = bob.kick(&room, &UserId::new("@alice:fake.usir.test"), None).await;
+        assert_eq!(kicked.unwrap_err().kind, ErrorKind::InvalidInput);
+        for refused in [bob.join(&room).await, bob.join_via(&room, &[]).await] {
+            assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound, "nobody says who has it");
+        }
+        assert_eq!(membership(&bob).await, "join", "what the device kept");
+        assert_eq!(own_join().await, Some(joined.clone()));
+
+        clock.advance(Duration::from_secs(60 * 60));
+        assert_eq!(sync().await, [], "the first sync after an hour does not compare");
+        let gone = SyncItem::Gone { room_id: room.clone() };
+        assert_eq!(sync().await, [gone]);
+        assert_eq!(sync().await, []);
+        assert_eq!(write(&bob, "refused").await.unwrap_err().kind, ErrorKind::Internal);
+        bob.leave(&room).await.unwrap();
+        assert_eq!(membership(&alice).await, "join", "the others hear of nothing");
+
+        bob.join_via(&room, &["elsewhere.test".to_owned()]).await.unwrap();
+        let back = sync().await;
+        let gap = back.iter().find_map(|item| match item {
+            SyncItem::Gap { gap, .. } => Some(gap),
+            _ => None,
+        });
+        let before = bob
+            .fill_gap(&room, gap.expect("a room that is new"), 100)
+            .await
+            .unwrap();
+        let messages = before
+            .events
+            .iter()
+            .filter(|event| event.event_type == "m.room.message");
+        let messages: Vec<&EventId> = messages.map(|event| &event.event_id).collect();
+        assert_eq!(messages, [&seen, &missed]);
+        assert_ne!(own_join().await, Some(joined), "a join of its own");
+        assert_eq!(sync().await, []);
+        write(&bob, "back").await.unwrap();
+    });
+}
+
+/// By way of another server, a room that is gone everywhere looks like servers
+/// that do not answer (`FakeMatrix::delete_room`).
+#[test]
+fn nobody_finds_a_deleted_room_elsewhere() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let room = alice.create_room(CreateRoom::default()).await.unwrap();
+        server.delete_room(&room).unwrap();
+        for (via, kind) in [
+            (vec![], ErrorKind::NotFound),
+            (vec!["fake.usir.test".to_owned()], ErrorKind::NotFound),
+            (vec!["elsewhere.test".to_owned()], ErrorKind::Unavailable),
+        ] {
+            assert_eq!(bob.join_via(&room, &via).await.unwrap_err().kind, kind, "{via:?}");
+            assert_eq!(bob.knock(&room, &via, None).await.unwrap_err().kind, kind, "{via:?}");
+        }
+    });
+}

@@ -23,7 +23,7 @@ matrix-sdk 0.20.0 有高层的 `Recovery`（`client.encryption().recovery()`）�
 ## 决定
 
 1. 账号数据自己读写（`core/usir-matrix/src/recovery.rs`）：每次直接问服务器（`Account::fetch_account_data`，不用同步缓存的），写用 `set_account_data_raw`。每份密钥描述只取一次，检查过才交给 SDK 推导。
-2. 密码学全用 SDK 的 `SecretStorageKey`：PBKDF2-HMAC-SHA-512、描述里的校验值、AES-CTR 和 HMAC-SHA-256。PBKDF2 在 Tokio 的阻塞线程上算。调用方给的恢复密钥做成新密钥时，先用不带校验值的描述让 SDK 解出密钥，再按 Matrix 规范算校验值（32 个零字节在空名字下加密），最后让 SDK 用带校验值的描述核对一遍；密钥 ID 按 SDK 的做法随机生成。从口令推导一次有意做得很慢，而设恢复密码、重新设置加密这样的事要接连打开好几次，所以 `enable_recovery` 和 `create_default_recovery_key` 把推导出来的密钥交给调用方（`RecoveryKey`），后面几步直接拿它打开。
+2. 密码学全用 SDK 的 `SecretStorageKey`：PBKDF2-HMAC-SHA-512、描述里的校验值、AES-CTR 和 HMAC-SHA-256。PBKDF2 在 Tokio 的阻塞线程上算。调用方给的恢复密钥做成新密钥时，先用不带校验值的描述让 SDK 解出密钥，再按 Matrix 规范算校验值（32 个零字节在空名字下加密），最后让 SDK 用带校验值的描述核对一遍；密钥 ID 按 SDK 的做法随机生成。从口令推导一次有意做得很慢，而设恢复密码、重新设置加密这样的事要接连打开好几次，所以 `enable_recovery` 和 `create_default_recovery_key` 把推导出来的密钥交给调用方（`RecoveryKey`），后面几步直接拿它打开。可能新做一把密钥的那几步例外，仍然给口令：从现成的密钥做出来的，描述里没有口令的参数，口令打不开它。
 3. 读的参数（C7，WP4 的 #294）：算法 `m.pbkdf2`，迭代次数是 1 到 1000000 的整数，`bits` 没有或者是 256，盐不超过 256 字节；描述里要有 `iv` 和 `mac`，没有校验值的描述 SDK 什么口令都接受。不满足的描述算没有密钥存储（`RecoveryState::Disabled`），恢复答 `USIR_MATRIX_RECOVERY_PARAMS_REJECTED`，什么也不推导。设置时用 SDK 的 `SecretStorageKey::new_from_passphrase`：500000 次、32 个字符的随机盐，单元测试核对这一点。
 4. 平时换恢复密码或者恢复密钥（`change_recovery_secret`）的每一步都能重做：一个秘密先在新密钥下面加上一份，和旧的并存；然后把新密钥设为默认；最后每个秘密只留新密钥下面的那份，没有秘密再用的密钥描述写成 `{}`。重做时，新的口令或恢复密钥打得开的密钥（默认的，或者秘密的密文里写着的）当作上次建的新密钥再用。新的秘密（新版本的备份密钥、`set_secret`）只写在默认的密钥下面，而且只留这一份。密钥身份更换种子时不这样做，旧值一个也不写到新密钥下面，见 0015。
 5. 恢复和读秘密先试默认的密钥，打不开再试秘密的密文里写着的其他密钥：更换做到一半（C7 的第 3 步之后、第 4 步之前）时，新口令打开的是还不是默认的新密钥。
