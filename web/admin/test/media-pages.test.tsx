@@ -40,8 +40,9 @@ afterEach(() => {
   root.remove();
 });
 
-function show(server: FakeServer, onSessionEnded: () => void = () => {}) {
-  render(<MediaPage api={new AdminApi(server.fetch)} onSessionEnded={onSessionEnded} />, root);
+function show(server: FakeServer, onSessionEnded: () => void = () => {}, about?: string) {
+  const api = new AdminApi(server.fetch);
+  render(<MediaPage api={api} about={about} onSessionEnded={onSessionEnded} />, root);
 }
 
 function file(overrides: Overrides<MediaFile> = {}): MediaFile {
@@ -82,6 +83,36 @@ function entry(index = 0): HTMLElement {
   }
   return found;
 }
+
+describe("the page about a file or a community", () => {
+  const inputs = () => forms().map((form) => form.querySelector("input")?.value);
+
+  it("begins with the file", () => {
+    const server = new FakeServer();
+    const uri = "mxc://hs1.usir.test/AbCdEfGh0123";
+    show(server, undefined, uri);
+    expect(inputs()).toEqual([uri, ""]);
+    expect(page.entries()).toHaveLength(1);
+    expect(page.buttons(entry())).toContain(M.quarantine);
+    expect(server.calls).toEqual([]);
+  });
+
+  it("begins with the community's files", async () => {
+    const server = new FakeServer();
+    server.answer("GET", FILES, 200, { v: 1, items: [file()] });
+    show(server, undefined, SPACE);
+    expect(inputs()).toEqual(["", SPACE]);
+    await vi.waitFor(() => expect(page.entries()).toHaveLength(1));
+    expect(server.calls).toHaveLength(1);
+  });
+
+  it("begins empty otherwise", () => {
+    const server = new FakeServer();
+    show(server);
+    expect(inputs()).toEqual(["", ""]);
+    expect(server.calls).toEqual([]);
+  });
+});
 
 describe("a file given by its address", () => {
   it("asks nothing for what is no mxc address", () => {

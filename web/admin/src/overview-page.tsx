@@ -14,6 +14,7 @@ import { type Config, INVITE_REQUIRED, METHODS } from "./config.ts";
 import { formatValue } from "./config-pages.tsx";
 import type { ClosingCommunity, Listed } from "./governance.ts";
 import { Logins } from "./logins.tsx";
+import type { Go } from "./places.ts";
 import { hrefOf, type PagePath } from "./routes.ts";
 import { type OpenSessions, SESSIONS_PATH } from "./session.ts";
 import {
@@ -37,7 +38,7 @@ export interface OverviewPageProps {
   onSessionEnded: () => void;
   /** After the operator ended every login, their own included. */
   onAllEnded: () => void;
-  onNavigate: (to: PagePath) => void;
+  onNavigate: Go;
 }
 
 interface Count {

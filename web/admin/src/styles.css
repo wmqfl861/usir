@@ -131,6 +131,11 @@ nav section h2 {
   align-items: center;
 }
 
+/* One with an ID in it takes more than a line on a phone. */
+.actions button {
+  text-align: start;
+}
+
 /* In a window as narrow as a phone, no wider than the page. */
 .filters label,
 .add label {
@@ -176,6 +181,24 @@ nav section h2 {
 
 .note {
   font-style: italic;
+}
+
+/* What is known of an account or a community before the operator decides (subject.tsx). */
+.before,
+.owned ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.before li,
+.owned li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: center;
 }
 
 /* A character that does not show, or that turns the text, written as its number. */
