@@ -36,6 +36,14 @@
   "@measureScrollingAbout": {
     "description": "What the measurement of scrolling is for. Its result is not kept here: the tester copies it on its page."
   },
+  "measureNotices": "消息提醒",
+  "@measureNotices": {
+    "description": "A measurement: whether notices of new messages come while the app is closed. Also the title of its page."
+  },
+  "measureNoticesAbout": "App 没打开的时候，新消息的提醒来不来、晚多久。要一天，照常用手机就行",
+  "@measureNoticesAbout": {
+    "description": "What the measurement of the notices is for."
+  },
   "measureResults": "结果",
   "@measureResults": {
     "description": "Heading above the files with results, and above the results of one measurement."
@@ -465,5 +473,179 @@
   "measureServerInvalid": "地址不对。要以 https:// 开头，后面是服务器的名称。",
   "@measureServerInvalid": {
     "description": "Error: the address of the server is not one."
+  },
+  "measureNoticesHow": "App 会在测试服务器上建两个只用一次的账号，请服务器在一天里不定时地发些消息来。你关掉 App，照常用手机，第二天再回来看来了几条、晚了多久。",
+  "@measureNoticesHow": {
+    "description": "How the notices are measured."
+  },
+  "measureServerName": "服务器名称",
+  "@measureServerName": {
+    "description": "Label of the field for the name of the server that sends the messages."
+  },
+  "measureServerNameHelper": "测试服务器的名称，例如 chat.example.org",
+  "@measureServerNameHelper": {
+    "description": "What to type into the field for the name of the server."
+  },
+  "measureInviteCode": "邀请码",
+  "@measureInviteCode": {
+    "description": "Label of the field for the invite code of the server that sends the messages."
+  },
+  "measureInviteCodeHelper": "我们没有给你的话，就空着",
+  "@measureInviteCodeHelper": {
+    "description": "What to type into the field for the invite code."
+  },
+  "measurePrepare": "准备",
+  "@measurePrepare": {
+    "description": "Button that makes the account for the measurement of the notices."
+  },
+  "measureNoticesWay": "怎样知道有新消息",
+  "@measureNoticesWay": {
+    "description": "Heading above the ways for the phone to hear of new messages."
+  },
+  "measureWayApple": "苹果推送",
+  "@measureWayApple": {
+    "description": "A way for the phone to hear of new messages: Apple's push service. Also the name of its results."
+  },
+  "measureWayGoogle": "谷歌推送",
+  "@measureWayGoogle": {
+    "description": "A way for the phone to hear of new messages: Google's push service. Also the name of its results."
+  },
+  "measureWayGoogleAbout": "手机上要有谷歌服务",
+  "@measureWayGoogleAbout": {
+    "description": "What Google's push service needs."
+  },
+  "measureWayUnifiedPush": "UnifiedPush",
+  "@measureWayUnifiedPush": {
+    "description": "A way for the phone to hear of new messages: the service UnifiedPush. Also the name of its results."
+  },
+  "measureWayUnifiedPushAbout": "手机上要装有支持它的 App，例如 ntfy",
+  "@measureWayUnifiedPushAbout": {
+    "description": "What UnifiedPush needs."
+  },
+  "measureWayOwnConnection": "App 自己保持连接",
+  "@measureWayOwnConnection": {
+    "description": "A way for the phone to hear of new messages: the app keeps a connection to the server. Also the name of its results."
+  },
+  "measureWayOwnConnectionAbout": "不用装别的，多费一点电",
+  "@measureWayOwnConnectionAbout": {
+    "description": "What it means that the app keeps a connection."
+  },
+  "measureNoticesRegistering": "正在登记，几秒钟就好",
+  "@measureNoticesRegistering": {
+    "description": "Name of the progress bar while the push service gives the phone an address."
+  },
+  "measureNoticesNotAllowed": "没有允许这个 App 发通知，所以收不到提醒。请在手机的设置里允许，再回到这里。",
+  "@measureNoticesNotAllowed": {
+    "description": "Shown when the user has not allowed the app to show notices."
+  },
+  "measureNoticesNoService": "这种方式在这台手机上用不了。请选另一种，“App 自己保持连接”每台手机都行。",
+  "@measureNoticesNoService": {
+    "description": "Shown when the phone has no push service, or it does not answer. The name in quotes is that of measureWayOwnConnection."
+  },
+  "measureNoticesNotSupported": "你的 UnifiedPush 用的推送服务，不在我们支持的名单里。请给它换一个服务，或者选“App 自己保持连接”。",
+  "@measureNoticesNotSupported": {
+    "description": "Shown when the gateway does not send to the push service of the user's UnifiedPush distributor. The name in quotes is that of measureWayOwnConnection."
+  },
+  "measureNoticesHeldBack": "手机睡着以后，可能不让这个 App 联网，提醒会晚到。点“允许”可以放开它；想知道不放开是什么样，就不点，直接测。",
+  "@measureNoticesHeldBack": {
+    "description": "Shown when the phone does not let the app work while it sleeps. The word in quotes is that of measureNoticesAllow."
+  },
+  "measureNoticesAllow": "允许",
+  "@measureNoticesAllow": {
+    "description": "Button that has the phone ask whether the app may work while the phone sleeps."
+  },
+  "measureNoticesTime": "测多久",
+  "@measureNoticesTime": {
+    "description": "Heading above the choices for how long the notices are measured."
+  },
+  "measureNoticesDay": "一天",
+  "@measureNoticesDay": {
+    "description": "A choice for how long the notices are measured."
+  },
+  "measureNoticesHour": "一小时，先试试",
+  "@measureNoticesHour": {
+    "description": "A choice for how long the notices are measured."
+  },
+  "measureNoticesMessages": "{count} 条消息",
+  "@measureNoticesMessages": {
+    "description": "How many messages come while the notices are measured.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "48"
+      }
+    }
+  },
+  "measurePhoneSettings": "手机的设置",
+  "@measurePhoneSettings": {
+    "description": "Label of the field in which testers describe how the phone is set up."
+  },
+  "measurePhoneSettingsHelper": "和省电、自启动有关的，例如 自启动关-省电默认。改了设置就改一下",
+  "@measurePhoneSettingsHelper": {
+    "description": "What to type into the field for the settings of the phone."
+  },
+  "measureNoticesOn": "第一条消息一分钟后就来，先等它一下。然后关掉 App，照常用手机。到 {time} 就测完了，那以后再回到这一页。",
+  "@measureNoticesOn": {
+    "description": "Shown while the messages come.",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2026年7月2日 14:45"
+      }
+    }
+  },
+  "measureNoticesOver": "测完了，请保存结果。",
+  "@measureNoticesOver": {
+    "description": "Shown when all messages have come, or can come no more."
+  },
+  "measureNoticesLook": "看现在的结果",
+  "@measureNoticesLook": {
+    "description": "Button that asks the server which messages there were, and shows how they came."
+  },
+  "measureNoticesEnd": "结束并保存",
+  "@measureNoticesEnd": {
+    "description": "Button that ends the measurement of the notices and keeps its results."
+  },
+  "measureNoticesEndAsk": "现在就结束？",
+  "@measureNoticesEndAsk": {
+    "description": "Question before the measurement of the notices ends while messages still come."
+  },
+  "measureNoticesEndText": "后面的消息就不算了。到现在的结果会存好。",
+  "@measureNoticesEndText": {
+    "description": "What it means to end the measurement of the notices early."
+  },
+  "measureNoticesDiscard": "不测了",
+  "@measureNoticesDiscard": {
+    "description": "Button that ends the measurement of the notices without results."
+  },
+  "measureNoticesDiscardAsk": "不要这次的结果？",
+  "@measureNoticesDiscardAsk": {
+    "description": "Question before the measurement of the notices ends without results."
+  },
+  "measureNoticesDiscardText": "到现在的结果会删掉，不能恢复。",
+  "@measureNoticesDiscardText": {
+    "description": "What it means to end the measurement of the notices without results."
+  },
+  "measureMinutes": "{min} 分钟",
+  "@measureMinutes": {
+    "description": "A length of time in minutes, in the results.",
+    "placeholders": {
+      "min": {
+        "type": "String",
+        "example": "12"
+      }
+    }
+  },
+  "measureErrorMissing": "没有收到",
+  "@measureErrorMissing": {
+    "description": "Why a step failed: `missing` (core/usir-measure). The phone has not heard of the message."
+  },
+  "measureAccountInUse": "这个 App 里已经有一个账号，不是测试用的，所以没有动它。请换一台手机测这一项。",
+  "@measureAccountInUse": {
+    "description": "Error: `USIR_DIAGNOSTICS_ACCOUNT_IN_USE`."
+  },
+  "measureNothingLater": "这台服务器不能定时发消息，这一项测不了。请填我们给你的测试服务器。",
+  "@measureNothingLater": {
+    "description": "Error: `USIR_DIAGNOSTICS_NOTHING_LATER`."
   }
 }

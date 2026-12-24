@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The measuring app, for testers: how well phones reach the servers from their
-// networks, and how fast they are with years of messages. It starts on the
-// measuring pages instead of the tabs:
+// networks, how fast they are with years of messages, and whether they hear
+// of new ones while the app is closed. It starts on the measuring pages
+// instead of the tabs:
 //
 //   flutter run -t lib/main_measure.dart \
 //     --dart-define=USIR_MEASURE_SERVER=https://...
@@ -15,7 +16,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'features/measure/measure_kit.dart';
 import 'features/measure/measure_page.dart';
-import 'main.dart' show openCore;
+import 'main.dart' show openCore, openPush;
 import 'platform/data_directory.dart';
 import 'platform/phone_services.dart';
 import 'shell/start_up.dart';
@@ -30,7 +31,11 @@ Future<void> main() async {
   );
   runApp(
     StartUp(
-      open: openCore,
+      open: () async {
+        final core = await openCore();
+        kit.push = openPush(core);
+        return core;
+      },
       system: PhoneServices(),
       home: MeasurePage(kit: kit),
     ),

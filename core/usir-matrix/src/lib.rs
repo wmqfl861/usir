@@ -136,4 +136,5 @@ mod watch;
 pub use client::{KeyRecipients, MatrixClient, MatrixConfig};
 pub use reader::MatrixReader;
 pub use recovery::generate_recovery_key;
+pub use request::Requests;
 pub use watch::MatrixWatch;
