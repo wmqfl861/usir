@@ -43,7 +43,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 
 ## 下载页
 
-App 发布以前，页面只说还没有发布。发布一个版本时，把签好的版本清单、安装包和商店里的编号交给构建（见“构建”），页面就有 App Store 和 Google Play 的链接、安装包的下载、版本、更新说明和 SHA-256；哪一样没有，就说那一种手机的版本还没有。文字在 `tools/download.ts`。
+App 发布以前，页面只说还没有发布。发布一个版本时，把签好的版本清单、安装包和商店里的编号交给构建（见“构建”），页面就有 App Store 和 Google Play 的链接、安装包的下载、版本、要哪一版安卓（清单里写了 `min_sdk` 才有）、更新说明和 SHA-256；哪一样没有，就说那一种手机的版本还没有。文字在 `tools/download.ts`。
 
 清单的格式和怎样更换发布密钥见 [contracts/formats/android-release.md](../../contracts/formats/android-release.md)，由 WP9 定义。官网版的 App 按清单更新，不认签名不对的清单，也不装哈希不对的安装包，所以构建先照同样的步骤核对一遍（`tools/release.ts`、`tools/signed.ts`）：签名、每个字段、两种语言的更新说明、安装包的字节数和 SHA-256。有一样不对就构建失败，什么也不写。清单一字不改地写到 `/android/release.json`，这个地址写在每个版本的 App 里，以后不能变；安装包的 `url` 指着官网自己时，安装包一起写进 `dist/`，指着别处时要另外传上去。
 

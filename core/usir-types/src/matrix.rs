@@ -1382,6 +1382,23 @@ pub trait MatrixGateway: Send + Sync {
     /// once. The events are [`EventEncryption::Plain`], in no set order.
     async fn room_state(&self, room: &RoomId) -> Result<Vec<RoomEvent>>;
 
+    /// The state events of `event_type` in `room` as of the last sync, one
+    /// for each state key, in no set order: what [`Self::room_state`] has of
+    /// that type, but from what this device keeps itself, so that it is there
+    /// without a network. [`RoomEvent::replaces`] is always `None`, because
+    /// the device does not keep what an event took the place of.
+    ///
+    /// There are none of a room that no sync has shown the account in yet:
+    /// one that it has just created or joined, or that it is only invited to
+    /// or knocks on ([`Self::state`] has what came along with that). Of one
+    /// that it is out of again, they are what the device still has.
+    ///
+    /// Fails with `NotFound` for a room that this device does not know.
+    async fn state_events(&self, room: &RoomId, event_type: &str) -> Result<Vec<RoomEvent>> {
+        let _ = (room, event_type);
+        Err(UsirError::unsupported("state_events"))
+    }
+
     /// The member list of `room` as of the last sync: every account that
     /// has a membership there, including those that left or were banned,
     /// ordered by account. Not narrowed by the key rule.

@@ -3,7 +3,7 @@
 //! What the app sees of the communities: how they are now, and again
 //! whenever something of it changes, whoever logs in and out.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::future::ready;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,32 +61,42 @@ pub(crate) fn list(core: &Core) -> BoxStream<'static, Vec<CommunityListDiff>> {
             Present::Kept(kept) => from_archive(kept, &clock, |communities, now| {
                 in_order(communities.communities(now).into_iter().map(Into::into))
             }),
-            Present::AtWork(modules) => all_of(modules.communities),
+            Present::AtWork(modules) => of_each(
+                modules.communities,
+                changed_one,
+                |engine, space| engine.view(space).map(CommunityView::from),
+                |views| in_order(views.cloned()),
+            ),
         };
         batches(states, |view| &view.community_id).boxed()
     })
 }
 
-/// Reads again only those that have changed.
-fn all_of(communities: Communities) -> BoxStream<'static, Vec<CommunityView>> {
-    let mut views: BTreeMap<RoomId, CommunityView> = BTreeMap::new();
+/// What `read` finds of every community, as `shown` puts it together: now,
+/// and again whenever one of them changes by `changed`, which gives the
+/// community that an update is about. Only that one is read again.
+pub(super) fn of_each<T: Send + 'static, S: Send + 'static>(
+    communities: Communities,
+    changed: fn(&Update) -> Option<&RoomId>,
+    read: impl Fn(&Engine, &RoomId) -> Option<T> + Send + 'static,
+    shown: impl Fn(btree_map::Values<'_, RoomId, T>) -> S + Send + 'static,
+) -> BoxStream<'static, S> {
+    let mut all: BTreeMap<RoomId, T> = BTreeMap::new();
     at_work(communities, move |engine, news| {
-        match news {
+        let changed: BTreeSet<RoomId> = match news {
             None => {
-                let all = engine.communities().into_iter();
-                views = all.map(|view| (view.community.space_id.clone(), view.into())).collect();
+                let views = engine.communities().into_iter();
+                views.map(|view| view.community.space_id).collect()
             }
-            Some(updates) => {
-                let changed: BTreeSet<_> = updates.iter().filter_map(changed_one).collect();
-                for space in changed {
-                    match engine.view(space) {
-                        Some(view) => drop(views.insert(space.clone(), view.into())),
-                        None => drop(views.remove(space)),
-                    }
-                }
+            Some(updates) => updates.iter().filter_map(changed).cloned().collect(),
+        };
+        for space in changed {
+            match read(engine, &space) {
+                Some(one) => drop(all.insert(space, one)),
+                None => drop(all.remove(&space)),
             }
         }
-        Some(in_order(views.values().cloned()))
+        Some(shown(all.values()))
     })
 }
 

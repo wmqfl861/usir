@@ -906,7 +906,7 @@ async fn the_state_read_anew_settles_a_change_too() {
     let mut asked = Box::pin(owner.engine.change(&c.space, Change::MuteAll(true)));
     assert!(futures::poll!(asked.as_mut()).is_pending());
     c.reconcile(Applies).await;
-    owner.engine.load_space(&c.space).await.unwrap();
+    owner.engine.load_from_server(&c.space).await.unwrap();
     assert_eq!(asked.now_or_never().unwrap().unwrap(), Effect::Applied);
 
     // Also one that nobody waits for any more.
@@ -916,7 +916,7 @@ async fn the_state_read_anew_settles_a_change_too() {
     c.clock.advance(CONFIRM_WITHIN);
     assert_eq!(asked.now_or_never().unwrap().unwrap(), Effect::Unconfirmed);
     c.reconcile(Rejects(before, RejectReason::LimitExceeded)).await;
-    owner.engine.load_space(&c.space).await.unwrap();
+    owner.engine.load_from_server(&c.space).await.unwrap();
     let rejected = Hint::ChangeRejected {
         event_type: events::SETTINGS.into(),
         reason: RejectReason::LimitExceeded,

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The communities of a login at work: their engine (`usir-community`) reads
-//! what it knows from the archive, gets what the syncs bring, does by itself
-//! what is due, and everybody who listens hears what changes.
+//! what it knows from the archive, and the other members from what the device
+//! has synced; it gets what the syncs bring, does by itself what is due, and
+//! everybody who listens hears what changes.
 
 use std::ops::Deref;
 use std::pin::Pin;
@@ -224,9 +225,9 @@ impl Driver {
             self.refused(&e).await;
             self.clock.sleep(READ_AGAIN).await;
         }
-        // The engine can do both at a time. A turn of what is due may take
-        // minutes.
-        tokio::join!(self.hear(items), self.keep_up());
+        // The engine can do all of it at a time. A turn of what is due may
+        // take minutes.
+        tokio::join!(self.recall(), self.hear(items), self.keep_up());
     }
 
     async fn begin(&self) -> Result<()> {
@@ -238,6 +239,14 @@ impl Driver {
 
     fn engine(&self) -> &Engine {
         &self.communities.inner.engine
+    }
+
+    /// Has it read the members of the communities, which needs no network.
+    /// The archive gave only some of them.
+    async fn recall(&self) {
+        while let Some(known) = self.engine().recall().await {
+            self.communities.tell(known);
+        }
     }
 
     /// Gives it what the syncs bring.
