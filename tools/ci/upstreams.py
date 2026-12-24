@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Have the authors of the server's programs fixed a security hole that we still have?
+"""Have the authors of what we run and build with repaired something bad that we still have?
 
     upstreams.py                      the programs and versions we pin (no network)
     upstreams.py check                what their authors have published since
@@ -26,8 +26,22 @@ asks where the authors publish:
 The system packages inside the images are not covered. The Python packages in them are
 advisories.py's, like the lock files.
 
+Rust and Flutter are asked about as well: Rust's library and the machine code that its
+compiler makes are in the app and in the directory service, Flutter's engine is in the app.
+With them it is not only about security. Until 1.98, Rust could read the "no" of a C function
+as a "yes" on arm64, the processor of the phones (#1277), and the 1.97.0 that we began with
+had been repaired by 1.97.1 five months before.
+
+- Rust makes a release with a third number only to repair something. One of our version
+  counts. A later version counts when its notes speak of a hole, or of wrong machine code,
+  which ours may make as well.
+- Flutter repairs the newest stable version only. So a newer one of our version counts, and
+  the next version too, with which the repairs of ours have come to an end.
+
 .github/workflows/advisories.yml runs this every day. An advisory or a release that an
-issue with the label names already, open or closed, does not open another one.
+issue with the label names already, open or closed, does not open another one. Flutter is
+repaired every week or two, so about the repairs of Rust and Flutter only one issue each is
+open at a time.
 """
 
 from __future__ import annotations
@@ -41,7 +55,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -55,8 +69,11 @@ import owners as owners_mod  # noqa: E402
 REPO_ROOT = TOOLS.parent
 LABEL = "security-update"
 ON_CALL = "wp0"
+# How the title of an issue about a toolchain begins.
+REPAIR = "上游的修正版"
 
-# Image -> the program as people call it, and its repository on GitHub.
+# Image, or program -> the program as people call it, and its repository on GitHub, or None
+# for what is asked about in a way of its own (OWN_WAY).
 UPSTREAMS: dict[str, tuple[str, str | None]] = {
     "matrixdotorg/synapse": ("Synapse", "element-hq/synapse"),
     "matrixdotorg/sygnal": ("Sygnal", "element-hq/sygnal"),
@@ -65,23 +82,45 @@ UPSTREAMS: dict[str, tuple[str, str | None]] = {
     "coturn/coturn": ("coturn", "coturn/coturn"),
     "valkey/valkey": ("Valkey", "valkey-io/valkey"),
     "postgres": ("PostgreSQL", None),
+    "rust": ("Rust", None),
+    "flutter": ("Flutter", None),
 }
 # Pinned as well, and why nobody is asked about them.
 NOT_ASKED = {
     "axllent/mailpit": "only in the development environment",
     "node": "builds the pages of the backend, is not in the result",
     "busybox": "carries the built pages, nothing of it runs as a service",
-    "rust": "builds the directory service, is not in the result",
     "gcr.io/distroless/cc-debian13": "system packages only, without releases or advisories of its own",
 }
 POSTGRES_VERSIONS = "https://www.postgresql.org/versions.json"
 # One for each branch (3.4, supported until 2031).
 HAPROXY_RELEASES = "https://www.haproxy.org/download/{branch}/src/releases.json"
+FLUTTER_RELEASES = "https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json"
+FLUTTER_CHANGES = "https://github.com/flutter/flutter/blob/stable/CHANGELOG.md"
+FLUTTER_NOTES = "https://docs.flutter.dev/release/release-notes/release-notes-"
+
+# What the app is built with, and what else to change when it is upgraded.
+TOOLCHAINS = {
+    "rust": "`core/` 和 `server/directory/` 的 `rust-toolchain.toml`、三份 `Cargo.toml` 的 `rust-version`、"
+    "`server/directory/Dockerfile` 的标签和摘要、`README.md` 一起换。主干的第一轮要从头编。",
+    "flutter": "`app/.flutter-version`、`tools/ci/install-flutter.sh` 的两个校验和、`contracts.yml` 的 Dart、"
+    "`app/` 的两份 `pubspec.yaml`、`README.md` 和 `app/README.md` 一起换，截图测试的图要重新看一遍。",
+}
 
 PIN_RE = re.compile(r"^\s*(?:image:|FROM)\s.*?([a-z0-9][a-z0-9./-]*):([\w.-]+)@sha256:[0-9a-f]{64}\b", re.MULTILINE)
 MIRROR_RE = re.compile(r"^(?:docker\.io/(?:library/)?|mirror\.gcr\.io/library/)")
-# The files that pin images.
-PINNING = (":(glob)**/*compose*.yaml", ":(glob)**/*Dockerfile*", ".github/workflows")
+# Versions that have a file of their own.
+IN_A_FILE = {
+    "rust-toolchain.toml": ("rust", re.compile(r'^channel = "([^"]+)"$', re.MULTILINE)),
+    ".flutter-version": ("flutter", re.compile(r"\A(\S+)\s*\Z")),
+}
+# The files that pin something.
+PINNING = (
+    ":(glob)**/*compose*.yaml",
+    ":(glob)**/*Dockerfile*",
+    ".github/workflows",
+    *(f":(glob)**/{name}" for name in IN_A_FILE),
+)
 
 # 1.167.1, v2.11.0-beta.2, 1.113.0rc1. "4.6.2r5" is coturn's fifth build of 4.6.2.
 _NUMBER = r"v?\.?(\d+(?:\.\d+)+)(-?(?:rc|alpha|beta)\.?\d+)?"
@@ -100,6 +139,8 @@ SECURITY_RE = re.compile(
     r"|^[\s#*-]*security[\s*:]*$",
     re.IGNORECASE | re.MULTILINE,
 )
+# ... and when it repairs wrong machine code.
+WRONG_CODE_RE = re.compile(rf"{SECURITY_RE.pattern}|\bmiscompil", SECURITY_RE.flags)
 SEVERITIES = {"critical": "严重", "high": "高", "medium": "中", "low": "低"}
 # Valkey releases a fix for all of its branches (9.2, 9.1, 9.0, ...) within hours, so ours
 # has it when another branch was not released later than this after it.
@@ -129,12 +170,23 @@ class Pin:
     files: tuple[str, ...]
 
 
+def named(path: str, text: str) -> Iterator[tuple[str, str]]:
+    """The images, or the program, that a file pins, each with its version."""
+    program, where = IN_A_FILE.get(Path(path).name, (None, None))
+    if where is None:
+        for match in PIN_RE.finditer(text):
+            yield MIRROR_RE.sub("", match[1]), match[2]
+    elif match := where.search(text):
+        yield program, match[1]
+    else:
+        raise UpstreamError(f"{path}: which version of {program} is it?")
+
+
 def pins(files: Iterable[tuple[str, str]]) -> list[Pin]:
-    """The images that the files (path and text) pin by version and digest."""
+    """What the files (path and text) pin: the images by version and digest, Rust and Flutter."""
     found: dict[tuple[str, str], list[str]] = {}
     for path, text in files:
-        for match in PIN_RE.finditer(text):
-            image = MIRROR_RE.sub("", match[1])
+        for image, tag in named(path, text):
             if image in NOT_ASKED:
                 continue
             if image not in UPSTREAMS:
@@ -142,9 +194,9 @@ def pins(files: Iterable[tuple[str, str]]) -> list[Pin]:
                     f"{path}: who publishes the security updates of {image}? "
                     "Add it to UPSTREAMS or NOT_ASKED in tools/ci/upstreams.py"
                 )
-            number = NUMBER_RE.match(match[2])
+            number = NUMBER_RE.match(tag)
             if not number:
-                raise UpstreamError(f"{path}: {image}:{match[2]} does not say which release it is (18.7, not 18)")
+                raise UpstreamError(f"{path}: {image}:{tag} does not say which release it is (18.7, not 18)")
             names = found.setdefault((image, number[1]), [])
             if path not in names:
                 names.append(path)
@@ -220,7 +272,11 @@ def affected(advisory: dict[str, Any], pinned: Version, released: str) -> bool:
 Get = Callable[[str], Any]
 
 
-def check_github(result: Result, repo: str, get: Get) -> None:
+def check_github(
+    result: Result, repo: str, get: Get, bad: re.Pattern[str] = SECURITY_RE, repairs: bool = False
+) -> None:
+    """The advisories of the repository, and the later releases whose notes speak of something
+    bad. With ``repairs`` each later release of our version (2.11) counts, whatever it says."""
     pinned = version(result.pin.version)
     releases = {
         r["tag_name"]: r
@@ -237,7 +293,8 @@ def check_github(result: Result, repo: str, get: Get) -> None:
         number = tag.removeprefix("v")
         later = datetime.fromisoformat(release["published_at"]) - datetime.fromisoformat(ours["published_at"])
         in_ours = newer[:2] != pinned[:2] and later <= SAME_ROUND
-        if SECURITY_RE.search(release["body"] or "") and not in_ours:
+        counts = bad.search(release["body"] or "") or (repairs and newer[:2] == pinned[:2])
+        if counts and not in_ours:
             url = f"https://github.com/{repo}/releases/tag/{tag}"
             result.updates.append(Finding(url, number, release["published_at"][:10]))
         else:
@@ -279,8 +336,34 @@ def check_haproxy(result: Result, get: Get) -> None:
         result.updates.append(Finding(known, latest, note))
 
 
-# How to ask about those that are not on GitHub.
-ELSEWHERE: dict[str, Callable[[Result, Get], None]] = {"postgres": check_postgres, "haproxy": check_haproxy}
+def check_rust(result: Result, get: Get) -> None:
+    check_github(result, "rust-lang/rust", get, WRONG_CODE_RE, repairs=True)
+
+
+def check_flutter(result: Result, get: Get) -> None:
+    ours = result.pin.version
+    stable = {r["version"]: r["release_date"][:10] for r in get(FLUTTER_RELEASES)["releases"] if r["channel"] == "stable"}
+    if ours not in stable:
+        raise UpstreamError(f"{FLUTTER_RELEASES} has no stable release {ours}")
+    branch = ".".join(ours.split(".")[:2])
+    # Until 2020 they were called v1.0.0 and v1.12.13+hotfix.9.
+    newer = [number for number in stable if number[0].isdigit() and version(number) > version(ours)]
+    for number in sorted(newer, key=version, reverse=True):
+        date = re.sub(r"[^0-9-]", "", stable[number])
+        if number.startswith(f"{branch}."):
+            # GitHub's name for the heading "3.50.4".
+            url = f"{FLUTTER_CHANGES}#{number.replace('.', '')}"
+            result.updates.append(Finding(url, number, date))
+        elif number.endswith(".0"):
+            result.updates.append(Finding(f"{FLUTTER_NOTES}{number}", number, f"{date}，{branch} 从此不再修"))
+
+
+OWN_WAY: dict[str, Callable[[Result, Get], None]] = {
+    "postgres": check_postgres,
+    "haproxy": check_haproxy,
+    "rust": check_rust,
+    "flutter": check_flutter,
+}
 
 
 def check(pin: Pin, get: Get) -> Result:
@@ -289,7 +372,7 @@ def check(pin: Pin, get: Get) -> Result:
     if repo:
         check_github(result, repo, get)
     else:
-        ELSEWHERE[pin.image](result, get)
+        OWN_WAY[pin.image](result, get)
     return result
 
 
@@ -321,27 +404,37 @@ def fetch(what: str) -> Any:
 def issue(result: Result, run_url: str) -> tuple[str, str]:
     """Title and body. Of what the authors wrote, only numbers and identifiers go in."""
     pinned = result.pin.version
+    toolchain = TOOLCHAINS.get(result.pin.image)
     if result.updates:
-        title = f"上游的安全更新：{result.program} {result.updates[0].name}（现在用 {pinned}）"
+        kind = REPAIR if toolchain else "上游的安全更新"
+        title = f"{kind}：{result.program} {result.updates[0].name}（现在用 {pinned}）"
     else:
         names = [f.name for f in result.advisories]
         more = f" 等 {len(names)} 条" if len(names) > 1 else ""
         title = f"上游的安全公告：{result.program} {pinned} 受影响（{names[0]}{more}）"
-    lines = [f"{result.program} 的作者公布了安全更新或公告，我们钉的 {pinned} 还没有修好。", ""]
+    if toolchain:
+        lines = [f"{result.program} 的作者公布了修正版或公告，我们钉的 {pinned} 还没有修好。它的代码编在 App 里。", ""]
+    else:
+        lines = [f"{result.program} 的作者公布了安全更新或公告，我们钉的 {pinned} 还没有修好。", ""]
     lines.append("- 钉在：" + "、".join(f"`{path}`" for path in result.pin.files))
     for finding in result.updates:
-        lines.append(f"- 带安全修正的版本：[{finding.name}]({finding.url})（{finding.note}）")
+        name = "修正版" if toolchain else "带安全修正的版本"
+        lines.append(f"- {name}：[{finding.name}]({finding.url})（{finding.note}）")
     for finding in result.advisories:
         lines.append(f"- 影响到 {pinned} 的公告：[{finding.name}]({finding.url})（{finding.note}）")
+    upgrade = toolchain or (
+        "标签和摘要一起换，开发环境和安装脚本用同一个版本。同一个 PR 里照 "
+        "`server/deploy/RELEASES.md` 加一版，自建服务器的运营者靠它知道要升级。"
+    )
     lines += [
         "",
         "看过以后二选一：",
         "",
-        "- 升级：标签和摘要一起换，开发环境和安装脚本用同一个版本。同一个 PR 里照 "
-        "`server/deploy/RELEASES.md` 加一版，自建服务器的运营者靠它知道要升级。",
+        f"- 升级：{upgrade}",
         "- 不受影响：写明理由，关掉这一条。",
         "",
-        "上面列出的，关掉以后不会再提醒；以后有新的会另开一条。",
+        "上面列出的，关掉以后不会再提醒；以后有新的会另开一条"
+        + ("，这一条开着的时候不会。" if toolchain else "。"),
         "",
         f"由 `tools/ci/upstreams.py` 每天检查。运行记录：{run_url}",
     ]
@@ -355,9 +448,13 @@ def labels(files: Iterable[str]) -> list[str]:
     return [LABEL, *sorted({ON_CALL, *responsible})]
 
 
+def issues(repo: str, get_all: Get) -> list[dict[str, Any]]:
+    """The issues with the label, the closed ones too."""
+    return get_all(f"repos/{repo}/issues?state=all&labels={LABEL}&per_page=100")
+
+
 def issue_bodies(repo: str, get_all: Get) -> list[str]:
-    """What the issues with the label say, the closed ones too."""
-    return [item["body"] or "" for item in get_all(f"repos/{repo}/issues?state=all&labels={LABEL}&per_page=100")]
+    return [item["body"] or "" for item in issues(repo, get_all)]
 
 
 Create = Callable[[str, str, list[str]], None]
@@ -381,26 +478,35 @@ def report(results: list[Result], repo: str, run_url: str, get_all: Get, create:
     """Open an issue for every program with a finding that no issue names yet."""
     if not any(result.findings for result in results):
         return
-    named = "\n".join(issue_bodies(repo, get_all))
+    known = issues(repo, get_all)
+    named = "\n".join(item["body"] or "" for item in known)
     for result in results:
         if not result.findings:
             continue
-        if all(f"]({finding.url})" in named for finding in result.findings):
+        new = [finding for finding in result.findings if f"]({finding.url})" not in named]
+        if not new:
             print(f"{result.program}: an issue names all of it already")
+            continue
+        begin = f"{REPAIR}：{result.program} "
+        if not set(new) & set(result.advisories) and any(
+            item["state"] == "open" and item["title"].startswith(begin) for item in known
+        ):
+            print(f"{result.program}: an issue about its repairs is open")
             continue
         create(*issue(result, run_url), labels(result.pin.files))
 
 
 def print_result(result: Result) -> None:
     print(f"{result.program} {result.pin.version} ({', '.join(result.pin.files)})")
+    what = "repair" if result.pin.image in TOOLCHAINS else "security update"
     for finding in result.updates:
-        print(f"  security update {finding.name}, {finding.note}: {finding.url}")
+        print(f"  {what} {finding.name}, {finding.note}: {finding.url}")
     for finding in result.advisories:
         print(f"  advisory {finding.name} ({finding.note}): {finding.url}")
     if result.others:
-        print(f"  newer, without a security fix that we lack: {', '.join(result.others)}")
+        print(f"  newer, without a {what} that we lack: {', '.join(result.others)}")
     if not result.findings:
-        print("  no security update that we lack")
+        print(f"  no {what} that we lack")
 
 
 def main(argv: list[str] | None = None, get: Get = fetch, get_all: Get = fetch_all) -> int:
