@@ -583,23 +583,19 @@ fn apply(
         }
         Mutation::PutMessage(record) => {
             let key = require_conversation(tx, &record.conversation)?;
-            if message(tx, key, &record.conversation, &record.id)
-                .map_err(failed)?
-                .as_ref()
-                == Some(&record)
-            {
-                None
-            } else if insert_message(tx, key, &record).map_err(failed)? {
-                Some(added(record))
-            } else {
-                replace_message(tx, key, &record).map_err(failed)?;
-                if record.recalled_by().is_some() {
-                    files::delete_of_message(tx, key, &record.id, moves)?;
+            match message(tx, key, &record.conversation, &record.id).map_err(failed)? {
+                Some(before) if before == record => None,
+                Some(before) => {
+                    replace_message(tx, key, &record).map_err(failed)?;
+                    if !record.keeps_files_of(&before) {
+                        files::delete_of_message(tx, key, &record.id, moves)?;
+                    }
+                    Some(ArchiveChange::MessageUpdated {
+                        conversation: record.conversation,
+                        id: record.id,
+                    })
                 }
-                Some(ArchiveChange::MessageUpdated {
-                    conversation: record.conversation,
-                    id: record.id,
-                })
+                None => insert_message(tx, key, &record).map_err(failed)?.then(|| added(record)),
             }
         }
         Mutation::DeleteMessage { conversation, id } => {

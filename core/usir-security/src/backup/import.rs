@@ -23,13 +23,17 @@ use usir_types::archive::{
 };
 use usir_types::{ConversationId, ErrorKind, Result, Timestamp, UsirError};
 
+use self::files::Files;
 use super::body::{BackupReader, Entry, Front, JsonObject, LineKind};
+use super::files::FileItem;
 use super::origin::Origin;
 use super::rows::{from_line, is_to_be_read};
 use super::{BackupError, codes};
 use crate::declaration::DeclarationError;
 use crate::migration::Recognized;
 use crate::provider::{self, DeviceIdentity, KeysTaken};
+
+mod files;
 
 /// How many rows are written at a time.
 const ROWS: usize = 500;
@@ -96,6 +100,9 @@ pub struct Imported {
     pub messages: u64,
     /// The room keys, likewise.
     pub room_keys: u64,
+    /// The pictures, voice messages and files, likewise, and without the small
+    /// ones of pictures.
+    pub files: u64,
     /// What could not be read, or has no place on this phone.
     pub left_out: u64,
     /// There is something in the backup that only a later version of the app
@@ -144,6 +151,15 @@ impl Batch {
     }
 }
 
+/// Why the rest of a backup does not matter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stopped {
+    /// It cannot be read, and the user wants what is before it.
+    Damaged,
+    /// It is only files, and the backup is only to be read.
+    Enough,
+}
+
 /// Takes one backup in.
 pub struct Import {
     reader: BackupReader,
@@ -151,14 +167,16 @@ pub struct Import {
     /// `None` when the backup is only to be read.
     account: Option<Account>,
     accept_damaged: bool,
-    /// The rest of the backup cannot be read, and the user wants what is
-    /// before it.
-    stopped: bool,
+    stopped: Option<Stopped>,
     /// The first line of the archive has come.
     in_archive: bool,
+    /// The first file has come.
+    in_files: bool,
     batch: Batch,
     /// The conversation of the last message that was written.
     last: Option<ConversationId>,
+    /// `None` when the backup is only to be read.
+    files: Option<Files>,
     imported: Imported,
 }
 
@@ -170,13 +188,16 @@ impl Import {
     /// - [`Origin::Own`]: everything. The rows of the direct chats go through
     ///   `direct_chats`, while nothing else of that module runs;
     /// - [`Origin::BeforeRotation`]: only room keys, conversations without
-    ///   what the modules keep in them, unread counts and messages, which
-    ///   [`MessageRecord::is_from_old_backup`] marks;
+    ///   what the modules keep in them, unread counts, messages, which
+    ///   [`MessageRecord::is_from_old_backup`] marks, and files of these;
     /// - [`Origin::Unknown`]: nothing, it fails.
     ///
     /// Fails with `Forbidden` [`NOT_OWN`](codes::NOT_OWN) when the backup turns
-    /// out to be of another origin now. With `accept_damaged` it takes what
-    /// is good of a file that is not whole.
+    /// out to be of another origin now, and with `Conflict`
+    /// [`STORAGE_FULL`](usir_types::archive::codes::STORAGE_FULL) when the
+    /// phone has no space left for a file: all messages are here then, and the
+    /// next time takes only what is missing. With `accept_damaged` it takes
+    /// what is good of a file that is not whole.
     pub fn into_account(
         reader: BackupReader,
         identity: Arc<DeviceIdentity>,
@@ -217,52 +238,66 @@ impl Import {
     /// Takes what can be read of the backup of `reader`, whosever it is, into
     /// `archive`, an empty one apart from the account's: conversations and
     /// messages, and the records of the communities, which have the names of
-    /// the channels.
+    /// the channels. The files stay where they are.
     pub fn to_read(reader: BackupReader, archive: Arc<dyn Archive>, accept_damaged: bool) -> Self {
         Self::new(reader, archive, None, accept_damaged)
     }
 
     fn new(reader: BackupReader, archive: Arc<dyn Archive>, account: Option<Account>, accept_damaged: bool) -> Self {
+        let files = account.as_ref().map(|account| {
+            let only_unproven = account.origin != Origin::Own;
+            Files::new(archive.clone(), only_unproven)
+        });
         Self {
             reader,
             archive,
             account,
             accept_damaged,
-            stopped: false,
+            stopped: None,
             in_archive: false,
+            in_files: false,
             batch: Batch::default(),
             last: None,
+            files,
             imported: Imported::default(),
         }
     }
 
     /// Whether everything before the archive is taken in.
     pub fn has_keys(&self) -> bool {
-        self.in_archive
+        self.in_archive || self.in_files
+    }
+
+    /// Whether everything before the files is taken in.
+    pub fn has_messages(&self) -> bool {
+        self.in_files
     }
 
     /// The next bytes of the backup. `false` when the rest of it is not
-    /// needed: it cannot be read. After an error this import is over; what it
-    /// wrote stays.
+    /// needed: it cannot be read, or is only files that nobody asked for.
+    /// After an error this import is over; what it wrote stays.
     pub async fn push(&mut self, bytes: &[u8]) -> Result<bool> {
-        if !self.stopped {
+        if self.stopped.is_none() {
             self.reader.push(bytes);
             self.read().await?;
         }
-        Ok(!self.stopped)
+        Ok(self.stopped.is_none())
     }
 
     /// The backup has no more bytes: takes the rest of it.
     pub async fn end(mut self) -> Result<Imported> {
-        if !self.stopped {
+        if self.stopped.is_none() {
             self.reader.end();
             self.read().await?;
         }
         self.write_contacts().await?;
         self.write().await?;
+        if let Some(files) = &mut self.files {
+            self.imported.files = files.put().await?;
+        }
         let left_out = self.reader.left_out();
         let mut imported = self.imported;
-        imported.damaged = self.stopped;
+        imported.damaged = self.stopped == Some(Stopped::Damaged);
         imported.left_out += left_out.room_keys + left_out.archive + u64::from(left_out.secrets);
         imported.needs_update |= left_out.identity == Some(DeclarationError::UnsupportedVersion)
             || [
@@ -272,24 +307,41 @@ impl Import {
             ]
             .into_iter()
             .any(|names| !names.is_empty());
+        if self.files.is_some() {
+            imported.left_out += left_out.files;
+            imported.needs_update |= !left_out.unknown_roles.is_empty();
+        }
         Ok(imported)
     }
 
     async fn read(&mut self) -> Result<()> {
-        loop {
+        let read = self.read_entries().await;
+        if let (Err(_), Some(files)) = (&read, &mut self.files) {
+            // Those that are whole need not come again the next time.
+            let _ = files.put().await;
+        }
+        read
+    }
+
+    async fn read_entries(&mut self) -> Result<()> {
+        while self.stopped.is_none() {
             match self.reader.next_entry() {
                 Ok(None) => return Ok(()),
                 Ok(Some(Entry::End)) => {}
                 Ok(Some(Entry::Front(front))) => self.front(&front).await?,
                 Ok(Some(Entry::RoomKey(room_key))) => self.room_key(room_key).await?,
                 Ok(Some(Entry::Archive(kind, line))) => self.line(kind, line).await?,
-                Err(_) if self.accept_damaged && self.reader.has_begun() => {
-                    self.stopped = true;
-                    return Ok(());
+                Ok(Some(Entry::File(file))) => self.file(*file).await?,
+                Ok(Some(Entry::Piece(bytes))) => {
+                    if let Some(files) = &mut self.files {
+                        files.piece(&bytes).await?;
+                    }
                 }
+                Err(_) if self.accept_damaged && self.reader.has_begun() => self.stopped = Some(Stopped::Damaged),
                 Err(error) => return Err(failed(&self.reader, error)),
             }
         }
+        Ok(())
     }
 
     async fn front(&mut self, front: &Front) -> Result<()> {
@@ -431,6 +483,19 @@ impl Import {
                 self.imported.conversations += 1;
             }
             self.last = Some(conversation);
+        }
+        Ok(())
+    }
+
+    async fn file(&mut self, file: FileItem) -> Result<()> {
+        if !std::mem::replace(&mut self.in_files, true) {
+            // Its message has to be here.
+            self.write_contacts().await?;
+            self.write().await?;
+        }
+        match &mut self.files {
+            Some(files) => files.begin(file).await?,
+            None => self.stopped = Some(Stopped::Enough),
         }
         Ok(())
     }

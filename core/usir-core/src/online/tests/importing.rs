@@ -16,13 +16,14 @@ use usir_security::backup::import::Imported;
 use usir_security::backup::origin::Origin;
 use usir_security::password::Password;
 use usir_security::provider::SetUp;
-use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord, Mutation, Window};
 use usir_types::error::codes as client_codes;
 use usir_types::{AppLifecycle, Archive, ConversationId, ErrorKind, MessageId, Result, Timestamp, UsirError};
 
 use super::backups::{PASSWORD, open, with_a_key};
 use super::modules::{SECOND, TENTH, in_time, start_chat, takes, time_goes_by};
 use super::*;
+use crate::backup_files::tests::put_file;
 use crate::backup_files::{self, BackupFile, Progress, Stage};
 use crate::test_phone::BOB;
 use crate::{OsRng, SystemClock};
@@ -141,6 +142,30 @@ pub(super) async fn count(archive: &dyn Archive, channel: &ConversationId) -> us
     archive.messages(channel, latest).await.unwrap().len()
 }
 
+/// Gives messages of `channel` pictures, which take a megabyte each.
+pub(super) async fn put_pictures(archive: &dyn Archive, channel: &ConversationId, many: u8) {
+    for n in 0..many {
+        let picture = vec![n; 1 << 20];
+        put_file(archive, channel, &format!("{n:05}"), FileRole::Picture, &picture).await;
+    }
+}
+
+/// The numbers of the messages that have the picture that
+/// [`put_pictures`] gave them.
+pub(super) async fn pictures(archive: &dyn Archive, channel: &ConversationId) -> Vec<u8> {
+    let mut there = Vec::new();
+    for n in 0..100 {
+        let message = MessageId::new(format!("{n:05}"));
+        for record in archive.files_of(channel, &[message]).await.unwrap() {
+            let file = archive.open_file(&record.id).await.unwrap();
+            let content = file.read_at(0, 2 << 20).await.unwrap();
+            assert_eq!(content, vec![n; 1 << 20]);
+            there.push(n);
+        }
+    }
+    there
+}
+
 /// A file of `app` with room keys that take several megabytes.
 async fn a_file_with_many_keys(app: &App, dir: &TempDir) -> Arc<BackupFile> {
     let front = app.online.for_backup().await.unwrap().front;
@@ -176,7 +201,11 @@ async fn a_backup_goes_on_on_a_new_phone() {
     in_time(&world, || async { bob.says(&chat).await == ["one"] }).await;
     bob.send(&chat, "two").await;
     in_time(&world, || async { old.says(&chat).await == ["one", "two"] }).await;
+    let said = old.its_archive().messages(&chat, Window::Latest { limit: 2 }).await;
+    let of_two = said.unwrap().pop().unwrap().id;
+    put_file(&*old.its_archive(), &chat, of_two.as_str(), FileRole::Voice, b"a voice").await;
     let (path, exported) = old.writes_a_backup(&dir, "a.usir").await;
+    assert_eq!(exported.files, 1);
     let size = fs::metadata(&path).unwrap().len();
 
     let new = App::on_a_new_phone(&world, ALICE).await;
@@ -188,12 +217,12 @@ async fn a_backup_goes_on_on_a_new_phone() {
     let heard = Arc::clone(&import.heard);
     let imported = takes(&world, TENTH, import.ends()).await.0.unwrap();
     assert_eq!(imported.conversations, exported.conversations);
-    assert_eq!(imported.messages, exported.messages);
+    assert_eq!((imported.messages, imported.files), (exported.messages, 1));
     assert_eq!((imported.damaged, imported.unsent), (false, 0));
     let heard = heard.lock().unwrap().clone();
     let stages: Vec<_> = heard.iter().map(|progress| progress.stage).collect();
     let rank = |stage: &Stage| {
-        [Stage::Check, Stage::Keys, Stage::Messages]
+        [Stage::Check, Stage::Keys, Stage::Messages, Stage::Files]
             .iter()
             .position(|one| one == stage)
     };
@@ -207,6 +236,9 @@ async fn a_backup_goes_on_on_a_new_phone() {
     new.shows(Connection::Connected).await;
     assert!(!Arc::ptr_eq(&before, &new.modules().await.identity));
     assert_eq!(new.says(&chat).await, ["one", "two"]);
+    let voice = new.its_archive().files_of(&chat, &[of_two]).await.unwrap();
+    let voice = new.its_archive().open_file(&voice[0].id).await.unwrap();
+    assert_eq!(voice.read_at(0, 100).await.unwrap(), b"a voice");
     assert_eq!(stands(&new.account).0, Phase::TakeoverPending);
     new.account.complete_takeover().await.unwrap();
     // The old phone hears of it when it asks the server the next time.
@@ -362,9 +394,17 @@ async fn a_damaged_file_is_taken_when_the_user_wants_that() {
 async fn an_import_stops_when_it_is_told_to() {
     let world = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let (_old, channel, file) = a_large_file(&world, &dir).await;
+    let (old, channel, _) = a_large_file(&world, &dir).await;
+    put_pictures(&*old.its_archive(), &channel, 4).await;
+    let (path, _) = old.writes_a_backup(&dir, "b.usir").await;
+    let file = Arc::new(open(path).await);
     let new = App::on_a_new_phone(&world, ALICE).await;
-    for (stage, time) in [(Stage::Check, 2), (Stage::Keys, 1), (Stage::Messages, 2)] {
+    for (stage, time) in [
+        (Stage::Check, 2),
+        (Stage::Keys, 1),
+        (Stage::Messages, 2),
+        (Stage::Files, 3),
+    ] {
         let agreed = new.agrees_to(&file).await;
         let import = new.online.for_import(file.clone(), agreed, false).unwrap();
         let heard = AtomicUsize::new(0);
@@ -381,10 +421,20 @@ async fn an_import_stops_when_it_is_told_to() {
         // What was taken in stays.
         let there = match stage {
             Stage::Check | Stage::Keys => new.its_archive().conversations().await.unwrap().len(),
-            Stage::Messages => count(&*new.its_archive(), &channel).await,
+            Stage::Messages | Stage::Files => count(&*new.its_archive(), &channel).await,
         };
-        assert_eq!(there > 0, stage == Stage::Messages, "{stage:?}: {there}");
+        match stage {
+            Stage::Check | Stage::Keys => assert_eq!(there, 0, "{stage:?}"),
+            Stage::Messages => assert!((1..5_000).contains(&there), "{there}"),
+            Stage::Files => assert_eq!(there, 5_000),
+        }
+        let pictures = pictures(&*new.its_archive(), &channel).await.len();
+        assert_eq!(pictures > 0, stage == Stage::Files, "{stage:?}: {pictures}");
+        assert!(pictures < 4, "{pictures}");
     }
+    let imported = new.imports(&file, true).await.ends().await.unwrap();
+    assert_eq!((imported.messages, imported.files), (5_000, 4));
+    assert_eq!(pictures(&*new.its_archive(), &channel).await, [0, 1, 2, 3]);
 }
 
 /// Two that write at once would each miss what the other one brings, and
@@ -458,8 +508,17 @@ async fn an_import_pauses_while_the_system_suspends_the_app() {
     let dir = tempfile::tempdir().unwrap();
     let (old, channel, messages) = a_large_file(&world, &dir).await;
     let keys = a_file_with_many_keys(&old, &dir).await;
+    put_pictures(&*old.its_archive(), &channel, 6).await;
+    let (path, _) = old.writes_a_backup(&dir, "b.usir").await;
+    let files = Arc::new(open(path).await);
     let new = App::on_a_new_phone(&world, ALICE).await;
-    for (file, stage) in [(messages, Stage::Messages), (keys, Stage::Keys)] {
+    let all = [(messages, Stage::Messages), (keys, Stage::Keys), (files, Stage::Files)];
+    let has = async || {
+        let archive = new.its_archive();
+        let files = archive.message_files(None, 10).await.unwrap().len();
+        (count(&*archive, &channel).await, files)
+    };
+    for (file, stage) in all {
         let mut import = new.imports(&file, true).await;
         import.gets_into(stage).await;
         let heard = Arc::clone(&import.heard);
@@ -475,16 +534,16 @@ async fn an_import_pauses_while_the_system_suspends_the_app() {
         };
         tokio::join!(suspended, when_it_is_so);
         let mut import = goes_on.unwrap();
-        let there = (how_far(), count(&*new.its_archive(), &channel).await);
+        let there = (how_far(), has().await);
         SystemClock.sleep(Duration::from_millis(500)).await;
         assert!(import.as_mut().now_or_never().is_none());
-        assert_eq!((how_far(), count(&*new.its_archive(), &channel).await), there);
+        assert_eq!((how_far(), has().await), there);
         assert_eq!(there.0.unwrap().stage, stage);
 
         new.host.set_lifecycle(LifecycleState::Foreground);
         assert_eq!(import.await.unwrap().messages, 5_000);
         new.shows(Connection::Connected).await;
-        assert_eq!(count(&*new.its_archive(), &channel).await, 5_000);
+        assert_eq!(has().await, (5_000, if stage == Stage::Files { 6 } else { 0 }));
     }
 }
 

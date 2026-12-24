@@ -51,6 +51,9 @@ const HELLO_LIMIT: Duration = Duration::from_secs(10);
 const ANSWER_LIMIT: Duration = Duration::from_secs(60);
 /// How long whoever stops waits for the other phone to hear it.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
+/// Of how many files the new phone says that they are here already. Those
+/// beyond come again.
+const MAX_FILES_THERE: usize = 1_000_000;
 
 /// Error codes of moving from phone to phone.
 pub mod codes {
@@ -96,6 +99,9 @@ pub enum Stage {
     Keys,
     /// The messages and everything else in the archive.
     Messages,
+    /// The pictures, voice messages and files of the messages, which are all
+    /// there now.
+    Files,
 }
 
 /// Where it stands.
@@ -123,7 +129,7 @@ pub enum State {
     Transferring {
         /// The bytes that the new phone has taken in.
         done: u64,
-        /// About how many there are, if the old phone knows.
+        /// About how many there are, which nobody knows before the files.
         total: Option<u64>,
         /// Which part it is at.
         stage: Stage,
@@ -142,6 +148,21 @@ pub enum State {
 }
 
 impl State {
+    /// The new phone has taken in `done` bytes. The messages begin after
+    /// `messages_from` bytes and the files, about `about_bytes`, after
+    /// `files_from`; both are `u64::MAX` as long as they have not begun.
+    fn under_way(done: u64, messages_from: u64, files_from: u64, about_bytes: u64) -> Self {
+        let (stage, total) = if done > files_from {
+            let total = files_from.saturating_add(about_bytes).max(done);
+            (Stage::Files, (about_bytes > 0).then_some(total))
+        } else if done > messages_from {
+            (Stage::Messages, None)
+        } else {
+            (Stage::Keys, None)
+        };
+        Self::Transferring { done, total, stage }
+    }
+
     fn is_last(&self) -> bool {
         matches!(self, Self::Done { .. } | Self::Failed { .. })
     }

@@ -9,13 +9,14 @@ use usir_security::backup::export::Exported;
 use usir_security::backup::origin::{Origin, has_keys};
 use usir_security::password::Password;
 use usir_security::provider::SetUp;
-use usir_types::archive::{ConversationKind, ConversationRecord, MessageRecord, Mutation, Window};
+use usir_types::archive::{ConversationKind, ConversationRecord, FileRole, MessageRecord, Mutation, Window};
 use usir_types::error::codes;
 use usir_types::secret_store::codes::LOCKED;
 use usir_types::{Archive, ConversationId, MessageId, Timestamp};
 
 use super::*;
 use crate::backup_files::BackupFile;
+use crate::backup_files::tests::put_file;
 use crate::test_phone::{BOB, KEY, KEY_NAME, SEED_NAME, code_for, from_words, keys_phone};
 
 pub(super) const PASSWORD: &str = "correct horse battery";
@@ -153,8 +154,15 @@ async fn a_backup_has_what_the_phone_has() {
     let crypto = app.login().device.crypto;
     let keys = crypto.export_private_keys().await.unwrap().cross_signing.unwrap();
 
+    let archive = app.account.state().archive.unwrap();
+    put_file(&*archive, &chat(), "m", FileRole::Picture, b"a picture").await;
+    let without = app.online.for_backup().await.unwrap().without_files();
+    let exported = write(without, &dir.path().join("without.usir")).await.unwrap();
+    assert_eq!((exported.messages, exported.files), (1, 0));
+
     let (path, exported) = app.writes_a_backup(&dir, "a.usir").await;
     assert_eq!((exported.conversations, exported.messages), (1, 1));
+    assert_eq!((exported.files, exported.left_out), (1, 0));
     let whole = open(path).await;
     let user = app.login().device.matrix.session().unwrap().user_id;
     assert_eq!(whole.front().user_id, user);
@@ -173,8 +181,9 @@ async fn a_backup_has_what_the_phone_has() {
     assert_eq!(others.origin_of(&open(path).await).await, Origin::Unknown);
     let nobody = app.online.backup_origin(whole.front()).await.unwrap_err();
     assert_eq!(nobody.code, codes::NO_SESSION);
+    drop(archive);
     let (path, exported) = app.writes_a_backup(&dir, "c.usir").await;
-    assert_eq!((exported.messages, exported.room_keys), (1, 0));
+    assert_eq!((exported.messages, exported.room_keys, exported.files), (1, 0, 1));
     let to_read = open(path).await;
     assert_eq!(to_read.front().secrets, Default::default());
     assert!(has_the_message(&dir, &to_read).await);

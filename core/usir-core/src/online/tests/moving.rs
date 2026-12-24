@@ -13,7 +13,7 @@ use usir_types::error::codes as client_codes;
 use usir_types::{Archive, ErrorKind, Result, UsirError};
 
 use super::backups::with_a_key;
-use super::importing::{count, many_messages};
+use super::importing::{count, many_messages, pictures, put_pictures};
 use super::modules::{SECOND, TENTH, in_time, start_chat, takes, time_goes_by};
 use super::*;
 use crate::test_phone::{BOB, code_for};
@@ -104,11 +104,21 @@ impl Moving {
 
     /// Waits until messages are on their way.
     async fn is_halfway(&mut self) {
-        let messages = |state: &State| match state {
-            State::Transferring { stage, .. } => (*stage == Stage::Messages).then_some(()),
+        self.gets_to(Stage::Messages).await;
+    }
+
+    /// Waits until it is that far. Gives how many bytes are done by then, and
+    /// about how many there are when that is known.
+    async fn gets_to(&mut self, stage: Stage) -> (u64, Option<u64>) {
+        self.until(|state| match state {
+            State::Transferring {
+                done,
+                total,
+                stage: now,
+            } => (*now == stage).then_some((*done, *total)),
             _ => None,
-        };
-        self.until(messages).await;
+        })
+        .await
     }
 
     async fn ends(&mut self) -> Result<Imported> {
@@ -362,6 +372,47 @@ async fn what_breaks_off_begins_anew() {
     let imported = everything_moves(&world, &network, &old, &new).await;
     assert_eq!(imported.messages, 5_000);
     assert_eq!(count(&*new.its_archive(), &channel).await, 5_000);
+}
+
+/// The messages are there then, and the next time brings only the pictures
+/// that are missing.
+#[tokio::test]
+async fn pictures_that_came_over_do_not_come_again() {
+    let world = World::new();
+    let old = App::set_up(&world, ALICE).await;
+    let (channel, messages) = many_messages();
+    old.its_archive().commit(messages[..50].to_vec()).await.unwrap();
+    put_pictures(&*old.its_archive(), &channel, 20).await;
+    let new = App::on_a_new_phone(&world, ALICE).await;
+    let network = nearby(&world);
+    let [mut sending, mut receiving] = begin(&network, &old, &new).await;
+    let (from, total) = takes(&world, TENTH, receiving.gets_to(Stage::Files)).await.0;
+    assert!(total.unwrap() > 20 << 20 && total.unwrap() < 22 << 20, "{total:?}");
+    let some_came = receiving.until(|state| match state {
+        State::Transferring { done, .. } => (done - from > 5 << 20).then_some(()),
+        _ => None,
+    });
+    takes(&world, TENTH, some_came).await;
+    network.links()[0].disconnect();
+    let both = join(sending.is_interrupted(), receiving.is_interrupted());
+    takes(&world, TENTH, both).await;
+    for app in [&old, &new] {
+        app.shows(Connection::Connected).await;
+    }
+    assert_eq!(count(&*new.its_archive(), &channel).await, 49);
+    let there = pictures(&*new.its_archive(), &channel).await.len();
+    assert!((4..20).contains(&there), "{there}");
+
+    let [mut sending, mut receiving] = begin(&network, &old, &new).await;
+    let (_, total) = takes(&world, TENTH, receiving.gets_to(Stage::Files)).await.0;
+    let missing = 20 - there as u64;
+    let expected = (missing << 20)..((missing + 1) << 20);
+    assert!(expected.contains(&total.unwrap()), "{there}: {total:?}");
+    let (sent, received) = takes(&world, TENTH, join(sending.ends(), receiving.ends())).await.0;
+    assert_eq!(sent, received);
+    let imported = received.unwrap();
+    assert_eq!((imported.messages, imported.files, imported.left_out), (49, 20, 0));
+    assert_eq!(pictures(&*new.its_archive(), &channel).await.len(), 20);
 }
 
 /// The app on the new phone closes before the user goes on with it. The old

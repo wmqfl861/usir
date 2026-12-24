@@ -140,6 +140,10 @@ impl Files {
         spaces.into_values().collect()
     }
 
+    pub(super) fn of_nobody(&self) -> usize {
+        self.all.values().filter(|file| file.owner.is_none()).count()
+    }
+
     pub(super) fn copied_bytes(&self) -> u64 {
         let copies = self.all.values().filter(|file| file.is_copy());
         copies.filter_map(|file| file.size).sum()
@@ -259,9 +263,27 @@ pub(super) struct MemoryFileWriter {
     archive: Arc<Mutex<Inner>>,
 }
 
+impl Inner {
+    /// Fails when there is no space for so many bytes of a file.
+    fn check_space(&self, bytes: u64) -> Result<()> {
+        if self.space.is_some_and(|space| bytes > space) {
+            let text = "archive: no space for a file";
+            return Err(UsirError::new(ErrorKind::Conflict, codes::STORAGE_FULL, text));
+        }
+        Ok(())
+    }
+
+    fn take_space(&mut self, bytes: u64) -> Result<()> {
+        self.check_space(bytes)?;
+        self.space = self.space.map(|space| space - bytes);
+        Ok(())
+    }
+}
+
 impl MemoryFileWriter {
-    pub(super) fn create(archive: &Arc<Mutex<Inner>>) -> Self {
+    pub(super) fn create(size: Option<u64>, archive: &Arc<Mutex<Inner>>) -> Result<Self> {
         let mut inner = lock(archive);
+        inner.check_space(size.unwrap_or(0))?;
         inner.files_begun += 1;
         let id = FileId::new(format!("{:032x}", inner.files_begun));
         let content = Content::default();
@@ -273,7 +295,7 @@ impl MemoryFileWriter {
             notes: BTreeMap::new(),
         };
         inner.data.files.all.insert(id.clone(), file);
-        Self::new(id, content, &mut inner, archive)
+        Ok(Self::new(id, content, &mut inner, archive))
     }
 
     pub(super) fn resume(id: &FileId, archive: &Arc<Mutex<Inner>>) -> Result<Self> {
@@ -325,8 +347,13 @@ impl FileWriter for MemoryFileWriter {
 
     async fn write(&mut self, bytes: &[u8]) -> Result<()> {
         self.check()?;
+        let len = bytes.len() as u64;
+        if let Err(error) = lock(&self.archive).take_space(len) {
+            self.has_ended = true;
+            return Err(error);
+        }
         lock(&self.content).extend_from_slice(bytes);
-        self.size += bytes.len() as u64;
+        self.size += len;
         Ok(())
     }
 
@@ -364,21 +391,25 @@ impl Drop for MemoryFileWriter {
 
 /// Reads a file of a [`MemoryArchive`](super::MemoryArchive).
 pub(super) struct MemoryFileReader {
+    id: FileId,
     content: Content,
     size: usize,
+    archive: Arc<Mutex<Inner>>,
 }
 
 impl MemoryFileReader {
-    pub(super) fn open(id: &FileId, archive: &Mutex<Inner>) -> Result<Self> {
+    pub(super) fn open(id: &FileId, archive: &Arc<Mutex<Inner>>) -> Result<Self> {
         let inner = lock(archive);
         let file = inner.data.files.all.get(id).ok_or_else(no_file)?;
         let len = lock(&file.content).len();
         Ok(Self {
+            id: id.clone(),
             content: Arc::clone(&file.content),
             size: match file.size {
                 Some(_) => len,
                 None => in_whole_chunks(len),
             },
+            archive: Arc::clone(archive),
         })
     }
 }
@@ -392,6 +423,11 @@ impl FileReader for MemoryFileReader {
     async fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>> {
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.size);
         let end = start.saturating_add(len).min(self.size);
+        let damaged_from = lock(&self.archive).damaged.get(&self.id).copied();
+        if damaged_from.is_some_and(|byte| end as u64 > byte) {
+            let text = "archive: a file is damaged";
+            return Err(UsirError::new(ErrorKind::Internal, codes::FILE_DAMAGED, text));
+        }
         Ok(lock(&self.content)[start..end].to_vec())
     }
 }

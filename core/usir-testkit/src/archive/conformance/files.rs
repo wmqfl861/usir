@@ -318,6 +318,45 @@ pub async fn files_go_with_their_message(harness: &dyn ArchiveHarness) {
     assert_eq!(names(&*archive, "d", "m1").await, [stays]);
 }
 
+/// Whoever had an old key can make up a message in a backup, and a file with
+/// it. When the message itself comes, the file goes with what was made up.
+pub async fn made_up_files_do_not_get_to_the_message_itself(harness: &dyn ArchiveHarness) {
+    let archive = with_messages(harness, &["c"]).await;
+    let from_a_backup = |body| {
+        let mut message = message("c", "m1", 1, body);
+        assert!(message.mark_from_old_backup());
+        Mutation::PutMessage(message)
+    };
+    let itself = Mutation::PutMessage(message("c", "m1", 1, "itself"));
+    let (picture, small) = (of("c", "m1", FileRole::Picture), of("c", "m1", FileRole::Small));
+
+    archive.commit(vec![from_a_backup("made up")]).await.unwrap();
+    let made_up = [
+        file_of(&*archive, picture.clone()).await,
+        file_of(&*archive, small).await,
+    ];
+    // Still nobody vouches for it.
+    archive.commit(vec![from_a_backup("another text")]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, sorted(&[&made_up[0], &made_up[1]]));
+
+    // One change says it all.
+    let changes = archive.commit(vec![itself.clone()]).await.unwrap();
+    assert_eq!(changes, [updated("c", "m1")]);
+    assert!(names(&*archive, "c", "m1").await.is_empty());
+    for id in &made_up {
+        assert!(is_gone(&*archive, id).await);
+    }
+    // Its own can come with it.
+    archive.commit(vec![from_a_backup("made up")]).await.unwrap();
+    let (old, new) = (
+        file_of(&*archive, picture.clone()).await,
+        written(&*archive, b"2").await,
+    );
+    archive.commit(vec![itself, put(&new, picture)]).await.unwrap();
+    assert_eq!(names(&*archive, "c", "m1").await, [new]);
+    assert!(is_gone(&*archive, &old).await);
+}
+
 /// Adds the rest of `content` to a file, and says that it is complete.
 async fn add_rest(mut writer: Box<dyn FileWriter>, content: &[u8]) {
     let there = usize::try_from(writer.size()).unwrap();

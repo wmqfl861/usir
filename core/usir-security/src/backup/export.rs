@@ -7,17 +7,18 @@
 //! one step at a time ([`Export::next`]), so that a slow disk or connection
 //! holds the reading back and a backup of any size takes little memory.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 
 use futures::stream::{BoxStream, StreamExt as _};
 use serde_json::Value as Json;
-use usir_types::Archive;
-use usir_types::Result;
-use usir_types::archive::{ArchiveRow, ConversationRecord, MessageRecord};
+use usir_types::archive::{ArchiveRow, ConversationRecord, FileReader, MessageRecord, codes};
+use usir_types::{Archive, ErrorKind, Result, UsirError};
 use zeroize::Zeroizing;
 
 use super::body::BackupWriter;
+use super::files::{self, FileItem, FileName, OwnFile, OwnFiles};
 use super::rows::{is_to_be_read, to_line};
 
 /// How many rows of the archive are read at a time.
@@ -34,9 +35,18 @@ pub struct Exported {
     pub messages: u64,
     /// The room keys.
     pub room_keys: u64,
+    /// The pictures, voice messages and files, without the small ones of
+    /// pictures.
+    pub files: u64,
+    /// Those that the other phone has already, see [`Export::without`]. They
+    /// are not in the backup, and the small ones are not counted here either.
+    pub skipped: u64,
     /// What a reader could not read and is not in the backup, for example a
-    /// message that its sender nested too deep.
+    /// message that its sender nested too deep, or a file that is damaged.
     pub left_out: u64,
+    /// Those of them of which the beginning is in the backup, so that a reader
+    /// counts them too.
+    pub cut_short: u64,
 }
 
 /// Writes one backup. Dropping it before the end stops it; what was written
@@ -49,10 +59,16 @@ pub struct Export {
     archive: Arc<dyn Archive>,
     /// Only what an archive has that is only to be read.
     only_to_read: bool,
+    /// Whether the files of the messages go along.
+    with_files: bool,
     /// The last row that was read, without what is in it.
     after: Option<ArchiveRow>,
     /// Whether the conversation that the rows are at has a message already.
     has_message: bool,
+    /// What the other phone has.
+    there: HashSet<FileName>,
+    /// `None` until everything else is written.
+    files: Option<Files>,
     exported: Exported,
 }
 
@@ -68,10 +84,29 @@ impl Export {
             room_keys,
             archive,
             only_to_read: false,
+            with_files: true,
             after: None,
             has_message: false,
+            there: HashSet::new(),
+            files: None,
             exported: Exported::default(),
         }
+    }
+
+    /// Leaves out all pictures, voice messages and files, because there is no
+    /// room for them. Their messages are in it.
+    #[must_use]
+    pub fn without_files(self) -> Self {
+        Self {
+            with_files: false,
+            ..self
+        }
+    }
+
+    /// Leaves out the files that go by these names: the other phone has them.
+    #[must_use]
+    pub fn without(self, there: HashSet<FileName>) -> Self {
+        Self { there, ..self }
     }
 
     /// The backup that `writer` has begun, of what
@@ -82,7 +117,7 @@ impl Export {
     pub fn again(writer: BackupWriter, archive: Arc<dyn Archive>) -> Self {
         Self {
             only_to_read: true,
-            ..Self::new(writer, None, archive)
+            ..Self::new(writer, None, archive).without_files()
         }
     }
 
@@ -107,14 +142,25 @@ impl Export {
                 }
                 continue;
             }
-            let rows = self.archive.export(self.after.as_ref(), ROWS).await?;
-            let Some(last) = rows.last() else {
-                let writer = self.writer.take().expect("the loop has it");
-                return Ok(Some(writer.finish()));
+            let is_over = if let Some(files) = &mut self.files {
+                !files.step(writer, &mut self.exported).await?
+            } else {
+                let rows = self.archive.export(self.after.as_ref(), ROWS).await?;
+                if let Some(last) = rows.last() {
+                    self.after = Some(place(last));
+                    for row in rows {
+                        self.row(row);
+                    }
+                    false
+                } else {
+                    writer.end_archive();
+                    let there = std::mem::take(&mut self.there);
+                    self.files = Some(Files::new(self.archive.clone(), there));
+                    !self.with_files
+                }
             };
-            self.after = Some(place(last));
-            for row in rows {
-                self.row(row);
+            if is_over && let Some(writer) = self.writer.take() {
+                return Ok(Some(writer.finish()));
             }
         }
         Ok(None)
@@ -123,6 +169,21 @@ impl Export {
     /// Whether all keys are written and the rest is from the archive.
     pub fn has_keys(&self) -> bool {
         self.room_keys.is_none()
+    }
+
+    /// Whether only files are left to write.
+    pub fn has_messages(&self) -> bool {
+        self.files.is_some()
+    }
+
+    /// About how many bytes the files take in the backup before it is
+    /// encrypted. 0 only when there is none to write.
+    pub async fn bytes_of_files(&mut self) -> Result<u64> {
+        if !self.with_files {
+            return Ok(0);
+        }
+        let there = self.files.as_ref().map_or(&self.there, |files| &files.there);
+        files::bytes_in_backup(&self.archive, there).await
     }
 
     /// What was written so far, all of it once [`Self::next`] gave `None`.
@@ -152,6 +213,117 @@ impl Export {
             }
         }
     }
+}
+
+/// Writes the files of an archive, a piece at a time.
+struct Files {
+    archive: Arc<dyn Archive>,
+    own: OwnFiles,
+    /// What the other phone has.
+    there: HashSet<FileName>,
+    /// The one after the open one, once it was looked up.
+    upcoming: Option<OwnFile>,
+    open: Option<OpenFile>,
+}
+
+/// The file that is being written.
+struct OpenFile {
+    item: FileItem,
+    reader: Arc<dyn FileReader>,
+    /// How many of its bytes are written; `None` when nothing is yet, not
+    /// even which file it is.
+    written: Option<u64>,
+}
+
+impl Files {
+    fn new(archive: Arc<dyn Archive>, there: HashSet<FileName>) -> Self {
+        Self {
+            own: OwnFiles::of(archive.clone()),
+            archive,
+            there,
+            upcoming: None,
+            open: None,
+        }
+    }
+
+    /// Writes the next piece. `false` when there is none.
+    async fn step(&mut self, writer: &mut BackupWriter, exported: &mut Exported) -> Result<bool> {
+        if self.open.is_none() {
+            self.open = self.open_next(exported).await?;
+        }
+        let Some(open) = &mut self.open else {
+            return Ok(false);
+        };
+        let piece = open.next_piece().await?;
+        // A file that turns out to be damaged with its first piece does not
+        // get into the backup at all.
+        let is_in = open.written.is_some() || (piece.is_some() && writer.file(&open.item));
+        let Some(piece) = piece.filter(|_| is_in) else {
+            exported.left_out += 1;
+            exported.cut_short += u64::from(open.written.is_some());
+            self.open = None;
+            return Ok(true);
+        };
+        if !piece.is_empty() {
+            writer.piece(&piece);
+        }
+        let written = open.written.unwrap_or(0) + piece.len() as u64;
+        open.written = Some(written);
+        if written == open.item.size {
+            exported.files += files::counted(open.item.role);
+            self.open = None;
+        }
+        Ok(true)
+    }
+
+    /// Opens the next file that the other phone does not have.
+    async fn open_next(&mut self, exported: &mut Exported) -> Result<Option<OpenFile>> {
+        loop {
+            if self.upcoming.is_none() {
+                self.upcoming = self.own.next().await?;
+            }
+            let Some(file) = &self.upcoming else {
+                return Ok(None);
+            };
+            let mut reader = None;
+            if !self.there.is_empty() && self.there.contains(&file.name()) {
+                exported.skipped += files::counted(file.item.role);
+            } else {
+                match self.archive.open_file(&file.id).await {
+                    Ok(opened) => reader = Some(opened),
+                    // Deleted just now.
+                    Err(error) if error.kind == ErrorKind::NotFound => {}
+                    Err(error) if is_damaged(&error) => exported.left_out += 1,
+                    Err(error) => return Err(error),
+                }
+            }
+            if let (Some(OwnFile { item, .. }), Some(reader)) = (self.upcoming.take(), reader) {
+                return Ok(Some(OpenFile {
+                    item,
+                    reader,
+                    written: None,
+                }));
+            }
+        }
+    }
+}
+
+impl OpenFile {
+    /// What comes after the bytes that are written: nothing of an empty file.
+    /// `None` when it is damaged.
+    async fn next_piece(&self) -> Result<Option<Vec<u8>>> {
+        let at = self.written.unwrap_or(0);
+        let len = files::next_piece(self.item.size - at);
+        match self.reader.read_at(at, len).await {
+            Ok(piece) => Ok(Some(piece).filter(|piece| piece.len() == len)),
+            Err(error) if is_damaged(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn is_damaged(error: &UsirError) -> bool {
+    error.code == codes::FILE_DAMAGED
 }
 
 impl fmt::Debug for Export {

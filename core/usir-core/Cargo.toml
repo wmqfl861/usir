@@ -28,6 +28,8 @@ getrandom.workspace = true
 # The time of a server's answers (server/http.rs).
 httpdate.workspace = true
 reqwest.workspace = true
+# How much space there is for a backup file (backup_files.rs).
+rustix.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true

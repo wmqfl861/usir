@@ -34,9 +34,14 @@ pub(crate) const PASSWORD: &str = "a boat on the lake";
 
 impl Phone {
     async fn exports(&self, name: &str) -> (String, TransferReport) {
+        self.exports_with(name, true).await
+    }
+
+    async fn exports_with(&self, name: &str, with_files: bool) -> (String, TransferReport) {
         let (backup, path) = (self.backup(), self.file(name));
-        let task = backup.export_backup(path.clone(), PASSWORD.to_owned()).await.unwrap();
-        (path, task.wait().await.unwrap())
+        let task = backup.export_backup(path.clone(), PASSWORD.to_owned(), with_files);
+        let report = task.await.unwrap().wait().await.unwrap();
+        (path, report)
     }
 
     /// Writes a backup to the file `name` of this phone, whose path this
@@ -109,6 +114,7 @@ fn the_app_hears_how_far_it_is_and_what_came_of_it() {
         (Stage::Check, "check"),
         (Stage::Keys, "keys"),
         (Stage::Messages, "messages"),
+        (Stage::Files, "files"),
     ];
     for (stage, name) in names {
         step(progress(stage)).unwrap();
@@ -126,12 +132,15 @@ fn the_app_hears_how_far_it_is_and_what_came_of_it() {
         conversations: 1,
         messages: 2,
         room_keys: 3,
+        files: 4,
         left_out: u64::MAX,
+        ..Exported::default()
     };
     let report = TransferReport {
         conversations: 1,
         messages: 2,
         message_keys: 3,
+        files: 4,
         left_out: u32::MAX,
         needs_update: false,
         unsent: 0,
@@ -143,15 +152,17 @@ fn the_app_hears_how_far_it_is_and_what_came_of_it() {
         conversations: 1,
         messages: 2,
         room_keys: 3,
-        left_out: 4,
+        files: 5,
+        left_out: 6,
         needs_update: true,
-        unsent: 5,
+        unsent: 7,
         damaged: true,
     };
     let report = TransferReport {
-        left_out: 4,
+        files: 5,
+        left_out: 6,
         needs_update: true,
-        unsent: 5,
+        unsent: 7,
         ..report
     };
     assert_eq!(TransferReport::from(imported), report);
@@ -292,14 +303,14 @@ async fn the_login_says_whose_a_file_is() {
     let [alice, bob] = [world.phone().await, world.phone().await];
     let nobody = alice
         .backup()
-        .export_backup(alice.file("a.usir"), PASSWORD.to_owned())
+        .export_backup(alice.file("a.usir"), PASSWORD.to_owned(), true)
         .await;
     assert_eq!(code(nobody), codes::NO_SESSION);
     alice.chats_as(&world, "alice@mail.test").await;
     bob.chats_as(&world, "bob@mail.test").await;
     let weak = alice
         .backup()
-        .export_backup(alice.file("a.usir"), "lake".to_owned())
+        .export_backup(alice.file("a.usir"), "lake".to_owned(), true)
         .await;
     assert_eq!(code(weak), backup_codes::PASSWORD_WEAK);
     let path = alice.writes_a_backup("a.usir").await;
@@ -510,6 +521,7 @@ async fn the_server_gives_back_the_keys() {
         conversations: 0,
         messages: 0,
         message_keys: 1,
+        files: 0,
         left_out: 0,
         needs_update: false,
         unsent: 0,
@@ -534,7 +546,7 @@ async fn a_task_that_is_stopped_leaves_nothing() {
     let path = phone.file("a.usir");
     let task = phone
         .backup()
-        .export_backup(path.clone(), PASSWORD.to_owned())
+        .export_backup(path.clone(), PASSWORD.to_owned(), true)
         .await
         .unwrap();
     task.cancel().await.unwrap();

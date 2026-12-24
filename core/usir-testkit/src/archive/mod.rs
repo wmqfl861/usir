@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::Value;
 use usir_types::archive::{
-    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, FileReader, FileRecord, FileSpace, FileWriter,
-    Imported, MessageRecord, Mutation, Window, draft_record,
+    ArchiveChange, ArchiveRow, ConversationKind, ConversationRecord, FileReader, FileRecord, FileRole, FileSpace,
+    FileWriter, Imported, MessageRecord, Mutation, Window, draft_record,
 };
 use usir_types::{Archive, ConversationId, ErrorKind, EventId, FileId, MessageId, Result, Timestamp, UsirError};
 
@@ -38,6 +38,13 @@ struct Inner {
     files_begun: u64,
     /// The files that somebody writes.
     written: HashSet<FileId>,
+    /// Test control: see [`MemoryArchive::set_space`].
+    space: Option<u64>,
+    /// Test control: see [`MemoryArchive::claim_a_picture`].
+    claimed: Option<u64>,
+    /// Test control: from which byte on a file is damaged, see
+    /// [`MemoryArchive::damage_file`].
+    damaged: HashMap<FileId, u64>,
 }
 
 impl Inner {
@@ -77,6 +84,9 @@ impl MemoryArchive {
                 fails: false,
                 files_begun: 0,
                 written: HashSet::new(),
+                space: None,
+                claimed: None,
+                damaged: HashMap::new(),
             })),
         }
     }
@@ -85,6 +95,40 @@ impl MemoryArchive {
     /// nothing.
     pub fn fail_next_commit(&self) {
         self.lock().fails = true;
+    }
+
+    /// Test control: from now on there is no space for more of any file.
+    pub fn fill_up(&self) {
+        self.set_space(Some(0));
+    }
+
+    /// Test control: how many bytes more of files there is space for, `None`
+    /// for any number of them. What is deleted makes no space.
+    pub fn set_space(&self, bytes: Option<u64>) {
+        self.lock().space = bytes;
+    }
+
+    /// Test control: from now on [`Archive::file_space`] tells of one more
+    /// picture, with so many bytes. Nothing else knows of it.
+    pub fn claim_a_picture(&self, bytes: u64) {
+        self.lock().claimed = Some(bytes);
+    }
+
+    /// Test control: how many files there are that belong to nothing.
+    pub fn files_of_nobody(&self) -> usize {
+        self.lock().data.files.of_nobody()
+    }
+
+    /// Test control: what is on the storage is no longer what was written of
+    /// this file.
+    pub fn damage_file(&self, id: &FileId) {
+        self.damage_file_from(id, 0);
+    }
+
+    /// Test control: the same from this byte on. What is before it can still
+    /// be read.
+    pub fn damage_file_from(&self, id: &FileId, byte: u64) {
+        self.lock().damaged.insert(id.clone(), byte);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -237,11 +281,11 @@ impl Data {
                 let (conversation_id, id) = (message.conversation.clone(), message.id.clone());
                 match conversation.messages.get(&id) {
                     Some(existing) if *existing == message => return Ok(()),
-                    Some(_) => {
-                        let is_taken_back = message.recalled_by().is_some();
+                    Some(existing) => {
+                        let keeps_files = message.keeps_files_of(existing);
                         conversation.remove(&id);
                         conversation.insert(message);
-                        if is_taken_back {
+                        if !keeps_files {
                             self.files.go_with(&conversation_id, Some(&id));
                         }
                         changes.push(ArchiveChange::MessageUpdated {
@@ -540,8 +584,8 @@ impl Archive for MemoryArchive {
         Ok(imported)
     }
 
-    async fn create_file(&self, _size: Option<u64>) -> Result<Box<dyn FileWriter>> {
-        Ok(Box::new(MemoryFileWriter::create(&self.inner)))
+    async fn create_file(&self, size: Option<u64>) -> Result<Box<dyn FileWriter>> {
+        Ok(Box::new(MemoryFileWriter::create(size, &self.inner)?))
     }
 
     async fn resume_file(&self, id: &FileId) -> Result<Box<dyn FileWriter>> {
@@ -578,7 +622,14 @@ impl Archive for MemoryArchive {
     }
 
     async fn file_space(&self) -> Result<Vec<FileSpace>> {
-        Ok(self.lock().data.files.space())
+        let inner = self.lock();
+        let claimed = inner.claimed.map(|bytes| FileSpace {
+            conversation: ConversationId::new("claimed"),
+            role: FileRole::Picture,
+            files: 1,
+            bytes,
+        });
+        Ok(inner.data.files.space().into_iter().chain(claimed).collect())
     }
 
     async fn copied_bytes(&self) -> Result<u64> {

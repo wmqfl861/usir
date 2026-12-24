@@ -406,6 +406,15 @@ impl MessageRecord {
     pub fn is_from_old_backup(&self) -> bool {
         self.content.get(UNPROVEN).and_then(Value::as_str) == Some(OLD_BACKUP)
     }
+
+    /// Whether it keeps the files of `before` when it takes its place
+    /// ([`Mutation::PutMessage`]). Not when it is taken back now, and not when
+    /// somebody vouches for it and nobody did for `before`: whoever wrote the
+    /// old backup may have made up its files too, and nothing would say so
+    /// any more.
+    pub fn keeps_files_of(&self, before: &Self) -> bool {
+        self.recalled_by().is_none() && (self.is_from_old_backup() || !before.is_from_old_backup())
+    }
 }
 
 /// A part of the timeline of one conversation. Results are always oldest
@@ -453,8 +462,8 @@ pub enum Mutation {
     /// Adds a message unless its conversation already has one with this ID;
     /// a message that arrives on two paths is kept once.
     InsertMessage(MessageRecord),
-    /// Adds a message or replaces the one with this ID, which keeps its files
-    /// unless it is taken back now ([`MessageRecord::recalled_by`]).
+    /// Adds a message or replaces the one with this ID, whose files it keeps
+    /// unless [`MessageRecord::keeps_files_of`] says that they go.
     PutMessage(MessageRecord),
     /// Deletes a message with its files; does nothing if there is none.
     DeleteMessage {
