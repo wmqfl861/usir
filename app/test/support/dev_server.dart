@@ -12,6 +12,29 @@ const devServer = 'hs1.usir.test';
 /// Where its mail ends up (Mailpit).
 const _inbox = 'http://127.0.0.1:8025/api/v1';
 
+/// Where its stand-ins for the services of others are, Google among them
+/// (server/deploy/dev/fakes/).
+const _standIns = 'http://127.0.0.1:8090';
+
+/// The link with which Google sends [person] back to the app from the login
+/// page [page]. Whom it does not know has an account there from now on.
+Future<String> linkFromGoogle(Uri page, {required String person}) async {
+  final client = HttpClient();
+  try {
+    final query = {...page.queryParameters, 'login_hint': person};
+    final standIn = Uri.parse('$_standIns/oidc/google/authorize');
+    final request = await client.getUrl(
+      standIn.replace(queryParameters: query),
+    );
+    request.followRedirects = false;
+    final answer = await request.close();
+    await answer.drain<void>();
+    return answer.headers.value(HttpHeaders.locationHeader)!;
+  } finally {
+    client.close(force: true);
+  }
+}
+
 /// The code in the mail number [number] to [address], which may still be on
 /// its way.
 Future<String> codeFromMail(String address, {int number = 1}) async {

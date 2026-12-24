@@ -17,16 +17,18 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex;
+use usir_security::oidc_nonce;
 use usir_security::stored_key::StoredKey;
 use usir_types::crypto::ReauthCredential;
-use usir_types::error::codes::M_USER_DEACTIVATED;
 use usir_types::error_codes::USIR_AUTH_REAUTH_INVALID;
 use usir_types::matrix::codes as matrix_codes;
-use usir_types::server_api::{CodeAddress, ReauthProof, ReauthScope, ReauthSigner};
+use usir_types::server_api::{CodeAddress, LoginService, ReauthProof, ReauthScope, ReauthSigner, Reauthenticated};
 use usir_types::{Result, ServerApi, Timestamp, UserId, UsirError};
 
 use crate::account::{LoginIdentity, State};
-use crate::login::{CodeSent, Logins, SentCodes, expired, no_key, read_code, why_refused};
+use crate::login::{
+    CodeSent, Logins, SentCodes, ServicePrompt, Visit, expired, is_deleted, no_key, over, read_code, why_refused,
+};
 
 #[cfg(test)]
 mod tests;
@@ -57,7 +59,8 @@ pub struct Reauth {
     user_id: UserId,
     identity: LoginIdentity,
     operation: Box<dyn Operation>,
-    /// Held while a code is being tried and while the operation runs.
+    /// Held while a code or a token is being tried and while the operation
+    /// runs.
     progress: Mutex<Progress>,
 }
 
@@ -65,6 +68,9 @@ pub struct Reauth {
 struct Progress {
     /// `None` until the first one is sent.
     sent: Option<SentCodes>,
+    /// The way of the user to Google or Apple, and the verification at the
+    /// server that it is for. `None` until they go there.
+    visit: Option<(Arc<Visit>, [u8; 32])>,
     /// The user is verified, and the operation has not worked yet.
     verified: Option<Verified>,
     is_done: bool,
@@ -123,15 +129,15 @@ impl Logins {
         };
         let given = server.verify_reauth(&proof).await;
         let given = given.map_err(|error| why_refused(error, server, now));
-        let given = self.heard(&LoginIdentity::Key, given).await?;
+        let given = self.heard(user_id, given).await?;
         operation.run(&given.credential).await
     }
 
-    /// When the server says that the account of `identity` was deleted, it is
+    /// When the server says that the account `user_id` was deleted, it is
     /// here as well.
-    async fn heard<T>(&self, identity: &LoginIdentity, answer: Result<T>) -> Result<T> {
-        if answer.as_ref().is_err_and(|refusal| refusal.code == M_USER_DEACTIVATED) {
-            self.account().deleted_at_server(identity).await?;
+    async fn heard<T>(&self, user_id: &UserId, answer: Result<T>) -> Result<T> {
+        if answer.as_ref().is_err_and(is_deleted) {
+            self.account().deleted_at_server(user_id).await?;
         }
         answer
     }
@@ -171,12 +177,8 @@ impl Reauth {
     /// tries the operation again, whatever `code` is.
     pub async fn verify_code(&self, code: &str, login_guard: Option<&str>) -> Result<()> {
         let mut progress = self.progress.lock().await;
-        if progress.is_done {
-            return Ok(());
-        }
         let now = self.logins.clock().now();
-        progress.verified.take_if(|verified| now >= verified.until);
-        if progress.verified.is_none() {
+        if progress.is_open(now) {
             let sent = progress.sent.as_mut();
             let sent = sent.ok_or_else(|| UsirError::invalid_input("no code was sent"))?;
             let code = read_code(code)?;
@@ -190,17 +192,70 @@ impl Reauth {
                 server.verify_reauth(&proof).await
             };
             let given = sent.try_each(now, ask).await;
-            let given = self.logins.heard(&self.identity, given).await?;
-            progress.verified = Some(Verified {
-                credential: given.credential,
-                until: now.saturating_add(given.valid_for),
-            });
+            progress.verified = Some(self.verified(now, given).await?);
         }
         self.go_on(&mut progress).await
     }
 
-    /// Does what the user has been verified for.
+    /// Sends the user to Google or Apple, to log in there to the account that
+    /// this one logs in with, as [`Logins::start_service_login`] does.
+    pub async fn start_service(&self) -> Result<ServicePrompt> {
+        let service = match self.identity {
+            LoginIdentity::Google { .. } => LoginService::Google,
+            LoginIdentity::Apple { .. } => LoginService::Apple,
+            LoginIdentity::Email { .. } | LoginIdentity::Phone { .. } | LoginIdentity::Key => {
+                return Err(UsirError::invalid_input(
+                    "this account does not log in with Google or Apple",
+                ));
+            }
+        };
+        let (scope, signer) = (self.operation.scope(), ReauthSigner::Service(service));
+        let started = self.server.start_signed_reauth(&scope, &self.user_id, signer).await?;
+        let nonce = oidc_nonce::reauth_nonce(&started.reauth_id, &self.server.address().name);
+        let (visit, prompt) = self.logins.begin_visit(service, nonce)?;
+        self.progress.lock().await.visit = Some((visit, started.reauth_id));
+        Ok(prompt)
+    }
+
+    /// Verifies the user with what Google or Apple answered, and does the
+    /// operation. `id_token` as in [`Logins::log_in_with_service`].
+    ///
+    /// Fails with `USIR_AUTH_REAUTH_WRONG_ACCOUNT` for another account there
+    /// than the one of this account, with the other errors of
+    /// [`Logins::log_in_with_service`] that are about the token, after all of
+    /// which the user has to go there again ([`Self::start_service`]), and as
+    /// the operation does, as [`Self::verify_code`].
+    pub async fn verify_with_service(&self, id_token: Option<&str>) -> Result<()> {
+        let mut progress = self.progress.lock().await;
+        let now = self.logins.clock().now();
+        if progress.is_open(now) {
+            let visit = progress.visit.as_ref();
+            let (visit, reauth_id) =
+                visit.ok_or_else(|| UsirError::invalid_input("the user has not been to Google or Apple"))?;
+            let proof = ReauthProof::Service {
+                reauth_id: *reauth_id,
+                id_token: visit.token(id_token)?.to_string(),
+            };
+            let given = self.server.verify_reauth(&proof).await;
+            progress.verified = Some(self.verified(now, given).await?);
+        }
+        self.go_on(&mut progress).await
+    }
+
+    /// The server has answered to what it was asked at `asked`.
+    async fn verified(&self, asked: Timestamp, answer: Result<Reauthenticated>) -> Result<Verified> {
+        let given = self.logins.heard(&self.user_id, answer).await?;
+        Ok(Verified {
+            credential: given.credential,
+            until: asked.saturating_add(given.valid_for),
+        })
+    }
+
+    /// Does what the user has been verified for, unless it is done.
     async fn go_on(&self, progress: &mut Progress) -> Result<()> {
+        if progress.is_done {
+            return Ok(());
+        }
         let Some(verified) = &progress.verified else {
             return Err(UsirError::internal("nobody is verified"));
         };
@@ -212,11 +267,23 @@ impl Reauth {
             }
             Err(error) if is_refused(error) => {
                 progress.verified = None;
-                return Err(expired("the server does not take the verification any more"));
+                let again = match self.identity {
+                    LoginIdentity::Google { .. } | LoginIdentity::Apple { .. } => over,
+                    LoginIdentity::Email { .. } | LoginIdentity::Phone { .. } | LoginIdentity::Key => expired,
+                };
+                return Err(again("the server does not take the verification any more"));
             }
             Err(_) => {}
         }
         done
+    }
+}
+
+impl Progress {
+    /// Whether the user still has to show that the account is theirs.
+    fn is_open(&mut self, now: Timestamp) -> bool {
+        self.verified.take_if(|verified| now >= verified.until);
+        self.verified.is_none() && !self.is_done
     }
 }
 

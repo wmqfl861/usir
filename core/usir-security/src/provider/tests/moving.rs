@@ -230,7 +230,7 @@ fn importing(identity: &Arc<DeviceIdentity>, chats: &Arc<Chats>, origin: Origin)
 }
 
 /// Takes the whole backup `body`, which comes in pieces.
-async fn take(identity: &Arc<DeviceIdentity>, body: &[u8], origin: Origin) -> Result<Imported> {
+pub(super) async fn take(identity: &Arc<DeviceIdentity>, body: &[u8], origin: Origin) -> Result<Imported> {
     let mut import = importing(identity, &Chats::new(&identity.archive), origin);
     for piece in body.chunks(1000) {
         assert!(import.push(piece).await?, "nothing is wrong with it");
@@ -626,11 +626,12 @@ fn a_backup_of_somebody_else_is_only_read() {
             assert_eq!(phone.backup_origin(&front_of(&body)).await.unwrap(), Origin::Unknown);
             assert_eq!(looks(), before, "that needs no server");
         }
+        let before = rows(&*mallory.archive).await;
         for origin in [Origin::Own, Origin::BeforeRotation, Origin::Unknown] {
             let refused = take(&mallory, &body, origin).await.unwrap_err();
             assert_eq!(code(refused), (ErrorKind::Forbidden, backup_codes::NOT_OWN.into()));
         }
-        assert_eq!(rows(&*mallory.archive).await, []);
+        assert_eq!(rows(&*mallory.archive).await, before);
 
         let archive: Arc<dyn Archive> = Arc::new(MemoryArchive::new());
         let mut import = Import::to_read(BackupReader::from_body(), archive.clone(), false);
@@ -780,6 +781,7 @@ fn what_cannot_be_taken_is_counted() {
             ..Imported::default()
         };
 
+        let before = rows(&*alice.archive).await;
         for (line, why) in [
             (record("identity", &format!("accepted/{carol}"), "{}"), "cannot be read"),
             (
@@ -795,6 +797,7 @@ fn what_cannot_be_taken_is_counted() {
                 "cannot be read",
             ),
             (record("identity", &format!("in_person/{carol}"), "1"), "cannot be read"),
+            (record("identity", "standing", r#"{"leaked":"all"}"#), "cannot be read"),
             (record("identity", &format!("check/{carol}"), "{}"), "not carried"),
             (record("identity", "declaration", "{}"), "not carried"),
             (record("identity", "later/1", "{}"), "of a later version"),
@@ -812,7 +815,7 @@ fn what_cannot_be_taken_is_counted() {
         ] {
             assert_eq!(taken(&front, &[line]).await, left_out(1), "{why}");
         }
-        assert_eq!(rows(&*alice.archive).await, []);
+        assert_eq!(rows(&*alice.archive).await, before);
 
         // A conversation that was not taken takes its messages along.
         let unknown = (

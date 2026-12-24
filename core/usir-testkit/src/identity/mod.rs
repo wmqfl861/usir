@@ -18,7 +18,8 @@
 //!   key, dated to the start of the day (UTC) and later than every
 //!   declaration the device made before and the one of the same chain in the
 //!   profile, read back after writing; the device's own check of its
-//!   declaration;
+//!   declaration, which remembers the master keys that somebody with a
+//!   retired key holds too and has none of those declared again;
 //! - the checks of a contact's declaration in the order and with the reason
 //!   codes of `identity.md`, for the faults the fake can show;
 //! - what is remembered: per root ID the accepted chain and where it came
@@ -104,7 +105,7 @@ use futures::stream::BoxStream;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use usir_types::canonical_json;
-use usir_types::crypto::{RecoveryPassphrase, RecoverySecret, RecoveryState};
+use usir_types::crypto::{OwnCrossSigning, RecoveryPassphrase, RecoverySecret, RecoveryState};
 use usir_types::error::codes as client_codes;
 use usir_types::identity::{
     AccountKind, ChainComparison, ChainEnd, DeclarationStatus, IdentityCheck, IdentityEvent, IdentityProvider,
@@ -489,6 +490,9 @@ struct Device {
     /// Something is stored as the key identity that cannot be read: `own`
     /// is `None` then.
     unreadable: Option<Unreadable>,
+    /// The account's master keys whose private keys somebody with a retired
+    /// key holds too.
+    shared: HashSet<MasterKey>,
     /// What is remembered for every root ID.
     roots: HashMap<String, RootMemory>,
     /// The last check of every account.
@@ -558,6 +562,9 @@ struct Own {
     /// too.
     old_cross_signing: bool,
 }
+
+/// The chain of a declaration, and the master key that it names.
+type Shown = (Vec<IdentityPublicKey>, MasterKey);
 
 /// The key identity of the logged-in account, as it was at one moment.
 struct OwnSession {
@@ -1135,6 +1142,7 @@ impl FakeIdentity {
             state: Mutex::new(Device {
                 own: None,
                 unreadable: None,
+                shared: HashSet::new(),
                 roots: HashMap::new(),
                 last_checks: HashMap::new(),
                 in_person: HashMap::new(),
@@ -1566,18 +1574,65 @@ impl FakeIdentity {
     /// and is signed by it; the errors of
     /// [`IdentityProvider::publish_declaration`] otherwise.
     async fn held_master_key(&self) -> Result<MasterKey> {
-        let cross_signing = self.crypto.own_cross_signing().await?;
-        let master_key = cross_signing.master_key.clone().ok_or_else(|| {
-            UsirError::new(
-                ErrorKind::Conflict,
-                codes::NO_CROSS_SIGNING,
-                "cross-signing is not set up",
+        held(&self.crypto.own_cross_signing().await?)
+    }
+
+    /// The chain of the declaration in the own profile, when that checks
+    /// out, and the master key it names, which may be another than the
+    /// account's; and what the check of the own declaration says when
+    /// somebody else signed it.
+    fn shown_declaration(
+        &self,
+        own: &OwnSession,
+        cross_signing: &OwnCrossSigning,
+    ) -> Result<(Option<Shown>, Option<OwnDeclaration>)> {
+        let OwnSession { user_id, chain, .. } = own;
+        let root = root_id_of(user_id).expect("the key identity's account");
+        let shown = match self.network.fetch(user_id)? {
+            Some(FakeDeclaration::Signed {
+                user_id: named,
+                chain: declared,
+                master_key: bound,
+                master_signed,
+                ts,
+            }) if declaration_fault(
+                user_id,
+                root,
+                Some(&bound),
+                &named,
+                &declared,
+                &bound,
+                master_signed,
+                ts,
             )
-        })?;
-        if !holds(&cross_signing) {
-            return Err(cross_signing_not_held());
+            .is_none() =>
+            {
+                Some((declared, bound))
+            }
+            _ => None,
+        };
+        let master_key = cross_signing.master_key.as_ref();
+        let others = shown.as_ref().and_then(|(declared, bound)| {
+            if declared.len() > chain.len() && declared.starts_with(chain) {
+                return Some(OwnDeclaration::Leaked);
+            }
+            (!chain.starts_with(declared)).then(|| OwnDeclaration::Foreign {
+                names_master_key: master_key == Some(bound),
+            })
+        });
+        let shared = OwnDeclaration::Foreign { names_master_key: true };
+        if let Some(master_key) = master_key
+            && others != Some(OwnDeclaration::Leaked)
+        {
+            let mut device = self.lock();
+            if others == Some(shared) {
+                device.shared.insert(master_key.clone());
+            }
+            if device.shared.contains(master_key) {
+                return Ok((shown, Some(shared)));
+            }
         }
-        Ok(master_key)
+        Ok((shown, others))
     }
 
     /// Condition 4 of "发布身份声明" (`identity.md`): once the key was
@@ -1776,8 +1831,23 @@ fn from_scan(
 }
 
 /// Whether `master_key`'s private keys are on this device and have signed it.
-fn holds(own: &usir_types::crypto::OwnCrossSigning) -> bool {
+fn holds(own: &OwnCrossSigning) -> bool {
     own.has_private_keys && own.device_signed
+}
+
+/// The account's master key when this device [`holds`] it.
+fn held(own: &OwnCrossSigning) -> Result<MasterKey> {
+    let Some(master_key) = &own.master_key else {
+        return Err(UsirError::new(
+            ErrorKind::Conflict,
+            codes::NO_CROSS_SIGNING,
+            "cross-signing is not set up",
+        ));
+    };
+    match holds(own) {
+        true => Ok(master_key.clone()),
+        false => Err(cross_signing_not_held()),
+    }
 }
 
 /// The reason code of the first check a signed declaration fails, in the
@@ -1919,7 +1989,12 @@ impl IdentityProvider for FakeIdentity {
 
     async fn publish_declaration(&self) -> Result<()> {
         let own = self.own_session()?;
-        let master_key = self.held_master_key().await?;
+        let cross_signing = self.crypto.own_cross_signing().await?;
+        self.shown_declaration(&own, &cross_signing)?;
+        let master_key = held(&cross_signing)?;
+        if self.lock().shared.contains(&master_key) {
+            return Err(not_reset("somebody with a retired key holds the master key too"));
+        }
         let declaration = match own.fitting(&master_key) {
             Some(last) => last.clone(),
             None => self.sign_declaration(&own, master_key).await?,
@@ -1939,42 +2014,10 @@ impl IdentityProvider for FakeIdentity {
         let own = self.own_session()?;
         let OwnSession { user_id, chain, .. } = &own;
         let cross_signing = self.crypto.own_cross_signing().await?;
-        let root = root_id_of(user_id).expect("the key identity's account");
-        // The chain of a declaration in the profile that checks out, and the
-        // master key it names, which may be another than the account's.
-        let declared = match self.network.fetch(user_id)? {
-            Some(FakeDeclaration::Signed {
-                user_id: named,
-                chain: declared,
-                master_key: bound,
-                master_signed,
-                ts,
-            }) if declaration_fault(
-                user_id,
-                root,
-                Some(&bound),
-                &named,
-                &declared,
-                &bound,
-                master_signed,
-                ts,
-            )
-            .is_none() =>
-            {
-                Some((declared, bound))
-            }
-            _ => None,
-        };
-        // First what someone else signed: publishing would cover it up.
-        if let Some((declared, bound)) = &declared {
-            if declared.len() > chain.len() && declared.starts_with(chain) {
-                return Ok(OwnDeclaration::Leaked);
-            }
-            if !chain.starts_with(declared) {
-                return Ok(OwnDeclaration::Foreign {
-                    names_master_key: cross_signing.master_key.as_ref() == Some(bound),
-                });
-            }
+        let (declared, others) = self.shown_declaration(&own, &cross_signing)?;
+        // First what someone else signed: publishing covers it up.
+        if let Some(others) = others {
+            return Ok(others);
         }
         let Some(master_key) = cross_signing.master_key.clone() else {
             return Ok(OwnDeclaration::NoCrossSigning);

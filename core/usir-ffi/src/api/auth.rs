@@ -378,10 +378,6 @@ impl Reauth {
         Self { inner }
     }
 
-    fn not_yet(&self) -> UsirError {
-        UsirError::unsupported("verifying with a login service is not implemented yet")
-    }
-
     /// How the user verifies, never [`LoginIdentity::Key`]: with a code to
     /// this address ([`Self::send_code`], [`Self::verify_code`]), or with
     /// this Google or Apple account ([`Self::start_service`],
@@ -414,7 +410,7 @@ impl Reauth {
     /// What the user logs in to the Google or Apple account with, as
     /// [`AuthApi::start_service_login`] gives it.
     pub async fn start_service(&self) -> Result<ServicePrompt, UsirError> {
-        Err(self.not_yet())
+        Ok(self.inner.start_service().await?.into())
     }
 
     /// The user logged in to the Google or Apple account: verifies that it is
@@ -427,8 +423,9 @@ impl Reauth {
     /// [`AuthApi::log_in_with_service`], and with what the operation
     /// itself can fail with, as [`Self::verify_code`].
     pub async fn verify_with_service(&self, id_token: Option<String>) -> Result<(), UsirError> {
-        let _ = id_token;
-        Err(self.not_yet())
+        let id_token = id_token.map(Zeroizing::new);
+        let id_token = id_token.as_ref().map(|token| token.as_str());
+        self.inner.verify_with_service(id_token).await
     }
 }
 
@@ -484,10 +481,6 @@ pub struct AuthApi {
 impl AuthApi {
     pub(crate) fn new(core: Arc<Core>) -> Self {
         Self { core }
-    }
-
-    fn not_yet(&self) -> UsirError {
-        UsirError::unsupported("this is not implemented yet")
     }
 
     /// What `server` says about itself, for the page on which the user
@@ -571,8 +564,8 @@ impl AuthApi {
     /// what the user logs in there with, for which they have 10 minutes.
     /// Fails with `USIR_AUTH_METHOD_DISABLED`.
     pub async fn start_service_login(&self, server: String, service: LoginService) -> Result<ServicePrompt, UsirError> {
-        let _ = (server, service);
-        Err(self.not_yet())
+        let prompt = self.core.logins.start_service_login(&server, service.into()).await?;
+        Ok(prompt.into())
     }
 
     /// Logs in with the Google or Apple account that the user has logged in
@@ -594,8 +587,13 @@ impl AuthApi {
         id_token: Option<String>,
         invite_code: Option<String>,
     ) -> Result<LoginOutcome, UsirError> {
-        let _ = (id_token, invite_code);
-        Err(self.not_yet())
+        let id_token = id_token.map(Zeroizing::new);
+        let id_token = id_token.as_ref().map(|token| token.as_str());
+        let logins = &self.core.logins;
+        Ok(logins
+            .log_in_with_service(id_token, invite_code.as_deref())
+            .await?
+            .into())
     }
 
     /// How the account on this phone logs in, for the user to look up, and

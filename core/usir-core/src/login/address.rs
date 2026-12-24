@@ -21,7 +21,8 @@ pub(super) fn read_address(typed: &CodeAddress) -> Result<CodeAddress> {
     address.ok_or_else(invalid)
 }
 
-fn email(typed: &str) -> Option<String> {
+/// An email address, if that is one.
+pub(super) fn email(typed: &str) -> Option<String> {
     let address: String = typed.trim().chars().map(narrow).collect();
     let (name, host) = address.rsplit_once('@')?;
     let plain = !address.chars().any(|c| c.is_whitespace() || c.is_control());

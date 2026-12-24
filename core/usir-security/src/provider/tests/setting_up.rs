@@ -20,6 +20,13 @@ const DAY: Duration = Duration::from_millis(DAY_MS as u64);
 
 /// What a phone asks for that has nothing left to do.
 const LOOKS: [&str; 3] = ["own_cross_signing", "own_cross_signing", "profile_field"];
+/// And to publish the declaration that it signed before.
+const PUBLISHES: [&str; 4] = [
+    "own_cross_signing",
+    "profile_field",
+    "set_profile_field",
+    "profile_field",
+];
 /// And once a day.
 const DAILY_LOOKS: [&str; 6] = [LOOKS[0], LOOKS[1], LOOKS[2], "recover", "recovery_state", "secret"];
 
@@ -312,7 +319,7 @@ fn a_declaration_that_is_missing_is_published() {
         alice.identity.set_up().await.unwrap_err();
         let asked = harness.network.requests();
         assert_eq!(asked[..3], LOOKS);
-        assert_eq!(asked[3..], ["own_cross_signing", "set_profile_field", "profile_field"]);
+        assert_eq!(asked[3..], PUBLISHES);
         harness.network.keep_declarations(&user, true);
         assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
         let declared = harness.network.profile(&user);
@@ -519,7 +526,7 @@ fn an_identity_from_before_a_reset_is_not_taken() {
         for phone in [&old, &new] {
             harness.network.requests();
             assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::NotHeld);
-            assert_eq!(harness.network.requests(), ["own_cross_signing"]);
+            assert_eq!(harness.network.requests(), [&LOOKS[..1], &PUBLISHES[..2]].concat());
             let own = phone.client.own_cross_signing().await.unwrap();
             assert!(!own.has_private_keys, "{own:?}");
         }
@@ -545,6 +552,30 @@ fn the_keys_come_back_with_the_own_identity() {
             assert_eq!(holds, set_up == SetUp::Ready);
         }
         comes_back(&setup, &alice, 1276, "after another identity").await;
+    });
+}
+
+/// The identity is reset on another phone just while this one looks at its
+/// declaration. What that found no longer counts, and this is not a failure.
+#[test]
+fn a_reset_that_comes_in_between_ends_it() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1277).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        harness.network.set_declaration(&user, None);
+        harness.network.slow_down("profile_field");
+        let (set_up, theirs) = futures::join!(alice.identity.set_up(), async {
+            harness.network.slow_request().await;
+            setup.reset_on_new_device(&alice, 1278).await;
+            harness.network.declaration(&user)
+        });
+        assert_eq!(set_up.unwrap(), SetUp::NotHeld);
+        assert!(theirs.is_some());
+        assert_eq!(harness.network.declaration(&user), theirs);
     });
 }
 
@@ -603,7 +634,8 @@ fn a_backup_that_does_not_open_is_left_to_the_user() {
             harness.network.requests();
             assert_eq!(next.identity.set_up().await.unwrap(), SetUp::NotHeld);
             // Read twice, and nothing written.
-            assert_eq!(harness.network.requests(), ["own_cross_signing", "recover", "recover"]);
+            let asked = [&[LOOKS[0], "recover", "recover"], &PUBLISHES[..2]].concat();
+            assert_eq!(harness.network.requests(), asked);
             setup.server.set_account_data(&user, secret, shown).unwrap();
         }
         assert_eq!(next.identity.set_up().await.unwrap(), SetUp::Ready);
@@ -675,10 +707,11 @@ fn a_rotated_key_gets_a_backup_of_its_own() {
 }
 
 /// A declaration that somebody else signed with this key identity's own key,
-/// or with one it replaced, stays where the user can be told about it, and
-/// nothing new goes where that key leads. What is there is fetched.
+/// or with one it replaced, is noted, and then this phone publishes its own
+/// again. Whoever holds the present key gets nothing new where it leads. What
+/// is there is fetched.
 #[test]
-fn someone_elses_declaration_is_not_covered_up() {
+fn someone_elses_declaration_is_noted_and_covered_up() {
     let harness = RealIdentityHarness::new();
     let setup = Setup::new(&harness);
     block_on(async {
@@ -696,46 +729,111 @@ fn someone_elses_declaration_is_not_covered_up() {
             master_signed: true,
             ts: START,
         };
-        harness.network.set_declaration(&user, Some(signed.clone()));
-        let shown = harness.network.profile(&user);
-        harness.clock.advance(DAY);
-        let takes = [LOOKS[0], "recover", LOOKS[1], LOOKS[2], "restore_room_keys_from_backup"];
-        for (phone, asks) in [(&alice, &LOOKS[..]), (&next, &takes)] {
-            assert_eq!(
-                phone.identity.check_own_declaration().await.unwrap(),
-                OwnDeclaration::Leaked
-            );
+        let is_published =
+            async |phone: &Real<'_>| phone.identity.check_own_declaration().await.unwrap() == OwnDeclaration::Published;
+        let takes = [
+            &[LOOKS[0], "recover", LOOKS[1], LOOKS[2]],
+            &PUBLISHES[..2],
+            // It has not signed one before.
+            &["cross_signing_master_secret", "profile_field"],
+            &PUBLISHES[2..],
+            &["restore_room_keys_from_backup"],
+        ]
+        .concat();
+        for (phone, asks) in [(&alice, [&LOOKS[..], &PUBLISHES].concat()), (&next, takes)] {
+            harness.network.set_declaration(&user, Some(signed.clone()));
+            harness.clock.advance(DAY);
             harness.network.requests();
             assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
             assert_eq!(harness.network.requests(), asks);
-            assert_eq!(harness.network.profile(&user), shown);
+            assert!(is_published(phone).await);
+            // The key is still somebody else's as well.
+            harness.clock.advance(DAY);
+            harness.network.requests();
+            assert_eq!(phone.identity.set_up().await.unwrap(), SetUp::Ready);
+            assert_eq!(harness.network.requests(), LOOKS);
+            assert_eq!(phone.identity.standing().await.unwrap().concerns, [Concern::KeyLeaked]);
         }
         assert!(reads_message(&next, &message).await);
 
+        // With the key replaced it is one that only an old key signed.
         setup.rotate(&alice).await;
         harness.network.set_declaration(&user, Some(signed));
-        let foreign = OwnDeclaration::Foreign {
-            names_master_key: false,
-        };
-        assert_eq!(alice.identity.check_own_declaration().await.unwrap(), foreign);
-        harness.network.requests();
         assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
-        let asked = [&LOOKS[..], &["restore_room_keys_from_backup"]].concat();
-        assert_eq!(harness.network.requests(), asked);
-        assert_eq!(harness.network.profile(&user), shown);
-
-        // Once it is gone, the rest is done.
-        harness.network.set_declaration(&user, None);
-        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
-        assert_eq!(
-            alice.identity.check_own_declaration().await.unwrap(),
-            OwnDeclaration::Published
-        );
+        assert!(is_published(&alice).await);
+        assert_eq!(alice.identity.standing().await.unwrap().concerns, [Concern::OldKeyUsed]);
         let message = write_message(&alice).await;
         let last = setup.on_a_new_phone(&alice, 1313).await;
         last.client.sync_once(Duration::ZERO).await.unwrap();
         assert_eq!(last.identity.set_up().await.unwrap(), SetUp::Ready);
         assert!(reads_message(&last, &message).await);
+    });
+}
+
+/// Somebody used a replaced key while the replacement had stopped halfway:
+/// this phone cannot cover that up before the replacement goes on.
+#[test]
+fn a_replacement_that_stopped_goes_on_before_anything_is_covered_up() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1314).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let chain = vec![alice.chain().await[0].clone(), setup.stranger_key(1315).await];
+        harness.rotate_key(&setup.server, &alice.identity).await;
+        let signed = FakeDeclaration::Signed {
+            user_id: user.clone(),
+            chain,
+            master_key: setup.master_key("other"),
+            master_signed: true,
+            ts: START,
+        };
+        harness.network.set_declaration(&user, Some(signed));
+        let theirs = harness.network.profile(&user);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::NotReset);
+        assert_eq!(harness.network.profile(&user), theirs);
+        let expected = Standing {
+            concerns: vec![Concern::OldKeyUsed],
+            shows_qr_code: false,
+        };
+        assert_eq!(alice.identity.standing().await.unwrap(), expected);
+
+        setup.go_on_with_rotation(&alice).await;
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        assert_ne!(harness.network.profile(&user), theirs);
+    });
+}
+
+/// Whoever got hold of the seed gave the account another identity too, so
+/// that this phone does not hold it any more. It says both.
+#[test]
+fn a_phone_that_lost_the_identity_says_that_the_key_leaked() {
+    let harness = RealIdentityHarness::new();
+    let setup = Setup::new(&harness);
+    block_on(async {
+        let alice = registered(&setup, 1316).await;
+        let user = alice.user_id();
+        alice.client.sync_once(Duration::ZERO).await.unwrap();
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::Ready);
+        let chain = vec![alice.chain().await[0].clone(), setup.stranger_key(1317).await];
+        let signed = FakeDeclaration::Signed {
+            user_id: user.clone(),
+            chain,
+            master_key: setup.server_master_key(&user).await,
+            master_signed: true,
+            ts: START,
+        };
+        harness.network.set_declaration(&user, Some(signed));
+        let theirs = harness.network.profile(&user);
+        assert_eq!(alice.identity.set_up().await.unwrap(), SetUp::NotHeld);
+        assert_eq!(harness.network.profile(&user), theirs);
+        let expected = Standing {
+            concerns: vec![Concern::KeyLeaked, Concern::IdentityReplaced],
+            shows_qr_code: false,
+        };
+        assert_eq!(alice.identity.standing().await.unwrap(), expected);
     });
 }
 

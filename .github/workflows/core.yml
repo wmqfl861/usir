@@ -14,9 +14,10 @@
 # The toolchain comes from core/rust-toolchain.toml through rustup, which
 # checks the SHA-256 of every download. Caches are written only on main and
 # read everywhere, so pull requests never fill the 10 GB cache of the
-# repository; tools/ci/prune_cargo_target.py keeps only the third-party
-# crates of the lock file. A new toolchain starts without a cache: it cannot
-# use what another one compiled.
+# repository. A job starts from the newest cache of its kind; a new toolchain
+# starts without one, because it cannot use what another one compiled. Only the
+# third-party crates of the lock file are kept, and main saves the next cache
+# when a run had to compile one of them: tools/ci/prune_cargo_target.py says so.
 
 name: core
 
@@ -52,7 +53,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-lint-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: core-lint-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: core-lint-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: rustfmt
         working-directory: core
@@ -60,11 +61,12 @@ jobs:
       - name: clippy
         working-directory: core
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index
@@ -92,7 +94,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: core-test-o1-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build
         working-directory: core
@@ -100,11 +102,12 @@ jobs:
       - name: test
         working-directory: core
         run: cargo test --workspace --locked
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index
@@ -172,7 +175,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             core/target
-          key: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml') }}-${{ hashFiles('core/Cargo.lock') }}
+          key: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: core-android-${{ matrix.target }}-${{ hashFiles('core/rust-toolchain.toml') }}-
       - name: build usir-ffi
         working-directory: core
@@ -184,11 +187,12 @@ jobs:
       - name: clippy for the Android code
         working-directory: core
         run: cargo clippy -p usir-platform --target "${{ matrix.target }}" --locked -- -D warnings
-      - name: prune target
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - id: prune
+        name: prune target
+        if: github.ref == 'refs/heads/main'
         run: tools/ci/prune_cargo_target.py core/target
       - uses: actions/cache/save@v6
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.prune.outputs.compiled == 'true'
         with:
           path: |
             ~/.cargo/registry/index
