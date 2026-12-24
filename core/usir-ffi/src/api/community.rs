@@ -1706,6 +1706,11 @@ impl Community {
     /// 10. One that was taken back or deleted is not among them, and one that
     /// this phone does not have comes a moment later, from the server.
     ///
+    /// The server does not have it either when nobody from there was in the
+    /// community yet at the time. Then the phone fetches older announcements
+    /// until it comes: up to ten times 100 of them whenever this is called,
+    /// and the next time it goes on from there.
+    ///
     /// None once the login is over: the phone keeps the messages, but not
     /// which of them are pinned.
     pub fn pinned_announcements(&self, sink: StreamSink<Vec<MessageView>>) -> Result<(), UsirError> {
@@ -1721,7 +1726,8 @@ impl Community {
     /// anyone else gets `M_FORBIDDEN`. Fails with `USIR_CLIENT_NOT_FOUND` for
     /// a message that is not in the announcements channel (any more) or has
     /// not left this phone, and with `USIR_COMMUNITY_TOO_MANY_PINNED`
-    /// (`Conflict`) when 10 are pinned: one of them has to go first.
+    /// (`Conflict`) when 10 are pinned, also some that the list does not show
+    /// yet: one of them has to go first.
     pub async fn pin_announcement(&self, message_id: String) -> Result<(), UsirError> {
         communities::pin(&self.core, self.space(), message_id, true).await
     }

@@ -1143,3 +1143,47 @@ fn nobody_finds_a_deleted_room_elsewhere() {
         }
     });
 }
+
+/// The server of the first account from there has the state of a room, and the
+/// messages from before as far back as somebody has asked for them
+/// (`FakeMatrix::forget_messages`).
+#[test]
+fn a_server_gets_the_messages_from_before_when_somebody_asks() {
+    let server = FakeMatrix::with_clock("fake.usir.test", Arc::new(ManualClock::default()));
+    block_on(async {
+        let alice = server.logged_in_client("alice").await;
+        let bob = server.logged_in_client("bob").await;
+        let user = UserId::new("@bob:fake.usir.test");
+        let request = CreateRoom {
+            encrypted: false,
+            invite: vec![user.clone()],
+            ..Default::default()
+        };
+        let room = alice.create_room(request).await.unwrap();
+        alice.set_key_rule(&room, KeyRule::Unencrypted).await.unwrap();
+        let send = async |body: &str| {
+            let content = json!({ "body": body });
+            alice.send_message(&room, "m.room.message", content).await.unwrap()
+        };
+        let (one, two) = (send("one").await, send("two").await);
+        bob.join(&room).await.unwrap();
+        server.forget_messages(&room, &user).unwrap();
+        let three = send("three").await;
+
+        let has = async |client: &FakeMatrixClient, event: &EventId| match client.event(&room, event).await {
+            Ok(_) => true,
+            Err(e) if e.code == codes::M_NOT_FOUND => false,
+            Err(e) => panic!("{e:?}"),
+        };
+        let state = bob.room_state(&room).await.unwrap();
+        assert!(has(&bob, &state[0].event_id).await);
+        assert_eq!([has(&bob, &one).await, has(&bob, &two).await], [false, false]);
+        assert_eq!([has(&bob, &three).await, has(&alice, &one).await], [true, true]);
+
+        // The second message, the join and the third.
+        let page = bob.fill_gap(&room, &TimelineGap::whole_timeline(), 3).await.unwrap();
+        assert_eq!([has(&bob, &one).await, has(&bob, &two).await], [false, true]);
+        bob.fill_gap(&room, &page.left.unwrap(), 100).await.unwrap();
+        assert!(has(&bob, &one).await);
+    });
+}
