@@ -18,6 +18,7 @@
 | [直连通道的会话层](wp5-session.md) | 两台手机之间的握手，每一帧怎样加密和编码 | `p2p/` | WP5 |
 | [加密记录的封装](../../contracts/formats/sealed-record.md) | 存在服务器上、只给自己读的小记录，例如私聊的对方是谁 | `sealed/` | WP4 |
 | **社群** | | | |
+| [空间、频道和对账](wp2-communities.md) | 社群在 Matrix 里怎样表示，怎样认出它的频道，谁能改什么，三种加入方式，服务器怎样让所有频道保持一致，怎样结束，每台服务器各管什么 | | WP2 |
 | [密钥给谁，手机替成员做什么](wp6-communities.md) | 消息的密钥发给谁，哪些邀请自动接受，怎样把以前的消息交给新成员，怎样认出抄来的消息，昵称，举报给群主和管理员，离开以后留下什么 | | WP6 |
 | **换手机** | | | |
 | [两台手机面对面迁移](wp4-migration.md) | 新旧手机怎样互相认出来，连上以后说什么 | `migration/` | WP4 |
@@ -28,10 +29,6 @@
 | **发布** | | | |
 | [服务器版本清单](../../contracts/formats/server-release.md) | 服务器的每一版怎样签名，安装和升级时怎样核对 | `server-release/` | WP1 |
 | [安卓版本清单](../../contracts/formats/android-release.md) | 官网版的安卓 App 怎样检查更新 | `android-release/` | WP9 |
-
-## 还没有写成一篇的
-
-社群的另一半，由 WP2 写成 `wp2-communities.md`（[#1056](https://github.com/wmqfl861/usir/issues/1056)）：空间和频道怎样组成一个社群，谁能改什么，服务器怎样让所有频道保持一致，申请和邀请，消息留多久。在那之前，各部分在别处：社群的空间说了算（[ADR 0002](../adr/0002-community-space-is-the-source-of-truth.md)），事件在 [`contracts/events/community/`](../../contracts/events/community/)，接口在 [`client-community.yaml`](../../contracts/http/client-community.yaml) 和 [`public-community.yaml`](../../contracts/http/public-community.yaml)。
 
 ## 加一份
 
