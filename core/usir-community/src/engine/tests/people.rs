@@ -236,6 +236,54 @@ async fn names_are_there_on_a_new_phone_and_without_a_login() {
     assert_eq!(seen_by(&phone, &c, &eve), as_("夏娃", false));
 }
 
+/// The owner finds somebody banned by their name, also when the app has
+/// started anew since, and on the next phone. Nobody else has that list.
+#[tokio::test]
+async fn the_banned_keep_their_names() {
+    let c = Community::new("open").await;
+    let owner = c.owner_app().await;
+    let [eve, bob] = [c.joined("eve").await, c.joined("bob").await];
+    shown_as(&c, &eve, &owner, "夏娃").await;
+    owner.engine.ban(&c.space, &eve.id, None).await.unwrap();
+    // Another client leaves it to the server that he is no admin any more.
+    let tom = c.admin_app("tom").await;
+    shown_as(&c, &tom, &owner, "汤姆").await;
+    c.clock.advance(Duration::from_secs(1));
+    c.owner.ban(&c.space, &tom.id, None).await.unwrap();
+    // Nobody here knows the name of an account that never was in it.
+    let stranger = c.member("stranger").await;
+    c.clock.advance(Duration::from_secs(1));
+    owner.engine.ban(&c.space, &stranger.id, None).await.unwrap();
+    for phone in [&owner, &bob] {
+        phone.settle().await;
+    }
+    let banned = |phone: &Member| {
+        let banned = phone.engine.banned(&c.space).unwrap();
+        banned
+            .into_iter()
+            .map(|account| account.display_name)
+            .collect::<Vec<_>>()
+    };
+    let restarted = owner.restart(&c).await;
+    restarted.engine.begin().await.unwrap();
+    let next = owner.new_phone(&c, owner.backup().await).await;
+    next.settle().await;
+    for phone in [&owner, &restarted, &next] {
+        assert_eq!(
+            banned(phone),
+            [None, Some("汤姆"), Some("夏娃")].map(|name| name.map(str::to_owned))
+        );
+    }
+    // The server does not tell the name of somebody banned to a new phone.
+    let bare = owner.new_phone(&c, Arc::new(MemoryArchive::new())).await;
+    bare.settle().await;
+    assert_eq!(banned(&bare), [None, None, None]);
+    for (phone, names) in [(&owner, 2), (&bob, 0), (&bare, 0)] {
+        let kept = phone.archive.records(ARCHIVE_MODULE, "person/").await.unwrap();
+        assert_eq!(kept.len(), names, "{kept:?}");
+    }
+}
+
 /// Another client can give itself any name.
 #[tokio::test]
 async fn the_archive_keeps_no_endless_names() {

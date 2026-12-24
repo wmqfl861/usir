@@ -115,6 +115,14 @@ abstract class UsirApp implements RustOpaqueInterface {
   /// Reports to the operators of servers.
   ReportsApi reports();
 
+  /// The app is in the background, and the system is going to suspend it
+  /// soon. What is under way goes on for some seconds, and then everything
+  /// rests and nothing is written until the app is in the foreground again.
+  /// Answers once the system may suspend it: iOS ends an app that it
+  /// suspends in the middle of a write. In the foreground it answers at
+  /// once. The other systems need no such call.
+  Future<void> restInBackground();
+
   /// Devices, verification, recovery and identity changes.
   SecurityApi security();
 

@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'core_api/generated/api/app.dart';
 import 'core_api/library.dart';
+import 'platform/background.dart';
 import 'platform/data_directory.dart';
 import 'platform/network.dart';
 import 'platform/phone_services.dart';
@@ -43,7 +44,8 @@ void main() {
 }
 
 /// Loads the core library, opens it on the app's data and cache directories
-/// and lets it know which network the phone uses.
+/// and lets it know which network the phone uses and when the system suspends
+/// the app.
 Future<UsirApp> openCore() async {
   await loadCoreLibrary();
   final data = await coreDataDirectory();
@@ -63,6 +65,7 @@ Future<UsirApp> openCore() async {
     ),
   );
   phoneNetwork().listen((network) => core.setNetwork(network: network));
+  restBeforeSuspension(core);
   return core;
 }
 

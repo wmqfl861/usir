@@ -44,7 +44,8 @@ pub struct StateEntry {
     /// Its content.
     pub content: Value,
     /// The content of the one that it took the place of, where the account's
-    /// own server gave it: only to show ([`RoomEvent::replaces`]).
+    /// own server gave it ([`RoomEvent::replaces`]): only to show, and to tell
+    /// since when somebody is in the room.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<Value>,
 }
@@ -163,8 +164,8 @@ fn membership(content: &Value) -> Option<Membership> {
 
 /// When an account joined that was in a room at both times: a later member
 /// event of the same membership only changes the name or the picture. If it
-/// left in between and this device did not see that, the first time counts
-/// on.
+/// left in between and nothing says so ([`StateEntry::enters`]), the first
+/// time counts on.
 pub(crate) fn earlier(one: Option<Timestamp>, other: Option<Timestamp>) -> Option<Timestamp> {
     match (one, other) {
         (Some(one), Some(other)) => Some(one.min(other)),
@@ -185,6 +186,13 @@ impl StateEntry {
             content: event.content.clone(),
             replaced: event.replaces.as_ref().and_then(|before| before.content.clone()),
         })
+    }
+
+    /// Whether this member event is a join of somebody who was not in the
+    /// room before it.
+    pub fn enters(&self) -> bool {
+        let before = self.replaced.as_ref().and_then(membership);
+        membership(&self.content) == Some(Membership::Join) && before.is_some_and(|before| before != Membership::Join)
     }
 }
 
@@ -236,6 +244,8 @@ impl SpaceState {
                     let display_name = shown("displayname", old_shown.and_then(|old| old.display_name.as_ref()));
                     let avatar = shown("avatar_url", old_shown.and_then(|old| old.avatar.as_ref()));
                     let was_in = old.filter(|old| m == Membership::Join && old.membership == m && !old.assumed);
+                    // They can have been out since, which no sync said.
+                    let was_in = was_in.filter(|_| !entry.enters());
                     self.members.insert(
                         user,
                         SpaceMember {

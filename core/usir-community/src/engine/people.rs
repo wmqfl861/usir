@@ -3,7 +3,9 @@
 //! The people whose messages this device has: the archive keeps how each of
 //! them shows in the community, so that their messages have a name also when
 //! they are out of it, and where nobody can read the community, as on a phone
-//! that is not logged in.
+//! that is not logged in. For the owner and the admins it keeps those who are
+//! banned as well, who otherwise had no name on the list of them once the app
+//! starts anew: a ban does not say whom it is about but by the account.
 
 use super::*;
 
@@ -82,6 +84,16 @@ impl Followed {
         sender
     }
 
+    /// The accounts banned from the community, as [`view::banned`] has them.
+    pub(super) fn banned(&self, me: &UserId) -> Vec<BannedAccount> {
+        let mut banned = view::banned(&self.space, me);
+        for account in banned.iter_mut().filter(|account| account.display_name.is_none()) {
+            let kept = self.people.get(&account.user_id);
+            account.display_name = kept.and_then(|person| person.name.clone());
+        }
+        banned
+    }
+
     /// What the archive should have of `user`; `None` when it has that. What
     /// counts is how somebody showed while they were in the community.
     fn person(&self, user: &UserId) -> Option<Person> {
@@ -136,9 +148,19 @@ impl Engine {
         written.map(|_| ())
     }
 
-    /// Whether the archive has `user` for their messages in `space`.
+    /// Whether the archive is to have `user` of `space`, for their messages or
+    /// for the list of the banned.
     pub(super) fn is_kept(&self, space: &RoomId, user: &UserId) -> bool {
         let inner = self.lock();
-        inner.followed.get(space).is_some_and(|f| f.people.contains_key(user))
+        let Some(f) = inner.followed.get(space) else {
+            return false;
+        };
+        let member = f
+            .space
+            .members
+            .get(user)
+            .filter(|_| f.space.role_of(&self.me).is_admin());
+        let banned = member.is_some_and(|member| member.membership == Membership::Ban && member.display_name.is_some());
+        banned || f.people.contains_key(user)
     }
 }
