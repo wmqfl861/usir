@@ -481,15 +481,17 @@ class _GroupFilesState extends State<_GroupFiles>
       onCommand: (command) => unawaited(_onCommand(file, command)),
       onMenu: () => unawaited(_openMenu(file, commands)),
     );
-    if (!handedOver(file) || (index > 0 && handedOver(files[index - 1]))) {
-      return row;
-    }
+    final texts = CommunitiesLocalizations.of(context);
+    final line = switch (index > 0 && handedOver(files[index - 1])) {
+      false when handedOver(file) => texts.communitiesFilesHandedOver,
+      true when file.unproven == null => texts.communitiesFilesHandedOverTo,
+      _ => null,
+    };
+    if (line == null) return row;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TimelineLine(
-          text: CommunitiesLocalizations.of(context).communitiesFilesHandedOver,
-        ),
+        TimelineLine(text: line),
         row,
       ],
     );

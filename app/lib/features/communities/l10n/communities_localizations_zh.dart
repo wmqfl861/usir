@@ -648,6 +648,9 @@ class CommunitiesLocalizationsZh extends CommunitiesLocalizations {
   String get communitiesFilesHandedOver => '下面的文件在这台手机来到这里之前就有了，App 核实不了是谁上传的。';
 
   @override
+  String get communitiesFilesHandedOverTo => '从这里往下的文件，App 又能核实是谁上传的了。';
+
+  @override
   String get communitiesFilesOldBackup => '来自更换密钥之前的备份，核实不了是谁上传的';
 
   @override

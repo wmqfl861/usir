@@ -184,6 +184,7 @@
   "communitiesFilesOlder": "Fetching older files",
   "communitiesFilesOlderFailed": "Older files did not arrive. Tap here to try again.",
   "communitiesFilesHandedOver": "The files below were here before this phone was, so the app cannot check who uploaded them.",
+  "communitiesFilesHandedOverTo": "From here down, the app can check again who uploaded the files.",
   "communitiesFilesOldBackup": "From a backup from before the keys changed: the app cannot check who uploaded it",
   "communitiesFilesKeyMissing": "The key of this file is not here yet. The file shows as soon as it is.",
   "communitiesFilesDamaged": "There is a file here whose details are damaged and cannot be read",
