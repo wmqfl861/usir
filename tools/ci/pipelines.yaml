@@ -160,6 +160,7 @@ pipelines:
     - .github/workflows/licenses.yml
     - tools/ci/app_licenses.py
     - tools/ci/install-flutter.sh
+    - tools/ci/maven-mirror.init.gradle
     - tools/requirements.txt
   font:
     # The font of the screenshot tests, and what builds it.
