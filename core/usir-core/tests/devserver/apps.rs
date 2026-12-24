@@ -25,7 +25,7 @@ use super::*;
 pub(super) const STEP: Duration = Duration::from_secs(90);
 
 /// Waits until `so`.
-async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
+pub(super) async fn eventually(what: &str, so: impl AsyncFn() -> bool) {
     let waits = async {
         while !so().await {
             SystemClock.sleep(Duration::from_millis(100)).await;
@@ -54,11 +54,16 @@ impl App {
     /// The app of a new account on `server`, once it has set itself up.
     pub(super) async fn of_new_account(phone: &Phone, server: &SynapseHarness) -> Self {
         let app = Self::of(phone, server.dev.login().await.unwrap()).await;
-        let set_up = app.online.with(|modules| async move { Ok(modules.set_up) });
+        app.has_set_up().await;
+        app
+    }
+
+    /// Waits until the phone of a new account has set itself up.
+    pub(super) async fn has_set_up(&self) {
+        let set_up = self.online.with(|modules| async move { Ok(modules.set_up) });
         let set_up = set_up.await.unwrap();
         let is_ready = async || *set_up.borrow() == Some(SetUp::Ready);
         eventually("the phone does not set itself up", is_ready).await;
-        app
     }
 
     pub(super) fn user(&self) -> UserId {

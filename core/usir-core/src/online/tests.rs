@@ -6,6 +6,7 @@ mod devices;
 mod key_backup;
 mod modules;
 mod profile;
+mod reset;
 mod security;
 mod settings;
 
