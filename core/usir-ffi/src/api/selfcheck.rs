@@ -37,7 +37,13 @@ pub struct SelfcheckReport {
 /// Opens an SQLCipher archive and the SDK's stores with random keys in a
 /// scratch directory under `dir`, the app's data directory, creates a WebRTC
 /// offer, and keeps a random secret in the phone's secret store for a moment.
-/// Leaves nothing behind. Takes a few seconds on a phone, on a worker thread.
+/// Leaves nothing behind but two secrets that everybody may know: the next
+/// self-check looks whether the phone still has them. Takes a few seconds on a
+/// phone, on a worker thread.
+///
+/// The phone has to be unlocked, else it fails with
+/// `USIR_SECRET_STORE_LOCKED`. With `USIR_SECRET_STORE_LOST` it says that the
+/// secrets of the last self-check are lost; it stores them anew the next time.
 ///
 /// Makes no network request, unless `server` is given, the URL of a
 /// homeserver: then it also asks that server over HTTPS for the versions of

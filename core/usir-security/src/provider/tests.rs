@@ -18,6 +18,7 @@ use usir_testkit::identity::conformance::{
 };
 use usir_testkit::matrix::{FakeMatrix, FakeMatrixClient};
 use usir_testkit::platform::{MemorySecretStore, SeededRng};
+use usir_types::SecretAccess;
 use usir_types::identity::{ChainEnd, DeclarationStatus, KnownAccounts};
 use usir_types::matrix::{DeviceTarget, ToDeviceEvent};
 
@@ -983,7 +984,7 @@ impl SecretStore for Locked {
         Err(UsirError::new(ErrorKind::Unavailable, "LOCKED", "not unlocked yet"))
     }
 
-    async fn put(&self, name: &str, _: SecretBytes) -> Result<()> {
+    async fn put_with_access(&self, name: &str, _: SecretBytes, _: SecretAccess) -> Result<()> {
         panic!("{name} was written over");
     }
 

@@ -82,7 +82,7 @@ pub use push::{PushRules, Pushers};
 pub use report::ReportReason;
 pub use rng::Rng;
 pub use room_creation::RoomCreation;
-pub use secret_store::{SecretBytes, SecretStore};
+pub use secret_store::{SecretAccess, SecretBytes, SecretStore};
 pub use server_api::{ServerApi, Servers};
 pub use signaling::Signaling;
 pub use time::Timestamp;

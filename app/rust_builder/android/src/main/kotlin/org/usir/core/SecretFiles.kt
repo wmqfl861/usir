@@ -2,9 +2,14 @@
 
 package org.usir.core
 
+import android.app.KeyguardManager
 import android.content.Context
+import android.os.Build
+import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -14,6 +19,7 @@ import java.io.FileOutputStream
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.MessageDigest
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,29 +27,49 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * The secrets of the core library, such as the key of the archive, each in a
- * file that only this phone can decrypt. The key of the files is made by the
- * phone's secure hardware and never leaves it.
+ * file that only this phone can decrypt. The keys of the files are made by the
+ * phone's secure hardware and never leave it.
  *
  * Rust calls this through JNI and finds it by name
  * (`core/usir-platform/src/android/secrets.rs`), and R8 has to keep it
  * (`consumer-rules.pro`). Whatever goes wrong is an exception: the core
  * library must not take a secret that it cannot read for one that is not
- * there, and make a new one.
+ * there, and make a new one. Where the app can do something about it, the
+ * message begins with a code of `usir_types::secret_store::codes`.
  *
- * After a restart the files can be read once the user has unlocked the phone
- * for the first time; the key asks for nothing more, because notifications
- * also need it while the phone is locked.
+ * After a restart no file can be read before the user has unlocked the phone
+ * for the first time.
  */
 @Suppress("unused") // Only Rust calls it.
 internal object SecretFiles {
+    private const val LOCKED = "USIR_SECRET_STORE_LOCKED"
+    private const val LOST = "USIR_SECRET_STORE_LOST"
+
     private const val KEYSTORE = "AndroidKeyStore"
-    private const val KEY = "org.usir.core.secrets"
     private const val CIPHER = "AES/GCM/NoPadding"
 
-    // A file: this byte, the nonce, then the secret and its tag.
-    private const val VERSION: Byte = 1
+    // A file: the mark of its key, the nonce, then the secret and its tag.
     private const val NONCE_BYTES = 12
     private const val TAG_BITS = 128
+
+    /** When a secret can be read: each has a key of its own. */
+    private enum class Access(
+        val mark: Byte,
+        val key: String,
+    ) {
+        /** Notifications also need these while the phone is locked again. */
+        AFTER_FIRST_UNLOCK(1, "org.usir.core.secrets"),
+
+        /**
+         * From Android 15 on the phone refuses to use this key while it is locked. Before that such keys
+         * were lost when the user took off the screen lock; there only [isLocked] stands in the way.
+         */
+        WHILE_UNLOCKED(2, "org.usir.core.secrets.while_unlocked"),
+        ;
+
+        fun isLocked(context: Context) =
+            this == WHILE_UNLOCKED && context.getSystemService(KeyguardManager::class.java)!!.isDeviceLocked
+    }
 
     @JvmStatic
     @Synchronized
@@ -51,14 +77,18 @@ internal object SecretFiles {
         context: Context,
         name: String,
     ): ByteArray? {
-        val file = file(context, name)
-        val contents = ifThere { read(file) } ?: return null
-        if (contents.size <= 1 + NONCE_BYTES || contents[0] != VERSION) throw GeneralSecurityException("not a secret of this version")
-        val key = key() ?: throw GeneralSecurityException("the key of the secrets is gone")
-        return Cipher.getInstance(CIPHER).run {
-            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, contents, 1, NONCE_BYTES))
-            updateAAD(name.toByteArray())
-            doFinal(contents, 1 + NONCE_BYTES, contents.size - 1 - NONCE_BYTES)
+        val contents = ifThere { read(file(context, name)) } ?: return null
+        val mark = contents.firstOrNull() ?: throw failure(LOST, "the file is empty")
+        val access =
+            Access.entries.find { it.mark == mark } ?: throw GeneralSecurityException("not a secret of this version")
+        return keyWork(context, access) {
+            if (contents.size < 1 + NONCE_BYTES + TAG_BITS / 8) throw failure(LOST, "the file is too short")
+            val key = key(access) ?: throw failure(LOST, "the key is gone")
+            Cipher.getInstance(CIPHER).run {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, contents, 1, NONCE_BYTES))
+                updateAAD(name.toByteArray())
+                doFinal(contents, 1 + NONCE_BYTES, contents.size - 1 - NONCE_BYTES)
+            }
         }
     }
 
@@ -68,14 +98,19 @@ internal object SecretFiles {
         context: Context,
         name: String,
         secret: ByteArray,
+        whileUnlocked: Boolean,
     ) {
-        val cipher = Cipher.getInstance(CIPHER)
-        // The hardware chooses the nonce.
-        cipher.init(Cipher.ENCRYPT_MODE, key() ?: newKey())
-        cipher.updateAAD(name.toByteArray())
-        val sealed = cipher.doFinal(secret)
-        check(cipher.iv.size == NONCE_BYTES)
-        replace(file(context, name), byteArrayOf(VERSION) + cipher.iv + sealed)
+        val access = if (whileUnlocked) Access.WHILE_UNLOCKED else Access.AFTER_FIRST_UNLOCK
+        val contents =
+            keyWork(context, access) {
+                val cipher = encrypting(access)
+                cipher.updateAAD(name.toByteArray())
+                val sealed = cipher.doFinal(secret)
+                // The hardware chooses the nonce.
+                check(cipher.iv.size == NONCE_BYTES)
+                byteArrayOf(access.mark) + cipher.iv + sealed
+            }
+        replace(file(context, name), contents)
     }
 
     @JvmStatic
@@ -144,23 +179,97 @@ internal object SecretFiles {
         }
     }
 
-    private fun key(): SecretKey? {
-        val keys = KeyStore.getInstance(KEYSTORE)
-        keys.load(null)
-        return keys.getKey(KEY, null) as SecretKey?
+    /** Runs [work] with the key for [access], and tells apart why it fails. */
+    private inline fun <T> keyWork(
+        context: Context,
+        access: Access,
+        work: () -> T,
+    ): T {
+        if (access.isLocked(context)) throw failure(LOCKED, "it was before")
+        try {
+            return work()
+        } catch (e: Exception) {
+            throw when {
+                access.isLocked(context) || needsUser(e) -> failure(LOCKED, e)
+                isForGood(e) -> failure(LOST, e)
+                else -> e
+            }
+        }
     }
 
-    private fun newKey(): SecretKey {
+    private fun failure(
+        code: String,
+        why: Any,
+    ) = GeneralSecurityException("$code: $why", why as? Exception)
+
+    /** For its secure hardware the phone can count as locked a moment longer than for the user. */
+    private fun needsUser(e: Exception) =
+        e.causes().any {
+            it is UserNotAuthenticatedException ||
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && it is KeyStoreException &&
+                it.requiresUserAuthentication()
+        }
+
+    /**
+     * Whether nobody will read again what the key has encrypted, or not this file. Everything else
+     * that goes wrong in the secure hardware may pass.
+     */
+    private fun isForGood(e: Exception) =
+        e.causes().any {
+            it is AEADBadTagException || it is KeyPermanentlyInvalidatedException ||
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && it is KeyStoreException &&
+                it.numericErrorCode == KeyStoreException.ERROR_KEY_CORRUPTED
+        }
+
+    private fun Exception.causes() = generateSequence<Throwable>(this) { it.cause }
+
+    /** Whatever a key that is gone has encrypted is lost anyway: a new one takes its place. */
+    private fun encrypting(access: Access): Cipher {
+        val cipher = Cipher.getInstance(CIPHER)
+        try {
+            key(access)?.let {
+                cipher.init(Cipher.ENCRYPT_MODE, it)
+                return cipher
+            }
+        } catch (e: Exception) {
+            if (!isForGood(e)) throw e
+        }
+        cipher.init(Cipher.ENCRYPT_MODE, newKey(access.key, isStrict = access == Access.WHILE_UNLOCKED))
+        return cipher
+    }
+
+    /**
+     * Null when the phone does not have it. Before Android 12 the system says the same when it could
+     * not ask the secure hardware, so there it has to find another key first.
+     */
+    private fun key(access: Access): SecretKey? {
+        keys().getKey(access.key, null)?.let { return it as SecretKey }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return null
+        val trial = "org.usir.core.trial"
+        newKey(trial, isStrict = false)
+        keys().getKey(trial, null) ?: throw GeneralSecurityException("the Keystore does not answer")
+        keys().deleteEntry(trial)
+        return keys().getKey(access.key, null) as SecretKey?
+    }
+
+    private fun keys() = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+
+    private fun newKey(
+        name: String,
+        isStrict: Boolean,
+    ): SecretKey {
         val purposes = KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(
+        val about =
             KeyGenParameterSpec
-                .Builder(KEY, purposes)
+                .Builder(name, purposes)
                 .setKeySize(256)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build(),
-        )
+        if (isStrict && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            about.setUnlockedDeviceRequired(true)
+        }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        generator.init(about.build())
         return generator.generateKey()
     }
 }

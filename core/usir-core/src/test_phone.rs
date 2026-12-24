@@ -21,7 +21,9 @@ use usir_testkit::server_api::{FakeServer, FakeServers, solve};
 use usir_types::archive::Mutation;
 use usir_types::matrix::{Device, Devices};
 use usir_types::server_api::{CodeAddress, FoundServer, LoginMethod, LoginResult, ServerAddress};
-use usir_types::{Archive, Clock, DeviceId, Result, SecretBytes, SecretStore, ServerApi, Servers, UserId, UsirError};
+use usir_types::{
+    Archive, Clock, DeviceId, Result, SecretAccess, SecretBytes, SecretStore, ServerApi, Servers, UserId, UsirError,
+};
 
 use crate::SystemClock;
 use crate::account::{Account, Login, LoginIdentity, Parts, Phase, Reason};
@@ -150,9 +152,9 @@ impl SecretStore for Edge {
         self.secrets.get(name).await
     }
 
-    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
+    async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
         self.step(&format!("put {name}")).await?;
-        self.secrets.put(name, secret).await?;
+        self.secrets.put_with_access(name, secret, access).await?;
         self.step(&format!("have put {name}")).await
     }
 

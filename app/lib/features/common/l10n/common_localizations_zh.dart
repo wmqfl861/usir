@@ -130,6 +130,13 @@ class CommonLocalizationsZh extends CommonLocalizations {
   String get commonErrorArchiveBusy => '聊天记录正在被占用，这次没有保存。请再试一次。';
 
   @override
+  String get commonErrorPhoneLocked => '刚才手机锁着，读不到存在手机里的密钥。请再试一次。';
+
+  @override
+  String get commonErrorSecretLost =>
+      '存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。';
+
+  @override
   String get commonNoBrowser => '手机上没有能打开网页的 App，请用别的设备打开这个地址';
 
   @override
