@@ -16,6 +16,7 @@ use usir_types::matrix::codes as matrix_codes;
 use usir_types::{Result, SecretBytes, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
+use super::standing::STANDING_RECORD;
 use super::{
     DECLARED_TS_RECORD, DeviceIdentity, MODULE, accepted_record, check_record, in_person_record, master_key_bytes,
     no_key_identity, put_changed, read_stored, root_record, scan_record,
@@ -26,6 +27,7 @@ use crate::contacts::{self, Accepted, ContactKey, Memory, RootMemory, Scan};
 use crate::declaration;
 use crate::own::{Own, OwnKey};
 use crate::record_key::{BoundRecordKey, RecordKeyError};
+use crate::standing::Notes;
 use crate::stored_key::{StoredKey, key_identity_exists};
 
 /// How many contacts are put together with those of a backup at a time.
@@ -248,14 +250,19 @@ impl DeviceIdentity {
     // Taking what is remembered about contacts
 
     /// Puts what the user's own backup, written at `created`, remembers about
-    /// contacts together with what this device does. `records` are those of
-    /// this module in the backup, by key. Answers how many of them cannot be
-    /// read. The same records once more change nothing.
+    /// contacts and about the own identity together with what this device
+    /// does. `records` are those of this module in the backup, by key. Answers
+    /// how many of them cannot be read. The same records once more change
+    /// nothing.
     pub(crate) async fn import_contacts(&self, records: Vec<(String, Vec<u8>)>, created: Timestamp) -> Result<u64> {
         let mut unreadable = 0;
         let mut contacts = BTreeMap::new();
         for (key, value) in &records {
-            if read_contact(&mut contacts, key, value, created.as_millis()).is_none() {
+            if key == STANDING_RECORD
+                && let Ok(theirs) = serde_json::from_slice::<Notes>(value)
+            {
+                self.note(|notes| notes.join(theirs)).await?;
+            } else if read_contact(&mut contacts, key, value, created.as_millis()).is_none() {
                 unreadable += 1;
             }
         }

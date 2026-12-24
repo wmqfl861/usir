@@ -23,11 +23,12 @@
 //! every [`SyncItem`] to [`DeviceIdentity::handle`].
 //!
 //! What this device does on its own after the login is in
-//! `provider/set_up.rs`; what goes into a backup besides the archive, and what
-//! comes from one, in `provider/backup.rs`; how the account's two phones know
-//! each other face to face in `provider/migration.rs`; how an old phone that
-//! verifies a new one hands over the record key as well in
-//! `provider/verification.rs`.
+//! `provider/set_up.rs`; what it found out about its own identity that the
+//! user has to hear in `provider/standing.rs`; what goes into a backup besides
+//! the archive, and what comes from one, in `provider/backup.rs`; how the
+//! account's two phones know each other face to face in
+//! `provider/migration.rs`; how an old phone that verifies a new one hands
+//! over the record key as well in `provider/verification.rs`.
 //!
 //! Not here yet: rotating the key and restoring one that was rotated from its
 //! mnemonic, which need more steps from C2; the rotation notice; and
@@ -63,7 +64,7 @@ use usir_types::{
 use crate::b64;
 use crate::canonical_json::Value;
 use crate::contacts::{self, Contact, Declared, Fetched, Signer};
-use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey};
+use crate::declaration::{self, DAY_MS, DeclarationError, MasterSigningKey, VerifiedDeclaration};
 use crate::mnemonic;
 use crate::own::{self, Own, OwnKey, word_list};
 use crate::own_chain::{IDENTITY_CHAIN_SECRET, read_identity_chain};
@@ -77,11 +78,14 @@ mod backup;
 mod migration;
 mod record_key;
 mod set_up;
+mod standing;
 mod verification;
 
 pub(crate) use backup::KeysTaken;
 use record_key::{RecordKeyInUse, RecordKeyMemory, offered_record, record_key_record};
 pub use set_up::SetUp;
+
+pub use crate::standing::{Concern, Standing};
 
 /// The profile field that holds an account's identity declaration.
 const DECLARATION_FIELD: &str = "org.usir.identity";
@@ -115,6 +119,8 @@ pub struct DeviceIdentity {
     record_key: AsyncMutex<RecordKeyMemory>,
     /// One at a time: [`Self::set_up`].
     setting_up: AsyncMutex<()>,
+    /// One at a time: a change of what [`Self::standing`] goes by.
+    noting: AsyncMutex<()>,
     subscribers: Mutex<Vec<UnboundedSender<IdentityEvent>>>,
 }
 
@@ -147,6 +153,7 @@ impl DeviceIdentity {
             checking: Mutex::default(),
             record_key: AsyncMutex::default(),
             setting_up: AsyncMutex::default(),
+            noting: AsyncMutex::default(),
             subscribers: Mutex::default(),
         }
     }
@@ -458,6 +465,66 @@ impl DeviceIdentity {
         Ok(declaration)
     }
 
+    /// The declaration in the own profile when it checks out, whatever master
+    /// key it names, and what this device says of it when somebody else signed
+    /// it. That is noted first: publishing covers it up, and nobody could tell
+    /// the user afterwards.
+    async fn shown_declaration(
+        &self,
+        own: &Own,
+        cross_signing: &OwnCrossSigning,
+    ) -> Result<(Option<VerifiedDeclaration>, Option<OwnDeclaration>)> {
+        let master_key = cross_signing.master_key.as_ref().and_then(master_key_bytes);
+        let shown = self
+            .published(&own.user_id)
+            .await?
+            .and_then(|json| Value::from_json(&json))
+            .and_then(|value| declaration::verify_but_master_key(&value, own.user_id.as_str()).ok());
+        let keys = own.chain.keys();
+        let others = shown.as_ref().and_then(|shown| {
+            if shown.keys.len() > keys.len() && shown.keys.starts_with(keys) {
+                return Some(OwnDeclaration::Leaked);
+            }
+            (!keys.starts_with(&shown.keys)).then(|| OwnDeclaration::Foreign {
+                names_master_key: master_key == Some(shown.cross_signing_master_key),
+            })
+        });
+        if let Some(others) = others {
+            self.note_found(others, own, master_key.as_ref()).await?;
+        }
+        if others != Some(OwnDeclaration::Leaked)
+            && let Some(master_key) = &master_key
+            && self.notes().await?.is_shared(master_key)
+        {
+            // Also when the profile shows something else by now.
+            return Ok((shown, Some(OwnDeclaration::Foreign { names_master_key: true })));
+        }
+        Ok((shown, others))
+    }
+
+    /// What to do about `shown`, the declaration in the own profile, which
+    /// nobody else signed. This device holds the private keys of
+    /// `master_key`.
+    async fn compare_declaration(
+        &self,
+        own: &Own,
+        master_key: &PublicKey,
+        shown: Option<VerifiedDeclaration>,
+    ) -> Result<OwnDeclaration> {
+        // Only this key identity's devices sign a declaration of their
+        // current chain, and none with a master key from before it.
+        if shown.is_some_and(|shown| shown.keys == own.chain.keys() && shown.cross_signing_master_key == *master_key) {
+            return Ok(OwnDeclaration::Published);
+        }
+        if own.is_rotated() && self.fitting(own, master_key).await?.is_none() {
+            let recovery = self.recovery_secret().await?;
+            if self.master_signing_key(&recovery, master_key).await?.is_none() {
+                return Ok(OwnDeclaration::NotReset);
+            }
+        }
+        Ok(OwnDeclaration::Outdated)
+    }
+
     // -----------------------------------------------------------------------
     // Contacts
 
@@ -596,7 +663,12 @@ impl IdentityProvider for DeviceIdentity {
     async fn publish_declaration(&self) -> Result<()> {
         let _one = self.publishing.lock().await;
         let own = self.own_session().await?;
-        let master_key = held_master_key(&self.crypto.own_cross_signing().await?)?;
+        let cross_signing = self.crypto.own_cross_signing().await?;
+        self.shown_declaration(&own, &cross_signing).await?;
+        let master_key = held_master_key(&cross_signing)?;
+        if self.notes().await?.is_shared(&master_key) {
+            return Err(not_reset());
+        }
         let declaration = match self.fitting(&own, &master_key).await? {
             Some(last) => last,
             None => self.sign_declaration(&own, &master_key).await?,
@@ -612,52 +684,30 @@ impl IdentityProvider for DeviceIdentity {
                 "the profile does not show the declaration written",
             ));
         }
-        Ok(())
+        self.note_found(OwnDeclaration::Published, &own, Some(&master_key))
+            .await
     }
 
     async fn check_own_declaration(&self) -> Result<OwnDeclaration> {
         let _one = self.publishing.lock().await;
         let own = self.own_session().await?;
         let cross_signing = self.crypto.own_cross_signing().await?;
-        let master_key = cross_signing.master_key.as_ref().and_then(master_key_bytes);
-        // The declaration in the profile when it checks out, whatever master
-        // key it names.
-        let published = self
-            .published(&own.user_id)
-            .await?
-            .and_then(|json| Value::from_json(&json))
-            .and_then(|value| declaration::verify_but_master_key(&value, own.user_id.as_str()).ok());
-        let keys = own.chain.keys();
-        // First what someone else signed: publishing would cover it up.
-        if let Some(published) = &published {
-            if published.keys.len() > keys.len() && published.keys.starts_with(keys) {
-                return Ok(OwnDeclaration::Leaked);
-            }
-            if !keys.starts_with(&published.keys) {
-                return Ok(OwnDeclaration::Foreign {
-                    names_master_key: master_key == Some(published.cross_signing_master_key),
-                });
-            }
+        let (published, others) = self.shown_declaration(&own, &cross_signing).await?;
+        // First what someone else signed.
+        if let Some(others) = others {
+            return Ok(others);
         }
-        let master_key = match held_master_key(&cross_signing) {
-            Ok(master_key) => master_key,
-            Err(error) if error.code == codes::NO_CROSS_SIGNING => return Ok(OwnDeclaration::NoCrossSigning),
-            Err(error) if error.code == codes::CROSS_SIGNING_NOT_HELD => return Ok(OwnDeclaration::NotHeld),
+        let (found, master_key) = match held_master_key(&cross_signing) {
+            Ok(master_key) => (
+                self.compare_declaration(&own, &master_key, published).await?,
+                Some(master_key),
+            ),
+            Err(error) if error.code == codes::NO_CROSS_SIGNING => (OwnDeclaration::NoCrossSigning, None),
+            Err(error) if error.code == codes::CROSS_SIGNING_NOT_HELD => (OwnDeclaration::NotHeld, None),
             Err(error) => return Err(error),
         };
-        // Only this key identity's devices sign a declaration of their
-        // current chain, and none with a master key from before it.
-        if published.is_some_and(|published| published.keys == keys && published.cross_signing_master_key == master_key)
-        {
-            return Ok(OwnDeclaration::Published);
-        }
-        if own.is_rotated() && self.fitting(&own, &master_key).await?.is_none() {
-            let recovery = self.recovery_secret().await?;
-            if self.master_signing_key(&recovery, &master_key).await?.is_none() {
-                return Ok(OwnDeclaration::NotReset);
-            }
-        }
-        Ok(OwnDeclaration::Outdated)
+        self.note_found(found, &own, master_key.as_ref()).await?;
+        Ok(found)
     }
 
     async fn check_contact(&self, user: &UserId) -> Result<IdentityCheck> {

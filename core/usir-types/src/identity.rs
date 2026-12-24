@@ -314,7 +314,8 @@ pub enum OwnDeclaration {
         /// It names the account's master key, so whoever signed it holds
         /// that private key too: reset cross-signing before publishing
         /// again, and show no user QR code for verifying in person until
-        /// then.
+        /// then. This device remembers it, and says so until the account has
+        /// another master key, whatever the profile shows by then.
         names_master_key: bool,
     },
     /// The profile shows a declaration of the root ID that verifies, whatever
@@ -987,32 +988,40 @@ pub trait IdentityProvider: Send + Sync {
     /// signed. The result passes the checks of `identity.md` before it is
     /// written.
     ///
+    /// Writing covers up what the profile shows, so this looks at it first
+    /// and notes what somebody else signed, as
+    /// [`check_own_declaration`](IdentityProvider::check_own_declaration)
+    /// does. Nothing is written when it cannot be fetched or noted.
+    ///
     /// Fails with `NotFound` ([`codes::NO_KEY_IDENTITY`]) without a key
     /// identity; with `Conflict`: [`codes::OTHER_ACCOUNT`] when logged in to
     /// another account, [`codes::NO_CROSS_SIGNING`] before cross-signing is
     /// set up, [`codes::CROSS_SIGNING_NOT_HELD`] when this device does not
     /// hold the master key's private keys or is not signed by it,
-    /// [`codes::CROSS_SIGNING_NOT_RESET`] when it has to sign a new one
-    /// after a rotation, until cross-signing is reset
-    /// ([`OwnDeclaration::NotReset`]); and with
-    /// `Unavailable` ([`codes::DECLARATION_NOT_KEPT`]) when the profile does
-    /// not show the declaration afterwards.
+    /// [`codes::CROSS_SIGNING_NOT_RESET`] until cross-signing is reset, when
+    /// it has to sign a new one after a rotation
+    /// ([`OwnDeclaration::NotReset`]) or somebody with a retired key holds
+    /// the private key of the master key too ([`OwnDeclaration::Foreign`]);
+    /// and with `Unavailable` ([`codes::DECLARATION_NOT_KEPT`]) when the
+    /// profile does not show the declaration afterwards.
     async fn publish_declaration(&self) -> Result<()>;
 
     /// Checks this device's own declaration against its chain and the
     /// account's cross-signing: on start, after a sync that changed the
-    /// account's master key, once a day, and before each
-    /// [`publish_declaration`](IdentityProvider::publish_declaration); on a
-    /// restored phone, once it has recovered cross-signing or finished the
-    /// rotation. `Outdated`, `Foreign` and `Leaked` mean publishing now;
-    /// `NotReset` means going on with the rotation, or finishing it
+    /// account's master key, and once a day; on a restored phone, once it has
+    /// recovered cross-signing or finished the rotation. `Outdated`,
+    /// `Foreign` and `Leaked` mean publishing now, a `Foreign` one that names
+    /// the account's master key only after cross-signing is reset; `NotReset`
+    /// means going on with the rotation, or finishing it
     /// ([`OwnDeclaration::NotReset`]); `NotHeld`, `Foreign` and `Leaked`
     /// mean warning the user.
     ///
     /// `Leaked` and `Foreign` come first, also when this device cannot
     /// publish: publishing covers up what someone else signed, and nobody
-    /// could tell the user afterwards. So the app keeps these two results
-    /// until it has told the user.
+    /// could tell the user afterwards. So the device notes these two before
+    /// this returns, and keeps them until they do not matter any more: what
+    /// it has to tell the user goes by that, not by the last result
+    /// (`identity.md`, "发布身份声明"). When it cannot note them, this fails.
     ///
     /// Fails like `publish_declaration` without a key identity or when logged
     /// in to another account, and with the error of a request that failed:

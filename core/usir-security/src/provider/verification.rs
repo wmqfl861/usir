@@ -84,6 +84,7 @@ impl DeviceIdentity {
 
     /// Completes once this phone has the record key, or waits for none.
     async fn takes_record_key(&self) {
+        // Before it looks, or it would miss a key that comes right after that.
         let mut events = self.subscribe();
         loop {
             match self.waits_for_record_key().await {
