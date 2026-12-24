@@ -9,7 +9,6 @@
 use futures::{FutureExt as _, poll};
 use usir_types::crypto::RecoveryOutcome;
 use usir_types::secret_store::codes as store_codes;
-use usir_types::{CryptoGateway as _, MatrixGateway as _};
 
 use super::recovering::{OTHER_PASSWORD, PASSWORD, Real, TYPED, alices_phone, brings_back, has, known, new_phone};
 use super::setting_up::{

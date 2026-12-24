@@ -9,7 +9,6 @@ use futures::poll;
 use usir_types::crypto::RecoveryOutcome;
 use usir_types::matrix::ToDeviceReport;
 use usir_types::verification::{DeviceVerification, Emoji, VerificationState};
-use usir_types::{CryptoGateway as _, MatrixGateway as _};
 
 use super::super::verification::{TIME_TO_HAND_OVER, TIME_TO_TRY_AGAIN};
 use super::*;
