@@ -149,9 +149,11 @@ def test_the_summary_says_what_the_operator_hears_of(
     assert f"  给你的邮件：{said}\n" in text
 
 
-#: usir-admin as far as install.sh needs it here: how often it ran, and $SAYS.
+#: usir-admin as far as install.sh needs it here: how often it ran, what it could read from
+#: the terminal, and $SAYS.
 ADMIN = """#!/bin/sh
 echo "$*" >>"$CALLS"
+if read -r typed; then echo "read: $typed" >>"$CALLS"; fi
 printf '%s\\n' "$SAYS"
 exit "$STATUS"
 """
@@ -173,6 +175,8 @@ def tried(
         ("parse_args", "try_operator_email", "summary"),
         "declare -A ARG=()\nparse_args " + " ".join(f"'{option}'" for option in options) + "\n"
         "try_operator_email\nsummary",
+        # Nothing may read this: from a terminal, it would hang there.
+        stdin="typed by the operator\n",
         env={
             **SUMMARY,
             **{"CHECK_ONLY": "0", "RESTORE_FILE": "", "BACKUP_KEY": "", "SMTP_PASSWORD_FILE": ""},

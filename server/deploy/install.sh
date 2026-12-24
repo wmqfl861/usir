@@ -2258,7 +2258,9 @@ try_operator_email() {
   [ -n "$given" ] || return 0
   say "给 $OPERATOR_EMAIL 寄一封信试试"
   # It gives up by itself after 15 seconds without an answer, but not on one that never ends.
-  MAIL_TRIED=$(timeout 60 "$HOME_DIR/bin/usir-admin" test-email 2>&1) ||
+  # `timeout` runs it in the background of the terminal: reading from that would stop it for
+  # good, and `docker compose exec` reads whatever it is given.
+  MAIL_TRIED=$(timeout 60 "$HOME_DIR/bin/usir-admin" test-email </dev/null 2>&1) ||
     MAIL_TRIED=${MAIL_TRIED:-"给 $OPERATOR_EMAIL 的信没有寄成：邮件服务器一分钟里没有答完。再试一次：usir-admin test-email"}
 }
 

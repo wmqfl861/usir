@@ -380,7 +380,7 @@ You may not open the console every day, so set up a mail server and leave an add
 sudo usir-admin upgrade --operator-email you@example.org
 ```
 
-When you leave an address, or change anything about email, the installer sends one email there at the end to try it. If it has not arrived after a few minutes, look among the spam. If it is not there either, there is probably a typo in the address. Nothing else shows that: what the server has to tell you would go to somebody else. Run the command above with the right address, and it sends another. To try it again at any other time:
+When you leave an address, or change anything about email, the installer sends one email there at the end to try it. If it has not arrived after a few minutes, look among the spam. If it is there, the codes will end up there, too: add the SPF and DKIM records that your mail service asks for to the DNS of the domain in `--mail-from`. If it is not among the spam either, there is probably a typo in the address. Nothing else shows that: what the server has to tell you would go to somebody else. Run the command above with the right address, and it sends another. To try it again at any other time:
 
 ```sh
 usir-admin test-email
