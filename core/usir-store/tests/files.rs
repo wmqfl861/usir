@@ -290,7 +290,7 @@ async fn write_until_killed(config: ArchiveConfig, key: &str) {
         .await
         .unwrap();
     let c = ConversationId::new("c");
-    for number in archive.unread(&c).await.unwrap() + 1.. {
+    for number in archive.unread(&c).await.unwrap() + 1..=u32::MAX {
         let count = Mutation::SetUnread {
             conversation: c.clone(),
             count: number,

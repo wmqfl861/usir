@@ -2,9 +2,14 @@
 #
 # The one Rust toolchain for the dev container, CI and the app builds (cargokit
 # reads this file too). Changing it is a wp0 decision until 0B is done, then WP3's.
+#
+# At least 1.99.1. On arm64 a C function that answers yes or no leaves rubbish in the
+# upper bits of the register, and up to 1.98 rustc read them too
+# (https://github.com/rust-lang/rust/issues/159244): "no exception" from Android could
+# become "an exception", and the library was never set up. 1.99.0 did it on x86-64.
 
 [toolchain]
-channel = "1.97.0"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
 targets = ["aarch64-linux-android", "x86_64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"]
