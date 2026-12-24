@@ -920,11 +920,12 @@ export const DIRECTORY_TEXT = {
   delete: "Delete",
   save: "Save",
   saved: "Saved.",
-  serverPlaceholder: "spam.example or *.spam.example",
+  serverPlaceholder: "spam.example or *.spam.example, each on a line of its own",
   keywordPlaceholder:
-    "Keyword: a community that has it in its name, description or tags goes to review",
+    "Keyword: a community that has it in its name, description or tags goes to review. Several go on a line each",
   badServer: "This is not a server name. Leave the port out: spam.example or *.spam.example.",
   badKeyword: "A keyword cannot be empty, and has at most 255 characters.",
+  badLine: "Nothing was added, as one of the lines is wrong:",
   duplicate: "It is there already.",
   categoriesVersion: (v: number) => `Version ${v} now`,
   categoryKey:
