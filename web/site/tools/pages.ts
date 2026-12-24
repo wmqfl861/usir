@@ -12,13 +12,16 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { WEBSITE_DOMAIN } from "../../shared/constants.ts";
 import { PROVIDERS, type Provider } from "../src/reauth.ts";
 import { DELETION, LANDING, OIDC, providerName } from "../src/strings.ts";
 import type { SiteConfig } from "./config.ts";
-import { downloadContent, downloadTitle } from "./download.ts";
+import { downloadContent, downloadSummary, downloadTitle } from "./download.ts";
+import { drawing, drawingFile, ICON_FILE } from "./drawings.ts";
 import { readFacts } from "./facts.ts";
 import { type Html, html, raw } from "./html.ts";
 import { type Document, type Known, markdown } from "./markdown.ts";
+import { PREVIEW_FILE } from "./rules.ts";
 
 export type ScriptName = "landing" | "oidc" | "delete-account";
 
@@ -38,6 +41,13 @@ export interface Page {
   connect?: string;
   /** Kept out of search engines: the pages that only make sense with a link. */
   noindex?: boolean;
+  /** What a chat shows of a link to the page, and a search engine below its title. */
+  preview?: Preview;
+}
+
+export interface Preview {
+  title: string;
+  text: string;
 }
 
 export interface Assets {
@@ -77,6 +87,22 @@ function assertInlineSafe(text: string, tag: "script" | "style"): void {
   }
 }
 
+/**
+ * How a chat shows a link to the page: its servers fetch the page and the picture, and
+ * the page itself loads none of it. There is no og:url on purpose: an app that went by it
+ * would lose what a link to /u or /c has after its "#", which is all that matters there.
+ */
+function previewTags(preview: Preview): Html {
+  return html`<meta name="description" content="${preview.text}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="U社">
+<meta property="og:title" content="${preview.title}">
+<meta property="og:description" content="${preview.text}">
+<meta property="og:image" content="https://${WEBSITE_DOMAIN}/${PREVIEW_FILE}">
+<meta name="twitter:card" content="summary_large_image">
+`;
+}
+
 export function renderPage(page: Page, assets: Assets): string {
   const script = page.script === undefined ? undefined : assets.scripts[page.script];
   assertInlineSafe(assets.css, "style");
@@ -94,7 +120,7 @@ export function renderPage(page: Page, assets: Assets): string {
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${page.noindex ? raw('<meta name="robots" content="noindex">\n') : ""}<title>${page.title}</title>
-<link rel="icon" href="${assets.icon}">
+${page.preview === undefined ? "" : previewTags(page.preview)}<link rel="icon" href="${assets.icon}">
 <style>${raw(assets.css)}</style>
 </head>
 <body${data}>
@@ -219,18 +245,27 @@ function titleOf(language: Language, name: ContentName): string {
   return title;
 }
 
-function frame(language: Language, path: string, content: Html): Html {
+const MARK = drawing(ICON_FILE, "mark");
+
+/** The name at the top of a page, which leads home. */
+function brand(href: string, id?: string): Html {
+  return html`<a class="brand"${id === undefined ? "" : html` id="${id}"`} href="${href}">${MARK}U社</a>`;
+}
+
+/** What is on every ordinary page. A `wide` one has room for two columns on a desk. */
+function frame(language: Language, path: string, content: Html, wide = false): Html {
   const site = SITE[language];
+  const room = raw(wide ? " wide" : "");
   const other = html`<a href="${counterpart(language, path)}" lang="${site.other.lang}" hreflang="${site.other.lang}">${site.other.name}</a>`;
   const links = TEXT_PAGES.map(
     (name) => html`<a href="${site.prefix}/${name}">${titleOf(language, name)}</a>`,
   );
   const deletion = html`<a href="${site.prefix}/${DELETION_PAGE}">${DELETION[language].title}</a>`;
-  return html`<header class="bar"><a class="brand" href="${site.prefix}/">U社</a><nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
-<main>
+  return html`<header class="bar${room}">${brand(`${site.prefix}/`)}<nav><a href="${site.prefix}/download">${site.download}</a>${other}</nav></header>
+<main${wide ? raw(' class="wide"') : ""}>
 ${content}
 </main>
-<footer class="foot"><nav>${links}${deletion}<a href="${SOURCE}">${site.source}</a></nav><p>U社</p></footer>`;
+<footer class="foot${room}"><nav>${links}${deletion}<a href="${SOURCE}">${site.source}</a></nav><p>U社</p></footer>`;
 }
 
 /** What the server's scripts print, which the English page quotes in Chinese. */
@@ -264,8 +299,27 @@ ${sections.map((h) => html`<li><a href="#${h.id ?? ""}">${raw(h.html)}</a></li>\
     title: `${text.title} · U社`,
     body: frame(language, path, html`<h1>${text.title}</h1>\n${draft}${contents}${written}`),
     noindex: text.draft,
+    ...previewOf(`${text.title} · U社`, text.summary),
   };
 }
+
+const previewOf = (title: string, text: string | null) =>
+  text === null ? {} : { preview: { title, text } };
+
+/**
+ * What a chat shows of a link to somebody or to a community. It fetches the page without
+ * what the link has after its "#", and nobody knows who will read it: in both languages.
+ */
+const LINK_PREVIEW: Readonly<Record<"u" | "c", Preview>> = {
+  u: {
+    title: "U社 联系人链接 · U社 contact link",
+    text: "用 U社 App 打开，就能向对方发起私聊。Open it in the U社 app to start a private chat.",
+  },
+  c: {
+    title: "U社 社群链接 · U社 community link",
+    text: "用 U社 App 打开，就能查看这个社群。Open it in the U社 app to see the community.",
+  },
+};
 
 function landing(kind: "u" | "c"): Page {
   const words = LANDING.zh;
@@ -277,7 +331,8 @@ function landing(kind: "u" | "c"): Page {
     data: { kind },
     script: "landing",
     noindex: true,
-    body: html`<header class="bar"><a class="brand" id="home" href="/">U社</a></header>
+    preview: LINK_PREVIEW[kind],
+    body: html`<header class="bar">${brand("/", "home")}</header>
 <main>
 <h1 id="title">${words.linkTitle}</h1>
 <p id="text">${words.linkText}</p>
@@ -304,20 +359,50 @@ const oidcPage: Page = {
 </main>`,
 };
 
-/** The home page: its text, then the way to the download page. */
+const BANNER = drawing(drawingFile("banner"), "banner");
+
+/** What goes with a section of the home page, by its id. */
+export const HOME_DRAWINGS = ["communities", "privacy", "trust", "self-host"] as const;
+
+const SECTION_DRAWINGS = new Map<string, Html>(
+  HOME_DRAWINGS.map((id) => [id, drawing(drawingFile(id), "sign")]),
+);
+
+/**
+ * The home page: what U社 is, the way to the download page and the banner, each section of
+ * the text in a panel of its own, and the way to the download page again.
+ */
 function homePage(language: Language, config: SiteConfig): Page {
   const site = SITE[language];
   const text = readText(language, HOME_PAGE, config);
   const path = `${site.prefix}/`;
   const draft = text.draft ? html`<p class="draft">${site.draft}</p>\n` : "";
   const download = html`<p class="actions"><a class="button" href="${site.prefix}/download">${downloadTitle(language)}</a></p>`;
+  const sections = text.sections.map(
+    ({ id, body }) => html`<section>${SECTION_DRAWINGS.get(id)}
+${body}
+</section>
+`,
+  );
+  const content = html`<div class="hero">
+<div>
+<h1>${text.title}</h1>
+${draft}${text.lead}
+${download}
+</div>
+${BANNER}
+</div>
+<div class="panels">
+${sections}</div>
+${download}`;
   return {
     file: `${language === "zh" ? "" : "en/"}index.html`,
     path,
     lang: site.lang,
     title: text.title,
-    body: frame(language, path, html`<h1>${text.title}</h1>\n${draft}${text.body}\n${download}`),
+    body: frame(language, path, content, true),
     noindex: text.draft,
+    ...previewOf(text.title, text.summary),
   };
 }
 
@@ -330,6 +415,7 @@ function downloadPage(language: Language, config: SiteConfig): Page {
     lang: site.lang,
     title: downloadTitle(language),
     body: frame(language, path, downloadContent(language, config.downloads ?? {})),
+    preview: { title: downloadTitle(language), text: downloadSummary(language) },
   };
 }
 
@@ -339,7 +425,7 @@ const notFound: Page = {
   lang: "zh-CN",
   title: "找不到这个页面 · Page not found",
   noindex: true,
-  body: html`<header class="bar"><a class="brand" href="/">U社</a></header>
+  body: html`<header class="bar">${brand("/")}</header>
 <main>
 <h1>找不到这个页面</h1>
 <p lang="en">Page not found.</p>
@@ -443,6 +529,7 @@ ${apple}</section>
     data,
     script: "delete-account",
     connect: config.api,
+    preview: { title: `${words.title} · U社`, text: words.summary },
     body: frame(language, path, content),
   };
 }

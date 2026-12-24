@@ -20,11 +20,12 @@ import {
   type SiteConfig,
   serverReleaseFromEnv,
 } from "./config.ts";
+import { ICON_FILE, readDrawing } from "./drawings.ts";
 import { FactsError } from "./facts.ts";
 import { MarkdownError } from "./markdown.ts";
 import { type Assets, renderPage, type ScriptName, sitePages } from "./pages.ts";
 import { ReleaseError } from "./release.ts";
-import { LIST_FILE } from "./rules.ts";
+import { LIST_FILE, PREVIEW_FILE } from "./rules.ts";
 import { ServerReleaseError } from "./server-release.ts";
 import { SignedError } from "./signed.ts";
 import { type AppAssociation, associationFromConstants, wellKnownFiles } from "./well-known.ts";
@@ -70,16 +71,15 @@ export async function bundleScript(name: ScriptName): Promise<string> {
   return code[0].trim();
 }
 
-/** The icon that the console shows too, as a data: address without its comments. */
-export async function loadIcon(): Promise<string> {
-  const source = await readFile(join(SITE_DIR, "../shared/icon.svg"), "utf8");
-  const icon = source.replace(/<!--[\s\S]*?-->/g, "").replace(/\s*\n\s*/g, "");
+/** The app's mark as a data: address. */
+export function loadIcon(): string {
+  const icon = readDrawing(ICON_FILE);
   return `data:image/svg+xml;base64,${Buffer.from(icon, "utf8").toString("base64")}`;
 }
 
 export async function loadAssets(): Promise<Assets> {
   const css = (await readFile(join(SITE_DIR, "src/styles.css"), "utf8")).trim();
-  const icon = await loadIcon();
+  const icon = loadIcon();
   const bundled = await Promise.all(SCRIPTS.map(bundleScript));
   const scripts = Object.fromEntries(SCRIPTS.map((name, i) => [name, bundled[i]])) as Record<
     ScriptName,
@@ -112,7 +112,8 @@ export async function buildSite(
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content, "utf8");
   }
-  const built = [...files.keys()];
+  await copyFile(join(SITE_DIR, "src", PREVIEW_FILE), join(outDir, PREVIEW_FILE));
+  const built = [...files.keys(), PREVIEW_FILE];
   if (android !== undefined && android.release.file !== null) {
     await copyFile(android.package, join(outDir, android.release.file));
     built.push(android.release.file);

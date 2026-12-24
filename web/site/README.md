@@ -11,7 +11,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 | `/u` | `u.html` | 用户链接的跳转页 |
 | `/c` | `c.html` | 社群链接的跳转页 |
 | `/oidc` | `oidc.html` | 第三方登录的回调页 |
-| `/`、`/en/` | `index.html`、`en/index.html` | 首页：U社 是什么、私密到什么程度、自建服务器，最后是下载的按钮 |
+| `/`、`/en/` | `index.html`、`en/index.html` | 首页：U社 是什么，下载的按钮和一张图；下面一节一块，写建群、私密、没有后顾之忧和自建服务器 |
 | `/download`、`/en/download` | `download.html`、`en/download.html` | 下载页（见“下载页”） |
 | `/help`、`/en/help` | `help.html` 等 | 帮助和联系：常见的问题，写信给谁。App Store 的支持网址填它，不能变 |
 | `/announcements`、`/en/announcements` | `announcements.html` 等 | 公告 |
@@ -23,6 +23,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 | `/delete-account`、`/en/delete-account` | `delete-account.html` 等 | 注销账号的网页入口 |
 | `/android/release.json` | 同名 | 带签名的安卓版本清单，发布以后才有 |
 | `/android/usir-<版本名>.apk` | 同名 | 安卓安装包，发布以后才有 |
+| `/preview.png` | 同名 | 别人在聊天里看到官网的链接时，旁边的那张图（见“链接的预览”） |
 | 其余 | `404.html` | 找不到页面，状态码 404 |
 | `/.well-known/assetlinks.json` | 同名 | Android 的应用关联，值到位后才有 |
 | `/.well-known/apple-app-site-association` | 同名 | iOS 的应用关联，值到位后才有 |
@@ -31,7 +32,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 
 ## 文字页
 
-帮助和联系、公告、使用规则、隐私说明、封号的理由和申诉、儿童安全标准、自建服务器的部署文档这七页的文字在 `content/zh/` 和 `content/en/` 下，每页一个 Markdown 文件，构建时由 `tools/markdown.ts` 转成 HTML，套上页头和页脚。首页的文字也在这里（`home.md`），页面在文字后面加上去下载页的按钮，页脚不列它。改文字只要改这些文件，合并以后在官方服务器上换上去（见“上线”）。
+帮助和联系、公告、使用规则、隐私说明、封号的理由和申诉、儿童安全标准、自建服务器的部署文档这七页的文字在 `content/zh/` 和 `content/en/` 下，每页一个 Markdown 文件，构建时由 `tools/markdown.ts` 转成 HTML，套上页头和页脚。首页的文字也在这里（`home.md`），页面把第一个小节以前的放在最上面，加上去下载页的按钮和图，每个小节各占一块，页脚不列它。改文字只要改这些文件，合并以后在官方服务器上换上去（见“上线”）。
 
 - 只认 Markdown 的一小部分：开头一行 `# 标题`；`## 小节 {#id}`（`id` 必须写，用小写字母、数字和连字符）和 `### 小小节`；段落；`-` 和 `1.` 的列表，列表项的后续行缩进到它的文字处；`>` 引文；`` ``` `` 代码块；表格；`` `代码` ``、`**加粗**` 和链接。写了别的就构建失败，并指出文件和行号，不会悄悄显示成别的样子。段落里换行时，两边都是拉丁字母才变成空格，挨着中文就去掉，所以中文可以随意换行。
 - 链接只能指向官网自己的页面和小节：`[隐私说明](/privacy)`、`[举报会交给谁](/privacy#reports)`、`[还没有的部分](#not-yet)`，英文页指向 `/en/` 下的页面。没有图片；写进去的 HTML 当作文字显示。所以文字页同样只有对自己的一次请求，内容安全策略不用改。
@@ -46,7 +47,7 @@ U社 的官网，归 WP10。全部是静态页面，构建到 `dist/`，不需�
 - 公告页：新的公告加在“目前没有公告”的位置，写成 `## 标题 {#年-月-日-简称}`，下面一段写日期和内容，新的在上面，中英文都加，再上线。App 里的公告由服务器的运营者在网页后台发布（`web/admin` 的公告页），两处要各发一次。
 - 自建服务器的部署文档照 WP1 的 [server/deploy/README.md](../../server/deploy/README.md) 写给部署的人看。测试检查页面里写到的安装选项都是 `server/deploy/install.sh` 有的，备份的选项都是 `backup.sh` 有的，`usir-admin` 的命令、选项和可调数值都是模块里有的，下载安装脚本的那一行和每天备份的那一行和 WP1 的说明一字不差，升级的命令和版本记录的地址和服务器发给运营者的信一字不差，最低配置和各项用多少磁盘的数字和它一样；WP1 改了这些，测试就会提醒这里跟着改。
 - 两行 `::: 名字` 和 `:::` 之间的，只有这次构建知道那件事时才有，里面的 `{名字}` 换成它的值；都有哪些在 `tools/pages.ts` 的 `knownTo`。现在只有 `server-release`，都在自建服务器的一页里，没有签过名的版本时就没有这几处：“先核对安装脚本”一节，写着官方服务器装的是第几版、那一版 `install.sh` 的 SHA-256，给第一次安装的人比对用，所以要从签过名的清单里读（见“构建”）；升级时不要重新下载安装脚本的提醒；“连不上 GitHub 的服务器”一节。
-- 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。
+- 首页的文字照需求文档的介绍和目标写：建群、私密（哪些加密、哪些不加密、服务器仍然看得到什么）、没有后顾之忧的三项首版承诺、自建服务器。项目方要改说法时直接改 `home.md`，中英文的小节要一一对应。上面的图和 Google Play 的宣传图（`docs/stores/google/banner.png`，WP9）画的是同一张；每个小节前面的小图按小节的 `id` 取，在 `src/drawings/` 下，加了新的小节没有画图也照样构建。
 - 加一个文字页：在 `tools/pages.ts` 的 `TEXT_PAGES` 里加上名字，再写 `content/zh/<名字>.md` 和 `content/en/<名字>.md`。
 
 ### 写在文字里的事实
@@ -78,6 +79,15 @@ App 发布以前，页面只说还没有发布。发布一个版本时，把签�
 清单的格式和怎样更换发布密钥见 [contracts/formats/android-release.md](../../contracts/formats/android-release.md)，由 WP9 定义。官网版的 App 按清单更新，不认签名不对的清单，也不装哈希不对的安装包，所以构建先照同样的步骤核对一遍（`tools/release.ts`、`tools/signed.ts`）：签名、每个字段、两种语言的更新说明、安装包的字节数和 SHA-256。有一样不对就构建失败，什么也不写。清单一字不改地写到 `/android/release.json`，这个地址写在每个版本的 App 里，以后不能变；安装包的 `url` 指着官网自己时，安装包一起写进 `dist/`，指着别处时要另外传上去。
 
 页面没有脚本。去商店的链接点了才打开，页面自己不向它们发任何请求。
+
+## 链接的预览
+
+把官网的链接发到聊天里，很多软件会替看的人先取一次页面，显示标题、一句话和一张图；搜索引擎在标题下面显示同一句话。这些写在页面开头的 `<meta>` 里（`tools/pages.ts` 的 `previewTags`），浏览器打开页面时不去取。
+
+- 文字页和首页用自己的第一段，下载页和注销页的一句话在 `tools/download.ts` 和 `src/strings.ts`。所以每一页的第一段要单独读得懂。
+- `/u` 和 `/c` 的写明是联系人还是社群的链接，中英文都写：替人取页面的软件不知道看的人用哪种语言，也收不到井号后面的内容，每个链接得到的都一样。
+- 图是 `src/preview.png`，和 Google Play 的宣传图是同一个文件，测试看着两份一字节不差。地址写全，用 `contracts/constants.yaml` 的官网域名。
+- 不写 `og:url`，也不写 `canonical`：照它们重写链接的软件会丢掉井号后面的内容，联系人和社群的链接就打不开了。
 
 ## 和 App 配合的页面
 
@@ -129,7 +139,7 @@ Google Play 要求网页上也能注销账号（需求文档 R04-16）。页面�
 
 ## 内容安全策略
 
-每个页面是一个 HTML 文件，样式、脚本和图标都写在页面里，打开页面是它唯一的一次请求。图标是 `web/shared/icon.svg`，和后台用同一个，形状和颜色由 App 的 `app/lib/design/app_mark.dart`（WP7）定。页面开头的 `<meta http-equiv="Content-Security-Policy">` 只放行页面自带的那一份样式和脚本（按 SHA-256）：
+每个页面是一个 HTML 文件，样式、脚本、图标和首页的图都写在页面里，打开页面是它唯一的一次请求。图标是 `web/shared/icon.svg`，和后台用同一个，形状和颜色由 App 的 `app/lib/design/app_mark.dart`（WP7）定。页面开头的 `<meta http-equiv="Content-Security-Policy">` 只放行页面自带的那一份样式和脚本（按 SHA-256）：
 
 ```
 default-src 'none'; style-src 'sha256-…'; script-src 'sha256-…'; img-src data:;
@@ -152,6 +162,7 @@ base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted
 - `/oidc`、`/delete-account` 和 `/en/delete-account` 的响应换成 `Cache-Control: no-store`：打开着的页面里有登录结果、邮箱地址或验证码，哪里都不留副本。`/oidc` 的 `Content-Security-Policy` 换成写全的一份（`tools/rules.ts` 的 `PAGE_HEADERS`，links.md 要求写在响应头里）：不许任何连接、表单和嵌入，只放行写在页面里的脚本和样式；页面自带的策略同时生效，再收窄到这次构建的那一份，所以这个响应头不用随构建改。
 - `/.well-known/` 下的两个文件按 `application/json` 给出，不跳转。
 - `/android/release.json` 按 `application/json` 给出，安装包按 `application/vnd.android.package-archive` 给出。两个一起换上去，或者先传安装包、再换清单，这样谁也不会按新的清单去下载一个还不在的文件。
+- `/preview.png` 按 `image/png` 给出。
 - 不设 Cookie。HTTPS 由前面的 TLS 入口负责，80 端口只转到同一个地址的 https。`Strict-Transport-Security` 让来过一次的浏览器一年内只用 HTTPS 打开官网，中途的人没有机会在 80 端口上替它回答；不带 `includeSubDomains`，这个域名下面的别的名字由各自的服务决定。
 
 ## 应用关联文件
@@ -188,6 +199,8 @@ npm run format        # Biome 改格式
 | `src/reauth.ts` | Google、Apple 二次验证的随机数、登录页地址和回来时的读法 |
 | `src/strings.ts` | 有脚本的页面的中英文 |
 | `src/styles.css` | 所有页面共用的样式 |
+| `src/drawings/` | 首页的图，SVG，写进页面里 |
+| `src/preview.png` | 链接的预览图（见“链接的预览”） |
 | `content/zh/`、`content/en/` | 文字页的文字（见“文字页”） |
 | `content/facts.json` | 文字里写的谁负责、怎样联系（见“写在文字里的事实”） |
 | `tools/pages.ts` | 页面的内容和外框、内容安全策略 |
@@ -198,6 +211,7 @@ npm run format        # Biome 改格式
 | `tools/markdown.ts` | 把文字页的 Markdown 转成 HTML |
 | `tools/facts.ts` | 读 `content/facts.json`，检查有没有写错 |
 | `tools/html.ts` | 构建 HTML 时转义插入的内容 |
+| `tools/drawings.ts` | 把图标和首页的图放进页面 |
 | `tools/build.ts` | 用 Vite 把每个脚本打成一个函数，写出全部页面和应用关联文件 |
 | `tools/rules.ts`、`tools/serve.ts` | 上线的规则，以及按这些规则在本机提供 `dist/` |
 | `tools/well-known.ts` | 应用关联文件 |
@@ -206,7 +220,7 @@ npm run format        # Biome 改格式
 
 - `test/links.test.ts`：65 条网页向量，原样的和浏览器改写过的（WHATWG 网址解析会改协议和主机名的大小写、去掉首尾的空白、给一些字符加百分号编码）结果都和核心库一致；只认本官网的 `/u` 和 `/c`；长度按 UTF-8 字节算；首尾只去掉五种空白；密钥身份带当前密钥、别的账号不带；服务器名带大写的不合格；段首带字节序标记的不合格；很长的一串空白也只扫一遍。
 - `test/landing.test.ts`、`test/oidc.test.ts`：在 happy-dom 里用构建写出的同一份页面内容跑脚本：显示什么、给出什么链接、语言；`/oidc` 先改地址再打开 App，交还的内容和收到的一字不差，页面上看不到令牌；65 条向量逐条在页面上显示对。每个测试都把 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`sendBeacon`、图片、存储和控制台换成拒绝并记录的替身，最后检查一次都没用过。
-- `test/build.test.ts`：构建出的每个页面，策略在样式和脚本之前，哈希和内联的内容一致，没有 `unsafe-*`、`'self'`、通配和网址（注销页的 `connect-src` 正好是服务器的接口，别的页面没有这一项）；页面里没有 `src`、外部的 `<link>`、框架、表单、图片和事件属性，样式里没有 `@import` 和 `url()`；站内链接都指向存在的页面，带 `#` 的指向那一页上存在的小节；有脚本的只有三个和 App 配合的页面和注销页，脚本里没有存东西、打印、写 HTML、WebAssembly 的写法，只有注销页的脚本能 `fetch`；不让搜索引擎收录的只有和 App 配合的三页、找不到页面时的提示和草稿；首页是 `home.md` 的文字加上去下载页的按钮；为别的服务器构建时，注销页 `<body>` 里的值和策略跟着变，脚本不变；配了 Apple 的，注销页上指向别的网站的链接只有 Apple 的说明那一个；填好了以谁的名义的，变的只有这五页中英文的十个文件，里面没有一处“待定”，除了写信的邮箱和源代码没有别的站外链接。
+- `test/build.test.ts`：构建出的每个页面，策略在样式和脚本之前，哈希和内联的内容一致，没有 `unsafe-*`、`'self'`、通配和网址（注销页的 `connect-src` 正好是服务器的接口，别的页面没有这一项）；页面里没有 `src`、外部的 `<link>`、框架、表单、图片和事件属性，样式里没有 `@import` 和 `url()`；站内链接都指向存在的页面，带 `#` 的指向那一页上存在的小节；有脚本的只有三个和 App 配合的页面和注销页，脚本里没有存东西、打印、写 HTML、WebAssembly 的写法，只有注销页的脚本能 `fetch`；不让搜索引擎收录的只有和 App 配合的三页、找不到页面时的提示和草稿；首页是 `home.md` 的文字、去下载页的按钮和图，每个小节各占一块；图里只有形状，没有脚本、链接和读屏会念的东西；每个会被人发出去的页面都有预览，图的地址写全，没有 `og:url`；为别的服务器构建时，注销页 `<body>` 里的值和策略跟着变，脚本不变；配了 Apple 的，注销页上指向别的网站的链接只有 Apple 的说明那一个；填好了以谁的名义的，变的只有这五页中英文的十个文件，里面没有一处“待定”，除了写信的邮箱和源代码没有别的站外链接。
 - `test/deletion.test.ts`：在 happy-dom 里用构建写出的注销页，服务器换成替身：四种方式各走一遍，每个请求带什么（`reauth/start` 不带账号 ID，请求不带 Cookie、Referer，不用缓存、不跟随跳转）；Google 和 Apple 的登录页地址和随机数，回来时先去掉地址栏里的答复、不在页面上显示令牌；取消、答复不完整时什么也不发；名下有社群时同一张凭证可以再试；服务器的每种拒绝显示的说明；人机验证的题过期就换、三道为止，超出约定的参数不算；重新发送要等服务器说的时间；连点两下只发一次；设了登录保护口令的账号在验证码对了以后才问口令，同一个验证码连同口令再发一次，口令错了、要等、验证码过期时各回到哪一步，离开这一步就忘掉验证码和口令；密钥身份只有指引，页面上没有能输入助记词的地方；经 Google 或 Apple 验证、注销以后才说 Apple 那边还剩一步，别的方式和没有配 Apple 的构建不说；中英文。
 - `test/app-words.test.ts`：注销页和联系人链接的页面请人去 App 的哪里、点什么，用的名字和 App 自己的文字（`app/lib/features/` 下面的 `*.arb`）一样，中英文都是。
 - `test/pow.test.ts`：人机验证对照约定里解好的样例（`client-auth.yaml` 的 `x-usir-solved-example`，从约定文件里读），找到的第一个答案、哈希、每一次尝试；超出约定的参数一次也不算。
