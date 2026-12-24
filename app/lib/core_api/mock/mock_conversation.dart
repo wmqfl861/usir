@@ -705,6 +705,7 @@ class MockConversation with MockOpaque implements Conversation {
       case NoSendReason_AdminsOnly() ||
           NoSendReason_MutedAll() ||
           NoSendReason_Muted() ||
+          NoSendReason_CommunityClosing() ||
           NoSendReason_NotInChannel():
         throw MockCommunityErrors.forbidden;
     }

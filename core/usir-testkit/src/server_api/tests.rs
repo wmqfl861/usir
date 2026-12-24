@@ -19,6 +19,7 @@ use super::*;
 use crate::block_on;
 use crate::clock::ManualClock;
 use crate::identity::{FakeIdentity, FakeIdentityNetwork};
+use crate::matrix::FakeMatrixClient;
 use crate::platform::SeededRng;
 
 /// The suite on the fake, whose clock moves only when a test says so.
@@ -190,6 +191,7 @@ fn small(name: &str, join_mode: JoinMode) -> CommunityPreview {
         max_members: Some(5000),
         join_mode,
         join_question: None,
+        dissolves: None,
     }
 }
 
@@ -252,6 +254,56 @@ fn invite_codes_let_new_accounts_in() {
         assert_eq!(refusal(refused).1, USIR_AUTH_INVITE_CODE_INVALID);
         // An account that is there needs none.
         assert!(!log_in_by_mail(&h, &first, None).await.unwrap().new_account);
+    });
+}
+
+#[test]
+fn nobody_comes_into_a_community_that_is_being_closed_unless_invited() {
+    block_on(async {
+        let h = FakeHarness::new();
+        let matrix = h.server.matrix();
+        let owner = matrix.logged_in_client("owner").await;
+        let (stranger, guest) = (
+            matrix.logged_in_client("stranger").await,
+            matrix.logged_in_client("guest").await,
+        );
+        let api = |client: &FakeMatrixClient| h.server.api(Some(&client.session().unwrap().access_token));
+        let new = NewCommunity {
+            name: "Book club".to_owned(),
+            description: None,
+            avatar: None,
+            join_mode: JoinMode::Open,
+            retention_days: None,
+        };
+        let community = api(&owner).create_community(&new, "request").await.unwrap();
+        let listing = json!({ "v": 1, "listed": true, "category": "learning", "tags": [], "lang": "en" });
+        let listing = StateEvent::new("org.usir.community.listing", listing);
+        owner.send_state(&community.space_id, listing).await.unwrap();
+        let shown = async || {
+            let preview = api(&stranger).preview_community(&community).await.unwrap();
+            let found = api(&stranger)
+                .search_directory(&DirectoryQuery::default())
+                .await
+                .unwrap();
+            (preview.join_mode, preview.dissolves, found.items.len())
+        };
+        assert_eq!(shown().await, (JoinMode::Open, None, 1));
+
+        let guest_id = guest.session().unwrap().user_id;
+        owner.invite(&community.space_id, &guest_id).await.unwrap();
+        let dissolves = h.clock.now().saturating_add(7 * 24 * 60 * MINUTE);
+        h.server.close_community(&community.space_id, Some(dissolves)).unwrap();
+        assert_eq!(shown().await, (JoinMode::Open, Some(dissolves), 0));
+        let refused = stranger.join_via(&community.space_id, &[]).await;
+        assert_eq!(refusal(refused).0, ErrorKind::Forbidden);
+        guest.join_via(&community.space_id, &[]).await.unwrap();
+
+        h.server.close_community(&community.space_id, None).unwrap();
+        assert_eq!(shown().await, (JoinMode::Open, None, 1));
+        stranger.join_via(&community.space_id, &[]).await.unwrap();
+        let elsewhere = community_on("elsewhere.usir.test", "!there");
+        let refused = h.server.close_community(&elsewhere.space_id, None);
+        assert_eq!(refusal(refused).0, ErrorKind::NotFound);
     });
 }
 

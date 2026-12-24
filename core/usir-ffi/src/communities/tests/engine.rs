@@ -23,9 +23,9 @@ use super::*;
 use crate::api::communities::{CommunityListDiff, NewCommunity};
 use crate::api::community::{
     ApplicationListDiff, BannedAccount, BannedListDiff, ChangeEffect, ChannelAccess, ChannelKind, Community,
-    CommunityChange, CommunityHint, CommunityRole, CommunityState, CommunityView, FileUploaders, InviteBatch,
-    JoinApplication, JoinMode, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff, WaitingListDiff,
-    WaitingMember,
+    CommunityAction, CommunityChange, CommunityHint, CommunityRole, CommunityState, CommunityView, FileUploaders,
+    InviteBatch, JoinApplication, JoinMode, MemberAction, MemberEntry, MemberFileUsage, MemberListDiff,
+    WaitingListDiff, WaitingMember,
 };
 
 const CHANNELS: [&str; 3] = ["announcements", "files", "general"];
@@ -580,6 +580,39 @@ async fn announcements_are_pinned_and_files_counted_for_the_owner() {
     removes.await.unwrap();
     let view = bob.is(&id, CommunityState::Removed { by_operator: false }).await;
     assert_eq!(view.reason.as_deref(), Some("再见"));
+}
+
+/// The operator of its server closes it, and then thinks better of it.
+#[tokio::test]
+async fn a_community_that_is_being_closed_says_until_when() {
+    let world = World::new();
+    let (alice, bob) = (App::of(&world, "alice").await, App::of(&world, "bob").await);
+    let id = alice.creates("读书会", JoinMode::Approval).await;
+    let (page, space) = (alice.opens(&id).await, named(&id).unwrap().space_id);
+    let before = alice.is_in(&id).await;
+    let until = Timestamp::from_millis(1_798_070_400_000);
+    let asks = || bob.api.apply_to_community(id.clone(), None);
+
+    world.server.close_community(&space, Some(until)).unwrap();
+    let closing = CommunityView {
+        dissolves_at_ms: Some(until.as_millis()),
+        actions: vec![CommunityAction::Dissolve, CommunityAction::Report],
+        ..before.clone()
+    };
+    assert_eq!(alice.sees(&id, |view| view.dissolves_at_ms.is_some()).await, closing);
+    let preview = bob.api.preview_community(id.clone()).await.unwrap();
+    assert_eq!(preview.dissolves_at_ms, closing.dissolves_at_ms);
+    let muted = page.change(CommunityChange::MuteAll { muted: true }).await;
+    for refused in [asks().await, muted.map(drop)] {
+        assert_eq!(refused.unwrap_err().code, M_FORBIDDEN);
+    }
+
+    world.server.close_community(&space, None).unwrap();
+    assert_eq!(alice.sees(&id, |view| view.dissolves_at_ms.is_none()).await, before);
+    let preview = bob.api.preview_community(id.clone()).await.unwrap();
+    assert_eq!(preview.dissolves_at_ms, None);
+    asks().await.unwrap();
+    bob.is(&id, CommunityState::Applied).await;
 }
 
 /// Another phone has taken over: what this one kept is there to read.

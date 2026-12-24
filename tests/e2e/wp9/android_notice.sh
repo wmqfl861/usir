@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Android gets a push while the app is not running:
+# Android hears of new messages while the app is not running:
 #
 #   tests/e2e/wp9/android_notice.sh <device> <debug apk>
 #
-# Installs the app, opens it once and ends it. Then a push arrives for this
-# phone, encrypted like those of the push gateway (PushStandIn.kt, in debug
-# builds). It starts the app's process anew, without its window and without
-# Flutter: the core library reads the push and then the message, and a
-# notification comes up, which opens the app. At the end the app is gone
-# again.
+# Installs the app, opens it once and ends it. Then:
+#
+#   1. A push arrives for this phone, encrypted like those of the push gateway
+#      (PushStandIn.kt, in debug builds). It starts the app's process anew,
+#      without its window and without Flutter: the core library reads the push
+#      and then the message, and a notification comes up, which opens the app.
+#   2. The app keeps a connection of its own to a homeserver on this computer
+#      (homeserver.py). Messages come while the phone is awake and while it
+#      sleeps, after it was without a network, after the system has ended the
+#      app, and after the phone was started anew. When the homeserver ends the
+#      login, so does the app the connection.
+#
+# At the end the app is gone again.
 
 set -euo pipefail
 
@@ -20,26 +27,40 @@ if [ $# -ne 2 ]; then
 fi
 serial="$1"
 apk="$2"
+here="$(dirname "$0")"
 # shellcheck source=tests/e2e/wp9/emulator.sh
-. "$(dirname "$0")/emulator.sh"
-# Nobody is logged in.
+. "$here/emulator.sh"
+# Nobody is logged in, as far as reading a message goes.
 expected='a message: not_set_up'
 
-cleanup() { timeout 10 "$adb" -s "$serial" uninstall "$package" </dev/null >/dev/null || true; }
+port=18008
+homeserver_log="$(mktemp)"
+python3 "$here/homeserver.py" "$port" a-token >"$homeserver_log" 2>&1 &
+homeserver=$!
+cleanup() {
+  kill "$homeserver" || true
+  shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null || true
+  timeout 10 "$adb" -s "$serial" uninstall "$package" </dev/null >/dev/null || true
+}
 trap cleanup EXIT
 
 outcome() { shell 'logcat -d -v raw -s usir-push:I' | grep -v '^-' || true; }
 has_outcome() { [ -n "$(outcome)" ]; }
+is_running() { [ -n "$(shell "pidof $package")" ]; }
 # Ends the app like a system that is short of memory.
-has_ended() { shell "am kill --user 0 $package" && [ -z "$(shell "pidof $package")" ]; }
+has_ended() { shell "am kill --user 0 $package" && ! is_running; }
+leave() {
+  shell 'input keyevent HOME'
+  until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+}
 
 # With every permission that a user could give it: to show notifications.
 timeout 120 "$adb" -s "$serial" install -r -t -g "$apk" </dev/null >/dev/null || fail 'the app is not installed'
 shell "am start -W -n $package/.MainActivity" >/dev/null
-shell 'input keyevent HOME'
-until_true 20 not_in_front "$package/" || fail 'the home screen does not open'
+leave
 until_true 20 has_ended || fail 'the app does not end'
 
+echo '== a push'
 shell 'logcat -c' || true
 push '!room:a.usir.test' event
 until_true 20 has_outcome || fail 'nothing has read the push'
@@ -51,3 +72,85 @@ tap_notice
 until_true 30 in_front "$package/" || fail 'the notification does not open the app'
 until_true 20 has_no_notice || fail 'the notification is still there'
 echo 'the notification opened the app'
+
+echo "== the app's own connection"
+leave
+until_true 20 has_ended || fail 'the app does not end'
+shell 'logcat -c' || true
+
+to_homeserver() { curl -sSf --noproxy '*' --max-time 10 "$@"; }
+asked() { to_homeserver "http://127.0.0.1:$port/test/asked"; }
+asks_again() { [ "$(asked)" -gt "$asked" ]; }
+has_told() { [ "$(outcome | grep -cxF "$expected")" -ge "$messages" ]; }
+connection_fails() {
+  cat "$homeserver_log" >&2
+  shell 'logcat -d -v time' | grep -E 'usir|ActivityManager|ForegroundService' | tail -n 60 >&2 || true
+  fail "$1"
+}
+
+messages=0
+# message <when>: one comes, and the phone tells the user.
+message() {
+  messages=$((messages + 1))
+  local start
+  start="$(date +%s%3N)"
+  to_homeserver -X POST "http://127.0.0.1:$port/test/arrive?event=%24message-$messages" >/dev/null
+  until_true 20 has_told || connection_fails "no notification of a message $1"
+  echo "a message $1: told after $(($(date +%s%3N) - start)) ms"
+}
+
+# reconnects <why> <command...>: after the command the phone asks for news again.
+reconnects() {
+  local why="$1" start
+  shift
+  asked="$(asked)"
+  "$@"
+  start="$(date +%s%3N)"
+  until_true 60 asks_again || connection_fails "no new question after $why"
+  echo "after $why the phone asks again within $(($(date +%s%3N) - start)) ms"
+}
+
+# As the app asks the user to: the phone lets it work while it sleeps.
+turn_on() {
+  shell "dumpsys deviceidle whitelist +$package" >/dev/null
+  shell "am broadcast -n $package/.PushStandIn --es server http://10.0.2.2:$port --es token a-token" >/dev/null
+}
+reconnects 'turning it on' turn_on
+until_true 20 has_connection_notice || connection_fails 'no notification of the connection'
+message 'while the phone is awake'
+has_notice || connection_fails 'no notification of the message'
+
+falls_asleep() { grep -q 'orced in to deep idle' <<<"$(shell 'dumpsys deviceidle force-idle')"; }
+shell 'dumpsys battery unplug; input keyevent SLEEP' >/dev/null
+until_true 30 falls_asleep || fail 'the phone does not fall asleep'
+sleep 10
+message 'while the phone sleeps'
+shell 'dumpsys deviceidle unforce; dumpsys battery reset; input keyevent WAKEUP' >/dev/null
+
+network() { shell "su 0 svc wifi $1; su 0 svc data $1"; }
+lose_network() {
+  network disable
+  sleep 5
+  messages=$((messages + 1))
+  to_homeserver -X POST "http://127.0.0.1:$port/test/arrive?event=%24message-$messages" >/dev/null
+  network enable
+}
+reconnects 'being without a network' lose_network
+until_true 20 has_told || connection_fails 'no notification of the message that came in the meantime'
+
+# The app cannot do anything about it, and the system starts the service again.
+reconnects 'the end of the process' shell "su 0 kill -9 \$(pidof $package)"
+message 'after that'
+
+start_phone() {
+  shell "am force-stop $package"
+  is_running && fail 'the app does not end'
+  # To this app only, with the flag that it takes for one that was stopped by force.
+  shell "su 0 am broadcast -f 0x20 -a android.intent.action.BOOT_COMPLETED -p $package" >/dev/null
+}
+reconnects 'a start of the phone' start_phone
+message 'after that'
+
+to_homeserver -X POST "http://127.0.0.1:$port/test/end" >/dev/null
+until_true 20 has_no_connection_notice || connection_fails 'the connection does not end with the login'
+echo 'the connection ended with the login'

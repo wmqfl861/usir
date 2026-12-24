@@ -592,6 +592,10 @@ void main() {
         (const NoSendReason.adminsOnly(), 'M_FORBIDDEN'),
         (const NoSendReason.mutedAll(), 'M_FORBIDDEN'),
         (const NoSendReason.muted(untilMs: _now), 'M_FORBIDDEN'),
+        (
+          const NoSendReason.communityClosing(dissolvesAtMs: _now),
+          'M_FORBIDDEN',
+        ),
         (const NoSendReason.notInChannel(), 'M_FORBIDDEN'),
         (const NoSendReason.accountReadOnly(), 'USIR_CLIENT_NO_SESSION'),
         (const NoSendReason.archive(), 'USIR_CLIENT_UNSUPPORTED'),

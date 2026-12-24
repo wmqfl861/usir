@@ -54,6 +54,7 @@ async fn a_community_shows_itself_before_the_account_joins() {
         max_members: Some(500),
         join_mode: JoinMode::Approval,
         join_question: Some("为什么想加入？".to_owned()),
+        dissolves: Some(Timestamp::from_millis(1_798_070_400_000)),
     };
     world.server.add_community_elsewhere(&book, Some(shown));
     world.server.add_community_elsewhere(&gone, None);
@@ -66,6 +67,7 @@ async fn a_community_shows_itself_before_the_account_joins() {
         max_members: Some(500),
         join_mode: community::JoinMode::Approval,
         join_question: Some("为什么想加入？".to_owned()),
+        dissolves_at_ms: Some(1_798_070_400_000),
     };
     assert_eq!(api.preview_community(book.id()).await.unwrap(), expected);
 

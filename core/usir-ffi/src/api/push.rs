@@ -24,9 +24,11 @@
 //! account to come online, is in `SettingsApi`; muting is a matter of each
 //! conversation.
 //!
-//! Still to come, with the notices of an Android phone that has no push
-//! service: the app stays connected in the background and says itself what
-//! has arrived.
+//! On an Android phone that no push service reaches, the user can have the
+//! app keep a connection to the server instead. Native code does that alone
+//! (docs/adr/0027): nothing is registered with the server, so
+//! [`PushApi::state`] knows nothing of it. `app/lib/platform/push.dart` tells
+//! the page whether it is on.
 //!
 //! # Error codes
 //!

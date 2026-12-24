@@ -447,6 +447,7 @@ class MockCommunity with MockOpaque implements Community {
     List<BannedAccount> banned = const [],
     int Function()? clock,
   }) : _view = MockValue(_byState(view)),
+       _dissolvesAtMs = view.dissolvesAtMs,
        _clock = clock ?? _wallClock,
        _applications = MockDiffList(
          applications,
@@ -593,6 +594,7 @@ class MockCommunity with MockOpaque implements Community {
   void Function(MockCommunity community)? onViewChanged;
 
   final MockValue<CommunityView> _view;
+  int? _dissolvesAtMs;
   final int Function() _clock;
   late final MockDiffList<MemberEntry, MemberListDiff> _members;
   final MockDiffList<JoinApplication, ApplicationListDiff> _applications;
@@ -642,6 +644,9 @@ class MockCommunity with MockOpaque implements Community {
   /// shows or hides the lists that only the owner and admins see.
   CommunityView get current => _view.value;
   set current(CommunityView view) {
+    if (view.state is CommunityState_Member) {
+      _dissolvesAtMs = view.dissolvesAtMs;
+    }
     _view.value = _byState(view);
     _showLists();
     if (current.mute case final mute?) {
@@ -1424,9 +1429,39 @@ class MockCommunity with MockOpaque implements Community {
     }
   }
 
+  /// When the community will be dissolved, while the operator of its server
+  /// is closing it; the view says so only to a member.
+  int? get dissolvesAtMs => _dissolvesAtMs;
+
+  /// The operator of the community's server closes it, for it to be
+  /// dissolved at [dissolvesAtMs]; `null` takes that back. For it to end
+  /// then, use [out] with [CommunityState.dissolved].
+  void close({required int? dissolvesAtMs}) {
+    _dissolvesAtMs = dissolvesAtMs;
+    if (current.state is! CommunityState_Member) return;
+    current = copyView(
+      current,
+      dissolvesAtMs: () => dissolvesAtMs,
+      actions: actionsFor(
+        current.role,
+        current.joinMode ?? JoinMode.open,
+        uploaders: _settings.fileUploaders,
+        muted: _mutedAll || current.hints.any((h) => h is CommunityHint_Muted),
+        closing: dissolvesAtMs != null,
+      ),
+    );
+    _countChanged(
+      applications: _may(CommunityAction.reviewApplications)
+          ? _applications.items.length
+          : 0,
+    );
+    _refreshMembers();
+  }
+
   /// The user is out of the community from now on, as [state] says.
   void out(CommunityState state) {
     final view = current;
+    if (state is CommunityState_Dissolved) _dissolvesAtMs = null;
     current = copyView(
       view,
       state: state,
@@ -1535,12 +1570,13 @@ class MockCommunity with MockOpaque implements Community {
   }
 
   /// What the user may do to [user] of [role] now: to themselves nothing,
-  /// because no role has power over its own.
+  /// because no role has power over its own, and to nobody while the
+  /// community is being closed.
   List<MemberAction> _actionsOn(
     String user,
     CommunityRole role, {
     required bool invited,
-  }) => current.state is! CommunityState_Member
+  }) => current.state is! CommunityState_Member || current.dissolvesAtMs != null
       ? const []
       : memberActions(
           current.role,
@@ -1820,8 +1856,9 @@ class MockCommunity with MockOpaque implements Community {
   MuteState get _notifications =>
       current.mute ?? (throw MockCommunityErrors.forbidden);
 
-  /// [view] with what goes with its state: the notifications and the link
-  /// only for a member, and who sent the invitation only while it stands.
+  /// [view] with what goes with its state: the notifications, the link and
+  /// when the community will be dissolved only for a member, and who sent the
+  /// invitation only while it stands.
   /// There is a choice about mentions only in an open community, where they
   /// come through until the user turns them off.
   static CommunityView _byState(CommunityView view) {
@@ -1836,6 +1873,7 @@ class MockCommunity with MockOpaque implements Community {
       view,
       mute: () => member ? mute : null,
       link: () => member ? view.link ?? linkOf(view) : null,
+      dissolvesAtMs: () => member ? view.dissolvesAtMs : null,
       invitedBy: () =>
           view.state is CommunityState_Invited ? view.invitedBy : null,
     );
@@ -2055,48 +2093,59 @@ class MockCommunity with MockOpaque implements Community {
     return true;
   }
 
+  /// All that a member may still do while a community is being closed, if
+  /// their role allows it.
+  static const whileClosing = {
+    CommunityAction.dissolve,
+    CommunityAction.report,
+    CommunityAction.leave,
+  };
+
   /// What a member of [role] may do in a community of [mode] that is not
   /// dissolved, where [uploaders] may upload group files and the member is
   /// [muted], alone or with everyone else, by the table of
   /// `usir-community` (`core/usir-community/src/roles.rs`). Written out by
   /// hand here; the tests compare it with expectations, not with the Rust
-  /// table.
+  /// table. [closing]: the operator of its server is closing it.
   static List<CommunityAction> actionsFor(
     CommunityRole role,
     JoinMode mode, {
     FileUploaders uploaders = FileUploaders.members,
     bool muted = false,
+    bool closing = false,
   }) {
     final owner = role == CommunityRole.owner;
     final admin = role != CommunityRole.member;
     return [
       for (final action in CommunityAction.values)
-        if (switch (action) {
-          CommunityAction.manageAdmins ||
-          CommunityAction.manageChannels ||
-          CommunityAction.changeJoinMode ||
-          CommunityAction.changeRetention ||
-          CommunityAction.changeHistoryVisibility ||
-          CommunityAction.changeFileUploaders ||
-          CommunityAction.editProfile ||
-          CommunityAction.editJoinQuestion ||
-          CommunityAction.transfer ||
-          CommunityAction.dissolve => owner,
-          CommunityAction.editListing => owner && mode != JoinMode.invite,
-          CommunityAction.reviewApplications =>
-            admin && mode == JoinMode.approval,
-          CommunityAction.invite ||
-          CommunityAction.completeInvites ||
-          CommunityAction.manageBans ||
-          CommunityAction.muteAll ||
-          CommunityAction.postAnnouncement ||
-          CommunityAction.manageFiles => admin,
-          CommunityAction.uploadFile =>
-            admin || (uploaders == FileUploaders.members && !muted),
-          CommunityAction.postInChat => admin || !muted,
-          CommunityAction.setCommunityProfile || CommunityAction.report => true,
-          CommunityAction.leave => !owner,
-        })
+        if ((!closing || whileClosing.contains(action)) &&
+            switch (action) {
+              CommunityAction.manageAdmins ||
+              CommunityAction.manageChannels ||
+              CommunityAction.changeJoinMode ||
+              CommunityAction.changeRetention ||
+              CommunityAction.changeHistoryVisibility ||
+              CommunityAction.changeFileUploaders ||
+              CommunityAction.editProfile ||
+              CommunityAction.editJoinQuestion ||
+              CommunityAction.transfer ||
+              CommunityAction.dissolve => owner,
+              CommunityAction.editListing => owner && mode != JoinMode.invite,
+              CommunityAction.reviewApplications =>
+                admin && mode == JoinMode.approval,
+              CommunityAction.invite ||
+              CommunityAction.completeInvites ||
+              CommunityAction.manageBans ||
+              CommunityAction.muteAll ||
+              CommunityAction.postAnnouncement ||
+              CommunityAction.manageFiles => admin,
+              CommunityAction.uploadFile =>
+                admin || (uploaders == FileUploaders.members && !muted),
+              CommunityAction.postInChat => admin || !muted,
+              CommunityAction.setCommunityProfile ||
+              CommunityAction.report => true,
+              CommunityAction.leave => !owner,
+            })
           action,
     ];
   }
@@ -2203,6 +2252,7 @@ class MockCommunity with MockOpaque implements Community {
     CommunityInviter? Function()? invitedBy,
     int? Function()? sinceMs,
     String? Function()? reason,
+    int? Function()? dissolvesAtMs,
     CommunityRole? role,
     String? Function()? nickname,
     String? Function()? ownAvatar,
@@ -2225,6 +2275,7 @@ class MockCommunity with MockOpaque implements Community {
     invitedBy: invitedBy == null ? view.invitedBy : invitedBy(),
     sinceMs: sinceMs == null ? view.sinceMs : sinceMs(),
     reason: reason == null ? view.reason : reason(),
+    dissolvesAtMs: dissolvesAtMs == null ? view.dissolvesAtMs : dissolvesAtMs(),
     role: role ?? view.role,
     nickname: nickname == null ? view.nickname : nickname(),
     ownAvatar: ownAvatar == null ? view.ownAvatar : ownAvatar(),
