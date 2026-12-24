@@ -367,6 +367,8 @@ fn does_not_take_the_servers_word_for_the_sender() {
 fn what_the_user_has_seen_or_does_not_want_is_no_news() {
     let in_chat = || Ok(of_chat(text("hello")));
     let in_channel = || Ok(of_channel(BOB, text("hello")));
+    let mut own = of_chat(text("hello"));
+    own.sender = ME.into();
     let put = Mutation::PutMessage;
     let mut recalled = kept(chat_id(), MESSAGE, BOB, 10);
     recalled.recall(RecalledBy::Sender);
@@ -405,7 +407,13 @@ fn what_the_user_has_seen_or_does_not_want_is_no_news() {
             in_channel(),
             true,
         ),
-        ("their own", with(vec![]), Ok(of_channel(ME, text("hello"))), false),
+        ("their own", vec![chat()], Ok(own), false),
+        (
+            "their own in a channel",
+            with(vec![]),
+            Ok(of_channel(ME, text("hello"))),
+            false,
+        ),
     ] {
         let notice = Phone::new(kept, answer).showing_all().notice();
         let outcome = match is_news {

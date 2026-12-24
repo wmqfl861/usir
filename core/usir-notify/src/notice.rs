@@ -209,6 +209,9 @@ async fn read(
     let settings = AccountSettings::read(archive).await;
     let reader = app.reader.await?;
     let event = reader.event(room, event, conversation.rule()).await?;
+    if event.sender == app.me {
+        return Ok(Outcome::NoNews);
+    }
     if event.event_type == NUDGE {
         let is_welcome = settings.accept_nudges && conversation.takes_nudge_of(&event.sender);
         text.kind = Kind::Nudge;
