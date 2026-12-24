@@ -3,3 +3,10 @@
 // The core library is only there for Apple silicon (app/ios/UsirCore/).
 // After the include: Flutter's file excludes only i386.
 EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64
+
+// `strip -T` takes the names of Swift's own symbols out of a program. In some
+// versions of Xcode, 26.6 among them, it also damages the list of the addresses
+// that iOS fills in when the app starts: an archived app is then ended before
+// its first line runs, on every iPhone. Nobody needs those names gone.
+// https://developer.apple.com/forums/thread/836756
+STRIP_SWIFT_SYMBOLS = NO
