@@ -184,6 +184,14 @@
   "@commonErrorArchiveBusy": {
     "description": "Error: another process kept the local archive locked."
   },
+  "commonErrorPhoneLocked": "刚才手机锁着，读不到存在手机里的密钥。请再试一次。",
+  "@commonErrorPhoneLocked": {
+    "description": "Error: a secret can only be read while the phone is unlocked."
+  },
+  "commonErrorSecretLost": "存在这台手机里的一把密钥坏了，再试也读不出来。聊天记录可以用备份文件或恢复密钥找回。",
+  "@commonErrorSecretLost": {
+    "description": "Error: a secret in the phone's secure storage is lost for good."
+  },
   "commonNoBrowser": "手机上没有能打开网页的 App，请用别的设备打开这个地址",
   "@commonNoBrowser": {
     "description": "Title of the dialog with the address of a web page that this phone cannot open."

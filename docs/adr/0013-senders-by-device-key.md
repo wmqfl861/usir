@@ -51,3 +51,4 @@
   - `InboundGroupSession::sender_data` 仍然只有 `SenderUnverified`、`SenderVerified`、`VerificationViolation` 这三种带身份，都表示那套身份签过设备；还不知道的，每次解密时仍然重新算。
   - 设备间消息的 `AlgorithmInfo::OlmV1Curve25519AesSha2` 里仍然是真正用来解密的那把公钥。
   - 解开的设备间消息仍然带着自带的设备密钥（`sender_device_keys` 或 `org.matrix.msc4147.device_keys`）；没有时刚登录的设备会先是 `None`，不会认错。
+  - 0.21.0（2026-12-23 升级）对照源码核对过，这些都没变。

@@ -10,6 +10,11 @@
 # $RUNNER_TEMP/emulator.log); when it exits or has not booted after
 # $EMULATOR_BOOT_LIMIT seconds (default 600), start prints the end of the log
 # and fails.
+#
+# With $EMULATOR_POSTER, a PNG file, start gives the emulator a camera on the
+# back that looks at this picture: it hangs 1.2 metres in front of it, 0.6
+# metres wide and high. The emulator draws what the camera sees while an app
+# has it on. Without it there is no such camera.
 
 set -euo pipefail
 
@@ -29,6 +34,23 @@ SERIAL="emulator-$PORT"
 # emulator starts, so each one has a limit.
 on_device() { timeout "$1" "$ADB" -s "$SERIAL" shell "${@:2}" | tr -d '\r'; }
 
+# Puts $EMULATOR_POSTER into the room that the emulator's camera shows. The
+# camera stands at 0 0 0 there and looks along -z.
+hang_poster() {
+  local rooms="$SDK/emulator/resources"
+  cp "$EMULATOR_POSTER" "$rooms/in-front.png"
+  for posters in "$rooms"/*.posters; do
+    grep -q '^poster in-front$' "$posters" || cat >>"$posters" <<'POSTER'
+
+poster in-front
+size 0.6 0.6
+position 0 0 -1.2
+rotation 0 0 0
+default in-front.png
+POSTER
+  done
+}
+
 fail() {
   echo "error: $1, the end of $LOG:" >&2
   tail -n 60 "$LOG" >&2 || true
@@ -36,6 +58,10 @@ fail() {
 }
 
 start() {
+  if [ -n "${EMULATOR_POSTER:-}" ] && [ ! -f "$EMULATOR_POSTER" ]; then
+    echo "error: there is no picture at $EMULATOR_POSTER" >&2
+    exit 1
+  fi
   # GitHub's documented rule that gives the runner user access to KVM.
   echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
     sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
@@ -64,9 +90,14 @@ start() {
   # Prints whether KVM is usable; the x86_64 image does not run without it.
   "$EMULATOR" -accel-check || true
   "$ADB" start-server
+  local camera=()
+  if [ -n "${EMULATOR_POSTER:-}" ]; then
+    hang_poster
+    camera=(-camera-back virtualscene)
+  fi
 
   nohup "$EMULATOR" -avd usir -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
-    -gpu swiftshader_indirect -memory 4096 -cores 2 >"$LOG" 2>&1 &
+    -gpu swiftshader_indirect -memory 4096 -cores 2 "${camera[@]}" >"$LOG" 2>&1 &
   local pid=$!
 
   # Polls instead of `adb wait-for-device`, which waits for ever when the

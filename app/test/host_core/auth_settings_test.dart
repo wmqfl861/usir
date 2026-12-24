@@ -199,6 +199,20 @@ void main() {
     }
   });
 
+  test('the login passphrase takes a login', () async {
+    final auth = core.auth();
+    for (final call in <Future<Object?> Function()>[
+      auth.loginGuard,
+      () => auth.setLoginGuard(passphrase: 'correct horse'),
+      auth.removeLoginGuard,
+    ]) {
+      await expectLater(
+        call(),
+        _fails(ErrorKind.unauthorized, 'USIR_CLIENT_NO_SESSION'),
+      );
+    }
+  });
+
   test('the other functions fail as the caller can catch', () async {
     final auth = core.auth();
     final settings = core.settings();
@@ -208,9 +222,6 @@ void main() {
           auth.startServiceLogin(server: _server, service: LoginService.google),
       () => auth.logInWithService(idToken: 'token'),
       () => auth.deleteAccount(keepMessages: false),
-      auth.loginGuard,
-      () => auth.setLoginGuard(passphrase: 'correct horse'),
-      auth.removeLoginGuard,
       () async => settings.setAvatar(path: 'x'),
       settings.storageUse,
       () => settings.clearFiles(

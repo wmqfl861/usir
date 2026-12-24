@@ -652,7 +652,7 @@ impl CryptoStore for KeyRuleCryptoStore {
         self.inner.inbound_group_session_counts(backup_version).await
     }
 
-    /// Only the SDK's `build_room_key_bundle` asks for this (0.20): the
+    /// Only the SDK's `build_room_key_bundle` asks for this (0.21): the
     /// sessions of a history invite in progress that this device saw used
     /// at or after its cutoff, and outside one none, so no bundle carries
     /// keys unless the caller asked for it.

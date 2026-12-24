@@ -8,6 +8,7 @@ import 'package:usir_app/core_api/generated/api/app.dart';
 import 'package:usir_app/core_api/generated/api/communities.dart';
 import 'package:usir_app/core_api/generated/api/community.dart';
 import 'package:usir_app/core_api/generated/api/error.dart';
+import 'package:usir_app/core_api/generated/api/settings.dart';
 import 'package:usir_app/core_api/mock/mock_chats.dart';
 import 'package:usir_app/core_api/mock/mock_communities.dart';
 import 'package:usir_app/core_api/mock/mock_community.dart';
@@ -326,7 +327,7 @@ class SilentCommunities extends MockCommunitiesApi {
 }
 
 /// A mock core with the account [me] signed in on [server], which has the
-/// name `usir.test`.
+/// name `usir.test`. The account has the name [ownName].
 MockUsirApp signedIn(
   MockCommunitiesApi communities, {
   SessionPhase phase = SessionPhase.signedIn,
@@ -336,9 +337,11 @@ MockUsirApp signedIn(
   MockReportsApi? reports,
   Map<String, LinkTarget>? links,
   MockSecurityApi? security,
+  String? ownName = '小雨',
 }) => MockUsirApp(
   phone: MockPhone(
     session: SessionState(phase: phase, userId: me),
+    profile: OwnProfile(userId: me, name: ownName),
     servers: [server ?? MockServer(name: 'usir.test')],
   ),
   communities: communities,

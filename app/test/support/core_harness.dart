@@ -19,13 +19,26 @@ Future<void> pumpUntilFound(
   Finder finder, {
   int attempts = 500,
 }) async {
+  if (await _comes(tester, finder, attempts: attempts)) return;
+  _failFor(tester, finder);
+}
+
+Future<bool> _comes(
+  WidgetTester tester,
+  Finder finder, {
+  required int attempts,
+}) async {
   for (var i = 0; i < attempts; i++) {
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
   }
+  return false;
+}
+
+Never _failFor(WidgetTester tester, Finder finder) {
   final texts = [
     for (final text in tester.widgetList<RichText>(find.byType(RichText)))
       text.text.toPlainText(),
@@ -44,6 +57,20 @@ Future<void> tapWhenFound(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
 }
 
+/// Taps [button] until that brings what [finder] finds: a real server sends
+/// one code a minute to an address, and has the user wait for the next.
+Future<void> tapUntilFound(
+  WidgetTester tester,
+  Finder button,
+  Finder finder,
+) async {
+  for (var i = 0; i < 40; i++) {
+    await tapWhenFound(tester, button);
+    if (await _comes(tester, finder, attempts: 100)) return;
+  }
+  _failFor(tester, finder);
+}
+
 Future<void> _bringIntoView(WidgetTester tester, Finder finder) async {
   await pumpUntilFound(tester, finder);
   await tester.pumpAndSettle();
@@ -52,14 +79,13 @@ Future<void> _bringIntoView(WidgetTester tester, Finder finder) async {
 }
 
 /// Scrolls the page to what [finder] finds, once the page has come to its
-/// place: a long one builds its end only when that comes near.
+/// place, beginning at its top: a long one builds only what is near.
 Future<void> scrollTo(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(
-    finder,
-    200,
-    scrollable: find.byType(Scrollable).first,
-  );
+  final page = find.byType(Scrollable).first;
+  tester.state<ScrollableState>(page).position.jumpTo(0);
+  await tester.pump();
+  await tester.scrollUntilVisible(finder, 200, scrollable: page);
 }
 
 /// Types [text] into the field that [finder] finds, once it is there and its

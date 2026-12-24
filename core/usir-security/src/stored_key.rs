@@ -9,7 +9,7 @@
 //! called, and made after [`StoredKey::store`].
 
 use serde_json::Value as Json;
-use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, codes as identity_codes};
+use usir_types::identity::{IdentityPublicKey, MnemonicLanguage, ReauthPurpose, codes as identity_codes};
 use usir_types::{ErrorKind, Result, Rng, SecretStore, Timestamp, UserId, UsirError};
 use zeroize::Zeroizing;
 
@@ -18,7 +18,7 @@ use crate::backup::codes as backup_codes;
 use crate::mnemonic::{self, Language, MnemonicError, Typed};
 use crate::own::{New, Own, OwnKey, SECRET_NAME, word_list};
 use crate::seed::IdentitySeed;
-use crate::{contacts, key_login};
+use crate::{contacts, key_login, key_reauth};
 
 /// Error codes of a key that has not logged in yet, besides those in
 /// [`usir_types::identity::codes`].
@@ -202,6 +202,15 @@ impl StoredKey {
         key_login::key_login(&self.0.seed.identity_key(), self.server_name(), challenge, now)
             .map(|signature| signature.to_json())
             .map_err(|error| UsirError::internal(format!("no key-login signature: {error}")))
+    }
+
+    /// What the key signs for a second verification that is for `purpose`,
+    /// over the `reauth_id` of its server (contracts/formats/identity.md,
+    /// "二次验证的签名").
+    pub fn sign_reauth(&self, reauth_id: &[u8; 32], purpose: ReauthPurpose, now: Timestamp) -> Result<Json> {
+        key_reauth::key_reauth(&self.0.seed.identity_key(), self.server_name(), reauth_id, purpose, now)
+            .map(|signature| signature.to_json())
+            .map_err(|error| UsirError::internal(format!("no second-verification signature: {error}")))
     }
 
     /// What a key file of it is made of (contracts/formats/backup.md,

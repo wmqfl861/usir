@@ -39,7 +39,7 @@ fn phone(typed: &str) -> Option<String> {
 
 /// The six digits of a code. Another number of them is a wrong code, which
 /// the server need not count.
-pub(super) fn read_code(typed: &str) -> Result<String> {
+pub(crate) fn read_code(typed: &str) -> Result<String> {
     let code: String = typed.chars().map(narrow).filter(|c| !is_filler(*c)).collect();
     if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) {
         Ok(code)

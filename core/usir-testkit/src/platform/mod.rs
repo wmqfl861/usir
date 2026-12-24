@@ -8,7 +8,11 @@ use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use usir_types::{AppLifecycle, Connectivity, LifecycleState, NetworkState, Result, Rng, SecretBytes, SecretStore};
+use usir_types::secret_store::codes;
+use usir_types::{
+    AppLifecycle, Connectivity, ErrorKind, LifecycleState, NetworkState, Result, Rng, SecretAccess, SecretBytes,
+    SecretStore, UsirError,
+};
 
 use crate::broadcast::Subscribers;
 
@@ -46,10 +50,31 @@ impl Rng for SeededRng {
     }
 }
 
-/// A [`SecretStore`] in memory.
+/// A [`SecretStore`] in memory, on a phone that tests lock and unlock. It
+/// starts unlocked.
 #[derive(Default)]
 pub struct MemorySecretStore {
-    secrets: Mutex<HashMap<String, SecretBytes>>,
+    inner: Mutex<Secrets>,
+}
+
+#[derive(Default)]
+struct Secrets {
+    /// By their names; one that is lost has no value.
+    kept: HashMap<String, (SecretAccess, Option<SecretBytes>)>,
+    locked: bool,
+}
+
+impl Secrets {
+    fn check(&self, access: SecretAccess) -> Result<()> {
+        if !self.locked || access == SecretAccess::AfterFirstUnlock {
+            return Ok(());
+        }
+        Err(UsirError::new(
+            ErrorKind::Unavailable,
+            codes::LOCKED,
+            "the phone is locked",
+        ))
+    }
 }
 
 impl MemorySecretStore {
@@ -60,25 +85,54 @@ impl MemorySecretStore {
 
     /// The names of all stored secrets, sorted.
     pub fn names(&self) -> Vec<String> {
-        let mut names: Vec<_> = lock(&self.secrets).keys().cloned().collect();
+        let mut names: Vec<_> = lock(&self.inner).kept.keys().cloned().collect();
         names.sort();
         names
+    }
+
+    /// When the secret called `name` can be read, if there is one.
+    pub fn access(&self, name: &str) -> Option<SecretAccess> {
+        lock(&self.inner).kept.get(name).map(|(access, _)| *access)
+    }
+
+    /// Locks the phone, or unlocks it.
+    pub fn set_locked(&self, locked: bool) {
+        lock(&self.inner).locked = locked;
+    }
+
+    /// From now on nobody can read the secret called `name`, as when the
+    /// phone's hardware has lost its key. Storing it again helps.
+    pub fn lose(&self, name: &str) {
+        if let Some((_, secret)) = lock(&self.inner).kept.get_mut(name) {
+            *secret = None;
+        }
     }
 }
 
 #[async_trait]
 impl SecretStore for MemorySecretStore {
     async fn get(&self, name: &str) -> Result<Option<SecretBytes>> {
-        Ok(lock(&self.secrets).get(name).cloned())
+        let inner = lock(&self.inner);
+        let Some((access, secret)) = inner.kept.get(name) else {
+            return Ok(None);
+        };
+        inner.check(*access)?;
+        let lost = || UsirError::new(ErrorKind::Internal, codes::LOST, "a secret is lost");
+        secret.clone().ok_or_else(lost).map(Some)
     }
 
-    async fn put(&self, name: &str, secret: SecretBytes) -> Result<()> {
-        lock(&self.secrets).insert(name.to_owned(), secret);
+    async fn put_with_access(&self, name: &str, secret: SecretBytes, access: SecretAccess) -> Result<()> {
+        let mut inner = lock(&self.inner);
+        inner.check(access)?;
+        if let Some((earlier, _)) = inner.kept.get(name) {
+            inner.check(*earlier)?;
+        }
+        inner.kept.insert(name.to_owned(), (access, Some(secret)));
         Ok(())
     }
 
     async fn delete(&self, name: &str) -> Result<()> {
-        lock(&self.secrets).remove(name);
+        lock(&self.inner).kept.remove(name);
         Ok(())
     }
 }
@@ -208,6 +262,39 @@ mod tests {
             store.delete("archive_key").await.unwrap();
             store.delete("archive_key").await.unwrap();
             assert!(store.get("archive_key").await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn a_secret_can_be_out_of_reach() {
+        let store = MemorySecretStore::new();
+        let secret = SecretBytes::new(vec![1]);
+        block_on(async {
+            store.put("push", secret.clone()).await.unwrap();
+            let strict = SecretAccess::WhileUnlocked;
+            store.put_with_access("seed", secret.clone(), strict).await.unwrap();
+            store.set_locked(true);
+            assert_eq!(store.get("push").await.unwrap(), Some(secret.clone()));
+            for error in [
+                store.get("seed").await.unwrap_err(),
+                store.put("seed", secret.clone()).await.unwrap_err(),
+                store.put_with_access("push", secret.clone(), strict).await.unwrap_err(),
+            ] {
+                assert_eq!(
+                    (error.kind, error.code.as_str()),
+                    (ErrorKind::Unavailable, codes::LOCKED)
+                );
+            }
+            store.set_locked(false);
+            assert_eq!(store.get("seed").await.unwrap(), Some(secret.clone()));
+
+            store.lose("seed");
+            let error = store.get("seed").await.unwrap_err();
+            assert_eq!((error.kind, error.code.as_str()), (ErrorKind::Internal, codes::LOST));
+            store.put("seed", secret.clone()).await.unwrap();
+            store.set_locked(true);
+            assert_eq!(store.get("seed").await.unwrap(), Some(secret));
+            assert_eq!(store.access("seed"), Some(SecretAccess::AfterFirstUnlock));
         });
     }
 

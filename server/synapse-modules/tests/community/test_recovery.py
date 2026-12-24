@@ -708,6 +708,36 @@ def test_a_pass_that_waited_in_vain_comes_again() -> None:
     assert here.api.room(rooms["files"]).membership(cat) == "join"
 
 
+def test_that_a_closing_was_taken_back_is_known_once_another_server_answered() -> None:
+    """WP10 asks for that before it goes on with a closing that is in the backup."""
+    here, there, space_id, rooms = two_servers()
+    hooks = here.module.ctx.hooks
+    resolve(hooks.recover_community(space_id))  # nothing is missing
+    resolve(hooks.freeze_community(space_id, here.api.clock.now_ms + 7 * ev.DAY_MS))
+    here.settle()
+    hears(there, here, space_id)
+    bring_back = here.back_up()
+    resolve(hooks.unfreeze_community(space_id))
+    here.settle()
+    hears(there, here, space_id)
+    here = not_yet_back(here, bring_back)
+    hooks, others, space = here.module.ctx.hooks, here.api._hs.others, here.api.room(space_id)
+    resolve(hooks.recover_community(space_id))  # nobody has answered so far
+    assert space.content(ev.FROZEN)["frozen"] is True
+
+    others.silent.add("make_join")
+    here.api.sent(there.api.message(RITA, rooms["general"]))
+    waiting = started(hooks.recover_community(space_id))
+    here.api._hs.reactor.advance(PASS_S)
+    with pytest.raises(TimeoutError):
+        waiting.result.raiseException()
+    waiting.addErrback(lambda _: None)
+    waiting = started(hooks.recover_community(space_id))
+    assert not waiting.called and space.content(ev.FROZEN)["frozen"] is True
+    others.answer_now()
+    assert waiting.called and space.content(ev.FROZEN)["frozen"] is False
+
+
 def test_what_is_sent_to_the_space_waits_for_what_is_missing_and_a_message_does_not() -> None:
     here, there, space_id, rooms = two_servers()
     bring_back = here.back_up()

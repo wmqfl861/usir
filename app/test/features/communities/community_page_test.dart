@@ -105,6 +105,19 @@ void main() {
     expect(communities.previewsAsked, 0);
   });
 
+  testWidgets('lets an account without a name choose one before it accepts', (
+    tester,
+  ) async {
+    final communities = TestCommunities(
+      views: [communityIn(const CommunityState.invited())],
+    );
+    await pumpPage(tester, signedIn(communities, ownName: null), page);
+    expect(find.textContaining('看到的是“没有名字的成员”'), findsOneWidget);
+    expect(canTap(tester, key('nameless.choose')), isTrue);
+    await tapOn(tester, key('outside.accept'));
+    expect(communities.state, isA<CommunityState_Member>());
+  });
+
   testWidgets('says why an invitation cannot be accepted', (tester) async {
     final communities = TestCommunities(
       views: [communityIn(const CommunityState.invited())],

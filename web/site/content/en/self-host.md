@@ -323,6 +323,10 @@ The server name and the settings come from the backup, and the server name canno
 
 What you get is the server as it was when the backup was made; everything after that is gone. Later messages, files and new accounts are missing; devices that signed in later have to sign in again, and devices that signed out later count as signed in again; later changes of an identity key, deleted accounts and suspensions are back to what they were. So use the newest backup, and afterwards ask your users to check which devices are signed in. If someone lost a phone after the backup, or you cannot tell, add `--logout-all` to the command, and every device has to sign in again.
 
+Afterwards, look at the overview page of the console. For the communities that were being closed when the backup was made, and for the shorter retention times that had not taken effect yet, the days are counted again from the restore. If one of them is something that you had already taken back since the backup, and it is still there after a few minutes, take it back once more. Otherwise the community is dissolved, or the content deleted, when the days are over. A community that you closed after the backup has to be closed again.
+
+Whatever else you did in the console after the backup has to be done again too: accounts that you suspended can write again, servers that you blocked can connect again, and files that you quarantined or deleted can be opened again.
+
 ### The database or a backup got into other hands {#leak}
 
 If it is only a backup and not its key, there is nothing to do: nobody can open it without the key. If it is an unencrypted copy of the database, take steps 1, 2, 4 and 5. If it is a backup together with its key, the server's disk or a snapshot of it, or if someone who ran the server no longer does, take all five:

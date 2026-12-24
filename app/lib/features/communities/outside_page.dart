@@ -9,6 +9,7 @@ import '../../shell/user_action.dart';
 import '../account/account_banner.dart';
 import '../common/common.dart';
 import '../messages/chat_texts.dart';
+import '../messages/nameless_note.dart';
 import '../reports/operator_report_page.dart';
 import 'channels_page.dart';
 import 'community_parts.dart';
@@ -160,11 +161,15 @@ class OutsidePage extends StatelessWidget {
     final off = readOnly || join.running || leave.running || block.running;
     return switch (community.state) {
       CommunityState_Invited() => [
-        UsirButton(
-          key: const Key('outside.accept'),
-          label: texts.communitiesAccept,
-          busy: join.running,
-          onPressed: off ? null : onAccept,
+        NamelessNote(
+          text: texts.communitiesOwnNameless(memberName(context, null)),
+          readOnly: off,
+          child: UsirButton(
+            key: const Key('outside.accept'),
+            label: texts.communitiesAccept,
+            busy: join.running,
+            onPressed: off ? null : onAccept,
+          ),
         ),
         UsirButton(
           key: const Key('outside.decline'),
