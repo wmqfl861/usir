@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// The version of the SDK's crates, which are released together, in
 /// `Cargo.lock`. The stores follow it.
-const SDK: &str = "matrix-sdk 0.20.1";
+const SDK: &str = "matrix-sdk 0.21.0";
 
 /// The file, in the directory of the stores.
 const FILE: &str = "sdk-version";
