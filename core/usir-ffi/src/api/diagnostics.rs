@@ -4,7 +4,7 @@
 //! real phones. No result holds an address, an account or the content of a
 //! message.
 //!
-//! The way to a server and the archive are measured by a
+//! The way to a server, the archive and direct connections are measured by a
 //! [`MeasurementTask`]. Which notices come takes a day or two, and the app is
 //! closed meanwhile: see [`DiagnosticsApi::start_notice_test`]. Only one thing
 //! runs at a time: another fails with `USIR_DIAGNOSTICS_BUSY` (`Conflict`).
@@ -13,7 +13,8 @@
 //! The app writes the results down as the JSON lines of
 //! `tests/e2e/wp1/mainland_probe.py`, which sums them up.
 //!
-//! WP9 defines these three. The times of direct connections come from WP5.
+//! WP9 defines them. How two phones connect, and what of that is timed, comes
+//! from WP5.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -22,16 +23,18 @@ use std::time::Duration;
 use flutter_rust_bridge::frb;
 use usir_measure::Family;
 use usir_measure::connection::Server;
+use usir_measure::direct::Network;
 use usir_measure::notices::Way;
 use usir_measure::phone::{Phone, Progress};
-use usir_types::UsirError;
+use usir_types::{UserId, UsirError};
 
 use crate::api::task::{TaskHandle, TaskProgress};
 use crate::core::Core;
 use crate::frb_generated::StreamSink;
-use crate::measure::{MadeUp, Results};
+use crate::measure::{self, MadeUp, Results};
 
-/// The error codes of this module, with those of [`usir_measure::phone`].
+/// The error codes of this module, with those of [`usir_measure::phone`] and
+/// [`usir_measure::direct`].
 pub(crate) mod codes {
     /// Another measurement is running.
     pub(crate) const BUSY: &str = "USIR_DIAGNOSTICS_BUSY";
@@ -44,7 +47,7 @@ pub(crate) mod codes {
 pub struct Measurement {
     /// The round it belongs to, from 1.
     pub round: u32,
-    /// The step, a fixed name such as `tls`, `archive_open` or
+    /// The step, a fixed name such as `tls`, `archive_open`, `p2p_direct` or
     /// `notice_google`.
     pub step: String,
     /// How long it took, in milliseconds; when it failed, how long that took.
@@ -71,6 +74,15 @@ pub enum ArchiveMeasurement {
     /// The archive is there, from before the app started:
     /// [`DiagnosticsApi::measure_archive`] goes on.
     Ready,
+}
+
+/// The network that a phone is in, as its tester describes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestNetwork {
+    /// Such as `移动-5G-广州`. Of the other phone's the first 40 characters.
+    pub name: String,
+    /// Whether it is in mainland China.
+    pub in_mainland: bool,
 }
 
 /// How a phone hears of messages while a test of the notices goes on. The
@@ -221,11 +233,53 @@ impl DiagnosticsApi {
         self.core.measurements.alone(prepare).await
     }
 
+    /// The ID of the account that [`Self::prepare_test_account`] made, while it
+    /// is logged in. The tester with the other phone needs it for
+    /// [`Self::measure_direct`].
+    pub async fn test_account(&self) -> Result<Option<String>, UsirError> {
+        Ok(self.phone().user().map(UserId::into_string))
+    }
+
     /// Ends the tests: the account of [`Self::prepare_test_account`] logs out,
     /// and nothing of it stays on the phone, nor of a test of the notices. The
     /// app takes the results first.
     pub async fn end_test_account(&self) -> Result<(), UsirError> {
         self.core.measurements.alone(self.phone().end()).await
+    }
+
+    /// Waits for other phones that measure how they connect to this one
+    /// ([`Self::measure_direct`]), and connects to each that asks, until it is
+    /// cancelled. They hear `network`, this phone's, and its addresses. It has
+    /// no results; `done` of its progress counts the connections that came up.
+    ///
+    /// The app has to stay in front. Fails with `USIR_CLIENT_NO_SESSION` before
+    /// [`Self::prepare_test_account`].
+    pub async fn wait_for_phones(&self, network: TestNetwork) -> Result<MeasurementTask, UsirError> {
+        self.require_test_account()?;
+        self.core.measurements.answer(self.core.clone(), network.into())
+    }
+
+    /// Asks the phone with the account `user_id`, which is waiting
+    /// ([`Self::wait_for_phones`]), which network it is in. Fails with
+    /// `USIR_DIAGNOSTICS_NOBODY_THERE` (`Unavailable`) when it does not answer
+    /// within half a minute, and with `USIR_CLIENT_NO_SESSION` before
+    /// [`Self::prepare_test_account`].
+    pub async fn meet_phone(&self, user_id: String) -> Result<TestNetwork, UsirError> {
+        self.require_test_account()?;
+        let meet = measure::meet(&self.core, user_id.into());
+        self.core.measurements.alone(meet).await.map(Into::into)
+    }
+
+    /// Connects to the phone with the account `user_id`, which is waiting, as
+    /// direct chats do, `rounds` times one after the other. The steps are in
+    /// `core/usir-measure/src/direct.rs`; a connection that fails is a result,
+    /// not an error of the task. The task ends with
+    /// `USIR_DIAGNOSTICS_NOBODY_THERE` (`Unavailable`) when the other phone does
+    /// not answer any more. Fails with `USIR_CLIENT_NO_SESSION` before
+    /// [`Self::prepare_test_account`].
+    pub async fn measure_direct(&self, user_id: String, rounds: u32) -> Result<MeasurementTask, UsirError> {
+        self.require_test_account()?;
+        self.core.measurements.direct(self.core.clone(), user_id.into(), rounds)
     }
 
     /// How far the test of the notices is: whether they come while nobody
@@ -248,8 +302,8 @@ impl DiagnosticsApi {
     /// app and uses the phone as always (`PushApi`). The phone writes down when
     /// it hears of each. Takes the place of a test that was not ended.
     ///
-    /// Fails with `USIR_CLIENT_NO_SESSION` before
-    /// [`Self::prepare_test_account`], and with
+    /// Fails with `USIR_CLIENT_INVALID_INPUT` for more than 100 messages, with
+    /// `USIR_CLIENT_NO_SESSION` before [`Self::prepare_test_account`], and with
     /// `USIR_DIAGNOSTICS_NOTHING_LATER` (`Unsupported`) when the server does
     /// not send messages at a later time: the operator has to allow that
     /// (`max_event_delay_duration` of Synapse).
@@ -278,12 +332,18 @@ impl DiagnosticsApi {
             .collect())
     }
 
+    /// The other tests touch no other account.
+    fn require_test_account(&self) -> Result<(), UsirError> {
+        self.phone().user().map(drop).ok_or_else(UsirError::no_session)
+    }
+
     fn phone(&self) -> Phone<'_> {
         let core = &*self.core;
         Phone {
             data_dir: Path::new(&core.host.data_dir),
             account: &core.account,
             logins: &core.logins,
+            online: &core.online,
             secrets: &core.secrets,
             clock: &*core.clock,
         }
@@ -306,6 +366,24 @@ impl Measurement {
                 Family::Ipv6 => "ipv6".to_owned(),
             }),
             error: result.error,
+        }
+    }
+}
+
+impl From<TestNetwork> for Network {
+    fn from(network: TestNetwork) -> Self {
+        Self {
+            name: network.name,
+            in_mainland: network.in_mainland,
+        }
+    }
+}
+
+impl From<Network> for TestNetwork {
+    fn from(network: Network) -> Self {
+        Self {
+            name: network.name,
+            in_mainland: network.in_mainland,
         }
     }
 }

@@ -72,6 +72,7 @@ class MeasureSettings {
   const MeasureSettings({
     this.server,
     this.network,
+    this.inMainland,
     this.archive,
     this.serverName,
     this.phoneSettings,
@@ -80,6 +81,7 @@ class MeasureSettings {
   MeasureSettings._(Map<String, dynamic> json)
     : server = json['server'] as String?,
       network = json['network'] as String?,
+      inMainland = json['in_mainland'] as bool?,
       archive = json['archive'] as String?,
       serverName = json['server_name'] as String?,
       phoneSettings = json['phone_settings'] as String?;
@@ -89,6 +91,9 @@ class MeasureSettings {
 
   /// The tester's words for their network.
   final String? network;
+
+  /// Whether that is in mainland China.
+  final bool? inMainland;
 
   /// The label for the archive that was filled and waits for the second half.
   final String? archive;
@@ -102,6 +107,7 @@ class MeasureSettings {
   Map<String, Object?> get _json => {
     'server': server,
     'network': network,
+    'in_mainland': inMainland,
     'archive': archive,
     'server_name': serverName,
     'phone_settings': phoneSettings,
@@ -111,11 +117,13 @@ class MeasureSettings {
   MeasureSettings copyWith({
     String? server,
     String? network,
+    bool? inMainland,
     String? serverName,
     String? phoneSettings,
   }) => MeasureSettings(
     server: server ?? this.server,
     network: network ?? this.network,
+    inMainland: inMainland ?? this.inMainland,
     archive: archive,
     serverName: serverName ?? this.serverName,
     phoneSettings: phoneSettings ?? this.phoneSettings,
@@ -125,6 +133,7 @@ class MeasureSettings {
   MeasureSettings withArchive(String? archive) => MeasureSettings(
     server: server,
     network: network,
+    inMainland: inMainland,
     archive: archive,
     serverName: serverName,
     phoneSettings: phoneSettings,

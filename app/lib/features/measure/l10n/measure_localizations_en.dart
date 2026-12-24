@@ -483,4 +483,136 @@ class MeasureLocalizationsEn extends MeasureLocalizations {
   @override
   String get measureNothingLater =>
       'This server cannot send messages at a set time, which this needs. Please use the test server that we gave you.';
+
+  @override
+  String get measureDirect => 'Connecting two phones';
+
+  @override
+  String get measureDirectAbout =>
+      'Whether two phones connect directly, and how long it takes. Needs two people, about 2 minutes';
+
+  @override
+  String get measureDirectHow =>
+      'Two people, each with a phone on their own network: one phone waits, the other one connects to it 20 times, which takes about 2 minutes. The two phones see each other\'s IP addresses. The results do not hold them, only what each of you writes about the network.';
+
+  @override
+  String get measureDirectPrepare =>
+      'First the app makes an account on the test server that is used only once. Both phones need one.';
+
+  @override
+  String get measurePlace => 'Where this phone is';
+
+  @override
+  String get measureInMainland => 'Mainland China';
+
+  @override
+  String get measureElsewhere => 'Somewhere else';
+
+  @override
+  String get measureRole => 'What this phone does';
+
+  @override
+  String get measureRoleWait => 'Waits for the other phone';
+
+  @override
+  String get measureRoleConnect =>
+      'Connects to the other phone and keeps the results';
+
+  @override
+  String get measureTestAccount => 'Test account of this phone';
+
+  @override
+  String get measureTestAccountAbout =>
+      'Send it to the other person, who types it in. Do not send it to anyone else: whoever has it can connect too, and sees the IP address of this phone.';
+
+  @override
+  String get measureWait => 'Start waiting';
+
+  @override
+  String get measureWaiting =>
+      'Waiting for the other phone. Please stay in this app';
+
+  @override
+  String measureWaitingCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Connected $count times',
+      one: 'Connected once',
+      zero: 'No connection yet',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get measureOtherAccount => 'Test account of the other phone';
+
+  @override
+  String get measureOtherAccountHelper =>
+      'On this page of the other phone. It starts with @';
+
+  @override
+  String get measureOtherAccountWrong =>
+      'This is not a test account. Ask the other person to tap the account, which copies it, and to send it to you.';
+
+  @override
+  String get measureNobodyThere =>
+      'The other phone does not answer. Ask the other person to tap “Start waiting” and to stay on that page, and check the account.';
+
+  @override
+  String get measureLeaveWaiting =>
+      'The other phone can no longer connect to this one.';
+
+  @override
+  String get measureEndAccount => 'Finish and log out of the test account';
+
+  @override
+  String get measureSumDirect => 'Connected directly';
+
+  @override
+  String get measureSumRelayed => 'Connected through a relay';
+
+  @override
+  String get measureSumFailed => 'Did not connect';
+
+  @override
+  String measureSumInTime(String limit) {
+    return 'Connected within $limit';
+  }
+
+  @override
+  String measureSumOf(int part, int total) {
+    return '$part of $total';
+  }
+
+  @override
+  String get measureStepP2pAnswer => 'Until the other phone answers';
+
+  @override
+  String get measureStepP2pCandidates => 'Finding its own addresses';
+
+  @override
+  String get measureStepP2pHandshake => 'From the answer until connected';
+
+  @override
+  String get measureStepP2pDirect => 'Connecting directly, in all';
+
+  @override
+  String get measureStepP2pRelayed => 'Connecting through a relay, in all';
+
+  @override
+  String get measureStepP2pDirectRtt => 'There and back, directly';
+
+  @override
+  String get measureStepP2pRelayedRtt => 'There and back, through a relay';
+
+  @override
+  String get measureErrorNoPath => 'no way between the phones works';
+
+  @override
+  String get measureErrorPeerLeft => 'the other phone gave up';
+
+  @override
+  String get measureErrorPeerUnreachable =>
+      'the other phone could not be asked';
 }

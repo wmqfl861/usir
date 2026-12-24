@@ -5,19 +5,23 @@
 //! them is about. Not part of the bindings.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use std::{fs, io};
 
 use futures::future::{BoxFuture, Either, select};
+use usir_core::online::Modules;
 use usir_core::{OsRng, SystemClock};
 use usir_measure::connection::Server;
-use usir_measure::{archive, connection};
+use usir_measure::direct::{Network, Side};
+use usir_measure::{archive, connection, direct};
 use usir_store::{ArchiveConfig, SqlArchive};
-use usir_types::{Archive, ErrorKind, Result, SecretStore, UsirError};
+use usir_types::{Archive, ErrorKind, Result, SecretStore, UserId, UsirError};
 
 use crate::api::diagnostics::{ArchiveMeasurement, Measurement, MeasurementTask, codes};
 use crate::api::task::{TaskHandle, TaskProgress};
+use crate::core::Core;
 use crate::frb_generated::StreamSink;
 use crate::task::{TaskReporter, cancelled_error};
 
@@ -37,16 +41,45 @@ impl Measurements {
     pub(crate) fn connection(&self, server: Server, rounds: u32, gap: Duration) -> Result<MeasurementTask> {
         self.start(move |report| {
             Box::pin(async move {
-                let mut record = |round, result: usir_measure::Measurement| {
-                    report.progress(round - 1, Some(rounds), result.step);
-                    report.result(round, result);
-                };
+                let mut record = report.rounds(rounds);
                 report
                     .unless_cancelled(async {
                         connection::rounds(&server, rounds, gap, &SystemClock, &OsRng, &mut record).await;
                         Ok(())
                     })
                     .await
+            })
+        })
+    }
+
+    /// Waits for other phones until it is cancelled ([`direct::answer`]).
+    pub(crate) fn answer(&self, core: Arc<Core>, network: Network) -> Result<MeasurementTask> {
+        self.start(move |report| {
+            Box::pin(async move {
+                let (core, channels) = (&*core, &AtomicU32::new(0));
+                let wait = core.online.with(|modules| async move {
+                    let came_up = || {
+                        let channels = channels.fetch_add(1, Ordering::Relaxed) + 1;
+                        report.progress(channels, None, "p2p");
+                    };
+                    direct::answer(side(&modules, core), &network, &came_up).await;
+                    Err(UsirError::closed("the account has logged out"))
+                });
+                report.unless_cancelled(wait).await
+            })
+        })
+    }
+
+    /// `rounds` rounds of [`direct`] with the phone of `user`.
+    pub(crate) fn direct(&self, core: Arc<Core>, user: UserId, rounds: u32) -> Result<MeasurementTask> {
+        self.start(move |report| {
+            Box::pin(async move {
+                let core = &*core;
+                let measure = core.online.with(|modules| async move {
+                    let mut record = report.rounds(rounds);
+                    direct::rounds(side(&modules, core), &user, rounds, &mut record).await
+                });
+                report.unless_cancelled(measure).await
             })
         })
     }
@@ -136,6 +169,22 @@ impl Measurements {
     }
 }
 
+/// Asks the phone of `user` for its network ([`direct::meet`]).
+pub(crate) async fn meet(core: &Core, user: UserId) -> Result<Network> {
+    let meet = |modules| async move { direct::meet(side(&modules, core), &user).await };
+    core.online.with(meet).await
+}
+
+/// This phone, as its direct chats connect.
+fn side<'a>(modules: &'a Modules, core: &'a Core) -> Side<'a> {
+    Side {
+        matrix: &*modules.login.device.matrix,
+        signaling: &*modules.signaling,
+        connector: &*modules.connector,
+        clock: &*core.clock,
+    }
+}
+
 fn lock(filled: &Filled) -> MutexGuard<'_, Option<Arc<dyn Archive>>> {
     filled.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -170,6 +219,14 @@ impl Report {
 
     fn result(&self, round: u32, result: usir_measure::Measurement) {
         self.results.add(Measurement::of(round, result));
+    }
+
+    /// Takes the results of this many rounds.
+    fn rounds(&self, rounds: u32) -> impl FnMut(u32, usir_measure::Measurement) + Send {
+        move |round, result| {
+            self.progress(round - 1, Some(rounds), result.step);
+            self.result(round, result);
+        }
     }
 
     /// `action`, which stops where it is when the app cancels the task.

@@ -11,6 +11,7 @@ import '../common/common.dart';
 import '../conversation/scroll_test/scroll_test_page.dart';
 import 'archive_page.dart';
 import 'connection_page.dart';
+import 'direct_page.dart';
 import 'l10n/measure_localizations.dart';
 import 'measure_kit.dart';
 import 'measurement_log.dart';
@@ -67,6 +68,13 @@ class _MeasurePageState extends State<MeasurePage> {
               title: texts.measureConnection,
               subtitle: texts.measureConnectionAbout,
               onTap: () => _open(ConnectionPage(kit: kit)),
+            ),
+            SectionRow(
+              key: const Key('measure.direct'),
+              leading: const Icon(Icons.sync_alt),
+              title: texts.measureDirect,
+              subtitle: texts.measureDirectAbout,
+              onTap: () => _open(DirectPage(kit: kit)),
             ),
             SectionRow(
               key: const Key('measure.archive'),
