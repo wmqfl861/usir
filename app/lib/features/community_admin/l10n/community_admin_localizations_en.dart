@@ -94,7 +94,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminReasonSeen =>
-      'They see it. It is not encrypted, so the servers it passes see it, too.';
+      'They see it. It is not encrypted, so others in the community and the servers it passes may see it, too.';
 
   @override
   String get adminPreparing => 'Getting the invitations ready';
@@ -592,7 +592,7 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
 
   @override
   String get adminQuestionText =>
-      'People see this question when they apply, and their answer comes with the application. Neither the question nor the answer is encrypted.';
+      'People see this question when they apply, and their answer comes with the application. Neither the question nor the answer is encrypted, so others in the community may see them, too. The answer is deleted once the application is answered or withdrawn.';
 
   @override
   String get adminQuestionField => 'Question (leave it empty to ask nothing)';
