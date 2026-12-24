@@ -11,6 +11,7 @@
 #    platform (the installer's self-check). Android goes to Google's push service
 #    as web push, with the gateway's own VAPID key and no Firebase (ADR 0027).
 #    Nothing is sent to a phone: that part needs a real phone, and Apple a real key.
+#    It trusts the root certificates that Synapse trusts, not those of its own image.
 # 2. push_gateway.py, in a container on the gateway's network, is a homeserver
 #    somewhere else and the push service of a UnifiedPush distributor, and
 #    checks what arrives and what does not.
@@ -63,6 +64,17 @@ grep -qx "通过  推送网关只收这几个 App 的推送：$apps" "$work/on.l
 key=$(sed -n 's/^    VAPID 公钥 *//p' "$work/on.log")
 [[ $key =~ ^[A-Za-z0-9_-]{87}$ ]] || fail "安装脚本没有打印 VAPID 公钥"
 pass "在装好的服务器上打开了推送网关，它认得四个平台的 App，自检全部通过"
+
+# trusted SERVICE: the root certificates that a program there trusts, one a line.
+trusted() {
+  compose exec -T "$1" python -c 'import ssl
+for root in ssl.create_default_context().get_ca_certs(True):
+    print(ssl.DER_cert_to_PEM_cert(root).replace("\n", ""))' | sort
+}
+trusted synapse >"$work/roots" && trusted push >"$work/push-roots" || fail "看不到容器里的根证书"
+[ "$(wc -l <"$work/roots")" -gt 50 ] || fail "Synapse 的容器里只有 $(wc -l <"$work/roots") 个根证书"
+cmp -s "$work/roots" "$work/push-roots" || fail "推送网关信任的根证书和 Synapse 的不一样"
+pass "推送网关信任的根证书就是 Synapse 的那 $(wc -l <"$work/roots") 个"
 
 # ---- 2. pushes ----------------------------------------------------------------------
 docker run --rm --network usir_push --network-alias "$service" --add-host "$push:host-gateway" \

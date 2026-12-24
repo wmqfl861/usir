@@ -223,9 +223,10 @@ SMTP_HOST="" SMTP_PORT="" SMTP_SECURITY="" SMTP_USER="" SMTP_PASSWORD_FILE="" MA
 POSTGRES_UID=70 here={DEPLOY} root={ROOT} DIRECTORY_IMAGE="" SITE_IMAGE="" BUILD_PROXY=()
 # Every image is there already, and what runs in one runs here.
 docker() {{
-  case "$1 $2" in
-    "image inspect") ;;
-    "run --rm") PYTHONPATH={MODULES} {sys.executable} -W ignore::RuntimeWarning:runpy \\
+  case "$1 $2 ${{*: -1}}" in
+    "image inspect "*) ;;
+    "run --rm /etc/ssl/certs/ca-certificates.crt") printf %s "$ROOT_CERTIFICATES" ;;
+    "run --rm "*) PYTHONPATH={MODULES} {sys.executable} -W ignore::RuntimeWarning:runpy \\
       -m usir_synapse.governance.assertions "$HOME_DIR/secrets/synapse/directory_assertion_key" ;;
     *) die "docker $*" ;;
   esac
@@ -233,9 +234,16 @@ docker() {{
 """
 
 
-def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.CompletedProcess[str]:
+#: The root certificates in the server's image.
+ROOT_CERTIFICATES = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+
+
+def configure(
+    home: Path, *options: str, smtp_host: str = "", roots: str = ROOT_CERTIFICATES
+) -> subprocess.CompletedProcess[str]:
     """One run of install.sh with these options, as far as its settings go. Its options for
-    the mail server are not among them: ``smtp_host`` is what they leave."""
+    the mail server are not among them: ``smtp_host`` is what they leave. ``roots`` is what
+    the server's image has for root certificates."""
     parts = ("config", "data/postgres", "data/synapse", "secrets/synapse", "secrets/push")
     for part in parts:  # prepare_home, which only root can run
         (home / part).mkdir(parents=True, exist_ok=True)
@@ -249,5 +257,5 @@ def configure(home: Path, *options: str, smtp_host: str = "") -> subprocess.Comp
         "build_site_image\nwrite_server_yaml\nwrite_push_config\nwrite_directory_config\n"
         "write_site_config\nwrite_env\n"
         'if [ -n "$PUSH_DOMAIN" ]; then push_summary; fi',
-        env={"HOME_DIR": str(home)},
+        env={"HOME_DIR": str(home), "ROOT_CERTIFICATES": roots},
     )

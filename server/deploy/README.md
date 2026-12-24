@@ -664,7 +664,8 @@ sudo usir-admin upgrade --push-domain push.example.org \
 - 密钥在 `secrets/push/` 里：复制进去的苹果的密钥，和安装脚本生成的 `vapid_private_key.pem`（VAPID 的私钥，UnifiedPush 和谷歌那一路共用），只有推送网关的容器读得到，备份里有它们。原来的文件在哪里，用完自己删掉。
 - `vapid_private_key.pem` 不能丢：每台用 UnifiedPush 的手机都和它的公钥绑在一起，换了它，这些手机都收不到推送，要等 App 换上新的公钥。不见了安装脚本就停下，不会悄悄生成新的；去掉推送网关时也留着。
 - 推送里只有房间和消息的编号，没有内容、发送人和未读数。网关不记收到的请求；它的日志里只有出错的种类，比如苹果不认这个密钥、哪个推送服务答了 503，用 `docker compose logs push` 看。
-- 网关是官方的 Sygnal 镜像，不改。它在自己的网络里，只在 127.0.0.1:5000 上开端口，从外面经入口代理只能访问收通知的那一个路径。为什么这样装、各方看得到什么，见 [ADR 0012](../../docs/adr/0012-push-gateway.md)；威胁模型是 [wp1-push](../../docs/threat-models/wp1-push.md)。
+- 网关是官方的 Sygnal 镜像，不改。只有信任哪些证书机构不照它自带的那一份：Sygnal 不常出新镜像，那一份会越来越旧。每次运行安装脚本，都换成服务器镜像里的那一份（`config/push-certs/`），所以跟着 Synapse 一起更新。
+- 它在自己的网络里，只在 127.0.0.1:5000 上开端口，从外面经入口代理只能访问收通知的那一个路径。为什么这样装、各方看得到什么，见 [ADR 0012](../../docs/adr/0012-push-gateway.md)；威胁模型是 [wp1-push](../../docs/threat-models/wp1-push.md)。
 - Synapse 不往内网地址发推送。所以 `/etc/hosts` 或者内网的 DNS 把网关的域名指到内网地址时，这台服务器自己的用户收不到推送（别的服务器的不受影响），自检会提示。
 
 ## 不保留 IP
