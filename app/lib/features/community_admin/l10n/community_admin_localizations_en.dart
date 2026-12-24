@@ -529,11 +529,17 @@ class CommunityAdminLocalizationsEn extends CommunityAdminLocalizations {
   String get adminSaved => 'Saved';
 
   @override
-  String get adminProfile => 'Name and description';
+  String get adminProfile => 'Picture, name and description';
 
   @override
   String get adminProfileText =>
-      'Neither is encrypted. Everybody who has the community’s link can see the name, and once the community is listed, everybody can see both in the public directory.';
+      'None of this is encrypted. Everybody who has the community’s link can see the picture and the name, and once the community is listed, everybody can see all of it in the public directory.';
+
+  @override
+  String get adminPictureChanged => 'The picture is changed';
+
+  @override
+  String get adminPictureRemoved => 'The picture is removed';
 
   @override
   String get adminModeOneWay =>

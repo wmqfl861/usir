@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The scenario "sign up with a key identity and use the app", run against
-// the mock core (test/) and on the phones (integration_test/).
+// the mock core (test/) and on the phones, on the mock core and on the real
+// one with a real server (integration_test/).
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,13 +13,20 @@ import '../support/core_harness.dart';
 import 'first_start.dart';
 import 'three_tabs.dart';
 
-/// Signs up with a new key on the official server of [core], which has no
-/// account yet: the risks, the 12 words, the check of what was written
-/// down, and the registration. Then goes through the three tabs.
-Future<void> keySignUp(WidgetTester tester, UsirApp core) async {
+/// Signs up with a new key on [server], or on the official one, with [core],
+/// which has no account yet: the risks, the 12 words, the check of what was
+/// written down, and the registration. Then goes through the three tabs;
+/// for [isWhole] see [visitTabs].
+Future<void> keySignUp(
+  WidgetTester tester,
+  UsirApp core, {
+  String? server,
+  bool isWhole = true,
+}) async {
   Future<void> tap(String key) => tapWhenFound(tester, find.byKey(Key(key)));
 
   await firstStart(tester, core);
+  if (server != null) await chooseServer(tester, server);
   await tap('welcome.key');
   await tap('keys.new');
   for (var risk = 0; risk < 3; risk++) {
@@ -45,8 +53,7 @@ Future<void> keySignUp(WidgetTester tester, UsirApp core) async {
         )
         .label;
     final place = int.parse(RegExp(r'\d+').firstMatch(label)!.group(0)!);
-    await tester.enterText(field, words[place - 1]);
-    await tester.pump();
+    await typeWhenFound(tester, field, words[place - 1]);
   }
   await tap('keys.check');
   await tap('keys.register');
@@ -54,5 +61,5 @@ Future<void> keySignUp(WidgetTester tester, UsirApp core) async {
   // The pages above the tabs close.
   await pumpUntilFound(tester, find.byKey(const Key('tab.messages')));
   await tester.pumpAndSettle();
-  await visitTabs(tester, core);
+  await visitTabs(tester, isWhole: isWhole);
 }

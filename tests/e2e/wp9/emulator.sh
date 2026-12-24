@@ -11,6 +11,9 @@ package=org.usir.app
 # Runs one line of shell on the emulator.
 shell() { timeout 60 "$adb" -s "$serial" shell "$1" </dev/null | tr -d '\r'; }
 
+# script_there <argument...>: runs the shell script of standard input on the emulator.
+script_there() { "$adb" -s "$serial" shell sh -s -- "$@"; }
+
 # What comes from outside the phone.
 emulator() { timeout 60 "$adb" -s "$serial" emu "$@" </dev/null >/dev/null; }
 
@@ -85,4 +88,61 @@ tap() {
     sleep 1
   done
   fail "nothing to tap: $1"
+}
+
+# become_root: from now on the shell there is root's, which the system images google_apis
+# allow, not google_apis_playstore.
+become_root() {
+  "$adb" -s "$serial" root >/dev/null
+  until_true 30 is_root || fail 'the shell is not root'
+}
+is_root() { [ "$(shell 'id -u' 2>/dev/null)" = 0 ]; }
+
+# trust <certificate file>: adds an authority to those that the emulator's system trusts,
+# until trust_no_more. Needs become_root.
+trust() {
+  local file
+  # Android finds an authority by the hash of its name.
+  file="$(openssl x509 -in "$1" -noout -subject_hash_old).0"
+  shell 'rm -rf /data/local/tmp/usir-trust && mkdir -m 700 /data/local/tmp/usir-trust'
+  "$adb" -s "$serial" push "$1" "/data/local/tmp/usir-trust/$file" >/dev/null
+  script_there "$file" <<'SCRIPT'
+set -e
+cd /data/local/tmp/usir-trust
+module=/apex/com.android.conscrypt/cacerts
+system=/system/etc/security/cacerts
+[ ! -d "$module" ] || system="$module"
+cp -R "$system" cacerts
+mv "$1" cacerts/
+chown -R root:root cacerts
+chmod 755 cacerts
+chmod 644 cacerts/*
+chcon -R u:object_r:system_file:s0 cacerts
+# The copy with our authority goes on top of the real directory, which nothing
+# can write to.
+if [ "$system" = "$module" ]; then
+  # Android 14 and later: each process sees the module through a mount
+  # namespace, and apps get theirs from zygote.
+  for zygote in $(pidof zygote zygote64); do
+    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/mount -o bind "$PWD/cacerts" "$module"
+    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/ls "$module/$1" >/dev/null
+  done
+else
+  mount -o bind "$PWD/cacerts" "$system"
+fi
+SCRIPT
+}
+
+trust_no_more() {
+  script_there <<'SCRIPT'
+module=/apex/com.android.conscrypt/cacerts
+if [ -d "$module" ]; then
+  for zygote in $(pidof zygote zygote64); do
+    nsenter --mount=/proc/$zygote/ns/mnt -- /system/bin/umount "$module"
+  done
+else
+  umount /system/etc/security/cacerts
+fi 2>/dev/null
+rm -rf /data/local/tmp/usir-trust
+SCRIPT
 }

@@ -52,6 +52,7 @@ mod pins;
 mod profile;
 mod reports;
 mod server;
+mod tasks;
 
 const SERVER: &str = "hs1.usir.test";
 const ELSEWHERE: &str = "hs2.usir.test";

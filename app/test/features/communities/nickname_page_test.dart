@@ -63,7 +63,13 @@ void main() {
     await typeInto(tester, key('nickname.field'), '');
     await tapOn(tester, key('nickname.save'));
     expect(nickname(now), isNull);
-    expect(find.text('没有设置'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: key('community.nickname'),
+        matching: find.text('没有设置'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('takes 64 characters at most, however they are written', (

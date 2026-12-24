@@ -12,6 +12,7 @@ import concurrent.futures
 import http.client
 import json
 import pathlib
+import re
 import secrets
 import socket
 import ssl
@@ -33,6 +34,9 @@ INTEROPERATE_WITH_ALL = "governance.interoperate_with_all_servers"
 DIRECTORY = "http://127.0.0.1:8092"
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "server/deploy/dev/compose.yaml")]
+#: How often to look, twice a second, for what the sweep after a block does. It goes through
+#: every room of the server and has more to do the more the tests before left behind.
+SWEEP_TRIES = 120
 
 
 class Results:
@@ -394,6 +398,21 @@ def end_closure(server, space):
 def logs(service, since):
     """The service's log since a time (RFC 3339 or a duration such as 5m)."""
     return compose("logs", "--no-color", "--since", since, service)
+
+
+def sweeps(service, since):
+    """What the service's log says about its sweeps after a block, once the first one is
+    through: the rooms left, the members removed and the failures of each."""
+    line = (
+        r"block sweep: left (\d+) rooms, "
+        r"removed (\d+) members of communities here, (\d+) failures"
+    )
+    for _ in range(SWEEP_TRIES):
+        found = re.findall(line, logs(service, since))
+        if found:
+            break
+        time.sleep(0.5)
+    return [tuple(int(count) for count in counts) for counts in found]
 
 
 def unique_word():
